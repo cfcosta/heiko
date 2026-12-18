@@ -5,6 +5,28 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::state::nav::{
+    ActiveWorkLane,
+    ActiveWorkRow,
+    ActiveWorkState,
+    HistoryRow,
+    HistoryState,
+    InboxListRow,
+    InboxListState,
+    InboxPreviewAnswer,
+    InboxPreviewState,
+    PhoneListState,
+    PhoneNavigationState,
+    PluginChatRow,
+    PluginChatScope,
+    PluginChatsState,
+    PluginDirectoryItem,
+    PluginDirectoryRow,
+    PluginDirectoryState,
+    SidebarPageState,
+    SidebarRow,
+    SidebarRowKind,
+};
 use heiko_ui_plugin::{
     ENTRY,
     Group,
@@ -23,8 +45,9 @@ use heiko_ui_state::{
     view::{Origin, RunView},
     workspace::headless::{HeadlessWorkspace, run_attention},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
+use super::{insert_opt, insert_view};
 use crate::{
     RuneShellState,
     format::format_tokens,
@@ -74,49 +97,24 @@ pub(super) fn populate(
                 capture_plugin_directory(state, ws),
             )
         });
-    let mut put = |k: &str, v: Option<Value>| {
-        if let Some(v) = v {
-            map.insert(k.into(), strip_nulls(v));
-        }
-    };
-    put("active_work", active_work);
-    put("history", history);
+    insert_opt(map, "active_work", active_work);
+    insert_opt(map, "history", history);
     let sidebar = capture_sidebar(state, project, compact);
     if compact {
-        put("phone_drawer", Some(sidebar));
-        put("phone_navigation", Some(capture_phone_navigation(state)));
+        insert_view(map, "phone_drawer", sidebar);
+        insert_view(map, "phone_navigation", capture_phone_navigation(state));
     } else {
-        put("sidebar", Some(sidebar));
+        insert_view(map, "sidebar", sidebar);
     }
-    put("phone_list", capture_phone_list(state, navigation, project));
-    put("inbox_list", capture_inbox_list(state, compact));
-    put("inbox_preview", capture_inbox_preview(state, compact));
-    put("plugin_chats", plugin_chats);
-    put("plugin_directory", plugin_directory);
-}
-
-/// Recursively removes `Value::Null` entries from JSON objects in place so
-/// optional fields arrive in Luau as `nil` rather than `mlua::null` userdata.
-pub(super) fn strip_nulls_in_place(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            map.retain(|_, v| !v.is_null());
-            for v in map.values_mut() {
-                strip_nulls_in_place(v);
-            }
-        }
-        Value::Array(items) => {
-            for v in items.iter_mut() {
-                strip_nulls_in_place(v);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn strip_nulls(mut value: Value) -> Value {
-    strip_nulls_in_place(&mut value);
-    value
+    insert_opt(
+        map,
+        "phone_list",
+        capture_phone_list(state, navigation, project),
+    );
+    insert_opt(map, "inbox_list", capture_inbox_list(state, compact));
+    insert_opt(map, "inbox_preview", capture_inbox_preview(state, compact));
+    insert_opt(map, "plugin_chats", plugin_chats);
+    insert_opt(map, "plugin_directory", plugin_directory);
 }
 
 /// Applies live `history_selected` state from `Live` onto `props["state"]["history"]`.
@@ -146,7 +144,7 @@ pub(crate) fn apply_history_selection(
     }
     if let Some(idx) = found {
         history["selected_run"] = Value::String(selected_run.to_owned());
-        history["anchor_index"] = json!(idx);
+        history["anchor_index"] = Value::from(idx);
     }
 }
 
@@ -245,7 +243,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
 fn capture_active_work(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<ActiveWorkState> {
     if !matches!(workspace.route(), Route::Active) {
         return None;
     }
@@ -263,7 +261,7 @@ fn capture_active_work(
             continue;
         }
         let count = lane_rows.len();
-        let rows: Vec<Value> = lane_rows
+        let rows: Vec<ActiveWorkRow> = lane_rows
             .into_iter()
             .take(remaining)
             .map(|item| {
@@ -276,45 +274,45 @@ fn capture_active_work(
                     }
                     _ => project,
                 };
-                json!({
-                    "run": item.run.0.as_ref(),
-                    "revision": digest((
+                ActiveWorkRow {
+                    run: item.run.0.to_string(),
+                    revision: digest((
                         item.run.0.as_ref(),
                         item.project.0.as_str(),
                         key,
                         item.live,
                         cancelling,
                     )),
-                    "project": item.project.0,
-                    "title": display(&item.title, 200),
-                    "context": context,
-                    "status": item.display.word(),
-                    "unread_label": (item.unread > 0).then(|| {
+                    project: item.project.0.clone(),
+                    title: display(&item.title, 200),
+                    context,
+                    status: item.display.word(),
+                    unread_label: (item.unread > 0).then(|| {
                         heiko_ui_data::format::counted(item.unread, "new reply")
                     }),
-                    "live": item.live,
-                    "cancelling": cancelling,
-                })
+                    live: item.live,
+                    cancelling,
+                }
             })
             .collect();
         remaining = remaining.saturating_sub(rows.len());
-        lanes.push(json!({
-            "key": key,
-            "title": title,
-            "count": count,
-            "accent": lane == ActiveLane::NeedsYou,
-            "rows": rows,
-        }));
+        lanes.push(ActiveWorkLane {
+            key,
+            title,
+            count,
+            accent: lane == ActiveLane::NeedsYou,
+            rows,
+        });
     }
-    Some(json!({
-        "revision": digest(&lanes),
-        "title": "Active work",
-        "empty_message": "No run is open in any project.",
-        "lanes": lanes,
-    }))
+    Some(ActiveWorkState {
+        revision: digest(&lanes),
+        title: "Active work",
+        empty_message: "No run is open in any project.",
+        lanes,
+    })
 }
 
-fn capture_history(workspace: &HeadlessWorkspace) -> Option<Value> {
+fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
     if workspace.route() != &Route::History {
         return None;
     }
@@ -332,7 +330,7 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<Value> {
                 .then_some((run, project_id))
         })
         .collect();
-    let rows: Vec<Value> = scoped
+    let rows: Vec<HistoryRow> = scoped
         .iter()
         .map(|(run, project_id)| {
             let (repository, branch) = run
@@ -357,28 +355,28 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<Value> {
                 });
             let tokens_used = run.context.used.max(run.usage.tokens);
             let subtitle = format!("{repository} · {branch} · {}", run.model);
-            json!({
-                "id": run.id.0.as_ref(),
-                "project": display(project_id, 120),
-                "title": display(&run.title, 120),
-                "subtitle": display(&subtitle, 160),
-                "tokens": format_tokens(tokens_used),
-                "status": RunDisplay::of(run).word(),
-                "selected": false,
-            })
+            HistoryRow {
+                id: run.id.0.to_string(),
+                project: display(project_id, 120),
+                title: display(&run.title, 120),
+                subtitle: display(&subtitle, 160),
+                tokens: format_tokens(tokens_used),
+                status: RunDisplay::of(run).word(),
+                selected: false,
+            }
         })
         .collect();
     let identity: Vec<(&str, &str)> = scoped
         .iter()
         .map(|(run, project_id)| (run.id.0.as_ref(), project_id.as_str()))
         .collect();
-    Some(json!({
-        "revision": digest((active_str, identity)),
-        "project": active.map(|id| id.0),
-        "count": scoped.len(),
-        "start": 0,
-        "rows": rows,
-    }))
+    Some(HistoryState {
+        revision: digest((active_str, identity)),
+        project: active.map(|id| id.0),
+        count: scoped.len(),
+        start: 0,
+        rows,
+    })
 }
 
 pub(in crate::shell::luau_root) fn project_run_tree<'a>(
@@ -410,14 +408,14 @@ pub(in crate::shell::luau_root) fn project_run_tree<'a>(
 
 #[derive(Default)]
 struct SidebarBuilder {
-    rows: Vec<Value>,
-    footer_rows: Vec<Value>,
+    rows: Vec<SidebarRow>,
+    footer_rows: Vec<SidebarRow>,
     ids: HashSet<String>,
     identity: Vec<String>,
 }
 
 impl SidebarBuilder {
-    fn push(&mut self, footer: bool, id: String, row: Value) {
+    fn push(&mut self, footer: bool, id: String, row: SidebarRow) {
         if self.ids.insert(id.clone()) {
             self.identity.push(id);
             if footer {
@@ -432,12 +430,13 @@ impl SidebarBuilder {
         self.push(
             false,
             id.to_owned(),
-            json!({
-                "id": id,
-                "label": label,
-                "selected": false,
-                "kind": { "kind": "heading" },
-            }),
+            SidebarRow {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                detail: None,
+                selected: false,
+                kind: SidebarRowKind::Heading,
+            },
         );
     }
 
@@ -452,13 +451,13 @@ impl SidebarBuilder {
         self.push(
             footer,
             id.to_owned(),
-            json!({
-                "id": id,
-                "label": label,
-                "detail": detail,
-                "selected": selected,
-                "kind": { "kind": "link" },
-            }),
+            SidebarRow {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                detail,
+                selected,
+                kind: SidebarRowKind::Link,
+            },
         );
     }
 
@@ -472,29 +471,33 @@ impl SidebarBuilder {
     ) {
         let run_id = run.id.0.as_ref();
         let id = address_id("nav-run", run_id);
-        let row = json!({
-            "id": id,
-            "label": label,
-            "selected": matches!(route, Route::Run(active) if active.0.as_ref() == run_id),
-            "kind": {
-                "kind": "run",
-                "status": RunDisplay::of(run).word(),
-                "child": child,
-                "collapsed": collapsed,
+        let row = SidebarRow {
+            id: id.clone(),
+            label: label.to_owned(),
+            detail: None,
+            selected: matches!(route, Route::Run(active) if active.0.as_ref() == run_id),
+            kind: SidebarRowKind::Run {
+                status: RunDisplay::of(run).word(),
+                child,
+                collapsed,
             },
-        });
+        };
         self.push(false, id, row);
     }
 
-    fn into_page(self, source: &str, project: Option<&str>) -> Value {
+    fn into_page(
+        self,
+        source: &str,
+        project: Option<&str>,
+    ) -> SidebarPageState {
         let count = self.rows.len();
-        json!({
-            "revision": digest((source, project, self.identity)),
-            "count": count,
-            "start": 0,
-            "rows": self.rows,
-            "footer_rows": self.footer_rows,
-        })
+        SidebarPageState {
+            revision: digest((source, project, self.identity)),
+            count,
+            start: 0,
+            rows: self.rows,
+            footer_rows: self.footer_rows,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -530,7 +533,7 @@ fn capture_sidebar(
     state: &RuneShellState,
     project: Option<&str>,
     compact: bool,
-) -> Value {
+) -> SidebarPageState {
     let mut sb = SidebarBuilder::default();
     let (route, work, repo_count) = state.with_workspace(|ws| {
         if compact {
@@ -751,15 +754,14 @@ fn phone_plugin_title(
     {
         return format_plugin_slug(entry);
     }
-    if plugin == "heiko-mcp" && page == "servers" {
-        return "MCP servers".to_owned();
-    }
     crate::shell::active_route_title(state)
 }
 
 fn phone_tab_for_route(route: &Route) -> &'static str {
+    if route.issues_graph().is_some() {
+        return "issues";
+    }
     match route {
-        Route::Plugin { plugin, .. } if plugin == "heiko-issues" => "issues",
         Route::Plugin { .. } | Route::Repositories => "more",
         _ => match route.tab() {
             WorkspaceTab::Inbox => "inbox",
@@ -770,7 +772,7 @@ fn phone_tab_for_route(route: &Route) -> &'static str {
     }
 }
 
-fn capture_phone_navigation(state: &RuneShellState) -> Value {
+fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
     let (ws_route, back, project_name, unsent, active, route) = state
         .with_workspace(|ws| {
             let active = ws.active_project_id();
@@ -836,25 +838,38 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
     });
     let attention = state.attention_count();
     let details = run.is_some();
-    json!({
-        "revision": digest((
-            route, active, run, &title, tab_str, &project_name, back,
-            attention, unsent, details, cancellation, has_run_banners,
+    PhoneNavigationState {
+        revision: digest((
+            route,
+            active,
+            run,
+            &title,
+            tab_str,
+            &project_name,
+            back,
+            attention,
+            unsent,
+            details,
+            cancellation,
+            has_run_banners,
         )),
-        "title": title,
-        "tab": tab_str,
-        "project": project_name,
-        "back": back,
-        "drawer_open": false,
-        "attention": attention,
-        "unsent": unsent,
-        "details": details,
-        "cancellation": cancellation,
-        "has_run_banners": has_run_banners,
-    })
+        title,
+        tab: tab_str,
+        project: project_name,
+        back,
+        drawer_open: false,
+        attention,
+        unsent,
+        details,
+        cancellation,
+        has_run_banners,
+    }
 }
 
-fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
+fn capture_inbox_list(
+    state: &RuneShellState,
+    compact: bool,
+) -> Option<InboxListState> {
     let (done, item, project, loaded, started) =
         state.with_workspace(|workspace| {
             let Route::Inbox { done, item } = workspace.route() else {
@@ -921,18 +936,18 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
          run: Option<&String>,
          title: &str,
          caption: &str,
-         status: Option<&str>| {
+         status: Option<&'static str>| {
             let key = digest((&project, done, item_id, run));
-            rows.push(json!({
-                "id": key,
-                "revision": digest((&controls_revision, &key)),
-                "title": display(title, 156),
-                "caption": display(caption, 190),
-                "selected": selected == Some(item_id),
-                "selectable": !compact || run.is_some(),
-                "status": status,
-                "timestamp": run.and_then(|id| started.get(id.as_str())),
-            }));
+            rows.push(InboxListRow {
+                id: key.clone(),
+                revision: digest((&controls_revision, &key)),
+                title: display(title, 156),
+                caption: display(caption, 190),
+                selected: selected == Some(item_id),
+                selectable: !compact || run.is_some(),
+                status,
+                timestamp: run.and_then(|id| started.get(id.as_str())).cloned(),
+            });
             run_ids.push(key);
         };
     if done {
@@ -962,19 +977,19 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
         }
     }
 
-    Some(json!({
-        "revision": digest((&controls_revision, &run_ids)),
-        "controls_revision": controls_revision,
-        "waiting": wait.len() + visible_plugins,
-        "done": resolved.len(),
-        "showing_done": done,
-        "loaded": loaded,
-        "preview": selected.is_some(),
-        "has_plugin_rows": !done && visible_plugins > 0,
-        "count": run_ids.len(),
-        "start": 0,
-        "rows": rows,
-    }))
+    Some(InboxListState {
+        revision: digest((&controls_revision, &run_ids)),
+        controls_revision,
+        waiting: wait.len() + visible_plugins,
+        done: resolved.len(),
+        showing_done: done,
+        loaded,
+        preview: selected.is_some(),
+        has_plugin_rows: !done && visible_plugins > 0,
+        count: run_ids.len(),
+        start: 0,
+        rows,
+    })
 }
 
 pub(in crate::shell::luau_root) enum InboxPreviewTarget {
@@ -1053,7 +1068,7 @@ pub(in crate::shell::luau_root) fn inbox_preview_run_state(
 fn capture_inbox_preview(
     state: &RuneShellState,
     compact: bool,
-) -> Option<Value> {
+) -> Option<InboxPreviewState> {
     let (done, item, project, target) = resolve_inbox_preview(state, compact)?;
     let (id, title, caption) = match &target {
         InboxPreviewTarget::Waiting(i) => (&i.id, &i.title, ""),
@@ -1064,17 +1079,15 @@ fn capture_inbox_preview(
     };
     let run = target.run_id();
     let (open_run, reply) = inbox_preview_run_state(state, &target);
-    let answers: Vec<Value> = match &target {
+    let answers: Vec<InboxPreviewAnswer> = match &target {
         InboxPreviewTarget::Plugin { owner, item } => item
             .actions
             .iter()
             .enumerate()
-            .map(|(index, action)| {
-                json!({
-                    "id": digest((owner, &item.id, index, action)),
-                    "label": display(&action.label, 124),
-                    "primary": action.primary,
-                })
+            .map(|(index, action)| InboxPreviewAnswer {
+                id: digest((owner, &item.id, index, action)),
+                label: display(&action.label, 124),
+                primary: action.primary,
             })
             .collect(),
         _ => Vec::new(),
@@ -1082,15 +1095,23 @@ fn capture_inbox_preview(
     let can_send = reply
         && (!state.composer_text().trim().is_empty()
             || !state.composer_images.is_empty());
-    Some(json!({
-        "revision": digest((done, item.as_deref(), &project, id, run, &answers, compact)),
-        "title": display(title, 156),
-        "caption": display(caption, 190),
-        "can_open_run": open_run.is_some(),
-        "has_reply": reply,
-        "can_send": can_send,
-        "answers": answers,
-    }))
+    Some(InboxPreviewState {
+        revision: digest((
+            done,
+            item.as_deref(),
+            &project,
+            id,
+            run,
+            &answers,
+            compact,
+        )),
+        title: display(title, 156),
+        caption: display(caption, 190),
+        can_open_run: open_run.is_some(),
+        has_reply: reply,
+        can_send,
+        answers,
+    })
 }
 
 pub(in crate::shell::luau_root) struct PluginChatsLive {
@@ -1133,7 +1154,9 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
         && let Some(entries) = raw_entries
         && let Some(found) = entries.iter().find(|e| {
             str_field(e, "name") == Some(entry_name)
-                && requested_id.is_none_or(|w| plugin_entry_id(e) == w)
+                && requested_id.is_none_or(|w| {
+                    super::plugin_details::plugin_entry_id(e) == w
+                })
         })
         && found
             .get("app")
@@ -1210,7 +1233,9 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
     })
 }
 
-fn capture_plugin_chats(workspace: &HeadlessWorkspace) -> Option<Value> {
+fn capture_plugin_chats(
+    workspace: &HeadlessWorkspace,
+) -> Option<PluginChatsState> {
     let live = resolve_plugin_chats(workspace)?;
     let notice = if !live.can_write_plugin {
         Some("Plugin writing is unavailable.")
@@ -1228,43 +1253,44 @@ fn capture_plugin_chats(workspace: &HeadlessWorkspace) -> Option<Value> {
     } else {
         String::new()
     };
-    let scopes: Vec<Value> = live
+    let scopes: Vec<PluginChatScope> = live
         .scopes
         .iter()
-        .map(|(id, label)| {
-            json!({
-                "id": id,
-                "label": label,
-                "selected": selected_scope == *id,
-            })
+        .map(|(id, label)| PluginChatScope {
+            id: id.clone(),
+            label: label.clone(),
+            selected: selected_scope == *id,
         })
         .collect();
     let own_id = live.own_project.as_deref().unwrap_or_default();
-    let chats: Vec<Value> = live
+    let chats: Vec<PluginChatRow> = live
         .chats
         .iter()
-        .map(|(run_id, title, is_live)| {
-            json!({
-                "run_id": run_id,
-                "revision": digest((run_id.as_str(), own_id, title, *is_live)),
-                "title": display(title, 160),
-                "live": *is_live,
-            })
+        .map(|(run_id, title, is_live)| PluginChatRow {
+            run_id: run_id.clone(),
+            revision: digest((run_id.as_str(), own_id, title, *is_live)),
+            title: display(title, 160),
+            live: *is_live,
         })
         .collect();
-    Some(json!({
-        "revision": digest((
-            &entry, &selected_scope, &scopes, &chats,
-            live.can_write_plugin, live.workspace_available, notice,
+    Some(PluginChatsState {
+        revision: digest((
+            &entry,
+            &selected_scope,
+            &scopes,
+            &chats,
+            live.can_write_plugin,
+            live.workspace_available,
+            notice,
         )),
-        "entry": entry,
-        "selected_scope": selected_scope,
-        "scopes": scopes,
-        "chats": chats,
-        "can_write_plugin": live.can_write_plugin,
-        "workspace_available": live.workspace_available,
-        "notice": notice,
-    }))
+        entry,
+        selected_scope,
+        scopes,
+        chats,
+        can_write_plugin: live.can_write_plugin,
+        workspace_available: live.workspace_available,
+        notice,
+    })
 }
 
 pub(in crate::shell::luau_root) fn managed_plugin_builds(
@@ -1305,7 +1331,7 @@ pub(in crate::shell::luau_root) fn directory_package_revision(
 struct DirectoryRows {
     seen: BTreeSet<String>,
     ids: Vec<String>,
-    values: Vec<Value>,
+    values: Vec<PluginDirectoryRow>,
 }
 
 impl DirectoryRows {
@@ -1313,9 +1339,12 @@ impl DirectoryRows {
         self.seen.contains(id)
     }
 
-    fn push(&mut self, id: String, item: Value) {
+    fn push(&mut self, id: String, item: PluginDirectoryItem) {
         if self.seen.insert(id.clone()) {
-            self.values.push(json!({ "id": id, "item": item }));
+            self.values.push(PluginDirectoryRow {
+                id: id.clone(),
+                item,
+            });
             self.ids.push(id);
         }
     }
@@ -1323,7 +1352,9 @@ impl DirectoryRows {
     fn heading(&mut self, label: &str) {
         self.push(
             digest(("heading", label)),
-            json!({ "kind": "heading", "label": label }),
+            PluginDirectoryItem::Heading {
+                label: label.to_owned(),
+            },
         );
     }
 }
@@ -1331,7 +1362,7 @@ impl DirectoryRows {
 fn capture_plugin_directory(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<PluginDirectoryState> {
     if !matches!(workspace.route(), Route::Plugins) {
         return None;
     }
@@ -1371,21 +1402,20 @@ fn capture_plugin_directory(
             }
             rows.push(
                 id,
-                json!({
-                    "kind": "package",
-                    "name": display(&plugin.name, 128),
-                    "description": display(&plugin.summary, 150),
-                    "status": plugin
+                PluginDirectoryItem::Package {
+                    name: display(&plugin.name, 128),
+                    description: display(&plugin.summary, 150),
+                    status: plugin
                         .status_note
                         .as_deref()
                         .map(|n| display(n, 100)),
-                    "enabled": plugin.enabled,
-                    "can_open": route.is_some(),
-                    "can_toggle": plugin.is_luau,
-                    "selected": selected,
-                    "group": group_label,
-                    "revision": revision,
-                }),
+                    enabled: plugin.enabled,
+                    can_open: route.is_some(),
+                    can_toggle: plugin.is_luau,
+                    selected,
+                    group: group_label.map(str::to_owned),
+                    revision,
+                },
             );
         };
 
@@ -1436,23 +1466,25 @@ fn capture_plugin_directory(
     if built_in_count + user_count == 0 {
         rows.push(
             "no-plugins".into(),
-            json!({ "kind": "message", "text": "No plugins" }),
+            PluginDirectoryItem::Message {
+                text: "No plugins".to_owned(),
+            },
         );
     }
 
     let can_write =
         managed.is_some() || catalog.plugins.iter().any(|p| p.name == MANAGER);
 
-    Some(json!({
-        "revision": digest(&rows.ids),
-        "count": rows.values.len(),
-        "start": 0,
-        "rows": rows.values,
-        "can_write": can_write,
-        "built_in_count": built_in_count,
-        "user_count": user_count,
-        "compact": state.is_compact(),
-    }))
+    Some(PluginDirectoryState {
+        revision: digest(&rows.ids),
+        count: rows.values.len(),
+        start: 0,
+        rows: rows.values,
+        can_write,
+        built_in_count,
+        user_count,
+        compact: state.is_compact(),
+    })
 }
 
 pub(in crate::shell::luau_root) fn directory_plugin_route(
@@ -1489,17 +1521,19 @@ fn push_directory_role_rows(
     for role in roles {
         rows.push(
             digest(("role-slot", &role.slot)),
-            json!({ "kind": "heading", "label": role.slot }),
+            PluginDirectoryItem::Heading {
+                label: role.slot.clone(),
+            },
         );
         for candidate in role.candidates {
+            let preferred = role.preferred == candidate;
             rows.push(
                 digest(("role", &role.slot, &candidate)),
-                json!({
-                    "kind": "role_choice",
-                    "slot": role.slot,
-                    "candidate": candidate,
-                    "preferred": role.preferred == candidate,
-                }),
+                PluginDirectoryItem::RoleChoice {
+                    slot: role.slot.clone(),
+                    candidate,
+                    preferred,
+                },
             );
         }
     }
@@ -1508,36 +1542,25 @@ fn push_directory_role_rows(
         if policy.effective.is_none() {
             rows.push(
                 "title-policy-unavailable".into(),
-                json!({
-                    "kind": "message",
-                    "text": "Preferred title policy is unavailable.",
-                }),
+                PluginDirectoryItem::Message {
+                    text: "Preferred title policy is unavailable.".to_owned(),
+                },
             );
         }
         for package in policy.candidates {
+            let preferred = policy.effective.as_ref() == Some(&package);
             rows.push(
                 digest(("title-policy", &package)),
-                json!({
-                    "kind": "title_choice",
-                    "package": package,
-                    "preferred": policy.effective.as_ref() == Some(&package),
-                }),
+                PluginDirectoryItem::TitleChoice { package, preferred },
             );
         }
         if policy.preferred.is_some() {
             rows.push(
                 "title-policy-reset".into(),
-                json!({ "kind": "title_reset" }),
+                PluginDirectoryItem::TitleReset,
             );
         }
     }
-}
-
-fn plugin_entry_id(entry: &Value) -> String {
-    digest((
-        str_field(entry, "name").unwrap_or_default(),
-        str_field(entry, "version").unwrap_or_default(),
-    ))
 }
 
 fn count_opt(n: usize) -> Option<String> {
@@ -1555,7 +1578,7 @@ fn capture_phone_list(
     state: &RuneShellState,
     navigation: &NavigationSnapshot,
     project: Option<&str>,
-) -> Option<Value> {
+) -> Option<PhoneListState> {
     let (kind, key) = match navigation.route {
         heiko_ui_client::route::Route::Runs => ("runs", "phone-runs"),
         heiko_ui_client::route::Route::More => ("more", "phone-more"),
@@ -1613,10 +1636,10 @@ fn capture_phone_list(
             contributions_by(state, points::EVERYWHERE, &AtApp),
         );
     }
-    Some(json!({
-        "kind": kind,
-        "page": sb.into_page(key, project),
-    }))
+    Some(PhoneListState {
+        kind,
+        page: sb.into_page(key, project),
+    })
 }
 
 #[cfg(test)]
@@ -1659,8 +1682,8 @@ mod tests {
             )]),
         });
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["title"], "Memory");
-        assert_eq!(nav["tab"], "more");
+        assert_eq!(nav.title, "Memory");
+        assert_eq!(nav.tab, "more");
 
         state.navigate_workspace(Route::Plugin {
             plugin: MANAGER.to_owned(),
@@ -1671,8 +1694,8 @@ mod tests {
             )]),
         });
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["title"], "Suggestions");
-        assert_eq!(nav["tab"], "more");
+        assert_eq!(nav.title, "Suggestions");
+        assert_eq!(nav.tab, "more");
 
         state.navigate_workspace(Route::Plugin {
             plugin: "heiko-mcp".to_owned(),
@@ -1680,20 +1703,25 @@ mod tests {
             params: BTreeMap::from([("project".to_owned(), "work".to_owned())]),
         });
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["title"], "MCP servers");
-        assert_eq!(nav["tab"], "more");
+        assert_eq!(nav.title, "Servers");
+        assert_eq!(nav.tab, "more");
 
         state.navigate_workspace(Route::Plugin {
-            plugin: "heiko-issues".to_owned(),
-            page: "graph".to_owned(),
-            params: BTreeMap::from([("project".to_owned(), "work".to_owned())]),
+            plugin: MANAGER.to_owned(),
+            page: MANAGER_PAGE.to_owned(),
+            params: BTreeMap::from([
+                (ENTRY.to_owned(), "heiko-issues".to_owned()),
+                ("page".to_owned(), "board".to_owned()),
+                ("view".to_owned(), "graph".to_owned()),
+                ("project".to_owned(), "work".to_owned()),
+            ]),
         });
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["tab"], "issues");
+        assert_eq!(nav.tab, "issues");
 
         state.navigate_workspace(Route::Repositories);
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["tab"], "more");
+        assert_eq!(nav.tab, "more");
 
         let mut run = RunView::new(
             RunId("retry-after".into()),
@@ -1709,9 +1737,9 @@ mod tests {
         );
         state.navigate_workspace(Route::Run(RunId("retry-after".into())));
         let nav = capture_phone_navigation(&state);
-        assert_eq!(nav["title"], "retry-after");
-        assert_eq!(nav["tab"], "runs");
-        assert_eq!(nav["has_run_banners"], false);
+        assert_eq!(nav.title, "retry-after");
+        assert_eq!(nav.tab, "runs");
+        assert!(!nav.has_run_banners);
     }
 
     #[test]
@@ -1728,13 +1756,12 @@ mod tests {
             .expect("navigation snapshot");
         let list = capture_phone_list(&state, &nav, Some("work"))
             .expect("phone more list");
-        let rows = list["page"]["rows"].as_array().expect("rows array");
         assert!(
-            !rows.iter().any(|row| {
-                row["label"]
-                    .as_str()
-                    .is_some_and(|l| l.eq_ignore_ascii_case("Issues"))
-            }),
+            !list
+                .page
+                .rows
+                .iter()
+                .any(|row| row.label.eq_ignore_ascii_case("Issues")),
             "phone More list must not duplicate the Issues bottom tab"
         );
     }

@@ -8,6 +8,7 @@
 pub mod agents;
 pub mod issues;
 pub mod models;
+pub mod nav;
 pub mod plugin_details;
 pub mod review;
 pub mod run;
