@@ -37,7 +37,6 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     attention::Attention,
-    client_navigation::NavigationSnapshot,
     plugins::registry,
     project_workspace::WorkspaceSidebarIndicator,
     route::{Route, Tab as WorkspaceTab},
@@ -84,10 +83,10 @@ pub(in crate::shell::luau_root) type PluginBuildMeta<'a> =
 pub(super) fn populate(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
-    navigation: &NavigationSnapshot,
+    route: &heiko_ui_client::route::Route,
+    project: Option<&str>,
 ) {
     let compact = phone_layout(state);
-    let project = navigation.project.as_deref();
     let (active_work, history, plugin_chats, plugin_directory) = state
         .with_workspace(|ws| {
             (
@@ -109,7 +108,7 @@ pub(super) fn populate(
     insert_opt(
         map,
         "phone_list",
-        capture_phone_list(state, navigation, project),
+        capture_phone_list(state, route, project),
     );
     insert_opt(map, "inbox_list", capture_inbox_list(state, compact));
     insert_opt(map, "inbox_preview", capture_inbox_preview(state, compact));
@@ -1576,10 +1575,10 @@ pub(in crate::shell::luau_root) fn address_id(
 
 fn capture_phone_list(
     state: &RuneShellState,
-    navigation: &NavigationSnapshot,
+    route: &heiko_ui_client::route::Route,
     project: Option<&str>,
 ) -> Option<PhoneListState> {
-    let (kind, key) = match navigation.route {
+    let (kind, key) = match route {
         heiko_ui_client::route::Route::Runs => ("runs", "phone-runs"),
         heiko_ui_client::route::Route::More => ("more", "phone-more"),
         _ => return None,
@@ -1746,15 +1745,8 @@ mod tests {
     fn phone_more_list_excludes_issues_duplicate() {
         let mut state = phone_state();
         state.navigate_workspace(Route::More);
-        let nav = state
-            .with_workspace(|ws| {
-                ws.client_navigation(
-                    std::num::NonZeroUsize::new(50).unwrap(),
-                    None,
-                )
-            })
-            .expect("navigation snapshot");
-        let list = capture_phone_list(&state, &nav, Some("work"))
+        let route = heiko_ui_client::route::Route::More;
+        let list = capture_phone_list(&state, &route, Some("work"))
             .expect("phone more list");
         assert!(
             !list

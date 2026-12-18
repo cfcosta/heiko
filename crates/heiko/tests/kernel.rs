@@ -128,11 +128,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root setup state projects heiko-phones setup steps",
     ),
     (
-        "heiko-ui-rune/src/shell/mcp_summary.rs",
-        "heiko_mcp",
-        "MCP summary projects configured servers from heiko-mcp",
-    ),
-    (
         "heiko-ui-rune/src/shell/search.rs",
         "heiko_phones",
         "shell search routes to the heiko-phones plugin surface",

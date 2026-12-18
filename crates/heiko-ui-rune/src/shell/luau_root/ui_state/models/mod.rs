@@ -3,7 +3,6 @@
 
 use std::sync::Mutex;
 
-use heiko_ui_state::client_navigation::NavigationSnapshot;
 use serde_json::{Map, Value};
 
 use super::insert_view;
@@ -60,9 +59,8 @@ fn populate_oauth<P: OAuthProvider>(
 pub(super) fn populate(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
-    navigation: &NavigationSnapshot,
+    project: Option<&str>,
 ) {
-    let project = navigation.project.as_deref();
     let route = state.with_workspace(|ws| ws.route().clone());
     let has_accounts =
         models_page::Accounts::capture(state, &route, project).is_some();

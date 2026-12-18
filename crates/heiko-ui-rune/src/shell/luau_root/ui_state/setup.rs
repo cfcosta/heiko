@@ -30,7 +30,6 @@ use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
     catalog::Repo,
-    client_navigation::NavigationSnapshot,
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
     run_display::RunDisplay,
@@ -62,11 +61,7 @@ const MAX_PAIRED: usize = 256;
 const SETUP_PROVIDER_SLOT: &str = "native/setup-provider";
 const SETTINGS_SLOT: &str = "native/plugin-settings";
 
-pub(super) fn populate(
-    state: &RuneShellState,
-    _navigation: &NavigationSnapshot,
-    map: &mut Map<String, Value>,
-) {
+pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
     let model = state.active_model_choice();
     let (
         route,

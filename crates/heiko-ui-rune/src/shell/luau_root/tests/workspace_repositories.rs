@@ -294,17 +294,8 @@ end }
         state.select_workspace_project(&"heiko-agent".into());
         state.navigate_workspace(Route::Repositories);
 
-        let nav = state
-            .with_workspace(|ws| {
-                ws.client_navigation(
-                    std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                    None,
-                )
-            })
-            .expect("navigation");
         let ui_state = super::super::ui_state::capture(
             &state,
-            &nav,
             (width, height),
             false,
         );

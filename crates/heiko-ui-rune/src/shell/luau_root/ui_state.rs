@@ -11,7 +11,6 @@ use heiko_ui_client::bridge::{
     UiStateSnapshot,
     ViewportState,
 };
-use heiko_ui_state::client_navigation::NavigationSnapshot;
 use serde_json::{Map, Value};
 
 use crate::RuneShellState;
@@ -48,7 +47,6 @@ pub(super) fn insert_opt(
 /// Captures the typed direct-bridge state snapshot exposed to Luau as `window.state`.
 pub(super) fn capture(
     state: &RuneShellState,
-    navigation: &NavigationSnapshot,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
 ) -> UiStateSnapshot {
@@ -56,7 +54,7 @@ pub(super) fn capture(
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
     let mut settings_store = Value::Null;
-    state.with_workspace(|ws| {
+    let (route, project, projects) = state.with_workspace(|ws| {
         let catalog_plugins =
             crate::plugins::catalog_plugins(&ws.synced.catalog);
         if !catalog_plugins.is_empty() {
@@ -97,29 +95,33 @@ pub(super) fn capture(
             enabled_plugins_opt = Some(enabled_plugins);
         }
         settings_store = ws.synced.catalog.models.settings.settings_snapshot();
+        let route = heiko_ui_client::route::Route::from(ws.route());
+        let project = ws.active_project_id().map(|id| id.0);
+        let projects = ws
+            .synced
+            .catalog
+            .listed_projects()
+            .map(|p| ProjectSummary {
+                id: p.id.0.clone(),
+                name: p.name.clone(),
+            })
+            .collect();
+        (route, project, projects)
     });
     let mut map = Map::new();
     workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
-    models::populate(&mut map, state, navigation);
+    models::populate(&mut map, state, project.as_deref());
     issues::insert(state, &mut map);
-    setup::populate(state, navigation, &mut map);
-    nav::populate(&mut map, state, navigation);
+    setup::populate(state, &mut map);
+    nav::populate(&mut map, state, &route, project.as_deref());
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
-    let projects = navigation
-        .projects
-        .iter()
-        .map(|p| ProjectSummary {
-            id: p.id.clone(),
-            name: p.name.clone(),
-        })
-        .collect();
     UiStateSnapshot {
-        route: navigation.route.clone(),
-        project: navigation.project.clone(),
+        route,
+        project,
         projects,
         viewport: ViewportState {
             width,
@@ -135,7 +137,6 @@ pub(super) fn capture(
         settings_store,
         project_picker: None,
         search: None,
-        mcp_summary: None,
         agent_form: None,
         issues_graph: None,
         domains,
@@ -144,11 +145,9 @@ pub(super) fn capture(
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_client::{Revision, route::Route};
     use heiko_ui_plugin::PluginValue;
     use heiko_ui_state::{
         catalog::{Catalog, PluginInfo},
-        client_navigation::NavigationSnapshot,
         update::HostUpdate,
     };
     use serde_json::json;
@@ -156,25 +155,10 @@ mod tests {
     use super::capture;
     use crate::RuneShellState;
 
-    fn empty_navigation() -> NavigationSnapshot {
-        NavigationSnapshot {
-            revision: Revision::new("0"),
-            route: Route::Inbox {
-                done: false,
-                item: None,
-            },
-            project: None,
-            projects: Vec::new(),
-            runs: Vec::new(),
-            next: None,
-        }
-    }
-
     #[test]
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
-        let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0), false);
+        let captured = capture(&state, (1280.0, 800.0), false);
         assert!(
             captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -212,8 +196,7 @@ mod tests {
             })),
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
-        let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0), false);
+        let captured = capture(&state, (1280.0, 800.0), false);
         assert_eq!(
             captured.enabled_plugins,
             Some(vec![
@@ -239,8 +222,7 @@ mod tests {
                 }
             }),
         );
-        let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0), false);
+        let captured = capture(&state, (1280.0, 800.0), false);
         let store = &captured.settings_store;
         assert_eq!(store["global"]["app"]["density"], json!("compact"));
         assert_eq!(

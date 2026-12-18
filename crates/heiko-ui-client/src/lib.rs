@@ -12,7 +12,6 @@ pub mod contract;
 pub mod diagnostic;
 pub mod imports;
 pub mod luau_sdk;
-pub mod mcp_summary;
 pub mod oauth_account;
 pub mod operation;
 pub mod plan;

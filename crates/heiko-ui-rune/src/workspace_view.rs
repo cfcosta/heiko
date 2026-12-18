@@ -767,17 +767,6 @@ pub(crate) fn client_workspace_terminal(
     })
 }
 
-pub(crate) fn accepts_client_workspace_terminal(
-    workspace: &HeadlessWorkspace,
-    ui: &BTreeMap<ProjectId, WorkspaceUiState>,
-    terminal: &heiko_ui_client::workspace_terminal::Terminal,
-) -> bool {
-    client_workspace_terminal(workspace, ui)
-        .and_then(|view| view.bind(terminal.action.clone()))
-        .as_ref()
-        == Some(terminal)
-}
-
 impl RuneShellState {
     pub(crate) fn workspace_ui_for(
         &self,

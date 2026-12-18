@@ -23,8 +23,6 @@ pub(crate) use luau_root::{
         setup_helpers::RepositoryOperations,
     },
 };
-mod mcp_summary;
-pub mod navigation;
 pub mod packaged_root;
 mod phone_client;
 #[cfg(test)]

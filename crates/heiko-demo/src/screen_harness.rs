@@ -34,7 +34,6 @@ use heiko_ui_state::{
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
-mod mcp_summary;
 mod phone_lists;
 mod phone_navigation;
 mod project_picker;
@@ -789,12 +788,6 @@ impl RuneSession {
                     .ok_or_else(|| "open requires `screen`".to_owned())?;
                 let phone = self.is_phone();
                 let opened = if let Some(scenario) =
-                    mcp_summary::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(self.runner.state_mut(), phone);
-                    true
-                } else if let Some(scenario) =
                     phone_lists::Scenario::parse(screen)
                 {
                     self.ensure_packaged_fixture_root()?;

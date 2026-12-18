@@ -161,18 +161,8 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
-    let nav = state
-        .with_workspace(|ws| {
-            ws.client_navigation(
-                std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                None,
-            )
-        })
-        .expect("navigation");
-    serde_json::to_value(super::super::ui_state::capture(
-        state, &nav, size, false,
-    ))
-    .expect("ui_state")
+    serde_json::to_value(super::super::ui_state::capture(state, size, false))
+        .expect("ui_state")
 }
 
 /// The word each of the two seeded runs' rows carries.

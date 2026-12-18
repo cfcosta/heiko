@@ -70,20 +70,8 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     // Single submit through ui_dispatch::apply produces exactly 1 Say;
     // re-applying with the same draft_version is rejected as stale.
     let capture_submit = |state: &RuneShellState| {
-        let nav = state
-            .with_workspace(|ws| {
-                ws.client_navigation(
-                    std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                    None,
-                )
-            })
-            .expect("nav");
-        let ui_state = super::super::ui_state::capture(
-            state,
-            &nav,
-            (1280.0, 800.0),
-            false,
-        );
+        let ui_state =
+            super::super::ui_state::capture(state, (1280.0, 800.0), false);
         let submit =
             ui_state.domain("composer_submit").expect("composer_submit");
         (

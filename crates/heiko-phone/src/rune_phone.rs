@@ -1986,7 +1986,7 @@ mod tests {
                 phone_id,
                 phone_stamp,
             );
-            let synced = &mut *ws.synced;
+            let synced = &mut ws.synced;
             synced.crdt.project_ui(&mut synced.ui_state);
             ((), Vec::new())
         });
@@ -2288,7 +2288,7 @@ mod tests {
                             rid,
                             stamp,
                         );
-                        let synced = &mut *ws.synced;
+                        let synced = &mut ws.synced;
                         synced.crdt.project_ui(&mut synced.ui_state);
                         ((), Vec::new())
                     });

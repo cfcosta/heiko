@@ -3,7 +3,6 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    num::NonZeroUsize,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -22,13 +21,11 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::sp,
 };
-use heiko_ui_state::client_navigation::{MAX_RUN_PAGE, NavigationSnapshot};
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, Key, Tx, col, row, text};
 
 use super::{
     ContentFrame,
-    navigation::KnownPages,
     project_picker,
     root::{ActiveRoot, Prepared, Render},
     search,
@@ -503,7 +500,6 @@ impl NativeMounts {
 
 #[derive(PartialEq)]
 struct Input {
-    navigation: NavigationSnapshot,
     run_header: Option<heiko_ui_client::common::RunHeaderRead>,
     // 11 unmigrated B8b slices:
     plugin_details_settings:
@@ -511,7 +507,6 @@ struct Input {
     // Core / non-migrated slices:
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
-    mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
     search: Option<search::Snapshot>,
     project_picker: heiko_ui_client::project_picker::View,
     native_diff: Option<native_diff::Projection>,
@@ -589,7 +584,6 @@ macro_rules! impl_typed_window_props {
 
                 let (width, height) = self.input.viewport;
                 let mut map = serializer.serialize_map(None)?;
-                map.serialize_entry("navigation", &self.input.navigation)?;
                 map.serialize_entry("project_pages", &[(); 0])?;
                 map.serialize_entry(
                     "project_picker",
@@ -661,7 +655,6 @@ impl_typed_window_props!(
     run_header,
     workspace_repositories,
     workspace_terminal,
-    mcp_summary,
 );
 
 const DEDICATED_STATE_KEYS: &[&str] = &[
@@ -748,21 +741,13 @@ impl Input {
         let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
         let (
-            navigation,
             route,
             run_header,
             selected_run_id,
             workspace_repositories,
             workspace_terminal,
-            mcp_summary,
             native_diff,
         ) = state.with_workspace(|workspace| {
-            let navigation = workspace
-                .client_navigation(
-                    NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                    None,
-                )
-                .expect("initial navigation snapshot");
             let selected_run = workspace.selected_client_run();
             let run_header = client_run_header(
                 workspace,
@@ -773,7 +758,6 @@ impl Input {
             let native_diff =
                 native_diff::Projection::capture(state, workspace);
             (
-                navigation,
                 workspace.route().clone(),
                 run_header,
                 selected_run_id,
@@ -790,11 +774,9 @@ impl Input {
                         )
                     })
                     .flatten(),
-                super::mcp_summary::capture(state, workspace),
                 native_diff,
             )
         });
-        let project = navigation.project.as_deref();
         capture_slices!(state, compact;
             state: [
                 issues_board_slot = native_slots::issues_board::IssuesBoard,
@@ -829,12 +811,8 @@ impl Input {
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let mut ui_state = ui_state::capture(
-            state,
-            &navigation,
-            viewport,
-            ctx.inspector_drawer_open,
-        );
+        let mut ui_state =
+            ui_state::capture(state, viewport, ctx.inspector_drawer_open);
         client_surfaces.populate_state(&mut ui_state);
         let search = search::Snapshot::capture(
             state,
@@ -849,9 +827,8 @@ impl Input {
         );
         ui_state.project_picker = Some(project_picker.clone());
         ui_state.search = search.as_ref().map(|s| s.view.clone());
-        ui_state.mcp_summary = mcp_summary.clone();
-        let dedicated_plugin_route = mcp_summary.is_some()
-            || client_surfaces.has_dedicated_plugin_route()
+        let dedicated_plugin_route = client_surfaces
+            .has_dedicated_plugin_route()
             || DEDICATED_STATE_KEYS
                 .iter()
                 .any(|key| ui_state.contains_domain(key))
@@ -862,6 +839,7 @@ impl Input {
                     .and_then(serde_json::Value::as_str)
                     == Some(*placement)
             });
+        let project = ui_state.project.as_deref();
         let settings_slot = (!dedicated_plugin_route)
             .then(|| {
                 native_slots::settings::Page::capture(state, &route, project)
@@ -875,12 +853,10 @@ impl Input {
                 state, &route, project,
             );
         Self {
-            navigation,
             run_header,
             plugin_details_settings,
             workspace_repositories,
             workspace_terminal,
-            mcp_summary,
             search,
             project_picker,
             native_diff,
@@ -1180,9 +1156,8 @@ impl Live {
         }
         if let Some(previous) = &self.input {
             let changed_project =
-                previous.navigation.project != input.navigation.project;
-            if changed_project
-                || previous.navigation.route != input.navigation.route
+                previous.ui_state.project != input.ui_state.project;
+            if changed_project || previous.ui_state.route != input.ui_state.route
             {
                 self.suspend_overlays();
                 self.viewports.retain(|key, _| {
@@ -1209,7 +1184,7 @@ impl Live {
             self.overlay_changed = true;
         }
         if self.input.as_ref().is_some_and(|previous| {
-            previous.navigation.project != input.navigation.project
+            previous.ui_state.project != input.ui_state.project
         }) {
             self.expire_frame();
         }
@@ -1426,7 +1401,7 @@ impl Live {
                 )
             }))
             || (matches!(
-                input.navigation.route,
+                input.ui_state.route,
                 heiko_ui_client::route::Route::Setup { .. }
             ) && frame.body.is_some())
         {
@@ -1443,7 +1418,7 @@ impl Live {
             .map_err(|error| shortcut_failure(error.clone()))?;
         let selected =
             Specification::select(specs, &frame).map_err(shortcut_failure)?;
-        let project = &input.navigation.project;
+        let project = &input.ui_state.project;
         if self
             .rendered
             .as_ref()
@@ -2217,7 +2192,7 @@ impl Live {
                 && self.input.as_ref().is_some_and(|input| {
                     state.with_workspace(|workspace| {
                         heiko_ui_client::route::Route::from(workspace.route())
-                            == input.navigation.route
+                            == input.ui_state.route
                     })
                 })
                 && let Some(handle) = self
@@ -2671,15 +2646,14 @@ impl Live {
         }) {
             return;
         }
-        let pages = KnownPages::new();
-        let _ = state.activate_navigation(
-            &mut self.dispatcher,
-            &self.registry,
-            &current.owner,
-            &event,
-            &pages,
-            |_| unreachable!("root navigation uses direct bindings"),
-        );
+        if let Some(effect) = self.registry.resolve(&owner, handle).cloned() {
+            let Target::Direct(effect) = effect else {
+                return;
+            };
+            if self.activate_direct(&owner, &event, &effect) {
+                apply_navigation_effect(state, &effect);
+            }
+        }
         self.sync_account_trackers(state);
     }
 
@@ -2722,12 +2696,12 @@ impl Live {
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
-                        == input.navigation.route
+                        == input.ui_state.route
                         && workspace
                             .active_project_id()
                             .as_ref()
                             .map(|id| id.as_str())
-                            == input.navigation.project.as_deref()
+                            == input.ui_state.project.as_deref()
                 })
             })
     }
@@ -2772,6 +2746,55 @@ impl Live {
         }
         self.overlays.pop();
         self.overlay_changed = true;
+    }
+}
+
+impl RuneShellState {
+    pub(crate) fn supports_client_workspace_terminal(&self) -> bool {
+        !cfg!(any(target_os = "android", target_os = "ios"))
+            && !self.phone_preview
+            && !self.layout().is_phone()
+            && self.remote_connection.is_none()
+    }
+}
+
+fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
+    use heiko_ui_state::route::{Route as StateRoute, Tab as StateTab};
+    match effect {
+        Effect::Navigate(route) => {
+            let setup: Vec<_> = crate::plugins::plugin_setup_meta(state)
+                .into_iter()
+                .filter(|entry| !entry.disabled)
+                .map(|entry| entry.step)
+                .collect();
+            if let Ok(target) = StateRoute::from_client(route.clone(), &setup) {
+                state.navigate_workspace(target);
+            }
+        }
+        Effect::Back => {
+            state.workspace_back();
+        }
+        Effect::SelectProject(project) => {
+            state.apply(crate::ShellAction::SelectProject(project.clone()));
+        }
+        Effect::SwitchTab(tab) => {
+            let tab = match tab {
+                heiko_ui_client::route::Tab::Inbox => StateTab::Inbox,
+                heiko_ui_client::route::Tab::Runs => StateTab::Runs,
+                heiko_ui_client::route::Tab::Issues => StateTab::Issues,
+                heiko_ui_client::route::Tab::More => StateTab::More,
+            };
+            state.switch_workspace_tab(tab);
+        }
+        Effect::LocalWorkspace(select) => {
+            let _ = state.dispatch_client_workspace_filter(select);
+        }
+        Effect::DesktopWorkspaceTerminal(binding) => {
+            if state.supports_client_workspace_terminal() {
+                let _ = state.dispatch_client_workspace_terminal(binding);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2821,11 +2844,16 @@ local ui = require("heiko").ui
 return ui.root {{ id = "window", render = function(view, nav, body, children)
     assert(view.viewport.width >= 390 and view.viewport.height > 0)
     local controls = {{ ui.button("Layout back", nav.back()) }}
-    for _, project in ipairs(view.navigation.projects) do
+    for _, project in ipairs(view.state.projects or {{}}) do
         table.insert(controls, ui.button(project.name, nav.project(project.id)))
     end
-    for _, run in ipairs(view.navigation.runs) do
-        table.insert(controls, ui.button(run.title, nav.run(run.id)))
+    local sb = view.state.sidebar or view.state.phone_drawer
+    if sb and sb.rows then
+        for _, row in ipairs(sb.rows) do
+            if row.kind and row.kind.kind == "run" then
+                table.insert(controls, ui.button(row.label, nav.run(row.kind.id)))
+            end
+        end
     end
     local bar = ui.row(controls)
     local content = children["native/run-footer"] or ui.stack({{}})
@@ -3190,94 +3218,6 @@ end }
     }
 
     #[test]
-    fn navigation_header_work_one_button_root_reuses_the_workspace_view() {
-        use heiko_ui_state::view::Item;
-
-        let mut state = workspace(390.0);
-        state.update_workspace(|workspace| {
-            for n in 0..1024 {
-                let mut run = RunView::new(
-                    RunId(format!("extra-{n:05}").into()),
-                    format!("Work {n}"),
-                    "coder",
-                    "model",
-                )
-                .started("2026-12-01")
-                .in_project("work", "work");
-                if n == 0 {
-                    run.items
-                        .push(Item::Text("PRIVATE TRANSCRIPT".repeat(200)));
-                }
-                workspace.synced.runs.push(run);
-            }
-            ((), Vec::new())
-        });
-        let mut roots = Roots::default();
-        roots
-            .register_luau(
-                identity("navigation-work"),
-                1,
-                BTreeMap::from([(
-                    "client".into(),
-                    r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(window, nav)
-    local first = assert(window.navigation.runs[1])
-    assert(#window.navigation.runs == 50 and first.items == nil)
-    return ui.stack({ ui.button("One control", nav.run(first.id), "one") })
-end }
-"#
-                    .to_owned(),
-                )]),
-                "client".into(),
-            )
-            .unwrap();
-        let mut runner = RuneScreenRunner::with_root(
-            state,
-            (390.0, 844.0),
-            &roots,
-            &choice("navigation-work"),
-        )
-        .unwrap();
-        let shown = |runner: &RuneScreenRunner| {
-            let elements = runner.elements();
-            assert!(
-                elements.iter().any(|element| !element.exiting
-                    && element.role == "button"
-                    && element.label.as_deref() == Some("One control")),
-                "elements: {:?}",
-                elements
-                    .iter()
-                    .filter_map(|e| e.text.as_deref().or(e.label.as_deref()))
-                    .collect::<Vec<_>>()
-            );
-        };
-        shown(&runner);
-        let initial = runner
-            .state()
-            .with_workspace(|workspace| workspace.navigation_work());
-        assert_eq!(initial.builds, 1);
-        assert_eq!(initial.source_visits, 1026);
-        assert_eq!(initial.headers, 1025);
-        assert!(initial.canonical_bytes > 20_000);
-        for width in [420.0, 720.0, 1100.0, 1440.0] {
-            runner.resize(width, 844.0);
-            shown(&runner);
-        }
-        let rendered = runner
-            .state()
-            .with_workspace(|workspace| workspace.navigation_work());
-        assert!(rendered.rows > initial.rows);
-        assert_eq!(
-            rendered,
-            heiko_ui_state::client_navigation::NavigationWork {
-                rows: rendered.rows,
-                ..initial
-            }
-        );
-    }
-
-    #[test]
     fn client_first_root_real_navigation_at_every_breakpoint() {
         let mut roots = Roots::default();
         package(&mut roots, "above", 1, "ui.with_header(bar, content)");
@@ -3577,7 +3517,6 @@ end }
     mod direct_bridge;
     mod harness;
     mod management_ownership;
-    mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
     mod overlay_focus;
