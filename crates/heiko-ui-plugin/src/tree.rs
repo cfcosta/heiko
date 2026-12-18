@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_client::plan::{
+    Alignment,
     BindingRef,
     ButtonVariant,
     Coordinate,
@@ -15,6 +16,7 @@ use heiko_ui_client::plan::{
     MountToken,
     Node as PlanNode,
     NodeKey,
+    Spacing,
     Style,
     Surface,
     TextHierarchy,
@@ -972,14 +974,23 @@ impl<'a> PieceLowerer<'a> {
                     }
                 }
             }
-            "text" | "rich" | "say" | "empty" | "marked" => {
+            "text" | "say" | "empty" | "marked" => {
                 text_node(str_field(obj, "text"))
             }
-            "mono" | "num" => styled_text(
+            "rich" => PlanNode::Prose {
+                key: None,
+                markdown: str_field(obj, "text"),
+            },
+            "mono" => styled_text(
                 str_field(obj, "text"),
                 Some(TextHierarchy::Mono),
                 None,
             ),
+            "num" => PlanNode::Badge {
+                key: None,
+                text: str_field(obj, "text"),
+                hot: false,
+            },
             "heading" => styled_text(
                 str_field(obj, "text"),
                 Some(TextHierarchy::Heading),
@@ -1068,10 +1079,16 @@ impl<'a> PieceLowerer<'a> {
                     _ => Some(ButtonVariant::Secondary),
                 };
                 let disabled = obj.get("disabled").and_then(Value::as_bool);
+                let icon = obj
+                    .get("icon")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
                 PlanNode::Styled {
                     style: Style {
                         variant,
                         disabled,
+                        icon,
                         ..Default::default()
                     },
                     content: Box::new(PlanNode::Button {
@@ -1210,19 +1227,44 @@ impl<'a> PieceLowerer<'a> {
             }
             "section" => {
                 let mut children = Vec::new();
+                let open =
+                    obj.get("open").and_then(Value::as_bool).unwrap_or(true);
+                let chevron = if open { "down" } else { "chevron" };
+                let mut lead_children = vec![PlanNode::Styled {
+                    style: Style {
+                        icon: Some(chevron.to_owned()),
+                        ..Default::default()
+                    },
+                    content: Box::new(text_node(String::new())),
+                }];
                 let title = str_field(obj, "title");
                 if !title.is_empty() {
-                    children.push(styled_text(
+                    lead_children.push(styled_text(
                         title,
                         Some(TextHierarchy::Heading),
                         None,
                     ));
                 }
                 if let Some(lead) = obj.get("lead") {
-                    children.extend(self.lower_list(lead, next));
+                    lead_children.extend(self.lower_list(lead, next));
                 }
+                children.push(PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Center),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children: lead_children,
+                    }),
+                });
                 if let Some(body) = obj.get("children") {
-                    children.extend(self.lower_list(body, next));
+                    let body_nodes = self.lower_list(body, next);
+                    if !body_nodes.is_empty() {
+                        children.push(PlanNode::Rule { key: None });
+                        children.extend(body_nodes);
+                    }
                 }
                 PlanNode::Stack {
                     key: None,
@@ -1249,7 +1291,9 @@ impl<'a> PieceLowerer<'a> {
             }
             "header" => {
                 let mut children = Vec::new();
-                if let Some(title) = obj.get("title").and_then(Value::as_str) {
+                if let Some(title) = obj.get("title").and_then(Value::as_str)
+                    && !title.is_empty()
+                {
                     children.push(styled_text(
                         title.to_owned(),
                         Some(TextHierarchy::Title),
@@ -1262,39 +1306,83 @@ impl<'a> PieceLowerer<'a> {
                 if let Some(right) =
                     obj.get("right").or_else(|| obj.get("actions"))
                 {
-                    children.extend(self.lower_list(right, next));
+                    let actions = self.lower_list(right, next);
+                    if !actions.is_empty() {
+                        children.push(spacer_node());
+                        children.extend(actions);
+                    }
                 }
-                PlanNode::Stack {
-                    key: None,
-                    children,
+                PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Center),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children,
+                    }),
                 }
             }
             "table" => {
+                let widths: Option<Vec<f64>> = obj
+                    .get("widths")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|v| v.as_f64().unwrap_or(1.0).max(0.1))
+                            .collect()
+                    })
+                    .filter(|ws: &Vec<f64>| !ws.is_empty());
                 let mut rows = Vec::new();
                 if let Some(head) = obj.get("head").and_then(Value::as_array)
                     && !head.is_empty()
                 {
                     let cells = head
                         .iter()
-                        .map(|h| {
-                            styled_text(
+                        .enumerate()
+                        .map(|(col_idx, h)| {
+                            let label = styled_text(
                                 h.as_str().unwrap_or_default().to_owned(),
                                 Some(TextHierarchy::Caption),
                                 None,
-                            )
+                            );
+                            table_cell(label, widths.as_deref(), col_idx)
                         })
                         .collect();
-                    rows.push(PlanNode::Row {
-                        key: None,
-                        children: cells,
+                    rows.push(PlanNode::Styled {
+                        style: Style {
+                            surface: Some(Surface::TableHead),
+                            align: Some(Alignment::Center),
+                            spacing: Some(Spacing::Normal),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Row {
+                            key: None,
+                            children: cells,
+                        }),
                     });
                 }
                 if let Some(body) = obj.get("rows").and_then(Value::as_array) {
                     for row in body.iter().take(MAX_CHILDREN) {
-                        let cells = self.lower_list(row, next);
-                        rows.push(PlanNode::Stack {
-                            key: None,
-                            children: cells,
+                        let cells = self
+                            .lower_list(row, next)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(col_idx, cell)| {
+                                table_cell(cell, widths.as_deref(), col_idx)
+                            })
+                            .collect();
+                        rows.push(PlanNode::Styled {
+                            style: Style {
+                                align: Some(Alignment::Start),
+                                spacing: Some(Spacing::Normal),
+                                ..Default::default()
+                            },
+                            content: Box::new(PlanNode::Row {
+                                key: None,
+                                children: cells,
+                            }),
                         });
                     }
                 }
@@ -1533,7 +1621,45 @@ impl<'a> PieceLowerer<'a> {
                     edges,
                 }
             }
-            "status" | "step" | "rule_row" | "server" | "change" | "note" => {
+            "status" => {
+                let mark = obj
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let count = obj.get("count").and_then(|v| {
+                    v.as_u64()
+                        .map(|n| n.to_string())
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                        .or_else(|| {
+                            v.as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                        })
+                });
+                let label = obj
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let text = match (count, label) {
+                    (Some(c), Some(l)) if !l.contains(&c) => {
+                        format!("{c} {l}")
+                    }
+                    (_, Some(l)) => l,
+                    (Some(c), None) => c,
+                    (None, None) => String::new(),
+                };
+                PlanNode::Styled {
+                    style: Style {
+                        text: Some(TextHierarchy::Caption),
+                        mark,
+                        ..Default::default()
+                    },
+                    content: Box::new(text_node(text)),
+                }
+            }
+            "step" | "rule_row" | "server" | "change" | "note" => {
                 let mut children = Vec::new();
                 for field in [
                     "tool", "title", "label", "name", "verb", "subject",
@@ -1606,17 +1732,98 @@ impl<'a> PieceLowerer<'a> {
             }
             "tabs" => {
                 let mut children = Vec::new();
-                if let Some(tabs) = obj.get("tabs").and_then(Value::as_array) {
-                    for tab in tabs.iter().take(MAX_CHILDREN) {
-                        if let Some(label) =
-                            tab.get("label").and_then(Value::as_str)
+                let mut bar_children = Vec::new();
+                if let Some(before) = obj.get("before") {
+                    bar_children.extend(self.lower_list(before, next));
+                }
+                let raw_id =
+                    obj.get("id").and_then(Value::as_str).unwrap_or("tabs");
+                let tab_ui_key = self.own_id(raw_id);
+                let tabs = obj.get("tabs").and_then(Value::as_array);
+                let active_idx = tabs
+                    .map(|arr| {
+                        if let Some(idx) =
+                            obj.get("active").and_then(Value::as_u64)
                         {
-                            children.push(text_node(label.to_owned()));
+                            return (idx as usize)
+                                .min(arr.len().saturating_sub(1));
                         }
-                        if let Some(body) = tab.get("children") {
-                            children.extend(self.lower_list(body, next));
+                        if let Some(name) =
+                            obj.get("active").and_then(Value::as_str)
+                            && let Some(pos) = arr.iter().position(|t| {
+                                t.get("label").and_then(Value::as_str)
+                                    == Some(name)
+                            })
+                        {
+                            return pos;
                         }
+                        arr.iter()
+                            .position(|t| {
+                                t.get("selected").and_then(Value::as_bool)
+                                    == Some(true)
+                                    || t.get("active").and_then(Value::as_bool)
+                                        == Some(true)
+                            })
+                            .unwrap_or(0)
+                    })
+                    .unwrap_or(0);
+                if let Some(tabs) = tabs {
+                    for (idx, tab) in tabs.iter().take(MAX_CHILDREN).enumerate()
+                    {
+                        let raw_label = tab
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let label = if raw_label.trim().is_empty() {
+                            format!("Tab {}", idx + 1)
+                        } else {
+                            raw_label.to_owned()
+                        };
+                        let badge = tab.get("badge").and_then(|v| {
+                            v.as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .or_else(|| v.as_u64().map(|n| n.to_string()))
+                                .or_else(|| v.as_i64().map(|n| n.to_string()))
+                        });
+                        let key = self.alloc_key("tab");
+                        let binding = self.bind(Act::Ui {
+                            key: tab_ui_key.clone(),
+                            value: Some(json!(idx)),
+                        });
+                        bar_children.push(PlanNode::Styled {
+                            style: Style {
+                                variant: Some(ButtonVariant::Tab),
+                                selected: (idx == active_idx).then_some(true),
+                                badge,
+                                ..Default::default()
+                            },
+                            content: Box::new(PlanNode::Button {
+                                key,
+                                label,
+                                binding,
+                            }),
+                        });
                     }
+                }
+                if !bar_children.is_empty() {
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            align: Some(Alignment::Center),
+                            spacing: Some(Spacing::Small),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Row {
+                            key: None,
+                            children: bar_children,
+                        }),
+                    });
+                }
+                if let Some(active_tab) =
+                    tabs.and_then(|arr| arr.get(active_idx))
+                    && let Some(body) = active_tab.get("children")
+                {
+                    children.extend(self.lower_list(body, next));
                 }
                 PlanNode::Stack {
                     key: None,
@@ -1656,6 +1863,31 @@ impl<'a> PieceLowerer<'a> {
                 }
             }
             "bars" => {
+                if obj.get("lit").is_some() {
+                    let total = obj
+                        .get("total")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(20)
+                        .max(1);
+                    let lit = obj
+                        .get("lit")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        .min(total);
+                    let tone = (obj.get("look").and_then(Value::as_str)
+                        == Some("hot"))
+                    .then_some(GraphTone::Warn);
+                    return PlanNode::Styled {
+                        style: Style {
+                            text: Some(TextHierarchy::Caption),
+                            tone,
+                            meter: Some(format!("{lit}/{total}")),
+                            grow: Some(true),
+                            ..Default::default()
+                        },
+                        content: Box::new(text_node(String::new())),
+                    };
+                }
                 let mut children = Vec::new();
                 if let Some(bars) = obj.get("bars").and_then(Value::as_array) {
                     for bar in bars.iter().take(MAX_CHILDREN) {
@@ -1671,7 +1903,8 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "gap" | "spacer" => text_node(String::new()),
+            "gap" => text_node(String::new()),
+            "spacer" => spacer_node(),
             _ => {
                 let fallback = obj
                     .get("text")
@@ -1695,6 +1928,51 @@ fn str_field(obj: &Map<String, Value>, key: &str) -> String {
 
 fn text_node(text: String) -> PlanNode {
     PlanNode::Text { key: None, text }
+}
+
+fn spacer_node() -> PlanNode {
+    PlanNode::Styled {
+        style: Style {
+            grow: Some(true),
+            ..Default::default()
+        },
+        content: Box::new(text_node(String::new())),
+    }
+}
+
+fn table_cell(
+    cell: PlanNode,
+    widths: Option<&[f64]>,
+    col_idx: usize,
+) -> PlanNode {
+    let style = match widths {
+        Some(ws) if !ws.is_empty() => {
+            let total: f64 = ws.iter().copied().sum::<f64>().max(0.1);
+            let max_w = ws.iter().copied().fold(0.0_f64, f64::max);
+            let w = ws.get(col_idx).copied().unwrap_or(1.0).max(0.1);
+            let max_width = if w >= max_w * 0.75 {
+                None
+            } else {
+                Some(((w / total) * 720.0).clamp(64.0, 280.0).round() as u16)
+            };
+            Style {
+                grow: Some(true),
+                max_width,
+                ..Default::default()
+            }
+        }
+        _ => Style {
+            grow: Some(true),
+            ..Default::default()
+        },
+    };
+    PlanNode::Styled {
+        style,
+        content: Box::new(PlanNode::Stack {
+            key: None,
+            children: vec![cell],
+        }),
+    }
 }
 
 fn styled_text(
@@ -1921,5 +2199,319 @@ mod tests {
         assert_eq!(fetches[&1].fetch["act"], "settings_view");
         assert_eq!(fetches[&2].key, "settings-view/b");
         assert_eq!(fetches[&2].fetch["plugin"], "heiko-compaction");
+    }
+
+    fn assert_valid_plan(node: &Node) -> &PlanNode {
+        let (root, _, _) = node.plan_parts().expect("expected Node::Plan");
+        heiko_ui_client::plan::Plan::new(
+            root.clone(),
+            heiko_ui_client::plan::Limits::default(),
+        )
+        .expect("lowered plan must satisfy Plan::new validation");
+        root
+    }
+
+    #[test]
+    fn lower_rich_to_prose_and_num_to_badge() {
+        let rich = Node::lower(
+            &json!({ "piece": "rich", "text": "**bold** and `code`" }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&rich);
+        assert!(matches!(
+            root,
+            PlanNode::Prose { markdown, .. } if markdown == "**bold** and `code`"
+        ));
+
+        let num = Node::lower(
+            &json!({ "piece": "num", "text": "21" }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&num);
+        assert!(matches!(
+            root,
+            PlanNode::Badge { text, hot: false, .. } if text == "21"
+        ));
+    }
+
+    #[test]
+    fn lower_spacer_sets_grow_true() {
+        let spacer = Node::lower(
+            &json!({ "piece": "spacer" }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&spacer);
+        assert!(matches!(
+            root,
+            PlanNode::Styled {
+                style: Style { grow: Some(true), .. },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Text { text, .. } if text.is_empty())
+        ));
+    }
+
+    #[test]
+    fn lower_header_uses_horizontal_row_with_spacer_before_actions() {
+        let header = Node::lower(
+            &json!({
+                "piece": "header",
+                "title": "Suggestions",
+                "meta": [{ "piece": "num", "text": "2" }],
+                "actions": [{ "piece": "button", "label": "Refresh", "action": "refresh" }]
+            }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&header);
+        let PlanNode::Styled { style, content } = root else {
+            panic!("expected styled row for header");
+        };
+        assert_eq!(style.align, Some(Alignment::Center));
+        assert_eq!(style.spacing, Some(Spacing::Small));
+        let PlanNode::Row { children, .. } = content.as_ref() else {
+            panic!("expected Row inside header");
+        };
+        assert_eq!(children.len(), 4);
+        assert!(matches!(
+            &children[1],
+            PlanNode::Badge { text, .. } if text == "2"
+        ));
+        assert!(matches!(
+            &children[2],
+            PlanNode::Styled {
+                style: Style {
+                    grow: Some(true),
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(matches!(
+            &children[3],
+            PlanNode::Styled { content, .. } if matches!(content.as_ref(), PlanNode::Button { label, .. } if label == "Refresh")
+        ));
+    }
+
+    #[test]
+    fn lower_tabs_preserves_before_and_only_renders_active_tab_body() {
+        let tabs = Node::lower(
+            &json!({
+                "piece": "tabs",
+                "id": "mem-tabs",
+                "before": [
+                    { "piece": "search", "id": "q", "placeholder": "Search memories" }
+                ],
+                "tabs": [
+                    { "label": "Wake view", "badge": "3", "children": [{ "piece": "text", "text": "wake-item" }] },
+                    { "label": "All memories", "badge": "10", "children": [{ "piece": "text", "text": "all-item" }] }
+                ]
+            }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&tabs);
+        let PlanNode::Stack { children, .. } = root else {
+            panic!("expected Stack for tabs");
+        };
+        assert_eq!(children.len(), 2);
+        let PlanNode::Styled { content, .. } = &children[0] else {
+            panic!("expected styled Row for tab bar");
+        };
+        let PlanNode::Row {
+            children: bar_children,
+            ..
+        } = content.as_ref()
+        else {
+            panic!("expected Row for tab bar");
+        };
+        assert_eq!(bar_children.len(), 3);
+        assert!(matches!(&bar_children[0], PlanNode::Input { .. }));
+        assert!(matches!(
+            &bar_children[1],
+            PlanNode::Styled {
+                style: Style {
+                    variant: Some(ButtonVariant::Tab),
+                    selected: Some(true),
+                    badge: Some(b),
+                    ..
+                },
+                ..
+            } if b == "3"
+        ));
+        assert!(matches!(
+            &bar_children[2],
+            PlanNode::Styled {
+                style: Style {
+                    variant: Some(ButtonVariant::Tab),
+                    selected: None,
+                    badge: Some(b),
+                    ..
+                },
+                ..
+            } if b == "10"
+        ));
+        assert!(matches!(
+            &children[1],
+            PlanNode::Text { text, .. } if text == "wake-item"
+        ));
+    }
+
+    #[test]
+    fn lower_table_uses_table_head_and_horizontal_body_rows_with_widths() {
+        let table = Node::lower(
+            &json!({
+                "piece": "table",
+                "head": ["Skill", "What it is for", "Files"],
+                "widths": [2.2, 7, 1],
+                "rows": [
+                    [
+                        { "piece": "rich", "text": "**rust**" },
+                        { "piece": "text", "text": "Write Rust code" },
+                        { "piece": "num", "text": "3" }
+                    ]
+                ]
+            }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&table);
+        let PlanNode::Stack { children, .. } = root else {
+            panic!("expected Stack for table");
+        };
+        assert_eq!(children.len(), 2);
+        let PlanNode::Styled {
+            style: head_style,
+            content: head_content,
+        } = &children[0]
+        else {
+            panic!("expected styled head row");
+        };
+        assert_eq!(head_style.surface, Some(Surface::TableHead));
+        let PlanNode::Row {
+            children: head_cells,
+            ..
+        } = head_content.as_ref()
+        else {
+            panic!("expected Row for table head");
+        };
+        assert_eq!(head_cells.len(), 3);
+
+        let PlanNode::Styled {
+            content: body_content,
+            ..
+        } = &children[1]
+        else {
+            panic!("expected styled body row");
+        };
+        let PlanNode::Row {
+            children: body_cells,
+            ..
+        } = body_content.as_ref()
+        else {
+            panic!("expected horizontal Row for table body");
+        };
+        assert_eq!(body_cells.len(), 3);
+        // Middle column has the largest width share (7), so no max_width cap.
+        assert!(matches!(
+            &body_cells[1],
+            PlanNode::Styled {
+                style: Style {
+                    grow: Some(true),
+                    max_width: None,
+                    ..
+                },
+                ..
+            }
+        ));
+        // Narrow columns get a proportional max_width cap.
+        assert!(matches!(
+            &body_cells[0],
+            PlanNode::Styled {
+                style: Style {
+                    grow: Some(true),
+                    max_width: Some(_),
+                    ..
+                },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn lower_bars_lit_total_and_section_and_status_and_button_icon() {
+        let bars = Node::lower(
+            &json!({ "piece": "bars", "lit": 2, "total": 5 }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&bars);
+        assert!(matches!(
+            root,
+            PlanNode::Styled {
+                style: Style {
+                    meter: Some(m),
+                    grow: Some(true),
+                    ..
+                },
+                ..
+            } if m == "2/5"
+        ));
+
+        let status = Node::lower(
+            &json!({ "piece": "status", "state": "working", "count": null, "label": null }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&status);
+        assert!(matches!(
+            root,
+            PlanNode::Styled {
+                style: Style { mark: Some(m), .. },
+                ..
+            } if m == "working"
+        ));
+
+        let section = Node::lower(
+            &json!({
+                "piece": "section",
+                "id": "todo-band",
+                "title": "",
+                "open": true,
+                "lead": [
+                    { "piece": "bars", "lit": 1, "total": 3 },
+                    { "piece": "num", "text": "1 of 3" }
+                ],
+                "children": [
+                    { "piece": "text", "text": "Step 1" }
+                ]
+            }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&section);
+        let PlanNode::Stack { children, .. } = root else {
+            panic!("expected Stack for section");
+        };
+        assert_eq!(children.len(), 3);
+        assert!(matches!(
+            &children[0],
+            PlanNode::Styled {
+                style: Style { align: Some(Alignment::Center), .. },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Row { children: lead, .. } if lead.len() == 3)
+        ));
+        assert!(matches!(&children[1], PlanNode::Rule { .. }));
+
+        let btn = Node::lower(
+            &json!({
+                "piece": "button",
+                "label": "All memories",
+                "action": "heiko.open",
+                "icon": "back"
+            }),
+            &LowerOptions::default(),
+        );
+        let root = assert_valid_plan(&btn);
+        assert!(matches!(
+            root,
+            PlanNode::Styled {
+                style: Style { icon: Some(ic), .. },
+                ..
+            } if ic == "back"
+        ));
     }
 }
