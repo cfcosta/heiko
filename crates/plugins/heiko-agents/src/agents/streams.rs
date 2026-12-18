@@ -3,10 +3,7 @@
 //! trigger's `parse`, queues what that gives, and opens it again when it
 //! drops. The connection itself is `crate::stream`'s.
 
-use super::{
-    watchers::{enqueue_event, reconcile_kept},
-    *,
-};
+use super::{watchers::enqueue_event, *};
 use crate::stream::{self, Connection, Frame, Read as Reading, Streamed};
 
 /// How long `parse` may take on one frame.
@@ -44,27 +41,17 @@ impl Agents {
         &self,
         declared: Vec<(String, Vec<(String, TriggerKind)>)>,
     ) -> bool {
-        let mut changed = false;
-        for (agent, streams) in &declared {
-            changed |= self
-                .with_kept(agent, |kept| {
-                    reconcile_kept(
-                        &mut kept.streams,
-                        streams,
-                        |s| &s.kind,
-                        Streamed::new,
-                    )
-                })
-                .await;
-        }
-        changed |= self.0.streams.reconcile(declared, |key, kind, cancel| {
-            let agents = self.clone();
-            tokio::spawn(async move {
-                let (agent, trigger) = key;
+        self.keep_triggers(
+            &self.0.streams,
+            declared,
+            |kept| &mut kept.streams,
+            |s| &s.kind,
+            Streamed::new,
+            |agents, agent, trigger, kind, cancel| async move {
                 agents.run_stream(&agent, &trigger, &kind, &cancel).await;
-            });
-        });
-        changed
+            },
+        )
+        .await
     }
 
     /// Keeps `agent`'s stream `trigger` open until `cancel`: opens it,

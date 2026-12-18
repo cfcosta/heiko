@@ -99,6 +99,39 @@ impl WatcherPool {
     }
 }
 
+impl Agents {
+    /// Keeps a task of `pool` going for each trigger `declared` names,
+    /// by agent, and only those: one removed or changed stops, one new
+    /// starts as `run`. What each agent keeps of them, `kept_of`,
+    /// follows. Whether anything changed.
+    pub(super) async fn keep_triggers<V, F>(
+        &self,
+        pool: &WatcherPool,
+        declared: Vec<(String, Vec<(String, TriggerKind)>)>,
+        kept_of: fn(&mut Kept) -> &mut BTreeMap<String, V>,
+        kind_of: fn(&V) -> &TriggerKind,
+        make: fn(TriggerKind) -> V,
+        run: fn(Agents, String, String, TriggerKind, CancellationToken) -> F,
+    ) -> bool
+    where
+        V: Clone + PartialEq,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let mut changed = false;
+        for (agent, triggers) in &declared {
+            changed |= self
+                .with_kept(agent, |kept| {
+                    reconcile_kept(kept_of(kept), triggers, kind_of, make)
+                })
+                .await;
+        }
+        changed |= pool.reconcile(declared, |(agent, trigger), kind, cancel| {
+            tokio::spawn(run(self.clone(), agent, trigger, kind, cancel));
+        });
+        changed
+    }
+}
+
 /// The triggers `read`'s live version declares that match `keep`.
 pub(super) fn declared(
     read: &Read,

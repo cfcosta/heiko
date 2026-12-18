@@ -10,10 +10,7 @@ use std::path::Path;
 
 use heiko_ui_plugin::WatchError;
 
-use super::{
-    watchers::{enqueue_event, reconcile_kept},
-    *,
-};
+use super::{watchers::enqueue_event, *};
 use crate::{
     resource::{self, Watched},
     stream,
@@ -51,27 +48,17 @@ impl Agents {
         &self,
         declared: Vec<(String, Vec<(String, TriggerKind)>)>,
     ) -> bool {
-        let mut changed = false;
-        for (agent, watches) in &declared {
-            changed |= self
-                .with_kept(agent, |kept| {
-                    reconcile_kept(
-                        &mut kept.resources,
-                        watches,
-                        |w| &w.kind,
-                        Watched::new,
-                    )
-                })
-                .await;
-        }
-        changed |= self.0.resources.reconcile(declared, |key, kind, cancel| {
-            let agents = self.clone();
-            tokio::spawn(async move {
-                let (agent, trigger) = key;
+        self.keep_triggers(
+            &self.0.resources,
+            declared,
+            |kept| &mut kept.resources,
+            |w| &w.kind,
+            Watched::new,
+            |agents, agent, trigger, kind, cancel| async move {
                 agents.run_watch(&agent, &trigger, &kind, &cancel).await;
-            });
-        });
-        changed
+            },
+        )
+        .await
     }
 
     /// Watches `agent`'s resource `trigger` until `cancel`: watches it,
