@@ -3833,6 +3833,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-outputs"
+version = "0.1.0"
+dependencies = [
+ "heiko-agent",
+ "heiko-ui-client",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "heiko-perf"
 version = "0.1.0"
 dependencies = [
@@ -3929,6 +3940,7 @@ dependencies = [
  "heiko-luau-plugins",
  "heiko-mcp",
  "heiko-openrouter",
+ "heiko-outputs",
  "heiko-phones",
  "heiko-store-sqlite",
  "heiko-tools",

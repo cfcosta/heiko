@@ -34,12 +34,7 @@ const MAX_PAGE_SIZE: usize = 50;
 const UI_NAMESPACE: &str = "heiko-outputs-read";
 const STATE_KEY: &str = "state";
 
-pub(crate) fn canonical_digest(value: impl Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_serde(&value)
-            .expect("client snapshot digest"),
-    )
-}
+pub(crate) use heiko_ui_plugin::client_surface::canonical_digest;
 
 /// Converts a saved destination string into a display-only `~/Downloads/<name>`
 /// label so raw host filesystem paths never cross the client boundary.

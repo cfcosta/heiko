@@ -1,0 +1,15 @@
+[package]
+name = "heiko-outputs"
+description = "Plugin-owned ADR 0089 client surfaces (`outputs_read`, `outputs_destination`) for the built-in `heiko-outputs` Luau plugin."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heiko-agent.workspace = true
+heiko-ui-client.workspace = true
+heiko-ui-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true

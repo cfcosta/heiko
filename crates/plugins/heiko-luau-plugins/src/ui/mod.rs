@@ -48,8 +48,6 @@ mod actions;
 mod chrome;
 mod commands;
 mod embed;
-mod outputs_destination_surface;
-mod outputs_read_surface;
 mod pages;
 mod run;
 mod state;
@@ -637,9 +635,5 @@ impl UiPlugin for LuauPluginsUi {
                 project_nav_entries(view.data, view.project(project), project)
                     .collect()
             })
-            .client_surface(outputs_read_surface::OutputsReadSurface)
-            .client_surface(
-                outputs_destination_surface::OutputsDestinationSurface,
-            )
     }
 }

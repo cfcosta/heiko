@@ -24,6 +24,7 @@ heiko-antigravity = { path = "../plugins/heiko-antigravity", default-features = 
 heiko-google = { path = "../plugins/heiko-google", default-features = false }
 heiko-decide = { path = "../plugins/heiko-decide", default-features = false }
 heiko-luau-plugins.workspace = true
+heiko-outputs.workspace = true
 heiko-agents = { path = "../plugins/heiko-agents", default-features = false }
 heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false }
 heiko-tools.workspace = true
