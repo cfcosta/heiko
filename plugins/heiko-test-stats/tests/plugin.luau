@@ -1,7 +1,6 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
-local parse = require("parse")
 
 t.property("nextest summaries preserve passed and total counts across ANSI", function(draw)
 	local total = draw(g.integers({ min = 0, max = 5000 }))
@@ -20,18 +19,18 @@ t.property("nextest summaries preserve passed and total counts across ANSI", fun
 end, { cases = 100 })
 
 t.case("parses cargo test, pytest, vitest, jest, and go test summaries", function()
-	t.equal(parse.parse("test result: ok. 18 passed; 0 failed; 1 ignored"), { passed = 18, total = 18 })
-	t.equal(parse.parse("test result: FAILED. 15 passed; 3 failed; 0 ignored"), { passed = 15, total = 18 })
-	t.equal(parse.parse("===== 10 passed, 2 failed in 1.42s ====="), { passed = 10, total = 12 })
-	t.equal(parse.parse("===== 42 passed in 0.88s ====="), { passed = 42, total = 42 })
-	t.equal(parse.parse("Tests:       2 failed, 10 passed, 12 total"), { passed = 10, total = 12 })
-	t.equal(parse.parse(" Tests  1 failed | 9 passed (10)"), { passed = 9, total = 10 })
-	t.equal(parse.parse(" Tests  24 passed (24)"), { passed = 24, total = 24 })
+	t.equal(heiko.text.test_summary("test result: ok. 18 passed; 0 failed; 1 ignored"), { passed = 18, total = 18 })
+	t.equal(heiko.text.test_summary("test result: FAILED. 15 passed; 3 failed; 0 ignored"), { passed = 15, total = 18 })
+	t.equal(heiko.text.test_summary("===== 10 passed, 2 failed in 1.42s ====="), { passed = 10, total = 12 })
+	t.equal(heiko.text.test_summary("===== 42 passed in 0.88s ====="), { passed = 42, total = 42 })
+	t.equal(heiko.text.test_summary("Tests:       2 failed, 10 passed, 12 total"), { passed = 10, total = 12 })
+	t.equal(heiko.text.test_summary(" Tests  1 failed | 9 passed (10)"), { passed = 9, total = 10 })
+	t.equal(heiko.text.test_summary(" Tests  24 passed (24)"), { passed = 24, total = 24 })
 	t.equal(
-		parse.parse("=== RUN TestA\n--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\nFAIL"),
+		heiko.text.test_summary("=== RUN TestA\n--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\nFAIL"),
 		{ passed = 1, total = 2 }
 	)
-	t.equal(parse.parse("echo hello world"), nil)
+	t.equal(heiko.text.test_summary("echo hello world"), nil)
 end)
 
 t.case("ignores non-exec_command tools and caps retained stats", function()

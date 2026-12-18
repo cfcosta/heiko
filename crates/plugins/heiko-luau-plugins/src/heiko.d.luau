@@ -270,6 +270,7 @@ type HeikoText = {
 	codes: (s: string) -> { number },
 	escape_rich: (s: any) -> string,
 	strip_ansi: (s: string?) -> string,
+	test_summary: (s: any) -> { passed: number, total: number }?,
 	list: (items: { any }?) -> string,
 }
 

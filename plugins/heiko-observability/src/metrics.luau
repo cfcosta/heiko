@@ -54,90 +54,6 @@ function M.total_tokens(usage)
 		+ (tonumber(usage.cache_write) or 0)
 end
 
--- Language-neutral test summary parsers for command output.
-local function parse_nextest(line)
-	local before, after = string.match(line, "^(.-)%s+tests run:%s+(.*)$")
-	if before == nil then
-		return nil
-	end
-	local total = tonumber(string.match(before, "(%d+)%s*$"))
-	local passed = tonumber(string.match(after, "^(%d+)"))
-	if total ~= nil and passed ~= nil then
-		return { passed = passed, total = total }
-	end
-	return nil
-end
-
-local function parse_cargo_test(line)
-	local passed, failed = string.match(line, "test result:%s+%a+%.%s+(%d+)%s+passed;%s+(%d+)%s+failed;")
-	if passed ~= nil and failed ~= nil then
-		local p = tonumber(passed)
-		local f = tonumber(failed)
-		return { passed = p, total = p + f }
-	end
-	return nil
-end
-
-local function parse_jest_or_vitest(line)
-	if not string.match(line, "^%s*Tests:?%s+") then
-		return nil
-	end
-	local total = tonumber(string.match(line, "(%d+)%s+total"))
-		or tonumber(string.match(line, "%((%d+)%)%s*$"))
-	local passed = tonumber(string.match(line, "(%d+)%s+passed"))
-	local failed = tonumber(string.match(line, "(%d+)%s+failed"))
-	if total ~= nil and (passed ~= nil or failed ~= nil) then
-		return { passed = passed or 0, total = total }
-	end
-	return nil
-end
-
-local function parse_pytest(line)
-	if not string.match(line, "in%s+%d+%.?%d*s") then
-		return nil
-	end
-	local passed = tonumber(string.match(line, "(%d+)%s+passed"))
-	local failed = tonumber(string.match(line, "(%d+)%s+failed"))
-	local errored = tonumber(string.match(line, "(%d+)%s+errors?"))
-	if passed == nil and failed == nil and errored == nil then
-		return nil
-	end
-	local p = passed or 0
-	local f = (failed or 0) + (errored or 0)
-	return { passed = p, total = p + f }
-end
-
--- Returns `{ passed = n, total = m }` for recognizable test output, or `nil`.
-function M.parse_test_summary(text)
-	if type(text) ~= "string" or text == "" then
-		return nil
-	end
-	local clean = heiko.text.strip_ansi(text)
-	local lines = heiko.text.lines(clean)
-	for i = #lines, 1, -1 do
-		local line = lines[i]
-		local found = parse_nextest(line)
-			or parse_cargo_test(line)
-			or parse_jest_or_vitest(line)
-			or parse_pytest(line)
-		if found ~= nil then
-			return found
-		end
-	end
-	local go_pass, go_fail = 0, 0
-	for _, line in ipairs(lines) do
-		if string.match(line, "^%s*%-%-%-%s+PASS:%s+") then
-			go_pass += 1
-		elseif string.match(line, "^%s*%-%-%-%s+FAIL:%s+") then
-			go_fail += 1
-		end
-	end
-	if go_pass + go_fail > 0 then
-		return { passed = go_pass, total = go_pass + go_fail }
-	end
-	return nil
-end
-
 -- Patterns identifying shell commands that perform tests, lints, typechecks,
 -- or build verification. Language-neutral across Rust, Python, JS/TS, Go,
 -- Make, and Nix.
@@ -219,7 +135,7 @@ function M.classify_verification(call)
 		return nil
 	end
 	local cmd = type(call.args) == "table" and call.args.cmd or nil
-	local summary = M.parse_test_summary(call.text)
+	local summary = heiko.text.test_summary(call.text)
 	if summary == nil and not M.is_verify_command(cmd) then
 		return nil
 	end

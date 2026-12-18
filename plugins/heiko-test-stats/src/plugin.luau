@@ -3,7 +3,6 @@
 -- `CARD_STAT` for the branch compare screen, worded so the two read as
 -- one line where the run is ready to land: `52 of 52` `tests passed`.
 local heiko = require("heiko")
-local parse = require("parse")
 
 local MAX_KEPT = 256
 
@@ -12,7 +11,7 @@ return heiko.plugin({
 		if call.name ~= "exec_command" or type(call.id) ~= "string" or call.id == "" then
 			return
 		end
-		local stat = parse.parse(call.text)
+		local stat = heiko.text.test_summary(call.text)
 		if stat == nil then
 			return
 		end
