@@ -8,7 +8,7 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx},
 };
-use heiko_tools_host::{ABORTED, edit::Edit, path::Root};
+use heiko_tools::{ABORTED, edit::Edit, path::Root};
 use serde_json::{Value, json};
 
 use crate::common::{self, cancelled_ctx};

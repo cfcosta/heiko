@@ -187,8 +187,8 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
                             )
                             .plugin(tag)
                             .plugin(
-                                heiko_tools_host::plugin::CodingTools::new(
-                                    heiko_tools_host::path::Root::new(
+                                heiko_tools::plugin::CodingTools::new(
+                                    heiko_tools::path::Root::new(
                                         workspace.dir(),
                                     ),
                                 ),

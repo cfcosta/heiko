@@ -12,7 +12,7 @@ use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
 use heiko_store::Entry;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_tools_host::{
+use heiko_tools::{
     path::Root,
     plugin::{CodingTools, Tool},
 };

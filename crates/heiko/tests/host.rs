@@ -2973,7 +2973,7 @@ fn an_agent_without_a_sandbox_has_no_commands() {
     // on this host, exercising the no-sandbox fallback even when `bwrap` exists.
     heiko_ui_state::plugins::install(
         heiko_plugins::plugins()
-            .with_host(heiko_tools_host::ToolsUi, heiko_tools_host::ToolsHost)
+            .with_host(heiko_tools::ToolsUi, heiko_tools::ToolsHost)
             .with_host(heiko_vcs::ui::VcsUi, heiko_vcs::VcsHost)
             .with_host(heiko_direnv::DirenvUi, heiko_direnv::DirenvHost)
             .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)

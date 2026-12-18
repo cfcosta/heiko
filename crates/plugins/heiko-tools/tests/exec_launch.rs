@@ -24,7 +24,7 @@ use heiko_agent::{
     launch::{Launch, Launcher},
     tool::{AgentTool, ToolOutput},
 };
-use heiko_tools_host::{
+use heiko_tools::{
     exec::{ExecCommand, Processes},
     path::Root,
 };

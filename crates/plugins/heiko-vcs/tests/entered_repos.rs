@@ -46,7 +46,7 @@ use heiko_agent::{
 };
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
-use heiko_tools_host::{path::Root, plugin::CodingTools};
+use heiko_tools::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
     vcs::{

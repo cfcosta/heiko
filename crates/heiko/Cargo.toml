@@ -29,7 +29,7 @@ heiko-luau-plugins-host.workspace = true
 heiko-mcp.workspace = true
 heiko-phones.workspace = true
 heiko-store-sqlite = { workspace = true, features = ["plugin"] }
-heiko-tools-host.workspace = true
+heiko-tools.workspace = true
 heiko-vcs.workspace = true
 heiko-perf.workspace = true
 heiko-ui.workspace = true

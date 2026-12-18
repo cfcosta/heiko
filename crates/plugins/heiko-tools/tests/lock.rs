@@ -1,4 +1,4 @@
-//! Per-path locks (`heiko_tools_host::lock`), under paused time.
+//! Per-path locks (`heiko_tools::lock`), under paused time.
 
 use std::{
     sync::{Arc, Mutex},
@@ -6,7 +6,7 @@ use std::{
 };
 
 use heiko_testing::block_on;
-use heiko_tools_host::lock::{key, lock, lock_key};
+use heiko_tools::lock::{key, lock, lock_key};
 
 /// Holders of one path's lock run one after another, in the order they
 /// asked; a symlink and its target share the lock; another path's lock

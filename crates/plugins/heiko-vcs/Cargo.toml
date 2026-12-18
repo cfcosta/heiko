@@ -78,7 +78,7 @@ heiko-store-sqlite.workspace = true
 heiko-sub-agents.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 hegeltest.workspace = true
-heiko-tools-host.workspace = true
+heiko-tools.workspace = true
 serde_json.workspace = true
 heiko-store.workspace = true
 heiko-testing.workspace = true

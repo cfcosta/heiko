@@ -9,7 +9,7 @@ use heiko_ui_state::plugins;
 /// Every plugin heiko-plugins lists, each with its host half.
 pub fn plugins() -> Registry {
     heiko_plugins::plugins()
-        .with_host(heiko_tools_host::ToolsUi, heiko_tools_host::ToolsHost)
+        .with_host(heiko_tools::ToolsUi, heiko_tools::ToolsHost)
         .with_host(heiko_vcs::ui::VcsUi, heiko_vcs::VcsHost)
         .with_host(heiko_direnv::DirenvUi, heiko_direnv::DirenvHost)
         .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)

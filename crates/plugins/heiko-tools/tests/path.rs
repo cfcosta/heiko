@@ -1,10 +1,10 @@
-//! Path resolution (`heiko_tools_host::path`), on a real directory
+//! Path resolution (`heiko_tools::path`), on a real directory
 //! (`docs/reference/testing.md`, "heiko-tools").
 
 use std::path::{Component, PathBuf};
 
 use hegel::{TestCase, generators as gs};
-use heiko_tools_host::path::Root;
+use heiko_tools::path::Root;
 use unicode_normalization::UnicodeNormalization;
 
 /// How macOS may have written a name the model typed.
@@ -396,7 +396,7 @@ fn read_only_tools_never_read_through_a_swapped_folder(tc: hegel::TestCase) {
     };
 
     use heiko_agent::tool::{AgentTool, ToolCtx};
-    use heiko_tools_host::{find::Find, grep::Grep, ls::Ls, path::Root};
+    use heiko_tools::{find::Find, grep::Grep, ls::Ls, path::Root};
     let rounds = tc.draw(
         hegel::generators::integers::<usize>()
             .min_value(20)

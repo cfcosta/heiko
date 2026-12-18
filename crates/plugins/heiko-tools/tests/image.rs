@@ -1,8 +1,8 @@
-//! Image detection and processing (`heiko_tools_host::image`), ported from
+//! Image detection and processing (`heiko_tools::image`), ported from
 //! pi's `mime.ts` and `image-resize-core.ts`.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use heiko_tools_host::image::{MAX_BASE64_BYTES, detect, process};
+use heiko_tools::image::{MAX_BASE64_BYTES, detect, process};
 use image::{DynamicImage, ImageFormat, RgbImage};
 
 use crate::common::encode_image as encoded;

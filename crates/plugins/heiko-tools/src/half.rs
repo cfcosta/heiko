@@ -9,16 +9,6 @@ use std::{
 use anyhow::Context as _;
 use heiko_agent::plugin::Plugin;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
-use heiko_tools::{
-    ToolsUi,
-    artifact_grant::{
-        ArtifactGrants,
-        ArtifactRecord,
-        SERVICE as ARTIFACT_GRANTS,
-        fold_grants,
-    },
-    ui::{Action, ActionReply, NAME},
-};
 use heiko_ui_plugin::{
     AgentRepo,
     HostHalf,
@@ -37,6 +27,16 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
+use crate::{
+    ToolsUi,
+    artifact_grant::{
+        ArtifactGrants,
+        ArtifactRecord,
+        SERVICE as ARTIFACT_GRANTS,
+        fold_grants,
+    },
+    ui::{Action, ActionReply, NAME},
+};
 #[cfg(unix)]
 use crate::{
     exec::{Ended, Processes},
@@ -315,7 +315,7 @@ impl HostHalf for ToolsHost {
 
 /// A background command's end, as the row of the call that started it
 /// reads it: its terminal's details as a finished call's
-/// (`heiko_tools::ui`, `exec::DETAILS_KEY`).
+/// (`crate::ui`, `exec::DETAILS_KEY`).
 #[cfg(unix)]
 fn later_end(ended: &Ended) -> heiko_ui_plugin::LaterEnd {
     heiko_ui_plugin::LaterEnd {

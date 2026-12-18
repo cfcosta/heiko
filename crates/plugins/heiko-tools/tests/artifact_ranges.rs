@@ -20,7 +20,7 @@ use heiko_agent::{
 use heiko_artifacts::{Bytes, Quotas};
 use heiko_store::Entry;
 use heiko_testing::{block_on, scripted::ScriptedModel};
-use heiko_tools_host::{
+use heiko_tools::{
     artifact_grant::{
         ArtifactMetadata,
         ArtifactRecord,

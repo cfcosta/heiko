@@ -3253,7 +3253,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-tools-host",
+ "heiko-tools",
  "heiko-ui",
  "heiko-ui-client",
  "heiko-ui-data",
@@ -3426,7 +3426,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-tools-host",
+ "heiko-tools",
  "heiko-ui-plugin",
  "jsonschema",
  "mlua",
@@ -4080,22 +4080,6 @@ name = "heiko-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
- "hegeltest",
- "heiko-agent",
- "heiko-ui-data",
- "heiko-ui-plugin",
- "regex",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "heiko-tools-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
  "async-trait",
  "base64 0.23.1",
  "cap-std",
@@ -4112,7 +4096,7 @@ dependencies = [
  "heiko-terminal",
  "heiko-terminal-pty",
  "heiko-testing",
- "heiko-tools",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "ignore",
  "image",
@@ -4127,6 +4111,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "unicode-normalization",
+ "uuid",
  "which",
 ]
 
@@ -4342,7 +4327,7 @@ dependencies = [
  "heiko-store-sqlite",
  "heiko-sub-agents",
  "heiko-testing",
- "heiko-tools-host",
+ "heiko-tools",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "jiff",

@@ -200,7 +200,6 @@ heiko-terminal = { path = "crates/heiko-terminal", version = "0.1.0" }
 heiko-terminal-pty = { path = "crates/heiko-terminal-pty", version = "0.1.0" }
 heiko-testing = { path = "crates/heiko-testing", version = "0.1.0" }
 heiko-tools = { path = "crates/plugins/heiko-tools", version = "0.1.0" }
-heiko-tools-host = { path = "crates/plugins/heiko-tools-host", version = "0.1.0" }
 heiko-vcs = { path = "crates/plugins/heiko-vcs", version = "0.1.0" }
 heiko-crdt = { path = "crates/heiko-crdt", version = "0.1.0" }
 heiko-remote = { path = "crates/heiko-remote", version = "0.1.0" }

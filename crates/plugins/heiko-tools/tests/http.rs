@@ -19,7 +19,7 @@ use heiko_agent::{
 };
 use heiko_artifacts::{Bytes, Quotas};
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
-use heiko_tools_host::{
+use heiko_tools::{
     http::{self, INLINE_BODY_BYTES, Request},
     path::Root,
     plugin::CodingTools,
@@ -786,7 +786,7 @@ fn secret_store_of_agent_rejects_traversal_names(tc: hegel::TestCase) {
     );
     let name: String = parts.into_iter().map(|i| segments[i]).collect();
     let store = SecretStore::of_agent(dir.path(), &name);
-    let valid = heiko_tools_host::secrets::valid_agent_name(&name);
+    let valid = heiko_tools::secrets::valid_agent_name(&name);
     if !valid {
         assert!(block_on(store.read()).is_err(), "accepted {name:?}");
         assert!(
@@ -820,21 +820,21 @@ fn secrets_reject_traversal_agent_names_and_plaintext_remote_http() {
     let mut secrets = std::collections::BTreeMap::new();
     secrets.insert("tok".to_owned(), "super-secret-value".to_owned());
 
-    let remote_http = heiko_tools_host::http::Request::parse(&json!({
+    let remote_http = heiko_tools::http::Request::parse(&json!({
         "url": "http://example.com/api",
         "headers": { "authorization": { "$secret": "tok", "prefix": "Bearer " } }
     }))
     .unwrap();
     assert!(remote_http.ready(&secrets).is_err());
 
-    let remote_https = heiko_tools_host::http::Request::parse(&json!({
+    let remote_https = heiko_tools::http::Request::parse(&json!({
         "url": "https://example.com/api",
         "headers": { "authorization": { "$secret": "tok", "prefix": "Bearer " } }
     }))
     .unwrap();
     assert!(remote_https.ready(&secrets).is_ok());
 
-    let local_http = heiko_tools_host::http::Request::parse(&json!({
+    let local_http = heiko_tools::http::Request::parse(&json!({
         "url": "http://127.0.0.1:8080/api",
         "headers": { "authorization": { "$secret": "tok", "prefix": "Bearer " } }
     }))

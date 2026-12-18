@@ -34,7 +34,7 @@ use heiko_testing::{
     git::git,
     scripted::ScriptedModel,
 };
-use heiko_tools_host::{path::Root, plugin::CodingTools};
+use heiko_tools::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
     vcs::{self, Link, SpawnNotes, Vcs as _},

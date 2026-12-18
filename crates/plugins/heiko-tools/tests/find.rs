@@ -1,4 +1,4 @@
-//! `find` (`heiko_tools_host::find::Find`), against `docs/reference/tools.md`
+//! `find` (`heiko_tools::find::Find`), against `docs/reference/tools.md`
 //! ("find") and pi's `find.ts`, on a real directory
 //! (`docs/reference/testing.md`, "heiko-tools").
 
@@ -7,7 +7,7 @@ use std::path::Path;
 use globset::GlobBuilder;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{error::ToolError, tool::ToolOutput};
-use heiko_tools_host::{
+use heiko_tools::{
     find::Find,
     path::Root,
     truncate::{MAX_BYTES, format_size, truncate_head},

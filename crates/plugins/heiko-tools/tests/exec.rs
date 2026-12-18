@@ -1,4 +1,4 @@
-//! `exec_command` and `write_stdin` (`heiko_tools_host::exec`), against
+//! `exec_command` and `write_stdin` (`heiko_tools::exec`), against
 //! `docs/reference/tools.md` ("exec_command and write_stdin"). Real
 //! processes, on a normal, unpaused runtime
 //! (`docs/reference/testing.md`, "Async code").
@@ -18,7 +18,7 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, RunId, ToolCtx, ToolOutput, ToolUpdates},
 };
-use heiko_tools_host::{
+use heiko_tools::{
     exec::{Ended, ExecCommand, Processes, WriteStdin},
     path::Root,
 };
@@ -367,7 +367,7 @@ async fn dropping_the_processes_kills_them() {
 /// few, one that exited first, else the least recently used.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_store_keeps_a_limited_number_of_processes() {
-    use heiko_tools_host::exec::processes::MAX_PROCESSES;
+    use heiko_tools::exec::processes::MAX_PROCESSES;
     let t = tools();
     let start = |cmd: &'static str| {
         let exec =
@@ -490,7 +490,7 @@ async fn too_much_output_is_cut_to_the_last_lines() {
     assert_eq!(mode, 0o600);
 
     // Readable through the workspace `read` tool, then cleaned up with `Processes`.
-    let reader = heiko_tools_host::read::Read::new(Root::new(t.dir.path()));
+    let reader = heiko_tools::read::Read::new(Root::new(t.dir.path()));
     let head = reader
         .call(
             json!({ "path": &spill_path, "offset": 1, "limit": 3 }),
@@ -696,8 +696,7 @@ async fn write_stdin_reports_clean_exit_explicitly() {
 #[hegel::test(test_cases = 500)]
 fn command_output_is_the_longest_in_order_run_of_chunks(tc: hegel::TestCase) {
     use hegel::generators as gs;
-    use heiko_tools::ui::term::TermOutput;
-    use heiko_tools_host::exec::chunk_details;
+    use heiko_tools::{exec::chunk_details, ui::term::TermOutput};
 
     let chunks: Vec<Vec<u8>> = tc.draw(
         gs::vecs(gs::vecs(gs::integers::<u8>()).max_size(4))
@@ -746,7 +745,7 @@ fn command_output_is_the_longest_in_order_run_of_chunks(tc: hegel::TestCase) {
 #[hegel::test(test_cases = 300)]
 fn yield_windows_stay_within_their_mode_bounds(tc: hegel::TestCase) {
     use hegel::generators as gs;
-    use heiko_tools_host::exec::{
+    use heiko_tools::exec::{
         MAX_POLL_MS,
         MAX_WRITE_YIELD_MS,
         MAX_YIELD_MS,

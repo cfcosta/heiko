@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::{AgentTool, ToolCtx};
-use heiko_tools_host::{ABORTED, path::Root, write::Write};
+use heiko_tools::{ABORTED, path::Root, write::Write};
 use serde_json::json;
 
 use crate::common::cancelled_ctx;

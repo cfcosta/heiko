@@ -15,7 +15,7 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
     use heiko_agent::tool::RunId;
     use heiko_artifacts::{Bytes, Quotas};
     use heiko_store::{Entry, NewRun, RunKind, TurnUsage};
-    use heiko_tools_host::{Tools, ToolsHost};
+    use heiko_tools::{Tools, ToolsHost};
     use heiko_ui_plugin::{
         HOST_RECORD,
         HostHalf as _,
@@ -122,6 +122,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     use heiko_agent::tool::RunId;
     use heiko_store::{NewRun, RunKind};
     use heiko_tools::{
+        ToolsHost,
         ToolsUi,
         artifact_grant::{
             ArtifactGrant,
@@ -131,7 +132,6 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
             fold_grants,
         },
     };
-    use heiko_tools_host::ToolsHost;
     use heiko_ui_plugin::{Push, Registry, Services, UnscopedHostCx};
 
     let runtime = tokio::runtime::Builder::new_current_thread()

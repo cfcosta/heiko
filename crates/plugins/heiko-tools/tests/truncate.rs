@@ -1,8 +1,8 @@
-//! Truncation (`heiko_tools_host::truncate`), against the rules in
+//! Truncation (`heiko_tools::truncate`), against the rules in
 //! `docs/reference/tools.md` and pi's `truncate.ts`.
 
 use hegel::{TestCase, generators as gs};
-use heiko_tools_host::truncate::{CUT, Limit, truncate_head, truncate_tail};
+use heiko_tools::truncate::{CUT, Limit, truncate_head, truncate_tail};
 
 /// Text of up to a few dozen short lines, with multi-byte characters
 /// and sometimes a trailing newline, so both limits and every UTF-8

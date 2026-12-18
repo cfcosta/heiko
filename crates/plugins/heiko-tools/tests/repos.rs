@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use heiko_tools_host::path::Root;
+use heiko_tools::path::Root;
 use heiko_ui_plugin::{ProjectId, RepoCtx, RepoId, RunRepos};
 
 fn repo_at(base: &Path, name: &str) -> (RepoCtx, PathBuf) {

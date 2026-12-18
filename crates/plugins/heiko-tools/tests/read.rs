@@ -1,4 +1,4 @@
-//! `read` (`heiko_tools_host::read`), on real files (`docs/reference/tools.md`,
+//! `read` (`heiko_tools::read`), on real files (`docs/reference/tools.md`,
 //! "read"; `docs/reference/testing.md`, "heiko-tools").
 
 #![allow(
@@ -15,7 +15,7 @@ use heiko_agent::{
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
 use heiko_ai::message::InputBlock;
-use heiko_tools_host::{
+use heiko_tools::{
     image::{MAX_BASE64_BYTES, MAX_DIMENSION},
     path::Root,
     read::Read,
@@ -495,7 +495,7 @@ fn image_known_cases() {
     let data = STANDARD
         .decode(structured["content"][1]["data"].as_str().unwrap())
         .unwrap();
-    assert_eq!(heiko_tools_host::image::detect(&data), Some("image/png"));
+    assert_eq!(heiko_tools::image::detect(&data), Some("image/png"));
 
     std::fs::write(dir.path().join("wrong.jpg"), png(3, 2)).unwrap();
     let output = call(&root, json!({"path": "wrong.jpg"})).unwrap();

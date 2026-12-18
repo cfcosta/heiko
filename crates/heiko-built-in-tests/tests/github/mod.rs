@@ -77,7 +77,7 @@ impl Luau {
     /// The secret store's `github`, if set.
     pub fn kept(&self) -> Option<String> {
         block_on_io(
-            heiko_tools_host::secrets::SecretStore::new(&self.secrets).read(),
+            heiko_tools::secrets::SecretStore::new(&self.secrets).read(),
         )
         .ok()?
         .get("github")

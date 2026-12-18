@@ -1,10 +1,10 @@
-//! `grep` (`heiko_tools_host::grep::Grep`), against `docs/reference/tools.md`
+//! `grep` (`heiko_tools::grep::Grep`), against `docs/reference/tools.md`
 //! ("grep") and pi's `grep.ts`, on a real directory
 //! (`docs/reference/testing.md`, "heiko-tools").
 
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{error::ToolError, tool::ToolOutput};
-use heiko_tools_host::{
+use heiko_tools::{
     grep::Grep,
     path::Root,
     truncate::{MAX_BYTES, format_size, truncate_head},
@@ -142,7 +142,7 @@ fn grep_file(tc: &TestCase, long_lines: bool) -> String {
 
 /// `content`'s lines the way line-oriented tools count them: none for
 /// an empty string, and no empty line after a trailing `\n` (matching
-/// `heiko_tools_host::truncate::lines`, and how `grep-searcher` itself splits
+/// `heiko_tools::truncate::lines`, and how `grep-searcher` itself splits
 /// a file).
 fn lines_of(content: &str) -> Vec<&str> {
     if content.is_empty() {

@@ -1,4 +1,4 @@
-//! `ls` (`heiko_tools_host::ls::Ls`), against `docs/reference/tools.md` ("ls")
+//! `ls` (`heiko_tools::ls::Ls`), against `docs/reference/tools.md` ("ls")
 //! and pi's `ls.ts`, on a real directory (`docs/reference/testing.md`,
 //! "heiko-tools").
 
@@ -13,7 +13,7 @@ use heiko_agent::{
     tool::{AgentTool, ToolCtx},
 };
 use heiko_testing::block_on;
-use heiko_tools_host::{
+use heiko_tools::{
     details::{EntryKind, Listing},
     ls::Ls,
     path::Root,
@@ -299,13 +299,13 @@ fn structured_entries_survive_presentation_byte_limit() {
 /// other coding tools put in theirs is no listing (`heiko_tools::ui`).
 #[tokio::test(flavor = "multi_thread")]
 async fn only_ls_details_read_as_a_listing() {
-    use heiko_tools::ui::listing::DirListing;
-    use heiko_tools_host::{
+    use heiko_tools::{
         edit::Edit,
         exec::{ExecCommand, Processes},
         find::Find,
         grep::Grep,
         read::Read,
+        ui::listing::DirListing,
         write::Write,
     };
     let dir = tempfile::tempdir().unwrap();
