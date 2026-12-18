@@ -13,13 +13,7 @@ use heiko_agent::{
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_plugin::ProjectId;
-use heiko_ui_rune::{
-    RuneShellState,
-    ShellAction,
-    ShellRoute,
-    handle_key,
-    view,
-};
+use heiko_ui_rune::{RuneShellState, ShellAction, handle_key, view};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     models::{ModelOption, Models},
@@ -178,25 +172,23 @@ fn main() {
     let spec = with_heiko_fonts(AppSpec::<RuneShellState> {
         scenes: &[
             ("inbox", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Inbox));
+                s.apply(ShellAction::Navigate(Route::inbox()));
             }),
             ("new_run", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.apply(ShellAction::Navigate(Route::NewRun));
             }),
             ("run", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Run(
-                    "run-1".to_owned(),
-                )));
+                s.apply(ShellAction::Navigate(Route::run_id("run-1")));
             }),
             ("phone", |s| {
                 s.apply(ShellAction::Resize(390.0));
-                s.apply(ShellAction::Navigate(ShellRoute::Inbox));
+                s.apply(ShellAction::Navigate(Route::inbox()));
             }),
             ("search", |s| {
                 s.apply(ShellAction::OpenSearch);
             }),
             ("slash", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.apply(ShellAction::Navigate(Route::NewRun));
                 s.set_composer_text("/g");
             }),
         ],

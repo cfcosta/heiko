@@ -162,15 +162,9 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
         "agent_panel_open_details" => {
             if state
                 .with_workspace(|ws| st::live_panel_run_and_agent(ws).is_some())
+                && !state.inspector_visible()
             {
-                let open = if state.layout.allows_inspector() {
-                    state.inspector_open
-                } else {
-                    state.overlay.is_inspector()
-                };
-                if !open {
-                    state.apply(ShellAction::ToggleInspector);
-                }
+                state.apply(ShellAction::ToggleInspector);
             }
         }
         "agent_panel_pause"

@@ -17,7 +17,6 @@ use heiko_ui_plugin::{PluginValue, client_services::Origin};
 use heiko_ui_rune::{
     RuneScreenRunner,
     ShellAction,
-    ShellRoute,
     shell::{
         AgentFormConnection,
         AgentFormSubmission,
@@ -98,7 +97,7 @@ impl RuneSession {
             "leave" => self
                 .runner
                 .state_mut()
-                .apply(ShellAction::Navigate(ShellRoute::Inbox)),
+                .apply(ShellAction::Navigate(Route::inbox())),
             "field" => {
                 let label = required(args, "label")?;
                 let field = self.runner.elements().into_iter().find(|element| {

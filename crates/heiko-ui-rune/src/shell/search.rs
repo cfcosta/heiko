@@ -18,13 +18,12 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 use super::luau_root::Live;
 use crate::{
     plugins::{contributions_by, link_to_route},
-    state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
+    state::{RuneShellState, ShellAction, ShellLayout},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SearchTarget {
-    Shell(ShellRoute),
-    Workspace(Route),
+    Route(Route),
     Project(String),
     Repository(heiko_ui_plugin::RepoId),
 }
@@ -32,8 +31,7 @@ pub(super) enum SearchTarget {
 impl SearchTarget {
     pub(super) fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
-            Self::Shell(route) => state.apply(ShellAction::Navigate(route)),
-            Self::Workspace(route) => state.navigate_workspace(route),
+            Self::Route(route) => state.apply(ShellAction::Navigate(route)),
             Self::Project(id) => {
                 state.apply(ShellAction::SelectProject(id));
                 state.apply(ShellAction::CloseSearch);
@@ -41,7 +39,7 @@ impl SearchTarget {
             Self::Repository(id) => {
                 let already_open = state
                     .with_workspace(|ws| ws.route() == &Route::Repositories);
-                state.apply(ShellAction::Navigate(ShellRoute::Repositories));
+                state.apply(ShellAction::Navigate(Route::Repositories));
                 let repo_index = state.with_workspace(|ws| {
                     ws.synced.catalog.listed().position(|entry| entry.id == id)
                 });
@@ -88,7 +86,7 @@ impl Snapshot {
             .into_iter()
             .filter_map(|entry| {
                 let identity = match &entry.target {
-                    SearchTarget::Workspace(route) => {
+                    SearchTarget::Route(route) => {
                         format!(
                             "{:?}",
                             heiko_ui_client::route::Route::from(route)
@@ -118,13 +116,13 @@ impl Snapshot {
             view: View {
                 revision: state.search_revision.to_string(),
                 query: crate::shell::luau_root::display_capped(
-                    state.search_input.text.trim(),
+                    state.search_input().text.trim(),
                     200,
                 ),
                 selected: None,
                 rows,
             },
-            query: state.search_input.text.clone(),
+            query: state.search_input().text.clone(),
             targets,
         })
     }
@@ -160,7 +158,7 @@ pub(super) fn input(
 ) -> El {
     let live = Arc::downgrade(live);
     let theme = Theme::heiko();
-    text_input(&state.search_input, text_style(Type::BODY))
+    text_input(state.search_input(), text_style(Type::BODY))
         .key("search-input")
         .label(label)
         .single_line()
@@ -171,7 +169,7 @@ pub(super) fn input(
         .placeholder("Jump to a screen, run, or issue", theme.dim)
         .active_descendant(active.unwrap_or_default())
         .on_edit(edit_access(|state: &mut RuneShellState| {
-            &mut state.search_input
+            state.search_input_mut()
         }))
         .on_input_change(|state: &mut RuneShellState, tx| {
             state.search_revision = state.search_revision.wrapping_add(1);
@@ -179,7 +177,7 @@ pub(super) fn input(
         })
         .on_submit(move |state: &mut RuneShellState, tx| {
             if !tx.key_repeat()
-                && state.search_input.preedit().is_none()
+                && state.search_input().preedit().is_none()
                 && let Some(live) = live.upgrade()
             {
                 live.lock()
@@ -212,7 +210,7 @@ pub(super) fn dialog(
         .on_key_preview(
             move |state: &mut RuneShellState, event: &KeyEvent, tx: &mut Tx| {
                 if !matches!(event.key, Key::Up | Key::Down)
-                    || state.search_input.preedit().is_some()
+                    || state.search_input().preedit().is_some()
                 {
                     return false;
                 }
@@ -284,7 +282,7 @@ struct Entry {
 }
 
 fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
-    let query = s.search_input.text.trim().to_ascii_lowercase();
+    let query = s.search_input().text.trim().to_ascii_lowercase();
     let matches = |haystack: &str| {
         query.is_empty() || haystack.to_ascii_lowercase().contains(&query)
     };
@@ -301,31 +299,30 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
 
     // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
     let phones_target = desktop_phones_route(layout.is_phone())
-        .map(SearchTarget::Workspace)
-        .unwrap_or(SearchTarget::Shell(ShellRoute::Pairing));
+        .map(SearchTarget::Route)
+        .unwrap_or_else(|| {
+            SearchTarget::Route(Route::Pair(
+                heiko_ui_state::pairing::PairStep::Welcome,
+            ))
+        });
     let mut routes: Vec<(&str, SearchTarget)> = vec![
-        ("Inbox", SearchTarget::Shell(ShellRoute::Inbox)),
-        ("New run", SearchTarget::Shell(ShellRoute::NewRun)),
-        ("History", SearchTarget::Shell(ShellRoute::History)),
-        (
-            "Models and accounts",
-            SearchTarget::Shell(ShellRoute::Models),
-        ),
-        ("Plugins", SearchTarget::Shell(ShellRoute::Plugins)),
-        ("Workspace", SearchTarget::Shell(ShellRoute::Workspace)),
-        ("Active work", SearchTarget::Shell(ShellRoute::Active)),
-        (
-            "Repositories",
-            SearchTarget::Shell(ShellRoute::Repositories),
-        ),
+        ("Inbox", SearchTarget::Route(Route::inbox())),
+        ("New run", SearchTarget::Route(Route::NewRun)),
+        ("History", SearchTarget::Route(Route::History)),
+        ("Models and accounts", SearchTarget::Route(Route::Models)),
+        ("Plugins", SearchTarget::Route(Route::Plugins)),
+        ("Workspace", SearchTarget::Route(Route::Workspace)),
+        ("Active work", SearchTarget::Route(Route::Active)),
+        ("Repositories", SearchTarget::Route(Route::Repositories)),
         ("Phones", phones_target),
     ];
-    if s.selected_project.is_some() {
+    let selected_project = s.selected_project();
+    if selected_project.is_some() {
         routes.insert(
             2,
             (
                 "Issues",
-                SearchTarget::Workspace(Route::Issues {
+                SearchTarget::Route(Route::Issues {
                     view: IssuesView::Board,
                     column: None,
                     filters: Default::default(),
@@ -341,7 +338,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     }
 
     // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
-    if let Some(proj_id) = s.selected_project.clone() {
+    if let Some(proj_id) = selected_project.clone() {
         let at = AtProject {
             project: proj_id.into(),
         };
@@ -354,7 +351,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                 push_result(
                     entry.label.clone(),
                     "project",
-                    SearchTarget::Workspace(link_to_route(s, plugin, entry.to)),
+                    SearchTarget::Route(link_to_route(s, plugin, entry.to)),
                 );
             }
         }
@@ -368,14 +365,14 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                 push_result(
                     run.title.clone(),
                     heiko_ui_state::run_display::RunDisplay::of(run).word(),
-                    SearchTarget::Shell(ShellRoute::Run(run_id.to_owned())),
+                    SearchTarget::Route(Route::run_id(run_id)),
                 );
             }
         }
     });
 
     // 4. Project issues (match by title or id).
-    if let Some(proj_id) = s.selected_project.clone() {
+    if let Some(proj_id) = selected_project {
         let at = AtProject {
             project: proj_id.into(),
         };
@@ -385,7 +382,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                     push_result(
                         issue.title.clone(),
                         &issue.id,
-                        SearchTarget::Workspace(Route::issue(issue.id.clone())),
+                        SearchTarget::Route(Route::issue(issue.id.clone())),
                     );
                 }
             }
@@ -398,7 +395,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
             push_result(
                 entry.label.clone(),
                 plugin,
-                SearchTarget::Workspace(link_to_route(s, plugin, entry.to)),
+                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
             );
         }
     }
@@ -438,7 +435,7 @@ mod tests {
     fn client_search_rejects_results_from_an_earlier_query() {
         let mut state = RuneShellState::sample();
         state.apply(ShellAction::OpenSearch);
-        state.search_input.text = "History".into();
+        state.search_input_mut().text = "History".into();
         let shown = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         let id = shown
             .view
@@ -454,10 +451,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             shown.resolve(&binding, &shown),
-            Some(Some(SearchTarget::Shell(ShellRoute::History)))
+            Some(Some(SearchTarget::Route(Route::History)))
         );
 
-        state.search_input.text = "history".into();
+        state.search_input_mut().text = "history".into();
         state.search_revision += 1;
         let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         assert!(newer.view.contains(&id));

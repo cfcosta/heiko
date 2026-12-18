@@ -49,6 +49,7 @@ pub(super) fn insert(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
     viewport: (f32, f32),
+    inspector_drawer_open: bool,
 ) {
     let compact = phone_layout(state);
     let allows_inspector = !state.phone_preview
@@ -56,7 +57,12 @@ pub(super) fn insert(
 
     let mut domain = Map::new();
     chrome::insert(&mut domain, state);
-    transcript::insert(&mut domain, state, allows_inspector);
+    transcript::insert(
+        &mut domain,
+        state,
+        allows_inspector,
+        inspector_drawer_open,
+    );
     composer::insert(&mut domain, state, compact);
     for (k, mut v) in domain {
         super::nav::strip_nulls_in_place(&mut v);

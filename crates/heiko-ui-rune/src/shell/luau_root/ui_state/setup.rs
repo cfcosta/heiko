@@ -12,10 +12,7 @@ use heiko_ui_state::{
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
     view::{Item, Origin},
-    workspace::{
-        AddTo,
-        headless::HeadlessWorkspace,
-    },
+    workspace::{AddTo, headless::HeadlessWorkspace},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -167,8 +164,13 @@ fn capture_setup_repos(
     {
         return None;
     }
-    let filter = state.setup_repo_filter.text();
-    let name = state.setup_project_name.text().trim();
+    let filter = state
+        .synced_edit(crate::SyncedField::SetupRepoFilter)
+        .text();
+    let name = state
+        .synced_edit(crate::SyncedField::SetupProjectName)
+        .text()
+        .trim();
     let (choices, hidden) = workspace.setup.shown(filter, state.repos_expanded);
     let selected = workspace.setup.selected().collect::<Vec<_>>();
     let total = workspace
@@ -293,7 +295,7 @@ fn capture_setup_ready(
     if workspace.route() != &Route::Setup(SetupStep::Ready) {
         return None;
     }
-    let prompt = state.setup_first_task.text();
+    let prompt = state.synced_edit(crate::SyncedField::SetupFirstTask).text();
     let into = workspace
         .adding_into()
         .unwrap_or_else(|| workspace.adding_to.clone());

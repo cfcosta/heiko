@@ -1488,8 +1488,8 @@ fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
         .clone();
     screen.settle();
     assert_eq!(
-        screen.state().route,
-        heiko_ui_rune::ShellRoute::Run(fork_id.0.to_string())
+        screen.state().route(),
+        heiko_ui_rune::Route::Run(fork_id.clone())
     );
     assert!(shows_text(&screen, "feat: extend v1 api"));
     h.send(WorkspaceEvent::Land { run: fork_id });

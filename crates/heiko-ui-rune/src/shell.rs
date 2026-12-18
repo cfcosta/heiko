@@ -204,14 +204,7 @@ fn active_route_title(s: &RuneShellState) -> String {
         Route::Plugin { plugin, page, .. } => {
             format_plugin_route_title(plugin, page)
         }
-        other => {
-            let title = other.title();
-            if title.is_empty() {
-                s.route.title().to_owned()
-            } else {
-                title.to_owned()
-            }
-        }
+        other => other.title().to_owned(),
     })
 }
 
@@ -269,7 +262,7 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
             .collect()
     });
     let current_project = s
-        .selected_project
+        .selected_project()
         .as_deref()
         .and_then(|id| projects.iter().find(|(pid, _)| pid == id))
         .or_else(|| projects.first());

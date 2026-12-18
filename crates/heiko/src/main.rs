@@ -49,8 +49,6 @@ use heiko_ui_rune::{
     DesktopAction,
     RuneShellState,
     ShellAction,
-    ShellLayout,
-    ShellRoute,
     handle_key,
     view,
 };
@@ -1163,10 +1161,6 @@ fn new_configured_shell_state(
     let mut state = RuneShellState::new_workspace(layout_width);
     state.window_size = viewport;
     state.phone_preview = phone_preview;
-    if phone_preview {
-        state.viewport_width = viewport.0;
-        state.layout = ShellLayout::Phone;
-    }
     state
 }
 
@@ -1174,7 +1168,7 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
     match screen {
         "search" => {
             state.apply(ShellAction::OpenSearch);
-            state.search_input = TextEdit::new("re".to_owned());
+            *state.search_input_mut() = TextEdit::new("re".to_owned());
             true
         }
         "slash" => {
@@ -1224,7 +1218,7 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
                 state.navigate_workspace(route);
                 return true;
             }
-            if let Some(shell_route) = ShellRoute::parse(screen) {
+            if let Some(shell_route) = Route::parse(screen) {
                 state.apply(ShellAction::Navigate(shell_route));
                 return true;
             }
@@ -1372,7 +1366,7 @@ fn open_rich_demo_screen(
         "search" => {
             state.navigate_workspace(Route::Run(heiko_demo::run_id()));
             state.apply(ShellAction::OpenSearch);
-            state.search_input = TextEdit::new("re".to_owned());
+            *state.search_input_mut() = TextEdit::new("re".to_owned());
             return Ok(());
         }
         "slash" => {
@@ -1529,21 +1523,19 @@ fn desktop_app_spec(viewport: (f32, f32)) -> AppSpec<RuneShellState> {
         min_size: Some(MIN_WINDOW_SIZE),
         scenes: &[
             ("inbox", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Inbox));
+                s.apply(ShellAction::Navigate(Route::inbox()));
             }),
             ("new_run", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.apply(ShellAction::Navigate(Route::NewRun));
             }),
             ("run", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Run(
-                    "run-1".to_owned(),
-                )));
+                s.apply(ShellAction::Navigate(Route::run_id("run-1")));
             }),
             ("search", |s| {
                 s.apply(ShellAction::OpenSearch);
             }),
             ("slash", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.apply(ShellAction::Navigate(Route::NewRun));
                 s.set_composer_text("/g");
             }),
         ],
@@ -1756,7 +1748,7 @@ pub(crate) fn install_default_root(state: &mut RuneShellState) {
 #[cfg(test)]
 mod tests {
     use heiko_ui_data::probe::{ProbeRect, runs_out_rect};
-    use heiko_ui_rune::RuneScreenRunner;
+    use heiko_ui_rune::{RuneScreenRunner, ShellLayout};
     use heiko_ui_state::models::ModelChoice;
 
     use super::*;
@@ -1787,7 +1779,7 @@ mod tests {
         let mut submissions = 0;
         for step in 0..2048 {
             let id = if step % 2 == 0 { "b" } else { "a" };
-            state.apply(ShellAction::Navigate(ShellRoute::Run(id.into())));
+            state.apply(ShellAction::Navigate(Route::run_id(id)));
             if step % 32 == 0 {
                 let prompt = if step % 64 == 0 {
                     format!("ordinary {step}")
@@ -1932,12 +1924,12 @@ mod tests {
         install_default_root(runner.state_mut());
         runner.invalidate();
         runner.settle();
-        runner.open(ShellRoute::NewRun);
+        runner.open(Route::NewRun);
         runner.set_composer("start from heiko");
         runner.click("composer-submit").unwrap();
         let state = runner.state_mut();
         state.apply(ShellAction::SelectProject("docs".into()));
-        state.apply(ShellAction::Navigate(ShellRoute::Run("run-1".into())));
+        state.apply(ShellAction::Navigate(Route::run_id("run-1")));
         state.apply(ShellAction::StopActiveRun);
         state.apply(ShellAction::StopActiveRun);
         state.apply(ShellAction::GoBack);
@@ -2128,7 +2120,7 @@ mod tests {
             ..Args::default()
         };
         let (state, _driver) = build_demo_state(&args).expect("demo state");
-        assert_eq!(state.layout, ShellLayout::Desktop);
+        assert_eq!(state.layout(), ShellLayout::Desktop);
 
         // Verify direct `rune::Runtime` rendering with embedded Heiko fonts.
         let mut rt = Runtime::new(
@@ -2162,7 +2154,7 @@ mod tests {
             ..Args::default()
         };
         let (state, _driver) = build_demo_state(&args).expect("demo state");
-        assert_eq!(state.layout, ShellLayout::Phone);
+        assert_eq!(state.layout(), ShellLayout::Phone);
 
         let mut rt =
             Runtime::new(state.clone(), view, PHONE_SIZE, Env::new(true, 1.0));
@@ -2186,37 +2178,21 @@ mod tests {
                 "compare",
                 true,
                 None,
-                ShellRoute::Compare {
-                    main: "retry-after".to_owned(),
-                    fork: "backoff".to_owned(),
-                },
+                Route::compare("retry-after", "backoff").slug(),
             ),
-            ("issues-board", false, None, ShellRoute::Issues),
-            (
-                "pr",
-                true,
-                None,
-                ShellRoute::PullRequest("retry-after".to_owned()),
-            ),
-            (
-                "log",
-                false,
-                Some(0),
-                ShellRoute::Run("retry-after".to_owned()),
-            ),
+            ("issues-board", false, None, Route::board().slug()),
+            ("pr", true, None, Route::pull_request("retry-after").slug()),
+            ("log", false, Some(0), Route::run_id("retry-after").slug()),
             (
                 "memory",
                 false,
                 None,
-                ShellRoute::Plugin {
-                    plugin: "heiko-luau-plugins".to_owned(),
-                    page: "luau-plugins".to_owned(),
-                },
+                Route::plugin_page("heiko-luau-plugins", "luau-plugins").slug(),
             ),
-            ("workspace-clean", false, None, ShellRoute::Workspace),
-            ("workspace-dirty", false, None, ShellRoute::Workspace),
-            ("workspace-queued", false, None, ShellRoute::Workspace),
-            ("workspace-conflict", false, None, ShellRoute::Workspace),
+            ("workspace-clean", false, None, Route::Workspace.slug()),
+            ("workspace-dirty", false, None, Route::Workspace.slug()),
+            ("workspace-queued", false, None, Route::Workspace.slug()),
+            ("workspace-conflict", false, None, Route::Workspace.slug()),
         ] {
             let args = Args {
                 demo: true,
@@ -2227,7 +2203,7 @@ mod tests {
             };
             let (state, _driver) = build_demo_state(&args)
                 .unwrap_or_else(|e| panic!("open {screen}: {e:#}"));
-            assert_eq!(state.route, expected_route, "screen {screen}");
+            assert_eq!(state.route().slug(), expected_route, "screen {screen}");
             if screen == "memory" {
                 assert!(
                     !state.fetched_trees.lock().unwrap().is_empty(),
@@ -2254,7 +2230,7 @@ mod tests {
         let (preview_state, _driver) =
             build_demo_state(&preview_args).expect("phone preview demo state");
         assert!(preview_state.phone_preview);
-        assert_eq!(preview_state.layout, ShellLayout::Phone);
+        assert_eq!(preview_state.layout(), ShellLayout::Phone);
         assert_eq!(preview_state.screen_origin(), (525.0, 28.0));
 
         let runner = RuneScreenRunner::new(preview_state, DESKTOP_SIZE);
@@ -2320,7 +2296,7 @@ mod tests {
             state.with_workspace(|ws| ws.synced.catalog.projects.len()),
             1
         );
-        assert_eq!(state.selected_project.as_deref(), Some("heiko"));
+        assert_eq!(state.selected_project().as_deref(), Some("heiko"));
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),

@@ -35,7 +35,6 @@ use crate::{
     DesktopAction,
     RuneShellState,
     ShellAction,
-    ShellRoute,
     composer::composer_mode,
     machines::ComposerPopover,
     plugins::{self, contributions_by},
@@ -220,7 +219,7 @@ pub(super) fn try_apply(
         }
         RunAction::NewRunOpenRecentRun { run } => {
             if !run.is_empty() {
-                state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
+                state.apply(ShellAction::Navigate(Route::run_id(run)));
             }
         }
 

@@ -78,8 +78,12 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
                 )
             })
             .expect("nav");
-        let ui_state =
-            super::super::ui_state::capture(state, &nav, (1280.0, 800.0));
+        let ui_state = super::super::ui_state::capture(
+            state,
+            &nav,
+            (1280.0, 800.0),
+            false,
+        );
         let submit = &ui_state["composer_submit"];
         (
             submit["draft_key"].as_str().expect("draft_key").to_owned(),

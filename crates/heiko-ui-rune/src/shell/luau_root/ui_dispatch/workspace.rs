@@ -188,13 +188,16 @@ fn live_snapshot(
 }
 
 fn flush_commit_title(state: &mut RuneShellState, proj_id: &ProjectId) {
-    state.workspace_commit_title.push_to_workspace(|v| {
-        state
-            .workspace_ui
-            .entry(proj_id.clone())
-            .or_default()
-            .commit_title = crate::workspace_view::sanitize_single_line(&v);
-    });
+    state
+        .edit_buffers
+        .synced_mut(crate::SyncedField::WorkspaceCommitTitle)
+        .push_to_workspace(|v| {
+            state
+                .workspace_ui
+                .entry(proj_id.clone())
+                .or_default()
+                .commit_title = crate::workspace_view::sanitize_single_line(&v);
+        });
 }
 
 fn toggle_run_excluded(

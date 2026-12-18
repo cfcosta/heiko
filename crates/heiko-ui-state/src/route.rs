@@ -121,6 +121,116 @@ impl Route {
             issue: issue.into(),
         }
     }
+
+    /// A run screen by string run id.
+    pub fn run_id(id: impl Into<String>) -> Self {
+        Self::Run(RunId(id.into().into()))
+    }
+
+    /// A pull request (Review & ship) screen by string run id.
+    pub fn pull_request(id: impl Into<String>) -> Self {
+        Self::PullRequest(RunId(id.into().into()))
+    }
+
+    /// A compare-forks screen by string run ids.
+    pub fn compare(main: impl Into<String>, fork: impl Into<String>) -> Self {
+        Self::Compare {
+            main: RunId(main.into().into()),
+            fork: RunId(fork.into().into()),
+        }
+    }
+
+    /// A plugin page route with empty params.
+    pub fn plugin_page(
+        plugin: impl Into<String>,
+        page: impl Into<String>,
+    ) -> Self {
+        Self::Plugin {
+            plugin: plugin.into(),
+            page: page.into(),
+            params: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"history"`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if let Some(id) = trimmed.strip_prefix("run:") {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::run_id(id));
+        }
+        if let Some(id) = trimmed.strip_prefix("issue:") {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::issue(id));
+        }
+        if let Some(id) = trimmed
+            .strip_prefix("pull_request:")
+            .or_else(|| trimmed.strip_prefix("pr:"))
+        {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::pull_request(id));
+        }
+        if let Some(pair) = trimmed.strip_prefix("compare:") {
+            let (main, fork) = pair.split_once("..")?;
+            let (main, fork) = (main.trim(), fork.trim());
+            return (!main.is_empty() && !fork.is_empty())
+                .then(|| Self::compare(main, fork));
+        }
+        if let Some(rest) = trimmed.strip_prefix("plugin:") {
+            let (plugin, page) = rest.split_once('/').unwrap_or((rest, ""));
+            let plugin = plugin.trim();
+            return (!plugin.is_empty())
+                .then(|| Self::plugin_page(plugin, page.trim()));
+        }
+        match trimmed {
+            "inbox" => Some(Self::inbox()),
+            "issues" => Some(Self::board()),
+            "runs" => Some(Self::Runs),
+            "more" => Some(Self::More),
+            "new_run" | "new-run" | "new" => Some(Self::NewRun),
+            "history" => Some(Self::History),
+            "models" => Some(Self::Models),
+            "plugins" => Some(Self::Plugins),
+            "repositories" | "repos" => Some(Self::Repositories),
+            "workspace" => Some(Self::Workspace),
+            "active" => Some(Self::Active),
+            "setup" => Some(Self::Setup(SetupStep::Welcome)),
+            "pairing" => Some(Self::Pair(PairStep::Welcome)),
+            _ => None,
+        }
+    }
+
+    /// Canonical slug string for CLI flags, serialization, and testing.
+    pub fn slug(&self) -> String {
+        match self {
+            Self::Inbox { .. } => "inbox".to_owned(),
+            Self::Issues { .. } => "issues".to_owned(),
+            Self::Issue { issue } => format!("issue:{issue}"),
+            Self::Runs => "runs".to_owned(),
+            Self::More => "more".to_owned(),
+            Self::NewRun => "new_run".to_owned(),
+            Self::Run(id) => format!("run:{}", id.0),
+            Self::PullRequest(id) => format!("pull_request:{}", id.0),
+            Self::Compare { main, fork } => {
+                format!("compare:{}..{}", main.0, fork.0)
+            }
+            Self::Plugin { plugin, page, .. } => {
+                if page.is_empty() {
+                    format!("plugin:{plugin}")
+                } else {
+                    format!("plugin:{plugin}/{page}")
+                }
+            }
+            Self::History => "history".to_owned(),
+            Self::Models => "models".to_owned(),
+            Self::Plugins => "plugins".to_owned(),
+            Self::Repositories => "repositories".to_owned(),
+            Self::Workspace => "workspace".to_owned(),
+            Self::Active => "active".to_owned(),
+            Self::Setup(_) => "setup".to_owned(),
+            Self::Pair(_) => "pairing".to_owned(),
+        }
+    }
 }
 
 /// The phone's places, in the bar at its bottom (ADR 0075).

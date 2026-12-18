@@ -156,9 +156,7 @@ pub(super) fn try_apply(
         }
         IssuesDispatchEvent::IssueDetailOpenRun { run } => {
             if !run.is_empty() {
-                state.apply(crate::ShellAction::Navigate(
-                    crate::ShellRoute::Run(run),
-                ));
+                state.apply(crate::ShellAction::Navigate(Route::run_id(run)));
             }
         }
         IssuesDispatchEvent::IssueDetailOpenEdit { project, issue } => {

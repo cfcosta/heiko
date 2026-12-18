@@ -1,11 +1,11 @@
 use hegel::{TestCase, generators as gs};
 use heiko_ui_rune::{
+    Route,
     RuneScreenRunner,
     RuneShellState,
     ShellAction,
     ShellEvent,
     ShellLayout,
-    ShellRoute,
 };
 use heiko_ui_state::workspace::WorkspaceEvent;
 
@@ -21,7 +21,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
     let mut silent = RuneScreenRunner::new(silent_state, (1440.0, 900.0));
     silent.state_mut().set_event_observation(false);
     for runner in [&mut observed, &mut silent] {
-        runner.open(ShellRoute::History);
+        runner.open(Route::History);
         click_label(runner, "Search");
     }
     assert!(silent.state().observed_events().is_empty());
@@ -30,7 +30,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
         actual.as_slice(),
         [
             ShellEvent::Navigated {
-                to: ShellRoute::History,
+                to: Route::History,
                 ..
             },
             ShellEvent::SearchChanged { open: true }
@@ -41,7 +41,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
     let copy = observed.state().clone();
     assert!(copy.observed_events().is_empty());
     observed.state_mut().set_event_observation(false);
-    observed.open(ShellRoute::NewRun);
+    observed.open(Route::NewRun);
     observed.state_mut().set_event_observation(true);
     assert!(observed.state_mut().take_events().is_empty());
 }
@@ -78,8 +78,8 @@ fn shell_observation_lifetime_matches_capture_and_delivery_schedules(
             ws.synced.runs[1].id.0.to_string(),
         )
     });
-    let a = ShellRoute::Run(a_id);
-    let b = ShellRoute::Run(b_id);
+    let a = Route::run_id(a_id);
+    let b = Route::run_id(b_id);
     shell.apply(ShellAction::Navigate(a.clone()));
     shell.take_workspace_events();
     let mut route = a.clone();
@@ -125,10 +125,10 @@ fn shell_observation_lifetime_matches_capture_and_delivery_schedules(
                 };
                 shell.set_composer_text(prompt.clone());
                 shell.apply(ShellAction::SubmitPrompt);
-                let ShellRoute::Run(id) = &route else {
+                let Route::Run(id) = &route else {
                     unreachable!()
                 };
-                delivery.push((id.clone(), prompt.clone()));
+                delivery.push((id.0.to_string(), prompt.clone()));
                 events.push(ShellEvent::PromptSubmitted {
                     route: route.clone(),
                     prompt,

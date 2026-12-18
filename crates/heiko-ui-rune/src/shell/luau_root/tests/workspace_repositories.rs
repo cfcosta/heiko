@@ -302,8 +302,12 @@ end }
                 )
             })
             .expect("navigation");
-        let ui_state =
-            super::super::ui_state::capture(&state, &nav, (width, height));
+        let ui_state = super::super::ui_state::capture(
+            &state,
+            &nav,
+            (width, height),
+            false,
+        );
         let rows = ui_state["repository_rows"]["rows"]
             .as_array()
             .expect("repository_rows rows");

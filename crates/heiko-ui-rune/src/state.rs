@@ -7,18 +7,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_agent::{event::RunEvent, tool::RunId as AgentRunId};
+use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::Catalog,
     models::{Effort, ModelChoice, Speed},
-    pairing::PairStep,
     project_workspace::WorkspaceSidebarIndicator,
     route::Route,
     run_display::RunDisplay,
-    setup::SetupStep,
     update::HostUpdate,
     workspace::{
         WorkspaceEvent,
@@ -30,7 +28,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     format::attention_summary,
-    machines::{ComposerPopover, ShellOverlay, SyncedEdit},
+    machines::{
+        ComposerPopover,
+        EditBuffers,
+        ShellOverlay,
+        SyncedEdit,
+        SyncedField,
+        local_field,
+    },
 };
 
 /// Returns the active default agent name from the catalog, falling back to `"coder"`.
@@ -75,203 +80,6 @@ impl ShellLayout {
 
     pub const fn is_phone(self) -> bool {
         matches!(self, Self::Phone)
-    }
-}
-
-/// Top-level route displayed inside the shell's main content panel.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "screen", content = "id")]
-pub enum ShellRoute {
-    Inbox,
-    Issues,
-    Issue(String),
-    Runs,
-    More,
-    NewRun,
-    Run(RunId),
-    PullRequest(RunId),
-    Compare { main: RunId, fork: RunId },
-    Plugin { plugin: String, page: String },
-    History,
-    Models,
-    Plugins,
-    Repositories,
-    Workspace,
-    Active,
-    Setup,
-    Pairing,
-}
-
-impl ShellRoute {
-    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"history"`.
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if let Some(id) = trimmed.strip_prefix("run:") {
-            let id = id.trim();
-            return (!id.is_empty()).then(|| Self::Run(id.to_owned()));
-        }
-        if let Some(id) = trimmed.strip_prefix("issue:") {
-            let id = id.trim();
-            return (!id.is_empty()).then(|| Self::Issue(id.to_owned()));
-        }
-        if let Some(id) = trimmed
-            .strip_prefix("pull_request:")
-            .or_else(|| trimmed.strip_prefix("pr:"))
-        {
-            let id = id.trim();
-            return (!id.is_empty()).then(|| Self::PullRequest(id.to_owned()));
-        }
-        if let Some(pair) = trimmed.strip_prefix("compare:") {
-            let (main, fork) = pair.split_once("..")?;
-            let (main, fork) = (main.trim(), fork.trim());
-            return (!main.is_empty() && !fork.is_empty()).then(|| {
-                Self::Compare {
-                    main: main.to_owned(),
-                    fork: fork.to_owned(),
-                }
-            });
-        }
-        if let Some(rest) = trimmed.strip_prefix("plugin:") {
-            let (plugin, page) = rest.split_once('/').unwrap_or((rest, ""));
-            let plugin = plugin.trim();
-            return (!plugin.is_empty()).then(|| Self::Plugin {
-                plugin: plugin.to_owned(),
-                page: page.trim().to_owned(),
-            });
-        }
-        match trimmed {
-            "inbox" => Some(Self::Inbox),
-            "issues" => Some(Self::Issues),
-            "runs" => Some(Self::Runs),
-            "more" => Some(Self::More),
-            "new_run" | "new-run" | "new" => Some(Self::NewRun),
-            "history" => Some(Self::History),
-            "models" => Some(Self::Models),
-            "plugins" => Some(Self::Plugins),
-            "repositories" | "repos" => Some(Self::Repositories),
-            "workspace" => Some(Self::Workspace),
-            "active" => Some(Self::Active),
-            "setup" => Some(Self::Setup),
-            "pairing" => Some(Self::Pairing),
-            _ => None,
-        }
-    }
-
-    /// Canonical slug string for serialization and testing.
-    pub fn slug(&self) -> String {
-        match self {
-            Self::Inbox => "inbox".to_owned(),
-            Self::Issues => "issues".to_owned(),
-            Self::Issue(id) => format!("issue:{id}"),
-            Self::Runs => "runs".to_owned(),
-            Self::More => "more".to_owned(),
-            Self::NewRun => "new_run".to_owned(),
-            Self::Run(id) => format!("run:{id}"),
-            Self::PullRequest(id) => format!("pull_request:{id}"),
-            Self::Compare { main, fork } => format!("compare:{main}..{fork}"),
-            Self::Plugin { plugin, page } => {
-                if page.is_empty() {
-                    format!("plugin:{plugin}")
-                } else {
-                    format!("plugin:{plugin}/{page}")
-                }
-            }
-            Self::History => "history".to_owned(),
-            Self::Models => "models".to_owned(),
-            Self::Plugins => "plugins".to_owned(),
-            Self::Repositories => "repositories".to_owned(),
-            Self::Workspace => "workspace".to_owned(),
-            Self::Active => "active".to_owned(),
-            Self::Setup => "setup".to_owned(),
-            Self::Pairing => "pairing".to_owned(),
-        }
-    }
-
-    /// Human-readable title shown in top bars and breadcrumbs.
-    pub fn title(&self) -> &'static str {
-        match self {
-            Self::Inbox => "Inbox",
-            Self::Issues => "Issues",
-            Self::Issue(_) => "Issue",
-            Self::Runs => "Runs",
-            Self::More => "More",
-            Self::NewRun => "New run",
-            Self::Run(_) => "Run",
-            Self::PullRequest(_) => "Review & ship",
-            Self::Compare { .. } => "Compare forks",
-            Self::Plugin { .. } => "Plugin",
-            Self::History => "History",
-            Self::Models => "Models",
-            Self::Plugins => "Plugins",
-            Self::Repositories => "Repositories",
-            Self::Workspace => "Workspace",
-            Self::Active => "Active work",
-            Self::Setup => "Setup",
-            Self::Pairing => "Pairing",
-        }
-    }
-
-    /// Projects a toolkit-free [`Route`] into a [`ShellRoute`].
-    pub fn from_workspace_route(route: &Route) -> Self {
-        match route {
-            Route::Inbox { .. } => Self::Inbox,
-            Route::Issues { .. } => Self::Issues,
-            Route::Issue { issue } => Self::Issue(issue.clone()),
-            Route::Runs => Self::Runs,
-            Route::More => Self::More,
-            Route::NewRun => Self::NewRun,
-            Route::Run(id) => Self::Run(id.0.to_string()),
-            Route::PullRequest(id) => Self::PullRequest(id.0.to_string()),
-            Route::Compare { main, fork } => Self::Compare {
-                main: main.0.to_string(),
-                fork: fork.0.to_string(),
-            },
-            Route::Plugin { plugin, page, .. } => Self::Plugin {
-                plugin: plugin.clone(),
-                page: page.clone(),
-            },
-            Route::History => Self::History,
-            Route::Models => Self::Models,
-            Route::Plugins => Self::Plugins,
-            Route::Repositories => Self::Repositories,
-            Route::Workspace => Self::Workspace,
-            Route::Active => Self::Active,
-            Route::Setup(_) => Self::Setup,
-            Route::Pair(_) => Self::Pairing,
-        }
-    }
-
-    /// Translates this [`ShellRoute`] into a toolkit-free [`Route`].
-    pub fn to_workspace_route(&self) -> Route {
-        match self {
-            Self::Inbox => Route::inbox(),
-            Self::Issues => Route::board(),
-            Self::Issue(issue) => Route::issue(issue.clone()),
-            Self::Runs => Route::Runs,
-            Self::More => Route::More,
-            Self::NewRun => Route::NewRun,
-            Self::Run(id) => Route::Run(AgentRunId(id.as_str().into())),
-            Self::PullRequest(id) => {
-                Route::PullRequest(AgentRunId(id.as_str().into()))
-            }
-            Self::Compare { main, fork } => Route::Compare {
-                main: AgentRunId(main.as_str().into()),
-                fork: AgentRunId(fork.as_str().into()),
-            },
-            Self::Plugin { plugin, page } => Route::Plugin {
-                plugin: plugin.clone(),
-                page: page.clone(),
-                params: Default::default(),
-            },
-            Self::History => Route::History,
-            Self::Models => Route::Models,
-            Self::Plugins => Route::Plugins,
-            Self::Repositories => Route::Repositories,
-            Self::Workspace => Route::Workspace,
-            Self::Active => Route::Active,
-            Self::Setup => Route::Setup(SetupStep::Welcome),
-            Self::Pairing => Route::Pair(PairStep::Welcome),
-        }
     }
 }
 
@@ -444,17 +252,16 @@ pub(crate) fn resolve_workspace_project_id(
 }
 
 /// Discrete event recorded by the shell reducer for inspection in tests and `RuneScreenRunner`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "event")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEvent {
-    Navigated { from: ShellRoute, to: ShellRoute },
+    Navigated { from: Route, to: Route },
     Resized { width: u32, layout: ShellLayout },
     PhoneDrawerChanged { open: bool },
     InspectorChanged { open: bool },
     SearchChanged { open: bool },
     ProjectSelected { project_id: String },
     WorkspaceRepositoryFiltered { repository: Option<String> },
-    PromptSubmitted { route: ShellRoute, prompt: String },
+    PromptSubmitted { route: Route, prompt: String },
 }
 
 #[derive(Default)]
@@ -543,7 +350,7 @@ pub struct PendingSteer {
 /// Actions applied to [`RuneShellState`] by UI handlers, keyboard shortcuts, or tests.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellAction {
-    Navigate(ShellRoute),
+    Navigate(Route),
     GoBack,
     Resize(f32),
     TogglePhoneDrawer,
@@ -669,8 +476,6 @@ pub struct RuneShellState {
     pub(crate) transcript_jump_to_latest: bool,
     /// Selected inspector panel tab `(run_id, section_id)` for direct-bridge state.
     pub(crate) inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
-    /// Whether the narrow-viewport inspector drawer overlay is currently open.
-    pub(crate) inspector_drawer_open: bool,
     /// Active suggestion index in the composer slash popover.
     pub(crate) slash_active_index: Option<usize>,
     /// Dismissed slash query `(draft_key, composer_text)`.
@@ -692,11 +497,6 @@ pub struct RuneShellState {
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a refused fork checkpoint, a message that could not be sent).
     pub run_alert: Option<RunAlert>,
-    /// Optional partial Class B Merkle replica snapshot pinned to a confirmed
-    /// generation; cleared automatically once a newer generation publishes.
-    #[allow(dead_code)]
-    pub(crate) transcript_merkle:
-        Option<(u64, heiko_ui_state::class_b::ClassBMerkle)>,
     pub(crate) models_page_error: Option<&'static str>,
     pub(crate) open_model_selector: Option<String>,
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
@@ -716,14 +516,10 @@ pub struct RuneShellState {
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
     pub cancelling_runs: HashSet<RunId>,
-    pub setup_project_name: SyncedEdit,
-    pub setup_repo_filter: SyncedEdit,
-    pub setup_first_task: SyncedEdit,
-    pub workspace_commit_title: SyncedEdit,
+    /// Unified keyed store for workspace-synced and local text edit buffers.
+    pub edit_buffers: EditBuffers,
     pub(crate) workspace_ui:
         std::collections::BTreeMap<ProjectId, crate::workspace_view::WorkspaceUiState>,
-    pub pair_address: SyncedEdit,
-    pub pair_code: TextEdit,
     pub(crate) local_plugin_ui: HashMap<
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -757,13 +553,9 @@ pub struct RuneShellState {
     pub(crate) composer_draft_key: Option<String>,
     composer_saves: HashMap<String, ComposerSave>,
     pub(crate) focus_plugin_composer: bool,
-    pub route: ShellRoute,
-    pub layout: ShellLayout,
-    pub viewport_width: f32,
-    /// Mutually exclusive full-shell overlay (`Search` or `PhoneDrawer`).
+    /// Mutually exclusive full-shell overlay (`Search`, `PhoneDrawer`, or `Inspector`).
     pub overlay: ShellOverlay,
     pub inspector_open: bool,
-    pub selected_project: Option<String>,
     pub resolved_inbox: Vec<ResolvedInboxItem>,
     pub composer: TextEdit,
     /// Images attached to the active composer draft (via clipboard paste).
@@ -786,7 +578,6 @@ pub struct RuneShellState {
     pub(crate) agent_keys_entry: Arc<
         Mutex<crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState>,
     >,
-    pub search_input: TextEdit,
     pub(crate) search_revision: u64,
     observation: ShellObservation,
 }
@@ -848,7 +639,6 @@ impl RuneShellState {
             transcript_follow_tail: true,
             transcript_jump_to_latest: false,
             inspector_selected: None,
-            inspector_drawer_open: false,
             slash_active_index: None,
             slash_dismissed: None,
             expanded_cards: HashSet::new(),
@@ -859,7 +649,6 @@ impl RuneShellState {
             next_steer_id: 1,
             settled_steers: HashMap::new(),
             run_alert: None,
-            transcript_merkle: None,
             models_page_error: None,
             open_model_selector: None,
             project_picker: Default::default(),
@@ -873,13 +662,8 @@ impl RuneShellState {
             secret_entry: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
-            setup_project_name: SyncedEdit::default(),
-            setup_repo_filter: SyncedEdit::default(),
-            setup_first_task: SyncedEdit::default(),
-            workspace_commit_title: SyncedEdit::default(),
+            edit_buffers: EditBuffers::default(),
             workspace_ui: std::collections::BTreeMap::new(),
-            pair_address: SyncedEdit::default(),
-            pair_code: TextEdit::new("").secure(),
             local_plugin_ui: HashMap::new(),
             transient_plugin_ui: HashMap::new(),
             transient_plugin_settings: HashMap::new(),
@@ -892,12 +676,8 @@ impl RuneShellState {
             composer_draft_key: None,
             composer_saves: HashMap::new(),
             focus_plugin_composer: false,
-            route: ShellRoute::Inbox,
-            layout: ShellLayout::from_width(viewport_width),
-            viewport_width,
             overlay: ShellOverlay::None,
             inspector_open: true,
-            selected_project: None,
             resolved_inbox: Vec::new(),
             composer: TextEdit::default(),
             composer_images: Vec::new(),
@@ -918,12 +698,66 @@ impl RuneShellState {
             agent_keys_entry: Arc::new(Mutex::new(
                 crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState::default(),
             )),
-            search_input: TextEdit::default(),
             search_revision: 0,
             observation: ShellObservation::default(),
         };
         state.reconcile_workspace();
         state
+    }
+
+    /// Active route from [`HeadlessWorkspace`].
+    pub fn route(&self) -> Route {
+        self.with_workspace(|ws| ws.route().clone())
+    }
+
+    /// Active project id from [`HeadlessWorkspace`].
+    pub fn selected_project(&self) -> Option<String> {
+        self.with_workspace(|ws| ws.project.as_ref().map(|p| p.0.clone()))
+    }
+
+    /// Effective viewport width in logical pixels.
+    pub fn viewport_width(&self) -> f32 {
+        self.window_size.0
+    }
+
+    /// Responsive layout tier derived from [`Self::window_size`] and [`Self::phone_preview`].
+    pub fn layout(&self) -> ShellLayout {
+        let effective = if self.phone_preview {
+            390.0
+        } else {
+            self.window_size.0
+        };
+        ShellLayout::from_width(effective)
+    }
+
+    /// Read-only access to a workspace-synchronized edit buffer.
+    pub fn synced_edit(&self, key: SyncedField) -> &SyncedEdit {
+        self.edit_buffers.synced(key)
+    }
+
+    /// Mutable access to a workspace-synchronized edit buffer.
+    pub fn synced_edit_mut(&mut self, key: SyncedField) -> &mut SyncedEdit {
+        self.edit_buffers.synced_mut(key)
+    }
+
+    /// Read-only access to the search palette input buffer.
+    pub fn search_input(&self) -> &TextEdit {
+        self.edit_buffers.local(local_field::SEARCH)
+    }
+
+    /// Mutable access to the search palette input buffer.
+    pub fn search_input_mut(&mut self) -> &mut TextEdit {
+        self.edit_buffers.local_mut(local_field::SEARCH)
+    }
+
+    /// Read-only access to the pairing code input buffer.
+    pub fn pair_code(&self) -> &TextEdit {
+        self.edit_buffers.local(local_field::PAIR_CODE)
+    }
+
+    /// Mutable access to the pairing code input buffer.
+    pub fn pair_code_mut(&mut self) -> &mut TextEdit {
+        self.edit_buffers.local_mut(local_field::PAIR_CODE)
     }
 
     /// Pastes a small synthetic PNG into the active composer draft via
@@ -1137,22 +971,28 @@ impl RuneShellState {
             // Push any local Rune TextEdit edits into `ws.fields` before
             // running `f` so workspace actions (like `toggle_repo` or
             // `clone_selected`) see what the user typed and never clobber it.
-            self.setup_project_name
+            self.edit_buffers
+                .synced_mut(SyncedField::SetupProjectName)
                 .push_to_workspace(|v| ws.fields.project_name.set_text(v));
-            self.setup_repo_filter
+            self.edit_buffers
+                .synced_mut(SyncedField::SetupRepoFilter)
                 .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
-            self.setup_first_task
+            self.edit_buffers
+                .synced_mut(SyncedField::SetupFirstTask)
                 .push_to_workspace(|v| ws.edit_first_task(v));
-            self.pair_address
+            self.edit_buffers
+                .synced_mut(SyncedField::PairAddress)
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             if let Some(proj_id) = ws.active_project_id() {
-                self.workspace_commit_title.push_to_workspace(|v| {
-                    self.workspace_ui
-                        .entry(proj_id)
-                        .or_default()
-                        .commit_title =
-                        crate::workspace_view::sanitize_single_line(&v);
-                });
+                self.edit_buffers
+                    .synced_mut(SyncedField::WorkspaceCommitTitle)
+                    .push_to_workspace(|v| {
+                        self.workspace_ui
+                            .entry(proj_id)
+                            .or_default()
+                            .commit_title =
+                            crate::workspace_view::sanitize_single_line(&v);
+                    });
             }
             f(&mut ws)
         };
@@ -1182,9 +1022,9 @@ impl RuneShellState {
 
     pub(crate) fn workspace_back(&mut self) {
         self.composer_popover.close();
-        let from = self.route.clone();
+        let from = self.route();
         self.update_workspace(|ws| ((), ws.go_back()));
-        let to = self.route.clone();
+        let to = self.route();
         if from != to {
             self.observation
                 .record(|| ShellEvent::Navigated { from, to });
@@ -1220,7 +1060,8 @@ impl RuneShellState {
             if !self.composer_images.is_empty() || has_draft_media {
                 ws.keep_composing();
             }
-            self.setup_first_task
+            self.edit_buffers
+                .synced_mut(SyncedField::SetupFirstTask)
                 .push_to_workspace(|v| ws.edit_first_task(v));
             let applied = ws.apply(update, now_nanos);
             (applied.events, applied.mirror_updates)
@@ -1559,7 +1400,7 @@ impl RuneShellState {
             ws.route(),
             Route::Pair(heiko_ui_state::pairing::PairStep::Address)
         ) {
-            self.pair_code.clear();
+            self.edit_buffers.local_clear(local_field::PAIR_CODE);
         }
         self.repository_operations
             .reconcile(&ws.synced.catalog, ws.route());
@@ -1593,8 +1434,6 @@ impl RuneShellState {
                 unchanged
             });
         }
-        self.route = ShellRoute::from_workspace_route(ws.route());
-        self.selected_project = ws.project.as_ref().map(|p| p.0.clone());
         if self.repo_row_menu.as_ref().is_some_and(|id| {
             !ws.synced.catalog.listed().any(|repo| &repo.id == id)
         }) {
@@ -1620,11 +1459,14 @@ impl RuneShellState {
             ws.composer_draft_key(),
             ws.fields.composer.text(),
         );
-        self.setup_project_name
+        self.edit_buffers
+            .synced_mut(SyncedField::SetupProjectName)
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
-        self.setup_repo_filter
+        self.edit_buffers
+            .synced_mut(SyncedField::SetupRepoFilter)
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
-        self.setup_first_task
+        self.edit_buffers
+            .synced_mut(SyncedField::SetupFirstTask)
             .pull_from_workspace(ws.fields.first_task.text().to_owned());
         self.ship_requests.retain(|run, flow| {
             if let Some(pr) = ws.synced.pull_requests.get(run) {
@@ -1666,7 +1508,8 @@ impl RuneShellState {
             }
             true
         });
-        self.pair_address
+        self.edit_buffers
+            .synced_mut(SyncedField::PairAddress)
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
         let commit_title = ws
             .active_project_id()
@@ -1676,7 +1519,8 @@ impl RuneShellState {
                     .map(|v| v.commit_title.clone())
             })
             .unwrap_or_default();
-        self.workspace_commit_title
+        self.edit_buffers
+            .synced_mut(SyncedField::WorkspaceCommitTitle)
             .pull_from_workspace(commit_title);
         for (field_key, (plugin, key)) in &self.synced_plugin_inputs {
             if let Some(edit) = self.plugin_inputs.get_mut(field_key) {
@@ -1758,13 +1602,13 @@ impl RuneShellState {
         if self.phone_preview {
             390.0
         } else {
-            self.viewport_width
+            self.window_size.0
         }
     }
 
     /// Whether the shell is currently rendering in compact/phone layout.
     pub fn is_compact(&self) -> bool {
-        self.phone_preview || self.layout.is_phone()
+        self.phone_preview || self.layout().is_phone()
     }
 
     /// Left origin `(x, y)` of the phone screen inside the window when
@@ -2375,9 +2219,8 @@ impl RuneShellState {
         match action {
             ShellAction::Navigate(target) => {
                 self.composer_popover.close();
-                let prev = self.route.clone();
-                let ws_target = target.to_workspace_route();
-                self.navigate_workspace(ws_target);
+                let prev = self.route();
+                self.navigate_workspace(target.clone());
                 if prev != target {
                     self.observation.record(|| ShellEvent::Navigated {
                         from: prev,
@@ -2396,12 +2239,10 @@ impl RuneShellState {
                 } else {
                     1.0
                 };
-                self.viewport_width = clamped;
-                let effective =
-                    if self.phone_preview { 390.0 } else { clamped };
-                let next = ShellLayout::from_width(effective);
-                if next != self.layout {
-                    self.layout = next;
+                let prev = self.layout();
+                self.window_size.0 = clamped;
+                let next = self.layout();
+                if next != prev {
                     if self
                         .overlay
                         .on_resize(self.phone_preview || next.is_phone())
@@ -2431,7 +2272,7 @@ impl RuneShellState {
                 }
             }
             ShellAction::ToggleInspector => {
-                if self.layout.allows_inspector() {
+                if self.layout().allows_inspector() {
                     self.inspector_open = !self.inspector_open;
                     self.observation.record(|| ShellEvent::InspectorChanged {
                         open: self.inspector_open,
@@ -2450,7 +2291,7 @@ impl RuneShellState {
                             ShellEvent::PhoneDrawerChanged { open: false }
                         });
                     }
-                    self.search_input.clear();
+                    self.edit_buffers.local_clear(local_field::SEARCH);
                     self.search_revision = self.search_revision.wrapping_add(1);
                     self.observation
                         .record(|| ShellEvent::SearchChanged { open: true });
@@ -2631,10 +2472,9 @@ impl RuneShellState {
                     });
                 }
                 self.composer_popover.close();
-                self.observation.record(|| ShellEvent::PromptSubmitted {
-                    route: self.route.clone(),
-                    prompt,
-                });
+                let route = self.route();
+                self.observation
+                    .record(|| ShellEvent::PromptSubmitted { route, prompt });
             }
             ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
@@ -2789,8 +2629,8 @@ impl RuneShellState {
 
     /// Whether the inspector panel (Desktop embedded) or inspector drawer
     /// (Narrow/Phone overlay) is currently visible.
-    pub const fn inspector_visible(&self) -> bool {
-        if self.layout.allows_inspector() {
+    pub fn inspector_visible(&self) -> bool {
+        if self.layout().allows_inspector() {
             self.inspector_open
         } else {
             self.overlay.is_inspector()
@@ -2860,9 +2700,9 @@ impl RuneShellState {
     }
 
     /// Whether the phone navigation drawer is currently visible.
-    pub const fn phone_drawer_visible(&self) -> bool {
+    pub fn phone_drawer_visible(&self) -> bool {
         self.overlay.is_phone_drawer()
-            && (self.phone_preview || self.layout.is_phone())
+            && (self.phone_preview || self.layout().is_phone())
     }
 
     /// Whether the Inbox is currently on the Done tab.
@@ -2929,7 +2769,7 @@ impl RuneShellState {
         let active_proj = self
             .active_workspace_project_id()
             .map(|p| p.0)
-            .or_else(|| self.selected_project.clone());
+            .or_else(|| self.selected_project());
         let active_plugin_ids: HashSet<String> = plugin_items
             .iter()
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
@@ -3113,7 +2953,7 @@ impl RuneShellState {
             }
             "/models" => {
                 self.clear_composer_draft_in_workspace();
-                self.apply(ShellAction::Navigate(ShellRoute::Models));
+                self.apply(ShellAction::Navigate(Route::Models));
             }
             _ => return false,
         }
@@ -3522,7 +3362,7 @@ impl RuneShellState {
             })
         };
         if !has_composer {
-            self.apply(ShellAction::Navigate(ShellRoute::NewRun));
+            self.apply(ShellAction::Navigate(Route::NewRun));
             if self.composer.text.starts_with(&text) {
                 text.clone_from(&self.composer.text);
             } else if !self.composer.text.is_empty() && !text.is_empty() {
@@ -3655,50 +3495,4 @@ fn plugin_fetch_event(
 pub(crate) fn merge_remote_text(edit: &mut TextEdit, text: String) {
     edit.amend_text(text);
     edit.clear_history();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shell_route_roundtrips_with_workspace_route() {
-        let shell_routes = [
-            ShellRoute::Inbox,
-            ShellRoute::Issues,
-            ShellRoute::Issue("is-3f2a".into()),
-            ShellRoute::Runs,
-            ShellRoute::More,
-            ShellRoute::NewRun,
-            ShellRoute::Run("retry-after".into()),
-            ShellRoute::PullRequest("retry-after".into()),
-            ShellRoute::Compare {
-                main: "retry-after".into(),
-                fork: "backoff".into(),
-            },
-            ShellRoute::Plugin {
-                plugin: "heiko-memory".into(),
-                page: "notes".into(),
-            },
-            ShellRoute::History,
-            ShellRoute::Models,
-            ShellRoute::Plugins,
-            ShellRoute::Repositories,
-            ShellRoute::Workspace,
-            ShellRoute::Active,
-            ShellRoute::Setup,
-            ShellRoute::Pairing,
-        ];
-        for sr in &shell_routes {
-            let ws_route = sr.to_workspace_route();
-            assert_eq!(&ShellRoute::from_workspace_route(&ws_route), sr);
-            if *sr != ShellRoute::Inbox {
-                assert_ne!(
-                    ShellRoute::from_workspace_route(&ws_route),
-                    ShellRoute::Inbox,
-                    "{ws_route:?} must not collapse onto ShellRoute::Inbox"
-                );
-            }
-        }
-    }
 }

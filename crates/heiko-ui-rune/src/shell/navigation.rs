@@ -32,7 +32,7 @@ impl RuneShellState {
     pub(super) fn supports_client_workspace_terminal(&self) -> bool {
         !cfg!(any(target_os = "android", target_os = "ios"))
             && !self.phone_preview
-            && !self.layout.is_phone()
+            && !self.layout().is_phone()
             && self.remote_connection.is_none()
     }
 

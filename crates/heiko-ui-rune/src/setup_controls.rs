@@ -276,7 +276,8 @@ pub(crate) fn setup_project_name(s: &RuneShellState, t: &Theme) -> El {
                 .border(size::LINE, t.border_strong)
                 .child(
                     text_input(
-                        &s.setup_project_name.edit,
+                        &s.synced_edit(crate::SyncedField::SetupProjectName)
+                            .edit,
                         text_style(Type::BODY),
                     )
                     .key("input-project-name")
@@ -286,7 +287,11 @@ pub(crate) fn setup_project_name(s: &RuneShellState, t: &Theme) -> El {
                     .min_w(0.0)
                     .on_edit(edit_access(
                         |st: &mut RuneShellState| {
-                            &mut st.setup_project_name.edit
+                            &mut st
+                                .synced_edit_mut(
+                                    crate::SyncedField::SetupProjectName,
+                                )
+                                .edit
                         },
                     )),
                 ),
@@ -307,15 +312,20 @@ pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
         .border(size::LINE, t.border)
         .child(icon(Icon::Search, IconSize::BASE, t.dim))
         .child(
-            text_input(&s.setup_repo_filter.edit, text_style(Type::BODY))
-                .key("input-repo-filter")
-                .color(t.text)
-                .placeholder("Filter your repositories", t.dim)
-                .w_full()
-                .min_w(0.0)
-                .on_edit(edit_access(|st: &mut RuneShellState| {
-                    &mut st.setup_repo_filter.edit
-                })),
+            text_input(
+                &s.synced_edit(crate::SyncedField::SetupRepoFilter).edit,
+                text_style(Type::BODY),
+            )
+            .key("input-repo-filter")
+            .color(t.text)
+            .placeholder("Filter your repositories", t.dim)
+            .w_full()
+            .min_w(0.0)
+            .on_edit(edit_access(|st: &mut RuneShellState| {
+                &mut st
+                    .synced_edit_mut(crate::SyncedField::SetupRepoFilter)
+                    .edit
+            })),
         )
 }
 
@@ -323,7 +333,10 @@ pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
 /// once when it is cloned, else once it is; the task stays typed while
 /// it waits.
 pub(crate) fn submit_first_run(state: &mut RuneShellState) {
-    let prompt = state.setup_first_task.text().to_owned();
+    let prompt = state
+        .synced_edit(crate::SyncedField::SetupFirstTask)
+        .text()
+        .to_owned();
     let model = state.active_model_choice();
     let now = heiko_ui_state::class_a::now_nanos();
     state.update_workspace(|ws| ((), ws.start_first_run(prompt, model, now)));
@@ -350,19 +363,24 @@ pub(crate) fn first_task_field(
     t: &Theme,
     on_submit: impl Fn(&mut RuneShellState, &mut rune::Tx) + 'static,
 ) -> El {
-    text_input(&s.setup_first_task.edit, text_style(Type::COMPOSER_LARGE))
-        .key("setup-first-task")
-        .color(t.text)
-        .placeholder(
-            "Describe the task, for example: honor Retry-After on 429s and add tests.",
-            t.dim,
-        )
-        .w_full()
-        .min_w(0.0)
-        .min_h(if compact { 64.0 } else { 72.0 })
-        .on_edit(edit_access(|st: &mut RuneShellState| {
-            &mut st.setup_first_task.edit
-        }))
+    text_input(
+        &s.synced_edit(crate::SyncedField::SetupFirstTask).edit,
+        text_style(Type::COMPOSER_LARGE),
+    )
+    .key("setup-first-task")
+    .color(t.text)
+    .placeholder(
+        "Describe the task, for example: honor Retry-After on 429s and add tests.",
+        t.dim,
+    )
+    .w_full()
+    .min_w(0.0)
+    .min_h(if compact { 64.0 } else { 72.0 })
+    .on_edit(edit_access(|st: &mut RuneShellState| {
+        &mut st
+            .synced_edit_mut(crate::SyncedField::SetupFirstTask)
+            .edit
+    }))
         .on_input_change(|state: &mut RuneShellState, _tx| {
             // An edit must disarm the launch before clone/catalog replies.
             state.update_workspace(|_| ((), Vec::new()));

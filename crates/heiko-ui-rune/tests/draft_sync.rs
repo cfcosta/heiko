@@ -6,7 +6,7 @@ use heiko_ui_plugin::{ProjectId, tree::Node};
 use heiko_ui_rune::{
     plugins::plugin_input_key,
     screen_runner::RuneScreenRunner,
-    state::{RuneShellState, ShellAction, ShellRoute},
+    state::{RuneShellState, ShellAction},
 };
 use heiko_ui_state::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
@@ -659,7 +659,7 @@ fn live_field_view(
     _: &mut rune::Cx<RuneShellState>,
 ) -> rune::El {
     let mut body = col().w_full().h_full();
-    if state.route == ShellRoute::History {
+    if state.route() == Route::History {
         return body;
     }
     let width = state.window_size.0;
@@ -797,8 +797,8 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
                 &events,
                 EDITOR_OWNER,
                 EDITOR_DRAFT,
-                Some(suffix)),
-            );
+                Some(suffix)
+            ),);
             let phone_events: Vec<PhoneEvent> = events
                 .into_iter()
                 .map(|event| {
@@ -1366,7 +1366,7 @@ impl LiveDraftSyncModel {
             assert!(!secret_in_crdt);
 
             // 3. NewRun draft key is always project-scoped (never legacy draft.new).
-            if peer.route == ShellRoute::NewRun {
+            if peer.route() == Route::NewRun {
                 let key = peer.with_workspace(|ws| ws.composer_draft_key());
                 assert!(
                     matches!(
@@ -1692,14 +1692,12 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         desktop.click(&format!("slash-{command}")).unwrap();
         let events = desktop.state_mut().take_workspace_events();
         assert_eq!(events.len(), 1, "one causal clear, got {events:?}");
-        assert!(
-            is_causal_write(
-                &events[0],
-                COMPOSER_DRAFT_PLUGIN,
-                "draft.new.alpha",
-                None,
-            )
-        );
+        assert!(is_causal_write(
+            &events[0],
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            None,
+        ));
         for delta in extract_class_a_deltas(&events).into_iter().chain(seed) {
             phone.state_mut().apply_host_update(
                 &HostUpdate::ClassADelta(Box::new(delta)),

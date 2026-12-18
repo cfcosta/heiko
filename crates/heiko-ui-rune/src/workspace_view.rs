@@ -860,7 +860,9 @@ impl RuneShellState {
         let clean = sanitize_single_line(&title);
         self.workspace_ui.entry(project).or_default().commit_title =
             clean.clone();
-        self.workspace_commit_title.pull_from_workspace(clean);
+        self.edit_buffers
+            .synced_mut(crate::SyncedField::WorkspaceCommitTitle)
+            .pull_from_workspace(clean);
     }
 
     /// Returns `(repo_filter, run_filter, selected_file)` for `project`,

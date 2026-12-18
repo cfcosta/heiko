@@ -15,8 +15,15 @@ pub mod shell;
 pub mod state;
 mod workspace_view;
 pub use heiko_ui_kit_rune as kit;
+pub use heiko_ui_state::route::Route;
 pub use heiko_ui_tree_rune as tree;
-pub use machines::{ComposerPopover, ShellOverlay, SyncedEdit};
+pub use machines::{
+    ComposerPopover,
+    EditBuffers,
+    ShellOverlay,
+    SyncedEdit,
+    SyncedField,
+};
 pub use screen_runner::RuneScreenRunner;
 pub use shell::{
     client_fields::Change as ClientTextFieldChange,
@@ -35,7 +42,6 @@ pub use state::{
     ShellAction,
     ShellEvent,
     ShellLayout,
-    ShellRoute,
     SteeringDelivery,
 };
 #[cfg(test)]

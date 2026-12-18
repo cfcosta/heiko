@@ -1812,7 +1812,7 @@ mod tests {
         };
         use rune::{Key, KeyEvent, Mods};
 
-        use crate::{RuneScreenRunner, ShellAction, ShellRoute};
+        use crate::{Route, RuneScreenRunner, ShellAction};
 
         let in_chat = tc.draw(gs::booleans());
         let existing_draft = tc.draw(gs::booleans());
@@ -1908,12 +1908,12 @@ end }
         };
         let expected = format!("/plugin {existing}");
         let destination = if in_chat {
-            ShellRoute::Run("test-chat".into())
+            Route::run_id("test-chat")
         } else {
-            ShellRoute::NewRun
+            Route::NewRun
         };
-        assert_eq!(runner.state().route, destination);
-        assert_eq!(runner.state().selected_project.as_deref(), Some(project));
+        assert_eq!(runner.state().route(), destination);
+        assert_eq!(runner.state().selected_project().as_deref(), Some(project));
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);

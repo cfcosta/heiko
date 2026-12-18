@@ -287,8 +287,10 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     runner.state_mut().take_workspace_events();
     // Typed, as the field does.
-    runner.state_mut().setup_first_task.edit =
-        rune::TextEdit::new("Add a health check".to_owned());
+    runner
+        .state_mut()
+        .synced_edit_mut(heiko_ui_rune::SyncedField::SetupFirstTask)
+        .edit = rune::TextEdit::new("Add a health check".to_owned());
     runner.invalidate();
     runner.settle();
     click_label(&mut runner, "Start run");
@@ -300,7 +302,13 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
         "nothing starts in heiko while fresh clones: {events:?}"
     );
     assert!(has_text_substr(&runner, "finishes cloning"));
-    assert_eq!(runner.state().setup_first_task.text(), "Add a health check");
+    assert_eq!(
+        runner
+            .state()
+            .synced_edit(heiko_ui_rune::SyncedField::SetupFirstTask)
+            .text(),
+        "Add a health check"
+    );
 
     // The clone fails, then a retry clones it, then the catalog lists it.
     runner

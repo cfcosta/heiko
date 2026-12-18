@@ -10,7 +10,6 @@ use std::time::Duration;
 use heiko_agent::tool::RunId;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::HostOut;
-use heiko_ui_rune::ShellRoute;
 use heiko_ui_state::{
     WorkspaceEvent,
     route::Route,
@@ -71,10 +70,7 @@ fn forking_without_a_prompt_opens_the_new_chat_without_a_blank_message() {
         if view.fork_request.as_deref() != Some(request.as_str()) {
             return None;
         }
-        assert_eq!(
-            screen.state().route,
-            ShellRoute::Run(view.id.0.to_string())
-        );
+        assert_eq!(screen.state().route(), Route::Run(view.id.clone()));
         assert!(shows_text(screen, "seed prompt"));
         assert!(!view.items.iter().any(|item| matches!(item, Item::User(_))));
         Some(view.id.clone())

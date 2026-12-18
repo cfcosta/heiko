@@ -57,6 +57,7 @@ pub(super) fn insert(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
     allows_inspector: bool,
+    inspector_drawer_open: bool,
 ) {
     let Some((project_id, run, repositories)) =
         state.with_workspace(|workspace| {
@@ -92,7 +93,14 @@ pub(super) fn insert(
     );
     map.insert(
         "inspector".into(),
-        capture_inspector(state, project, &run, repositories, allows_inspector),
+        capture_inspector(
+            state,
+            project,
+            &run,
+            repositories,
+            allows_inspector,
+            inspector_drawer_open,
+        ),
     );
 }
 
@@ -635,12 +643,13 @@ fn capture_inspector(
     live_run: &RunView,
     repositories: Vec<String>,
     allows_inspector: bool,
+    inspector_drawer_open: bool,
 ) -> Value {
     let placement = if allows_inspector { "pane" } else { "drawer" };
     let open = if allows_inspector {
         state.inspector_open
     } else {
-        state.inspector_drawer_open
+        inspector_drawer_open
     };
     let event_count = live_run.items.len();
     let events_open = state.inspector_events_open;

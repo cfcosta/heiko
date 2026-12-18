@@ -14,7 +14,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{plugins, route::Route};
 
 use super::{Icon, RuneShellState};
-use crate::{RuneScreenRunner, ShellRoute};
+use crate::RuneScreenRunner;
 
 struct SearchProvider;
 
@@ -101,7 +101,7 @@ fn client_point_inventory_search_consumer_makes_native_provider_reachable() {
     let mut state = RuneShellState::new_workspace(1440.);
     install_default_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (1440., 900.));
-    runner.open(ShellRoute::Inbox);
+    runner.open(Route::inbox());
     let search_key = runner
         .elements()
         .into_iter()

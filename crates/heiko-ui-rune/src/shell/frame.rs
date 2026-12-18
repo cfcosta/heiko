@@ -185,7 +185,7 @@ mod tests {
     use rune::{ElementInfo, Env, Runtime};
 
     use super::*;
-    use crate::{RuneScreenRunner, state::ShellRoute};
+    use crate::RuneScreenRunner;
 
     const WIDTHS: [f32; 7] =
         [390.0, 719.0, 720.0, 960.0, 1099.0, 1100.0, 1440.0];
@@ -371,7 +371,7 @@ mod tests {
                 ("More", "Close menu", "client-overlay-phone-drawer"),
                 ("Details", "Close", "client-overlay-inspector-drawer"),
             ] {
-                runner.open(ShellRoute::Run("run-1".to_owned()));
+                runner.open(Route::run_id("run-1"));
                 click_button(&mut runner, open_label);
                 assert_eq!(
                     element(&runner.elements(), overlay).len(),
@@ -380,7 +380,7 @@ mod tests {
                 );
                 click_button(&mut runner, close_label);
             }
-            runner.open(ShellRoute::Run("run-1".to_owned()));
+            runner.open(Route::run_id("run-1"));
             runner.state_mut().apply(ShellAction::OpenSearch);
             runner.invalidate();
             runner.settle();
@@ -390,11 +390,11 @@ mod tests {
                 "{width} search-palette"
             );
             runner.state_mut().apply(ShellAction::DismissTopOverlay);
-            runner.open(ShellRoute::History);
+            runner.open(Route::History);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 0);
             assert!(runner.state().composer_images.is_empty());
-            runner.open(ShellRoute::NewRun);
+            runner.open(Route::NewRun);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 1);
             assert!(runner.state().composer_images.is_empty());

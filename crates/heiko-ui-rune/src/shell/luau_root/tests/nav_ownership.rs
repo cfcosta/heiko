@@ -170,7 +170,7 @@ fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
         })
         .expect("navigation");
     serde_json::Value::Object(super::super::ui_state::capture(
-        state, &nav, size,
+        state, &nav, size, false,
     ))
 }
 
@@ -204,8 +204,7 @@ fn a_finished_run_is_the_same_word_on_every_list() {
         going.status = RunStatus::Running;
         let mut over = RunView::new(RunId("over".into()), "Over", "coder", "m")
             .in_project("work", "heiko");
-        over.status =
-            RunStatus::Finished(heiko_agent::event::StopReason::Stop);
+        over.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
         state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
         state.select_workspace_project(&"work".into());
     };

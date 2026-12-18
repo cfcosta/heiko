@@ -195,7 +195,7 @@ fn client_terminal_launch_expires_after_scope_changes_and_refuses_forged_paths()
         )
         .unwrap();
     runner.state_mut().select_workspace_project(&"work".into());
-    runner.open(crate::ShellRoute::Workspace);
+    runner.open(crate::Route::Workspace);
     runner.state_mut().take_workspace_events();
     assert!(
         runner

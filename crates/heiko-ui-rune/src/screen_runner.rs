@@ -6,11 +6,12 @@
 
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use heiko_ui_kit_rune::assets::register_fonts;
+use heiko_ui_state::route::Route;
 use rune::{ClickError, ElementInfo, Env, KeyEvent, Runtime};
 
 use crate::{
     shell::{handle_key, view},
-    state::{RuneShellState, ShellAction, ShellRoute},
+    state::{RuneShellState, ShellAction},
 };
 
 /// Headless driver for [`RuneShellState`] over [`rune::Runtime`].
@@ -95,7 +96,7 @@ impl RuneScreenRunner {
     }
 
     /// Navigates to `route` and renders a settled frame.
-    pub fn open(&mut self, route: ShellRoute) {
+    pub fn open(&mut self, route: Route) {
         self.runtime.state.apply(ShellAction::Navigate(route));
         self.runtime.invalidate();
         self.settle();

@@ -12,7 +12,7 @@ use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Tx};
 use super::root::ActiveRoot;
 use crate::{
     machines::ShellOverlay,
-    state::{RuneShellState, ShellAction, ShellRoute},
+    state::{RuneShellState, ShellAction},
 };
 
 pub(super) struct Specification {
@@ -176,7 +176,7 @@ fn bundled(event: &KeyEvent) -> Option<ShellAction> {
     if command(event, 'k') {
         Some(ShellAction::ToggleSearch)
     } else if command(event, 'n') {
-        Some(ShellAction::Navigate(ShellRoute::NewRun))
+        Some(ShellAction::Navigate(heiko_ui_state::route::Route::NewRun))
     } else if matches!(event.key, Key::Left) && event.mods.alt {
         Some(ShellAction::GoBack)
     } else {
@@ -421,32 +421,32 @@ return h.ui.stack(items)
         )
         .unwrap();
         key_eight(&mut run, true, false);
-        assert_eq!(run.state().route, ShellRoute::History);
-        run.open(ShellRoute::NewRun);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::History);
+        run.open(heiko_ui_state::route::Route::NewRun);
         run.choose_root(&roots, &second).unwrap();
         key_eight(&mut run, true, true);
-        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         key_eight(&mut run, false, false);
         key_eight(&mut run, true, false);
-        assert_eq!(run.state().route, ShellRoute::History);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::History);
         key_eight(&mut run, false, false);
 
-        run.open(ShellRoute::NewRun);
+        run.open(heiko_ui_state::route::Route::NewRun);
         run.choose_root(&roots, &hidden).unwrap();
         assert!(run.state().client_shortcut_labels().is_empty());
         run.send_key(key_event(8));
-        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         run.choose_root(&roots, &disabled).unwrap();
         run.send_key(key_event(8));
-        assert_eq!(run.state().route, ShellRoute::NewRun);
-        assert_eq!(run.state().selected_project.as_deref(), Some("work"));
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
+        assert_eq!(run.state().selected_project().as_deref(), Some("work"));
 
         run.choose_root(&roots, &second).unwrap();
         run.click("composer-input").unwrap();
         run.ime(rune::Ime::Preedit("に".into(), Some((3, 3)), Vec::new()));
         run.send_key(key(Key::Text("j".into())));
         run.ime(rune::Ime::Commit("日本".into()));
-        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         assert!(run.state().composer_text().contains("日本"));
         run.state_mut().apply(ShellAction::OpenSearch);
         run.invalidate();
@@ -455,7 +455,7 @@ return h.ui.stack(items)
         assert!(run.state().overlay.is_search());
         run.send_key(key(Key::Escape));
         assert!(!run.state().overlay.is_search());
-        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
     }
 
     #[test]
@@ -571,8 +571,8 @@ return h.ui.stack({
             );
             by_key.send_key(key(Key::Escape));
             assert!(!by_key.state().overlay.is_search());
-            by_key.open(ShellRoute::History);
-            by_click.open(ShellRoute::History);
+            by_key.open(heiko_ui_state::route::Route::History);
+            by_click.open(heiko_ui_state::route::Route::History);
             by_click.send_key(key(Key::Escape));
             let new_run = live_button(&by_click, "New run");
             by_key.send_key(press('N', cmd));
@@ -592,7 +592,10 @@ return h.ui.stack({
                     ..Mods::default()
                 },
             });
-            assert_eq!(by_key.state().route, ShellRoute::History);
+            assert_eq!(
+                by_key.state().route(),
+                heiko_ui_state::route::Route::History
+            );
             assert!(by_key.state().overlay == ShellOverlay::None);
             assert!(!handle(by_key.state_mut(), &key(Key::Right)));
         }
@@ -620,12 +623,15 @@ return h.ui.stack(items)
             &root,
         )
         .unwrap();
-        window.open(ShellRoute::NewRun);
+        window.open(heiko_ui_state::route::Route::NewRun);
         window.click("composer-input").unwrap();
         window.send_key(key(Key::Text("x".to_owned())));
         window.ime(rune::Ime::Commit("日本".into()));
         assert_eq!(window.state().composer_text(), "x日本");
-        assert_eq!(window.state().route, ShellRoute::NewRun);
+        assert_eq!(
+            window.state().route(),
+            heiko_ui_state::route::Route::NewRun
+        );
 
         window
             .state_mut()
@@ -639,13 +645,19 @@ return h.ui.stack(items)
         assert!(window.state().composer_popover.is_open());
         window.send_key(key(Key::Escape));
         assert!(!window.state().composer_popover.is_open());
-        assert_eq!(window.state().route, ShellRoute::NewRun);
+        assert_eq!(
+            window.state().route(),
+            heiko_ui_state::route::Route::NewRun
+        );
         assert!(window.elements().iter().any(|el| el.key.as_deref()
             == Some("composer-input")
             && el.focused));
 
-        window.open(ShellRoute::Runs);
+        window.open(heiko_ui_state::route::Route::Runs);
         window.send_key(key(Key::Text("x".to_owned())));
-        assert_eq!(window.state().route, ShellRoute::History);
+        assert_eq!(
+            window.state().route(),
+            heiko_ui_state::route::Route::History
+        );
     }
 }

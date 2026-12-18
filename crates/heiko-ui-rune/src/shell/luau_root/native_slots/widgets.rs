@@ -51,7 +51,9 @@ pub(crate) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
     draw_bordered_input_col(
         theme,
         text_input(
-            &state.workspace_commit_title.edit,
+            &state
+                .synced_edit(crate::SyncedField::WorkspaceCommitTitle)
+                .edit,
             text_style(Type::CONTROL),
         )
         .key("ws-commit-title-input")
@@ -62,7 +64,9 @@ pub(crate) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
         .color(theme.text)
         .placeholder("Summary (optional)", theme.dim)
         .on_edit(edit_access(|state: &mut RuneShellState| {
-            &mut state.workspace_commit_title.edit
+            &mut state
+                .synced_edit_mut(crate::SyncedField::WorkspaceCommitTitle)
+                .edit
         })),
     )
 }

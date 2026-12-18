@@ -20,10 +20,10 @@ use heiko_ui_client::{
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use heiko_ui_kit_rune::assets::register_fonts;
 use heiko_ui_rune::{
+    Route,
     RuneScreenRunner,
     RuneShellState,
     ShellAction,
-    ShellRoute,
     shell::root,
 };
 use heiko_ui_state::{
@@ -471,7 +471,7 @@ impl RuneSession {
         let requires_archive = profile.requires_archive();
         let runner = build_runner(&profile, ws, |state| {
             if requires_archive {
-                state.apply(ShellAction::Navigate(ShellRoute::Inbox));
+                state.apply(ShellAction::Navigate(Route::inbox()));
             }
         })?;
         if requires_archive
@@ -836,13 +836,13 @@ impl RuneSession {
                     self.ensure_packaged_fixture_root()?;
                     self.runner
                         .state_mut()
-                        .apply(ShellAction::Navigate(ShellRoute::Inbox));
+                        .apply(ShellAction::Navigate(Route::inbox()));
                     true
                 } else if screen == "client-plugins-directory" {
                     self.ensure_packaged_fixture_root()?;
                     self.runner
                         .state_mut()
-                        .apply(ShellAction::Navigate(ShellRoute::Plugins));
+                        .apply(ShellAction::Navigate(Route::Plugins));
                     true
                 } else if let Some(pair) =
                     screen.strip_prefix("client-pairing-")
@@ -1007,7 +1007,7 @@ impl RuneSession {
                 } else if screen == "inbox" {
                     self.runner
                         .state_mut()
-                        .apply(ShellAction::Navigate(ShellRoute::Inbox));
+                        .apply(ShellAction::Navigate(Route::inbox()));
                     true
                 } else {
                     false

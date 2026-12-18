@@ -889,7 +889,12 @@ impl Input {
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let mut ui_state = ui_state::capture(state, &navigation, viewport);
+        let mut ui_state = ui_state::capture(
+            state,
+            &navigation,
+            viewport,
+            ctx.inspector_drawer_open,
+        );
         client_surfaces.populate_state(&mut ui_state);
         let dedicated_plugin_route = mcp_summary.is_some()
             || state.agent_form_view(selected).is_some()
@@ -2476,11 +2481,7 @@ impl Live {
         else {
             return;
         };
-        let layout = if phone_layout(state) {
-            crate::ShellLayout::Phone
-        } else {
-            state.layout
-        };
+        let layout = state.layout();
         let Some(latest) = search::Snapshot::capture(state, layout) else {
             return;
         };
@@ -2696,8 +2697,6 @@ impl Live {
                         anchor,
                         restore_field,
                     );
-                    state.inspector_drawer_open =
-                        self.overlays.contains(native_slots::inspector::DRAWER);
                     self.overlay_changed = true;
                 }
                 return;
@@ -2844,8 +2843,6 @@ impl Live {
         if let Some(field) = self.overlays.pop() {
             state.client_editors.focus_suspended_editor(field);
         }
-        state.inspector_drawer_open =
-            self.overlays.contains(native_slots::inspector::DRAWER);
         self.overlay_changed = true;
     }
 }
@@ -3332,7 +3329,7 @@ end }
         );
         assert!(runner.state_mut().take_workspace_events().is_empty());
         assert_eq!(runner.state_mut().take_events().iter().filter(|event| matches!(
-            event, crate::ShellEvent::Navigated { to: crate::ShellRoute::Run(id), .. } if id == "run-alternate"
+            event, crate::ShellEvent::Navigated { to: Route::Run(id), .. } if id.0.as_ref() == "run-alternate"
         )).count(), 1);
     }
 

@@ -392,7 +392,7 @@ fn run_from_spec(spec: &Value) -> RunView {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_rune::{ShellAction, ShellRoute};
+    use heiko_ui_rune::{Route, ShellAction};
 
     use super::*;
 
@@ -419,7 +419,7 @@ mod tests {
             }),
             "default demo seeds demo-1 run"
         );
-        assert_eq!(state.route, ShellRoute::Run("demo-1".to_owned()));
+        assert_eq!(state.route(), Route::run_id("demo-1"));
 
         // Start a new run via ShellAction::SubmitPrompt and let the Luau host react.
         state.navigate_workspace(Route::NewRun);
@@ -432,7 +432,7 @@ mod tests {
             }),
             "Luau host creates demo-3 run"
         );
-        assert_eq!(state.route, ShellRoute::Run("demo-3".to_owned()));
+        assert_eq!(state.route(), Route::run_id("demo-3"));
         host.poll(&mut state, 2);
         assert_eq!(
             state.with_workspace(|ws| {

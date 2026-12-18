@@ -26,6 +26,7 @@ pub(super) fn capture(
     state: &RuneShellState,
     navigation: &NavigationSnapshot,
     viewport: (f32, f32),
+    inspector_drawer_open: bool,
 ) -> Map<String, Value> {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
@@ -104,7 +105,7 @@ pub(super) fn capture(
     issues::insert(state, &mut map);
     setup::populate(state, navigation, &mut map);
     nav::populate(&mut map, state, navigation);
-    run::insert(&mut map, state, viewport);
+    run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     map
@@ -142,7 +143,7 @@ mod tests {
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
         let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0));
+        let captured = capture(&state, &nav, (1280.0, 800.0), false);
         assert!(
             !captured.contains_key("enabled_plugins"),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -181,7 +182,7 @@ mod tests {
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
         let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0));
+        let captured = capture(&state, &nav, (1280.0, 800.0), false);
         assert_eq!(
             captured.get("enabled_plugins"),
             Some(&json!(["heiko-mcp", "heiko-agents", "heiko-luau-plugins"]))
@@ -204,7 +205,7 @@ mod tests {
             }),
         );
         let nav = empty_navigation();
-        let captured = capture(&state, &nav, (1280.0, 800.0));
+        let captured = capture(&state, &nav, (1280.0, 800.0), false);
         let store = captured.get("settings_store").expect("settings_store");
         assert_eq!(store["global"]["app"]["density"], json!("compact"));
         assert_eq!(

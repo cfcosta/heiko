@@ -23,7 +23,6 @@ use heiko_ui_rune::{
     RuneShellState,
     ShellAction,
     ShellLayout,
-    ShellRoute,
     handle_key,
     view,
 };
@@ -319,7 +318,7 @@ impl PhoneBridge {
                 }
             }
         }
-        let was_pairing = shell.route == ShellRoute::Pairing;
+        let was_pairing = matches!(shell.route(), Route::Pair(_));
         let connected = matches!(
             update,
             PairingUpdate::Paired(_) | PairingUpdate::Connected(_)
@@ -462,8 +461,8 @@ impl PhoneRuneState {
     }
 
     /// Active responsive layout tier (always [`ShellLayout::Phone`] at `390×844`).
-    pub const fn layout(&self) -> ShellLayout {
-        self.shell.layout
+    pub fn layout(&self) -> ShellLayout {
+        self.shell.layout()
     }
 
     pub fn phone_name(&self) -> &str {
@@ -620,13 +619,13 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
         min_size: Some(MIN_PHONE_SIZE),
         scenes: &[
             ("inbox", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Inbox));
+                s.apply(ShellAction::Navigate(Route::inbox()));
             }),
             ("pairing", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::Pairing));
+                s.apply(ShellAction::Navigate(Route::Pair(PairStep::Welcome)));
             }),
             ("new_run", |s| {
-                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.apply(ShellAction::Navigate(Route::NewRun));
             }),
             ("drawer", |s| {
                 s.apply(ShellAction::TogglePhoneDrawer);
@@ -763,9 +762,7 @@ mod tests {
         phone.poll();
         for step in 0..2048 {
             let id = if step % 2 == 0 { "b" } else { "a" };
-            phone
-                .shell
-                .apply(ShellAction::Navigate(ShellRoute::Run(id.into())));
+            phone.shell.apply(ShellAction::Navigate(Route::run_id(id)));
             let prompt = match step {
                 0 => Some("ordinary phone prompt"),
                 1 => Some("/plan synthetic phone prompt"),
@@ -907,7 +904,7 @@ mod tests {
         .unwrap();
         assert!(phone.is_connected());
         phone.poll();
-        assert_eq!(phone.shell.route, ShellRoute::Pairing);
+        assert!(matches!(phone.shell.route(), Route::Pair(_)));
         assert_eq!(phone.phone_name(), "RunePhone");
         assert!(
             phone.apply_remote_out(RemoteOut::PhoneName(
@@ -1024,7 +1021,7 @@ mod tests {
         assert!(phone.is_connected());
         assert_eq!(phone.layout(), ShellLayout::Phone);
         assert_eq!(phone.phone_name(), "Pixel 9");
-        assert_eq!(phone.shell.route, ShellRoute::Pairing);
+        assert!(matches!(phone.shell.route(), Route::Pair(_)));
 
         // Render the cold-start Pairing screen headlessly at 390x844.
         let runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
@@ -1068,7 +1065,7 @@ mod tests {
                 .with_workspace(|ws| ws.synced.catalog.projects.len()),
             1
         );
-        assert_eq!(phone.shell.selected_project.as_deref(), Some("heiko"));
+        assert_eq!(phone.shell.selected_project().as_deref(), Some("heiko"));
 
         assert!(phone.apply_remote_out(RemoteOut::Alert {
             title: "Sync".to_owned(),

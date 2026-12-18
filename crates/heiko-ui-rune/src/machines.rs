@@ -4,6 +4,8 @@
 //! and bidirectional `TextEdit` ↔ `HeadlessWorkspace` field synchronization
 //! (`SyncedEdit`) representable only in valid states.
 
+use std::collections::HashMap;
+
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 
@@ -220,6 +222,96 @@ impl SyncedEdit {
     pub fn clear(&mut self) {
         self.edit.clear();
         self.last_synced.clear();
+    }
+}
+
+/// Stable keys for workspace-synchronized [`SyncedEdit`] buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SyncedField {
+    SetupProjectName,
+    SetupRepoFilter,
+    SetupFirstTask,
+    WorkspaceCommitTitle,
+    PairAddress,
+}
+
+/// Stable string keys for well-known local (non-CRDT) [`TextEdit`] buffers.
+pub mod local_field {
+    pub const PAIR_CODE: &str = "pair:code";
+    pub const SEARCH: &str = "search";
+}
+
+/// Unified keyed store for Rune [`SyncedEdit`] and local [`TextEdit`] buffers.
+#[derive(Debug, Clone)]
+pub struct EditBuffers {
+    synced: HashMap<SyncedField, SyncedEdit>,
+    local: HashMap<String, TextEdit>,
+}
+
+impl Default for EditBuffers {
+    fn default() -> Self {
+        let mut synced = HashMap::with_capacity(5);
+        for key in [
+            SyncedField::SetupProjectName,
+            SyncedField::SetupRepoFilter,
+            SyncedField::SetupFirstTask,
+            SyncedField::WorkspaceCommitTitle,
+            SyncedField::PairAddress,
+        ] {
+            synced.insert(key, SyncedEdit::default());
+        }
+        let mut local = HashMap::with_capacity(2);
+        local.insert(
+            local_field::PAIR_CODE.to_owned(),
+            TextEdit::new("").secure(),
+        );
+        local.insert(local_field::SEARCH.to_owned(), TextEdit::default());
+        Self { synced, local }
+    }
+}
+
+impl EditBuffers {
+    pub fn synced(&self, key: SyncedField) -> &SyncedEdit {
+        self.synced.get(&key).expect("known synced field")
+    }
+
+    pub fn synced_mut(&mut self, key: SyncedField) -> &mut SyncedEdit {
+        self.synced.entry(key).or_default()
+    }
+
+    pub fn local(&self, key: &str) -> &TextEdit {
+        self.local.get(key).expect("known local field")
+    }
+
+    pub fn local_get(&self, key: &str) -> Option<&TextEdit> {
+        self.local.get(key)
+    }
+
+    pub fn local_get_mut(&mut self, key: &str) -> Option<&mut TextEdit> {
+        self.local.get_mut(key)
+    }
+
+    pub fn local_mut(&mut self, key: impl Into<String>) -> &mut TextEdit {
+        self.local.entry(key.into()).or_default()
+    }
+
+    pub fn local_clear(&mut self, key: &str) {
+        if let Some(edit) = self.local.get_mut(key) {
+            edit.clear();
+        }
+    }
+
+    pub fn local_insert(&mut self, key: impl Into<String>, edit: TextEdit) {
+        self.local.insert(key.into(), edit);
+    }
+
+    pub fn local_retain(
+        &mut self,
+        mut f: impl FnMut(&String, &mut TextEdit) -> bool,
+    ) {
+        self.local.retain(|k, v| {
+            k == local_field::PAIR_CODE || k == local_field::SEARCH || f(k, v)
+        });
     }
 }
 

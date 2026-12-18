@@ -7,7 +7,7 @@ use super::{
     RuneShellState,
     harness::{client_control_id, desktop_runner, has_text, has_text_substr},
 };
-use crate::ShellRoute;
+use crate::Route;
 
 #[test]
 fn direct_bridge_reads_window_state_and_dispatches_button_events() {
@@ -31,7 +31,7 @@ return ui.root {
 "#;
 
     let mut state = RuneShellState::new(1280.0);
-    let initial_route = state.route.clone();
+    let initial_route = state.route();
     let root = Root::load(
         Program::v1(
             PackageId::new("direct-bridge-test"),
@@ -52,7 +52,7 @@ return ui.root {
     let open_models_id =
         client_control_id(&runner, "open-models").expect("open-models control");
     runner.click(&open_models_id).unwrap();
-    assert_eq!(runner.state().route, ShellRoute::Models);
+    assert_eq!(runner.state().route(), Route::Models);
     assert!(
         has_text(&runner, "models:1280:false:true"),
         "window.state.route should update to models"
@@ -61,5 +61,5 @@ return ui.root {
     let go_back_id =
         client_control_id(&runner, "go-back").expect("go-back control");
     runner.click(&go_back_id).unwrap();
-    assert_eq!(runner.state().route, initial_route);
+    assert_eq!(runner.state().route(), initial_route);
 }

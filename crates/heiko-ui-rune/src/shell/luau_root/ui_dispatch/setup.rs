@@ -124,7 +124,11 @@ pub(super) fn try_apply(
         SetupDispatchEvent::SetupReadyStart => {
             if state.with_workspace(|ws| {
                 ws.route() == &Route::Setup(SetupStep::Ready)
-            }) && !state.setup_first_task.text().trim().is_empty()
+            }) && !state
+                .synced_edit(crate::SyncedField::SetupFirstTask)
+                .text()
+                .trim()
+                .is_empty()
             {
                 setup_controls::submit_first_run(state);
             }
@@ -325,7 +329,9 @@ fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
         {
             return None;
         }
-        let filter = state.setup_repo_filter.text();
+        let filter = state
+            .synced_edit(crate::SyncedField::SetupRepoFilter)
+            .text();
         let (choices, _) = ws.setup.shown(filter, state.repos_expanded);
         let duplicates = duplicate_repo_names(ws);
         choices.into_iter().find_map(|entry| {
@@ -371,7 +377,10 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
         {
             return false;
         }
-        let name = state.setup_project_name.text().trim();
+        let name = state
+            .synced_edit(crate::SyncedField::SetupProjectName)
+            .text()
+            .trim();
         let selected: Vec<_> = ws.setup.selected().collect();
         let show_project_name = matches!(ws.adding_to, AddTo::New(_));
         let into = match &ws.adding_to {
@@ -392,7 +401,10 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
         return;
     }
     let steps = plugin_setup_meta(state);
-    let typed = state.setup_project_name.text().to_owned();
+    let typed = state
+        .synced_edit(crate::SyncedField::SetupProjectName)
+        .text()
+        .to_owned();
     state.update_workspace(|ws| {
         if !typed.trim().is_empty() {
             ws.set_project_name(&typed);

@@ -232,7 +232,7 @@ pub(crate) fn repository_add_actions(
     let mut actions = row().w_full().justify_end().gap(sp(2.0));
     if supports_folder(s)
         && !layout.is_phone()
-        && let Some(project) = &s.selected_project
+        && let Some(project) = s.selected_project()
     {
         actions = actions.child(add_local_folder(
             s,

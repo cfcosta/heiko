@@ -22,7 +22,6 @@ use serde_json::Value;
 use crate::{
     RuneShellState,
     ShellAction,
-    ShellRoute,
     plugins::{
         catalog_plugins,
         choose_luau_title_policy,
@@ -180,7 +179,7 @@ pub(super) fn try_apply(
             if validate_history_fields(state, &run, project.as_deref())
                 .is_some()
             {
-                state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
+                state.apply(ShellAction::Navigate(Route::run_id(run)));
             }
         }
         NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row, false),
@@ -202,7 +201,7 @@ pub(super) fn try_apply(
             state.apply(ShellAction::SetInboxDone(done));
         }
         NavDispatch::InboxNewRun => {
-            state.apply(ShellAction::Navigate(ShellRoute::NewRun));
+            state.apply(ShellAction::Navigate(Route::NewRun));
         }
         NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
@@ -213,7 +212,7 @@ pub(super) fn try_apply(
                 && let (Some(run_id), _) =
                     inbox_preview_run_state(state, &target)
             {
-                state.apply(ShellAction::Navigate(ShellRoute::Run(run_id)));
+                state.apply(ShellAction::Navigate(Route::run_id(run_id)));
             }
         }
         NavDispatch::InboxPreviewSend => {
@@ -415,8 +414,7 @@ pub(crate) fn validate_history_open(
 }
 
 enum SidebarTarget {
-    Shell(ShellRoute),
-    Workspace(Route),
+    Route(Route),
     Run { id: String, grouped: bool },
     Search,
     Project(String),
@@ -437,15 +435,14 @@ fn apply_sidebar(state: &mut RuneShellState, row_id: &str, toggle: bool) {
         return;
     }
     match target {
-        SidebarTarget::Shell(route) => {
+        SidebarTarget::Route(route) => {
             state.apply(ShellAction::Navigate(route));
         }
-        SidebarTarget::Workspace(route) => state.navigate_workspace(route),
         SidebarTarget::Run { id, .. } if toggle => {
             state.apply(ShellAction::ToggleRunTree(id));
         }
         SidebarTarget::Run { id, .. } => {
-            state.apply(ShellAction::Navigate(ShellRoute::Run(id)));
+            state.apply(ShellAction::Navigate(Route::run_id(id)));
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
         SidebarTarget::Project(id) => {
@@ -470,7 +467,7 @@ fn find_plugin_sidebar_target(
             prefix,
             (plugin, heiko_ui_client::route::Route::from(&target)),
         );
-        (id == row_id).then_some(SidebarTarget::Workspace(target))
+        (id == row_id).then_some(SidebarTarget::Route(target))
     })
 }
 
@@ -492,27 +489,24 @@ fn resolve_sidebar_target(
         return Some(SidebarTarget::Project(project_id));
     }
     match row_id {
-        "nav-new-run" => return Some(SidebarTarget::Shell(ShellRoute::NewRun)),
+        "nav-new-run" => return Some(SidebarTarget::Route(Route::NewRun)),
         "btn-search" => return Some(SidebarTarget::Search),
-        "nav-inbox" => return Some(SidebarTarget::Shell(ShellRoute::Inbox)),
-        "nav-active" => return Some(SidebarTarget::Shell(ShellRoute::Active)),
-        "nav-plugins" => {
-            return Some(SidebarTarget::Shell(ShellRoute::Plugins));
-        }
-        "nav-history" => {
-            return Some(SidebarTarget::Shell(ShellRoute::History));
-        }
-        "nav-models" => return Some(SidebarTarget::Shell(ShellRoute::Models)),
+        "nav-inbox" => return Some(SidebarTarget::Route(Route::inbox())),
+        "nav-active" => return Some(SidebarTarget::Route(Route::Active)),
+        "nav-plugins" => return Some(SidebarTarget::Route(Route::Plugins)),
+        "nav-history" => return Some(SidebarTarget::Route(Route::History)),
+        "nav-models" => return Some(SidebarTarget::Route(Route::Models)),
         "nav-pairing" => {
             return Some(
                 if !compact && registry().get("heiko-phones").is_some() {
-                    SidebarTarget::Workspace(Route::Plugin {
-                        plugin: "heiko-phones".into(),
-                        page: "phones".into(),
-                        params: Default::default(),
-                    })
+                    SidebarTarget::Route(Route::plugin_page(
+                        "heiko-phones",
+                        "phones",
+                    ))
                 } else {
-                    SidebarTarget::Shell(ShellRoute::Pairing)
+                    SidebarTarget::Route(Route::Pair(
+                        heiko_ui_state::pairing::PairStep::Welcome,
+                    ))
                 },
             );
         }
@@ -522,13 +516,13 @@ fn resolve_sidebar_target(
     if let Some(project) = project {
         match row_id {
             "nav-workspace" => {
-                return Some(SidebarTarget::Shell(ShellRoute::Workspace));
+                return Some(SidebarTarget::Route(Route::Workspace));
             }
             "nav-repositories" => {
-                return Some(SidebarTarget::Shell(ShellRoute::Repositories));
+                return Some(SidebarTarget::Route(Route::Repositories));
             }
             "nav-issues" => {
-                return Some(SidebarTarget::Workspace(Route::Issues {
+                return Some(SidebarTarget::Route(Route::Issues {
                     view: IssuesView::Board,
                     column: None,
                     filters: Default::default(),
@@ -646,7 +640,7 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     if preview || !compact {
         state.apply(ShellAction::SelectInboxItem(item_id));
     } else if let Some(run) = run_id {
-        state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
+        state.apply(ShellAction::Navigate(Route::run_id(run)));
     }
 }
 
@@ -668,7 +662,7 @@ fn apply_plugin_chats_write(state: &mut RuneShellState) {
     });
     if selectable {
         state.apply(ShellAction::SelectProject(own_project));
-        state.apply(ShellAction::Navigate(ShellRoute::NewRun));
+        state.apply(ShellAction::Navigate(Route::NewRun));
         let existing = state.composer_text();
         let next = if existing.starts_with(WRITE_DRAFT_PREFIX) {
             existing.to_owned()

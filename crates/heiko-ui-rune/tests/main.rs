@@ -16,7 +16,7 @@ use common::{DESKTOP, make_run_state};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
-use heiko_ui_rune::{RuneShellState, ShellAction, ShellLayout, ShellRoute};
+use heiko_ui_rune::{Route, RuneShellState, ShellAction, ShellLayout};
 use heiko_ui_state::{view::RunView, workspace::WorkspaceEvent};
 
 const ALL_ROUTES: &[&str] = &[
@@ -80,7 +80,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
             &HostUpdate::Snapshot(Box::new(snapshot.clone())),
             1,
         );
-        assert_eq!(state.route, ShellRoute::Inbox);
+        assert_eq!(state.route(), Route::inbox());
         assert!(state.active_run_id().is_none());
         let own = RunId("run-2".into());
         state.navigate_workspace(Route::Run(own.clone()));
@@ -117,8 +117,8 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
 /// arbitrary sequences of resizes and navigation actions.
 struct ShellStateMachine {
     state: RuneShellState,
-    expected_route: ShellRoute,
-    expected_back_stack: Vec<ShellRoute>,
+    expected_route: Route,
+    expected_back_stack: Vec<Route>,
     expected_layout: ShellLayout,
 }
 
@@ -127,15 +127,12 @@ const MAX_BACK_STACK: usize = 64;
 impl ShellStateMachine {
     fn new() -> Self {
         let state = RuneShellState::sample();
-        let expected_back_stack = state.with_workspace(|ws| {
-            ws.back_stack()
-                .map(ShellRoute::from_workspace_route)
-                .collect()
-        });
+        let expected_back_stack =
+            state.with_workspace(|ws| ws.back_stack().cloned().collect());
         Self {
-            expected_route: state.route.clone(),
+            expected_route: state.route(),
             expected_back_stack,
-            expected_layout: state.layout,
+            expected_layout: state.layout(),
             state,
         }
     }
@@ -146,7 +143,7 @@ impl ShellStateMachine {
     #[rule]
     fn navigate(&mut self, tc: TestCase) {
         let slug = tc.draw(gs::sampled_from(ALL_ROUTES));
-        let target = ShellRoute::parse(slug).expect("valid route");
+        let target = Route::parse(slug).expect("valid route");
         if self.expected_route != target {
             self.expected_back_stack.push(self.expected_route.clone());
             if self.expected_back_stack.len() > MAX_BACK_STACK {
@@ -162,7 +159,11 @@ impl ShellStateMachine {
 
     #[rule]
     fn go_back(&mut self, _tc: TestCase) {
-        if let Some(prev) = self.expected_back_stack.pop() {
+        let consumed_by_phone_overlay = self.expected_layout.is_phone()
+            && self.state.overlay != heiko_ui_rune::ShellOverlay::None;
+        if !consumed_by_phone_overlay
+            && let Some(prev) = self.expected_back_stack.pop()
+        {
             self.expected_route = prev;
         }
         self.state.apply(ShellAction::GoBack);
@@ -200,24 +201,22 @@ impl ShellStateMachine {
 
     #[invariant(always_run)]
     fn invariants_hold(&self, _tc: TestCase) {
-        let back_stack: Vec<ShellRoute> = self.state.with_workspace(|ws| {
-            ws.back_stack()
-                .map(ShellRoute::from_workspace_route)
-                .collect()
-        });
-        assert_eq!(self.state.route, self.expected_route);
+        let back_stack: Vec<Route> = self
+            .state
+            .with_workspace(|ws| ws.back_stack().cloned().collect());
+        assert_eq!(self.state.route(), self.expected_route);
         assert_eq!(back_stack, self.expected_back_stack);
-        assert_eq!(self.state.layout, self.expected_layout);
+        assert_eq!(self.state.layout(), self.expected_layout);
         assert!(back_stack.len() <= MAX_BACK_STACK);
 
         // Phone drawer can never remain open outside Phone layout.
-        if !self.state.layout.is_phone() {
+        if !self.state.layout().is_phone() {
             assert!(!self.state.overlay.is_phone_drawer());
             assert!(!self.state.phone_drawer_visible());
         }
 
         // Inspector visibility matches embedded panel on Desktop and drawer overlay on Narrow/Phone.
-        if self.state.layout.allows_inspector() {
+        if self.state.layout().allows_inspector() {
             assert_eq!(
                 self.state.inspector_visible(),
                 self.state.inspector_open

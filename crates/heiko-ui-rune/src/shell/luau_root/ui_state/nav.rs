@@ -42,12 +42,7 @@ use crate::{
         phone_layout,
         plugin_helpers::catalog_plugin_data_raw,
     },
-    state::{
-        ResolvedInboxItem,
-        ShellRoute,
-        WaitingInboxRun,
-        inbox_plugin_resolution_id,
-    },
+    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
 };
 
 const ACTIVE_WORK_MAX_ROWS: usize = 64;
@@ -469,7 +464,7 @@ impl SidebarBuilder {
 
     fn run(
         &mut self,
-        state: &RuneShellState,
+        route: &Route,
         run: &RunView,
         label: &str,
         child: bool,
@@ -480,7 +475,7 @@ impl SidebarBuilder {
         let row = json!({
             "id": id,
             "label": label,
-            "selected": matches!(&state.route, ShellRoute::Run(active) if active == run_id),
+            "selected": matches!(route, Route::Run(active) if active.0.as_ref() == run_id),
             "kind": {
                 "kind": "run",
                 "status": RunDisplay::of(run).word(),
@@ -569,7 +564,7 @@ fn capture_sidebar(
             "nav-new-run",
             "New run",
             Some("Ctrl+N".into()),
-            state.route == ShellRoute::NewRun,
+            route == Route::NewRun,
         ),
         (
             "btn-search",
@@ -581,13 +576,13 @@ fn capture_sidebar(
             "nav-inbox",
             "Inbox",
             count_opt(state.attention_count()),
-            state.route == ShellRoute::Inbox,
+            matches!(route, Route::Inbox { .. }),
         ),
         (
             "nav-active",
             "Active work",
             count_opt(work),
-            state.route == ShellRoute::Active,
+            route == Route::Active,
         ),
     ] {
         sb.link(false, id, label, detail, selected);
@@ -602,12 +597,12 @@ fn capture_sidebar(
                 let grouped = children.get(run_id);
                 let collapsed =
                     grouped.map(|_| state.collapsed_run_trees.contains(run_id));
-                sb.run(state, run, &run.title, false, collapsed);
+                sb.run(&route, run, &run.title, false, collapsed);
                 if let Some(group) =
                     grouped.filter(|_| collapsed == Some(false))
                 {
                     for child in group {
-                        sb.run(state, child, &child.title, true, None);
+                        sb.run(&route, child, &child.title, true, None);
                     }
                 }
             }
@@ -626,14 +621,14 @@ fn capture_sidebar(
             "nav-workspace",
             "Workspace",
             workspace_status,
-            state.route == ShellRoute::Workspace,
+            route == Route::Workspace,
         );
         sb.link(
             false,
             "nav-repositories",
             "Repositories",
             count_opt(repo_count),
-            state.route == ShellRoute::Repositories,
+            route == Route::Repositories,
         );
         sb.link(
             false,
@@ -664,17 +659,13 @@ fn capture_sidebar(
     {
         matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones")
     } else {
-        state.route == ShellRoute::Pairing
+        matches!(route, Route::Pair(_))
     };
     for (id, label, selected) in [
-        ("nav-plugins", "Plugins", state.route == ShellRoute::Plugins),
-        ("nav-history", "History", state.route == ShellRoute::History),
+        ("nav-plugins", "Plugins", route == Route::Plugins),
+        ("nav-history", "History", route == Route::History),
         ("nav-pairing", "Phones", phones_selected),
-        (
-            "nav-models",
-            "Models and accounts",
-            state.route == ShellRoute::Models,
-        ),
+        ("nav-models", "Models and accounts", route == Route::Models),
     ] {
         sb.link(true, id, label, None, selected);
     }
@@ -1580,7 +1571,7 @@ fn capture_phone_list(
                 .filter(|r| project == Some(ws.project_of(r).0.as_str()))
             {
                 let title = display(&run.title, 120);
-                sb.run(state, run, &title, false, None);
+                sb.run(ws.route(), run, &title, false, None);
             }
         });
     } else {
