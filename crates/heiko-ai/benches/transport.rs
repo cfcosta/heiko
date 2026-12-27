@@ -15,6 +15,7 @@
 //! cargo bench -p heiko-ai --bench transport
 //! RUNS=128 TURNS=60 PAYLOAD=16384 cargo bench -p heiko-ai --bench transport
 //! HISTORY=1 JSON=1 TURNS=100 cargo bench -p heiko-ai --bench transport
+//! WS_CONTROL=full RUNS=1 TURNS=100 SLO_US=2000 cargo bench -p heiko-ai --bench transport
 //! ```
 
 #![allow(
@@ -22,6 +23,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
+mod handoff;
 mod samples;
 
 use std::{
@@ -257,8 +259,9 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 }
 
 fn main() {
+    let control = std::env::var("WS_CONTROL").ok();
     let config = Config {
-        runs: env("RUNS", 64),
+        runs: env("RUNS", if control.is_some() { 1 } else { 64 }),
         history: env("HISTORY", 0) == 1,
         turns: env("TURNS", 40),
         payload: env("PAYLOAD", 8192) as usize,
@@ -271,6 +274,10 @@ fn main() {
         .build()
         .unwrap();
     runtime.block_on(async {
+        if let Some(mode)=control {
+            handoff::run(config,&mode).await;
+            return;
+        }
         let counters = Arc::new(Counters::default());
         let client = OpenAi::with_connector(
             DuplexConnector {

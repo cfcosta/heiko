@@ -37,6 +37,23 @@ pub fn report(mut metrics: Value, runs: &[Vec<Sample>]) -> Value {
         .as_object_mut()
         .unwrap()
         .extend(all.as_object().unwrap().clone());
+    // The executable verifies every offered turn. A wrong answer fails
+    // the entire trial before reporting any throughput.
+    if let Ok(limit) = std::env::var("SLO_US") {
+        let us = limit.parse::<u64>().expect("SLO_US must be microseconds");
+        let target = Duration::from_micros(us);
+        let good = runs
+            .iter()
+            .flatten()
+            .filter(|s| s.complete <= target)
+            .count();
+        let ns = metrics["wall_ns"]
+            .as_u64()
+            .expect("wall time in nanoseconds");
+        metrics["slo_us"] = json!(us);
+        metrics["on_time"] = json!(good);
+        metrics["on_time_per_second"] = json!(good as f64 * 1e9 / ns as f64);
+    }
     metrics["first_turn"] = summary(runs.iter().filter_map(|run| run.first()));
     metrics["later_turns"] =
         summary(runs.iter().flat_map(|run| run.iter().skip(1)));
