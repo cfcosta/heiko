@@ -1688,7 +1688,7 @@ mod tests {
                                 run: main_id.clone(),
                                 plugin: heiko_ui_plugin::HOST_RECORD.into(),
                                 body: serde_json::json!({
-                                    "issue": format!("ISS-{step}")
+                                    "kind": "assigned", "issue": format!("ISS-{step}")
                                 }),
                             },
                         );

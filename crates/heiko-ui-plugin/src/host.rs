@@ -625,7 +625,7 @@ pub enum Push {
 }
 
 /// The plugin name under which the host records how each run started
-/// ([`HostRecord`]).
+/// ([`HostEntry`]).
 pub const HOST_RECORD: &str = "heiko-host";
 
 /// What the host records under [`HOST_RECORD`] as a run starts: the
@@ -661,81 +661,70 @@ pub struct HostRecord {
     #[n(4)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
-    /// The id of the issue the run works on (ADR 0075), when it was
-    /// known as the run was built: a sub-agent's, which is its caller's.
-    /// Any other run's comes in an [`IssueRecord`].
+    /// The session's issue at launch or the one it later attached.
     #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
 }
 
-/// What the host records under [`HOST_RECORD`] once a run has its issue
-/// (ADR 0075): the id the plugin that keeps the project's issues gave
-/// it, or the one it was started on.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct IssueRecord {
-    #[n(0)]
-    pub issue: String,
-}
-
-impl IssueRecord {
-    /// The issue `body` names, when it is one of these and no start: a
-    /// [`HostRecord`] names its own.
-    pub fn of(body: &str) -> Option<String> {
-        if serde_json::from_str::<HostRecord>(body).is_ok() {
-            return None;
-        }
-        serde_json::from_str::<Self>(body)
-            .ok()
-            .map(|record| record.issue)
-    }
+/// A session starts before it can acquire a local issue. Tagged entries
+/// make a partial or corrupt launch impossible to mistake for an assignment.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostEntry {
+    Session(HostRecord),
+    Assigned { issue: String },
 }
 
 impl HostRecord {
-    /// How the run whose [`HOST_RECORD`] bodies are `bodies`, oldest
-    /// first, started, with every repository it works in. Its issue is
-    /// the first any body names, whichever was stored first.
+    /// Fold the session's entries in order. Replaying an attachment is
+    /// harmless. A conflicting identity or assignment is not a session.
     pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut start: Option<Self> = None;
-        let mut issue: Option<String> = None;
-        for body in bodies {
-            if let Some(named) = IssueRecord::of(body) {
-                issue.get_or_insert(named);
-                continue;
-            }
-            match &mut start {
-                None => {
-                    start = serde_json::from_str(body).ok();
-                    if let Some(named) =
-                        start.as_ref().and_then(|start| start.issue.clone())
+        let mut entries =
+            bodies.into_iter().map(serde_json::from_str::<HostEntry>);
+        let HostEntry::Session(mut session) = entries.next()?.ok()? else {
+            return None;
+        };
+        if session
+            .issue
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return None;
+        }
+        for entry in entries {
+            let issue = match entry.ok()? {
+                HostEntry::Session(later) => {
+                    if later.project != session.project
+                        || later.repos.first() != session.repos.first()
                     {
-                        issue.get_or_insert(named);
+                        return None;
                     }
-                }
-                Some(start) => {
-                    let repos = serde_json::from_str::<Self>(body)
-                        .map(|record| record.repos)
-                        .unwrap_or_default();
-                    for repo in repos {
-                        if !start.repos.contains(&repo) {
-                            start.repos.push(repo);
+                    for repo in later.repos {
+                        if !session.repos.contains(&repo) {
+                            session.repos.push(repo);
                         }
                     }
+                    if let Some(dir) = later.workspace
+                        && session.workspace.get_or_insert_with(|| dir.clone())
+                            != &dir
+                    {
+                        return None;
+                    }
+                    later.issue
                 }
+                HostEntry::Assigned { issue } => Some(issue),
+            };
+            if let Some(issue) = issue {
+                if issue.trim().is_empty()
+                    || session.issue.as_ref().is_some_and(|id| id != &issue)
+                {
+                    return None;
+                }
+                session.issue = Some(issue);
             }
         }
-        let mut start = start?;
-        start.issue = issue;
-        Some(start)
+        Some(session)
     }
 }
 
@@ -749,23 +738,20 @@ pub struct RunStarted {
 /// Only a session that started unassigned gives its tracker this
 /// capability. The tracker can announce one committed assignment.
 #[derive(Clone, Debug, Default)]
-pub struct IssueLink(Arc<std::sync::OnceLock<IssueRecord>>);
+pub struct IssueLink(Arc<std::sync::OnceLock<String>>);
 
 impl IssueLink {
     pub fn attach(&self, issue: &str) -> Result<(), &'static str> {
         if issue.trim().is_empty() {
             return Err("an issue needs an id");
         }
-        let linked = self.0.get_or_init(|| IssueRecord {
-            issue: issue.to_owned(),
-        });
-        if linked.issue != issue {
+        if self.0.get_or_init(|| issue.to_owned()) != issue {
             return Err("the session already belongs to another issue");
         }
         Ok(())
     }
-    pub fn assignment(&self) -> Option<&IssueRecord> {
-        self.0.get()
+    pub fn assignment(&self) -> Option<&str> {
+        self.0.get().map(String::as_str)
     }
 }
 
@@ -1414,8 +1400,7 @@ impl ScopedHostCx {
             .await?
             .into_iter()
             .filter(|(_, body)| {
-                serde_json::from_value::<HostRecord>(body.clone())
-                    .is_ok_and(|record| matches(&record))
+                matches!(serde_json::from_value::<HostEntry>(body.clone()),Ok(HostEntry::Session(record)) if matches(&record))
             })
             .map(|(run, _)| run)
             .collect())

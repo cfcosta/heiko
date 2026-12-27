@@ -53,18 +53,22 @@ impl PluginRun for Tracking {
                         | RunEvent::RunEnd { .. }
                 ) =>
             {
-                let Some(record) = link.assignment() else {
+                let Some(issue) = link.assignment() else {
                     return;
                 };
                 // A failed projection stays pending until the next boundary.
-                if let Err(error) = ctx.record(record).await {
+                let record =
+                    serde_json::json!(heiko_ui_plugin::HostEntry::Assigned {
+                        issue: issue.to_owned()
+                    });
+                if let Err(error) = ctx.record(&record).await {
                     eprintln!(
                         "{}'s issue was not recorded: {error}",
                         ctx.run.0
                     );
                     return;
                 }
-                ctx.report(serde_json::json!(record));
+                ctx.report(record);
             }
             _ => return,
         }

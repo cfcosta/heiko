@@ -20,7 +20,9 @@ impl Plugin for RunTag {
         plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        plan.record_with_input(serde_json::to_value(&self.0)?);
+        plan.record_with_input(serde_json::to_value(
+            heiko_ui_plugin::HostEntry::Session(self.0.clone()),
+        )?);
         Ok(Box::new(self.1.clone()))
     }
 }
@@ -460,7 +462,9 @@ impl Host {
         // Tagged with its repository, as a run's first turn would.
         let tag = Entry::Plugin {
             plugin: HOST_RECORD.to_owned(),
-            body: serde_json::to_string(&record)?,
+            body: serde_json::to_string(&heiko_ui_plugin::HostEntry::Session(
+                record,
+            ))?,
         };
         self.store
             .append_turn(&id, &[tag], TurnUsage::default())

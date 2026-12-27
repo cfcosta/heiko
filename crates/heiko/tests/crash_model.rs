@@ -1720,8 +1720,8 @@ fn check(machine: &mut Machine) {
             )
             .unwrap();
         for (_, body) in entries {
-            let Ok(tag) =
-                serde_json::from_str::<heiko_ui_plugin::HostRecord>(&body)
+            let Ok(heiko_ui_plugin::HostEntry::Session(tag)) =
+                serde_json::from_str::<heiko_ui_plugin::HostEntry>(&body)
             else {
                 continue;
             };

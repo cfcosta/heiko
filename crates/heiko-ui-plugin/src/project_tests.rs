@@ -7,71 +7,64 @@ use std::path::PathBuf;
 use hegel::{TestCase, generators as gs};
 
 use crate::{
+    HostEntry,
     HostRecord,
-    IssueRecord,
+    IssueLink,
     ProjectId,
     RepoId,
     RunRepos,
     testing::repo_ctx,
 };
 
-/// A run's issue is the first any of its records names: its start's, a
-/// sub-agent's, or the record stored once the run has one, whichever was
-/// stored first. It adds no repository, and the names on the wire are
-/// pinned.
 #[test]
-fn the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one() {
-    let start = |issue: Option<&str>| {
-        serde_json::to_string(&HostRecord {
-            project: ProjectId("p-1".into()),
-            repos: vec![RepoId("r-1".into())],
+fn session_history_has_one_owner_and_one_assignment() {
+    let start = |project: &str, issue: Option<&str>| {
+        serde_json::to_string(&HostEntry::Session(HostRecord {
+            project: ProjectId(project.to_owned()),
+            repos: vec![RepoId("repo".into())],
             issue: issue.map(str::to_owned),
             ..HostRecord::default()
-        })
+        }))
         .unwrap()
     };
     let named = |issue: &str| {
-        serde_json::to_string(&IssueRecord {
-            issue: issue.into(),
+        serde_json::to_string(&HostEntry::Assigned {
+            issue: issue.to_owned(),
         })
         .unwrap()
     };
-    let later = serde_json::to_string(&HostRecord {
-        project: ProjectId("p-1".into()),
-        repos: vec![RepoId("r-1".into()), RepoId("r-2".into())],
-        ..HostRecord::default()
-    })
-    .unwrap();
-    assert_eq!(named("is-1"), r#"{"issue":"is-1"}"#);
-    assert_eq!(
-        start(Some("is-1")),
-        r#"{"project":"p-1","repos":["r-1"],"issue":"is-1"}"#
-    );
     let of = |bodies: &[&String]| {
         HostRecord::of(bodies.iter().map(|body| body.as_str()))
     };
-    // None named.
-    assert_eq!(of(&[&start(None)]).unwrap().issue, None);
-    // Named after the start, and before it.
-    let after = of(&[&start(None), &named("is-1"), &later]).unwrap();
-    assert_eq!(after.issue.as_deref(), Some("is-1"));
-    assert_eq!(after.repos, [RepoId("r-1".into()), RepoId("r-2".into())]);
-    let before = of(&[&named("is-1"), &start(None)]).unwrap();
-    assert_eq!(before.issue.as_deref(), Some("is-1"));
-    assert_eq!(before.repos, [RepoId("r-1".into())]);
-    // The first one stays.
-    let twice = of(&[&start(None), &named("is-1"), &named("is-2")]).unwrap();
-    assert_eq!(twice.issue.as_deref(), Some("is-1"));
-    // A sub-agent's start names its caller's.
-    let child = of(&[&start(Some("is-3")), &named("is-4")]).unwrap();
-    assert_eq!(child.issue.as_deref(), Some("is-3"));
-    // An issue alone is no start.
-    assert_eq!(of(&[&named("is-1")]), None);
-    assert_eq!(IssueRecord::of(&start(Some("is-1"))), None);
+    let bare = start("a", None);
+    let assigned = named("is-1");
+    let explicit = start("a", Some("is-1"));
+    assert_eq!(of(&[&bare]).unwrap().issue, None);
+    assert_eq!(of(&[&start("a", Some(" "))]), None);
+    assert_eq!(
+        of(&[&bare, &assigned, &explicit]).unwrap().issue.as_deref(),
+        Some("is-1")
+    );
+    assert_eq!(of(&[&assigned, &bare]), None);
+    assert_eq!(of(&[&bare, &start("b", None)]), None);
+    assert_eq!(of(&[&explicit, &named("is-2")]), None);
+    assert_eq!(
+        of(&[&bare, &r#"{"kind":"session","issue":"is-1"}"#.to_string()]),
+        None
+    );
 }
 
-/// The names a generated project's repositories and requests take: more
-/// than a project has, so some name none of it.
+#[test]
+fn the_same_tracker_link_can_only_announce_the_same_id() {
+    let link = IssueLink::default();
+    assert!(link.attach("  ").is_err());
+    let copy = link.clone();
+    link.attach("a").unwrap();
+    copy.attach("a").unwrap();
+    assert!(copy.attach("b").is_err());
+    assert_eq!(link.assignment(), Some("a"));
+}
+
 const NAMES: [&str; 5] = ["agent", "plugins", "docs", "site", "tools"];
 
 fn draw_name(tc: &TestCase) -> &'static str {
