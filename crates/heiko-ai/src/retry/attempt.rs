@@ -6,6 +6,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -13,7 +14,7 @@ use std::{
 
 use tokio::{sync::Notify, time::Instant};
 
-use super::{Class, Recovery, RetryPolicy, activity::Activity};
+use super::{Class, Quota, Recovery, RetryPolicy, activity::Activity};
 use crate::refusal::Refusal;
 
 /// The route used for a particular attempt.
@@ -76,6 +77,9 @@ pub struct Attempt {
     pub retry_at: Option<Instant>,
     /// A reserved retry cannot dispatch before this instant. Includes jitter.
     pub not_before: Option<Instant>,
+    /// The client's retry quota denied a further attempt. The original
+    /// failure and delivery evidence remain on this record.
+    pub retry_limited: bool,
     /// Time queued before this transport dispatched the request.
     pub queued_for: Duration,
     /// Time from transport entry to evidence the provider accepted it.
@@ -133,6 +137,9 @@ pub struct AttemptBudget {
 #[derive(Debug)]
 struct Shared {
     attempts: Mutex<Vec<Attempt>>,
+    /// Bound by the first built-in transport. A switch to HTTP may
+    /// neither reset the limit nor spend another account's capacity.
+    quota: OnceLock<Quota>,
     active: AtomicUsize,
     idle: Notify,
 }
@@ -164,6 +171,7 @@ impl AttemptBudget {
             deadline: None,
             shared: Arc::new(Shared {
                 attempts: Mutex::new(vec![Attempt::default()]),
+                quota: OnceLock::new(),
                 active: AtomicUsize::new(0),
                 idle: Notify::new(),
             }),
@@ -265,6 +273,7 @@ impl AttemptBudget {
     pub(super) fn claim(
         &self,
         kind: TransportKind,
+        quota: &Quota,
     ) -> Result<u32, &'static str> {
         let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let record = attempts.last_mut().expect("initial attempt");
@@ -277,6 +286,7 @@ impl AttemptBudget {
         if record.not_before.is_some_and(|at| Instant::now() < at) {
             return Err("inference retry backoff has not elapsed");
         }
+        self.shared.quota.get_or_init(|| quota.clone());
         record.transport = Some(kind);
         Ok(attempts.len() as u32)
     }
@@ -286,6 +296,18 @@ impl AttemptBudget {
         f(attempts.last_mut().expect("initial attempt"))
     }
 
+    // Claim only after all other checks. A denied attempt is terminal.
+    // Never queue another waiter or silently delay an observer's decision.
+    fn reserve_extra(&self, last: &mut Attempt) -> bool {
+        if !last.retry_limited
+            && self.shared.quota.get().is_none_or(Quota::take)
+        {
+            return true;
+        }
+        last.retry_limited = true;
+        false
+    }
+
     /// Reserve the next attempt, if safe and within policy. A server's
     /// minimum wait above the local cap stops automatic retry. Sleep
     /// for the returned delay before starting the next attempt. An early
@@ -293,14 +315,9 @@ impl AttemptBudget {
     pub fn retry(&self, class: Class, jitter: f64) -> Option<Duration> {
         let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
-        let previous_owned = attempts
-            .iter()
-            .rev()
-            .nth(1)
-            .is_some_and(|a| a.transport.is_some());
         let last = attempts.last_mut().expect("initial attempt");
         // An unused reservation cannot supersede its own backoff.
-        if last.transport.is_none() && previous_owned {
+        if last.transport.is_none() && self.shared.quota.get().is_some() {
             return None;
         }
         if last.transport.is_some()
@@ -328,7 +345,9 @@ impl AttemptBudget {
             .or(last.retry_after);
         let delay = self.policy.delay_with_hint(n, jitter, remaining);
         let ready = now.checked_add(delay)?;
-        if self.deadline.is_some_and(|at| ready >= at) {
+        if self.deadline.is_some_and(|at| ready >= at)
+            || !self.reserve_extra(last)
+        {
             return None;
         }
         attempts.push(Attempt {
@@ -358,6 +377,7 @@ impl AttemptBudget {
             || last.transport != Some(TransportKind::WebSocket)
             || last.code.is_some()
             || last.retry_after.is_some()
+            || !self.reserve_extra(attempts.last_mut()?)
         {
             return None;
         }
@@ -383,7 +403,11 @@ impl AttemptBudget {
         if !self.immediate(&attempts) {
             return false;
         }
-        let transport = attempts.last().and_then(|previous| previous.transport);
+        let previous = attempts.last_mut().expect("initial attempt");
+        if !self.reserve_extra(previous) {
+            return false;
+        }
+        let transport = previous.transport;
         attempts.push(Attempt {
             transport,
             reason,
@@ -396,6 +420,37 @@ impl AttemptBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_authorized_fallback_spends_the_shared_token() {
+        let quota = Quota::new(Some(crate::retry::RetryRate {
+            burst: 1,
+            per_second: 0,
+        }));
+        let refused = || {
+            let budget = AttemptBudget::default();
+            budget.claim(TransportKind::WebSocket, &quota).unwrap();
+            budget.current(|record| {
+                record.delivery = Delivery::Rejected;
+                record.upgrade_generation = Some(15);
+            });
+            budget
+        };
+        let first = refused();
+        assert!(first.http_fallback(2).is_none());
+        let (generation, mut post) = first.http_fallback(1).unwrap();
+        assert_eq!(generation, 15);
+        post.finish(|record| {
+            record.delivery = Delivery::Rejected;
+            record.class = Some(Class::Retryable);
+        });
+        assert_eq!(first.retry(Class::Retryable, 0.), None);
+        assert!(first.history()[1].retry_limited);
+        let other = refused();
+        assert!(other.http_fallback(1).is_none());
+        assert_eq!(other.number(), 1);
+        assert!(other.history()[0].retry_limited);
+    }
 
     #[test]
     fn accepted_or_ambiguous_delivery_blocks_even_a_retryable_hint() {

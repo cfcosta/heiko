@@ -31,8 +31,9 @@ impl Activity {
     pub(crate) fn claim(
         budget: AttemptBudget,
         kind: TransportKind,
+        quota: &super::Quota,
     ) -> Result<Self, &'static str> {
-        let number = budget.claim(kind)?;
+        let number = budget.claim(kind, quota)?;
         Ok(Self::new(budget, number))
     }
 

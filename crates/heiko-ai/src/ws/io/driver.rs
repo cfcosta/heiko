@@ -243,6 +243,10 @@ impl Transport {
         self.refusal.lock().expect("not poisoned").clone()
     }
 
+    pub(crate) fn retry_quota(&self) -> crate::retry::Quota {
+        self.queues.quota.clone()
+    }
+
     pub(crate) fn refusal_slot(&self) -> Arc<Mutex<Option<Refusal>>> {
         self.refusal.clone()
     }
@@ -353,8 +357,11 @@ impl LaneHandle {
         let admitted = slot.is_some();
         let cancel = Arc::new(Mutex::new(slot));
         let (events, receiver) = self.queues.channel(&cancel);
-        let activity =
-            Activity::claim(budget.clone(), TransportKind::WebSocket);
+        let activity = Activity::claim(
+            budget.clone(),
+            TransportKind::WebSocket,
+            &self.queues.quota,
+        );
         let response = Response {
             lane: self.lane,
             attempt: activity.as_ref().ok().map(|claimed| claimed.number),

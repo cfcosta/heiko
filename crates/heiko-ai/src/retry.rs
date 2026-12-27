@@ -70,6 +70,7 @@ use std::time::Duration;
 
 pub(crate) mod activity;
 mod attempt;
+mod quota;
 pub(crate) use attempt::InFlight;
 pub use attempt::{
     Attempt,
@@ -78,6 +79,8 @@ pub use attempt::{
     Delivery,
     TransportKind,
 };
+pub(crate) use quota::Quota;
+pub use quota::RetryRate;
 
 /// A classified failure: either an OpenAI API error, or a transport
 /// failure below the API layer (connect refused, TLS, socket closed).

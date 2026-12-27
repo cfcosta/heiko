@@ -1741,3 +1741,69 @@ fn abandoning_acknowledged_work_preserves_its_attempt_evidence() {
     );
     assert_eq!(fake.received().len(), 1);
 }
+
+#[test]
+fn socket_recoveries_share_the_client_quota_with_delayed_retries() {
+    use heiko_ai::{
+        retry::{AttemptBudget, Class, RetryRate},
+        ws::io::driver::QueueLimits,
+    };
+    let fake = FakeOpenAi::new(vec![
+        Reply::Error {
+            code: CONNECTION_LIMIT_REACHED.into(),
+        },
+        Reply::Error {
+            code: "server_error".into(),
+        },
+        Reply::Error {
+            code: CONNECTION_LIMIT_REACHED.into(),
+        },
+        short_reply("fresh", "ok"),
+    ]);
+    let (fake, ()) = crate::common::simulate_openai_result(fake, || async {
+        let transport = Transport::start_with_limits(
+            SimConnector::api(),
+            limits(),
+            Default::default(),
+            QueueLimits {
+                retry_rate: Some(RetryRate {
+                    burst: 1,
+                    per_second: 0,
+                }),
+                ..Default::default()
+            },
+        );
+        let lane = transport.reserve_lane(Affinity::default()).await.unwrap();
+        let budget = AttemptBudget::default();
+        let events = drain(deadline_request(&lane, &budget)).await;
+        assert!(matches!(
+            events.last(),
+            Some(AssistantEvent::Error {
+                class: Class::Retryable,
+                ..
+            })
+        ));
+        assert_eq!(budget.number(), 2);
+        assert_eq!(budget.retry(Class::Retryable, 0.), None);
+        assert!(budget.history()[1].retry_limited);
+
+        let next = transport
+            .clone()
+            .reserve_lane(Default::default())
+            .await
+            .unwrap();
+        let second = AttemptBudget::default();
+        let events = drain(deadline_request(&next, &second)).await;
+        assert!(matches!(events.last(), Some(AssistantEvent::Error { .. })));
+        assert_eq!(second.number(), 1);
+        assert!(second.history()[0].retry_limited);
+        assert_eq!(
+            second.history()[0].code.as_deref(),
+            Some(CONNECTION_LIMIT_REACHED)
+        );
+
+        // Fresh work on the same client must remain possible.
+        assert_eq!(collect(ask(&next)).await.text(), "ok");
+    });
+    assert_eq!(fake.received().len(), 4);
+}

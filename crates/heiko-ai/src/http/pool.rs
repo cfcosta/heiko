@@ -39,13 +39,15 @@ use super::{
 };
 use crate::{
     admission::Admission,
-    retry::{AttemptBudget, Delivery},
+    retry::{AttemptBudget, Delivery, Quota, RetryRate},
 };
 
 /// HTTP limits per client, shared by its clones. Account refresh and
 /// metadata use separate one-shot connections.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    /// Extra inference attempts per client, across all its sessions.
+    pub retry_rate: Option<RetryRate>,
     pub max_active: usize,
     /// Callers waiting for active capacity. Zero rejects excess calls immediately.
     pub max_waiting: usize,
@@ -65,6 +67,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            retry_rate: Some(RetryRate::default()),
             max_active: 128,
             max_waiting: 256,
             max_connecting: 16,
@@ -91,6 +94,7 @@ struct Shared<D> {
     dialer: Arc<D>,
     limits: Limits,
     admission: Admission,
+    quota: Quota,
     connecting: Arc<Semaphore>,
     // Keep at most one pool. A runtime switch cannot reuse a socket
     // driven by a stopped or unrelated runtime. Live calls own clones.
@@ -121,10 +125,19 @@ impl<D: Dialer> Client<D> {
     }
 
     pub(crate) fn shared(dialer: Arc<D>, limits: Limits) -> Self {
+        Self::with_quota(dialer, limits, Quota::new(limits.retry_rate))
+    }
+
+    pub(crate) fn with_quota(
+        dialer: Arc<D>,
+        limits: Limits,
+        quota: Quota,
+    ) -> Self {
         Self(Arc::new(Shared {
             dialer,
             limits,
             admission: Admission::new(limits.max_active, limits.max_waiting),
+            quota,
             connecting: Arc::new(Semaphore::new(
                 limits.max_connecting.clamp(1, Semaphore::MAX_PERMITS),
             )),
@@ -206,6 +219,10 @@ impl<D: Dialer> Client<D> {
             ))
             .await
             .flatten()
+    }
+
+    pub(crate) fn retry_quota(&self) -> &Quota {
+        &self.0.quota
     }
 
     pub(crate) fn max_request_bytes(&self) -> usize {

@@ -217,10 +217,16 @@ where
     let fut = async move {
         let claimed = match turn.reservation.take() {
             Some(Reservation::Fallback(activity)) => Ok(activity),
-            Some(Reservation::Pending(budget)) => {
-                Activity::claim(budget, TransportKind::Http)
-            }
-            None => Activity::claim(Default::default(), TransportKind::Http),
+            Some(Reservation::Pending(budget)) => Activity::claim(
+                budget,
+                TransportKind::Http,
+                client.retry_quota(),
+            ),
+            None => Activity::claim(
+                Default::default(),
+                TransportKind::Http,
+                client.retry_quota(),
+            ),
         };
         let mut activity = match claimed {
             Ok(activity) => activity,

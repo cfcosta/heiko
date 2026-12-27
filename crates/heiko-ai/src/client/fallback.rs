@@ -88,9 +88,12 @@ impl OpenAi {
         };
         let transport = Transport::start(connector, Limits::default());
         let endpoint = Plan {
-            client: transport::Client::shared(
+            // A cooldown may start directly over HTTP. It must not
+            // replenish retries by switching the transport.
+            client: transport::Client::with_quota(
                 chatgpt.shared_dialer(),
                 transport::Limits::default(),
+                transport.retry_quota(),
             ),
             auth: chatgpt,
             account,

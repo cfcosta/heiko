@@ -1156,3 +1156,83 @@ fn a_slow_error_body_spends_the_wait_from_receipt_of_the_hint() {
         server.await.unwrap();
     });
 }
+
+#[test]
+fn one_hundred_simultaneous_refusals_share_a_retry_limit() {
+    use futures_util::future::join_all;
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits::default());
+        let budgets = (0..100)
+            .map(|_| AttemptBudget::default())
+            .collect::<Vec<_>>();
+        let send = |budget: &AttemptBudget| {
+            drive_sse_with_client(
+                client.clone(),
+                Default::default(),
+                deadline_turn(budget),
+                "busy",
+                || async {
+                    Ok(Request::post_json(
+                        Url::parse("https://example.test/turn").unwrap(),
+                        &serde_json::json!({"model":"m"}),
+                    ))
+                },
+            )
+            .collect::<Vec<_>>()
+        };
+        let mut serve = async |count: usize, reply: &[u8]| {
+            for _ in 0..count {
+                let (_, mut peer) = peers.recv().await.unwrap();
+                let mut wire = Vec::new();
+                while !wire.ends_with(b"\r\n\r\n{\"model\":\"m\"}") {
+                    assert!(
+                        wire.len() < 1024
+                            && peer.read_buf(&mut wire).await.unwrap() > 0
+                    );
+                }
+                assert!(wire.starts_with(b"POST /turn "));
+                peer.write_all(reply).await.unwrap();
+            }
+        };
+        let busy=b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        let (responses, ()) =
+            tokio::join!(join_all(budgets.iter().map(send)), serve(100, busy));
+        assert!(responses.iter().all(|r| matches!(
+            r.last(),
+            Some(AssistantEvent::Error {
+                class: Class::Retryable,
+                ..
+            })
+        )));
+        let retry = budgets
+            .iter()
+            .filter(|b| b.retry(Class::Retryable, 0.).is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(retry.len(), 16);
+        assert_eq!(
+            budgets
+                .iter()
+                .filter(|b| b.history()[0].retry_limited)
+                .count(),
+            84
+        );
+        for b in &budgets {
+            let first = &b.history()[0];
+            assert_eq!(first.status, Some(429));
+            assert_eq!(first.class, Some(Class::Retryable));
+            assert_eq!(first.delivery, Delivery::Rejected);
+            assert_eq!(first.retry_limited, b.number() == 1);
+        }
+        let reply = [HEAD, END].concat();
+        let (responses, ()) = tokio::join!(
+            join_all(retry.into_iter().map(send)),
+            serve(16, &reply)
+        );
+        assert!(
+            responses
+                .iter()
+                .all(|r| matches!(r.last(), Some(AssistantEvent::Done { .. })))
+        );
+        assert!(peers.try_recv().is_err());
+    });
+}
