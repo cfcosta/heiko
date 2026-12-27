@@ -197,3 +197,43 @@ fn a_bare_409_and_a_spent_quota_are_not_retried_from_a_refusal() {
     let overflow = error_body(Some("context_length_exceeded"), None);
     assert_eq!(refusal(400, &overflow), Class::ContextOverflow);
 }
+
+#[test]
+fn retry_after_never_turns_a_large_decimal_into_an_absent_hint() {
+    use heiko_ai::retry::parse_retry_after;
+    for header in ["Retry-After", "retry-after-ms"] {
+        for value in ["", "+1", "-1", "1.5", "1s", "1, 2", "01 23"] {
+            assert_eq!(parse_retry_after(header, value), None, "{value:?}");
+        }
+        assert_eq!(
+            parse_retry_after(header, &"9".repeat(300)),
+            Some(Duration::MAX)
+        );
+    }
+    let huge = (u64::MAX as u128 + 1).to_string();
+    assert_eq!(parse_retry_after("retry-after", &huge), Some(Duration::MAX));
+    assert_eq!(
+        parse_retry_after("RETRY-AFTER-MS", &huge),
+        Some(Duration::new(18_446_744_073_709_551, 616_000_000))
+    );
+    assert_eq!(
+        parse_retry_after("RETRY-AFTER", " 000123 "),
+        Some(Duration::from_secs(123))
+    );
+}
+
+#[test]
+fn exponential_backoff_saturates_even_from_a_one_nanosecond_base() {
+    let policy = heiko_ai::retry::RetryPolicy {
+        base: Duration::from_nanos(1),
+        max_delay: Duration::MAX,
+        max_attempts: u32::MAX,
+    };
+    assert_eq!(policy.delay(u32::MAX, 1.), Duration::MAX);
+    assert_eq!(policy.delay(u32::MAX, 0.), Duration::ZERO);
+    let zero = heiko_ai::retry::RetryPolicy {
+        base: Duration::ZERO,
+        ..policy
+    };
+    assert_eq!(zero.delay(u32::MAX, 1.), Duration::ZERO);
+}

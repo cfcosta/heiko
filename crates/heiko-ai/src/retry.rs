@@ -301,13 +301,12 @@ impl RetryPolicy {
     /// The deterministic upper bound for `attempt` (1-based): `base *
     /// 2^(attempt - 1)`, capped at `max_delay`. Saturates instead of
     /// overflowing, and is cheap for any `attempt` up to `u32::MAX`:
-    /// doubling a nonzero duration outgrows any `max_delay` representable
-    /// in a `Duration` well within 64 steps, so the loop never needs more
-    /// than that.
+    /// one nanosecond reaches the maximum after 94 doublings. Bound
+    /// the work even when doubling a zero base.
     fn cap_for_attempt(&self, attempt: u32) -> Duration {
         let exponent = attempt.saturating_sub(1);
         let mut cap = self.base;
-        for _ in 0..exponent.min(64) {
+        for _ in 0..exponent.min(Duration::MAX.as_nanos().ilog2() + 1) {
             if cap >= self.max_delay {
                 return self.max_delay;
             }
@@ -356,6 +355,9 @@ impl RetryPolicy {
 /// Scale a duration by a fraction in `[0, 1]`. Durations too large for
 /// an `f64` round trip come back unscaled rather than panicking.
 fn scale_duration(duration: Duration, fraction: f64) -> Duration {
+    if fraction == 1.0 {
+        return duration;
+    }
     Duration::try_from_secs_f64(duration.as_secs_f64() * fraction)
         .map_or(duration, |scaled| scaled.min(duration))
 }
@@ -364,7 +366,9 @@ fn scale_duration(duration: Duration, fraction: f64) -> Duration {
 ///
 /// Supports `retry-after-ms` (an integer number of milliseconds, as pi's
 /// providers send it) and `retry-after` as either an integer number of
-/// seconds or an RFC 9110 HTTP-date.
+/// seconds or an [HTTP-date](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+/// A valid decimal beyond the duration range saturates. Ignoring it
+/// could turn a very long minimum wait into an immediate retry.
 pub fn parse_retry_after(header_name: &str, value: &str) -> Option<Duration> {
     parse_retry_after_at(header_name, value, std::time::SystemTime::now())
 }
@@ -375,18 +379,30 @@ fn parse_retry_after_at(
     now: std::time::SystemTime,
 ) -> Option<Duration> {
     let trimmed = value.trim();
-    if header_name.eq_ignore_ascii_case("retry-after-ms") {
-        return trimmed.parse::<u64>().ok().map(Duration::from_millis);
+    let ms = header_name.eq_ignore_ascii_case("retry-after-ms");
+    if !ms && !header_name.eq_ignore_ascii_case("retry-after") {
+        return None;
     }
-    if header_name.eq_ignore_ascii_case("retry-after") {
-        if let Ok(seconds) = trimmed.parse::<u64>() {
-            return Some(Duration::from_secs(seconds));
-        }
-        if let Ok(target) = httpdate::parse_http_date(trimmed) {
-            return Some(target.duration_since(now).unwrap_or(Duration::ZERO));
-        }
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        // Millisecond hints can exceed u64 while the number of whole
+        // seconds still fits. Only decimal overflow can fail this parse.
+        let units = trimmed.parse::<u128>().unwrap_or(u128::MAX);
+        let seconds = if ms { units / 1_000 } else { units };
+        let Ok(seconds) = u64::try_from(seconds) else {
+            return Some(Duration::MAX);
+        };
+        let nanos = if ms {
+            (units % 1_000) as u32 * 1_000_000
+        } else {
+            0
+        };
+        return Some(Duration::new(seconds, nanos));
     }
-    None
+    if ms {
+        return None;
+    }
+    let target = httpdate::parse_http_date(trimmed).ok()?;
+    Some(target.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
 #[cfg(test)]

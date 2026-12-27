@@ -1059,3 +1059,38 @@ async fn only_an_exact_fit_reaches_the_http_peer_after_json_escaping() {
         expected
     );
 }
+
+#[tokio::test]
+async fn a_retry_after_beyond_the_clock_range_stops_backoff() {
+    let (port, recorded) =
+        spawn_mock_server(vec![MockReply::json_with_headers(
+            429,
+            vec![
+                ("Retry-After".into(), "1".into()),
+                ("Retry-After-Ms".into(), "9".repeat(200)),
+            ],
+            r#"{"error":{"message":"busy"}}"#,
+        )])
+        .await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    let budget = AttemptBudget::default();
+    let events: Vec<_> = session
+        .respond_with(&[user_msg("hi", 1)], 2, &budget)
+        .collect()
+        .await;
+    assert!(matches!(
+        events.last(),
+        Some(AssistantEvent::Error {
+            class: Class::Retryable,
+            ..
+        })
+    ));
+    assert_eq!(budget.retry(Class::Retryable, 0.), None);
+    assert_eq!(
+        budget.history()[0].retry_after,
+        Some(std::time::Duration::MAX)
+    );
+    assert_eq!(budget.number(), 1);
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+}
