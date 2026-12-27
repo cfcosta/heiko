@@ -75,36 +75,49 @@ local function seed_projects()
 			name = "triage-bot-alpha",
 			repos = empty,
 			hidden = false,
-
 		},
 		{
 			id = fixtures.scope("triage-bot-beta"),
 			name = "triage-bot-beta",
 			repos = empty,
 			hidden = false,
-
 		},
 		{
 			id = fixtures.scope("triage-bot-pending"),
 			name = "triage-bot-pending",
 			repos = empty,
 			hidden = false,
-
 		},
 	}
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_agents_overview " .. mode .. " opens second similar agent, handles missing chat, and preserves identity across reorder",
+		"client_agents_overview "
+			.. mode
+			.. " opens second similar agent, handles missing chat, and preserves identity across reorder",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
 			app:open("client-inbox")
 			app:open("agents")
 			publish(app, seed_projects(), {
-				agent_entry("triage-bot-alpha", "First similar bot", { state = "waiting" }, "run-triage-1", 200000, 1000000),
-				agent_entry("triage-bot-beta", "Second similar bot", { state = "at_cap" }, "run-triage-2", 1000000, 1000000),
+				agent_entry(
+					"triage-bot-alpha",
+					"First similar bot",
+					{ state = "waiting" },
+					"run-triage-1",
+					200000,
+					1000000
+				),
+				agent_entry(
+					"triage-bot-beta",
+					"Second similar bot",
+					{ state = "at_cap" },
+					"run-triage-2",
+					1000000,
+					1000000
+				),
 				agent_entry("triage-bot-pending", "Missing chat bot", { state = "waiting" }, nil, 0, 1000000),
 			})
 			app:host_update({ Run = make_run("run-triage-1", fixtures.scope("triage-bot-alpha")) })
@@ -135,20 +148,42 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:click(open_btn.id)
 			app:assert_route('Run(RunId("run-triage-2"))')
 
-			-- Return to Agents overview, reorder catalog, and open project entry.
+			-- Return to Agents overview, reorder catalog, and open the same agent’s preferences.
 			app:open("agents")
 			publish(app, seed_projects(), {
-				agent_entry("triage-bot-beta", "Second similar bot", { state = "waiting" }, "run-triage-2", 250000, 1000000),
-				agent_entry("triage-bot-alpha", "First similar bot", { state = "waiting" }, "run-triage-1", 200000, 1000000),
+				agent_entry(
+					"triage-bot-beta",
+					"Second similar bot",
+					{ state = "waiting" },
+					"run-triage-2",
+					250000,
+					1000000
+				),
+				agent_entry(
+					"triage-bot-alpha",
+					"First similar bot",
+					{ state = "waiting" },
+					"run-triage-1",
+					200000,
+					1000000
+				),
 			})
 			app:take_events()
 			app:assert_layout_clean()
 
-			local proj_btn = find_row_button(app, "triage-bot-beta", "Project", min_x)
-			assert(proj_btn ~= nil, "expected Project button for triage-bot-beta")
-			app:assert_hittable(proj_btn.id)
-			app:click(proj_btn.id)
-			app:assert_route("Inbox { done: false, item: None }")
+			local settings = find_row_button(app, "triage-bot-beta", "Settings", min_x)
+			assert(settings ~= nil, "expected Settings button for triage-bot-beta")
+			app:assert_hittable(settings.id)
+			app:click(settings.id)
+			t.equal(has_text(app, "triage-bot-beta", min_x), true)
+			t.equal(has_text(app, "✓ low", min_x), true)
+			ui.click_button(app, "high", min_x)
+			local writes = ui.events(app, "PluginAct")
+			t.equal(#writes, 1)
+			t.equal(
+				writes[1].action,
+				{ act = "configure", agent = fixtures.actor("triage-bot-beta"), change = { field = "effort", value = "high" } }
+			)
 		end
 	)
 end

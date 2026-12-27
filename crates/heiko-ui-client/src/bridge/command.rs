@@ -486,7 +486,7 @@ pub enum AgentsCommand {
     AgentsOverviewOpenChat {
         id: String,
     },
-    AgentsOverviewOpenProject {
+    AgentsOverviewOpenSettings {
         id: String,
     },
     AgentsOverviewNewAgent,

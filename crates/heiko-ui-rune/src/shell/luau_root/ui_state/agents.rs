@@ -219,7 +219,6 @@ fn capture_agents_overview(
         let revision = digest((
             &id,
             &agent.name,
-            &project_id,
             &chat_run_id,
             status,
             agent.used_today,
@@ -272,8 +271,6 @@ fn capture_agents_overview(
             allowance_lit,
             allowance_total: ALLOWANCE_BARS,
             allowance_hot: can_allow_more,
-            project_id,
-            chat_run_id,
             has_chat,
             can_allow_more,
         });

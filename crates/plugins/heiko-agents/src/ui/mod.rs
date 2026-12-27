@@ -87,9 +87,6 @@ pub(crate) const START: &str = "start";
 /// Saves the secret the panel's fields hold: Enter in its value sends
 /// `save-secret:<agent>`, the name coming from its field's draft.
 pub(crate) const SAVE_SECRET: &str = "save-secret";
-/// Sets one of its settings: `{ "field", "value" }`, the field by its
-/// name in [`Settings`].
-pub(crate) const SETTINGS: &str = "settings";
 /// Answers a question with its field's draft: `{ "agent", "notice",
 /// "answer" }`; Enter in the field sends `answer:<agent>/<notice>`.
 pub(crate) const ANSWER: &str = "answer";
@@ -144,7 +141,7 @@ pub struct Form {
 impl Form {
     /// The form in `view`'s UI state.
     pub fn of(view: &ViewCx<'_, AgentsUi>) -> Self {
-        let defaults = Settings::default();
+        let defaults = view.settings;
         let text = |key: &str| {
             view.ui_value(key)
                 .and_then(Value::as_str)
@@ -166,7 +163,7 @@ impl Form {
         Self {
             name: text(&draft_key(NAME_INPUT)).unwrap_or_default(),
             purpose: text(&draft_key(PURPOSE_INPUT)).unwrap_or_default(),
-            model: text(MODEL),
+            model: text(MODEL).or_else(|| defaults.model.clone()),
             daily_cap: view
                 .ui_value(CAP)
                 .and_then(Value::as_u64)
@@ -344,15 +341,6 @@ pub(crate) fn on_action(
                 }
             }
         }
-        SETTINGS => {
-            let (Some(field), Some(value)) = (text("field"), args.get("value"))
-            else {
-                return;
-            };
-            if let Some(settings) = with_setting(view.settings, &field, value) {
-                view.save_settings(&settings);
-            }
-        }
         ANSWER => {
             let (Some(agent), Some(notice), Some(answer)) =
                 (text("agent"), text("notice"), text("answer"))
@@ -517,19 +505,6 @@ impl UiPlugin for AgentsUi {
             })
             .client_surface(client_surface::AgentSettingsSurface)
     }
-}
-
-/// `settings` with `field`, by its name there, set to `value`; none for
-/// a field it has not, or a value the field cannot hold.
-pub fn with_setting(
-    settings: &Settings,
-    field: &str,
-    value: &Value,
-) -> Option<Settings> {
-    let mut all = serde_json::to_value(settings).ok()?;
-    let slot = all.as_object_mut()?.get_mut(field)?;
-    *slot = value.clone();
-    serde_json::from_value(all).ok()
 }
 
 /// The page parameter naming which part of an agent the Agents page is
@@ -738,19 +713,5 @@ pub fn cap_label(tokens: u64) -> String {
         format!("{}M", tokens / 1_000_000)
     } else {
         heiko_ui_data::format::tokens(tokens)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A field the settings have not, or a value it cannot hold, saves
-    /// nothing.
-    #[test]
-    fn a_setting_that_does_not_read_saves_nothing() {
-        let settings = Settings::default();
-        assert_eq!(with_setting(&settings, "nope", &json!(1)), None);
-        assert_eq!(with_setting(&settings, "daily_cap", &json!("x")), None);
     }
 }

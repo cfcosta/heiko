@@ -31,9 +31,6 @@ pub struct AgentOverviewRow {
     pub allowance_lit: u32,
     pub allowance_total: u32,
     pub allowance_hot: bool,
-    pub project_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat_run_id: Option<String>,
     pub has_chat: bool,
     pub can_allow_more: bool,
 }

@@ -2,19 +2,18 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
-local click_button, has_text, require_client_root =
-	ui.click_button, ui.has_text, ui.assert_default_root
+local fixtures = require("fixtures")
+local click_button, has_text, require_client_root = ui.click_button, ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
 local LONG_MODEL = "provider-namespace/very-long-reasoning-model-identifier-2026-preview"
 
-local function make_catalog(models, default_model, global_settings, project_settings)
+local function make_catalog(models, default_model, global_settings, person)
 	local catalog = {
 		agent = "coder",
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		projects = {
 			{ id = "heiko", name = "heiko", repos = empty, hidden = false },
-			{ id = "agent-proj", name = "agent-proj", repos = empty, hidden = false },
 		},
 		repos = empty,
 		open_projects = { "heiko" },
@@ -39,10 +38,22 @@ local function make_catalog(models, default_model, global_settings, project_sett
 			access = { label = "", signed_in = false },
 		},
 	}
-	if project_settings ~= nil then
-		catalog.project_plugin_settings = {
-			["agent-proj"] = {
-				["heiko-agents"] = project_settings,
+	if person ~= nil then
+		catalog.plugin_data["heiko-agents"].agents = {
+			{
+				id = fixtures.actor("alpha"),
+				name = "alpha",
+				purpose = "Label PRs",
+				status = { state = "waiting" },
+				triggers = empty,
+				versions = empty,
+				used_today = 0,
+				cap_today = person.daily_cap,
+				queued = 0,
+				model = person.model,
+				effort = person.effort,
+				daily_cap = person.daily_cap,
+				window_secs = person.window_secs,
 			},
 		}
 	end
@@ -51,7 +62,9 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_agent_settings " .. mode .. " selects offered choices, preserves neighbors, wraps long labels, and refreshes models",
+		"client_agent_settings "
+			.. mode
+			.. " selects offered choices, preserves neighbors, wraps long labels, and refreshes models",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
@@ -61,8 +74,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				effort = "low",
 				daily_cap = 1000000,
 				window_secs = 30,
-				extra_today = 123456,
-				extra_day = "2026-12-13",
 			}
 
 			app:open("client-inbox")
@@ -108,8 +119,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					"global scope emits null project"
 				)
 				t.equal(writes[1].settings[step.field], step.expected, "updated " .. step.field)
-				t.equal(writes[1].settings.extra_today, 123456, "extra_today preserved")
-				t.equal(writes[1].settings.extra_day, "2026-12-13", "extra_day preserved")
 				for _, neighbor in ipairs({ "model", "effort", "daily_cap", "window_secs" }) do
 					if neighbor ~= step.field then
 						t.equal(writes[1].settings[neighbor], stored[neighbor], neighbor .. " preserved")
@@ -133,7 +142,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_agent_settings handles project scope and ignores stale failure for another change", function(app)
+t.screen("client_agent_settings edits one agent and ignores stale failure for another change", function(app)
 	app:desktop()
 	local min_x = 244
 	local models = { "gpt-6-luna", "gpt-6.2-sol" }
@@ -143,7 +152,7 @@ t.screen("client_agent_settings handles project scope and ignores stale failure 
 		daily_cap = 1000000,
 		window_secs = 30,
 	}
-	local project_settings = {
+	local person = {
 		model = "gpt-6.2-sol",
 		effort = "medium",
 		daily_cap = 500000,
@@ -151,13 +160,13 @@ t.screen("client_agent_settings handles project scope and ignores stale failure 
 	}
 
 	app:open("client-inbox")
-	app:open("page:heiko-agents/settings?project=agent-proj")
-	app:host_update(make_catalog(models, "gpt-6-luna", global_settings, project_settings))
+	app:open("page:heiko-agents/settings?agent=" .. fixtures.actor("alpha"))
+	app:host_update(make_catalog(models, "gpt-6-luna", global_settings, person))
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
-	t.equal(has_text(app, "✓ gpt-6.2-sol", min_x), true, "project model active")
-	t.equal(has_text(app, "✓ medium", min_x), true, "project effort active")
+	t.equal(has_text(app, "✓ gpt-6.2-sol", min_x), true, "agent model active")
+	t.equal(has_text(app, "✓ medium", min_x), true, "agent effort active")
 
 	-- Stale failure for another change must not mutate or emit duplicate actions.
 	app:host_update({
@@ -172,14 +181,14 @@ t.screen("client_agent_settings handles project scope and ignores stale failure 
 	t.equal(has_text(app, "✓ gpt-6.2-sol", min_x), true, "valid selection preserved")
 	t.equal(has_text(app, "✓ medium", min_x), true, "valid effort preserved")
 
-	-- Selecting a choice on project scope emits PluginSettings with project = "agent-proj".
 	click_button(app, "high", min_x)
-	local writes = ui.events(app, "PluginSettings")
-	t.equal(#writes, 1, "one project PluginSettings event")
+	local events = app:take_events()
+	t.equal(#ui.pick(events, "PluginSettings"), 0)
+	local writes = ui.pick(events, "PluginAct")
+	t.equal(#writes, 1)
 	t.equal(writes[1].plugin, "heiko-agents")
-	t.equal(writes[1].project, "agent-proj")
-	t.equal(writes[1].settings.effort, "high")
-	t.equal(writes[1].settings.model, "gpt-6.2-sol")
-	t.equal(writes[1].settings.daily_cap, 500000)
-	t.equal(writes[1].settings.window_secs, 60)
+	t.equal(
+		writes[1].action,
+		{ act = "configure", agent = fixtures.actor("alpha"), change = { field = "effort", value = "high" } }
+	)
 end)

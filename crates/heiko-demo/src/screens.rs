@@ -922,8 +922,10 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             cap_today: 1_000_000,
             queued: 0,
             last: None,
-            model: heiko_agents::default_model(),
-            effort: heiko_agents::DEFAULT_EFFORT.into(),
+            settings: heiko_agents::Settings {
+                model: Some(heiko_agents::default_model()),
+                ..heiko_agents::Settings::default()
+            },
             chat: Some(main.0.to_string()),
             secrets: Vec::new(),
             sandbox: None,

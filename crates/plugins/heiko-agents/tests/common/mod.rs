@@ -22,8 +22,10 @@ pub fn stub_agent(name: &str) -> Agent {
         cap_today: 1_000_000,
         queued: 0,
         last: None,
-        model: "gpt-6-luna".into(),
-        effort: "low".into(),
+        settings: heiko_agents::Settings {
+            model: Some("gpt-6-luna".into()),
+            ..heiko_agents::Settings::default()
+        },
         chat: None,
         secrets: Vec::new(),
         sandbox: None,

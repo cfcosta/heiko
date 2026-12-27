@@ -816,7 +816,7 @@ impl Agents {
                 text: formatted.message,
                 by: By::Heiko,
                 model: settings.model_in(&live_models),
-                effort: settings.effort().to_owned(),
+                effort: settings.effort.as_str().to_owned(),
             })
             .await;
         self.0
@@ -982,8 +982,10 @@ impl Agents {
                 cap_today: cap,
                 queued: kept.queue.len(),
                 last: kept.last.clone(),
-                model: settings.model_in(&live_models),
-                effort: settings.effort().to_owned(),
+                settings: Settings {
+                    model: Some(settings.model_in(&live_models)),
+                    ..settings
+                },
             });
         }
         agents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1016,9 +1018,11 @@ impl Agents {
                 window_secs,
                 servers,
             } => {
-                let defaults = Settings::default();
+                let defaults = self.0.env.defaults();
                 let settings = Settings {
-                    model: model.filter(|s| !s.trim().is_empty()),
+                    model: model
+                        .filter(|s| !s.trim().is_empty())
+                        .or(defaults.model),
                     daily_cap: daily_cap.unwrap_or(defaults.daily_cap),
                     window_secs: window_secs.unwrap_or(defaults.window_secs),
                     ..defaults
@@ -1033,6 +1037,14 @@ impl Agents {
             }
             Act::Chat { agent } => {
                 return Ok(Some(json!({"run":self.chat(agent).await?})));
+            }
+            Act::Configure { agent, change } => {
+                self.0
+                    .roster
+                    .update_settings(agent, move |settings| {
+                        change.apply(settings)
+                    })
+                    .await?;
             }
             Act::Rename { agent, name } => {
                 self.0.roster.rename(agent, name).await?

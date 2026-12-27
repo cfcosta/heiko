@@ -51,9 +51,7 @@ local function render_wakes(wakes: { heiko.AgentsOverviewWake }): heiko.Piece
 	return ui.style(ui.stack(items), { spacing = "none", grow = true })
 end
 
-local function render_actions(
-	row: heiko.AgentsOverviewRow
-): { heiko.Piece }
+local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
 	if row.can_allow_more then
 		table.insert(
@@ -68,20 +66,21 @@ local function render_actions(
 			)
 		)
 	end
-	if kit.non_empty(row.project_id) ~= nil then
-		table.insert(
-			actions,
-			ui.style(
-				ui.button("Project", { kind = "agents_overview_open_project", id = row.id }, "agent-project-" .. row.id),
-				{ variant = "ghost" }
-			)
+	table.insert(
+		actions,
+		ui.style(
+			ui.button("Settings", { kind = "agents_overview_open_settings", id = row.id }, "agent-settings-" .. row.id),
+			{ variant = "ghost" }
 		)
-	end
-    local label=if row.has_chat then "Open" else "Start chat"
-    table.insert(actions,ui.style(
-        ui.button(label,{kind="agents_overview_open_chat",id=row.id},"agent-chat-" .. row.id),
-        {variant="ghost",accessible_name=label .. " " .. row.name}
-    ))
+	)
+	local label = if row.has_chat then "Open" else "Start chat"
+	table.insert(
+		actions,
+		ui.style(
+			ui.button(label, { kind = "agents_overview_open_chat", id = row.id }, "agent-chat-" .. row.id),
+			{ variant = "ghost", accessible_name = label .. " " .. row.name }
+		)
+	)
 	return actions
 end
 
@@ -101,10 +100,7 @@ local function render_allowance(row: heiko.AgentsOverviewRow, grow: boolean): he
 	return ui.style(ui.text(row.allowance_percent), style)
 end
 
-local function render_row(
-	row: heiko.AgentsOverviewRow,
-	compact: boolean
-): heiko.Piece
+local function render_row(row: heiko.AgentsOverviewRow, compact: boolean): heiko.Piece
 	local agent_lines: { heiko.Piece } = {
 		ui.style(ui.text(row.name), { text = "body", mark = agent_mark(row.status) }),
 	}
@@ -175,7 +171,9 @@ local function render(
 	_children: heiko.RootChildren,
 	notices_piece: heiko.Piece?
 ): heiko.Piece
-	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agents_overview ~= nil
+	local data: any = if window ~= nil
+			and (window :: any).state ~= nil
+			and (window :: any).state.agents_overview ~= nil
 		then (window :: any).state.agents_overview
 		else view
 	local compact = window.viewport.width < 720

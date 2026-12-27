@@ -13,6 +13,7 @@ mod agents;
 pub mod alert;
 #[cfg(feature = "host")]
 pub mod artifacts;
+pub use heiko_ai::responses::request::ReasoningEffort;
 pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
 pub use heiko_ui_plugin::{
     AgentName,
@@ -137,9 +138,6 @@ pub fn default_model_in(
         .map(|model| model.id.clone())
         .unwrap_or_else(default_model)
 }
-
-/// The effort a new agent starts at.
-pub const DEFAULT_EFFORT: &str = "low";
 
 /// What wakes an agent, as its `src/agent.luau` declares it, with when it
 /// last fired and when it fires next.
@@ -303,8 +301,9 @@ pub struct Agent {
     pub queued: usize,
     #[serde(default)]
     pub last: Option<Last>,
-    pub model: String,
-    pub effort: String,
+    /// Effective settings, including the model chosen for this host.
+    #[serde(flatten)]
+    pub settings: Settings,
     /// The id of the chat it talks in, once its first turn made it:
     /// what its row and its card open.
     #[serde(default)]
@@ -411,8 +410,7 @@ impl Overview {
 pub struct Settings {
     /// Its model; `None` is [`default_model`].
     pub model: Option<String>,
-    /// Its effort; `None` is [`DEFAULT_EFFORT`].
-    pub effort: Option<String>,
+    pub effort: ReasoningEffort,
     /// The most it may use a day, in tokens: input, output and cached
     /// together.
     pub daily_cap: u64,
@@ -424,7 +422,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             model: None,
-            effort: None,
+            effort: ReasoningEffort::Low,
             daily_cap: 1_000_000,
             window_secs: 30,
         }
@@ -432,11 +430,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The model it runs on.
-    pub fn model(&self) -> String {
-        self.model.clone().unwrap_or_else(default_model)
-    }
-
     /// The model it runs on, resolving an unset model against live
     /// provider `models`.
     pub fn model_in(
@@ -447,10 +440,31 @@ impl Settings {
             .clone()
             .unwrap_or_else(|| default_model_in(models))
     }
+}
 
-    /// The effort it runs at.
-    pub fn effort(&self) -> &str {
-        self.effort.as_deref().unwrap_or(DEFAULT_EFFORT)
+/// A single edit, applied to the latest registration. A client cannot
+/// overwrite another field or grant tokens by replaying old settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "field",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Setting {
+    Model(String),
+    Effort(ReasoningEffort),
+    DailyCap(u64),
+    WindowSecs(u64),
+}
+impl Setting {
+    fn apply(self, settings: &mut Settings) {
+        match self {
+            Self::Model(model) => settings.model = Some(model),
+            Self::Effort(effort) => settings.effort = effort,
+            Self::DailyCap(tokens) => settings.daily_cap = tokens,
+            Self::WindowSecs(seconds) => settings.window_secs = seconds,
+        }
     }
 }
 
@@ -458,6 +472,10 @@ impl Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
+    Configure {
+        agent: AgentId,
+        change: Setting,
+    },
     Chat {
         agent: AgentId,
     },
@@ -543,6 +561,7 @@ impl Act {
         match self {
             Self::Create { .. } => None,
             Self::Chat { agent }
+            | Self::Configure { agent, .. }
             | Self::Rename { agent, .. }
             | Self::Install { agent, .. }
             | Self::AllowMore { agent }

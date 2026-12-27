@@ -28,10 +28,12 @@ pub trait Env: Send + Sync {
     /// Asks the interface to draw the agents again.
     fn refresh(&self);
 
-    /// The tokens everything in `agent`'s repository used from `since`
-    /// (in seconds since the epoch) on, input, output and cached
-    /// together: its runs' turns, its sub-agents', its compactions and
-    /// what its plugins charged.
+    /// Defaults copied into each new registration.
+    fn defaults(&self) -> crate::Settings {
+        crate::Settings::default()
+    }
+
+    /// Total tokens spent by this agent since the given Unix second.
     fn used_since(
         &self,
         agent: AgentId,
@@ -168,6 +170,10 @@ impl HostEnv {
 }
 
 impl Env for HostEnv {
+    fn defaults(&self) -> crate::Settings {
+        self.cx.settings(NAME)
+    }
+
     fn refresh(&self) {
         self.cx.refresh();
     }

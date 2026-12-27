@@ -88,9 +88,16 @@ pub(super) fn apply(
                 }
             }
         }
-        C::AgentsOverviewOpenProject { id } => {
+        C::AgentsOverviewOpenSettings { id } => {
             if let Some(agent) = find_overview_agent(state, &id) {
-                state.select_workspace_project(&agent.id.scope());
+                cx.nav_plugin(
+                    AGENTS_PLUGIN,
+                    "settings",
+                    BTreeMap::from([(
+                        "agent".to_owned(),
+                        agent.id.to_string(),
+                    )]),
+                );
             }
         }
         C::AgentsOverviewNewAgent => {

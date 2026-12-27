@@ -127,6 +127,7 @@ impl Conversations for Conversation {
 
 #[derive(Default)]
 struct Host {
+    defaults: Mutex<Settings>,
     conversation: Arc<Conversation>,
     secrets: std::sync::OnceLock<SecretStore>,
     /// What the agent's repository was charged, and when.
@@ -160,6 +161,9 @@ impl Host {
 }
 
 impl Env for Host {
+    fn defaults(&self) -> Settings {
+        self.defaults.lock().unwrap().clone()
+    }
     fn refresh(&self) {}
 
     fn used_since(
@@ -563,6 +567,12 @@ fn a_paused_agent_takes_no_turn() {
 #[test]
 fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let f = Fixture::new();
+    *f.host.defaults.lock().unwrap() = Settings {
+        model: Some("fast".into()),
+        effort: heiko_agents::ReasoningEffort::Medium,
+        window_secs: 15,
+        ..Settings::default()
+    };
     let answer = block_on_io(f.agents.act(Act::Create {
         name: "pr-triage".to_owned().try_into().unwrap(),
         purpose: "Label new pull requests.".to_owned().try_into().unwrap(),
@@ -577,7 +587,9 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     assert!(profile.servers.contains("github"));
     let settings = f.agents.roster().settings(profile.id).unwrap();
     assert_eq!(settings.daily_cap, 2_500_000);
-    assert_eq!(settings.window_secs, 30);
+    assert_eq!(settings.window_secs, 15);
+    assert_eq!(settings.model.as_deref(), Some("fast"));
+    assert_eq!(settings.effort, heiko_agents::ReasoningEffort::Medium);
     assert!(f.turns().is_empty());
     assert!(!f._home.path().join("agents").exists());
     assert!(
@@ -1012,7 +1024,7 @@ fn turns_use_the_owning_agents_model_and_effort() {
     let f = Fixture::new();
     f.configure(Settings {
         model: Some("gpt-6-sol".into()),
-        effort: Some("high".into()),
+        effort: heiko_agents::ReasoningEffort::High,
         ..Settings::default()
     });
     f.command("Ada");
@@ -2100,4 +2112,39 @@ fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
     f.tick();
     assert_eq!(f.turns().len(), 1);
     assert_eq!(f.agent().queued, 0);
+}
+
+#[test]
+fn concurrent_agent_edits_preserve_a_daily_grant_and_survive_restart() {
+    use heiko_agents::{ReasoningEffort, Setting};
+    let f = Fixture::new();
+    let agent = f.id();
+    let edit = |change| f.agents.act(Act::Configure { agent, change });
+    block_on_io(async {
+        f.agents.act(Act::AllowMore { agent }).await.unwrap();
+        tokio::try_join!(
+            edit(Setting::Effort(ReasoningEffort::High)),
+            edit(Setting::DailyCap(250_000)),
+            edit(Setting::WindowSecs(60)),
+        )
+        .unwrap();
+    });
+    let next = f.restarted();
+    let settings = next.roster().settings(agent).unwrap();
+    assert_eq!(settings.effort, ReasoningEffort::High);
+    assert_eq!(settings.daily_cap, 250_000);
+    assert_eq!(settings.window_secs, 60);
+    assert_eq!(settings.model, None);
+    let overview = block_on_io(next.overview());
+    let saved = overview.agent("greet").unwrap();
+    assert_eq!(saved.cap_today, 1_250_000);
+    assert_eq!(saved.settings.window_secs, 60);
+    f.clock.advance(86_400);
+    assert_eq!(
+        block_on_io(next.overview())
+            .agent("greet")
+            .unwrap()
+            .cap_today,
+        250_000
+    );
 }
