@@ -379,6 +379,35 @@ pub struct Usage {
     pub cost: UsageCost,
 }
 
+impl Usage {
+    fn wide_input(&self) -> u128 {
+        u128::from(self.input)
+            + u128::from(self.cache_read)
+            + u128::from(self.cache_write)
+    }
+
+    /// All prompt tokens, including cache reads and writes. Provider
+    /// counters and repeated additions can exceed a single u64.
+    pub fn input_tokens(&self) -> u64 {
+        self.wide_input().try_into().unwrap_or(u64::MAX)
+    }
+
+    /// Sum of the reported components, even if the provider omitted its
+    /// total. Output already includes reasoning.
+    pub fn counted_tokens(&self) -> u64 {
+        self.input_tokens().saturating_add(self.output)
+    }
+
+    /// Rounded portion of this input read from the cache.
+    pub fn cache_read_percent(&self) -> Option<u64> {
+        let input = self.wide_input();
+        let rounded = u128::from(self.cache_read) * 100 + input / 2;
+        rounded.checked_div(input).map(|percent| {
+            u64::try_from(percent).expect("a percentage no greater than 100")
+        })
+    }
+}
+
 /// Sum optional reasoning only when every response with output reported
 /// it. Empty usage (including the initial accumulator) is neutral.
 /// Reasoning is already part of output and never increases the bill.

@@ -87,7 +87,7 @@ fn context_tokens(usage: &Usage) -> u64 {
     if usage.total_tokens > 0 {
         usage.total_tokens
     } else {
-        usage.input + usage.output + usage.cache_read + usage.cache_write
+        usage.counted_tokens()
     }
 }
 
@@ -128,7 +128,7 @@ pub fn estimate_context_tokens(messages: &[Message]) -> u64 {
                 .iter()
                 .map(estimate_message_tokens)
                 .sum();
-            anchor_tokens + trailing
+            anchor_tokens.saturating_add(trailing)
         }
         None => messages.iter().map(estimate_message_tokens).sum(),
     }
@@ -145,7 +145,7 @@ pub(crate) fn estimate_turn_context_tokens(
             .iter()
             .map(estimate_message_tokens)
             .sum();
-        return anchor_tokens + trailing;
+        return anchor_tokens.saturating_add(trailing);
     }
     if let Some((anchor_tokens, index)) = last_usage_anchor(transcript) {
         let trailing: u64 = transcript[index + 1..]
@@ -153,7 +153,7 @@ pub(crate) fn estimate_turn_context_tokens(
             .chain(turn_messages.iter())
             .map(estimate_message_tokens)
             .sum();
-        return anchor_tokens + trailing;
+        return anchor_tokens.saturating_add(trailing);
     }
     transcript
         .iter()

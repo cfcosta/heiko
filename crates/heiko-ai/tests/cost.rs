@@ -257,3 +257,41 @@ fn cost_is_monotone_and_superadditive_over_the_model_table(tc: TestCase) {
         "superadditive total",
     );
 }
+
+#[test]
+fn extreme_cache_counters_cannot_wrap_back_to_the_base_rate() {
+    let usage = Usage {
+        input: 1,
+        cache_read: u64::MAX,
+        cache_write: 7,
+        output: 1000,
+        ..Usage::default()
+    };
+    let model = tiered_model();
+    let tier = model.pricing.long_context.as_ref().unwrap();
+    let cost = cost::cost(model, &usage, ServiceTier::Default);
+    assert_close(cost.output, tier.output / 1000.0, "long-context output");
+    assert_close(cost.input, tier.input / 1_000_000.0, "long-context input");
+}
+
+#[test]
+fn extreme_usage_preserves_cache_percentages_and_saturates_totals() {
+    assert_eq!(Usage::default().cache_read_percent(), None);
+    for (read, write, new, pct) in [
+        (u64::MAX, 0, 0, 100),
+        (u64::MAX, 0, u64::MAX, 50),
+        (u64::MAX, u64::MAX, u64::MAX, 33),
+        (0, 0, u64::MAX, 0),
+    ] {
+        let usage = Usage {
+            cache_read: read,
+            cache_write: write,
+            input: new,
+            output: 1,
+            ..Default::default()
+        };
+        assert_eq!(usage.cache_read_percent(), Some(pct));
+        assert_eq!(usage.input_tokens(), u64::MAX);
+        assert_eq!(usage.counted_tokens(), u64::MAX);
+    }
+}

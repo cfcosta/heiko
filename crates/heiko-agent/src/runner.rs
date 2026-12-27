@@ -741,10 +741,7 @@ impl Runner {
             model::find(&self.session.settings().model)
                 .map(|model| model.context_window)
         });
-        let prompt_in =
-            turn_usage.input + turn_usage.cache_read + turn_usage.cache_write;
-        let cached_pct = (prompt_in > 0)
-            .then(|| (turn_usage.cache_read * 100 + prompt_in / 2) / prompt_in);
+        let cached_pct = turn_usage.cache_read_percent();
         let cost_usd = self.total(own).cost.total;
         let meter = format_meter(
             turn,
@@ -806,7 +803,7 @@ fn symbolic_handle_entry(
 
 /// `usage` as the store takes it, ending `turns` model turns.
 pub fn turn_usage(usage: &Usage, turns: u32) -> TurnUsage {
-    let input = usage.input + usage.cache_read + usage.cache_write;
+    let input = usage.input_tokens();
     TurnUsage {
         input_tokens: u32::try_from(input).unwrap_or(u32::MAX),
         output_tokens: u32::try_from(usage.output).unwrap_or(u32::MAX),
@@ -853,7 +850,8 @@ pub fn format_meter(
     let mut pct_used = None;
     match window.filter(|&w| w > 0) {
         Some(w) => {
-            let pct = (ctx_tokens * 100 + w / 2) / w;
+            let divisor = u128::from(w);
+            let pct = (u128::from(ctx_tokens) * 100 + divisor / 2) / divisor;
             pct_used = Some(pct);
             parts.push(format!(
                 "ctx {}/{} ({pct}%)",

@@ -530,3 +530,44 @@ fn context_overflow_is_recognized_by_its_wording() {
         vec![]
     )));
 }
+
+#[test]
+fn extreme_usage_still_trips_limits_and_cannot_wrap_the_meter() {
+    use std::time::Duration;
+
+    use heiko_agent::{
+        event::LimitKind,
+        limits::Limits,
+        runner::{format_meter, turn_usage},
+    };
+
+    let usage = Usage {
+        input: u64::MAX,
+        cache_read: 1,
+        cache_write: 1,
+        output: 1,
+        ..Default::default()
+    };
+    assert_eq!(
+        Limits::default().max_tokens(u64::MAX).reached(
+            1,
+            &usage,
+            Duration::ZERO
+        ),
+        Some(LimitKind::Tokens)
+    );
+    assert_eq!(turn_usage(&usage, 1).input_tokens, u32::MAX);
+    let mut reply = assistant_response(StopReason::Stop, None, Vec::new());
+    reply.usage = usage;
+    for total in [0, u64::MAX] {
+        reply.usage.total_tokens = total;
+        let messages = [Message::Assistant(reply.clone()), user_text("tail")];
+        assert_eq!(estimate_context_tokens(&messages), u64::MAX);
+    }
+    let meter =
+        format_meter(1, u64::MAX, Some(u64::MAX), None, None, 0.0, 0, true);
+    assert!(
+        meter.contains("(100%)") && meter.contains("near limit"),
+        "{meter}"
+    );
+}

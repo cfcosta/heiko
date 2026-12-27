@@ -74,8 +74,7 @@ impl Limits {
         if self.max_turns.is_some_and(|max| turns >= max) {
             return Some(LimitKind::Turns);
         }
-        let tokens =
-            usage.input + usage.output + usage.cache_read + usage.cache_write;
+        let tokens = usage.counted_tokens();
         if self.max_tokens.is_some_and(|max| tokens >= max) {
             return Some(LimitKind::Tokens);
         }

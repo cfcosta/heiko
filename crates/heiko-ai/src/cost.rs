@@ -106,7 +106,7 @@ struct Rates {
 /// with the highest matched threshold; `heiko-ai` only ever has zero or
 /// one tier today.
 fn rates_for(model: &Model, usage: &Usage) -> Rates {
-    let total_input_tokens = usage.input + usage.cache_read + usage.cache_write;
+    let total_input_tokens = usage.input_tokens();
     match &model.pricing.long_context {
         Some(tier) if total_input_tokens > tier.input_tokens_above => Rates {
             input: tier.input,
