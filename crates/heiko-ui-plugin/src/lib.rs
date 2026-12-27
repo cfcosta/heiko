@@ -173,15 +173,7 @@ pub use view::{
     WaitItem,
     Waiting,
 };
-pub use view_types::{
-    Forecast,
-    LandedCard,
-    Project,
-    RepoLanding,
-    ToolCard,
-    ToolState,
-    letters_of,
-};
+pub use view_types::{Project, ToolCard, ToolState, letters_of};
 
 /// A published body's key saying where history shows it. A run's history
 /// stores a turn's messages when the turn ends, after what plugins

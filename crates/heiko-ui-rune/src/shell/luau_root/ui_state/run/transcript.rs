@@ -282,12 +282,6 @@ fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                 |s| format!("Thought for {s}s"),
             ),
         },
-        Item::Landed(card) => TranscriptPageItem::Other {
-            label: capped(
-                &format!("Landed {} changes", card.changes.len()),
-                MAX_LABEL_BYTES,
-            ),
-        },
         Item::Rewrite {
             tokens,
             idle,

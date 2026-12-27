@@ -3,8 +3,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use heiko_agent::tool::RunId;
-pub use heiko_ui_data::view::{Forecast, ToolState};
+pub use heiko_ui_data::view::ToolState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,101 +15,7 @@ use crate::{
     ProjectId,
     RepoId,
     summarize_args,
-    vcs::{ChangeInfo, Landing, LandingRecord},
 };
-
-impl From<&Landing> for Forecast {
-    fn from(landing: &Landing) -> Self {
-        Self {
-            changes: landing.changes.len(),
-            conflicts: landing.conflicts.clone(),
-        }
-    }
-}
-
-/// Where a run that works in several repositories stands in one of
-/// them, as far as landing goes (ADR 0075).
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RepoLanding {
-    #[n(0)]
-    pub repo: RepoId,
-    /// The lines its work there adds and removes, as last worked out.
-    #[n(1)]
-    #[serde(default)]
-    pub added: usize,
-    #[n(2)]
-    #[serde(default)]
-    pub removed: usize,
-    /// What landing it there would do, as last worked out; none when it
-    /// has nothing to land there, or nobody looked yet.
-    #[n(3)]
-    #[serde(default)]
-    pub forecast: Option<Forecast>,
-    /// It landed there: how many changes.
-    #[n(4)]
-    #[serde(default)]
-    pub landed: Option<usize>,
-    /// Why its last landing there did not happen.
-    #[n(5)]
-    #[serde(default)]
-    pub failed: Option<String>,
-}
-
-/// A child run that landed on this run: what it brought.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct LandedCard {
-    #[n(0)]
-    pub from: RunId,
-    /// The child's title, as the run list called it.
-    #[n(1)]
-    pub title: String,
-    /// Its changes on this run's stack, newest first.
-    #[n(2)]
-    pub changes: Vec<ChangeInfo>,
-    /// Paths left with conflict markers for this run's next turn.
-    #[n(3)]
-    pub conflicts: Vec<String>,
-    /// heiko finished the landing at start, after closing in its middle.
-    #[n(4)]
-    #[serde(default)]
-    pub recovered: bool,
-    /// The chat went on after it landed (ADR 0034).
-    #[n(5)]
-    #[serde(default)]
-    pub kept: bool,
-}
-
-impl LandedCard {
-    pub fn from_record(record: LandingRecord) -> Self {
-        Self {
-            from: RunId(record.from.into()),
-            title: record.title,
-            changes: record.landing.changes,
-            conflicts: record.landing.conflicts,
-            recovered: record.recovered,
-            kept: record.kept,
-        }
-    }
-}
 
 mod cbor_arc {
     use std::sync::Arc;

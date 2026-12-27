@@ -3,7 +3,6 @@
 //!   by PR shipping records).
 //! - [`MultiRepoPermit`]: typed guard returned by sorted multi-repo lifecycle
 //!   locking so concurrent multi-repository operations never AB/BA deadlock.
-//! - Shared `WORKSPACE_PLUGIN` [`Link`] entry construction and batch appending.
 
 use std::marker::PhantomData;
 
@@ -24,8 +23,7 @@ impl MultiRepoPermit {
     }
 }
 
-/// Append-only SQLite plugin-entry journal for durable per-run intents and
-/// progress records (`LANDING_INTENT`, `LANDING_RECORD`, `SHIPPED_RECORD`).
+/// Append-only SQLite journal for publication intents and progress.
 pub(super) struct StoreJournal<T> {
     plugin: &'static str,
     _marker: PhantomData<T>,

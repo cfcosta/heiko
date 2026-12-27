@@ -293,59 +293,7 @@ fn rotation_jitter() -> RunView {
     view.limits = base.limits;
     view.context = base.context;
     view.enter(heiko_ui_plugin::RepoId("heiko-plugins".into()));
-    for (landing, (added, removed)) in
-        view.landings.iter_mut().zip([(3, 1), (12, 0)])
-    {
-        *landing = heiko_ui_state::view::RepoLanding {
-            repo: landing.repo.clone(),
-            added,
-            removed,
-            forecast: Some(heiko_ui_state::attention::Forecast {
-                changes: 1,
-                conflicts: Vec::new(),
-            }),
-            ..Default::default()
-        };
-    }
     view
-}
-
-pub fn landing_preview(conflict: bool) -> heiko_ui_plugin::vcs::Landing {
-    let mk = |cid: &str, commit: &str, desc: &str, conflict| {
-        heiko_ui_plugin::vcs::ChangeInfo {
-            change_id: cid.into(),
-            commit_id: commit.into(),
-            description: desc.into(),
-            empty: false,
-            conflict,
-            immutable: false,
-            working_copy: false,
-            divergent: false,
-            bookmarks: Vec::new(),
-        }
-    };
-    heiko_ui_plugin::vcs::Landing {
-        changes: vec![
-            mk(
-                "tnrlwzvoqkmxpulsyvrnzotqwmkpxsly",
-                "5c1e9a0b77d24f3e8a61f0c2b9d4e7a3f10c8b26",
-                "feat(heiko-ai): cap backoff at 30 s, honor retry-after when present\n",
-                conflict,
-            ),
-            mk(
-                "vmpxuqskrlonwyzptvqmsxkkoprunwlz",
-                "9f02b6d4c1e87a53b0d9f6e2a4c7b1d8e3f50a19",
-                "feat(heiko-ai): jittered exponential backoff\n",
-                false,
-            ),
-        ],
-        conflicts: if conflict {
-            vec!["crates/heiko-ai/src/retry.rs".into()]
-        } else {
-            Vec::new()
-        },
-        head: "5c1e9a0b77d24f3e8a61f0c2b9d4e7a3f10c8b26".into(),
-    }
 }
 
 const REPO_LIST: &str = "\

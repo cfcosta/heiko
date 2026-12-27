@@ -54,7 +54,7 @@ pub fn run_attention(run: &RunView) -> Attention {
         status: AttentionStatus::of(&run.status),
         turn: run.turn,
         asks: None,
-        forecast: run.landing_forecast(),
+        forecast: run.forecast.clone(),
         ending: run.ending.clone(),
         queued: None,
         main_conflicts: run

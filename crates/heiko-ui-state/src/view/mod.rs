@@ -29,7 +29,6 @@ pub use heiko_ui_plugin::{
     PlanField,
     PluginStatus,
     summarize_args,
-    vcs::LandingRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,14 +38,11 @@ pub use types::{
     Ending,
     HEIKO_MESSAGE_RECORD,
     Item,
-    LANDING_RECORD,
-    LandedCard,
     Limits,
     LogLine,
     Meter,
     Picture,
     PluginNote,
-    RepoLanding,
     RunStatus,
     RunUpdate,
     Stored,
@@ -157,12 +153,6 @@ pub struct RunView {
     #[n(26)]
     #[serde(default)]
     pub forecast: Option<crate::attention::Forecast>,
-    /// A run that works in several repositories: where it stands in
-    /// each as far as landing goes, in the order of [`Self::repos`].
-    /// Empty for a run of one repository.
-    #[n(27)]
-    #[serde(default)]
-    pub landings: Vec<RepoLanding>,
     /// The run's newest commit in each repository it works in, by the
     /// repository's name, in hex, as the host last said (ADR 0082): what a
     /// pull request's validation is checked against.
@@ -186,86 +176,6 @@ impl RunView {
     pub fn enter(&mut self, repo: heiko_ui_plugin::RepoId) {
         if !self.repos.contains(&repo) {
             self.repos.push(repo);
-        }
-        self.settle_landings();
-    }
-
-    /// Makes [`Self::landings`] one for each repository of a run that
-    /// works in several, in their order, keeping what is known.
-    pub fn settle_landings(&mut self) {
-        if self.repos.len() < 2 {
-            self.landings.clear();
-            return;
-        }
-        let mut known = std::mem::take(&mut self.landings);
-        self.landings = self
-            .repos
-            .iter()
-            .map(|repo| {
-                match known.iter().position(|landing| &landing.repo == repo) {
-                    Some(at) => known.swap_remove(at),
-                    None => RepoLanding {
-                        repo: repo.clone(),
-                        ..RepoLanding::default()
-                    },
-                }
-            })
-            .collect();
-    }
-
-    /// Where the run stands in `repo` as far as landing goes, to change
-    /// it; `repo` is one it works in.
-    pub fn landing_in(
-        &mut self,
-        repo: &heiko_ui_plugin::RepoId,
-    ) -> &mut RepoLanding {
-        if !self.landings.iter().any(|landing| &landing.repo == repo) {
-            self.landings.push(RepoLanding {
-                repo: repo.clone(),
-                ..RepoLanding::default()
-            });
-        }
-        self.landings
-            .iter_mut()
-            .find(|landing| &landing.repo == repo)
-            .expect("just made")
-    }
-
-    /// What landing the run would do, everywhere it has more to land:
-    /// its home's forecast for a run of one repository, else every
-    /// repository's together.
-    pub fn landing_forecast(&self) -> Option<crate::attention::Forecast> {
-        if self.landings.is_empty() {
-            return self.forecast.clone();
-        }
-        let waiting: Vec<&crate::attention::Forecast> = self
-            .landings
-            .iter()
-            .filter(|landing| landing.landed.is_none())
-            .filter_map(|landing| landing.forecast.as_ref())
-            .collect();
-        (!waiting.is_empty()).then(|| crate::attention::Forecast {
-            changes: waiting.iter().map(|forecast| forecast.changes).sum(),
-            conflicts: waiting
-                .iter()
-                .flat_map(|forecast| forecast.conflicts.iter().cloned())
-                .collect(),
-        })
-    }
-
-    /// Marks it landed in every repository it works in, as a fork's
-    /// landing lands it in all at once (ADR 0076): each with the changes
-    /// its forecast there counted.
-    pub fn landed_everywhere_now(&mut self) {
-        self.settle_landings();
-        for landing in &mut self.landings {
-            landing.landed = Some(
-                landing
-                    .forecast
-                    .take()
-                    .map_or(0, |forecast| forecast.changes),
-            );
-            landing.failed = None;
         }
     }
 

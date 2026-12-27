@@ -17,13 +17,7 @@ use heiko_ui_data::theme::ToolKind;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-pub use crate::view_types::{
-    LandedCard,
-    Project,
-    RepoLanding,
-    ToolCard,
-    ToolState,
-};
+pub use crate::view_types::{Project, ToolCard, ToolState};
 use crate::{PluginValue, RepoId, step::Step, tree::Node};
 
 /// Single shared label byte limit for client surface projections.
@@ -151,7 +145,7 @@ pub enum SurfaceRoute {
     Other,
 }
 
-/// Toolkit-free snapshot of a run's card/landing data for surface projection.
+/// Toolkit-free snapshot of a run's tool cards and plugin state for surface projection.
 #[derive(Clone, Debug)]
 pub struct SurfaceRun {
     pub id: RunId,
@@ -162,8 +156,6 @@ pub struct SurfaceRun {
     pub repo_names: BTreeMap<String, String>,
     pub heads: BTreeMap<String, String>,
     pub tool_cards: Vec<ToolCard>,
-    pub landed_cards: Vec<LandedCard>,
-    pub repo_landings: Vec<RepoLanding>,
     pub plugin_states: BTreeMap<String, PluginValue>,
 }
 
@@ -834,8 +826,6 @@ mod tests {
                     card(format!("call-{id_num}"), tool)
                 })
                 .collect(),
-            landed_cards: Vec::new(),
-            repo_landings: Vec::new(),
             plugin_states: BTreeMap::new(),
         };
 

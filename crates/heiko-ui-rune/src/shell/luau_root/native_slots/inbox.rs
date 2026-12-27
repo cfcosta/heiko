@@ -570,7 +570,6 @@ fn render_run_item(
         Item::Pictures(_)
         | Item::Thinking { .. }
         | Item::Anchor { .. }
-        | Item::Landed(_)
         | Item::Rewrite { .. }
         | Item::TurnEnd { .. } => None,
     }

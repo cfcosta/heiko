@@ -31,13 +31,11 @@ local function repository_row(
 	compact: boolean,
 	available: number
 ): heiko.Piece
-	local unpushed: number = repo.unpushed or 0
 	local err = kit.non_empty(repo.error)
 	local pending = kit.non_empty(repo.pending)
 	local status_piece: heiko.Piece? = if err
 		then kit.caption(err, "bad")
 		elseif pending then kit.caption(pending)
-		elseif unpushed > 0 then ui.badge(tostring(unpushed), true)
 		elseif repo.open_prs == 1 then kit.caption("1 open PR")
 		elseif repo.open_prs > 1 then kit.caption(tostring(repo.open_prs) .. " open PRs")
 		else nil

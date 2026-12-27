@@ -18,18 +18,6 @@ use hegel::generators as gs;
 use heiko_agent::tool::{RunId, ToolOutput};
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode::{
-    inference_trace::{
-        Attempt,
-        AttemptOutcome,
-        Record as TraceRecord,
-        UsageProvenance,
-    },
-    printed::printed,
-    result::Returned,
-    store,
-    ui::{self, CodemodeCardSurface, CodemodeUi, State},
-};
-use heiko_codemode::{
     CancellationToken,
     Host,
     Item,
@@ -39,8 +27,18 @@ use heiko_codemode::{
     ToolCall,
     ToolEntry,
     ToolReply,
+    inference_trace::{
+        Attempt,
+        AttemptOutcome,
+        Record as TraceRecord,
+        UsageProvenance,
+    },
     options,
+    printed::printed,
+    result::Returned,
     run,
+    store,
+    ui::{self, CodemodeCardSurface, CodemodeUi, State},
 };
 use heiko_decide::{Decider, fake::FakeDecider};
 use heiko_testing::block_on_io;
@@ -141,8 +139,6 @@ fn capture_card(data: CallData, state: ToolState) -> Value {
                 size: 0,
                 anchors: Vec::new(),
             }],
-            landed_cards: Vec::new(),
-            repo_landings: Vec::new(),
             plugin_states: BTreeMap::new(),
         },
     };

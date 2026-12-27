@@ -157,7 +157,6 @@ pub struct RepositoryRow {
     pub project: String,
     pub open_prs: u32,
     pub runs: Vec<RepositoryRunSummary>,
-    pub unpushed: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

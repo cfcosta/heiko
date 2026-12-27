@@ -11,9 +11,6 @@ use super::{
     ContextWindow,
     HEIKO_MESSAGE_RECORD,
     Item,
-    LANDING_RECORD,
-    LandedCard,
-    LandingRecord,
     Limits,
     PlanField,
     PluginStatus,
@@ -59,7 +56,6 @@ impl RunView {
             landing_queue: Vec::new(),
             main_conflicts: None,
             forecast: None,
-            landings: Vec::new(),
             heads: Default::default(),
             unread_ends: Vec::new(),
         }
@@ -164,19 +160,6 @@ impl RunView {
                         && !view.call_ended(&end, None)
                     {
                         ended.push(end);
-                    }
-                }
-                // A child landed between turns: its card follows the
-                // turn it came after.
-                Stored::Record { plugin, body } if plugin == LANDING_RECORD => {
-                    flush(&mut view, &mut during);
-                    if let Ok(record) =
-                        serde_json::from_value::<LandingRecord>(body.clone())
-                    {
-                        view.end_turn();
-                        view.items.push(Item::Landed(LandedCard::from_record(
-                            record,
-                        )));
                     }
                 }
                 Stored::Record { plugin, body } => {

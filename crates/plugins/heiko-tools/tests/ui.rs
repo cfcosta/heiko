@@ -138,8 +138,6 @@ fn only_a_successful_result_with_a_diff_mounts_a_diff_slot() {
                 make_card("c-err", Some(json!({ "diff": diff })), true),
                 make_card("c-nodetails", None, false),
             ],
-            landed_cards: Vec::new(),
-            repo_landings: Vec::new(),
             plugin_states: BTreeMap::new(),
         },
     };
@@ -187,8 +185,6 @@ fn artifact_grant_fold_reloads_and_surface_projects_bounded_metadata() {
             repo_names: BTreeMap::new(),
             heads: BTreeMap::new(),
             tool_cards: Vec::new(),
-            landed_cards: Vec::new(),
-            repo_landings: Vec::new(),
             plugin_states: BTreeMap::from([(
                 NAME.to_owned(),
                 PluginValue::typed(restored),

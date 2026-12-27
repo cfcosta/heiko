@@ -98,43 +98,6 @@ pub struct Landing {
     pub head: String,
 }
 
-/// The record a landing leaves in its parent:
-/// enough to draw its card again when the parent comes back from
-/// history.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct LandingRecord {
-    #[n(0)]
-    pub from: String,
-    #[n(1)]
-    pub title: String,
-    #[n(2)]
-    pub landing: Landing,
-    /// heiko closed in the middle of the landing, and finished it at its
-    /// next start.
-    #[n(3)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub recovered: bool,
-    /// The chat landed what it had and went on (ADR 0034): it did not
-    /// close.
-    #[n(4)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub kept: bool,
-    /// The repository it landed in, by id, when that is not the home
-    /// of the chat that landed but one it was allowed into (ADR 0075).
-    #[n(5)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-}
-
 pub use heiko_ui_data::diff::ChangeKind;
 
 /// One changed path.

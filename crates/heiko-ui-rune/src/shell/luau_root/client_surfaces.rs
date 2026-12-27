@@ -81,16 +81,14 @@ fn build_surface_run(
     for (repo_id, name) in run.repos.iter().zip(resolved) {
         repo_names.insert(repo_id.0.clone(), name);
     }
-    let mut tool_cards = Vec::new();
-    let mut landed_cards = Vec::new();
-    for item in &run.items {
-        match item {
-            Item::Tool(card) => tool_cards.push((**card).clone()),
-            Item::Landed(card) => landed_cards.push(card.clone()),
-            _ => {}
-        }
-    }
-
+    let tool_cards = run
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool(card) => Some((**card).clone()),
+            _ => None,
+        })
+        .collect();
     Some(SurfaceRun {
         id: run.id.clone(),
         project: run.project.as_str().to_owned(),
@@ -100,8 +98,6 @@ fn build_surface_run(
         repo_names,
         heads: run.heads.clone(),
         tool_cards,
-        landed_cards,
-        repo_landings: run.landings.clone(),
         plugin_states: run.plugin_states.clone(),
     })
 }

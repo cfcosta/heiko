@@ -34,7 +34,6 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
-    view::Item,
     workspace::{
         AddTo,
         headless::{FirstRunWait, HeadlessWorkspace},
@@ -513,7 +512,6 @@ fn capture_repository_rows(
             .map_or_else(String::new, |p| capped(&p.name, 120)),
         open_prs: repo.open_prs,
         runs: repo_runs(workspace, repo),
-        unpushed: repo_unpushed(workspace, repo),
         pending: operations.pending(catalog, repo).map(str::to_owned),
         error: operations.error(repo),
     };
@@ -573,42 +571,12 @@ fn repo_runs(
             !workspace.synced.closed.contains(&run.id)
                 && run.ending.is_none()
                 && run.repos.contains(&repo.id)
-                && run
-                    .landings
-                    .iter()
-                    .find(|landing| landing.repo == repo.id)
-                    .is_none_or(|landing| landing.landed.is_none())
         })
         .map(|run| RepositoryRunSummary {
             title: capped(&run.title, 80),
             status: RunDisplay::of(run).word(),
         })
         .collect()
-}
-
-fn repo_unpushed(workspace: &HeadlessWorkspace, repo: &Repo) -> usize {
-    workspace
-        .synced
-        .runs
-        .iter()
-        .map(|run| {
-            if let Some(landing) =
-                run.landings.iter().find(|landing| landing.repo == repo.id)
-            {
-                landing.landed.unwrap_or(0)
-            } else if run.repos.first() == Some(&repo.id) {
-                run.items
-                    .iter()
-                    .filter_map(|item| match item {
-                        Item::Landed(card) => Some(card.changes.len()),
-                        _ => None,
-                    })
-                    .sum()
-            } else {
-                0
-            }
-        })
-        .sum()
 }
 
 fn capture_repository_add(

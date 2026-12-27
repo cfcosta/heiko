@@ -58,7 +58,7 @@ impl Ending {
     }
 }
 
-pub use heiko_ui_plugin::{LandedCard, RepoLanding, ToolCard, ToolState};
+pub use heiko_ui_plugin::{ToolCard, ToolState};
 
 /// One run event, as the Events tab lists it.
 #[derive(
@@ -229,9 +229,6 @@ pub enum Item {
         #[serde(default)]
         by: Option<String>,
     },
-    /// A child run's changes landed on this run (ADR 0009).
-    #[n(7)]
-    Landed(#[n(0)] LandedCard),
     /// A message heiko sent to start a turn itself: resolving what a
     /// landing left in conflict (ADR 0014).
     #[n(9)]
@@ -284,9 +281,6 @@ pub enum Item {
         plugin_cost: f64,
     },
 }
-
-/// The plugin name a landing's record is stored under.
-pub const LANDING_RECORD: &str = "landing";
 
 /// The plugin name of the record stored as heiko starts a turn with a
 /// message of its own (a report, an agent's events): `{ "prompt": … }`.
