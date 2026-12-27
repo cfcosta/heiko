@@ -1,5 +1,7 @@
 //! Host half for `heiko-browser` (ADR 0030).
 
+use std::sync::Arc;
+
 use heiko_agent::plugin::Plugin;
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
@@ -12,7 +14,15 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use crate::{Act, BrowserUi, NAME, Settings};
+use crate::{
+    Act,
+    BrowserUi,
+    NAME,
+    Settings,
+    backend::CdpClient,
+    browser::{LaunchConfig, WsCdpClient},
+    plugin::BrowserPlugin,
+};
 
 /// `heiko-browser` on the host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,13 +68,24 @@ impl HostHalf for BrowserHost {
         &self,
         _host: &(),
         run: &RunCtx,
-        _settings: &Settings,
+        settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         if run.is_external_agent() {
             return Ok(Vec::new());
         }
-        // TODO(aggregate): construct BrowserPlugin with WsCdpClient factory
-        Ok(Vec::new())
+        let config = LaunchConfig {
+            binary: settings.binary.clone(),
+            debug_port: settings.debug_port,
+            user_data_dir: None,
+        };
+        let plugin = BrowserPlugin::from_factory(Box::new(move || {
+            let config = config.clone();
+            Box::pin(async move {
+                let client = WsCdpClient::launch_or_connect(&config).await?;
+                Ok(Arc::new(client) as Arc<dyn CdpClient>)
+            })
+        }));
+        Ok(vec![Box::new(plugin)])
     }
 
     async fn catalog(

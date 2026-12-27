@@ -116,8 +116,14 @@ pub async fn open(client: &dyn CdpClient, url: Option<&str>) -> Result<String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             anyhow!("Target.createTarget response missing targetId")
-        })?;
-    Ok(target_id.to_owned())
+        })?
+        .to_owned();
+    if target_url != "about:blank"
+        && let Ok(session_id) = client.attach_target(&target_id).await
+    {
+        wait_for_document_ready(client, &session_id).await;
+    }
+    Ok(target_id)
 }
 
 /// Closes a browser tab resolved by `target` prefix (or the default page
@@ -161,11 +167,46 @@ pub async fn nav(
         .get("frameId")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
+    if url != "about:blank" {
+        wait_for_document_ready(client, &session_id).await;
+    }
     Ok(NavResult {
         target_id: info.id,
         url: url.to_owned(),
         frame_id,
     })
+}
+
+/// Polls `document.readyState` briefly after `open`/`nav` so immediate
+/// follow-up `eval`/`snap` calls do not race with initial navigation context
+/// destruction (`Execution context was destroyed`).
+async fn wait_for_document_ready(client: &dyn CdpClient, session_id: &str) {
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(val) = eval_in_session(
+            client,
+            session_id,
+            "({ state: document.readyState, href: location.href })",
+            false,
+        )
+        .await
+        {
+            let state = val.get("state").and_then(Value::as_str);
+            let href = val.get("href").and_then(Value::as_str);
+            let still_blank = href == Some("about:blank");
+            let ready = matches!(state, Some("interactive" | "complete"));
+            // Fake clients in unit tests return non-object/empty values;
+            // exit immediately unless we see a real in-progress load.
+            if state.is_none() || (ready && !still_blank) {
+                return;
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
 }
 
 /// Captures a compact, indented accessibility tree snapshot of the resolved
