@@ -1116,14 +1116,14 @@ impl Host {
                  the Models screen and try again."
             );
         }
-        let registered = self.registered(target).await;
+        let registered = self.registered(target);
         let entering::Resources {
             dir,
             artifacts: artifacts_dir,
             mut services,
             plugins,
             permit,
-        } = target.open(self, &name, &registered).await?;
+        } = target.open(self, &name).await?;
         let artifacts = tokio::task::spawn_blocking(move || {
             heiko_artifacts::Bytes::new(
                 artifacts_dir,
@@ -1205,6 +1205,7 @@ impl Host {
         };
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
+            registered,
             agent,
             run,
             workspace: name,
@@ -1348,9 +1349,8 @@ impl Host {
             return Err(error);
         }
         naming.say(self.name_issue(&id, &built.run, issue, &prompt.text).await);
-        Ok(self
-            .view(id, &prompt, &built.run, choice, built.window)
-            .await)
+        let initial = built.registered.starting(&built.run).await;
+        Ok(self.view(id, &prompt, &built.run, choice, built.window, initial))
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1752,13 +1752,14 @@ impl Host {
         (id, Started(Some(on_stored)))
     }
 
-    async fn view(
+    fn view(
         &self,
         id: RunId,
         prompt: &Prompt,
         run: &heiko_ui_plugin::RunCtx,
         choice: &ModelChoice,
         window: Option<u64>,
+        initial: Vec<(String, serde_json::Value)>,
     ) -> RunView {
         let mut view = RunView::new(
             id,
@@ -1784,7 +1785,7 @@ impl Host {
         let dir = workspace
             .as_ref()
             .map(|name| self.runs_dir().join(name).display().to_string());
-        for (plugin, body) in self.starting(run).await {
+        for (plugin, body) in initial {
             view.fold(&plugin, &body);
         }
         view.set_base_plan(

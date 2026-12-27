@@ -505,7 +505,7 @@ impl Host {
         let target = self.target_of(run).await?;
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
-        let registered = self.registered(&target).await;
+        let registered = self.registered(&target);
         let window = self
             .models()
             .find(&choice.model)

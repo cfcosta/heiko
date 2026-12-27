@@ -27,6 +27,7 @@ pub(super) enum Target {
 pub(super) struct Built {
     pub(super) agent: Agent,
     pub(super) run: heiko_ui_plugin::RunCtx,
+    pub(super) registered: hosted::Registered,
     pub(super) workspace: String,
     pub(super) issue: Option<String>,
     pub(super) window: Option<u64>,
@@ -48,7 +49,6 @@ impl Target {
         &self,
         host: &Host,
         name: &str,
-        registered: &hosted::Registered,
     ) -> anyhow::Result<Resources> {
         let dir = host.runs_dir().join(name);
         let Self::Checkout { repo, others } = self else {
@@ -104,7 +104,7 @@ impl Target {
             .map(|_| heiko_ui_plugin::AgentName::try_from(repo.name.clone()))
             .transpose()
             .map_err(anyhow::Error::msg)?;
-        let commands = match registered.launcher.clone() {
+        let commands = match host.launcher_of(repo).await {
             // A command at the project workspace's root starts as one in
             // its first repository's mount would (ADR 0076).
             Some(launcher) => {

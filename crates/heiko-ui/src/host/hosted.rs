@@ -314,33 +314,6 @@ impl Host {
             .find(|project| &project.id == id)
     }
 
-    /// The run on `choice`, as plugins see it:
-    /// at home in `repo`, and working in `others` too.
-    pub(super) fn run_ctx(
-        &self,
-        repo: &RepoSlot,
-        choice: &ModelChoice,
-        others: &[RepoSlot],
-    ) -> RunCtx {
-        let services = self.provided(
-            Services::default().offer(names::MODEL, self.plugin_model()),
-        );
-        RunCtx {
-            project: self.project_ctx_of(repo),
-            repos: std::iter::once(repo)
-                .chain(others)
-                .map(|slot| self.repo_ctx(slot))
-                .collect(),
-            model: choice.model.clone(),
-            tier: self.models().tier(&choice.model),
-            effort: choice
-                .effort
-                .reasoning()
-                .map(|effort| effort.as_str().to_owned()),
-            services,
-        }
-    }
-
     /// This host's conversations, as plugins' host halves drive them
     /// (ADR 0037).
     pub fn conversations(&self) -> Arc<dyn heiko_ui_plugin::Conversations> {
@@ -432,14 +405,11 @@ impl Host {
         }
     }
 
-    /// A session's plugins and settings, including any checkout launcher.
-    pub(super) async fn registered(
-        &self,
-        target: &entering::Target,
-    ) -> Registered {
-        let (project, without, repos, launcher) = match target {
+    /// Resolve the session's plugins and settings once.
+    pub(super) fn registered(&self, target: &entering::Target) -> Registered {
+        let (project, without, repos) = match target {
             entering::Target::Directory(project) => {
-                (project.clone(), &[][..], Vec::new(), None)
+                (project.clone(), &[][..], Vec::new())
             }
             entering::Target::Checkout { repo, others } => (
                 self.project_ctx_of(repo),
@@ -450,7 +420,6 @@ impl Host {
                     .chain(others)
                     .map(|slot| self.repo_ctx(slot))
                     .collect(),
-                self.launcher_of(repo).await,
             ),
         };
         let hosted: Vec<(Hosted, PluginValue)> = {
@@ -483,7 +452,6 @@ impl Host {
                         .offer(names::MODEL, self.plugin_model()),
                 )
                 .with(heiko_ui_plugin::LeftOut(without)),
-            launcher,
         }
     }
 
@@ -522,27 +490,6 @@ impl Host {
                 .workspace_closed(&hosted.state, &repo, dir)
                 .await;
         }
-    }
-
-    /// What plugins say as `run` starts or goes on, by plugin, to fold
-    /// into its view.
-    pub(super) async fn starting(&self, run: &RunCtx) -> Vec<(String, Value)> {
-        let mut said = Vec::new();
-        for hosted in &self.hosted {
-            let settings = self.plugin_settings(
-                hosted.plugin.as_ref(),
-                Some(&run.project.id.0),
-            );
-            said.extend(
-                hosted
-                    .plugin
-                    .starting(&hosted.state, run, &settings)
-                    .await
-                    .into_iter()
-                    .map(|body| (hosted.plugin.name().to_owned(), body)),
-            );
-        }
-        said
     }
 
     /// Each plugin's catalog entry, its data, and its settings.
@@ -673,11 +620,13 @@ impl Host {
         run: &RunId,
         choice: &ModelChoice,
     ) -> Vec<(String, Value)> {
-        let Ok(slot) = self.slot_of_run(run).await else {
+        let Ok(target) = self.target_of(run).await else {
             return Vec::new();
         };
-        let others = self.others_of(run, &slot).await;
-        self.starting(&self.run_ctx(&slot, choice, &others)).await
+        let registered = self.registered(&target);
+        registered
+            .starting(&registered.run(choice, Services::default()))
+            .await
     }
 }
 
@@ -689,10 +638,26 @@ pub(super) struct Registered {
     repos: Vec<RepoCtx>,
     models: heiko_ui_state::models::Models,
     provided: Services,
-    pub(super) launcher: Option<Arc<dyn heiko_agent::launch::Launcher>>,
 }
 
 impl Registered {
+    /// What plugins say as `run` starts or goes on, by plugin, to fold
+    /// into its view.
+    pub(super) async fn starting(&self, run: &RunCtx) -> Vec<(String, Value)> {
+        let mut said = Vec::new();
+        for (hosted, settings) in &self.hosted {
+            said.extend(
+                hosted
+                    .plugin
+                    .starting(&hosted.state, run, settings)
+                    .await
+                    .into_iter()
+                    .map(|body| (hosted.plugin.name().to_owned(), body)),
+            );
+        }
+        said
+    }
+
     pub(super) fn run(
         &self,
         choice: &ModelChoice,
