@@ -15,6 +15,7 @@ futures-util.workspace = true
 minicbor.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-clock.workspace = true

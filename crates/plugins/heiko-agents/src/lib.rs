@@ -32,6 +32,8 @@ pub mod repository;
 #[cfg(feature = "host")]
 pub mod resource;
 #[cfg(feature = "host")]
+pub mod roster;
+#[cfg(feature = "host")]
 pub mod sandbox;
 pub mod shown;
 #[cfg(feature = "host")]
