@@ -14,7 +14,12 @@ t.case("a section names AGENTS.md and trims trailing whitespace", function()
 end)
 
 t.case("start loads AGENTS.md from workspace and skips when missing", function()
-	local present = t.run({ files = { ["AGENTS.md"] = "Use tabs.\n" } })
+	local present = t.run({
+		files = {
+			["AGENTS.md"] = "Use tabs.\n",
+			["test/AGENTS.md"] = "Nested rules apply only in that subdirectory.\n",
+		},
+	})
 	local plan = present:start({})
 	t.equal(
 		plan.instructions,
