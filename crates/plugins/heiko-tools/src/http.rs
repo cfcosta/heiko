@@ -183,9 +183,9 @@ impl AgentTool for Http {
                 publish_artifact(bytes, Cursor::new(body), &source, &ctx)
                     .await?;
             let artifact = json!({
-                "id": grant.artifact.id,
-                "digest": grant.artifact.digest,
-                "size_bytes": grant.artifact.size_bytes,
+                "id": grant.artifact.id(),
+                "digest": grant.artifact.digest(),
+                "size_bytes": grant.artifact.size_bytes(),
             });
             (None, Some(artifact), response.cut)
         } else {

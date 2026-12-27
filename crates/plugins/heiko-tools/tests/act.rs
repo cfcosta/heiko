@@ -94,13 +94,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     use heiko_tools::{
         ToolsHost,
         ToolsUi,
-        artifact_grant::{
-            ArtifactGrant,
-            ArtifactGrants,
-            ArtifactMetadata,
-            SERVICE,
-            fold_grants,
-        },
+        artifact_grant::{ArtifactGrant, ArtifactGrants, SERVICE, fold_grants},
     };
     use heiko_ui_plugin::{Push, Registry, Services, UnscopedHostCx};
 
@@ -148,11 +142,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     let grants = declared.get::<ArtifactGrants>().expect("service offered");
 
     let valid = ArtifactGrant {
-        artifact: ArtifactMetadata {
-            id: "0199b283-f06a-722b-8c75-476700ee3488".into(),
-            digest: "a".repeat(64),
-            size_bytes: 12,
-        },
+        artifact: serde_json::from_value(serde_json::json!({"id":"0199b283-f06a-722b-8c75-476700ee3488", "digest":"a".repeat(64),"size_bytes":12})).unwrap(),
         owner_run_id: "run-1".into(),
         source: "heiko-agents event".into(),
         source_complete: Some(true),
@@ -177,7 +167,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
         .map(|s| serde_json::from_str(&s).unwrap())
         .collect();
     let folded = fold_grants(&raw).unwrap();
-    assert_eq!(folded.get(&valid.artifact.id), Some(&valid));
+    assert_eq!(folded.get(valid.artifact.id()), Some(&valid));
     let pushed = pushes.lock().unwrap();
     assert_eq!(pushed.len(), 1);
     assert!(matches!(

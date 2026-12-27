@@ -319,8 +319,8 @@ pub fn artifact_range(data: &CallData) -> Option<(String, u64, u64)> {
 
 /// Builds compact basename + size + 8-char hash summary for an artifact.
 pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
-    let short_id = short_prefix(&grant.artifact.id, 8);
-    let short_digest = short_prefix(&grant.artifact.digest, 8);
+    let short_id = short_prefix(grant.artifact.id(), 8);
+    let short_digest = short_prefix(grant.artifact.digest(), 8);
     let source = grant.source.trim();
     let (title, context) = match parse_source_path(source) {
         Some((basename, parent)) => (basename, parent),
@@ -335,7 +335,7 @@ pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
             (title, context)
         }
     };
-    let mut parts = vec![format::size(grant.artifact.size_bytes)];
+    let mut parts = vec![format::size(grant.artifact.size_bytes())];
     if !short_digest.is_empty() {
         parts.push(short_digest.to_owned());
     }
@@ -357,7 +357,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::artifact_grant::ArtifactMetadata;
 
     fn ended(text: &str, details: Option<Value>, error: bool) -> CallData {
         CallData {
@@ -565,11 +564,7 @@ mod tests {
     fn artifact_summary_handles_paths_nix_http_and_fallbacks() {
         let make = |source: &str, size_bytes: u64, complete: Option<bool>| {
             artifact_summary(&ArtifactGrant {
-                artifact: ArtifactMetadata {
-                    id: "01a2542d-f06a-722b-8c75-476700ee3488".into(),
-                    digest: "f4dabae800000000000000000000000000000000000000000000000000000000".into(),
-                    size_bytes,
-                },
+                artifact: serde_json::from_value(serde_json::json!({"id":"01a2542d-f06a-722b-8c75-476700ee3488", "digest":"f4dabae800000000000000000000000000000000000000000000000000000000","size_bytes":size_bytes})).unwrap(),
                 owner_run_id: "run-1".into(),
                 source: source.into(),
                 source_complete: complete,
@@ -656,11 +651,7 @@ mod tests {
         let complete =
             tc.draw(gs::sampled_from(vec![None, Some(true), Some(false)]));
         let grant = ArtifactGrant {
-            artifact: ArtifactMetadata {
-                id: full_id.into(),
-                digest: full_digest.into(),
-                size_bytes,
-            },
+            artifact: serde_json::from_value(serde_json::json!({"id":full_id,"digest":full_digest,"size_bytes":size_bytes})).unwrap(),
             owner_run_id: "run-1".into(),
             source,
             source_complete: complete,

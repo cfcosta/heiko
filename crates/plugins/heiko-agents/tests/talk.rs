@@ -20,7 +20,6 @@ use heiko_agents::{
     message_data,
 };
 use heiko_testing::block_on_io;
-use heiko_tools::artifact_grant::ArtifactMetadata;
 use heiko_ui_plugin::{HostHalf, RepoCtx, RunCtx, Services, Turn};
 use serde_json::{Value, json};
 
@@ -407,11 +406,7 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
         .map(|(hops, length, letter, kept)| {
             let data = message_data("digest", &letter.repeat(*length), *hops);
             let data = if *kept && heiko_agents::artifacts::too_large(&data) {
-                let artifact = ArtifactMetadata {
-                    id: "a1".into(),
-                    digest: "d".into(),
-                    size_bytes: data.to_string().len() as u64,
-                };
+                let artifact = serde_json::from_value(serde_json::json!({"id":"0199b283-f06a-722b-8c75-476700ee3488", "digest":"a".repeat(64),"size_bytes":data.to_string().len()})).unwrap();
                 heiko_agents::artifacts::reference(&artifact, &data.to_string())
             } else {
                 data

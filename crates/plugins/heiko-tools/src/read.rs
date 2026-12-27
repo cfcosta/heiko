@@ -244,9 +244,9 @@ impl AgentTool for Read {
         match artifact {
             Ok(grant) => {
                 structured["artifact"] = json!({
-                    "id": grant.artifact.id,
-                    "digest": grant.artifact.digest,
-                    "size_bytes": grant.artifact.size_bytes,
+                    "id": grant.artifact.id(),
+                    "digest": grant.artifact.digest(),
+                    "size_bytes": grant.artifact.size_bytes(),
                     "source": grant.source,
                 });
             }

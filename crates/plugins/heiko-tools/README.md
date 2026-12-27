@@ -23,7 +23,7 @@ desktop host is running.
 | `ui::term`                    | `TermOutput`: a command call's terminal stream, as the card reads it           |
 | `ui::term_card`               | `TermCards`: command output drawn as a terminal (feature `terminal`)           |
 | `details`                     | `Listing`, `Entry`, `EntryKind`: what `ls` puts in its result's details        |
-| `artifact_grant`              | `ArtifactGrant`, `ArtifactMetadata`, `ArtifactRecord` and `fold_grants`        |
+| `artifact_grant`              | `ArtifactGrant`, `Artifact`, `ArtifactRecord` and `fold_grants`                |
 
 Command cards show the call's terminal, or its last lines. `edit` and
 `write` cards show the diff they made. `ls` cards show the directory.

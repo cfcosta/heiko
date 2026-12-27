@@ -3,8 +3,8 @@
 
 use std::{io::Cursor, path::Path};
 
-use heiko_artifacts::{Bytes, Quotas};
-use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactMetadata};
+use heiko_artifacts::{Artifact, Bytes, Quotas};
+use heiko_tools::artifact_grant::ArtifactGrant;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -17,11 +17,11 @@ pub const HEAD: usize = 1024;
 /// What the message holds in place of `data`, once it is kept as
 /// `artifact`: the reference, its size, and the data's first
 /// [`HEAD`] bytes.
-pub fn reference(artifact: &ArtifactMetadata, data: &str) -> Value {
+pub fn reference(artifact: &Artifact, data: &str) -> Value {
     let cut = data.floor_char_boundary(HEAD);
     json!({
-        "artifact": artifact.id,
-        "size_bytes": artifact.size_bytes,
+        "artifact": artifact.id(),
+        "size_bytes": artifact.size_bytes(),
         "read_with": "artifact_read",
         "head": &data[..cut],
     })
@@ -59,13 +59,8 @@ where
     .map_err(|error| format!("cannot keep the data: {error}"))?
     .map_err(|error| format!("cannot keep the data: {error}"))?;
     let (artifact, _lease) = published;
-    let metadata = ArtifactMetadata {
-        id: artifact.id().to_owned(),
-        digest: artifact.digest().to_owned(),
-        size_bytes: artifact.size_bytes(),
-    };
     let record = ArtifactGrant {
-        artifact: metadata.clone(),
+        artifact: artifact.clone(),
         owner_run_id: run.to_owned(),
         source: "heiko-agents event".to_owned(),
         source_complete: Some(true),
@@ -73,5 +68,5 @@ where
     grant(record)
         .await
         .map_err(|error| format!("cannot grant the data: {error:#}"))?;
-    Ok(reference(&metadata, &text))
+    Ok(reference(&artifact, &text))
 }

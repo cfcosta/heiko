@@ -331,7 +331,6 @@ impl Bytes {
         }
         let mut marked = HashMap::<String, Artifact>::new();
         for artifact in roots {
-            artifact.validate()?;
             if let Some(previous) =
                 marked.insert(artifact.id.clone(), artifact.clone())
                 && previous != artifact
@@ -403,7 +402,6 @@ impl Bytes {
     }
 
     fn open_object(&self, artifact: &Artifact) -> Result<File> {
-        artifact.validate()?;
         let path = self.0.objects.join(format!("{}.blob", artifact.id));
         let file = File::open(path).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
@@ -510,7 +508,6 @@ impl Bytes {
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        artifact.validate()?;
         if artifact.size_bytes > max_bytes {
             return Err(Error::ArtifactTooLarge);
         }

@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::Context as _;
 use heiko_agent::plugin::Plugin;
-use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
+use heiko_artifacts::{Bytes, Encoding, Quotas};
 use heiko_ui_plugin::{
     AgentName,
     HostHalf,
@@ -248,8 +248,7 @@ impl HostHalf for ToolsHost {
             let grant = grants
                 .get(&id)
                 .context("artifact is not granted to this run")?;
-            let artifact: Artifact =
-                serde_json::from_value(serde_json::to_value(&grant.artifact)?)?;
+            let artifact = grant.artifact.clone();
             // Files: read off the async workers (ADR 0028).
             let dir = run.artifact_dir(&cx.dir);
             let range = tokio::task::spawn_blocking(move || {

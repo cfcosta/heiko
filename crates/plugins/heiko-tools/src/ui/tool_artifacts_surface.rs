@@ -279,7 +279,7 @@ impl ClientSurface for ToolArtifactsSurface {
 
 fn artifact_summary(grant: &ArtifactGrant) -> (String, String, String) {
     let summary = decode_artifact_summary(grant);
-    let short_digest = short_prefix(&grant.artifact.digest, 8).to_owned();
+    let short_digest = short_prefix(grant.artifact.digest(), 8).to_owned();
     (
         display(&summary.title, MAX_PATH_BYTES),
         display(&summary.meta, MAX_PATH_BYTES),
@@ -489,7 +489,8 @@ fn capture_view(
     let mut total_owned_grants = 0_usize;
 
     for (id, grant) in &tools_state.grants {
-        if grant.owner_run_id != run.id.0.as_ref() || grant.artifact.id != *id {
+        if grant.owner_run_id != run.id.0.as_ref() || grant.artifact.id() != *id
+        {
             continue;
         }
         total_owned_grants += 1;
@@ -512,7 +513,7 @@ fn capture_view(
         let marked_unavailable = preview
             .is_some_and(|v| bool_field(v, "unavailable"))
             || preview_kind == Some("unavailable")
-            || (grant.artifact.size_bytes == 0
+            || (grant.artifact.size_bytes() == 0
                 && grant.source_complete == Some(false));
 
         let kind = if marked_unavailable {
@@ -565,7 +566,7 @@ fn capture_view(
             artifact_id: id.clone(),
             title,
             meta,
-            size_bytes: grant.artifact.size_bytes,
+            size_bytes: grant.artifact.size_bytes(),
             short_digest,
             kind,
             preview_text,

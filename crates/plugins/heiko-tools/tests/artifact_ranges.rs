@@ -17,16 +17,11 @@ use heiko_agent::{
     plugin::Plugin,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_artifacts::{Bytes, Quotas};
+use heiko_artifacts::{Artifact, Bytes, Quotas};
 use heiko_store::Entry;
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use heiko_tools::{
-    artifact_grant::{
-        ArtifactMetadata,
-        ArtifactRecord,
-        fold_grants,
-        publish_artifact,
-    },
+    artifact_grant::{ArtifactRecord, fold_grants, publish_artifact},
     path::Root,
     plugin::CodingTools,
     read::Read,
@@ -91,7 +86,7 @@ fn file_request_schema() -> &'static Value {
 struct FixtureCodingTools {
     coding: CodingTools,
     bytes: Bytes,
-    published_artifacts: Arc<Mutex<Vec<ArtifactMetadata>>>,
+    published_artifacts: Arc<Mutex<Vec<Artifact>>>,
     read_results: Arc<Mutex<Vec<Value>>>,
     file_results: Arc<Mutex<Vec<Value>>>,
     name: &'static str,
@@ -361,7 +356,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
             .unwrap();
         let first = fixture.published_artifacts.lock().unwrap()[0].clone();
         let request =
-            json!({"id":first.id,"encoding":"base64","offset":0,"limit":4});
+            json!({"id":first.id(),"encoding":"base64","offset":0,"limit":4});
 
         Agent::new(read_model(request.clone()))
             .plugin(fixture.clone())
@@ -383,7 +378,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
             .unwrap();
         let received = last_read_result(&fixture);
         let range = &received["ok"];
-        assert_eq!(range["id"], first.id);
+        assert_eq!(range["id"], first.id());
         assert_eq!(range["offset"], 0);
         assert_eq!(range["next_offset"], 4);
         assert_eq!(range["data"], "Z3Jhbg==");
@@ -396,9 +391,9 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
             .await
             .unwrap();
         let second = fixture.published_artifacts.lock().unwrap()[1].clone();
-        assert_ne!(first.id, second.id);
-        let guessed = json!({"id":second.id,"digest":second.digest,"size_bytes":second.size_bytes});
-        Agent::new(read_model(json!({"id":second.id})))
+        assert_ne!(first.id(), second.id());
+        let guessed = json!({"id":second.id(),"digest":second.digest(),"size_bytes":second.size_bytes()});
+        Agent::new(read_model(json!({"id":second.id()})))
             .plugin(fixture.clone())
             .fork(&parent.checkpoint())
             .run("old checkpoint", &store)
@@ -422,7 +417,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
                 .unwrap();
         let restarted =
             FixtureCodingTools::new(Root::new(directory.path()), reopened);
-        Agent::new(read_model(json!({"id":second.id})))
+        Agent::new(read_model(json!({"id":second.id()})))
             .plugin(restarted.clone())
             .fork(&later.checkpoint())
             .run("after storage restart", &store)
@@ -442,8 +437,8 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
             .map(|body| serde_json::from_str(&body).unwrap())
             .collect();
         let grants = fold_grants(&records).unwrap();
-        assert_eq!(grants[&first.id].owner_run_id, parent.run.0.as_ref());
-        assert_eq!(grants[&first.id].source, "trusted fixture");
+        assert_eq!(grants[first.id()].owner_run_id, parent.run.0.as_ref());
+        assert_eq!(grants[first.id()].source, "trusted fixture");
         assert_eq!(records[0]["kind"], "artifact_grant");
         let _: ArtifactRecord =
             serde_json::from_value(records[0].clone()).unwrap();

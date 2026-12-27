@@ -57,7 +57,7 @@ impl Fold for State {
 
     fn apply(&mut self, record: ArtifactRecord, _run: &mut dyn RunCx) {
         let ArtifactRecord::ArtifactGrant(grant) = record;
-        let id = grant.artifact.id.clone();
+        let id = grant.artifact.id().to_owned();
         if self
             .grants
             .get(&id)

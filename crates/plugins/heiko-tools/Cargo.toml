@@ -18,7 +18,6 @@ host = [
   "dep:grep-regex",
   "dep:grep-searcher",
   "dep:heiko-ai",
-  "dep:heiko-artifacts",
   "dep:heiko-net",
   "dep:heiko-store",
   "dep:heiko-terminal",
@@ -41,7 +40,7 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 heiko-agent.workspace = true
-uuid.workspace = true
+heiko-artifacts.workspace = true
 # Its UI (ADR 0017).
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
@@ -58,14 +57,18 @@ ignore = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 similar = { workspace = true, optional = true }
-heiko-artifacts = { workspace = true, optional = true }
 heiko-ai = { workspace = true, optional = true }
 heiko-net = { workspace = true, optional = true }
 heiko-terminal = { workspace = true, optional = true }
 heiko-terminal-pty = { workspace = true, optional = true }
 heiko-store = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["fs", "io-util", "process", "rt"] }
+tokio = { workspace = true, optional = true, features = [
+  "fs",
+  "io-util",
+  "process",
+  "rt",
+] }
 tokio-util = { workspace = true, optional = true }
 unicode-normalization = { workspace = true, optional = true }
 which = { workspace = true, optional = true }

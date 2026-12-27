@@ -1195,7 +1195,7 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     assert_eq!(grant.owner_run_id, "chat-of-greet");
     // The bytes are the event's data, whole.
     let whole = json!({ "args": long, "from": "run-1" }).to_string();
-    assert_eq!(grant.artifact.size_bytes, whole.len() as u64);
+    assert_eq!(grant.artifact.size_bytes(), whole.len() as u64);
     let objects = heiko_agent::tool::RunId("chat-of-greet".into())
         .artifact_dir(f._home.path());
     assert!(objects.exists(), "{}", objects.display());

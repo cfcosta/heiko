@@ -4,9 +4,9 @@
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use heiko_agent::tool::RunId;
-use serde::{Deserialize, Deserializer, Serialize};
+use heiko_artifacts::Artifact;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use uuid::Uuid;
 
 /// The service `heiko-tools` provides so other plugins (such as
 /// `heiko-agents`) can grant artifacts to runs without forging
@@ -56,47 +56,10 @@ impl std::fmt::Debug for ArtifactGrants {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ArtifactMetadata {
-    pub id: String,
-    pub digest: String,
-    pub size_bytes: u64,
-}
-
-impl<'de> Deserialize<'de> for ArtifactMetadata {
-    fn deserialize<D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Fields {
-            id: String,
-            digest: String,
-            size_bytes: u64,
-        }
-        let fields = Fields::deserialize(deserializer)?;
-        let id =
-            Uuid::parse_str(&fields.id).map_err(serde::de::Error::custom)?;
-        if id.get_version_num() != 7
-            || id.hyphenated().to_string() != fields.id
-            || fields.digest.len() != 64
-            || !fields.digest.bytes().all(|byte| {
-                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-            })
-        {
-            return Err(serde::de::Error::custom("invalid artifact metadata"));
-        }
-        Ok(Self {
-            id: fields.id,
-            digest: fields.digest,
-            size_bytes: fields.size_bytes,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactGrant {
-    pub artifact: ArtifactMetadata,
+    pub artifact: Artifact,
     pub owner_run_id: String,
     pub source: String,
     /// The observed source reached its drain boundary when published.
@@ -127,7 +90,7 @@ pub fn fold_grants(
         if grant.owner_run_id.is_empty() || grant.source.is_empty() {
             return Err("artifact grant has no owner or source".into());
         }
-        let id = grant.artifact.id.clone();
+        let id = grant.artifact.id().to_owned();
         if let Some(previous) = grants.insert(id, grant.clone())
             && previous != grant
         {
@@ -180,11 +143,7 @@ pub async fn publish_artifact<R: std::io::Read + Send + 'static>(
         return Err(ToolError::from(crate::ABORTED));
     }
     let grant = ArtifactGrant {
-        artifact: ArtifactMetadata {
-            id: artifact.id().to_owned(),
-            digest: artifact.digest().to_owned(),
-            size_bytes: artifact.size_bytes(),
-        },
+        artifact,
         owner_run_id: ctx.run.to_string(),
         source: source.to_owned(),
         source_complete: Some(true),
@@ -200,7 +159,7 @@ pub async fn publish_artifact<R: std::io::Read + Send + 'static>(
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{ArtifactMetadata, ArtifactRecord, fold_grants};
+    use super::{Artifact, ArtifactRecord, fold_grants};
 
     const ID: &str = "0199b283-f06a-722b-8c75-476700ee3488";
     const DIGEST: &str =
@@ -241,6 +200,10 @@ mod tests {
         let mut traversal = record();
         traversal["artifact"]["id"] = json!("../../secrets");
         assert!(fold_grants(&[traversal]).is_err());
+        let mut other_variant = record();
+        other_variant["artifact"]["id"] =
+            json!("0199b283-f06a-722b-0c75-476700ee3488");
+        assert!(fold_grants(&[other_variant]).is_err());
         let mut digest = record();
         digest["artifact"]["digest"] = json!("../invalid");
         assert!(fold_grants(&[digest]).is_err());
@@ -254,8 +217,8 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let metadata: ArtifactMetadata =
+        let metadata: Artifact =
             serde_json::from_value(record()["artifact"].clone()).unwrap();
-        assert_eq!(metadata.id, ID);
+        assert_eq!(metadata.id(), ID);
     }
 }

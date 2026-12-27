@@ -5,7 +5,7 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, Exposure, ToolCtx, ToolOutput},
 };
-use heiko_artifacts::{Artifact, Bytes, DEFAULT_RANGE_BYTES, Encoding};
+use heiko_artifacts::{Bytes, DEFAULT_RANGE_BYTES, Encoding};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -106,9 +106,8 @@ impl AgentTool for ArtifactRead {
         let grant = grants
             .get(&args.id)
             .ok_or("artifact is not granted to this run")?;
-        // Deserialize only the stored metadata. Caller arguments cannot supply it.
-        let artifact: Artifact =
-            serde_json::from_value(serde_json::to_value(&grant.artifact)?)?;
+        // Only the stored grant can supply metadata.
+        let artifact = grant.artifact.clone();
         let offset = args.offset;
         let limit = args.limit.unwrap_or(DEFAULT_RANGE_BYTES);
         let encoding = args.encoding.map_or(Encoding::Utf8, Into::into);
