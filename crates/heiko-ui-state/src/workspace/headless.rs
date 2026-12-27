@@ -1293,12 +1293,9 @@ impl HeadlessWorkspace {
         out
     }
 
-    /// Forgets the presentation of runs that are gone, and leaves a
-    /// screen about one for the inbox.
+    /// Leave a missing run, keeping read positions until the device changes
+    /// hosts. Incremental updates can restore a session after its siblings.
     fn settle_replaced_runs(&mut self) -> Vec<WorkspaceEvent> {
-        let live: HashSet<&RunId> =
-            self.synced.runs.iter().map(|run| &run.id).collect();
-        self.seen_replies.retain(|id, _| live.contains(id));
         if self.route.run().is_some_and(|id| self.run(id).is_none()) {
             self.back_stack.clear();
             self.route = Route::inbox();

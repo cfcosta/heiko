@@ -24,6 +24,27 @@ fn seed(shell: &mut RuneShellState, project: usize) {
     }
 }
 
+#[test]
+fn restoring_a_read_preview_after_its_sibling_does_not_send_the_draft() {
+    let mut shell = RuneShellState::new_workspace(1440.0);
+    seed(&mut shell, 0);
+    navigate(&mut shell, 0, Surface::Run(1));
+    shell.update_workspace(|ws| {
+        ws.synced.runs.clear();
+        ((), Vec::new())
+    });
+    navigate(&mut shell, 0, Surface::Preview(1));
+    seed(&mut shell, 0);
+    shell.take_workspace_events();
+    shell.set_composer_text("/plan keep this");
+    shell.apply(ShellAction::SubmitPrompt);
+    assert_eq!(shell.composer_text(), "/plan keep this");
+    assert!(!shell.take_workspace_events().iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+    )));
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Run(String),
