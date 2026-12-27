@@ -175,7 +175,7 @@ Keep secret values and the raw store out of the UI.
 [ADR 0079](../decisions/0079-the-person-edits-and-triages-issues-without-a-run.md)
 shares an open issue form and both fields. Preserve that promise. One UI
 can put the editor in a sheet and another inline. The
-[current keys](../../crates/heiko-ui-rune/src/issue_controls.rs) include
+keys in the original issue editor include
 the plugin and issue ID. Scope the new bindings to the paired host,
 provider, project, entity, schema, edit session and field. Expose a typed
 handle. Let Rust encode the storage key and choose the merge rule.
@@ -215,7 +215,7 @@ revision. A draft source edit never activates itself on other devices.
 1. The host advertises a small descriptor for the **active** UI release.
    Include the package ID, monotonic publication generation, content
    digest, client API range, required service schemas and grants. Use
-   the [registry's active selection](../../crates/plugins/heiko-luau-plugins-host/src/registry.rs)
+   the [registry's active selection](../../crates/plugins/heiko-luau-plugins/src/registry.rs)
    after approval and testing. A trunk candidate or a private run
    workspace can differ from that selection.
 2. Fetch missing files by hash from that published release. Cover the
@@ -223,7 +223,7 @@ revision. A draft source edit never activates itself on other devices.
    every transitive UI import and asset with one digest. Compile source
    locally. Exclude host implementations, tests, credentials and
    arbitrary filesystem paths. The current
-   [plugin folder digest](../../crates/plugins/heiko-luau-plugins-host/src/runtime.rs)
+   [plugin folder digest](../../crates/plugins/heiko-luau-plugins/src/runtime.rs)
    includes tests and README content and serves a different purpose.
 3. Verify content, compatibility and local consent separately. Pairing
    alone grants no permission to install code. Bind consent to the host,
@@ -364,7 +364,7 @@ even though only the originating instance may run its completion handler.
 
 A disposable adapter ran the real Luau issue update against a scoped
 record. It committed the changed issue, revision and outcome in a single
-[SQLite plugin store session](../../crates/plugins/heiko-luau-plugins-host/src/store.rs).
+[SQLite plugin store session](../../crates/plugins/heiko-luau-plugins/src/store.rs).
 All 15 combinations of interrupted acceptance and execution using the
 store's `Fuse` recovered one write and one result after reopening. Reusing
 the ID with a changed body failed. Conflict, denial, invalid input and an

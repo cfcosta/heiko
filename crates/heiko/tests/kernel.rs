@@ -33,16 +33,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "plugin registry projects Luau plugin overview from heiko-luau-plugins",
     ),
     (
-        "heiko-ui-rune/src/shell/agent_form.rs",
-        "heiko_agents",
-        "agent creation form targets the heiko-agents plugin",
-    ),
-    (
-        "heiko-ui-rune/src/shell/agent_form/server_picker.rs",
-        "heiko_mcp",
-        "agent form server picker reads configured servers from heiko-mcp",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/native_slots/agents.rs",
         "heiko_luau_plugins",
         "Luau root agents native slot queries heiko-luau-plugins manager",

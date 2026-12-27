@@ -64,8 +64,8 @@ Choosing a policy is a separate operation. At `85e416201780` I approved
 two temporary title plugins, `alpha` and `beta`, in both orders. The host
 reported one candidate, `heiko-luau-plugins`. A host slot pick of `beta`
 still returned `alpha: task`. Disabling `alpha` returned `beta: task`.
-The [host adapter](../../crates/plugins/heiko-luau-plugins-host/src/half.rs)
-and the [package registry](../../crates/plugins/heiko-luau-plugins-host/src/registry.rs)
+The [host adapter](../../crates/plugins/heiko-luau-plugins/src/half.rs)
+and the [package registry](../../crates/plugins/heiko-luau-plugins/src/registry.rs)
 make different choices. Test [selecting a title policy](https://github.com/cfcosta/heiko/issues/422)
 and [retaining it after restart](https://github.com/cfcosta/heiko/issues/423)
 separately from the UI rollout.

@@ -74,12 +74,10 @@ Each step can land separately. Keep the default unchanged through step 3.
 
 The existing [Luau UI suite](../../tests/ui/README.md) passed 346 tests
 with 417 generated cases at the investigated revision. Run those journeys
-and the [transition scan](../../crates/heiko-plugin/examples/ui_transitions.rs)
 against both roots while they coexist. Compare semantic actions,
 destinations, drafts and effect counts. Keep layout assertions specific
 to each design.
-Reuse [workspace intents](../../crates/heiko-ui-state/src/project_workspace.rs),
-[launch tracking](../../crates/heiko-ui-state/src/launch.rs) and
+Reuse [launch tracking](../../crates/heiko-ui-state/src/launch.rs) and
 shipping checks (`crates/heiko-ui-state/src/ship.rs`) behind the new
 interface. Their invariants should hold for every package.
 
@@ -247,14 +245,14 @@ requests on every frame would make a redraw capable of repeating an action.
   draft revision. A repeated Submit while pending produces no second write.
 - Assign a request token at dispatch, before queueing. Replace the queue scan
   in `dispatch_tracked_plugin_action` and the corresponding logic in
-  [`save_issue_edit`](../../crates/heiko-ui-rune/src/issue_controls.rs).
+  `save_issue_edit`.
   [The driver](../../crates/heiko-ui/src/host/driver.rs) can emit a
   `PluginReply` with payload and phone `asker`, followed by
   `PluginActionFinished` with request ID and optional error. Only the latter
   has the form's request ID. Carry it with the payload too, or return a
   single typed result from the adapter before concurrent commands fan out.
   Never match a response by plugin, display name or queue position.
-- Keep [`cmd.agents.act`](../../crates/plugins/heiko-luau-plugins-host/src/agents_bridge.rs)
+- Keep [`cmd.agents.act`](../../crates/plugins/heiko-luau-plugins/src/agents_bridge.rs)
   on the authorized host side. [Create](../../crates/plugins/heiko-agents/src/agents.rs)
   returns a repository. Join that successful result to the corresponding
   visible chat in the workspace, in either order. Open once and clear only

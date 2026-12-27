@@ -777,8 +777,8 @@ research checkout at `490b181069f2`. Use the commands above for the current SDK.
    opted-in entry to `src/client.luau`. Keep host-only packages working
    unchanged, including a custom `entry`. Never interpret an existing
    helper named `client.luau` as an entry by accident. Update
-   [discovery](../../crates/plugins/heiko-luau-plugins-host/src/packages.rs)
-   and [loading](../../crates/plugins/heiko-luau-plugins-host/src/runtime.rs)
+   [discovery](../../crates/plugins/heiko-luau-plugins/src/packages.rs)
+   and [loading](../../crates/plugins/heiko-luau-plugins/src/runtime.rs)
    together so a client-only package needs no dummy `plugin.luau`.
 2. Build a dependency graph per entry from literal imports. Reject cycles,
    dynamic imports, private or forbidden dependencies and unknown hook
@@ -789,7 +789,7 @@ research checkout at `490b181069f2`. Use the commands above for the current SDK.
 3. Generate both sides from the contract. Check sample packages and
    deliberately broken variants alongside the existing parity tests
    (`crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs`).
-   Make the [authoring instructions](../../crates/plugins/heiko-luau-plugins-host/skill/SKILL.md),
+   Make the [authoring instructions](../../crates/plugins/heiko-luau-plugins/skill/SKILL.md),
    CLI starter, editor examples and test fixtures use the same examples.
    Treat every documented sample as a test. Preserve the existing
    [approval and override rules](../decisions/0066-built-in-luau-plugins-can-be-forked-and-disabled.md).

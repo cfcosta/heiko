@@ -242,7 +242,7 @@ The two experiments measure different work.
   allocator overhead. A direct navigation read built zero transcripts.
 - [Navigation paging](https://github.com/cfcosta/heiko/issues/456) used a
   separate fixture with equal start times and no messages.
-  [`client_navigation`](../../crates/heiko-ui-state/src/client_navigation.rs)
+  `client_navigation`
   collected, sorted and hashed every eligible header on each read. Even
   the unchanged first page read 1,024 headers a second time. Walking all
   21 pages encoded 1,635,732 bytes for the revision inputs. The window
