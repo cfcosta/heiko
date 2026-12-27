@@ -111,10 +111,8 @@ impl Plugin for Probe {
             self.name, plan.instructions
         ));
         self.seen.lock().unwrap().push(format!(
-            "model {} kind {:?} workflow {:?} now {} run {} plugin {}",
+            "model {} now {} run {} plugin {}",
             plan.model(),
-            plan.kind(),
-            plan.workflow(),
             ctx.now(),
             ctx.run.0,
             ctx.plugin(),
@@ -238,18 +236,12 @@ fn start_shapes_the_run() {
             .plugin(first.clone())
             .plugin(second.clone());
         let store = memory_store().await;
-        let outcome = agent
-            .run(
-                heiko_agent::agent::Input::new("what color?").workflow("w1"),
-                &store,
-            )
-            .await
-            .unwrap();
+        let outcome = agent.run("what color?", &store).await.unwrap();
         let seen = first.seen.lock().unwrap().clone();
         assert_eq!(
             seen,
             [format!(
-                "model gpt-5.4-mini kind Root workflow Some(\"w1\") now 42 run {} \
+                "model gpt-5.4-mini now 42 run {} \
                  plugin first",
                 outcome.run.0
             )]
@@ -1969,7 +1961,7 @@ fn run_with_image_editor(
                 mime_type: "image/png".into(),
             })
             .collect();
-        let input = heiko_agent::agent::Input::from("describe").images(images);
+        let input = heiko_agent::agent::Prompt::from("describe").images(images);
         let outcome = Agent::new(model.clone())
             .plugin(plugin)
             .run(input, &store)

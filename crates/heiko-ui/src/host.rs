@@ -24,7 +24,7 @@ use std::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use heiko_agent::{
-    agent::{Agent, Input, NewSession, Prompt, RunControl},
+    agent::{Agent, NewSession, Prompt, RunControl},
     error::PluginError,
     event::{RunEvent, StopReason},
     limits::Limits,
@@ -1370,11 +1370,7 @@ impl Host {
         let built = self
             .agent_for_run(choice, &target, session.id(), issue)
             .await?;
-        let running = session.start(
-            &built.agent,
-            Input::new(&prompt.text).images(prompt.images.clone()),
-            &self.store,
-        );
+        let running = session.start(&built.agent, prompt.clone(), &self.store);
         {
             let mut rt = self.run_table();
             rt.entry(&running.id()).unshown = Some(Vec::new());
@@ -1499,10 +1495,7 @@ impl Host {
                 },
             );
         }
-        let resumed = built
-            .agent
-            .resume(run)
-            .start(Input::new(prompt.text).images(prompt.images), &self.store);
+        let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, mut started) = self.track(resumed, &built, choice);
         drop(built.permit);
         if let Err(error) = started.stored().await {

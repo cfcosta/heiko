@@ -3,11 +3,7 @@
 //! charge flushing, atomic store persistence, `before_stop` plugin hooks, and
 //! run completion.
 
-use std::sync::{
-    Arc,
-    Mutex,
-    atomic::{AtomicI64, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use heiko_ai::{
     message::{AssistantMessage, Message, Usage},
@@ -40,7 +36,6 @@ pub(crate) struct RunSink<'a> {
     pub plugins: &'a mut [ActivePlugin],
     pub store: &'a Store,
     pub events: &'a mut Option<mpsc::Sender<RunEvent>>,
-    pub last_seq: &'a AtomicI64,
     pub reports: &'a Reports,
     pub charged: &'a Mutex<Charged>,
     pub idle: bool,
@@ -166,17 +161,13 @@ impl RunSink<'_> {
                 .append_charged(&self.run.0, &entries, tu, &plugin_refs)
                 .await
         };
-        let last = match appended {
-            Ok(last) => last,
-            Err(error) => {
-                self.charged
-                    .lock()
-                    .expect("not poisoned")
-                    .untake(&unsaved, by);
-                return Err(error);
-            }
-        };
-        self.last_seq.fetch_max(last, Ordering::SeqCst);
+        if let Err(error) = appended {
+            self.charged
+                .lock()
+                .expect("not poisoned")
+                .untake(&unsaved, by);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -242,7 +233,6 @@ impl RunSink<'_> {
             stop,
             usage,
             text,
-            last_seq: self.last_seq.load(Ordering::SeqCst),
             request,
             finish_reports,
         })

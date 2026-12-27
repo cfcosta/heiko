@@ -5,10 +5,7 @@
 //! starts a [`Run`], one execution with its own event stream, steering
 //! and cancellation.
 
-use std::{
-    fmt,
-    sync::{Arc, atomic::AtomicI64},
-};
+use std::{fmt, sync::Arc};
 
 use futures_util::{Stream, stream};
 use heiko_ai::{
@@ -86,66 +83,7 @@ pub enum AgentError {
     Panicked,
 }
 
-/// What a run starts from: the user's message, the images sent with it,
-/// and optionally the workflow the run belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Input {
-    pub text: String,
-    /// Images that go to the model with the text, after it.
-    pub images: Vec<ImageContent>,
-    pub workflow: Option<String>,
-}
-
-impl Input {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            images: Vec::new(),
-            workflow: None,
-        }
-    }
-
-    /// Sends `images` with the text.
-    pub fn images(mut self, images: Vec<ImageContent>) -> Self {
-        self.images = images;
-        self
-    }
-
-    /// Groups the run under `id`, for [`Store::workflow_cost`].
-    pub fn workflow(mut self, id: impl Into<String>) -> Self {
-        self.workflow = Some(id.into());
-        self
-    }
-
-    fn prompt(&self) -> Prompt {
-        Prompt {
-            text: self.text.clone(),
-            images: self.images.clone(),
-            request: None,
-        }
-    }
-}
-
-impl From<String> for Input {
-    fn from(text: String) -> Self {
-        Self::new(text)
-    }
-}
-
-impl From<&str> for Input {
-    fn from(text: &str) -> Self {
-        Self::new(text)
-    }
-}
-
-impl From<&String> for Input {
-    fn from(text: &String) -> Self {
-        Self::new(text.clone())
-    }
-}
-
-/// A message from the person to a run going on: text, and the images
-/// sent with it ([`Run::steer`]).
+/// A user message that starts, resumes or steers a session.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prompt {
     pub text: String,
@@ -222,8 +160,6 @@ pub struct Outcome {
     pub stop: StopReason,
     /// The model's usage over the run, cost included.
     pub usage: Usage,
-    /// The `seq` of the run's last stored entry.
-    last_seq: i64,
     /// The settings its last request went with: what an idle compaction
     /// sends with ([`Resumed::compact_idle`]), to read its prompt cache.
     pub request: Settings,
@@ -233,37 +169,15 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// The point the run ended at, to fork from.
-    pub fn checkpoint(&self) -> Checkpoint {
-        Checkpoint {
-            run: self.run.clone(),
-            seq: self.last_seq,
+    fn finished(run: RunId, result: crate::runner::RunResult) -> Self {
+        Self {
+            run,
+            text: result.text,
+            stop: result.stop,
+            usage: result.usage,
+            request: result.request,
+            finish_reports: result.finish_reports,
         }
-    }
-}
-
-/// A point in a run's transcript: its entries up to `seq`. Forks start
-/// from one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Checkpoint {
-    run: RunId,
-    seq: i64,
-}
-
-impl Checkpoint {
-    /// A checkpoint at `seq` in a stored run, such as one read back from
-    /// the store: a fork from it inherits the run's entries up to `seq`.
-    pub fn at(run: RunId, seq: i64) -> Self {
-        Self { run, seq }
-    }
-
-    pub fn run(&self) -> &RunId {
-        &self.run
-    }
-
-    /// The `seq` of the last entry the checkpoint includes.
-    pub fn seq(&self) -> i64 {
-        self.seq
     }
 }
 
@@ -532,14 +446,14 @@ impl Agent {
     }
 
     /// Starts a run on `input`. Must be called inside a tokio runtime.
-    pub fn start(&self, input: impl Into<Input>, store: &Store) -> Run {
+    pub fn start(&self, input: impl Into<Prompt>, store: &Store) -> Run {
         NewSession::reserve().start(self, input, store)
     }
 
     /// Runs `input` to the end and returns the outcome.
     pub async fn run(
         &self,
-        input: impl Into<Input>,
+        input: impl Into<Prompt>,
         store: &Store,
     ) -> Result<Outcome, AgentError> {
         self.start(input, store).outcome().await
@@ -550,29 +464,18 @@ impl Agent {
     /// final message must be a `T`.
     pub async fn run_typed<T>(
         &self,
-        input: impl Into<Input>,
+        input: impl Into<Prompt>,
         store: &Store,
     ) -> Result<Typed<T>, AgentError>
     where
         T: DeserializeOwned + JsonSchema,
     {
-        let input = input.into();
-        let launch = Launch::root(input.workflow.as_deref());
-        self.run_typed_launch(launch, input.prompt(), store).await
-    }
-
-    async fn run_typed_launch<T>(
-        &self,
-        mut launch: Launch,
-        input: Prompt,
-        store: &Store,
-    ) -> Result<Typed<T>, AgentError>
-    where
-        T: DeserializeOwned + JsonSchema,
-    {
-        launch.text_format = Some(text_format::<T>()?);
-        let outcome = self.launch(launch, input, store).outcome().await?;
-        parse_output(outcome)
+        let format = text_format::<T>()?;
+        let launch = Launch::New {
+            session: NewSession::reserve(),
+            format: Some(format),
+        };
+        parse_output(self.launch(launch, input.into(), store).outcome().await?)
     }
 
     fn run_shared(
@@ -588,21 +491,9 @@ impl Agent {
             llm: self.0.llm.clone(),
             store: store.clone(),
             charged: Arc::default(),
-            last_seq: Arc::new(AtomicI64::new(-1)),
             clock: self.0.clock.clone(),
             retry: self.0.retry,
             reports: Arc::default(),
-        }
-    }
-
-    /// Continues from `checkpoint` in a new run of this agent: a fork.
-    /// The fork sees the checkpoint's transcript, by reference, and its
-    /// input follows it; the forked-from run is left as it was.
-    pub fn fork(&self, checkpoint: &Checkpoint) -> Forked {
-        Forked {
-            agent: self.clone(),
-            from: checkpoint.clone(),
-            after_turn: 0,
         }
     }
 
@@ -620,19 +511,16 @@ impl Agent {
 
     /// Starts a run as `launch` describes it.
     fn launch(&self, launch: Launch, input: Prompt, store: &Store) -> Run {
-        let id = match &launch.start {
-            Start::Resume(run) => run.clone(),
-            Start::New(start) => start.id.clone(),
-        };
+        let id = launch.id().clone();
         let (own_tx, own_rx) = mpsc::channel(EVENT_BUFFER);
         let (steer_tx, steering) = mpsc::unbounded_channel();
-        let cancel = launch.cancel.clone();
+        let cancel = CancellationToken::new();
         let task = tokio::spawn(run_task(
             self.clone(),
-            id.clone(),
+            launch,
             input,
             store.clone(),
-            launch,
+            cancel.clone(),
             Some(own_tx),
             steering,
         ));
@@ -646,69 +534,6 @@ impl Agent {
     }
 }
 
-/// An agent about to continue from a checkpoint. See [`Agent::fork`].
-#[derive(Debug, Clone)]
-pub struct Forked {
-    agent: Agent,
-    from: Checkpoint,
-    after_turn: u32,
-}
-
-impl Forked {
-    /// The checkpoint ends the parent's `turn`th turn: the fork's turns
-    /// count on from it, as the conversation does. Without it they count
-    /// from 1.
-    pub fn after_turn(mut self, turn: u32) -> Self {
-        self.after_turn = turn;
-        self
-    }
-
-    /// Starts the fork on `input`. Unless the input names a workflow,
-    /// the fork joins the workflow of the run it forks from.
-    pub fn start(&self, input: impl Into<Input>, store: &Store) -> Run {
-        let input = input.into();
-        self.agent
-            .launch(self.launch(&input), input.prompt(), store)
-    }
-
-    /// Runs the fork to the end. Takes the fork by value, so
-    /// `agent.fork(&cp).run(..)` can be collected and awaited later.
-    pub async fn run(
-        self,
-        input: impl Into<Input>,
-        store: &Store,
-    ) -> Result<Outcome, AgentError> {
-        self.start(input, store).outcome().await
-    }
-
-    pub async fn run_typed<T>(
-        self,
-        input: impl Into<Input>,
-        store: &Store,
-    ) -> Result<Typed<T>, AgentError>
-    where
-        T: DeserializeOwned + JsonSchema,
-    {
-        let input = input.into();
-        let launch = self.launch(&input);
-        self.agent
-            .run_typed_launch(launch, input.prompt(), store)
-            .await
-    }
-
-    fn launch(&self, input: &Input) -> Launch {
-        let start = NewStart {
-            inherit_workflow: input.workflow.is_none(),
-            turns_before: self.after_turn,
-            ..NewStart::of(RunKind::Fork {
-                parent: self.from.run.0.to_string(),
-                fork_seq: self.from.seq,
-            })
-        };
-        Launch::starting(Start::New(start), input.workflow.as_deref())
-    }
-}
-
 /// An agent about to go on with a finished run. See [`Agent::resume`].
 #[derive(Debug, Clone)]
 pub struct Resumed {
@@ -718,19 +543,15 @@ pub struct Resumed {
 
 impl Resumed {
     /// Starts the run again on `input`.
-    pub fn start(&self, input: impl Into<Input>, store: &Store) -> Run {
-        let input = input.into();
-        let launch = Launch::starting(
-            Start::Resume(self.run.clone()),
-            input.workflow.as_deref(),
-        );
-        self.agent.launch(launch, input.prompt(), store)
+    pub fn start(&self, input: impl Into<Prompt>, store: &Store) -> Run {
+        self.agent
+            .launch(Launch::Resume(self.run.clone()), input.into(), store)
     }
 
     /// Runs it to the end.
     pub async fn run(
         self,
-        input: impl Into<Input>,
+        input: impl Into<Prompt>,
         store: &Store,
     ) -> Result<Outcome, AgentError> {
         self.start(input, store).outcome().await
@@ -775,8 +596,6 @@ impl Resumed {
             request.instructions.clone(),
             request.reasoning,
             request.model.clone(),
-            record.kind.clone(),
-            record.workflow_id.map(Into::into),
         );
         plan.set_inherited_tokens(estimate_context_tokens(&history));
         let mut plugins = Vec::new();
@@ -803,7 +622,6 @@ impl Resumed {
         if plugins.is_empty() {
             return Ok(None);
         }
-        // Its own conversation, never a fork's parent's.
         let request = Settings {
             lineage: Some(Lineage {
                 path: id.0.to_string(),
@@ -830,7 +648,6 @@ impl Resumed {
             history,
             with_input: Vec::new(),
             reports: shared.reports,
-            last_seq: shared.last_seq,
             charged: shared.charged,
             retry: agent.0.retry,
             warmup: false,
@@ -858,86 +675,54 @@ pub struct Compacted {
     pub tokens_after: u64,
 }
 
-/// How a run relates to the rest of its workflow.
-struct Launch {
-    start: Start,
-    workflow: Option<Arc<str>>,
-    cancel: CancellationToken,
-    /// The `text.format` of a typed run.
-    text_format: Option<Value>,
+/// Only a fresh reservation can create a session or specify an output schema.
+enum Launch {
+    New {
+        session: NewSession,
+        format: Option<Value>,
+    },
+    Resume(RunId),
 }
 
-/// A new run, or a stored one going on: a resumed run is as it was
-/// stored, so it takes nothing a new one is given.
-enum Start {
-    New(NewStart),
-    /// Go on with this stored run.
-    Resume(RunId),
+impl Launch {
+    fn id(&self) -> &RunId {
+        match self {
+            Self::New { session, .. } => session.id(),
+            Self::Resume(id) => id,
+        }
+    }
 }
 
 /// A fresh identity for resources that must exist before the first
 /// turn. Starting consumes the reservation. Dropping it writes no run.
-pub struct NewSession(NewStart);
+pub struct NewSession(RunId);
 
 impl NewSession {
     pub fn reserve() -> Self {
-        Self(NewStart::of(RunKind::Root))
+        Self(RunId(uuid::Uuid::now_v7().to_string().into()))
     }
+
     pub fn id(&self) -> &RunId {
-        &self.0.id
+        &self.0
     }
+
     pub fn start(
         self,
         agent: &Agent,
-        input: impl Into<Input>,
+        input: impl Into<Prompt>,
         store: &Store,
     ) -> Run {
-        let input = input.into();
         agent.launch(
-            Launch::starting(Start::New(self.0), input.workflow.as_deref()),
-            input.prompt(),
+            Launch::New {
+                session: self,
+                format: None,
+            },
+            input.into(),
             store,
         )
     }
 }
 
-struct NewStart {
-    id: RunId,
-    kind: RunKind,
-    /// Whether the run joins its parent run's workflow.
-    inherit_workflow: bool,
-    /// Turns it starts after: a fork's, from its parent.
-    turns_before: u32,
-}
-
-impl NewStart {
-    fn of(kind: RunKind) -> Self {
-        Self {
-            id: RunId(uuid::Uuid::now_v7().to_string().into()),
-            kind,
-            inherit_workflow: false,
-            turns_before: 0,
-        }
-    }
-}
-
-impl Launch {
-    fn root(workflow: Option<&str>) -> Self {
-        Self::starting(Start::New(NewStart::of(RunKind::Root)), workflow)
-    }
-
-    fn starting(start: Start, workflow: Option<&str>) -> Self {
-        Self {
-            start,
-            workflow: workflow.map(Into::into),
-            cancel: CancellationToken::new(),
-            text_format: None,
-        }
-    }
-}
-
-/// The Responses `text.format` that constrains the final message to
-/// `T`: its schema in strict form, named after the type.
 fn text_format<T: JsonSchema>() -> Result<Value, AgentError> {
     let schema = serde_json::to_value(schemars::schema_for!(T))
         .expect("a generated schema is valid JSON");
@@ -986,10 +771,10 @@ fn parse_output<T: DeserializeOwned>(
 
 async fn run_task(
     agent: Agent,
-    id: RunId,
+    launch: Launch,
     input: Prompt,
     store: Store,
-    launch: Launch,
+    cancel: CancellationToken,
     events: Option<mpsc::Sender<RunEvent>>,
     steering: mpsc::UnboundedReceiver<Prompt>,
 ) -> Result<Outcome, AgentError> {
@@ -997,96 +782,47 @@ async fn run_task(
     for (tool, owner) in &agent.0.tools {
         tools.push((tool.clone(), *owner, Arc::new(compile(tool.as_ref())?)));
     }
-    // A resumed run is reopened as it was stored: its kind, workflow and
-    // turns. It goes on on this agent's model, which may be another.
-    // Only a new run is created, and only it has a parent run to read
-    // its workflow from or fork.
-    let (kind, workflow, fork, parent_run, turns_before, before) = match launch
-        .start
-    {
-        Start::Resume(run) => {
-            // How it had ended, to put back if it cannot start.
-            let before = store.run(&run.0).await?.map(|before| Ending {
-                status: before.status,
-                result: before.result,
-                error: before.error,
-            });
-            let record = store.reopen_run(&run.0, &agent.0.model).await?;
-            let turns = u32::try_from(record.turns).unwrap_or(u32::MAX);
-            (record.kind, record.workflow_id, false, None, turns, before)
-        }
-        Start::New(start) => {
-            let mut workflow = launch.workflow.as_deref().map(str::to_owned);
-            let parent_run = match &start.kind {
-                RunKind::Root => None,
-                RunKind::Fork { parent, .. }
-                | RunKind::Subagent { parent, .. } => Some(parent.clone()),
-            };
-            if start.inherit_workflow
-                && let Some(parent) = &parent_run
-            {
-                let record = store.run(parent).await?;
-                let record = record.ok_or_else(|| {
-                    AgentError::Store(StoreError::UnknownRun(parent.clone()))
-                })?;
-                workflow = record.workflow_id;
-            }
-            let fork = matches!(
-                start.kind,
-                RunKind::Fork { .. }
-                    | RunKind::Subagent {
-                        fork_seq: Some(_),
-                        ..
-                    }
-            );
+    let resumed = matches!(launch, Launch::Resume(_));
+    let id = launch.id().clone();
+    let (record, turns_before, text_format) = match launch {
+        Launch::New { format, .. } => {
             store
                 .create_run(&NewRun {
                     id: &id.0,
-                    workflow_id: workflow.as_deref(),
+                    workflow_id: None,
                     agent: &agent.0.name,
-                    kind: start.kind.clone(),
+                    kind: RunKind::Root,
                     model: &agent.0.model,
-                    turns: i64::from(start.turns_before),
+                    turns: 0,
                 })
                 .await?;
+            (RunRecord::running(store.clone(), id.clone()), 0, format)
+        }
+        Launch::Resume(_) => {
+            let before = store
+                .run(&id.0)
+                .await?
+                .ok_or_else(|| StoreError::UnknownRun(id.0.to_string()))?;
+            let restored = store.reopen_run(&id.0, &agent.0.model).await?;
+            let previous = Ending {
+                status: before.status,
+                result: before.result,
+                error: before.error,
+            };
+            let record =
+                RunRecord::reopened(store.clone(), id.clone(), previous);
             (
-                start.kind,
-                workflow,
-                fork,
-                parent_run,
-                start.turns_before,
+                record,
+                u32::try_from(restored.turns).unwrap_or(u32::MAX),
                 None,
             )
         }
     };
-    // From here the run is `running`, and however it stops, its record
-    // ends.
-    let resumed = before.is_some();
-    let record = match before {
-        Some(before) => RunRecord::reopened(store.clone(), id.clone(), before),
-        None => RunRecord::running(store.clone(), id.clone()),
-    };
-    let workflow: Option<Arc<str>> = workflow.map(Into::into);
-
-    let shared = agent.run_shared(id.clone(), &store, launch.cancel.clone());
-    // A fork starts from its inherited transcript, a resumed run from
-    // its own, and from the latest context rewrite in it, if any.
-    let (mut history, last_rewrite) = if fork || resumed {
-        let entries = match store.transcript(&id.0).await {
-            Ok(entries) => entries,
-            Err(error) => {
-                return Err(record
-                    .fail_to_start(AgentError::Store(error))
-                    .await);
-            }
-        };
-        match messages(entries) {
+    let shared = agent.run_shared(id.clone(), &store, cancel.clone());
+    let (mut history, last_rewrite) = if resumed {
+        match store.transcript(&id.0).await.and_then(messages) {
             Ok(loaded) => loaded,
-            Err(error) => {
-                return Err(record
-                    .fail_to_start(AgentError::Store(error))
-                    .await);
-            }
+            Err(error) => return Err(record.fail_to_start(error.into()).await),
         }
     } else {
         (Vec::new(), None)
@@ -1098,8 +834,6 @@ async fn run_task(
         agent.0.instructions.clone(),
         agent.0.reasoning,
         agent.0.model.clone(),
-        kind,
-        workflow,
     );
     plan.set_inherited_tokens(estimate_context_tokens(&history));
     for (tool, owner, schema) in tools {
@@ -1147,23 +881,23 @@ async fn run_task(
             body: body.to_string(),
         })
         .collect();
+    let lineage = Lineage {
+        path: id.0.to_string(),
+        parent: None,
+    };
     if let Some(external) = agent
         .0
         .external
         .as_ref()
         .and_then(|resolver| resolver.resolve(&agent.0.model))
     {
-        let lineage = Lineage {
-            path: id.0.to_string(),
-            parent: parent_run.filter(|_| fork),
-        };
         let settings = Settings {
             model: agent.0.model.clone(),
             instructions: plan.instructions.clone(),
             tools: Vec::new(),
             reasoning: plan.reasoning,
             speed: agent.0.speed,
-            text_format: launch.text_format,
+            text_format,
             max_output_tokens: None,
             lineage: Some(lineage),
         };
@@ -1187,11 +921,10 @@ async fn run_task(
                 record: record.clone(),
                 events,
                 steering,
-                cancel: launch.cancel,
+                cancel,
                 clock: agent.0.clock.clone(),
                 history,
                 with_input,
-                last_seq: shared.last_seq,
                 reports: shared.reports,
                 charged: shared.charged,
                 turns_before,
@@ -1202,17 +935,9 @@ async fn run_task(
             Ok(result) => result,
             Err(error) => return Err(record.fail(error.into()).await),
         };
-        return Ok(Outcome {
-            run: id,
-            text: result.text,
-            stop: result.stop,
-            usage: result.usage,
-            last_seq: result.last_seq,
-            request: result.request,
-            finish_reports: result.finish_reports,
-        });
+        return Ok(Outcome::finished(id, result));
     }
-    // Tools plugins added are compiled now; the run's tools are fixed.
+
     let mut tools = Vec::new();
     for (tool, entry) in plan.take_tools() {
         let schema = match entry.schema {
@@ -1237,13 +962,7 @@ async fn run_task(
         });
     }
     let tools = Arc::new(Toolbox::new(tools, agent.0.sources.clone()));
-    let lineage = Lineage {
-        path: id.0.to_string(),
-        parent: parent_run
-            .filter(|_| fork)
-            .filter(|_| last_model(&history) == Some(agent.0.model.as_str())),
-    };
-    let settings = agent.settings(&plan, &tools, launch.text_format, lineage);
+    let settings = agent.settings(&plan, &tools, text_format, lineage);
     let session = match agent.0.llm.open(settings).await {
         Ok(session) => session,
         Err(error) => {
@@ -1266,12 +985,11 @@ async fn run_task(
         store,
         events,
         steering,
-        cancel: launch.cancel,
+        cancel,
         clock: agent.0.clock.clone(),
         history,
         with_input,
         reports: shared.reports,
-        last_seq: shared.last_seq,
         charged: shared.charged,
         retry: agent.0.retry,
         warmup: agent.0.warmup,
@@ -1297,15 +1015,7 @@ async fn run_task(
         // ending was stored before.
         Err(error) => return Err(record.fail(error.into()).await),
     };
-    Ok(Outcome {
-        run: id,
-        text: result.text,
-        stop: result.stop,
-        usage: result.usage,
-        last_seq: result.last_seq,
-        request: result.request,
-        finish_reports: result.finish_reports,
-    })
+    Ok(Outcome::finished(id, result))
 }
 
 /// Fails a run that could not start: its record, then the `finish` of
@@ -1338,7 +1048,7 @@ fn compile(tool: &dyn AgentTool) -> Result<ArgumentSchema, AgentError> {
     })
 }
 
-/// A plugin's records along the run's fork chain, parsed.
+/// A plugin's records for this session, parsed.
 async fn plugin_records(
     store: &Store,
     run: &RunId,
@@ -1366,18 +1076,7 @@ fn first_message(
     )
 }
 
-/// The last assistant model in the inherited transcript.
-fn last_model(history: &[Message]) -> Option<&str> {
-    history.iter().rev().find_map(|message| match message {
-        Message::Assistant(assistant) => Some(assistant.model.as_str()),
-        _ => None,
-    })
-}
-
-/// Drops the reasoning of the assistant messages another model wrote,
-/// and keeps the rest of them: reasoning goes back only to the model
-/// that wrote it, as a fork or a resumed run on another model would
-/// otherwise send it.
+/// Only the model that generated reasoning can receive it on resume.
 fn keep_own_reasoning(messages: &mut [Message], model: &str) {
     for message in messages {
         if let Message::Assistant(assistant) = message

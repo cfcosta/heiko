@@ -1401,7 +1401,7 @@ fn a_request_of_its_own_carries_earlier_turns() {
     let plugins = main_plugin("reteller", RETELLER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let input =
-        heiko_agent::agent::Input::new("look").images(vec![ImageContent {
+        heiko_agent::agent::Prompt::new("look").images(vec![ImageContent {
             data: String::new(),
             mime_type: "image/png".into(),
         }]);

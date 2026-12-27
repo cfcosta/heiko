@@ -11,11 +11,7 @@
 //! [`PluginRun::before_request`], which may change the reasoning effort;
 //! every change costs the next request a full, uncached resend.
 
-use std::sync::{
-    Arc,
-    Mutex,
-    atomic::{AtomicI64, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use heiko_ai::{
@@ -24,7 +20,7 @@ use heiko_ai::{
     responses::request::{ReasoningEffort, Settings},
     retry::{AttemptBudget, Class, RetryPolicy, jitter},
 };
-use heiko_store::{Entry, RunKind, Store, StoreError, TurnUsage};
+use heiko_store::{Entry, Store, StoreError, TurnUsage};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -353,9 +349,8 @@ pub enum Trigger {
     /// A turn ended, and the run goes on.
     #[n(0)]
     TurnEnd,
-    /// The run starts on a transcript it inherited (a fork) or goes on
-    /// with (a resumed run), before its first request: on another model,
-    /// it may not fit.
+    /// Before a resumed session's first request. Its history may need
+    /// to fit the window of a different model.
     #[n(1)]
     Start,
     /// The last request failed because the context was too long.
@@ -402,7 +397,7 @@ pub struct Rewrite {
     /// that keeps what a conversation said (memory) saves it before a
     /// rewrite that drops it.
     pub drops_conversation: bool,
-    /// Stored with the rewrite. A fork of the run gets it back from
+    /// Stored with the rewrite. A resumed session gets it back from
     /// [`RunPlan::last_rewrite`] when the rewrite is the latest.
     pub details: Value,
 }
@@ -442,8 +437,6 @@ pub struct RunPlan {
     pub instructions: Option<String>,
     pub reasoning: Option<ReasoningEffort>,
     model: String,
-    kind: RunKind,
-    workflow: Option<Arc<str>>,
     records: Vec<Value>,
     last_rewrite: Option<Value>,
     inherited_tokens: u64,
@@ -473,8 +466,6 @@ impl std::fmt::Debug for RunPlan {
             .field("instructions", &self.instructions)
             .field("reasoning", &self.reasoning)
             .field("model", &self.model)
-            .field("kind", &self.kind)
-            .field("workflow", &self.workflow)
             .field(
                 "tools",
                 &self
@@ -494,8 +485,6 @@ impl RunPlan {
         instructions: Option<String>,
         reasoning: Option<ReasoningEffort>,
         model: String,
-        kind: RunKind,
-        workflow: Option<Arc<str>>,
     ) -> Self {
         Self {
             input,
@@ -504,8 +493,6 @@ impl RunPlan {
             instructions,
             reasoning,
             model,
-            kind,
-            workflow,
             records: Vec::new(),
             last_rewrite: None,
             inherited_tokens: 0,
@@ -605,34 +592,17 @@ impl RunPlan {
         self.reasoning
     }
 
-    /// Whether the run is a root run, a fork or a sub-agent.
-    pub fn kind(&self) -> &RunKind {
-        &self.kind
-    }
-
-    pub fn workflow(&self) -> Option<&str> {
-        self.workflow.as_deref()
-    }
-
-    /// The records the plugin being started stored along the run's fork
-    /// chain (see [`PluginCtx::record`]), oldest first. A root run has
-    /// none; a fork gets its ancestors', to resume from.
+    /// This plugin's records in this session, oldest first.
     pub fn records(&self) -> &[Value] {
         &self.records
     }
 
-    /// The details of the latest context rewrite the run inherits, when
-    /// the plugin being started made it. A fork of a compacted run gets
-    /// the compaction's record here.
+    /// The last context rewrite, when it belongs to this plugin.
     pub fn last_rewrite(&self) -> Option<&Value> {
         self.last_rewrite.as_ref()
     }
 
-    /// The estimated tokens of the transcript the run inherits (a fork)
-    /// or goes on with (a resumed run), before its input: what its first
-    /// request would resend uncached if its instructions, tools or effort
-    /// changed (`docs/reference/openai-websocket.md`, "Prompt cache"). 0
-    /// for a run that starts blank.
+    /// Estimated tokens in the session before this prompt, zero on first use.
     pub fn inherited_tokens(&self) -> u64 {
         self.inherited_tokens
     }
@@ -730,7 +700,6 @@ pub struct PluginCtx {
     plugin: Arc<str>,
     store: Store,
     charged: Arc<Mutex<Charged>>,
-    last_seq: Arc<AtomicI64>,
     clock: Clock,
     retry: RetryPolicy,
     reports: Reports,
@@ -757,8 +726,6 @@ pub(crate) struct RunShared {
     pub llm: Arc<dyn Llm>,
     pub store: Store,
     pub charged: Arc<Mutex<Charged>>,
-    /// The `seq` of the run's last stored entry, -1 before the first.
-    pub last_seq: Arc<AtomicI64>,
     pub clock: Clock,
     pub retry: RetryPolicy,
     pub reports: Reports,
@@ -774,7 +741,6 @@ impl RunShared {
             plugin: plugin.into(),
             store: self.store.clone(),
             charged: self.charged.clone(),
-            last_seq: self.last_seq.clone(),
             clock: self.clock.clone(),
             retry: self.retry,
             reports: self.reports.clone(),
@@ -903,7 +869,7 @@ impl PluginCtx {
             .push((self.plugin.clone(), body));
     }
 
-    /// This plugin's records along the run's fork chain as stored now,
+    /// This plugin's records in this session,
     /// oldest first: what [`RunPlan::records`] had at the start, plus
     /// what the run recorded since, and what others (an interface)
     /// stored for the plugin with the run meanwhile.
@@ -917,7 +883,7 @@ impl PluginCtx {
     }
 
     /// Authorized externalized symbolic I/O handles recorded for this run
-    /// (including inherited fork history), oldest first.
+    /// in storage order.
     pub async fn symbolic_artifacts(
         &self,
     ) -> Result<Vec<crate::symbolic_io::ExternalizedHandle>, StoreError> {
@@ -979,16 +945,14 @@ impl PluginCtx {
                 body: serde_json::to_string(body)?,
             });
         }
-        let last = self
-            .store
+        self.store
             .append_turn(&self.run.0, &entries, TurnUsage::default())
             .await?;
-        self.last_seq.fetch_max(last, Ordering::SeqCst);
         Ok(())
     }
 
     /// Stores a record for this plugin with the run. The model never sees
-    /// it. Forks of the run get it back in [`RunPlan::records`].
+    /// it. Later turns see it in [`RunPlan::records`].
     pub async fn record(
         &self,
         record: &impl serde::Serialize,
@@ -997,11 +961,9 @@ impl PluginCtx {
             plugin: self.plugin.to_string(),
             body: serde_json::to_string(record)?,
         };
-        let last = self
-            .store
+        self.store
             .append_turn(&self.run.0, &[entry], TurnUsage::default())
             .await?;
-        self.last_seq.fetch_max(last, Ordering::SeqCst);
         Ok(())
     }
 }

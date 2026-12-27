@@ -8,7 +8,7 @@ use std::{future::Future, pin::Pin};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use heiko_agent::{
-    agent::{Agent, Input, Outcome, Run},
+    agent::{Agent, Outcome, Prompt, Run},
     error::{PluginError, ToolError},
     event::RunEvent,
     plugin::{Plugin, PluginCtx, PluginRun, RunPlan},
@@ -35,7 +35,7 @@ pub async fn drain_run(mut run: Run) -> (Vec<RunEvent>, Outcome) {
 pub async fn run_to_end(
     agent: &Agent,
     store: &Store,
-    input: impl Into<Input>,
+    input: impl Into<Prompt>,
 ) -> (Vec<RunEvent>, Outcome) {
     drain_run(agent.start(input, store)).await
 }

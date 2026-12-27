@@ -632,7 +632,7 @@ fn images_go_with_the_input_and_with_steering() {
             ExecutionMode::Parallel,
             log,
         ));
-        let input = heiko_agent::agent::Input::new("what is this?")
+        let input = heiko_agent::agent::Prompt::new("what is this?")
             .images(vec![picture("AAAA"), picture("BBBB")]);
         let run = agent.start(input, &store);
         let id = run.id();

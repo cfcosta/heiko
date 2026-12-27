@@ -30,7 +30,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
 };
@@ -162,14 +162,11 @@ pub(crate) struct Runner {
     pub steering: mpsc::UnboundedReceiver<crate::agent::Prompt>,
     pub cancel: CancellationToken,
     pub clock: Clock,
-    /// Messages the run inherits (a fork's), before its input.
+    /// Session history before this input.
     pub history: Vec<Message>,
     /// Plugin records stored in the same write as the input
     /// ([`crate::plugin::RunPlan::record_with_input`]).
     pub with_input: Vec<Entry>,
-    /// The `seq` of the run's last stored entry, -1 before the first.
-    /// Shared with plugins, which store records too.
-    pub last_seq: Arc<AtomicI64>,
     /// What plugins reported, to emit before the next event.
     pub reports: crate::plugin::Reports,
     /// What plugins charged to the run.
@@ -206,8 +203,6 @@ pub struct RunResult {
     pub usage: Usage,
     /// The text of the last assistant message.
     pub text: String,
-    /// The `seq` of the run's last stored entry.
-    pub last_seq: i64,
     /// The settings the run's last request went with.
     pub request: Settings,
     /// Reports plugins emitted during [`PluginRun::finish`], after
@@ -592,7 +587,6 @@ impl Runner {
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
-            last_seq: &self.last_seq,
             reports: &self.reports,
             charged: &self.charged,
             idle: self.idle,
@@ -680,7 +674,6 @@ impl Runner {
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
-            last_seq: &self.last_seq,
             reports: &self.reports,
             charged: &self.charged,
             idle: self.idle,

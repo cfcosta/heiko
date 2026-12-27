@@ -13,11 +13,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicI64, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
 use async_trait::async_trait;
@@ -107,7 +103,6 @@ pub(crate) struct ExternalRunInit {
     pub clock: Clock,
     pub history: Vec<Message>,
     pub with_input: Vec<Entry>,
-    pub last_seq: Arc<AtomicI64>,
     pub reports: Reports,
     pub charged: Arc<Mutex<Charged>>,
     pub turns_before: u32,
@@ -133,7 +128,6 @@ pub struct ExternalRunSession {
     clock: Clock,
     history: Vec<Message>,
     with_input: Vec<Entry>,
-    last_seq: Arc<AtomicI64>,
     reports: Reports,
     charged: Arc<Mutex<Charged>>,
     settings: Settings,
@@ -164,7 +158,6 @@ impl ExternalRunSession {
             clock: init.clock,
             history: init.history,
             with_input: init.with_input,
-            last_seq: init.last_seq,
             reports: init.reports,
             charged: init.charged,
             settings: init.settings,
@@ -263,8 +256,7 @@ impl ExternalRunSession {
         plugin: &str,
         body: &Value,
     ) -> Result<i64, StoreError> {
-        let seq = self
-            .store
+        self.store
             .append_charged(
                 &self.run.0,
                 &[Entry::Plugin {
@@ -274,9 +266,7 @@ impl ExternalRunSession {
                 TurnUsage::default(),
                 &[],
             )
-            .await?;
-        self.last_seq.fetch_max(seq, Ordering::SeqCst);
-        Ok(seq)
+            .await
     }
 
     /// Starts a new turn, emitting [`RunEvent::TurnStart`].
@@ -607,7 +597,6 @@ impl ExternalRunSession {
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
-            last_seq: &self.last_seq,
             reports: &self.reports,
             charged: &self.charged,
             idle: false,
@@ -622,7 +611,6 @@ impl ExternalRunSession {
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
-            last_seq: &self.last_seq,
             reports: &self.reports,
             charged: &self.charged,
             idle: false,
