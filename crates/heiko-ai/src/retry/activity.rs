@@ -116,7 +116,12 @@ impl Drop for Activity {
             record.cancelled = true;
             record.class = Some(Class::Fatal);
             record.delivery = match record.delivery {
-                Delivery::Preparing => Delivery::Rejected,
+                Delivery::Preparing => {
+                    if record.transport == Some(TransportKind::WebSocket) {
+                        record.queued_for = record.elapsed.unwrap_or_default();
+                    }
+                    Delivery::Rejected
+                }
                 Delivery::Dispatched => Delivery::Ambiguous,
                 phase => phase,
             };

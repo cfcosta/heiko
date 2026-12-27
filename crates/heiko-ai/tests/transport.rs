@@ -1514,6 +1514,19 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                 })
             ));
             drop(old);
+            // Wait for the driver to hold the next request, then cancel
+            // it while the first interrupt is still waiting on the peer.
+            let queued = AttemptBudget::default();
+            let abandoned = deadline_request(&lane, &queued);
+            transport.stats().await.unwrap();
+            assert_eq!(queued.history()[0].delivery, Delivery::Preparing);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(abandoned);
+            transport.stats().await.unwrap();
+            let record = &queued.history()[0];
+            assert!(record.cancelled, "{record:?}");
+            assert_eq!(record.delivery, Delivery::Rejected);
+            assert!(record.queued_for >= Duration::from_millis(50));
             let start = Instant::now();
             let budget = AttemptBudget::default()
                 .with_deadline(start + Duration::from_millis(200));

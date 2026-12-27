@@ -571,6 +571,17 @@ impl<C: Connector> Driver<C> {
                 }
             }
             Command::Cancel(lane) => {
+                // A held request owns its prompt and budget but is not in
+                // lanes yet. Drop it without waiting for the old interrupt.
+                if let Some(state) = self
+                    .pool
+                    .connection_of(lane)
+                    .and_then(|id| self.interrupting.get_mut(&id))
+                    && matches!(&state.pending, Some(Command::Request { events, .. }) if events.is_closed())
+                {
+                    state.pending = None;
+                    return;
+                }
                 // The lane's request now may be a later one than the
                 // dropped response's.
                 if !self
