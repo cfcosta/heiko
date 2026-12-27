@@ -249,6 +249,7 @@ fn agent_with(
 ) -> heiko_agents::Overview {
     heiko_agents::Overview {
         agents: vec![heiko_agents::Agent {
+            id: heiko_agents::AgentId::allocate(),
             name: "triage".into(),
             purpose: String::new(),
             status,

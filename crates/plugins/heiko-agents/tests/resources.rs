@@ -28,7 +28,6 @@ use heiko_ui_plugin::{
     WatchError,
     registry::HostFuture,
 };
-use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -96,25 +95,9 @@ struct Host {
 impl Env for Host {
     fn refresh(&self) {}
 
-    fn settings(&self, _agent: &str) -> Settings {
-        // Every event goes to a turn at the next tick.
-        Settings {
-            window_secs: 0,
-            ..Settings::default()
-        }
-    }
-
-    fn save_settings(
-        &self,
-        _agent: &str,
-        _settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn used_since(
         &self,
-        _agent: &str,
+        _agent: heiko_agents::AgentId,
         _since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
         Box::pin(async { Ok(0) })
@@ -122,10 +105,6 @@ impl Env for Host {
 
     fn conversations(&self) -> Option<Arc<dyn Conversations>> {
         Some(self.conversation.clone())
-    }
-
-    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        common::default_vcs()
     }
 
     fn luau_packages(
@@ -233,13 +212,22 @@ struct Fixture {
 impl Fixture {
     async fn new(server: Arc<Server>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        common::init_agent_repo(home.path(), "watch", AGENT);
         let host = Arc::new(Host {
             conversation: Arc::default(),
             secrets: SecretStore::in_dir(&home.path().join("config")),
             server,
         });
         let agents = Self::agents(home.path(), &host).await;
+        common::register(
+            &agents,
+            "watch",
+            AGENT,
+            Settings {
+                window_secs: 0,
+                ..Settings::default()
+            },
+        )
+        .await;
         Self { home, host, agents }
     }
 
@@ -251,11 +239,12 @@ impl Fixture {
             host.clone(),
             Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
         )
+        .await
+        .unwrap()
         .with_watch_waits(
             Duration::from_millis(20),
             Duration::from_millis(100),
         );
-        agents.registry().scan().await;
         agents
     }
 
@@ -307,7 +296,14 @@ async fn a_change_fires_once_with_what_it_read() {
     f.watching().await;
     // It watches the agent's server and resource, from its checkout.
     let asked = server.asked.lock().unwrap()[0].clone();
-    assert!(asked.0.ends_with("agents/watch"), "{:?}", asked.0);
+    assert!(
+        asked.0.ends_with(format!(
+            "agents/{}",
+            f.agents.identity("watch").unwrap().id
+        )),
+        "{:?}",
+        asked.0
+    );
     assert_eq!((asked.1.as_str(), asked.2.as_str()), ("ci", URI));
     // The first read only records.
     f.settle().await;
@@ -374,20 +370,12 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     let f = Fixture::new(server.clone()).await;
     f.watching().await;
     assert_eq!(server.watching.load(Ordering::SeqCst), 1);
-    let next = CheckoutRepo::init(
-        f.home.path().join("next"),
-        Identity::default(),
-        &heiko_agents::package(
+    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        heiko_agents::package(
             "watch",
             "local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
-        ),
-    )
-    .unwrap();
-    let trunk = next.trunk().unwrap();
-    let repo =
-        heiko_vcs::JjRepository::new(Checkout::from(next), Identity::default());
-    f.agents.registry().reload("watch", &repo, &trunk).await;
+        ).into_iter().collect()).await.unwrap();
+    assert!(version.live, "{version:?}");
     f.until("it stops watching", || async {
         server.watching.load(Ordering::SeqCst) == 0
     })
@@ -410,8 +398,9 @@ async fn a_server_that_could_not_subscribe_is_tried_again_when_it_changes() {
         f.host.clone(),
         Arc::new(FakeClock::new(1_791_792_000, 0)),
     )
+    .await
+    .unwrap()
     .with_watch_waits(Duration::from_millis(20), Duration::from_secs(600));
-    f.agents.registry().scan().await;
     f.until("it says why", || async {
         f.trigger().await.unwrap().error.is_some()
     })

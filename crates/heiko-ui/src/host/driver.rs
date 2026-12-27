@@ -586,29 +586,14 @@ pub(super) fn heiko_turn<F>(
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
 fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     match ask {
-        conversations::Ask::MakeRepo { kind, name, done } => {
+        conversations::Ask::Chat { agent, run, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
             spawn_host_job(
                 host,
                 out,
                 async move |host| {
-                    host.make_repo(&kind, &name).await?;
-                    host.catalog_changed();
-                    Ok(())
-                },
-                move |(), _| done.send(Ok(())),
-                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
-            );
-        }
-        conversations::Ask::Chat { repo, run, done } => {
-            let done = Answer::new(done);
-            let failed = done.clone();
-            spawn_host_job(
-                host,
-                out,
-                async move |host| {
-                    host.conversation_for(&repo, run.as_deref()).await
+                    host.conversation_for(agent, run.as_deref()).await
                 },
                 move |(chat, view), out| {
                     // A new chat: every interface lists it.

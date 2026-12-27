@@ -90,6 +90,7 @@ pub(crate) struct SecretRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct View {
+    pub(crate) agent_name: String,
     pub(crate) placement: Placement,
     pub(crate) agent: String,
     pub(crate) project_id: String,
@@ -104,6 +105,7 @@ pub(crate) struct View {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResolvedAgent {
+    agent_name: String,
     placement: Placement,
     agent: String,
     project_id: String,
@@ -290,6 +292,7 @@ impl Index {
             view: View {
                 placement: resolved.placement,
                 agent: resolved.agent,
+                agent_name: resolved.agent_name,
                 project_id: resolved.project_id,
                 can_manage,
                 offline_reason,
@@ -490,23 +493,6 @@ fn can_manage_keys(state: &RuneShellState) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn agent_name_for_project(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| !project.hidden && project.id.as_str() == project_id)
-        .and_then(|project| project.plugins.get(PLUGIN_NAME))
-        .and_then(|value| value.json().get("agent"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(str::to_owned)
-}
-
 fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
     let overview = read_overview(workspace).unwrap_or_default();
     match workspace.route() {
@@ -520,9 +506,7 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
                 == Some(KEYS_SECTION) =>
         {
             let project_id = params.get("project")?.clone();
-            let agent_name = agent_name_for_project(workspace, &project_id)?;
-            let agent =
-                overview.agents.iter().find(|e| e.name == agent_name)?;
+            let agent = overview.owner(&project_id)?;
             Some(build_resolved(Placement::FullPage, agent, project_id))
         }
         Route::Run(run_id) => {
@@ -532,11 +516,7 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
                 .iter()
                 .find(|entry| entry.id == *run_id)?;
             let project_id = run.project.as_str().to_owned();
-            let agent_name = agent_name_for_project(workspace, &project_id)?;
-            let agent = overview.agents.iter().find(|entry| {
-                entry.name == agent_name
-                    && entry.chat.as_deref() == Some(run_id.0.as_ref())
-            })?;
+            let agent = overview.owner(&project_id)?;
             Some(build_resolved(
                 Placement::InspectorPreview,
                 agent,
@@ -564,7 +544,8 @@ fn build_resolved(
         digest((placement, &agent.name, &project_id, &secrets));
     ResolvedAgent {
         placement,
-        agent: agent.name.clone(),
+        agent: agent.id.to_string(),
+        agent_name: agent.name.clone(),
         project_id,
         secrets,
         status_revision,

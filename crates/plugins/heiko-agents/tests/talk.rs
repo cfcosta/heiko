@@ -51,18 +51,23 @@ impl Fixture {
     /// does not.
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
-        for (name, source) in [("triage", LISTENS), ("digest", DEAF)] {
-            common::init_agent_repo(home.path(), name, source);
-        }
         let clock = Arc::new(FakeClock::new(NOW, 0));
         let host = SimpleHost::new(&home.path().join("config"));
-        let agents = Agents::at(
+        let agents = block_on_io(Agents::at(
             home.path().to_owned(),
             home.path().join("state"),
             host.clone(),
             clock.clone(),
-        );
-        block_on_io(agents.registry().scan());
+        ))
+        .unwrap();
+        for (name, source) in [("triage", LISTENS), ("digest", DEAF)] {
+            block_on_io(common::register(
+                &agents,
+                name,
+                source,
+                host.settings.clone(),
+            ));
+        }
         Self {
             home,
             clock,
@@ -71,6 +76,9 @@ impl Fixture {
         }
     }
 
+    fn id(&self, name: &str) -> heiko_agents::AgentId {
+        self.agents.identity(name).unwrap().id
+    }
     fn agent(&self, name: &str) -> heiko_agents::Agent {
         block_on_io(self.agents.overview())
             .agent(name)
@@ -108,9 +116,10 @@ fn heard(turn: &Turn) -> Vec<(String, Kind, Value)> {
 fn notes_and_questions_wait_on_the_person_until_dealt_with() {
     let f = Fixture::new();
     let note =
-        block_on_io(f.agents.notify("triage", "Build 2318 failed")).unwrap();
+        block_on_io(f.agents.notify(f.id("triage"), "Build 2318 failed"))
+            .unwrap();
     let question = block_on_io(f.agents.ask(
-        "triage",
+        f.id("triage"),
         "Quarantine the flaky test?",
         vec!["Yes".into(), "No".into()],
     ))
@@ -128,27 +137,28 @@ fn notes_and_questions_wait_on_the_person_until_dealt_with() {
 
     // A note goes when read; a question only with an answer.
     f.act(Act::Dismiss {
-        agent: "triage".into(),
+        agent: f.id("triage"),
         notice: note,
     })
     .unwrap();
     assert!(
         f.act(Act::Dismiss {
-            agent: "triage".into(),
+            agent: f.id("triage"),
             notice: question.clone(),
         })
         .is_err()
     );
     assert_eq!(f.agent("triage").waits_on_you(), 1);
-    assert!(block_on_io(f.agents.notify("triage", "  ")).is_err());
+    assert!(block_on_io(f.agents.notify(f.id("triage"), "  ")).is_err());
 }
 
 #[test]
 fn an_agent_keeps_its_latest_notes_and_every_question() {
     let f = Fixture::new();
-    block_on_io(f.agents.ask("triage", "Which?", Vec::new())).unwrap();
+    block_on_io(f.agents.ask(f.id("triage"), "Which?", Vec::new())).unwrap();
     for n in 0..25 {
-        block_on_io(f.agents.notify("triage", &format!("note {n}"))).unwrap();
+        block_on_io(f.agents.notify(f.id("triage"), &format!("note {n}")))
+            .unwrap();
     }
     let notices = f.agent("triage").notices;
     assert_eq!(notices.len(), 21);
@@ -161,12 +171,12 @@ fn an_agent_keeps_its_latest_notes_and_every_question() {
 fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
     let f = Fixture::new();
     let question =
-        block_on_io(f.agents.ask("triage", "Quarantine it?", Vec::new()))
+        block_on_io(f.agents.ask(f.id("triage"), "Quarantine it?", Vec::new()))
             .unwrap();
     // Asking starts no turn.
     assert!(f.tick_past_window().is_empty());
     f.act(Act::Answer {
-        agent: "triage".into(),
+        agent: f.id("triage"),
         notice: question.clone(),
         answer: "Yes, for a week".into(),
     })
@@ -185,7 +195,7 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
     // It was answered once.
     assert!(
         f.act(Act::Answer {
-            agent: "triage".into(),
+            agent: f.id("triage"),
             notice: question,
             answer: "No".into(),
         })
@@ -204,9 +214,8 @@ fn only_an_agents_runs_have_its_tools() {
         );
         if agent_repo {
             services = services.offer(
-                heiko_ui_plugin::services::names::AGENT_NAME,
-                heiko_ui_plugin::AgentName::try_from("triage".to_owned())
-                    .unwrap(),
+                heiko_ui_plugin::services::names::ACTOR,
+                f.agents.identity("triage").unwrap(),
             );
         }
         // An agent's repository is a project of that one repository.
@@ -280,11 +289,16 @@ fn only_an_agents_runs_have_its_tools() {
 #[test]
 fn a_message_reaches_an_agent_that_hears_them_and_no_other() {
     let f = Fixture::new();
-    block_on_io(f.agents.send("digest", "triage", "#412 touches auth", 1))
-        .unwrap();
+    block_on_io(f.agents.send(
+        f.id("digest"),
+        "triage",
+        "#412 touches auth",
+        1,
+    ))
+    .unwrap();
     let turns = f.tick_past_window();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].run, "chat-of-triage");
+    assert_eq!(turns[0].run, format!("chat-of-{}", f.id("triage")));
     assert_eq!(
         heard(&turns[0]),
         [(
@@ -294,14 +308,16 @@ fn a_message_reaches_an_agent_that_hears_them_and_no_other() {
         )]
     );
 
-    let deaf =
-        block_on_io(f.agents.send("triage", "digest", "hello", 1)).unwrap_err();
+    let deaf = block_on_io(f.agents.send(f.id("triage"), "digest", "hello", 1))
+        .unwrap_err();
     assert!(deaf.contains("hears no messages"), "{deaf}");
     let itself =
-        block_on_io(f.agents.send("triage", "triage", "hello", 1)).unwrap_err();
+        block_on_io(f.agents.send(f.id("triage"), "triage", "hello", 1))
+            .unwrap_err();
     assert!(itself.contains("That is you"), "{itself}");
     let nobody =
-        block_on_io(f.agents.send("triage", "nobody", "hello", 1)).unwrap_err();
+        block_on_io(f.agents.send(f.id("triage"), "nobody", "hello", 1))
+            .unwrap_err();
     assert!(nobody.contains("No agent nobody"), "{nobody}");
 }
 
@@ -313,8 +329,9 @@ fn a_message_spends_the_receivers_day() {
         .used
         .lock()
         .unwrap()
-        .insert("triage".into(), 1_500_000);
-    block_on_io(f.agents.send("digest", "triage", "look at #412", 1)).unwrap();
+        .insert(f.id("triage"), 1_500_000);
+    block_on_io(f.agents.send(f.id("digest"), "triage", "look at #412", 1))
+        .unwrap();
     assert!(f.tick_past_window().is_empty());
     let triage = f.agent("triage");
     assert_eq!(triage.status, Status::AtCap);
@@ -371,11 +388,15 @@ fn a_chain_of_messages_stops_after_its_hops() {
     );
 
     let f = Fixture::new();
-    block_on_io(f.agents.send("digest", "triage", "the 8th", MAX_HOPS))
+    block_on_io(f.agents.send(f.id("digest"), "triage", "the 8th", MAX_HOPS))
         .unwrap();
-    let refused =
-        block_on_io(f.agents.send("digest", "triage", "the 9th", MAX_HOPS + 1))
-            .unwrap_err();
+    let refused = block_on_io(f.agents.send(
+        f.id("digest"),
+        "triage",
+        "the 9th",
+        MAX_HOPS + 1,
+    ))
+    .unwrap_err();
     assert!(refused.contains("heiko stops at 8"), "{refused}");
     assert_eq!(f.agent("triage").queued, 1);
 }
@@ -423,42 +444,51 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
 #[test]
 fn an_agent_sees_what_still_waits_for_the_person() {
     let f = Fixture::new();
-    assert!(block_on_io(f.agents.waiting("triage")).unwrap().is_empty());
+    assert!(
+        block_on_io(f.agents.waiting(f.id("triage")))
+            .unwrap()
+            .is_empty()
+    );
     let writes = f.agents.kept_writes();
     let (left, right) = block_on_io(async {
         tokio::join!(
-            f.agents.ask("triage", "Quarantine it?", vec![]),
-            f.agents.ask("triage", " Quarantine it? ", vec![]),
+            f.agents.ask(f.id("triage"), "Quarantine it?", vec![]),
+            f.agents.ask(f.id("triage"), " Quarantine it? ", vec![]),
         )
     });
     let question = left.unwrap();
     assert_eq!(right.unwrap(), question);
     assert_eq!(f.agents.kept_writes() - writes, 1);
-    block_on_io(f.agents.notify("triage", "Quarantine it?")).unwrap();
-    let waiting = block_on_io(f.agents.waiting("triage")).unwrap();
+    block_on_io(f.agents.notify(f.id("triage"), "Quarantine it?")).unwrap();
+    let waiting = block_on_io(f.agents.waiting(f.id("triage"))).unwrap();
     assert_eq!(waiting.len(), 2);
     assert_eq!(waiting[0].id, question);
     assert!(!waiting[1].asks());
     f.act(Act::Answer {
-        agent: "triage".into(),
+        agent: f.id("triage"),
         notice: question.clone(),
         answer: "Yes".into(),
     })
     .unwrap();
     let later =
-        block_on_io(f.agents.ask("triage", "Quarantine it?", vec![])).unwrap();
+        block_on_io(f.agents.ask(f.id("triage"), "Quarantine it?", vec![]))
+            .unwrap();
     assert_ne!(later, question);
 }
 
 #[test]
 fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
     let f = Fixture::new();
-    let id = block_on_io(f.agents.ask("triage", "Ship?", Vec::new())).unwrap();
-    let path = f.home.path().join("state/agents/triage.json");
+    let id =
+        block_on_io(f.agents.ask(f.id("triage"), "Ship?", Vec::new())).unwrap();
+    let path = f
+        .home
+        .path()
+        .join(format!("state/agents/{}.json", f.id("triage")));
     let saved = path.with_extension("backup");
     let answer = || {
         f.act(Act::Answer {
-            agent: "triage".into(),
+            agent: f.id("triage"),
             notice: id.clone(),
             answer: "Yes".into(),
         })
@@ -468,9 +498,10 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
     std::fs::create_dir(&path).unwrap();
     let before = f.agents.kept_writes();
     assert!(answer().is_err());
-    assert!(block_on_io(f.agents.notify("triage", "lost?")).is_err());
+    assert!(block_on_io(f.agents.notify(f.id("triage"), "lost?")).is_err());
     assert!(
-        block_on_io(f.agents.send("digest", "triage", "hello", 1)).is_err()
+        block_on_io(f.agents.send(f.id("digest"), "triage", "hello", 1))
+            .is_err()
     );
     let agent = f.agent("triage");
     assert_eq!(agent.queued, 0);
@@ -483,7 +514,8 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
     assert_eq!(f.agents.kept_writes(), before + 1);
     let fresh =
         heiko_agents::state::Store::at(path.parent().unwrap().to_owned());
-    let persisted = block_on_io(fresh.read("triage", Clone::clone)).unwrap();
+    let persisted =
+        block_on_io(fresh.read(f.id("triage"), Clone::clone)).unwrap();
     assert!(persisted.notices.is_empty());
     assert_eq!(persisted.queue.len(), 1);
     assert_eq!(persisted.queue[0].kind, Kind::Answer);
@@ -493,21 +525,27 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
 #[test]
 fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
     let mut f = Fixture::new();
-    let path = f.home.path().join("state/agents/triage.json");
+    let path = f
+        .home
+        .path()
+        .join(format!("state/agents/{}.json", f.id("triage")));
     // The registry now opens an inbox when it selects the live definition.
     // Corrupt the file while the host is closed.
-    f.agents = Agents::at(
-        f.home.path().to_owned(),
-        f.home.path().join("state"),
-        f.host.clone(),
-        f.clock.clone(),
-    );
     for broken in ["{", r#"{"other":"foreign data"}"#] {
         std::fs::write(&path, broken).unwrap();
-        block_on_io(f.agents.registry().scan());
+        f.agents = block_on_io(Agents::at(
+            f.home.path().to_owned(),
+            f.home.path().join("state"),
+            f.host.clone(),
+            f.clock.clone(),
+        ))
+        .unwrap();
+
         assert!(
-            block_on_io(f.agents.notify("triage", "Do not lose the inbox"))
-                .is_err()
+            block_on_io(
+                f.agents.notify(f.id("triage"), "Do not lose the inbox")
+            )
+            .is_err()
         );
         assert!(
             matches!(f.agent("triage").status, Status::Broken {error} if error.contains("inbox"))
@@ -515,6 +553,102 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     }
     std::fs::remove_file(&path).unwrap();
-    block_on_io(f.agents.notify("triage", "Restored")).unwrap();
+    block_on_io(f.agents.notify(f.id("triage"), "Restored")).unwrap();
     assert_eq!(f.agent("triage").notices[0].text, "Restored");
+}
+
+#[test]
+fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
+    let f = Fixture::new();
+    block_on_io(async {
+        let original = f
+            .agents
+            .roster()
+            .create(
+                "review".to_owned().try_into().unwrap(),
+                "Review PRs".to_owned().try_into().unwrap(),
+                vec![],
+                Settings::default(),
+            )
+            .await
+            .unwrap();
+        f.agents
+            .send(f.id("digest"), "review", "Look at #42", 1)
+            .await
+            .unwrap();
+        f.agents
+            .act(Act::SetSecret {
+                agent: original.id,
+                name: "github".into(),
+                value: "secret-a".into(),
+            })
+            .await
+            .unwrap();
+        let timer = serde_json::from_value::<heiko_agents::Plan>(json!({
+            "name":"break","note":"Take a break","every":"15m","action":"notify"
+        }))
+        .unwrap();
+        f.agents.schedule(original.id, timer).await.unwrap();
+        f.agents
+            .act(Act::Rename {
+                agent: original.id,
+                name: "reviewer".to_owned().try_into().unwrap(),
+            })
+            .await
+            .unwrap();
+        let new = f
+            .agents
+            .roster()
+            .create(
+                original.name,
+                "Another agent".to_owned().try_into().unwrap(),
+                vec![],
+                Settings::default(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(original.id, new.id);
+        let agents = Agents::at(
+            f.home.path().to_owned(),
+            f.home.path().join("state"),
+            f.host.clone(),
+            f.clock.clone(),
+        )
+        .await
+        .unwrap();
+        let view = agents.overview().await;
+        let reviewer = view.agent("reviewer").unwrap();
+        assert_eq!(reviewer.id, original.id);
+        assert_eq!(reviewer.queued, 1);
+        assert_eq!(reviewer.scheduled.len(), 1);
+        assert!(reviewer.chat.is_none());
+        assert!(reviewer.versions.is_empty());
+        let reused = view.agent("review").unwrap();
+        assert_eq!(reused.id, new.id);
+        assert_eq!(reused.queued, 0);
+        assert!(reused.scheduled.is_empty());
+        let keys = |id: heiko_agents::AgentId| {
+            common::agent_secrets(&f.host.secrets, &id.to_string())
+        };
+        assert_eq!(
+            keys(original.id)
+                .read()
+                .await
+                .unwrap()
+                .get("github")
+                .map(String::as_str),
+            Some("secret-a")
+        );
+        assert!(keys(new.id).read().await.unwrap().is_empty());
+        assert!(!f.home.path().join("agents").exists());
+        assert!(f.host.conversation.turns.lock().unwrap().is_empty());
+        f.clock.advance(15 * 60);
+        agents.tick().await;
+        assert_eq!(agents.waiting(original.id).await.unwrap().len(), 1);
+        assert!(agents.waiting(new.id).await.unwrap().is_empty());
+        let turns = f.host.conversation.turns.lock().unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].run, format!("chat-of-{}", original.id));
+        assert!(turns[0].text.contains("Look at #42"));
+    })
 }

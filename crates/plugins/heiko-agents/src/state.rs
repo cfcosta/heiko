@@ -18,7 +18,7 @@ use std::{
 };
 
 use anyhow::Context;
-use heiko_ui_plugin::AgentName;
+use heiko_ui_plugin::agents::AgentId;
 use serde::{Deserialize, Serialize};
 
 use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
@@ -72,12 +72,17 @@ pub struct Due {
 
 /// Serialized, per-agent snapshots. Readers share a loaded snapshot, and
 /// unrelated agents never wait for each other's file I/O.
-type Slot = Arc<tokio::sync::OnceCell<Arc<tokio::sync::Mutex<Snapshot>>>>;
+#[derive(Default, Debug)]
+pub(crate) struct Slot {
+    snapshot: tokio::sync::OnceCell<Arc<tokio::sync::Mutex<Snapshot>>>,
+    pub(crate) opening: tokio::sync::Mutex<()>,
+    pub(crate) publishing: tokio::sync::Mutex<()>,
+}
 
 #[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
-    slots: std::sync::Mutex<BTreeMap<AgentName, Slot>>,
+    slots: std::sync::Mutex<BTreeMap<AgentId, Arc<Slot>>>,
     writes: Arc<AtomicU64>,
 }
 
@@ -109,20 +114,22 @@ impl Store {
         self.writes.load(Ordering::Relaxed)
     }
 
-    async fn open(
-        &self,
-        agent: &str,
-    ) -> anyhow::Result<Arc<tokio::sync::Mutex<Snapshot>>> {
-        let name = AgentName::try_from(agent.to_owned())
-            .map_err(anyhow::Error::msg)?;
-        let slot = self
-            .slots
+    pub(crate) fn slot(&self, agent: AgentId) -> Arc<Slot> {
+        self.slots
             .lock()
             .expect("not poisoned")
-            .entry(name)
+            .entry(agent)
             .or_default()
-            .clone();
+            .clone()
+    }
+
+    async fn open(
+        &self,
+        agent: AgentId,
+    ) -> anyhow::Result<Arc<tokio::sync::Mutex<Snapshot>>> {
+        let slot = self.slot(agent);
         let state = slot
+            .snapshot
             .get_or_try_init(|| async {
                 let path = self.dir.join(format!("{agent}.json"));
                 let data = match tokio::fs::read(&path).await {
@@ -152,7 +159,7 @@ impl Store {
 
     pub async fn read<T>(
         &self,
-        agent: &str,
+        agent: AgentId,
         read: impl FnOnce(&Kept) -> T,
     ) -> anyhow::Result<T> {
         let state = self.open(agent).await?;
@@ -164,7 +171,7 @@ impl Store {
     /// during the blocking rename cannot leave the cache behind the file.
     pub async fn update<T>(
         &self,
-        agent: &str,
+        agent: AgentId,
         change: impl FnOnce(&mut Kept) -> T,
     ) -> anyhow::Result<T> {
         self.transact(agent, |state| Ok(change(state))).await
@@ -172,7 +179,7 @@ impl Store {
 
     pub(crate) async fn transact<T>(
         &self,
-        agent: &str,
+        agent: AgentId,
         change: impl FnOnce(&mut Kept) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
         self.commit(agent, change).await.map(|(out, _)| out)
@@ -181,7 +188,7 @@ impl Store {
     /// Only the store can tell whether the transaction changed durable state.
     pub(crate) async fn commit<T>(
         &self,
-        agent: &str,
+        agent: AgentId,
         change: impl FnOnce(&mut Kept) -> anyhow::Result<T>,
     ) -> anyhow::Result<(T, bool)> {
         let current = self.open(agent).await?.lock_owned().await;
@@ -198,7 +205,7 @@ impl Store {
     /// always travel in the same write, including a subsequent update.
     pub(crate) async fn frame(
         &self,
-        agent: &str,
+        agent: AgentId,
         change: impl FnOnce(&mut Kept),
     ) -> anyhow::Result<()> {
         let state = self.open(agent).await?;
@@ -255,7 +262,7 @@ impl Store {
             .lock()
             .expect("not poisoned")
             .values()
-            .filter_map(|slot| slot.get().cloned())
+            .filter_map(|slot| slot.snapshot.get().cloned())
             .collect();
         let results = futures_util::future::join_all(
             states.into_iter().map(Self::flush_one),
@@ -284,9 +291,10 @@ mod tests {
     async fn failed_stream_flush_can_be_retried_without_another_frame() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_owned());
-        let path = dir.path().join("reader.json");
+        let reader = AgentId::allocate();
+        let path = dir.path().join(format!("{reader}.json"));
         store
-            .frame("reader", |state| state.event_seq = 54)
+            .frame(reader, |state| state.event_seq = 54)
             .await
             .unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -294,22 +302,27 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         store.flush().await.unwrap();
         let fresh = Store::at(dir.path().to_owned());
-        assert_eq!(fresh.read("reader", |s| s.event_seq).await.unwrap(), 54);
+        assert_eq!(fresh.read(reader, |s| s.event_seq).await.unwrap(), 54);
     }
 
     #[tokio::test]
     async fn one_agent_cannot_hold_another_agents_inbox_lock() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_owned());
-        let _first = store.open("first").await.unwrap().lock_owned().await;
+        let second = AgentId::allocate();
+        let _first = store
+            .open(AgentId::allocate())
+            .await
+            .unwrap()
+            .lock_owned()
+            .await;
         tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            store.update("second", |s| s.paused = true),
+            store.update(second, |s| s.paused = true),
         )
         .await
         .expect("waiting for an unrelated agent")
         .unwrap();
-        assert!(store.read("second", |s| s.paused).await.unwrap());
-        assert!(store.open("../escape").await.is_err());
+        assert!(store.read(second, |s| s.paused).await.unwrap());
     }
 }

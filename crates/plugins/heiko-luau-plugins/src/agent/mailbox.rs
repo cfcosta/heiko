@@ -190,7 +190,10 @@ impl Inner {
     /// Where the run's hooks start chats when they name no other place:
     /// its project, and its home.
     pub(super) fn place(&self) -> crate::place::Place {
-        crate::place::Place::of_run(&self.run, self.project_at())
+        let mut place =
+            crate::place::Place::of_run(&self.run, self.project_at());
+        place.actor = self.actor;
+        place
     }
 
     fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {

@@ -228,17 +228,9 @@ impl Form {
     pub fn act(&self) -> Result<Act, String> {
         let name = self.chosen_name();
         let purpose = self.purpose.trim().to_owned();
-        if !crate::valid_name(&name) {
-            return Err("A name is lower-case letters, digits and dashes, \
-                        starting with a letter."
-                .to_owned());
-        }
-        if purpose.is_empty() {
-            return Err("Say what it should do.".to_owned());
-        }
         Ok(Act::Create {
-            name,
-            purpose,
+            name: crate::AgentName::try_from(name)?,
+            purpose: crate::Purpose::try_from(purpose)?,
             model: self.model.clone(),
             daily_cap: Some(self.daily_cap),
             window_secs: Some(self.window_secs),
@@ -276,10 +268,11 @@ pub(crate) fn on_action(
         // no slash.
         let answer = text("text").unwrap_or_default().trim().to_owned();
         if let Some((agent, notice)) = at.split_once('/')
+            && let Ok(agent) = crate::AgentId::try_from(agent.to_owned())
             && !answer.is_empty()
         {
             handle.act(Act::Answer {
-                agent: agent.to_owned(),
+                agent,
                 notice: notice.to_owned(),
                 answer,
             });
@@ -299,11 +292,10 @@ pub(crate) fn on_action(
         if name.is_empty() || value.is_empty() {
             return;
         }
-        handle.act(Act::SetSecret {
-            agent: agent.to_owned(),
-            name,
-            value,
-        });
+        let Ok(agent) = crate::AgentId::try_from(agent.to_owned()) else {
+            return;
+        };
+        handle.act(Act::SetSecret { agent, name, value });
         handle.set_ui(draft_key(SECRET_NAME_INPUT), None);
         return;
     }
@@ -372,6 +364,9 @@ pub(crate) fn on_action(
                 return;
             }
             handle.set_ui(draft_key(&answer_input(&agent, &notice)), None);
+            let Ok(agent) = crate::AgentId::try_from(agent) else {
+                return;
+            };
             handle.act(Act::Answer {
                 agent,
                 notice,
@@ -426,17 +421,7 @@ impl UiPlugin for AgentsUi {
         let Some(name) = pending["data"]["name"].as_str() else {
             return;
         };
-        let run = view.data.agent(name).and_then(|agent| {
-            match agent.chat.as_deref() {
-                Some(chat) => view
-                    .runs()
-                    .into_iter()
-                    .map(|(run, _)| run.id)
-                    .find(|id| id.0.as_ref() == chat),
-                None => conversation_of(name, view),
-            }
-        });
-        let Some(run) = run else {
+        if view.data.agent(name).is_none() {
             handle.set_page_ui(MAKING, Some(pending));
             return;
         };
@@ -446,10 +431,16 @@ impl UiPlugin for AgentsUi {
         if Form::of(view).draft() == pending["data"]["draft"] {
             reset(handle);
         }
-        handle.open_run(&run);
+        handle.navigate(Link::page(OVERVIEW));
     }
 
     /// Every button, switch and input of its trees.
+    fn reply(&self, reply: Value, handle: &Handle) {
+        if let Some(run) = reply["run"].as_str() {
+            handle.open_run(&RunId(run.into()));
+        }
+    }
+
     fn on_action(
         &self,
         action: &str,
@@ -459,46 +450,22 @@ impl UiPlugin for AgentsUi {
         on_action(action, args, view);
     }
 
-    fn read_prompt(&self, prompt: &str) -> Option<String> {
-        prompt
-            .strip_prefix(&format!("/{} ", crate::SKILL))
-            .map(|purpose| purpose.trim().to_owned())
-    }
-
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
-            .provides(&[heiko_ui_plugin::services::names::AGENTS])
+            .provides(&[
+                heiko_ui_plugin::services::names::AGENTS,
+                heiko_ui_plugin::services::names::AGENT_DIRECTORY,
+            ])
             .services(&[
                 heiko_ui_plugin::services::names::CONVERSATIONS,
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
                 heiko_ui_plugin::services::names::UNATTENDED,
-                heiko_ui_plugin::services::names::VCS,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
                 heiko_ui_plugin::services::names::AGENT_POLICY,
                 heiko_tools::artifact_grant::SERVICE,
             ])
-    }
-
-    /// Agents' repositories (ADR 0037): one per agent, kept in: their
-    /// commands start only through heiko-agents' sandbox, and they ask
-    /// and schedule through heiko-agents' own `ask` and `schedule`, not
-    /// heiko-ask's and heiko-schedule's.
-    fn repo_kinds(&self) -> Vec<heiko_ui_plugin::kinds::KindHost> {
-        vec![heiko_ui_plugin::kinds::KindHost {
-            kind: crate::KIND,
-            root: crate::ROOT,
-            list: heiko_ui_plugin::kinds::KindList::Each {
-                valid: crate::valid_name,
-            },
-            first_files: crate::repository::first_files,
-            sandboxed: true,
-            without: &[
-                heiko_luau_plugins::names::ASK,
-                heiko_luau_plugins::names::SCHEDULE,
-            ],
-        }]
     }
 
     fn manifest(&self) -> Manifest<Self> {
@@ -749,7 +716,7 @@ fn fire(
         return;
     };
     let act = Act::Command {
-        agent: agent.name.clone(),
+        agent: agent.id,
         command: command.to_owned(),
         args: args.to_owned(),
         from: view.run.map(|run| run.id.to_string()),
@@ -757,22 +724,6 @@ fn fire(
     let sent = format!("/{command} sent to {}", agent.name);
     view.handle.act(act);
     view.handle.note(sent);
-}
-
-/// The first run the window knows of the project that is the agent
-/// `name`'s.
-pub(crate) fn conversation_of(
-    name: &str,
-    view: &ViewCx<'_, AgentsUi>,
-) -> Option<RunId> {
-    let (project, _) = view
-        .projects()
-        .find(|(_, of)| of.agent.as_deref() == Some(name))?;
-    view.runs()
-        .into_iter()
-        .map(|(run, _)| run)
-        .find(|run| run.project.as_str() == project)
-        .map(|run| run.id)
 }
 
 /// The tone of an agent's state.

@@ -3327,7 +3327,7 @@ dependencies = [
  "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
- "heiko-vcs",
+ "hex",
  "regex",
  "reqwest",
  "serde",

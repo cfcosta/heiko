@@ -15,28 +15,18 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     WatchError,
     agent_policy::AgentPolicy,
+    agents::AgentId,
     luau::LuauPackages,
     registry::HostFuture,
-    vcs::Vcs,
 };
 use serde_json::Value;
 
-use crate::{NAME, Settings};
+use crate::NAME;
 
 /// What the agents reach of the host.
 pub trait Env: Send + Sync {
     /// Asks the interface to draw the agents again.
     fn refresh(&self);
-
-    /// What the person set for `agent`.
-    fn settings(&self, agent: &str) -> Settings;
-
-    /// Saves `settings` as `agent`'s.
-    fn save_settings(
-        &self,
-        agent: &str,
-        settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
 
     /// The tokens everything in `agent`'s repository used from `since`
     /// (in seconds since the epoch) on, input, output and cached
@@ -44,7 +34,7 @@ pub trait Env: Send + Sync {
     /// what its plugins charged.
     fn used_since(
         &self,
-        agent: &str,
+        agent: AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>>;
 
@@ -123,11 +113,6 @@ pub trait Env: Send + Sync {
         Box::pin(async { Err("this host reads no MCP resources".into()) })
     }
 
-    /// Repository operations (`heiko.vcs`, ADR 0069), when bound.
-    fn vcs(&self) -> Option<Arc<dyn Vcs>> {
-        None
-    }
-
     /// Luau package compilation and evaluation (`heiko.luau-packages`,
     /// ADR 0069), when bound.
     fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
@@ -151,25 +136,15 @@ pub trait Env: Send + Sync {
 pub struct HostEnv {
     cx: ScopedHostCx,
     grants: OnceLock<ArtifactGrants>,
-    vcs: OnceLock<Arc<dyn Vcs>>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
     agent_policy: OnceLock<Arc<dyn AgentPolicy>>,
 }
 
 impl HostEnv {
-    /// The project `agent`'s repository is, once the host made it.
-    fn project_of(&self, agent: &str) -> Option<heiko_ui_plugin::ProjectId> {
-        self.cx.conversations()?.project_of(agent)
-    }
-
     pub fn new(cx: ScopedHostCx) -> Self {
         let grants = OnceLock::new();
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = grants.set(service);
-        }
-        let vcs = OnceLock::new();
-        if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
-            let _ = vcs.set(service);
         }
         let luau_packages = OnceLock::new();
         if let Some(service) =
@@ -186,7 +161,6 @@ impl HostEnv {
         Self {
             cx,
             grants,
-            vcs,
             luau_packages,
             agent_policy,
         }
@@ -196,10 +170,6 @@ impl HostEnv {
 impl Env for HostEnv {
     fn refresh(&self) {
         self.cx.refresh();
-    }
-
-    fn vcs(&self) -> Option<Arc<dyn Vcs>> {
-        self.vcs.get().cloned()
     }
 
     fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
@@ -217,39 +187,14 @@ impl Env for HostEnv {
             .unwrap_or_default()
     }
 
-    /// An agent's settings are its project's copy (ADR 0029).
-    fn settings(&self, agent: &str) -> Settings {
-        match self.project_of(agent) {
-            Some(project) => self.cx.settings_in(NAME, project.as_str()),
-            None => self.cx.settings(NAME),
-        }
-    }
-
-    fn save_settings(
-        &self,
-        agent: &str,
-        settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        let project = self.project_of(agent);
-        let agent = agent.to_owned();
-        Box::pin(async move {
-            let project = project
-                .ok_or_else(|| anyhow::anyhow!("{agent} has no project yet"))?;
-            self.cx.save_settings_in(project.as_str(), &settings).await
-        })
-    }
-
     fn used_since(
         &self,
-        agent: &str,
+        agent: AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
-        let project = self.project_of(agent);
+        let project = agent.scope();
         Box::pin(async move {
-            let Some(project) = project else {
-                return Ok(0);
-            };
-            let mut runs: Vec<String> = self
+            let runs: Vec<String> = self
                 .cx
                 .runs_of(&project)
                 .await?
@@ -257,21 +202,6 @@ impl Env for HostEnv {
                 .map(|run| run.0.to_string())
                 .collect();
             // A run's sub-agents, and theirs, are its project's too.
-            let mut seen = std::collections::BTreeSet::new();
-            while let Some(run) = runs.pop() {
-                if !seen.insert(run.clone()) {
-                    continue;
-                }
-                runs.extend(
-                    self.cx
-                        .store
-                        .subagents(&run)
-                        .await?
-                        .into_iter()
-                        .map(|child| child.id),
-                );
-            }
-            let runs: Vec<String> = seen.into_iter().collect();
             Ok(self
                 .cx
                 .store
@@ -332,9 +262,6 @@ impl Env for HostEnv {
     fn bind(&self, cx: &ScopedHostCx) {
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = self.grants.set(service);
-        }
-        if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
-            let _ = self.vcs.set(service);
         }
         if let Some(service) =
             cx.services.get::<Arc<dyn LuauPackages>>().cloned()

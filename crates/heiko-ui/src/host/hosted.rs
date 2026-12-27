@@ -216,7 +216,6 @@ impl Host {
         let conversations: Arc<dyn heiko_ui_plugin::Conversations> =
             Arc::new(super::conversations::HostConversations {
                 run_table: self.run_table.clone(),
-                catalog_state: self.catalog_state.clone(),
                 asks: self.asks.clone(),
             });
         let app: Arc<dyn heiko_ui_plugin::app::App> = self.mirror.clone();
@@ -249,10 +248,34 @@ impl Host {
         repo_ctx_of(&self.config, slot, project)
     }
 
+    fn agent_directory(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::agents::Directory>> {
+        self.provided(Services::default())
+            .get::<Arc<dyn heiko_ui_plugin::agents::Directory>>()
+            .cloned()
+    }
+
+    pub(super) fn identities(&self) -> Vec<heiko_ui_plugin::agents::Identity> {
+        self.agent_directory()
+            .map(|directory| directory.list())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn identity(
+        &self,
+        id: heiko_ui_plugin::agents::AgentId,
+    ) -> anyhow::Result<heiko_ui_plugin::agents::Identity> {
+        self.agent_directory()
+            .and_then(|directory| directory.lookup(id))
+            .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))
+    }
+
     /// Every project the host lists, each with its repositories that are
     /// open here, as plugins see them: a removed project is left out,
     /// while a 0-repository project stays listed (ADR 0076).
     pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
+        let profiles = self.identities();
         let cat = self.catalog_state();
         cat.list
             .projects
@@ -273,6 +296,7 @@ impl Host {
                     })
                     .collect(),
             })
+            .chain(profiles.iter().map(|profile| profile.context()))
             .collect()
     }
 
@@ -408,6 +432,9 @@ impl Host {
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
         let (project, without, repos) = match target {
+            entering::Target::Agent(profile) => {
+                (profile.context(), &[][..], Vec::new())
+            }
             entering::Target::Directory(project) => {
                 (project.clone(), &[][..], Vec::new())
             }

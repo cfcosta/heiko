@@ -17,6 +17,7 @@ use super::*;
 
 /// A directory needs no repository, workspace adapter, or lifecycle lock.
 pub(super) enum Target {
+    Agent(heiko_ui_plugin::agents::Identity),
     Directory(heiko_ui_plugin::ProjectCtx),
     Checkout {
         repo: RepoSlot,
@@ -52,12 +53,17 @@ impl Target {
         let dir = host.runs_dir().join(name);
         let Self::Checkout { repo, others } = self else {
             tokio::fs::create_dir_all(&dir).await?;
+            let services = Services::default()
+                .offer(names::RUN_COMMANDS, heiko_ui_plugin::RunCommands::Off);
+            let services = match self {
+                Self::Agent(profile) => {
+                    services.offer(names::ACTOR, profile.clone())
+                }
+                _ => services,
+            };
             return Ok(Resources {
                 dir,
-                services: Services::default().offer(
-                    names::RUN_COMMANDS,
-                    heiko_ui_plugin::RunCommands::Off,
-                ),
+                services,
                 plugins: Vec::new(),
                 permit: None,
             });
@@ -88,16 +94,6 @@ impl Target {
             Arc::new(ProjectWorkspace::new(root, home_ws, &mounts)?)
         };
         host.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
-        // How the run's commands start: through what the plugins give
-        // them, an environment. An agent's commands run only in its
-        // sandbox: without one, its runs have no commands (ADR 0037).
-        let agent = host
-            .config
-            .kind_of(&repo.path)
-            .filter(|(_, kind)| kind.sandboxed)
-            .map(|_| heiko_ui_plugin::AgentName::try_from(repo.name.clone()))
-            .transpose()
-            .map_err(anyhow::Error::msg)?;
         let commands = match host.launcher_of(repo).await {
             // A command at the project workspace's root starts as one in
             // its first repository's mount would (ADR 0076).
@@ -116,7 +112,6 @@ impl Target {
                     },
                 ))
             }
-            None if agent.is_some() => heiko_ui_plugin::RunCommands::Off,
             None => heiko_ui_plugin::RunCommands::Direct,
         };
         // What a run's workspace offers its plugins: the turn hooks, its
@@ -126,9 +121,6 @@ impl Target {
             .offer(names::TURN_HOOKS, workspace.turns())
             .offer(names::RUN_REPOS, repos)
             .offer(names::RUN_COMMANDS, commands);
-        if let Some(agent) = agent {
-            services = services.offer(names::AGENT_NAME, agent);
-        }
         if let Some(source) = workspace.tree_source() {
             services = services.offer(names::REPO_TREE, source);
         }

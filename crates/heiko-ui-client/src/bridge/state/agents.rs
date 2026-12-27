@@ -31,8 +31,7 @@ pub struct AgentOverviewRow {
     pub allowance_lit: u32,
     pub allowance_total: u32,
     pub allowance_hot: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
+    pub project_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_run_id: Option<String>,
     pub has_chat: bool,
@@ -51,6 +50,7 @@ pub struct AgentsOverviewState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentNoticeRow {
+    pub agent_name: String,
     pub agent: String,
     pub notice_id: String,
     pub revision: String,
@@ -100,6 +100,7 @@ pub struct AgentVersionRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentPanelState {
+    pub agent_name: String,
     pub revision: String,
     pub run_id: String,
     pub agent: String,
@@ -155,6 +156,7 @@ pub struct AgentScheduledRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentWakesState {
+    pub agent_name: String,
     pub revision: String,
     pub placement: &'static str,
     pub agent: String,

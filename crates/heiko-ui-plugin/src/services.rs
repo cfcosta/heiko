@@ -29,8 +29,8 @@ pub mod names {
     /// Wakes a run that waits ([`crate::RunWake`]).
     pub const RUN_WAKE: &str = "heiko.run-wake";
     /// The named agent this run acts for
-    /// ([`crate::AgentName`]).
-    pub const AGENT_NAME: &str = "heiko.agent-name";
+    /// ([`crate::agents::Identity`]).
+    pub const ACTOR: &str = "heiko.actor";
     /// That the run executes through an external CLI agent runtime
     /// ([`crate::ExternalRun`]).
     pub const EXTERNAL_AGENT: &str = "heiko.external-agent";
@@ -62,6 +62,8 @@ pub mod names {
     /// Autonomous agent orchestration policy
     /// (`Arc<dyn crate::agent_policy::AgentPolicy>`, ADR 0070).
     pub const AGENT_POLICY: &str = "heiko.agent-policy";
+    /// Local agent directory for dispatch (`Arc<dyn crate::agents::Directory>`).
+    pub const AGENT_DIRECTORY: &str = "heiko.agent-directory";
     /// Autonomous agent runtime control bridge
     /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
     pub const AGENTS: &str = "heiko.agents";
@@ -74,14 +76,14 @@ pub mod names {
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 24] = [
+    pub const ALL: [&str; 25] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
         TURN_HOOKS,
         RUN_COMMANDS,
         RUN_WAKE,
-        AGENT_NAME,
+        ACTOR,
         EXTERNAL_AGENT,
         REPO_LAUNCHER,
         CONVERSATIONS,
@@ -96,6 +98,7 @@ pub mod names {
         CLIENT_SERVICES,
         AGENT_POLICY,
         AGENTS,
+        AGENT_DIRECTORY,
         ARTIFACTS,
         REPO_TREE,
         INFER_PLUGINS,

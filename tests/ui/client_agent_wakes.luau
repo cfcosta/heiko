@@ -14,14 +14,14 @@ local function seed_projects()
 	return {
 		{ id = "home", name = "Home", repos = empty, hidden = false },
 		{
-			id = "proj-alpha",
+			id = fixtures.scope("alpha"),
 			name = "alpha",
 			repos = empty,
 			hidden = false,
 			plugins = { ["heiko-agents"] = { agent = "alpha" } },
 		},
 		{
-			id = "proj-beta",
+			id = fixtures.scope("beta"),
 			name = "beta",
 			repos = empty,
 			hidden = false,
@@ -59,6 +59,7 @@ end
 
 local function agent_entry(name, chat, triggers, scheduled)
 	return {
+		id = fixtures.actor(name),
 		name = name,
 		purpose = "Agent " .. name,
 		status = { state = "waiting" },
@@ -130,8 +131,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					{ scheduled_entry("daily-digest", "Beta digest", 1700000600, true) }
 				),
 			})
-			app:host_update({ Run = make_run("run-alpha", "proj-alpha") })
-			app:host_update({ Run = make_run("run-beta", "proj-beta") })
+			app:host_update({ Run = make_run("run-alpha", fixtures.scope("alpha")) })
+			app:host_update({ Run = make_run("run-beta", fixtures.scope("beta")) })
 			app:take_events()
 
 			require_client_root(app)
@@ -181,7 +182,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(events[1].PluginAct.action, {
 				act = "unschedule",
-				agent = "beta",
+				agent = fixtures.actor("beta"),
 				name = "daily-digest",
 			})
 			local req_id = events[1].PluginAct.request
@@ -242,7 +243,7 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 			{ scheduled_entry("daily-digest", "Original beta digest", 1700000600, true) }
 		),
 	})
-	app:host_update({ Run = make_run("run-beta", "proj-beta") })
+	app:host_update({ Run = make_run("run-beta", fixtures.scope("beta")) })
 	app:take_events()
 
 	local open_beta = find_row_button(app, "beta", "Open beta", min_x)

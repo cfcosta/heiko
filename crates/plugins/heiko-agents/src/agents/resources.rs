@@ -35,12 +35,12 @@ impl Agents {
 
     pub(super) async fn run_watch(
         self,
-        agent: String,
+        agent: AgentId,
         trigger: String,
         kind: Resource,
         status: watchers::Status,
     ) {
-        let (agent, trigger, kind) = (agent.as_str(), trigger.as_str(), &kind);
+        let (trigger, kind) = (trigger.as_str(), &kind);
         let (first, longest) = self.0.resources.waits;
         let mut failures = 0;
         loop {
@@ -76,7 +76,7 @@ impl Agents {
             let wait = wait.unwrap_or_else(|| {
                 stream::backoff(failures, first, longest, None)
             });
-            let checkout = self.0.root.join(agent);
+            let checkout = self.0.root.join(agent.to_string());
             let changed = async {
                 if unsupported {
                     self.0.env.server_changed(&checkout, &kind.server).await;
@@ -96,13 +96,13 @@ impl Agents {
     /// watches, `failures` starts over.
     async fn watch_once(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         kind: &Resource,
         status: &watchers::Status,
         failures: &mut u32,
     ) -> Result<(), WatchError> {
-        let checkout = self.0.root.join(agent);
+        let checkout = self.0.root.join(agent.to_string());
         let mut watch = self
             .0
             .env
@@ -136,7 +136,7 @@ impl Agents {
     /// on.
     async fn read_watched(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         kind: &Resource,
         checkout: &Path,

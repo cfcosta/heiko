@@ -1040,6 +1040,9 @@ impl Host {
                 .retain(|id| repos.iter().any(|repo| &repo.id == id));
             projects.push(project);
         }
+        for profile in self.identities() {
+            projects.push(self.project_entry(&profile.id.scope()).await);
+        }
         // The plugins with their UI, with their data and settings.
         let (registered, plugin_data, plugin_settings) =
             self.registered_catalog().await;
@@ -1129,6 +1132,17 @@ impl Host {
             turn end (supports `role=notes` for working ledgers).";
         let is_external = self.is_external_model(&choice.model);
         let mut instructions = registered.instructions();
+        if let entering::Target::Agent(profile) = target {
+            anyhow::ensure!(
+                !is_external,
+                "An autonomous session needs an in-process model"
+            );
+            instructions.push_str(&format!(
+                "\n\nYour name is {}. Your purpose is {}.",
+                profile.name.as_str(),
+                profile.purpose.as_str()
+            ));
+        }
         if !is_external {
             instructions.push_str("\n\n");
             instructions.push_str(clm_notice);
@@ -1164,13 +1178,18 @@ impl Host {
             .map(|option| option.context)
             .or_else(|| find(&choice.model).map(|model| model.context_window));
         let tracking = self.tracking(&mut run, issue.as_deref());
+        let owner = match target {
+            entering::Target::Agent(profile) => {
+                heiko_ui_plugin::SessionOwner::Agent(profile.id)
+            }
+            _ => heiko_ui_plugin::SessionOwner::Local(run.project.id.clone()),
+        };
         let start = HostRecord {
-            project: run.project.id.clone(),
             repos: run.repos.iter().map(|repo| repo.id.clone()).collect(),
             issue: issue.clone(),
             access: Some(models.provider_label_for(&choice.model).to_owned()),
             workspace: Some(dir.display().to_string()),
-            ..HostRecord::default()
+            ..HostRecord::new(owner)
         };
         let agent = for_model(
             self.base.clone().instructions(instructions),
@@ -1216,6 +1235,27 @@ impl Host {
         self.start_on(prompt, choice, repo, None).await
     }
 
+    /// Start independent work with the profile and grants resolved now.
+    pub async fn start_as(
+        &self,
+        prompt: impl Into<Prompt>,
+        choice: &ModelChoice,
+        id: heiko_ui_plugin::agents::AgentId,
+        issue: Option<String>,
+    ) -> anyhow::Result<RunView> {
+        let profile = self.identity(id)?;
+        if let Some(issue) = &issue {
+            self.ensure_issue_in(&id.scope(), issue).await?;
+        }
+        self.start_session(
+            prompt.into(),
+            choice,
+            entering::Target::Agent(profile),
+            issue,
+        )
+        .await
+    }
+
     /// Starts a run in `project` (ADR 0076): mounts all repositories of
     /// `project` side-by-side in `<runs>/<ws>/<repo>/`, or runs in a plain
     /// workspace when `project` has 0 repositories.
@@ -1227,6 +1267,13 @@ impl Host {
         issue: Option<String>,
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
+        if let Some(profile) = self
+            .identities()
+            .into_iter()
+            .find(|profile| profile.id.scope() == *project)
+        {
+            return self.start_as(prompt, choice, profile.id, issue).await;
+        }
         let first_repo = {
             let cat = self.catalog_state();
             let list = &cat.list;
@@ -1261,14 +1308,22 @@ impl Host {
     /// Reopen the exact resources recorded for this session. A missing
     /// checkout must never turn a checkout session into a directory.
     async fn target_of(&self, run: &RunId) -> anyhow::Result<entering::Target> {
-        if let Some(start) = stored_start(&self.store, &run.0).await
-            && start.repos.is_empty()
-        {
-            let project =
-                self.project_ctx(&start.project).ok_or_else(|| {
-                    anyhow::anyhow!("No project {}", start.project.as_str())
-                })?;
-            return Ok(entering::Target::Directory(project));
+        let start = stored_start(&self.store, &run.0)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
+        match start.owner {
+            heiko_ui_plugin::SessionOwner::Agent(id) => {
+                return Ok(entering::Target::Agent(self.identity(id)?));
+            }
+            heiko_ui_plugin::SessionOwner::Local(project)
+                if start.repos.is_empty() =>
+            {
+                let ctx = self
+                    .project_ctx(&project)
+                    .ok_or_else(|| anyhow::anyhow!("No owner {project}"))?;
+                return Ok(entering::Target::Directory(ctx));
+            }
+            heiko_ui_plugin::SessionOwner::Local(_) => {}
         }
         let repo = self.slot_of_run(run).await?;
         let others = self.others_of(run, &repo).await;

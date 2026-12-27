@@ -22,6 +22,7 @@ host = [
   "dep:heiko-ui-client",
   "dep:reqwest",
   "dep:sha2",
+  "dep:hex",
   "dep:tokio",
   "dep:tokio-tungstenite",
   "dep:tokio-util",
@@ -60,6 +61,7 @@ heiko-net = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 # What an `mcp` trigger read last, as a digest.
 sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["net"] }
 # Websocket streams.
 tokio-tungstenite = { workspace = true, optional = true }
@@ -72,7 +74,6 @@ heiko-luau-plugins.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
-heiko-vcs.workspace = true
 regex.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = [

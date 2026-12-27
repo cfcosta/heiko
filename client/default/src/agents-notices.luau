@@ -124,7 +124,7 @@ local function render_notice(
 
 	local head = ui.style(
 		ui.row({
-			kit.body(row.agent, kind_tone),
+			kit.body(row.agent_name, kind_tone),
 			ui.badge(kind_label, row.kind ~= "note"),
 		}),
 		{ spacing = "small" }

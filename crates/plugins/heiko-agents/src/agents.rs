@@ -22,12 +22,15 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context;
 use heiko_ui_plugin::{
+    AgentName,
     By,
     PluginHost,
     ScopedHostCx,
     Turn,
     agent_policy::{AgentPolicy, BatchEvent, BatchInput, DeliveryInput},
+    agents::{AgentId, Directory, Identity},
     luau::long_string,
 };
 use serde_json::{Value, json};
@@ -41,7 +44,6 @@ use crate::{
     NAME,
     Overview,
     ROOT,
-    SKILL,
     SecretState,
     Settings,
     Status,
@@ -52,6 +54,7 @@ use crate::{
     event::{Event, Kind},
     poll::{self, Polled},
     registry::{Read, Registry},
+    roster::Roster,
     state::{Kept, Store},
 };
 
@@ -93,14 +96,15 @@ struct Inner {
     data: PathBuf,
     /// Where agent definitions are stored.
     root: PathBuf,
+    roster: Roster,
     registry: Registry,
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
     store: Arc<Store>,
     /// The tokens each agent used today, as last counted, and when.
-    used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
+    used: std::sync::Mutex<BTreeMap<AgentId, (u64, i64)>>,
     /// The polls going now, by agent and trigger.
-    polling: Jobs<(String, String)>,
+    polling: Jobs<(AgentId, String)>,
     /// The polls' tasks.
     tasks: Mutex<JoinSet<()>>,
     /// Where each agent's home is kept, one directory each.
@@ -113,7 +117,7 @@ struct Inner {
     /// The MCP resources watched, by agent and trigger.
     resources: watchers::WatcherPool<crate::Resource>,
     shutdown: CancellationToken,
-    ticking: Jobs<String>,
+    ticking: Jobs<AgentId>,
 }
 
 /// How long a stream's changes to what is kept of its agent may wait
@@ -130,7 +134,8 @@ impl PluginHost for Agents {
             Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
             bwrap,
-        );
+        )
+        .await?;
         // Its repositories' MCP servers connect without the person and
         // start only in its sandbox (ADR 0037). Offered weakly so
         // `ScopedHostCx::unattended` does not form a reference cycle with
@@ -138,15 +143,6 @@ impl PluginHost for Agents {
         if let Some(unattended) = cx.unattended() {
             unattended.offer(Arc::new(agents.downgrade()));
         }
-        let watcher = agents.registry().clone();
-        let cancel = agents.0.shutdown.clone();
-        cx.runtime.spawn(async move {
-            cancel.run_until_cancelled(watcher.watch()).await;
-        });
-        let ticker = agents.worker();
-        cx.runtime.spawn(async move {
-            ticker.0.shutdown.run_until_cancelled(ticker.drive()).await;
-        });
         Ok(agents)
     }
 }
@@ -180,7 +176,7 @@ impl Agents {
         checkout: &std::path::Path,
     ) -> Option<heiko_ui_plugin::UnattendedRepo> {
         let agent = self.agent_at(checkout)?;
-        let sandbox = match self.sandbox(&agent, checkout) {
+        let sandbox = match self.sandbox(agent) {
             Some(sandbox) => Ok(heiko_ui_plugin::RepoLauncher {
                 launcher: Arc::new(sandbox),
                 dir: checkout.to_owned(),
@@ -194,14 +190,16 @@ impl Agents {
 
     /// Binds services provided by other plugins once `HostHalf::provide`
     /// has run (`HostHalf::resume`).
-    pub(crate) fn bind(&self, cx: &ScopedHostCx) {
+    pub(crate) async fn bind(&self, cx: &ScopedHostCx) {
         self.0.env.bind(cx);
-        if let Some(vcs) = self.0.env.vcs() {
-            self.0.registry.bind_vcs(vcs);
-        }
         if let Some(luau) = self.0.env.luau_packages() {
             self.0.registry.bind_luau(luau);
         }
+        self.0.registry.restore().await;
+        let ticker = self.worker();
+        cx.runtime.spawn(async move {
+            ticker.0.shutdown.run_until_cancelled(ticker.drive()).await;
+        });
     }
 
     /// Live models offered by signed-in providers.
@@ -221,42 +219,47 @@ impl Agents {
     /// The agents under `data/agents`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
     /// the registry's scans are called.
-    pub fn at(
+    pub async fn at(
         data: PathBuf,
         dir: PathBuf,
         env: Arc<dyn Env>,
         clock: Arc<dyn Clock>,
-    ) -> Self {
-        Self::at_with_bwrap(
+    ) -> anyhow::Result<Self> {
+        let agents = Self::at_with_bwrap(
             data,
             dir,
             env,
             clock,
-            crate::sandbox::usable_bwrap(),
+            crate::sandbox::usable_bwrap_async().await,
         )
+        .await?;
+        agents.0.registry.restore().await;
+        Ok(agents)
     }
 
-    fn at_with_bwrap(
+    async fn at_with_bwrap(
         data: PathBuf,
         dir: PathBuf,
         env: Arc<dyn Env>,
         clock: Arc<dyn Clock>,
         bwrap: Result<PathBuf, String>,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let root = data.join(ROOT);
+        let roster = Roster::open(dir.join("roster.json")).await?;
         let store = Arc::new(Store::at(dir.join("agents")));
         let refresher = env.clone();
         let registry = Registry::at(
-            root.clone(),
+            dir.join("packages"),
+            roster.clone(),
             store.clone(),
-            env.vcs(),
             env.luau_packages(),
             clock.clone(),
             move || refresher.refresh(),
         );
         let shutdown = CancellationToken::new();
-        Self(
+        Ok(Self(
             Arc::new(Inner {
+                roster,
                 data,
                 root,
                 registry,
@@ -274,7 +277,7 @@ impl Agents {
                 ticking: Jobs::default(),
             }),
             Some(Arc::new(shutdown.drop_guard())),
-        )
+        ))
     }
 
     /// The same agents, their commands run in `bwrap`, or with no
@@ -290,17 +293,10 @@ impl Agents {
     /// What the commands of the repository at `checkout` run in, when it
     /// is an agent's: its sandbox, or nothing when there is no `bwrap`
     /// that can make one (its runs then have no `exec_command`).
-    pub fn sandbox(
-        &self,
-        name: &str,
-        checkout: &std::path::Path,
-    ) -> Option<crate::sandbox::Sandbox> {
-        if checkout.parent() != Some(self.0.root.as_path()) {
-            return None;
-        }
+    pub fn sandbox(&self, agent: AgentId) -> Option<crate::sandbox::Sandbox> {
         Some(crate::sandbox::Sandbox {
             bwrap: self.0.bwrap.clone().ok()?,
-            home: self.0.homes.join(name),
+            home: self.0.homes.join(agent.to_string()),
         })
     }
 
@@ -350,13 +346,13 @@ impl Agents {
             let mut tasks = self.0.tasks.lock().await;
             while tasks.try_join_next().is_some() {}
         }
-        let roster = self.0.registry.agents().await;
+        let roster = self.0.registry.agents();
         self.0.streams.retain_agents(&roster);
         self.0.resources.retain_agents(&roster);
         for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {
-                match agents.tick_agent(&name, read, now).await {
+                match agents.tick_agent(name, read, now).await {
                     Ok(true) => agents.0.env.refresh(),
                     Ok(false) => {}
                     Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
@@ -367,7 +363,7 @@ impl Agents {
 
     async fn tick_agent(
         &self,
-        name: &str,
+        name: AgentId,
         read: Read,
         now: i64,
     ) -> anyhow::Result<bool> {
@@ -376,9 +372,9 @@ impl Agents {
         let mut schedules = BTreeMap::new();
         let mut polls = BTreeMap::new();
         for trigger in read
-            .live
+            .live()
             .into_iter()
-            .flat_map(|live| live.declared.triggers)
+            .flat_map(|live| live.declared.triggers.iter().cloned())
         {
             match trigger.kind {
                 TriggerKind::Stream(stream) => {
@@ -437,8 +433,13 @@ impl Agents {
             self.0
                 .resources
                 .reconcile(self, name, resources, Self::run_watch);
-        let counted =
-            self.0.used.lock().expect("not poisoned").get(name).copied();
+        let counted = self
+            .0
+            .used
+            .lock()
+            .expect("not poisoned")
+            .get(&name)
+            .copied();
         if counted.is_none_or(|(_, at)| now.saturating_sub(at) >= USE_FOR) {
             let before = counted.map(|(used, _)| used);
             changed |= Some(self.count_used(name, now).await) != before;
@@ -458,7 +459,7 @@ impl Agents {
     /// The event and its sequence number must reach disk together.
     async fn enqueue_seq(
         &self,
-        agent: &str,
+        agent: AgentId,
         make: impl FnOnce(u64) -> Event,
     ) -> anyhow::Result<()> {
         self.0
@@ -480,11 +481,15 @@ impl Agents {
         while tasks.join_next().await.is_some() {}
     }
 
-    async fn start_polls(&self, agent: &str, due: Vec<(String, crate::Poll)>) {
+    async fn start_polls(
+        &self,
+        agent: AgentId,
+        due: Vec<(String, crate::Poll)>,
+    ) {
         if !due.is_empty() {
             let mut tasks = self.0.tasks.lock().await;
             for (trigger, kind) in due {
-                let key = (agent.to_owned(), trigger);
+                let key = (agent, trigger);
                 let agents = self.worker();
                 self.0.polling.start(
                     &mut tasks,
@@ -494,7 +499,7 @@ impl Agents {
                             .0
                             .shutdown
                             .run_until_cancelled(
-                                agents.run_poll(&agent, &trigger, &kind),
+                                agents.run_poll(agent, &trigger, &kind),
                             )
                             .await;
                     },
@@ -505,15 +510,20 @@ impl Agents {
 
     /// Polls `agent`'s `trigger` once: queues what it found that is new,
     /// or keeps why it failed.
-    async fn run_poll(&self, agent: &str, trigger: &str, kind: &crate::Poll) {
+    async fn run_poll(
+        &self,
+        agent: AgentId,
+        trigger: &str,
+        kind: &crate::Poll,
+    ) {
         let result = match &kind.poll {
             crate::PollSource::Tool { name: tool, args } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
-                let checkout = self.0.root.join(agent);
+                let checkout = self.0.root.join(agent.to_string());
                 self.0.env.call_tool(&checkout, tool, args).await
             }
             crate::PollSource::Http(spec) => {
-                self.0.env.fetch(agent, spec.clone()).await
+                self.0.env.fetch(&agent.to_string(), spec.clone()).await
             }
         };
         let items = match result {
@@ -552,7 +562,7 @@ impl Agents {
     /// `trigger`, as its live version's `key` and `items` read them.
     async fn poll_items(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         result: &Value,
     ) -> Result<Vec<(String, Value)>, String> {
@@ -560,7 +570,6 @@ impl Agents {
             .0
             .registry
             .live(agent)
-            .await
             .ok_or("no version of it is live")?;
         let result = result.to_string();
         if result.len() > heiko_net::http::MAX_JSON_BYTES {
@@ -575,14 +584,19 @@ impl Agents {
         );
         let found = live
             .package
-            .evaluate(agent, script, ITEMS_LIMIT, CancellationToken::new())
+            .evaluate(
+                &agent.to_string(),
+                script,
+                ITEMS_LIMIT,
+                CancellationToken::new(),
+            )
             .await?;
         poll::items(found)
     }
 
     /// Counts the tokens `agent` used today: everything in its
     /// repository since the host's local midnight.
-    async fn count_used(&self, agent: &str, now: i64) -> u64 {
+    async fn count_used(&self, agent: AgentId, now: i64) -> u64 {
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let used = match self.0.env.used_since(agent, since).await {
             Ok(used) => used,
@@ -593,7 +607,7 @@ impl Agents {
                     .used
                     .lock()
                     .expect("not poisoned")
-                    .get(agent)
+                    .get(&agent)
                     .map_or(0, |(used, _)| *used);
             }
         };
@@ -601,7 +615,7 @@ impl Agents {
             .used
             .lock()
             .expect("not poisoned")
-            .insert(agent.to_owned(), (used, now));
+            .insert(agent, (used, now));
         used
     }
 
@@ -611,7 +625,7 @@ impl Agents {
     /// cannot be kept stays, and the message cuts it.
     async fn keep_large(
         &self,
-        agent: &str,
+        agent: AgentId,
         chat: &str,
         mut events: Vec<Event>,
     ) -> Vec<Event> {
@@ -642,9 +656,35 @@ impl Agents {
         events
     }
 
+    /// The UI and a timer can ask to open the agent at the same time.
+    /// Only opening a session waits, so incoming events still get through.
+    pub async fn chat(&self, agent: AgentId) -> anyhow::Result<String> {
+        anyhow::ensure!(
+            self.0.roster.lookup(agent).is_some(),
+            "unknown agent {agent}"
+        );
+        let conversations = self
+            .0
+            .env
+            .conversations()
+            .context("this host makes no chats")?;
+        let slot = self.0.store.slot(agent);
+        let _opening = slot.opening.lock().await;
+        let known = self.0.store.read(agent, |kept| kept.chat.clone()).await?;
+        let run = conversations.chat(agent, known.as_deref()).await?;
+        if known.as_ref() != Some(&run) {
+            self.0
+                .store
+                .update(agent, |kept| kept.chat = Some(run.clone()))
+                .await?;
+            self.0.env.refresh();
+        }
+        Ok(run)
+    }
+
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
-    async fn deliver(&self, agent: &str, now: i64) -> anyhow::Result<bool> {
+    async fn deliver(&self, agent: AgentId, now: i64) -> anyhow::Result<bool> {
         let queued = self
             .0
             .store
@@ -671,7 +711,8 @@ impl Agents {
             .as_deref()
             .is_some_and(|chat| conversations.running(chat));
         let used = self.count_used(agent, now).await;
-        let settings = self.0.env.settings(agent);
+        let settings =
+            self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
         let policy = match self.policy() {
             Ok(policy) => policy,
@@ -711,7 +752,7 @@ impl Agents {
         let batch = self.0.store.read(agent, |kept| kept.queue.clone()).await?;
         // The chat it talks in, made for its first turn: the artifacts
         // of the batch are kept for it.
-        let chat = match conversations.chat(agent, chat.as_deref()).await {
+        let chat = match self.chat(agent).await {
             Ok(chat) => chat,
             Err(error) => {
                 eprintln!("{NAME}: {agent}'s chat is not there: {error:#}");
@@ -724,10 +765,6 @@ impl Agents {
                 return Ok(true);
             }
         };
-        self.0
-            .store
-            .update(agent, |kept| kept.chat = Some(chat.clone()))
-            .await?;
         let events = self.keep_large(agent, &chat, batch.clone()).await;
         let formatted = match policy
             .format_batch(BatchInput {
@@ -791,8 +828,16 @@ impl Agents {
     }
 
     /// What the person set for `agent`: its model, effort and cap.
-    pub fn settings_of(&self, agent: &str) -> Settings {
-        self.0.env.settings(agent)
+    pub fn roster(&self) -> &Roster {
+        &self.0.roster
+    }
+    pub fn identity(&self, name: &str) -> anyhow::Result<Identity> {
+        let name =
+            AgentName::try_from(name.to_owned()).map_err(anyhow::Error::msg)?;
+        self.0
+            .roster
+            .named(&name)
+            .with_context(|| format!("No agent {} is live", name.as_str()))
     }
 
     /// The agents as every interface shows them.
@@ -805,23 +850,31 @@ impl Agents {
         let policy = self.policy();
         let live_models = self.live_models();
         let mut agents = Vec::new();
-        for (name, read) in self.0.registry.agents().await {
-            let settings = self.0.env.settings(&name);
+        for (name, read) in self.0.registry.agents() {
+            let profile = self
+                .0
+                .roster
+                .lookup(name)
+                .expect("agents belong to the roster");
+            let settings = self.0.roster.settings(name).expect("registered");
             let (kept, inbox_error) =
-                match self.0.store.read(&name, Clone::clone).await {
+                match self.0.store.read(name, Clone::clone).await {
                     Ok(kept) => (kept, None),
                     Err(e) => (Kept::default(), Some(format!("{e:#}"))),
                 };
             // Names only: the values stay in its store.
-            let stored =
-                self.0.env.secrets(&name).names().await.unwrap_or_else(
-                    |error| {
-                        eprintln!(
-                            "{NAME}: cannot read {name}'s secret store: {error}"
-                        );
-                        Vec::new()
-                    },
-                );
+            let stored = self
+                .0
+                .env
+                .secrets(&name.to_string())
+                .names()
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!(
+                        "{NAME}: cannot read {name}'s secret store: {error}"
+                    );
+                    Vec::new()
+                });
             let used = self
                 .0
                 .used
@@ -860,36 +913,36 @@ impl Agents {
                 }
                 (Err(error), None) => Err(error.clone()),
             };
-            let (cap, status) = match (&read.live, &read.error, policy_decision)
-            {
-                (None, Some(error), Ok(decision)) => (
-                    decision.cap_today,
-                    Status::Broken {
-                        error: error.clone(),
-                    },
-                ),
-                (None, Some(error), Err(_)) => (
-                    settings.cap_on(&day),
-                    Status::Broken {
-                        error: error.clone(),
-                    },
-                ),
-                (_, _, Err(error)) => {
-                    (settings.cap_on(&day), Status::Broken { error })
-                }
-                (_, _, Ok(decision)) => {
-                    let status = match decision.status.as_str() {
-                        "paused" => Status::Paused,
-                        "working" => Status::Working,
-                        "at_cap" => Status::AtCap,
-                        _ => Status::Waiting,
-                    };
-                    (decision.cap_today, status)
-                }
-            };
+            let (cap, status) =
+                match (read.live(), read.error(), policy_decision) {
+                    (None, Some(error), Ok(decision)) => (
+                        decision.cap_today,
+                        Status::Broken {
+                            error: error.to_owned(),
+                        },
+                    ),
+                    (None, Some(error), Err(_)) => (
+                        settings.cap_on(&day),
+                        Status::Broken {
+                            error: error.to_owned(),
+                        },
+                    ),
+                    (_, _, Err(error)) => {
+                        (settings.cap_on(&day), Status::Broken { error })
+                    }
+                    (_, _, Ok(decision)) => {
+                        let status = match decision.status.as_str() {
+                            "paused" => Status::Paused,
+                            "working" => Status::Working,
+                            "at_cap" => Status::AtCap,
+                            _ => Status::Waiting,
+                        };
+                        (decision.cap_today, status)
+                    }
+                };
             let triggers = read
-                .live
-                .iter()
+                .live()
+                .into_iter()
                 .flat_map(|live| &live.declared.triggers)
                 .map(|declared| Trigger {
                     name: declared.name.clone(),
@@ -924,17 +977,15 @@ impl Agents {
                         TriggerKind::Mcp(_) => Some(&watching),
                         _ => None,
                     }
-                    .map(|open| {
-                        open.contains(&(name.clone(), declared.name.clone()))
-                    }),
+                    .map(|open| open.contains(&(name, declared.name.clone()))),
                 })
                 .collect();
             let mut scheduled: Vec<_> =
                 kept.scheduled.values().cloned().collect();
             scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
             let secrets = read
-                .live
-                .iter()
+                .live()
+                .into_iter()
                 .flat_map(|live| &live.declared.secrets)
                 .map(|secret| SecretState {
                     name: secret.clone(),
@@ -947,8 +998,9 @@ impl Agents {
                 sandbox: self.sandbox_problem(),
                 notices: kept.notices.clone(),
                 scheduled,
-                name,
-                purpose: read.purpose.clone(),
+                id: name,
+                name: profile.name.as_str().to_owned(),
+                purpose: profile.purpose.as_str().to_owned(),
                 status,
                 triggers,
                 versions: read.versions.clone(),
@@ -960,6 +1012,7 @@ impl Agents {
                 effort: settings.effort().to_owned(),
             });
         }
+        agents.sort_by(|a, b| a.name.cmp(&b.name));
         let models: Vec<String> =
             live_models.iter().map(|m| m.id.clone()).collect();
         let default_model = (!live_models.is_empty())
@@ -974,6 +1027,12 @@ impl Agents {
     /// Carries out what the interface asked.
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
         let now = self.0.clock.now();
+        if let Some(id) = act.target() {
+            anyhow::ensure!(
+                self.0.roster.lookup(id).is_some(),
+                "unknown agent {id}"
+            );
+        }
         match act {
             Act::Create {
                 name,
@@ -983,72 +1042,85 @@ impl Agents {
                 window_secs,
                 servers,
             } => {
-                self.create(
-                    &name,
-                    &purpose,
-                    model,
-                    daily_cap,
-                    window_secs,
-                    &servers,
-                )
-                .await?;
-                return Ok(Some(json!({ "repo": name })));
+                let defaults = Settings::default();
+                let settings = Settings {
+                    model: model.filter(|s| !s.trim().is_empty()),
+                    daily_cap: daily_cap.unwrap_or(defaults.daily_cap),
+                    window_secs: window_secs.unwrap_or(defaults.window_secs),
+                    ..defaults
+                };
+                let profile = self
+                    .0
+                    .roster
+                    .create(name, purpose, servers, settings)
+                    .await?;
+                self.0.env.refresh();
+                return Ok(Some(json!({"agent":profile.name,"id":profile.id})));
+            }
+            Act::Chat { agent } => {
+                return Ok(Some(json!({"run":self.chat(agent).await?})));
+            }
+            Act::Rename { agent, name } => {
+                self.0.roster.rename(agent, name).await?
+            }
+            Act::Install { agent, files } => {
+                let version = self.0.registry.install(agent, files).await?;
+                return Ok(Some(serde_json::to_value(version)?));
             }
             Act::AllowMore { agent } => {
                 let day = clock::day(self.0.clock.as_ref(), now);
-                let mut settings = self.0.env.settings(&agent);
-                let more = settings.daily_cap;
-                if settings.extra_day.as_deref() == Some(day.as_str()) {
-                    settings.extra_today =
-                        settings.extra_today.saturating_add(more);
-                } else {
-                    settings.extra_day = Some(day);
-                    settings.extra_today = more;
-                }
-                self.0.env.save_settings(&agent, settings).await?;
+                self.0
+                    .roster
+                    .update_settings(agent, move |settings| {
+                        let more = settings.daily_cap;
+                        if settings.extra_day.as_deref() == Some(day.as_str()) {
+                            settings.extra_today =
+                                settings.extra_today.saturating_add(more);
+                        } else {
+                            settings.extra_day = Some(day);
+                            settings.extra_today = more;
+                        }
+                    })
+                    .await?;
             }
             Act::SetSecret { agent, name, value } => {
-                anyhow::ensure!(
-                    crate::valid_name(&agent),
-                    "`{agent}` cannot name an agent"
-                );
                 anyhow::ensure!(
                     heiko_net::secrets::valid_name(&name),
                     "`{name}` cannot name a secret: letters, digits, `_`, `-` and `.`"
                 );
-                self.0.env.secrets(&agent).set(&name, &value).await?;
+                self.0
+                    .env
+                    .secrets(&agent.to_string())
+                    .set(&name, &value)
+                    .await?;
             }
             Act::RemoveSecret { agent, name } => {
-                anyhow::ensure!(
-                    crate::valid_name(&agent),
-                    "`{agent}` cannot name an agent"
-                );
-                self.0.env.secrets(&agent).remove(&name).await?;
+                self.0.env.secrets(&agent.to_string()).remove(&name).await?;
             }
             Act::Answer {
                 agent,
                 notice,
                 answer,
-            } => self.answer(&agent, &notice, &answer).await?,
+            } => self.answer(agent, &notice, &answer).await?,
             Act::Dismiss { agent, notice } => {
-                self.dismiss(&agent, &notice).await?;
+                self.dismiss(agent, &notice).await?;
             }
             Act::Unschedule { agent, name } => {
                 anyhow::ensure!(
-                    self.unschedule(&agent, &name).await?,
+                    self.unschedule(agent, &name).await?,
                     "{agent} has nothing scheduled as {name}"
                 );
             }
             Act::Pause { agent } => {
                 self.0
                     .store
-                    .update(&agent, |kept| kept.paused = true)
+                    .update(agent, |kept| kept.paused = true)
                     .await?;
             }
             Act::Resume { agent } => {
                 self.0
                     .store
-                    .update(&agent, |kept| {
+                    .update(agent, |kept| {
                         kept.paused = false;
                         kept.retry_at = None;
                     })
@@ -1060,10 +1132,9 @@ impl Agents {
                 args,
                 from,
             } => {
-                let live =
-                    self.0.registry.live(&agent).await.ok_or_else(|| {
-                        anyhow::anyhow!("{agent} has no version that loads yet")
-                    })?;
+                let live = self.0.registry.live(agent).ok_or_else(|| {
+                    anyhow::anyhow!("{agent} has no version that loads yet")
+                })?;
                 let trigger = live
                     .declared
                     .triggers
@@ -1079,7 +1150,7 @@ impl Agents {
                         anyhow::anyhow!("{agent} has no command /{command}")
                     })?;
                 let trigger_name = trigger.name.clone();
-                self.enqueue_seq(&agent, |seq| Event {
+                self.enqueue_seq(agent, |seq| Event {
                     trigger: trigger_name,
                     kind: Kind::Command,
                     id: format!("cmd:{now:x}-{seq:x}"),
@@ -1092,73 +1163,4 @@ impl Agents {
         self.0.env.refresh();
         Ok(None)
     }
-
-    /// Makes the agent `name`, keeps what the person set for it, and
-    /// starts its conversation with their words, as theirs.
-    async fn create(
-        &self,
-        name: &str,
-        purpose: &str,
-        model: Option<String>,
-        daily_cap: Option<u64>,
-        window_secs: Option<u64>,
-        servers: &[String],
-    ) -> anyhow::Result<()> {
-        let (settings, text) =
-            create_plan(name, purpose, model, daily_cap, window_secs, servers)?;
-        let conversations = self
-            .0
-            .env
-            .conversations()
-            .ok_or_else(|| anyhow::anyhow!("This host makes no agents"))?;
-        conversations.make_repo(crate::KIND, name).await?;
-        self.0.env.save_settings(name, settings.clone()).await?;
-        let live_models = self.live_models();
-        let chat = conversations.chat(name, None).await?;
-        self.0
-            .store
-            .update(name, |kept| kept.chat = Some(chat.clone()))
-            .await?;
-        conversations
-            .turn(Turn {
-                run: chat,
-                text,
-                by: By::Person,
-                model: settings.model_in(&live_models),
-                effort: settings.effort().to_owned(),
-            })
-            .await
-    }
-}
-
-fn create_plan(
-    name: &str,
-    purpose: &str,
-    model: Option<String>,
-    daily_cap: Option<u64>,
-    window_secs: Option<u64>,
-    servers: &[String],
-) -> anyhow::Result<(Settings, String)> {
-    anyhow::ensure!(
-        crate::valid_name(name),
-        "An agent's name is lower-case letters, digits and dashes, \
-         starting with a letter: {name} is not"
-    );
-    anyhow::ensure!(!purpose.trim().is_empty(), "Say what it is for");
-    let defaults = Settings::default();
-    let settings = Settings {
-        model: model.filter(|model| !model.trim().is_empty()),
-        daily_cap: daily_cap.unwrap_or(defaults.daily_cap),
-        window_secs: window_secs.unwrap_or(defaults.window_secs),
-        ..defaults
-    };
-    let mut text = format!("/{SKILL} {}", purpose.trim());
-    if !servers.is_empty() {
-        text.push_str(&format!(
-            "\n\nOf their MCP servers, the person chose these for you to \
-             start with: {}.",
-            servers.join(", ")
-        ));
-    }
-    Ok((settings, text))
 }

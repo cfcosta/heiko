@@ -126,7 +126,7 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
     let Ok(Act::Create { name, .. }) = form.act() else {
         panic!("the form makes an agent: {:?}", form.act())
     };
-    assert_eq!(name, suggested);
+    assert_eq!(name.as_str(), suggested);
     // A name typed wins; one that is not a name is refused.
     let named = Form {
         name: " deps ".into(),

@@ -72,14 +72,6 @@ fn in_chat(project: &str, now: &Value, kv: StoreRef) -> Context {
 }
 
 impl Conversations for Chats {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn running(&self, _run: &str) -> bool {
         false
     }

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
-    ProjectId,
     tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
@@ -21,11 +20,7 @@ use super::DispatchCx;
 use crate::{
     RuneShellState,
     ShellAction,
-    shell::luau_root::{
-        canonical_digest as digest,
-        plugin_helpers as ph,
-        ui_state::agents as st,
-    },
+    shell::luau_root::{plugin_helpers as ph, ui_state::agents as st},
 };
 
 const AGENTS_NEW_PAGE: &str = "new-agent";
@@ -67,23 +62,35 @@ pub(super) fn apply(
     match command {
         // 1. agents_overview
         C::AgentsOverviewOpenChat { id } => {
-            if let Some((_, Some(pid), Some(chat), _)) =
-                find_overview_agent(state, &id)
-            {
-                let project = ProjectId::from(pid.as_str());
-                let run_id = RunId(chat.into());
-                state.update_workspace(|ws| {
-                    ws.project = Some(project.clone());
-                    ws.switcher_open = false;
-                    ws.open_projects.insert(project);
-                    ((), ws.navigate(Route::Run(run_id)))
+            if let Some(agent) = find_overview_agent(state, &id) {
+                let project = agent.id.scope();
+                let chat = state.with_workspace(|ws| {
+                    st::live_chat_run(
+                        ws,
+                        project.as_str(),
+                        agent.chat.as_deref(),
+                    )
                 });
+                if let Some(chat) = chat {
+                    let run_id = RunId(chat.into());
+                    state.update_workspace(|ws| {
+                        ws.project = Some(project.clone());
+                        ws.switcher_open = false;
+                        ws.open_projects.insert(project);
+                        ((), ws.navigate(Route::Run(run_id)))
+                    });
+                } else {
+                    ph::emit_plugin_act(
+                        state,
+                        AGENTS_PLUGIN,
+                        json!({"act":"chat","agent":agent.id}),
+                    );
+                }
             }
         }
         C::AgentsOverviewOpenProject { id } => {
-            if let Some((_, Some(pid), _, _)) = find_overview_agent(state, &id)
-            {
-                state.select_workspace_project(&ProjectId::from(pid.as_str()));
+            if let Some(agent) = find_overview_agent(state, &id) {
+                state.select_workspace_project(&agent.id.scope());
             }
         }
         C::AgentsOverviewNewAgent => {
@@ -92,11 +99,13 @@ pub(super) fn apply(
             }
         }
         C::AgentsOverviewAllowMore { id } => {
-            if let Some((agent, _, _, true)) = find_overview_agent(state, &id) {
+            if let Some(agent) = find_overview_agent(state, &id)
+                && matches!(agent.status, StatusData::AtCap)
+            {
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": "allow_more", "agent": agent }),
+                    json!({ "act": "allow_more", "agent": agent.id }),
                 );
             }
         }
@@ -201,27 +210,16 @@ pub(super) fn apply(
 fn find_overview_agent(
     state: &RuneShellState,
     id: &str,
-) -> Option<(String, Option<String>, Option<String>, bool)> {
+) -> Option<heiko_ui_plugin::wire_dto::agents::AgentData> {
+    let id = heiko_ui_plugin::agents::AgentId::try_from(id.to_owned()).ok()?;
     state.with_workspace(|ws| {
-        ph::read_overview(ws)?.agents.iter().find_map(|agent| {
-            if agent.name.trim().is_empty() {
-                return None;
-            }
-            let pid = ph::find_agent_project(ws, &agent.name);
-            (digest((pid.as_deref(), agent.name.as_str())) == id).then(|| {
-                let chat = st::live_chat_run(
-                    ws,
-                    pid.as_deref(),
-                    agent.chat.as_deref(),
-                );
-                (
-                    agent.name.clone(),
-                    pid,
-                    chat,
-                    matches!(agent.status, StatusData::AtCap),
-                )
-            })
-        })
+        if !st::is_overview_route(ws) {
+            return None;
+        }
+        ph::read_overview(ws)?
+            .agents
+            .into_iter()
+            .find(|agent| agent.id == id)
     })
 }
 
@@ -255,7 +253,8 @@ fn find_live_notice_choices(
         if filter.as_deref().is_some_and(|f| f != agent) {
             return None;
         }
-        let found = overview.agents.iter().find(|a| a.name == agent)?;
+        let found =
+            overview.agents.iter().find(|a| a.id.to_string() == agent)?;
         Some(
             found
                 .notices
@@ -338,7 +337,7 @@ fn apply_notice_act(
 fn apply_agent_panel_act(state: &mut RuneShellState, agent: &str, act: &str) {
     let allowed = state.with_workspace(|ws| {
         let (_, live) = st::live_panel_run_and_agent(ws)?;
-        if live.name != agent {
+        if live.id.to_string() != agent {
             return None;
         }
         match act {
@@ -417,7 +416,8 @@ fn live_wake_row_revision(
         if live_agent != agent {
             return None;
         }
-        let found = overview.agents.iter().find(|a| a.name == agent)?;
+        let found =
+            overview.agents.iter().find(|a| a.id.to_string() == agent)?;
         let item = found.scheduled.iter().find(|s| s.name == name)?;
         Some(st::scheduled_row_revision(agent, item, false).3)
     })

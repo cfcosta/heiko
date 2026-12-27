@@ -103,6 +103,7 @@ pub use host::{
     SHIPPED_SKILLS,
     SavedSettings,
     ScopedHostCx,
+    SessionOwner,
     SkillsDir,
     ToolSource,
     Turn,

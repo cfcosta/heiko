@@ -14,15 +14,9 @@ use super::*;
 
 /// What a host half asked of the host, with where its answer goes.
 pub(super) enum Ask {
-    MakeRepo {
-        kind: String,
-        name: String,
-        done: oneshot::Sender<anyhow::Result<()>>,
-    },
-    /// The chat `run` while it takes messages, else a new one in
-    /// `repo`'s project; its id answers.
+    /// Open or resume a chat for a registered agent.
     Chat {
-        repo: String,
+        agent: heiko_ui_plugin::agents::AgentId,
         run: Option<String>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
@@ -54,7 +48,6 @@ pub(super) enum Ask {
 /// [`Conversations`] on this host.
 pub(super) struct HostConversations {
     pub(super) run_table: Arc<Mutex<super::RunTable>>,
-    pub(super) catalog_state: Arc<Mutex<super::repos::CatalogState>>,
     pub(super) asks: mpsc::UnboundedSender<Ask>,
 }
 
@@ -77,24 +70,6 @@ impl HostConversations {
 }
 
 impl Conversations for HostConversations {
-    fn make_repo(
-        &self,
-        kind: &str,
-        name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        let (kind, name) = (kind.to_owned(), name.to_owned());
-        self.ask(move |done| Ask::MakeRepo { kind, name, done })
-    }
-
-    fn project_of(&self, repo: &str) -> Option<heiko_ui_plugin::ProjectId> {
-        self.catalog_state
-            .lock()
-            .expect("not poisoned")
-            .list
-            .project_of_named(repo)
-            .map(|project| project.id.clone())
-    }
-
     fn running(&self, run: &str) -> bool {
         self.run_table
             .lock()
@@ -105,11 +80,11 @@ impl Conversations for HostConversations {
 
     fn chat(
         &self,
-        repo: &str,
+        agent: heiko_ui_plugin::agents::AgentId,
         run: Option<&str>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        let (repo, run) = (repo.to_owned(), run.map(str::to_owned));
-        let asked = self.ask(move |done| Ask::Chat { repo, run, done });
+        let run = run.map(str::to_owned);
+        let asked = self.ask(move |done| Ask::Chat { agent, run, done });
         Box::pin(async move { Ok(asked.await?.0.to_string()) })
     }
 

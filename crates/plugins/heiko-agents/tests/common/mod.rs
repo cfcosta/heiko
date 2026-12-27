@@ -12,6 +12,7 @@ use heiko_agents::{Agent, Status};
 /// An [`Agent`] populated with standard test defaults.
 pub fn stub_agent(name: &str) -> Agent {
     Agent {
+        id: heiko_agents::AgentId::allocate(),
         name: name.into(),
         purpose: String::new(),
         status: Status::Waiting,
@@ -43,7 +44,6 @@ mod host {
     use heiko_agents::{Agents, Settings, Trigger, env::Env, event::Message};
     use heiko_net::secrets::SecretStore;
     use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-    use heiko_vcs::{CheckoutRepo, Identity};
     use serde_json::Value;
 
     /// 2026-10-12T08:00:00Z, a Monday, in UTC.
@@ -69,17 +69,9 @@ mod host {
     }
 
     impl Conversations for Conversation {
-        fn make_repo(
-            &self,
-            _kind: &str,
-            _name: &str,
-        ) -> HostFuture<'_, anyhow::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
         fn chat(
             &self,
-            repo: &str,
+            repo: heiko_agents::AgentId,
             _run: Option<&str>,
         ) -> HostFuture<'_, anyhow::Result<String>> {
             let chat = format!("chat-of-{repo}");
@@ -96,12 +88,6 @@ mod host {
         }
     }
 
-    pub fn default_vcs() -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        Some(Arc::new(heiko_vcs::JjVcs {
-            identity: Identity::default(),
-        }))
-    }
-
     pub fn default_luau_packages()
     -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
         Some(Arc::new(heiko_luau_plugins::LuauPackageRuntime))
@@ -114,23 +100,41 @@ mod host {
         )
     }
 
-    /// Initializes an agent's checkout repository under `home/agents/<name>`.
-    pub fn init_agent_repo(home: &Path, name: &str, source: &str) {
-        CheckoutRepo::init(
-            home.join("agents").join(name),
-            Identity::default(),
-            &heiko_agents::package(name, source),
-        )
-        .unwrap();
+    pub async fn register(
+        agents: &Agents,
+        name: &str,
+        source: &str,
+        settings: Settings,
+    ) -> heiko_agents::AgentId {
+        let id = agents
+            .roster()
+            .create(
+                heiko_agents::AgentName::try_from(name.to_owned()).unwrap(),
+                heiko_agents::Purpose::try_from(format!("Help {name}"))
+                    .unwrap(),
+                vec!["github".into()],
+                settings,
+            )
+            .await
+            .unwrap()
+            .id;
+        let version = agents
+            .registry()
+            .install(
+                id,
+                heiko_agents::package(name, source).into_iter().collect(),
+            )
+            .await
+            .unwrap();
+        assert!(version.live, "{version:?}");
+        id
     }
 
-    /// A minimal [`Env`] double backed by [`Conversation`], a per-agent
-    /// [`SecretStore`], configurable [`Settings`], and optional token usage.
     pub struct SimpleHost {
         pub conversation: Arc<Conversation>,
         pub secrets: SecretStore,
         pub settings: Settings,
-        pub used: Mutex<BTreeMap<String, u64>>,
+        pub used: Mutex<BTreeMap<heiko_agents::AgentId, u64>>,
     }
 
     impl SimpleHost {
@@ -162,33 +166,17 @@ mod host {
     impl Env for SimpleHost {
         fn refresh(&self) {}
 
-        fn settings(&self, _agent: &str) -> Settings {
-            self.settings.clone()
-        }
-
-        fn save_settings(
-            &self,
-            _agent: &str,
-            _settings: Settings,
-        ) -> HostFuture<'_, anyhow::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
         fn used_since(
             &self,
-            agent: &str,
+            agent: heiko_agents::AgentId,
             _since: i64,
         ) -> HostFuture<'_, anyhow::Result<u64>> {
-            let used = self.used.lock().unwrap().get(agent).copied();
+            let used = self.used.lock().unwrap().get(&agent).copied();
             Box::pin(async move { Ok(used.unwrap_or(0)) })
         }
 
         fn conversations(&self) -> Option<Arc<dyn Conversations>> {
             Some(self.conversation.clone())
-        }
-
-        fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-            default_vcs()
         }
 
         fn luau_packages(

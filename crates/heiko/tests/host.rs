@@ -1461,80 +1461,55 @@ fn memory_saves_after_each_run_on_luna_by_default() {
 
 /// Agents live beside the plugins repository, a repository each (ADR
 /// 0037), and each is its own checkout, as the plugins repository is.
-#[test]
-fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
-    let root = tempfile::tempdir().unwrap();
-    let config = HostConfig {
-        model: None,
-        ..host_config(root.path())
-    };
-    // Agents' repositories are the kind heiko-agents keeps, one per folder
-    // of its directory; the plugins repository is heiko-luau-plugins'.
-    heiko::install();
-    let agents = config.kind_dir(heiko_agents::ROOT);
-    assert_eq!(agents, root.path().join("agents"));
-    let triage = agents.join("triage");
-    let kind = |path: &std::path::Path| {
-        config.kind_of(path).map(|(_, kind)| kind.kind)
-    };
-    assert_eq!(kind(&triage), Some(heiko_agents::KIND));
-    assert_eq!(kind(&agents), None);
-    assert_eq!(kind(&triage.join("lib")), None);
-    let plugins = config.kind_dir(heiko_luau_plugins::repository::ROOT);
-    assert_eq!(kind(&plugins), Some(heiko_luau_plugins::KIND));
-    assert_eq!(config.checkout_dir_of(&triage), triage);
+fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
+    let created=host.block_on(host.plugin_act(heiko_agents::NAME,serde_json::json!({
+        "act":"create","name":name,"purpose":"Follow the release checklist"
+    }))).unwrap().unwrap();
+    serde_json::from_value(created["id"].clone()).unwrap()
 }
 
-/// A new agent gets a repository of heiko's own, opened as a checkout with
-/// what an agent starts with, and no chat yet: its first turn makes the
-/// one it talks in. Its name must name a directory, once.
 #[test]
-fn a_new_agent_is_a_repository_of_heiko_s_own() {
-    let (host, _events) = host(ScriptedModel::new());
-    let repo = host
-        .block_on(host.make_repo(heiko_agents::KIND, "triage"))
+fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("first reply"))
+        .turn(|t| t.text("second reply"));
+    let (host, mut events) = host(model.clone());
+    let id = register(&host, "triage");
+    assert!(host.block_on(host.history()).unwrap().is_empty());
+    let first = host.block_on(host.catalog());
+    assert!(first.repo("triage").is_none());
+    assert_eq!(first.project_name(&id.scope()), "triage");
+    assert!(first.repos_of(&id.scope()).is_empty());
+    assert!(model.requests().is_empty());
+    let choice = ModelChoice::default();
+    let view = host
+        .block_on(host.start_as("hello", &choice, id, None))
         .unwrap();
-    assert_eq!(repo.name, "triage");
-    assert_eq!(repo.kind, Some(heiko_agents::KIND.to_owned()));
-
-    let checkout = common::checkout(&host, "triage");
-    let dir = checkout.root().to_owned();
-    assert!(dir.ends_with("agents/triage"), "{dir:?}");
-    let repo_files = checkout.blocking();
-    let trunk = repo_files.trunk().unwrap();
-    let files: Vec<String> = repo_files
-        .files_under(&trunk, "")
-        .unwrap()
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
-    assert_eq!(files, ["AGENTS.md"]);
-
-    let catalog = host.block_on(host.catalog());
-    let listed = catalog.repo("triage").expect("listed");
-    assert_eq!(listed.kind, Some(heiko_agents::KIND.to_owned()));
+    finish_run(&host, &mut events, &view.id);
+    assert_eq!(view.project, id.scope());
+    assert!(view.repos.is_empty());
+    host.block_on(host.plugin_act(
+        heiko_agents::NAME,
+        serde_json::json!({"act":"rename","agent":id,"name":"watch"}),
+    ))
+    .unwrap();
+    let other = register(&host, "triage");
+    assert_ne!(id, other);
+    host.block_on(host.resume(&view.id, "again", &choice))
+        .unwrap();
+    finish_run(&host, &mut events, &view.id);
+    let history = host.block_on(host.history()).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].project, id.scope());
+    let requests = model.requests();
+    assert!(instructions_of(&requests[0]).contains("Your name is triage."));
+    assert!(instructions_of(&requests[1]).contains("Your name is watch."));
     assert!(
-        host.block_on(host.history()).unwrap().is_empty(),
-        "no chat yet"
+        instructions_of(&requests[1]).contains("Follow the release checklist")
     );
-    assert!(
-        catalog
-            .of_kind(heiko_agents::KIND)
-            .any(|repo| repo.name == "triage")
-    );
-    assert!(!catalog.is_listed("triage"));
-
-    assert!(
-        host.block_on(host.make_repo(heiko_agents::KIND, "triage"))
-            .is_err()
-    );
-    assert!(
-        host.block_on(host.make_repo(heiko_agents::KIND, "Not An Agent"))
-            .is_err()
-    );
+    model.assert_exhausted();
 }
 
-/// Calls `http` as a script would, and keeps what came of it.
 struct ProbeHttp(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
 #[async_trait::async_trait]
@@ -1591,14 +1566,14 @@ fn only_an_agent_s_runs_have_http() {
     let agent = Agent::new(llm).name("coder").tool(ProbeHttp(came.clone()));
     let (host, mut events) =
         host_of(runtime, store, agent, &tempfile::tempdir().unwrap().keep());
-    host.block_on(host.make_repo(heiko_agents::KIND, "triage"))
+    let id = register(&host, REPO);
+    let choice = ModelChoice::default();
+    let run = host
+        .block_on(host.start_as("probe", &choice, id, None))
         .unwrap();
-    for repo in ["triage", REPO] {
-        let run = host
-            .block_on(host.start("probe", &ModelChoice::default(), repo))
-            .unwrap();
-        finish_run(&host, &mut events, &run.id);
-    }
+    finish_run(&host, &mut events, &run.id);
+    let local = host.block_on(host.start("probe", &choice, REPO)).unwrap();
+    finish_run(&host, &mut events, &local.id);
     let came = came.lock().unwrap().clone();
     assert_eq!(came.len(), 2, "{came:?}");
     assert!(came[0].contains("could not connect"), "{came:?}");
@@ -1610,31 +1585,14 @@ fn only_an_agent_s_runs_have_http() {
 /// an agent's runs declare no command tools, while the person's
 /// repositories' runs keep them.
 #[test]
-fn an_agent_without_a_sandbox_has_no_commands() {
-    // Install plugins without `AgentsHost` so no plugin fills `heiko.sandbox`
-    // on this host, exercising the no-sandbox fallback even when `bwrap` exists.
-    heiko_ui_state::plugins::install(
-        heiko_plugins::plugins()
-            .with_host(heiko_tools::ToolsUi, heiko_tools::ToolsHost)
-            .with_host(heiko_vcs::ui::VcsUi, heiko_vcs::VcsHost)
-            .with_host(heiko_direnv::DirenvUi, heiko_direnv::DirenvHost)
-            .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)
-            .with_host(heiko_phones::PhonesUi, heiko_phones::PhonesHost)
-            .with_host(heiko_decide::DecideUi, heiko_decide::DecideHost)
-            .with_host(
-                heiko_store_sqlite::SqliteUi,
-                heiko_store_sqlite::SqliteHost,
-            )
-            .with_host(heiko_chatgpt::ChatGptUi, heiko_chatgpt::ChatGptHost),
-    );
+fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm.clone());
-    host.block_on(host.make_repo(heiko_agents::KIND, "triage"))
-        .unwrap();
+    let id = register(&host, "triage");
     let agents = host
-        .block_on(host.start("hello", &ModelChoice::default(), "triage"))
+        .block_on(host.start_as("hello", &ModelChoice::default(), id, None))
         .unwrap()
         .id;
     finish_run(&host, &mut events, &agents);
@@ -1643,21 +1601,25 @@ fn an_agent_without_a_sandbox_has_no_commands() {
 
     let requests = llm.requests();
     assert_eq!(requests.len(), 2);
-    let names = |request: &heiko_testing::scripted::Request| -> Vec<String> {
-        request
-            .settings
-            .tools
-            .iter()
-            .map(|t| t.name.clone())
-            .collect()
+    let available = |n: usize| {
+        format!(
+            "{:?} {:?}",
+            requests[n].settings.tools, requests[n].transcript
+        )
     };
-    let (agent, person) = (names(&requests[0]), names(&requests[1]));
-    assert!(agent.iter().any(|name| name == "read"), "{agent:?}");
-    for tool in ["exec_command", "write_stdin"] {
-        assert!(!agent.iter().any(|name| name == tool), "{agent:?}");
-        assert!(person.iter().any(|name| name == tool), "{person:?}");
+    let agent = available(0);
+    let person = available(1);
+    assert!(agent.contains("codemode"));
+    for tool in ["exec_command", "write_stdin", "vcs_commit"] {
+        assert!(
+            !agent.contains(tool),
+            "{tool} was offered to an agent without a checkout"
+        );
+        assert!(
+            person.contains(tool),
+            "{tool} is missing in a local checkout"
+        );
     }
-    // heiko-ask, Luau now, is left out of an agent's runs: tests/ask.rs.
 }
 
 /// A command a turn left running goes on between turns: the next turn

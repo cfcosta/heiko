@@ -1,9 +1,6 @@
 //! Typed commands gated by `uses.agents`. The run supplies the actor.
 
-use heiko_ui_plugin::{
-    AgentName,
-    agents::{AgentsControl, Command},
-};
+use heiko_ui_plugin::agents::{AgentId, AgentsControl, Command};
 use serde_json::{Value, json};
 
 pub fn handles(name: &str) -> bool {
@@ -20,14 +17,14 @@ fn parse(name: &str, args: &Value) -> Result<Command, String> {
 
 pub async fn call(
     agents: Option<&dyn AgentsControl>,
-    actor: Option<&AgentName>,
+    actor: Option<&AgentId>,
     name: &str,
     args: &Value,
 ) -> Result<Value, String> {
     let actor = actor.ok_or("Only a named agent can use cmd.agents")?;
     agents
         .ok_or("this host runs no autonomous agents")?
-        .call(actor, parse(name, args)?)
+        .call(*actor, parse(name, args)?)
         .await
 }
 
@@ -58,7 +55,7 @@ mod tests {
             assert!(parse(op, &args).is_err(), "{op}: {args}");
         }
         let place = crate::place::Place::of_run(
-            &json!({"repos":[{"name":"review"}]}),
+            &json!({"repos":[{"name":"review"}],"agent":AgentId::allocate()}),
             None,
         );
         assert!(place.actor.is_none());

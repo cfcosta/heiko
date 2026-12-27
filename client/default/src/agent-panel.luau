@@ -78,7 +78,7 @@ local function render_banner(
 
 	local identity = ui.style(
 		ui.row({
-			kit.body(data.agent, kit.status_tone(data.status)),
+			kit.body(data.agent_name, kit.status_tone(data.status)),
 			ui.badge(data.status_label, data.status == "at_cap" or data.status == "broken"),
 		}),
 		{ spacing = "small" }

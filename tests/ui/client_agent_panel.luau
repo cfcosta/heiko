@@ -23,6 +23,7 @@ end
 
 local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 	return {
+		id = fixtures.actor(name),
 		name = name,
 		purpose = "Watch pull requests for " .. name,
 		status = status,
@@ -81,7 +82,7 @@ local function publish_catalog(app, agents, project_agent)
 	app:host_update(fixtures.catalog({
 		projects = {
 			{
-				id = "proj-agent",
+				id = fixtures.scope("pr-triage"),
 				name = "pr-triage",
 				repos = empty,
 				hidden = false,
@@ -125,7 +126,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					id = "run-agent-1",
 					title = "pr-triage",
 					model = "gpt-6-luna",
-					project = "proj-agent",
+					project = fixtures.scope("pr-triage"),
 					repos = empty,
 					status = "Running",
 					items = {
@@ -149,7 +150,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
 				t.equal(events[1].PluginAct.action, {
 					act = "pause",
-					agent = "pr-triage",
+					agent = fixtures.actor("pr-triage"),
 				})
 			end
 
@@ -169,7 +170,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
 				t.equal(events[1].PluginAct.action, {
 					act = "resume",
-					agent = "pr-triage",
+					agent = fixtures.actor("pr-triage"),
 				})
 			end
 
@@ -189,7 +190,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
 				t.equal(events[1].PluginAct.action, {
 					act = "allow_more",
-					agent = "pr-triage",
+					agent = fixtures.actor("pr-triage"),
 				})
 			end
 		end

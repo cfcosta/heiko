@@ -151,7 +151,7 @@ local function render(
 		end
 		table.insert(
 			header_items,
-			kit.heading(data.agent .. " / What wakes it")
+			kit.heading(data.agent_name .. " / What wakes it")
 		)
 		if data.total_count > 0 then
 			table.insert(

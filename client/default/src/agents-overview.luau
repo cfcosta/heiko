@@ -77,17 +77,11 @@ local function render_actions(
 			)
 		)
 	end
-	if row.has_chat then
-		table.insert(
-			actions,
-			ui.style(
-				ui.button("Open", { kind = "agents_overview_open_chat", id = row.id }, "agent-chat-" .. row.id),
-				{ variant = "ghost", accessible_name = "Open " .. row.name }
-			)
-		)
-	else
-		table.insert(actions, kit.caption("No chat yet", "neutral"))
-	end
+    local label=if row.has_chat then "Open" else "Start chat"
+    table.insert(actions,ui.style(
+        ui.button(label,{kind="agents_overview_open_chat",id=row.id},"agent-chat-" .. row.id),
+        {variant="ghost",accessible_name=label .. " " .. row.name}
+    ))
 	return actions
 end
 

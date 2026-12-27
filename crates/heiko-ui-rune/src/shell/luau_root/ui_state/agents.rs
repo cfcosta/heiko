@@ -20,7 +20,6 @@ use heiko_ui_client::bridge::state::agents::{
     AgentsOverviewState,
 };
 use heiko_ui_plugin::{
-    points::{self, AtApp},
     tree::draft_key,
     wire_dto::agents::{
         AgentData,
@@ -45,7 +44,6 @@ use serde_json::{Map, Value};
 use super::insert_opt;
 use crate::{
     RuneShellState,
-    plugins,
     shell::luau_root::{
         canonical_digest as digest,
         clipped,
@@ -91,8 +89,7 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
 
     let notices =
         notices_capture.map(|(surface, filter, overview, notices)| {
-            let waiting_count =
-                provider_waiting_count(state, &overview, filter.as_deref());
+            let waiting_count = waiting_count(&overview, filter.as_deref());
             AgentsNoticesState {
                 revision: digest((surface, waiting_count, &notices)),
                 surface,
@@ -174,10 +171,9 @@ fn events_label(count: usize) -> String {
 
 pub(crate) fn live_chat_run(
     ws: &HeadlessWorkspace,
-    project_id: Option<&str>,
+    project_id: &str,
     chat: Option<&str>,
 ) -> Option<String> {
-    let project_id = project_id?;
     let chat = chat.map(str::trim).filter(|id| !id.is_empty())?;
     let run_id = RunId(chat.into());
     if ws.synced.closed.contains(&run_id)
@@ -186,7 +182,7 @@ pub(crate) fn live_chat_run(
             .runs
             .iter()
             .find(|r| r.id == run_id)
-            .is_some_and(|r| r.project.as_str() != project_id)
+            .is_none_or(|r| r.project.as_str() != project_id)
     {
         return None;
     }
@@ -210,24 +206,16 @@ fn capture_agents_overview(
     }
     let overview = ph::read_overview(ws).unwrap_or_default();
     let mut rows = Vec::with_capacity(overview.agents.len().min(64));
-    let mut seen_ids = BTreeSet::new();
     let mut waits = 0usize;
 
     for agent in overview.agents.iter().take(64) {
-        if agent.name.trim().is_empty() {
-            continue;
-        }
-        let project_id = ph::find_agent_project(ws, &agent.name);
-        let chat_run_id =
-            live_chat_run(ws, project_id.as_deref(), agent.chat.as_deref());
+        let project_id = agent.id.scope().0;
+        let chat_run_id = live_chat_run(ws, &project_id, agent.chat.as_deref());
         let status = status_str(&agent.status);
         let can_allow_more = status == "at_cap";
         waits = waits.saturating_add(waits_on_you(agent, false));
 
-        let id = digest((project_id.as_deref(), agent.name.as_str()));
-        if !seen_ids.insert(id.clone()) {
-            continue;
-        }
+        let id = agent.id.to_string();
         let revision = digest((
             &id,
             &agent.name,
@@ -266,7 +254,7 @@ fn capture_agents_overview(
             allowance_meter(agent.used_today, agent.cap_today);
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
         let last_at_ms = agent.last.as_ref().map(|l| secs_to_ms(l.at));
-        let has_chat = project_id.is_some() && chat_run_id.is_some();
+        let has_chat = chat_run_id.is_some();
 
         rows.push(AgentOverviewRow {
             id,
@@ -347,48 +335,26 @@ pub(crate) fn notice_surface_and_filter(
         Route::Inbox { done: false, .. } => {
             let filter = ws
                 .active_project_id()
-                .and_then(|p| ph::project_agent_name(ws, p.as_str()));
+                .and_then(|id| overview.owner(id.as_str()))
+                .map(|a| a.id.to_string());
             Some(("inbox", filter))
         }
-        Route::Run(run_id) => {
-            let run_str = run_id.0.as_ref();
-            overview
-                .agents
-                .iter()
-                .find(|a| a.chat.as_deref() == Some(run_str))
-                .map(|a| a.name.clone())
-                .or_else(|| {
-                    ws.synced.runs.iter().find(|r| r.id == *run_id).and_then(
-                        |r| ph::project_agent_name(ws, r.project.as_str()),
-                    )
-                })
-                .map(|n| ("inspector", Some(n)))
+        Route::Run(id) => {
+            let run = ws.synced.runs.iter().find(|run| run.id == *id)?;
+            Some((
+                "inspector",
+                Some(overview.owner(run.project.as_str())?.id.to_string()),
+            ))
         }
         _ => None,
     }
 }
 
-fn provider_waiting_count(
-    state: &RuneShellState,
-    overview: &OverviewData,
-    agent_filter: Option<&str>,
-) -> usize {
-    if let Some((_, waiting)) =
-        plugins::contributions_by(state, points::WAITING, &AtApp)
-            .into_iter()
-            .find(|(owner, _)| *owner == AGENTS_PLUGIN)
-    {
-        return waiting
-            .groups
-            .iter()
-            .filter(|g| agent_filter.is_none_or(|f| g.name == f))
-            .map(|g| g.items.len())
-            .sum();
-    }
+fn waiting_count(overview: &OverviewData, agent_filter: Option<&str>) -> usize {
     overview
         .agents
         .iter()
-        .filter(|a| agent_filter.is_none_or(|f| a.name == f))
+        .filter(|a| agent_filter.is_none_or(|f| a.id.to_string() == f))
         .map(|a| {
             a.notices.len() + usize::from(matches!(a.status, StatusData::AtCap))
         })
@@ -410,9 +376,8 @@ fn capture_agents_notices_workspace(
     let mut notices = Vec::new();
 
     for agent in &overview.agents {
-        if agent.name.trim().is_empty()
-            || agent_filter.as_deref().is_some_and(|f| agent.name != f)
-        {
+        let actor = agent.id.to_string();
+        if agent_filter.as_deref().is_some_and(|f| actor != f) {
             continue;
         }
         for notice in &agent.notices {
@@ -420,7 +385,7 @@ fn capture_agents_notices_workspace(
                 break;
             }
             if notice.id.trim().is_empty()
-                || !seen.insert((agent.name.clone(), notice.id.clone()))
+                || !seen.insert((actor.clone(), notice.id.clone()))
             {
                 continue;
             }
@@ -434,28 +399,23 @@ fn capture_agents_notices_workspace(
             let local: NoticeLocalState = ph::local_ui_get_or_default(
                 state,
                 NOTICE_UI_NAMESPACE,
-                &notice_state_key(&agent.name, &notice.id),
+                &notice_state_key(&actor, &notice.id),
             );
             let pending = local.pending_request.is_some();
             let draft = if kind == "free_text" {
-                read_notice_draft(state, ws, &agent.name, &notice.id)
+                read_notice_draft(state, ws, &actor, &notice.id)
             } else {
                 String::new()
             };
             let text = display(&notice.text, 512);
             let at_ms = secs_to_ms(notice.at);
             let revision = digest((
-                surface,
-                &agent.name,
-                &notice.id,
-                kind,
-                &text,
-                at_ms,
-                &choices,
+                surface, &actor, &notice.id, kind, &text, at_ms, &choices,
                 pending,
             ));
             notices.push(AgentNoticeRow {
-                agent: agent.name.clone(),
+                agent: actor.clone(),
+                agent_name: agent.name.clone(),
                 notice_id: notice.id.clone(),
                 revision,
                 kind,
@@ -465,7 +425,7 @@ fn capture_agents_notices_workspace(
                 draft,
                 pending,
                 error: local.error,
-                input_key: answer_input_id(&agent.name, &notice.id),
+                input_key: answer_input_id(&actor, &notice.id),
             });
         }
     }
@@ -562,11 +522,10 @@ pub(crate) fn live_panel_run_and_agent(
         return None;
     }
     let live_run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let agent_name = ph::project_agent_name(ws, live_run.project.as_str())?;
-    let run_str = run_id.0.as_ref();
-    let agent = ph::read_overview(ws)?.agents.into_iter().find(|entry| {
-        entry.name == agent_name && entry.chat.as_deref() == Some(run_str)
-    })?;
+    let agent = ph::read_overview(ws)?
+        .agents
+        .into_iter()
+        .find(|entry| entry.id.scope() == live_run.project)?;
     Some((live_run, agent))
 }
 
@@ -618,7 +577,8 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     Some(AgentPanelState {
         revision,
         run_id: run_str.to_owned(),
-        agent: agent.name,
+        agent: agent.id.to_string(),
+        agent_name: agent.name,
         status,
         status_label: ph::agent_status_label(&agent.status),
         model,
@@ -672,40 +632,22 @@ pub(crate) fn wakes_active_placement(
         && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
     {
         let project_id = params.get("project")?.as_str();
-        let agent_name = ph::project_agent_name(ws, project_id)?;
-        return overview
-            .agents
-            .iter()
-            .any(|a| a.name == agent_name)
-            .then(|| ("full_page", agent_name, project_id.to_owned()));
+        return Some((
+            "full_page",
+            overview.owner(project_id)?.id.to_string(),
+            project_id.to_owned(),
+        ));
     }
     let Route::Run(run_id) = ws.route() else {
         return None;
     };
-    let run_str = run_id.0.as_ref();
-    if let Some(agent) = overview
-        .agents
-        .iter()
-        .find(|a| a.chat.as_deref() == Some(run_str))
-    {
-        let project_id = ws
-            .synced
-            .runs
-            .iter()
-            .find(|r| r.id == *run_id)
-            .map(|r| r.project.as_str().to_owned())
-            .or_else(|| ph::find_agent_project(ws, &agent.name))
-            .unwrap_or_default();
-        return Some(("inspector_preview", agent.name.clone(), project_id));
-    }
     let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let project_id = run.project.as_str();
-    let agent_name = ph::project_agent_name(ws, project_id)?;
-    overview
-        .agents
-        .iter()
-        .any(|a| a.name == agent_name)
-        .then(|| ("inspector_preview", agent_name, project_id.to_owned()))
+    let scope = run.project.as_str();
+    Some((
+        "inspector_preview",
+        overview.owner(scope)?.id.to_string(),
+        scope.to_owned(),
+    ))
 }
 
 fn trigger_connection(trigger: &TriggerData) -> Option<&'static str> {
@@ -757,9 +699,8 @@ fn capture_agent_wakes(
     ws: &HeadlessWorkspace,
 ) -> Option<AgentWakesState> {
     let overview = ph::read_overview(ws)?;
-    let (placement, agent_name, project_id) =
-        wakes_active_placement(ws, &overview)?;
-    let agent = overview.agents.iter().find(|e| e.name == agent_name)?;
+    let (placement, actor, project_id) = wakes_active_placement(ws, &overview)?;
+    let agent = overview.owner(&project_id)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());
@@ -794,9 +735,9 @@ fn capture_agent_wakes(
     let confirm_state = ph::local_ui_get::<WakeConfirmState>(
         state,
         WAKES_UI_NAMESPACE,
-        &wake_confirm_key(&agent.name),
+        &wake_confirm_key(&actor),
     )
-    .filter(|c| c.agent == agent.name);
+    .filter(|c| c.agent == actor);
     let (mut scheduled, mut seen_s, mut confirming) =
         (Vec::new(), BTreeSet::new(), None);
     for item in agent.scheduled.iter().take(32) {
@@ -810,11 +751,11 @@ fn capture_agent_wakes(
         let pending = ph::local_ui_get::<WakePendingItemState>(
             state,
             WAKES_UI_NAMESPACE,
-            &wake_pending_item_key(&agent.name, &item.name),
+            &wake_pending_item_key(&actor, &item.name),
         )
         .is_some();
         let (repeats, next_ms, note, rev) =
-            scheduled_row_revision(&agent.name, item, pending);
+            scheduled_row_revision(&actor, item, pending);
         if confirming.is_none()
             && !pending
             && confirm_state
@@ -824,7 +765,7 @@ fn capture_agent_wakes(
             confirming = Some(item.name.clone());
         }
         scheduled.push(AgentScheduledRow {
-            agent: agent.name.clone(),
+            agent: actor.clone(),
             name: item.name.clone(),
             revision: rev,
             repeats,
@@ -853,7 +794,8 @@ fn capture_agent_wakes(
     Some(AgentWakesState {
         revision,
         placement,
-        agent: agent.name.clone(),
+        agent: actor,
+        agent_name: agent.name.clone(),
         project_id,
         total_count,
         preview_limit,

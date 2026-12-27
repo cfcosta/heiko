@@ -8,8 +8,13 @@ use std::{
 
 use tokio::task::JoinSet;
 
-#[derive(Default)]
 pub(super) struct Jobs<K>(Arc<Mutex<BTreeSet<K>>>);
+
+impl<K> Default for Jobs<K> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
 
 struct Claim<K: Ord> {
     active: Arc<Mutex<BTreeSet<K>>>,

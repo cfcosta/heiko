@@ -20,8 +20,16 @@ pub mod agents {
         pub agents: Vec<AgentData>,
     }
 
+    impl OverviewData {
+        pub fn owner(&self, scope: &str) -> Option<&AgentData> {
+            self.agents
+                .iter()
+                .find(|agent| agent.id.scope().as_str() == scope)
+        }
+    }
     #[derive(Debug, Deserialize)]
     pub struct AgentData {
+        pub id: crate::agents::AgentId,
         pub name: String,
         #[serde(default)]
         pub purpose: String,

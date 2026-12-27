@@ -2,17 +2,8 @@
 
 use std::sync::Arc;
 
-use heiko_agent::launch::Launcher;
 use heiko_ui_data::theme::Tone;
-use heiko_ui_plugin::{
-    CatalogEntry,
-    HostHalf,
-    ModelPick,
-    Note,
-    PluginInfo,
-    RepoCtx,
-    ScopedHostCx,
-};
+use heiko_ui_plugin::{CatalogEntry, HostHalf, Note, PluginInfo, ScopedHostCx};
 use serde_json::Value;
 
 use crate::{
@@ -32,37 +23,6 @@ pub struct AgentsHost;
 impl HostHalf for AgentsHost {
     type Plugin = AgentsUi;
     type Host = Agents;
-
-    /// Autonomous-agent tools live in the built-in Luau plugin
-    /// `plugins/heiko-agents-tools` (ADR 0071), reaching this host via
-    /// `services::names::AGENTS`.
-    /// An agent's commands, and its stdio MCP servers, run in its
-    /// sandbox; without `bwrap` there is none, and its runs have no
-    /// its command tools (the host leaves them out).
-    async fn launcher(
-        &self,
-        host: &Agents,
-        repo: &RepoCtx,
-        _settings: &Settings,
-    ) -> Option<Arc<dyn Launcher>> {
-        host.sandbox(&repo.name, &repo.checkout)
-            .map(|sandbox| Arc::new(sandbox) as Arc<dyn Launcher>)
-    }
-
-    /// The person's messages to an agent go to its model and effort,
-    /// unless they pick others.
-    async fn conversation_model(
-        &self,
-        host: &Agents,
-        repo: &RepoCtx,
-    ) -> Option<ModelPick> {
-        let settings = host.settings_of(&host.agent_at(&repo.checkout)?);
-        let live_models = host.live_models();
-        Some(ModelPick {
-            model: settings.model_in(&live_models),
-            effort: settings.effort().to_owned(),
-        })
-    }
 
     async fn catalog(
         &self,
@@ -94,27 +54,29 @@ impl HostHalf for AgentsHost {
         host.overview().await
     }
 
-    /// The agent `project` is, when its one repository is an agent's.
     async fn project_data(
         &self,
         host: &Agents,
         project: &heiko_ui_plugin::ProjectCtx,
         _cx: &ScopedHostCx,
     ) -> crate::OfProject {
-        let agent = match project.repos.as_slice() {
-            [repo] => host.agent_at(&repo.checkout),
-            _ => None,
-        };
+        use heiko_ui_plugin::agents::Directory;
+        let agent = host
+            .roster()
+            .list()
+            .into_iter()
+            .find(|profile| profile.id.scope() == project.id)
+            .map(|profile| profile.name.as_str().to_owned());
         crate::OfProject { agent }
     }
 
     async fn resume(&self, host: &Agents, cx: &ScopedHostCx) {
-        host.bind(cx);
+        host.bind(cx).await;
     }
 
     /// What the interface asks: an agent made, more allowed today, an
     /// agent paused or resumed, a command sent to it. Making one answers
-    /// `{ "repo": name }`.
+    /// `{ "agent": name, "id": id }`.
     async fn act(
         &self,
         host: &Agents,
@@ -129,6 +91,11 @@ impl HostHalf for AgentsHost {
         host: &Agents,
         provide: &mut heiko_ui_plugin::services::Provide<'_>,
     ) {
+        provide.offer(
+            heiko_ui_plugin::services::names::AGENT_DIRECTORY,
+            Arc::new(host.roster().clone())
+                as Arc<dyn heiko_ui_plugin::agents::Directory>,
+        );
         // Offered weakly so sibling host halves (such as
         // `heiko-luau-plugins-host`, which in turn provides `AGENT_POLICY`
         // to `Agents`) never form a reference cycle past host drop.
@@ -143,14 +110,20 @@ impl HostHalf for AgentsHost {
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     fn call<'a>(
         &'a self,
-        actor: &'a heiko_ui_plugin::AgentName,
+        actor: crate::AgentId,
         command: heiko_ui_plugin::agents::Command,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            self.upgrade()
-                .ok_or("heiko is closing")?
-                .command(actor.as_str(), command)
-                .await
+            let agents = self.upgrade().ok_or("heiko is closing")?;
+            if heiko_ui_plugin::agents::Directory::lookup(
+                agents.roster(),
+                actor,
+            )
+            .is_none()
+            {
+                return Err("unknown agent".to_owned());
+            }
+            agents.command(actor, command).await
         })
     }
 }
@@ -158,7 +131,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
 impl Agents {
     async fn command(
         &self,
-        agent: &str,
+        agent: crate::AgentId,
         command: heiko_ui_plugin::agents::Command,
     ) -> Result<Value, String> {
         use heiko_ui_plugin::agents::Command;

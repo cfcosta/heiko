@@ -365,7 +365,7 @@ fn draw_notice_answer_field(
         let live_ok = s.with_workspace(|ws| {
             read_overview(ws).is_some_and(|overview| {
                 overview.agents.iter().any(|agent| {
-                    agent.name == agent_edit
+                    agent.id.to_string() == agent_edit
                         && agent.notices.iter().any(|notice| {
                             notice.id == notice_edit
                                 && matches!(notice.choices.as_deref(), Some([]))

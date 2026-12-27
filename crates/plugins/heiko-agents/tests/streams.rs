@@ -21,7 +21,6 @@ use std::{
 use futures_util::{SinkExt, StreamExt};
 use heiko_agents::{Agents, Trigger, clock::FakeClock};
 use heiko_net::secrets::SecretStore;
-use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -45,12 +44,7 @@ impl Fixture {
     /// in the store.
     async fn new(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        common::init_agent_repo(home.path(), "watch", source);
         let config_dir = home.path().join("config");
-        SecretStore::of_agent(&config_dir, "watch")
-            .set(SECRET, VALUE)
-            .await
-            .unwrap();
         let host = SimpleHost::immediate(&config_dir);
         let agents = Agents::at(
             home.path().to_owned(),
@@ -58,11 +52,19 @@ impl Fixture {
             host.clone(),
             Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
         )
+        .await
+        .unwrap()
         .with_stream_waits(
             Duration::from_millis(20),
             Duration::from_millis(100),
         );
-        agents.registry().scan().await;
+        let id =
+            common::register(&agents, "watch", source, host.settings.clone())
+                .await;
+        SecretStore::of_agent(&config_dir, &id.to_string())
+            .set(SECRET, VALUE)
+            .await
+            .unwrap();
         Self { home, host, agents }
     }
 
@@ -198,20 +200,12 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     assert_eq!(f.trigger("feed").await.unwrap().error, None);
 
     // A new version without the stream closes it.
-    let next = CheckoutRepo::init(
-        f.home.path().join("next"),
-        Identity::default(),
-        &heiko_agents::package(
+    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        heiko_agents::package(
             "watch",
             "local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
-        ),
-    )
-    .unwrap();
-    let trunk = next.trunk().unwrap();
-    let repo =
-        heiko_vcs::JjRepository::new(Checkout::from(next), Identity::default());
-    f.agents.registry().reload("watch", &repo, &trunk).await;
+        ).into_iter().collect()).await.unwrap();
+    assert!(version.live, "{version:?}");
     f.agents.tick().await;
     tokio::time::timeout(Duration::from_secs(10), seen.notified())
         .await
@@ -355,7 +349,7 @@ async fn a_busy_stream_writes_its_agent_s_file_seldom() {
             .path()
             .join("state")
             .join("agents")
-            .join("watch.json"),
+            .join(format!("{}.json", f.agents.identity("watch").unwrap().id)),
     )
     .unwrap();
     assert!(

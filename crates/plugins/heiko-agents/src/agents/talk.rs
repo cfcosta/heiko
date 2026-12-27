@@ -4,10 +4,10 @@
 
 use std::path::Path;
 
-use heiko_ui_plugin::agent_policy::HopCheck;
+use heiko_ui_plugin::{agent_policy::HopCheck, agents::Directory};
 use serde_json::{Value, json};
 
-use super::Agents;
+use super::{AgentId, Agents};
 use crate::{
     Last,
     Notice,
@@ -78,17 +78,19 @@ impl crate::state::Kept {
 impl Agents {
     /// The agent whose repository is checked out at `checkout`, if it is
     /// one's.
-    pub fn agent_at(&self, checkout: &Path) -> Option<String> {
+    pub fn agent_at(&self, checkout: &Path) -> Option<AgentId> {
         if checkout.parent() != Some(self.0.root.as_path()) {
             return None;
         }
-        Some(checkout.file_name()?.to_str()?.to_owned())
+        let id = AgentId::try_from(checkout.file_name()?.to_str()?.to_owned())
+            .ok()?;
+        self.0.roster.lookup(id).map(|i| i.id)
     }
 
     /// Leaves the person `agent`'s note `text`. Its id.
     pub async fn notify(
         &self,
-        agent: &str,
+        agent: AgentId,
         text: &str,
     ) -> anyhow::Result<String> {
         self.leave(agent, text, None).await
@@ -98,7 +100,7 @@ impl Agents {
     /// (none: any). Its id; the answer comes as an event.
     pub async fn ask(
         &self,
-        agent: &str,
+        agent: AgentId,
         question: &str,
         choices: Vec<String>,
     ) -> anyhow::Result<String> {
@@ -115,13 +117,13 @@ impl Agents {
     /// What `agent` left that the person has not dealt with yet: its
     /// questions waiting for an answer, and its notes not dismissed,
     /// oldest first.
-    pub async fn waiting(&self, agent: &str) -> anyhow::Result<Vec<Notice>> {
+    pub async fn waiting(&self, agent: AgentId) -> anyhow::Result<Vec<Notice>> {
         self.0.store.read(agent, |kept| kept.notices.clone()).await
     }
 
     async fn leave(
         &self,
-        agent: &str,
+        agent: AgentId,
         text: &str,
         choices: Option<Vec<String>>,
     ) -> anyhow::Result<String> {
@@ -145,7 +147,7 @@ impl Agents {
     /// agent hears the answer as an event.
     pub(super) async fn answer(
         &self,
-        agent: &str,
+        agent: AgentId,
         notice: &str,
         answer: &str,
     ) -> anyhow::Result<()> {
@@ -181,7 +183,7 @@ impl Agents {
     /// only with an answer.
     pub(super) async fn dismiss(
         &self,
-        agent: &str,
+        agent: AgentId,
         notice: &str,
     ) -> anyhow::Result<()> {
         let gone = self
@@ -209,7 +211,7 @@ impl Agents {
     /// messages, and to the sender itself.
     pub async fn send(
         &self,
-        from: &str,
+        from: AgentId,
         to: &str,
         text: &str,
         hops: u64,
@@ -221,7 +223,8 @@ impl Agents {
         if text.chars().count() > MAX_MESSAGE {
             return Err(format!("Keep it under {MAX_MESSAGE} characters"));
         }
-        if to == from {
+        let recipient = self.identity(to).map_err(|e| e.to_string())?;
+        if recipient.id == from {
             return Err("That is you: keep what you would tell yourself \
                         in your notes or your memory"
                 .into());
@@ -235,31 +238,22 @@ impl Agents {
                  notify the person."
             ));
         }
-        let live = self
+        let sender = self
             .0
-            .registry
-            .live(to)
-            .await
-            .ok_or_else(|| format!("No agent {to} is live"))?;
-        let trigger = live
-            .declared
-            .triggers
-            .iter()
-            .find(|trigger| trigger.kind == TriggerKind::Message)
-            .ok_or_else(|| {
-                format!(
-                    "{to} hears no messages: its src/agent.luau declares no \
-                     `message = true` trigger"
-                )
-            })?;
+            .roster
+            .lookup(from)
+            .ok_or_else(|| "unknown sender".to_owned())?;
+        let trigger_name=match self.0.registry.live(recipient.id){
+            Some(live)=>live.declared.triggers.into_iter().find(|trigger|matches!(trigger.kind,TriggerKind::Message)).map(|trigger|trigger.name).ok_or_else(||format!("{to} hears no messages: its package declares no message trigger"))?,
+            None=>"message".to_owned(),
+        };
         let now = self.0.clock.now();
-        let trigger_name = trigger.name.clone();
-        self.enqueue_seq(to, |seq| Event {
+        self.enqueue_seq(recipient.id, |seq| Event {
             trigger: trigger_name,
             kind: Kind::Message,
             id: format!("msg:{from}:{now:x}-{seq:x}"),
             at: now,
-            data: message_data(from, text, hops),
+            data: message_data(sender.name.as_str(), text, hops),
         })
         .await
         .map_err(|e| format!("{e:#}"))?;

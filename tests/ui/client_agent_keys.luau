@@ -15,6 +15,7 @@ local empty = json.decode("[]")
 
 local function agent_entry(name, chat, secrets)
 	return {
+		id = fixtures.actor(name),
 		name = name,
 		purpose = "Manage " .. name,
 		status = { state = "waiting" },
@@ -37,14 +38,14 @@ local function publish_agents(app, triage_secrets, release_secrets)
 		projects = {
 			{ id = "home", name = "Home", repos = empty, hidden = false },
 			{
-				id = "proj-triage",
+				id = fixtures.scope("triage-bot"),
 				name = "triage-bot",
 				repos = empty,
 				hidden = false,
 				plugins = { ["heiko-agents"] = { agent = "triage-bot" } },
 			},
 			{
-				id = "proj-release",
+				id = fixtures.scope("release-bot"),
 				name = "release-bot",
 				repos = empty,
 				hidden = false,
@@ -60,8 +61,8 @@ local function publish_agents(app, triage_secrets, release_secrets)
 			},
 		},
 	}))
-	app:host_update({ Run = make_run("agent-pr-triage", "proj-triage") })
-	app:host_update({ Run = make_run("run-release", "proj-release") })
+	app:host_update({ Run = make_run("agent-pr-triage", fixtures.scope("triage-bot")) })
+	app:host_update({ Run = make_run("run-release", fixtures.scope("release-bot")) })
 end
 
 local function open_triage_chat(app)
@@ -126,7 +127,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	t.equal(#added, 1, "add key emits one PluginAct")
 	t.equal(added[1], {
 		act = "set_secret",
-		agent = "triage-bot",
+		agent = fixtures.actor("triage-bot"),
 		name = "slack",
 		value = CANARY_ADD,
 	})
@@ -161,7 +162,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	t.equal(#replaced, 1, "replace key emits one PluginAct")
 	t.equal(replaced[1], {
 		act = "set_secret",
-		agent = "triage-bot",
+		agent = fixtures.actor("triage-bot"),
 		name = "github",
 		value = CANARY_REPLACE,
 	})
@@ -198,7 +199,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	t.equal(#removed, 1, "confirm remove emits one PluginAct")
 	t.equal(removed[1], {
 		act = "remove_secret",
-		agent = "triage-bot",
+		agent = fixtures.actor("triage-bot"),
 		name = "github",
 	})
 end)

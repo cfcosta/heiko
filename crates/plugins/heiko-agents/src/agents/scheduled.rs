@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use super::Agents;
+use super::{AgentId, Agents};
 use crate::{
     NAME,
     ScheduleCadence,
@@ -158,7 +158,7 @@ impl Agents {
     /// Why not, in words for the agent.
     pub async fn schedule(
         &self,
-        agent: &str,
+        agent: AgentId,
         plan: Plan,
     ) -> Result<Made, String> {
         // An inactive policy must not admit new autonomous work.
@@ -170,7 +170,7 @@ impl Agents {
             action,
         } = plan;
         if name == "ask"
-            || self.0.registry.live(agent).await.is_some_and(|live| {
+            || self.0.registry.live(agent).is_some_and(|live| {
                 live.declared
                     .triggers
                     .iter()
@@ -218,7 +218,7 @@ impl Agents {
     /// Cancels what `agent` scheduled as `name`: whether there was one.
     pub async fn unschedule(
         &self,
-        agent: &str,
+        agent: AgentId,
         name: &str,
     ) -> anyhow::Result<bool> {
         let gone = self
@@ -236,7 +236,7 @@ impl Agents {
     /// What `agent` has scheduled, soonest first.
     pub async fn scheduled(
         &self,
-        agent: &str,
+        agent: AgentId,
     ) -> anyhow::Result<Vec<Scheduled>> {
         let mut scheduled: Vec<Scheduled> = self
             .0
@@ -263,7 +263,7 @@ impl crate::state::Kept {
     /// Advance timers together with their effects in the tick transaction.
     pub(super) fn fire_due(
         &mut self,
-        agent: &str,
+        agent: AgentId,
         clock: &dyn clock::Clock,
         now: i64,
         declared: std::collections::BTreeMap<String, ScheduleCadence>,

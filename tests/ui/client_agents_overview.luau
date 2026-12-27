@@ -11,6 +11,7 @@ local empty = json.decode("[]")
 
 local function agent_entry(name, purpose, status, chat, used_today, cap_today)
 	return {
+		id = fixtures.actor(name),
 		name = name,
 		purpose = purpose,
 		status = status,
@@ -70,21 +71,21 @@ local function seed_projects()
 	return {
 		{ id = "home", name = "Home", repos = empty, hidden = false },
 		{
-			id = "proj-triage-1",
+			id = fixtures.scope("triage-bot-alpha"),
 			name = "triage-bot-alpha",
 			repos = empty,
 			hidden = false,
 			plugins = { ["heiko-agents"] = { agent = "triage-bot-alpha" } },
 		},
 		{
-			id = "proj-triage-2",
+			id = fixtures.scope("triage-bot-beta"),
 			name = "triage-bot-beta",
 			repos = empty,
 			hidden = false,
 			plugins = { ["heiko-agents"] = { agent = "triage-bot-beta" } },
 		},
 		{
-			id = "proj-triage-3",
+			id = fixtures.scope("triage-bot-pending"),
 			name = "triage-bot-pending",
 			repos = empty,
 			hidden = false,
@@ -106,15 +107,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				agent_entry("triage-bot-beta", "Second similar bot", { state = "at_cap" }, "run-triage-2", 1000000, 1000000),
 				agent_entry("triage-bot-pending", "Missing chat bot", { state = "waiting" }, nil, 0, 1000000),
 			})
-			app:host_update({ Run = make_run("run-triage-1", "proj-triage-1") })
-			app:host_update({ Run = make_run("run-triage-2", "proj-triage-2") })
+			app:host_update({ Run = make_run("run-triage-1", fixtures.scope("triage-bot-alpha")) })
+			app:host_update({ Run = make_run("run-triage-2", fixtures.scope("triage-bot-beta")) })
 			app:take_events()
 
 			require_client_root(app)
 			app:assert_layout_clean()
 			t.equal(has_text(app, "triage-bot-alpha", min_x), true)
 			t.equal(has_text(app, "triage-bot-beta", min_x), true)
-			t.equal(has_text(app, "No chat yet", min_x), true)
+			t.equal(has_text(app, "Start chat", min_x), true)
 			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret values must never appear")
 
 			-- Allow more emits PluginAct for the exact second agent.
@@ -125,7 +126,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local allow_events = app:take_events()
 			t.equal(#allow_events, 1)
 			t.equal(allow_events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(allow_events[1].PluginAct.action, { act = "allow_more", agent = "triage-bot-beta" })
+			t.equal(allow_events[1].PluginAct.action, { act = "allow_more", agent = fixtures.actor("triage-bot-beta") })
 
 			-- The row's Open button (named "Open <agent>") for the 2nd similarly named agent -> navigates to its exact run.
 			local open_btn = find_row_button(app, "triage-bot-beta", "Open triage-bot-beta", min_x)

@@ -3,6 +3,28 @@ local ui = require("ui")
 
 local fixtures = {}
 
+-- Identity and scope come from the host. Test labels are used only
+-- when assembling fixtures, so actions must address a distinct value.
+local ids = {
+    ["triage-bot"]="0199b283-f06a-722b-8c75-476700ee0000",
+    ["release-bot"]="0199b283-f06a-722b-8c75-476700ee0001",
+    ["pr-triage"]="0199b283-f06a-722b-8c75-476700ee0002",
+    ["alpha"]="0199b283-f06a-722b-8c75-476700ee0003",
+    ["beta"]="0199b283-f06a-722b-8c75-476700ee0004",
+    ["gamma"]="0199b283-f06a-722b-8c75-476700ee0005",
+    ["triage-bot-alpha"]="0199b283-f06a-722b-8c75-476700ee0006",
+    ["triage-bot-beta"]="0199b283-f06a-722b-8c75-476700ee0007",
+    ["triage-bot-pending"]="0199b283-f06a-722b-8c75-476700ee0008",
+}
+function fixtures.actor(name)
+    return assert(ids[name], "unknown agent fixture " .. name)
+end
+
+function fixtures.scope(name)
+    return "agent-" .. fixtures.actor(name)
+end
+
+
 local empty = json.decode("[]")
 fixtures.empty = empty
 

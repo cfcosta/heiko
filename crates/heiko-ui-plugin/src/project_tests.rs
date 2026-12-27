@@ -20,10 +20,11 @@ use crate::{
 fn session_history_has_one_owner_and_one_assignment() {
     let start = |project: &str, issue: Option<&str>| {
         serde_json::to_string(&HostEntry::Session(HostRecord {
-            project: ProjectId(project.to_owned()),
             repos: vec![RepoId("repo".into())],
             issue: issue.map(str::to_owned),
-            ..HostRecord::default()
+            ..HostRecord::new(crate::SessionOwner::Local(ProjectId(
+                project.to_owned(),
+            )))
         }))
         .unwrap()
     };

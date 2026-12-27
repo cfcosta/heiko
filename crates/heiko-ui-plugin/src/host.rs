@@ -628,41 +628,41 @@ pub enum Push {
 /// ([`HostEntry`]).
 pub const HOST_RECORD: &str = "heiko-host";
 
-/// What the host records under [`HOST_RECORD`] as a run starts: the
-/// project it belongs to, the repositories it works in (its home
-/// first), and the plan a stored run shows as the live one did.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// The principal recorded when a session is created. A display name or a
+/// checkout path cannot grant authority to act for another agent.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOwner {
+    Local(ProjectId),
+    Agent(crate::agents::AgentId),
+}
+impl SessionOwner {
+    pub fn scope(&self) -> ProjectId {
+        match self {
+            Self::Local(id) => id.clone(),
+            Self::Agent(id) => id.scope(),
+        }
+    }
+}
+
+/// Durable session origin, workspace and model choice.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostRecord {
-    #[n(0)]
-    pub project: ProjectId,
+    pub owner: SessionOwner,
     /// The home first, then each repository the run was allowed into
     /// by then.
-    #[n(1)]
     pub repos: Vec<RepoId>,
     /// The reasoning effort picked, as the plan says it: `auto`, `high`.
-    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// What the run reached models through: `ChatGPT plan`.
-    #[n(3)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
     /// The directory of the workspace it worked in.
-    #[n(4)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     /// The session's issue at launch or the one it later attached.
-    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
 }
@@ -677,6 +677,17 @@ pub enum HostEntry {
 }
 
 impl HostRecord {
+    pub fn new(owner: SessionOwner) -> Self {
+        Self {
+            owner,
+            repos: vec![],
+            effort: None,
+            access: None,
+            workspace: None,
+            issue: None,
+        }
+    }
+
     /// Fold the session's entries in order. Replaying an attachment is
     /// harmless. A conflicting identity or assignment is not a session.
     pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
@@ -695,7 +706,7 @@ impl HostRecord {
         for entry in entries {
             let issue = match entry.ok()? {
                 HostEntry::Session(later) => {
-                    if later.project != session.project
+                    if later.owner != session.owner
                         || later.repos.first() != session.repos.first()
                     {
                         return None;
@@ -827,39 +838,17 @@ pub enum Waking {
     Gone,
 }
 
-/// The host's conversations, which a plugin's host half may drive: an
-/// agent's repository and the chat it talks in, a conversation that
-/// never ends (ADR 0037), and any chat a plugin wakes later (ADR 0039). The host
-/// puts it in [`ScopedHostCx::services`] as an `Arc<dyn Conversations>`.
+/// The host's conversations, reached by plugin host halves through
+/// [`ScopedHostCx::services`] as an `Arc<dyn Conversations>`.
 pub trait Conversations: Send + Sync {
-    /// Makes the repository `name` of `kind`, one of those a plugin
-    /// keeps one per folder ([`crate::kinds::KindList::Each`]), and lists
-    /// it as heiko's own.
-    fn make_repo(
-        &self,
-        kind: &str,
-        name: &str,
-    ) -> crate::registry::HostFuture<'_, anyhow::Result<()>>;
-
-    /// The project that heiko's own repository `repo` is, once it is
-    /// made: each such repository is a project of that one repository,
-    /// under an id of its own. What a plugin keeps for it (its settings'
-    /// copy, its runs) is keyed on this id. A host that keeps no
-    /// projects says none.
-    fn project_of(&self, repo: &str) -> Option<ProjectId> {
-        let _ = repo;
-        None
-    }
-
-    /// The chat `run` while it takes more messages, else a new one in
-    /// `repo`'s project with nothing said in it yet: its id. A host that
-    /// makes no chats refuses.
+    /// Reuse a writable session only while it belongs to `agent`.
+    /// Otherwise start a new conversation for this registered identity.
     fn chat(
         &self,
-        repo: &str,
+        agent: crate::agents::AgentId,
         run: Option<&str>,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
-        let _ = (repo, run);
+        let _ = (agent, run);
         Box::pin(async { anyhow::bail!("This host makes no chats") })
     }
 
@@ -1335,7 +1324,7 @@ impl ScopedHostCx {
         &self,
         project: &ProjectId,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        self.runs_matching(|record| &record.project == project)
+        self.runs_matching(|record| &record.owner.scope() == project)
             .await
     }
 

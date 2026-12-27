@@ -39,7 +39,7 @@ pub enum Command {
 pub trait AgentsControl: Send + Sync {
     fn call<'a>(
         &'a self,
-        actor: &'a AgentName,
+        actor: AgentId,
         command: Command,
     ) -> HostFuture<'a, Result<Value, String>>;
 }
@@ -101,6 +101,11 @@ impl When {
 pub struct AgentId(uuid::Uuid);
 
 impl AgentId {
+    /// The plugin store key is disjoint from local checkout ids.
+    pub fn scope(self) -> crate::ProjectId {
+        crate::ProjectId(format!("agent-{self}"))
+    }
+
     pub fn allocate() -> Self {
         Self(uuid::Uuid::now_v7())
     }
@@ -163,6 +168,16 @@ pub struct Identity {
     pub name: AgentName,
     pub purpose: Purpose,
     pub servers: std::collections::BTreeSet<String>,
+}
+
+impl Identity {
+    pub fn context(&self) -> crate::ProjectCtx {
+        crate::ProjectCtx {
+            id: self.id.scope(),
+            name: self.name.as_str().to_owned(),
+            repos: Vec::new(),
+        }
+    }
 }
 
 /// Read access for the session host. Plugins receive only their current

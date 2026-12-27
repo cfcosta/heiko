@@ -121,7 +121,7 @@ pub struct Place {
     /// The hook's repository, by name.
     pub home: Option<String>,
     /// Only the host can supply this. A checkout name grants no identity.
-    pub actor: Option<heiko_ui_plugin::AgentName>,
+    pub actor: Option<heiko_ui_plugin::agents::AgentId>,
 }
 
 impl Place {
@@ -141,9 +141,7 @@ impl Place {
         Self {
             home: run["repos"][0]["name"].as_str().map(str::to_owned),
             project: project.or_else(|| project_of_run(run)),
-            actor: run
-                .get("agent")
-                .and_then(|a| serde_json::from_value(a.clone()).ok()),
+            actor: None,
         }
     }
 

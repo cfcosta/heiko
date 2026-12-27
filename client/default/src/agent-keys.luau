@@ -181,7 +181,7 @@ local function render(
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
 		ui.button("Back", kit.dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
-		kit.heading(view.agent .. " / Keys"),
+		kit.heading(view.agent_name .. " / Keys"),
 	}
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))

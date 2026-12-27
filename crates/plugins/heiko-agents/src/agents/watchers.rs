@@ -29,7 +29,7 @@ impl<K> Drop for Going<K> {
 }
 
 pub(super) type Triggers<K> = BTreeMap<String, K>;
-type ByAgent<K> = BTreeMap<String, BTreeMap<String, Going<K>>>;
+type ByAgent<K> = BTreeMap<AgentId, BTreeMap<String, Going<K>>>;
 
 pub(super) struct WatcherPool<K> {
     going: std::sync::Mutex<ByAgent<K>>,
@@ -46,7 +46,7 @@ impl<K> Default for WatcherPool<K> {
 }
 
 impl<K: Clone + PartialEq> WatcherPool<K> {
-    pub(super) fn open(&self) -> BTreeSet<(String, String)> {
+    pub(super) fn open(&self) -> BTreeSet<(AgentId, String)> {
         let going = self.going.lock().expect("not poisoned");
         going
             .iter()
@@ -54,7 +54,7 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
                 triggers
                     .iter()
                     .filter(|(_, task)| task.status.0.load(Ordering::Relaxed))
-                    .map(|(name, _)| (agent.clone(), name.clone()))
+                    .map(|(name, _)| (*agent, name.clone()))
             })
             .collect()
     }
@@ -63,7 +63,7 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
         self.going.lock().expect("not poisoned").clear();
     }
 
-    pub(super) fn retain_agents(&self, agents: &BTreeMap<String, Read>) {
+    pub(super) fn retain_agents(&self, agents: &BTreeMap<AgentId, Read>) {
         self.going
             .lock()
             .expect("not poisoned")
@@ -73,12 +73,12 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
     pub(super) fn reconcile<F: Future<Output = ()> + Send + 'static>(
         &self,
         owner: &Agents,
-        agent: &str,
+        agent: AgentId,
         wanted: Triggers<K>,
-        run: fn(Agents, String, String, K, Status) -> F,
+        run: fn(Agents, AgentId, String, K, Status) -> F,
     ) -> bool {
         let mut all = self.going.lock().expect("not poisoned");
-        let going = all.entry(agent.to_owned()).or_default();
+        let going = all.entry(agent).or_default();
         let before = going.len();
         going.retain(|name, item| {
             wanted.get(name) == Some(&item.kind) && !item.task.is_finished()
@@ -89,7 +89,7 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
                 let status = Status::default();
                 let task = run(
                     owner.worker(),
-                    agent.to_owned(),
+                    agent,
                     name.clone(),
                     kind.clone(),
                     status.clone(),

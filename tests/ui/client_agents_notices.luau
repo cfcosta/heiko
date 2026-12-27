@@ -19,6 +19,7 @@ end
 
 local function agent_entry(name, notices)
 	return {
+		id = fixtures.actor(name),
 		name = name,
 		purpose = "Agent " .. name,
 		status = { state = "waiting" },
@@ -107,7 +108,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(alpha_events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(alpha_events[1].PluginAct.action, {
 				act = "answer",
-				agent = "alpha",
+				agent = fixtures.actor("alpha"),
 				notice = "q-1",
 				answer = "Yes",
 			})
@@ -124,14 +125,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(gamma_events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(gamma_events[1].PluginAct.action, {
 				act = "dismiss",
-				agent = "gamma",
+				agent = fixtures.actor("gamma"),
 				notice = "n-1",
 			})
 			local gamma_req = gamma_events[1].PluginAct.request
 			assert(type(gamma_req) == "string" and #gamma_req > 0, "expected request id for gamma dismiss")
 
 			-- 3. Type into beta's free-text input, submit, then reject -> draft & error retained.
-			app:click("agent-answer-beta-q-1")
+			app:click("agent-answer-" .. fixtures.actor("beta") .. "-q-1")
 			app:type("Hold until canary passes")
 			app:take_events()
 			local answer_btn = find_notice_button(app, "beta", "Answer", min_x)
@@ -143,7 +144,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(beta_events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(beta_events[1].PluginAct.action, {
 				act = "answer",
-				agent = "beta",
+				agent = fixtures.actor("beta"),
 				notice = "q-1",
 				answer = "Hold until canary passes",
 			})
@@ -216,7 +217,7 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	require_client_root(app)
 
 	-- Edit beta's draft while beta is second.
-	app:click("agent-answer-beta-q-shared")
+	app:click("agent-answer-" .. fixtures.actor("beta") .. "-q-shared")
 	app:type("Beta draft")
 	app:take_events()
 
@@ -240,7 +241,7 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	t.equal(events[1].PluginAct.plugin, "heiko-agents")
 	t.equal(events[1].PluginAct.action, {
 		act = "answer",
-		agent = "beta",
+		agent = fixtures.actor("beta"),
 		notice = "q-shared",
 		answer = "Beta draft",
 	})

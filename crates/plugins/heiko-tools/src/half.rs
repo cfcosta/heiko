@@ -10,7 +10,6 @@ use anyhow::Context as _;
 use heiko_agent::plugin::Plugin;
 use heiko_artifacts::{Bytes, Encoding, Quotas};
 use heiko_ui_plugin::{
-    AgentName,
     HostHalf,
     PluginHost,
     PluginInfo,
@@ -22,6 +21,7 @@ use heiko_ui_plugin::{
     RunWake,
     ScopedHostCx,
     WorkspaceDir,
+    agents::Identity,
 };
 use serde_json::Value;
 
@@ -125,7 +125,7 @@ impl HostHalf for ToolsHost {
             .or_default()
             .clone();
         let root = if run.checkout().is_none()
-            || run.services.get::<AgentName>().is_some()
+            || run.services.get::<Identity>().is_some()
         {
             Root::confined(dir.clone())
         } else {
@@ -165,10 +165,10 @@ impl HostHalf for ToolsHost {
         };
         // An agent's runs reach the network with `http`, its keys named
         // from its own secret store (ADR 0037); no other run does.
-        let tools = match (run.services.get::<AgentName>(), &host.config) {
-            (Some(agent), Some(config)) => {
-                tools.with_http(SecretStore::of_agent(config, agent.as_str()))
-            }
+        let tools = match (run.services.get::<Identity>(), &host.config) {
+            (Some(agent), Some(config)) => tools.with_http(
+                SecretStore::of_agent(config, &agent.id.to_string()),
+            ),
             _ => tools,
         };
         Ok(vec![Box::new(tools)])

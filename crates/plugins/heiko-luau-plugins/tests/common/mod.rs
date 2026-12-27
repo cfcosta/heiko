@@ -286,14 +286,6 @@ pub struct FakeChats {
 }
 
 impl Conversations for FakeChats {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn running(&self, _run: &str) -> bool {
         false
     }

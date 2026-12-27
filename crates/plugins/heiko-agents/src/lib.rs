@@ -18,7 +18,10 @@ pub mod alert;
 #[cfg(feature = "host")]
 pub mod artifacts;
 pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
-pub use heiko_ui_plugin::agents::{Scheduled, TimerAction, When};
+pub use heiko_ui_plugin::{
+    AgentName,
+    agents::{AgentId, Purpose, Scheduled, TimerAction, When},
+};
 #[cfg(feature = "host")]
 pub mod env;
 pub mod event;
@@ -28,7 +31,6 @@ mod half;
 pub mod poll;
 #[cfg(feature = "host")]
 pub mod registry;
-pub mod repository;
 #[cfg(feature = "host")]
 pub mod resource;
 #[cfg(feature = "host")]
@@ -57,9 +59,9 @@ pub use half::AgentsHost;
 pub use heiko_clock as clock;
 /// One case of an agent's tests, as a Luau plugin's come out.
 pub use heiko_luau_plugins::TestResult;
-/// The directory under heiko's data directory where agents live, one
-/// repository each.
-pub use repository::ROOT;
+/// Private working directories for unattended MCP connections.
+#[cfg(feature = "host")]
+pub(crate) const ROOT: &str = "agents";
 use serde::{Deserialize, Serialize};
 pub use ui::AgentsUi;
 
@@ -286,6 +288,7 @@ pub struct Last {
 /// An agent, as the Agents page and its sidebar row show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
+    pub id: AgentId,
     /// Its name, which is its repository's.
     pub name: String,
     /// What it is for, from its first message or its `AGENTS.md`.
@@ -489,12 +492,23 @@ impl Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    /// Makes a new agent, `name`, whose first message is `purpose`.
+    Chat {
+        agent: AgentId,
+    },
+    Rename {
+        agent: AgentId,
+        name: AgentName,
+    },
+    Install {
+        agent: AgentId,
+        files: std::collections::BTreeMap<String, String>,
+    },
+    /// Registers an agent. No checkout, session or model turn is needed.
     /// What is not given takes [`Settings`]' defaults. `servers` are the
     /// person's MCP servers it starts with.
     Create {
-        name: String,
-        purpose: String,
+        name: AgentName,
+        purpose: Purpose,
         #[serde(default)]
         model: Option<String>,
         #[serde(default)]
@@ -505,42 +519,77 @@ pub enum Act {
         servers: Vec<String>,
     },
     /// Lets `agent` use as much again as its cap today.
-    AllowMore { agent: String },
+    AllowMore {
+        agent: AgentId,
+    },
     /// Stops starting turns for `agent`; its events queue.
-    Pause { agent: String },
+    Pause {
+        agent: AgentId,
+    },
     /// Starts turns for `agent` again.
-    Resume { agent: String },
+    Resume {
+        agent: AgentId,
+    },
     /// Saves `value` as the secret `name` in `agent`'s own secret store,
     /// for its requests alone. Its value is never shown back.
     SetSecret {
-        agent: String,
+        agent: AgentId,
         name: String,
         value: String,
     },
     /// Forgets `agent`'s secret `name`.
-    RemoveSecret { agent: String, name: String },
+    RemoveSecret {
+        agent: AgentId,
+        name: String,
+    },
     /// The person answered `agent`'s question `notice`: it hears the
     /// answer as an event, and the question goes.
     Answer {
-        agent: String,
+        agent: AgentId,
         notice: String,
         answer: String,
     },
     /// The person read `agent`'s note `notice`: it goes.
-    Dismiss { agent: String, notice: String },
+    Dismiss {
+        agent: AgentId,
+        notice: String,
+    },
     /// The person cancelled what `agent` scheduled as `name`.
-    Unschedule { agent: String, name: String },
+    Unschedule {
+        agent: AgentId,
+        name: String,
+    },
     /// The person sent `/command args` in a composer: fires `agent`'s
     /// command trigger of that name. `from` is the run it was typed in,
     /// if any.
     Command {
-        agent: String,
+        agent: AgentId,
         command: String,
         #[serde(default)]
         args: String,
         #[serde(default)]
         from: Option<String>,
     },
+}
+
+impl Act {
+    pub fn target(&self) -> Option<AgentId> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Chat { agent }
+            | Self::Rename { agent, .. }
+            | Self::Install { agent, .. }
+            | Self::AllowMore { agent }
+            | Self::Pause { agent }
+            | Self::Resume { agent }
+            | Self::SetSecret { agent, .. }
+            | Self::RemoveSecret { agent, .. }
+            | Self::Answer { agent, .. }
+            | Self::Dismiss { agent, .. }
+            | Self::Unschedule { agent, .. }
+            | Self::Command { agent, .. } => Some(*agent),
+        }
+    }
 }
 
 #[cfg(test)]

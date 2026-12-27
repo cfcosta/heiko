@@ -894,6 +894,10 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     let main = rid("agent-pr-triage");
     let overview = Overview {
         agents: vec![Agent {
+            id: "0199b283-f06a-722b-8c75-476700ee3488"
+                .to_owned()
+                .try_into()
+                .unwrap(),
             name: "pr-triage".into(),
             purpose: "Triages incoming pull requests and summarizes diffs."
                 .into(),

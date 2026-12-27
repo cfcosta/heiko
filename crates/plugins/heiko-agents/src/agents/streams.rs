@@ -34,12 +34,12 @@ impl Agents {
 
     pub(super) async fn run_stream(
         self,
-        agent: String,
+        agent: AgentId,
         trigger: String,
         kind: Stream,
         status: watchers::Status,
     ) {
-        let (agent, trigger, kind) = (agent.as_str(), trigger.as_str(), &kind);
+        let (trigger, kind) = (trigger.as_str(), &kind);
         let (first, longest) = self.0.streams.waits;
         let mut failures = 0;
         // How long the server asked to wait, the last time it said.
@@ -85,7 +85,7 @@ impl Agents {
     /// what the server says of how long to wait.
     async fn read_stream(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         kind: &Stream,
         status: &watchers::Status,
@@ -95,7 +95,7 @@ impl Agents {
         let secrets = self
             .0
             .env
-            .secrets(agent)
+            .secrets(&agent.to_string())
             .read()
             .await
             .map_err(|error| format!("heiko's secret store: {error}"))?;
@@ -155,7 +155,7 @@ impl Agents {
     /// on.
     async fn take_frame(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         kind: &Stream,
         frame: Frame,
@@ -223,7 +223,7 @@ impl Agents {
     /// and data, and the state it leaves.
     async fn parse_frame(
         &self,
-        agent: &str,
+        agent: AgentId,
         trigger: &str,
         frame: &Value,
         state: &Value,
@@ -232,7 +232,6 @@ impl Agents {
             .0
             .registry
             .live(agent)
-            .await
             .ok_or("no version of it is live")?;
         let (frame, state) = (frame.to_string(), state.to_string());
         if state.len() > heiko_net::http::MAX_JSON_BYTES {
@@ -248,7 +247,12 @@ impl Agents {
         );
         let parsed = live
             .package
-            .evaluate(agent, script, PARSE_LIMIT, CancellationToken::new())
+            .evaluate(
+                &agent.to_string(),
+                script,
+                PARSE_LIMIT,
+                CancellationToken::new(),
+            )
             .await?;
         let state = parsed.get("state").cloned().unwrap_or_else(|| json!({}));
         let event = match parsed.get("event") {

@@ -64,7 +64,7 @@ pub(super) async fn stored_view(
     .started(started(&record.created_at));
     let start = stored_start(store, &record.id).await;
     if let Some(start) = &start {
-        view.project = start.project.clone();
+        view.project = start.owner.scope();
         view.repos = start.repos.clone();
     }
     view.issue = super::issues::stored_issue(store, &record.id).await;

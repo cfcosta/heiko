@@ -175,7 +175,7 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_agents(agents);
         }
-        let actor = run.services.get::<heiko_ui_plugin::AgentName>();
+        let actor = run.services.get::<heiko_ui_plugin::agents::Identity>();
         let repo_kind = actor.map(|_| "agent");
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
@@ -186,7 +186,7 @@ impl HostHalf for LuauPluginsHost {
             &run.model,
         );
         if let Some(actor) = actor {
-            info["agent"] = serde_json::json!(actor);
+            info["agent"] = serde_json::json!(actor.name);
         }
         if run.is_external_agent()
             && let Some(obj) = info.as_object_mut()
@@ -205,10 +205,13 @@ impl HostHalf for LuauPluginsHost {
             workspace,
             // An agent's runs ask through heiko-agents' own `ask`, not
             // heiko-ask's (ADR 0037).
-            left_out: run
-                .services
-                .get::<heiko_ui_plugin::LeftOut>()
-                .map_or(&[][..], |left_out| left_out.0),
+            left_out: if actor.is_some() {
+                &[crate::names::ASK, crate::names::SCHEDULE]
+            } else {
+                run.services
+                    .get::<heiko_ui_plugin::LeftOut>()
+                    .map_or(&[][..], |left_out| left_out.0)
+            },
             repo_kind,
         };
         let luau = crate::agent::LuauPlugins::live(
@@ -223,6 +226,7 @@ impl HostHalf for LuauPluginsHost {
             .with_stores(host.stores())
             .with_searches(host.searches())
             .with_project(&run.project)
+            .with_actor(actor.map(|agent| agent.id))
             .with_issue_link(
                 run.services.get::<heiko_ui_plugin::IssueLink>().cloned(),
             );

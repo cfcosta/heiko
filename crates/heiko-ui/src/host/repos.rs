@@ -415,21 +415,27 @@ impl Host {
         self
     }
 
-    /// The chat a turn a plugin asks for goes to
-    /// ([`heiko_ui_plugin::Conversations::turn`]): `run` while it takes
-    /// messages, else a new one in `repo`'s project, with its view for
-    /// every interface to list.
+    /// Check the recorded owner on every reopen, including idle sessions.
     pub(super) async fn conversation_for(
         &self,
-        repo: &str,
+        agent: heiko_ui_plugin::agents::AgentId,
         run: Option<&str>,
     ) -> anyhow::Result<(RunId, Option<RunView>)> {
+        self.identity(agent)?;
+        let owner = heiko_ui_plugin::SessionOwner::Agent(agent);
         if let Some(run) = run.map(|run| RunId(run.into()))
             && self.wakeable(&run).await?
         {
+            let record = stored_start(&self.store, &run.0).await;
+            anyhow::ensure!(
+                record.is_some_and(|record| record.owner == owner),
+                "conversation {run} does not belong to {agent}"
+            );
             return Ok((run, None));
         }
-        let view = self.new_conversation(repo).await?;
+        let view = self
+            .new_conversation_with_record(HostRecord::new(owner))
+            .await?;
         Ok((view.id.clone(), Some(view)))
     }
 
@@ -440,7 +446,7 @@ impl Host {
         &self,
         repo: &str,
     ) -> anyhow::Result<RunView> {
-        self.new_conversation_with_record(self.record_for(repo))
+        self.new_conversation_with_record(self.record_for(repo)?)
             .await
     }
 
@@ -551,20 +557,22 @@ impl Host {
     /// What a run that starts in the repository `repo` records of where
     /// it works: the project the repository is in now, and the
     /// repository as its home.
-    pub(super) fn record_for(&self, repo: &str) -> HostRecord {
+    fn record_for(&self, repo: &str) -> anyhow::Result<HostRecord> {
         let cat = self.catalog_state();
-        let list = &cat.list;
-        let Some(listed) = list.repo(repo) else {
-            return HostRecord::default();
-        };
-        HostRecord {
-            project: list
-                .project_of(&listed.id)
-                .map(|project| project.id.clone())
-                .unwrap_or_default(),
+        let listed = cat
+            .list
+            .repo(repo)
+            .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
+        let project = cat
+            .list
+            .project_of(&listed.id)
+            .ok_or_else(|| anyhow::anyhow!("No owner for {repo}"))?;
+        Ok(HostRecord {
             repos: vec![listed.id.clone()],
-            ..HostRecord::default()
-        }
+            ..HostRecord::new(heiko_ui_plugin::SessionOwner::Local(
+                project.id.clone(),
+            ))
+        })
     }
 
     /// Whether a repository is still being imported.
@@ -649,6 +657,20 @@ impl Host {
         &self,
         id: &ProjectId,
     ) -> crate::catalog::Project {
+        if let Some(profile) = self
+            .identities()
+            .into_iter()
+            .find(|profile| profile.id.scope() == *id)
+        {
+            let ctx = profile.context();
+            let mut entry = crate::catalog::Project::new(
+                ctx.id.clone(),
+                ctx.name.clone(),
+                Vec::new(),
+            );
+            entry.plugins = self.registered_project_data(&ctx).await;
+            return entry;
+        }
         let listed = self.catalog_state().list.project(id).cloned();
         let Some(listed) = listed else {
             return crate::catalog::Project::default();
@@ -1136,66 +1158,6 @@ impl Host {
                 "heiko-ui: cannot list heiko's own repositories: {error:#}"
             );
         }
-    }
-
-    /// Makes the repository `name` of `kind`, one a plugin keeps one per
-    /// folder (an agent's, ADR 0037), lists it, starts opening its
-    /// checkout and makes its main chat. Returns it as the sidebar shows
-    /// it.
-    pub async fn make_repo(
-        &self,
-        kind: &str,
-        name: &str,
-    ) -> anyhow::Result<Repo> {
-        use heiko_ui_plugin::kinds::KindList;
-        let Some((_, found)) = crate::hosted::repo_kinds()
-            .into_iter()
-            .find(|(_, known)| known.kind == kind)
-        else {
-            anyhow::bail!("No plugin keeps repositories of the kind {kind}");
-        };
-        let KindList::Each { valid } = found.list else {
-            anyhow::bail!("There is only one repository of the kind {kind}");
-        };
-        anyhow::ensure!(
-            valid(name),
-            "A name is lower-case letters, digits and dashes, starting with \
-             a letter: {name} is not"
-        );
-        let parent = self.config.kind_dir(found.root);
-        tokio::fs::create_dir_all(&parent).await?;
-        let dir = parent.join(name);
-        match tokio::fs::create_dir(&dir).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                anyhow::bail!("There is one named {name} already");
-            }
-            Err(error) => return Err(error.into()),
-        }
-        let (name, id) = {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            let name = list.list_as(&dir, Some(kind.to_owned()), &AddTo::Own);
-            let id = list.id_of(&name);
-            (name, id)
-        };
-        self.save_list().await?;
-        let checkout_dir = self.config.checkout_dir_of_async(&dir).await;
-        let slot = RepoSlot {
-            id: id.clone(),
-            name: name.clone(),
-            remote: None,
-            path: dir.clone(),
-            checkout_dir,
-            local: None,
-            checkout: CheckoutSlot::new(CheckoutState::Importing),
-        };
-        self.spawn_import(&slot);
-        self.catalog_state().repos.push(slot);
-        let mut repo = Repo::new(&name, dir.display().to_string());
-        repo.id = id;
-        repo.kind = Some(kind.to_owned());
-        Ok(repo)
     }
 
     /// Where the listed repository `listed` is fetched from: the forge's

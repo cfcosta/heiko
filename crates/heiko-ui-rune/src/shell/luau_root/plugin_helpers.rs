@@ -399,49 +399,6 @@ pub(super) fn read_overview(
     serde_json::from_value(raw.json().clone()).ok()
 }
 
-pub(super) fn project_agent_name(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| project.id.as_str() == project_id)
-        .and_then(|project| {
-            project
-                .plugins
-                .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)
-        })
-        .and_then(|value| value.json().get("agent"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-}
-
-pub(super) fn find_agent_project(
-    workspace: &HeadlessWorkspace,
-    agent_name: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| {
-            !project.hidden
-                && project
-                    .plugins
-                    .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)
-                    .and_then(|value| value.json().get("agent"))
-                    .and_then(Value::as_str)
-                    == Some(agent_name)
-        })
-        .map(|project| project.id.as_str().to_owned())
-}
-
 pub(super) fn agent_status_label(status: &StatusData) -> &'static str {
     match status {
         StatusData::Working => "working",

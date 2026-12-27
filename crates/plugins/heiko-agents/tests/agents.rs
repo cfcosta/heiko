@@ -30,7 +30,6 @@ use heiko_agents::{
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
-use heiko_vcs::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
 use crate::common::{self, MONDAY_EIGHT};
@@ -71,26 +70,22 @@ struct Conversation {
     refuse: AtomicBool,
     /// The agent's chat cannot be had, as when its repository is gone.
     no_chat: AtomicBool,
-    listed: Mutex<Vec<String>>,
+    primary: std::sync::OnceLock<heiko_agents::AgentId>,
     turns: Mutex<Vec<Turn>>,
 }
 
 impl Conversations for Conversation {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.listed.lock().unwrap().push(name.to_owned());
-        Box::pin(async { Ok(()) })
-    }
-
     fn chat(
         &self,
-        repo: &str,
+        repo: heiko_agents::AgentId,
         _run: Option<&str>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        let chat = format!("chat-of-{repo}");
+        let chat = if self.primary.get() == Some(&repo) {
+            "chat-of-greet"
+        } else {
+            "chat-of-zeta"
+        }
+        .to_owned();
         let gone = self.no_chat.load(Ordering::SeqCst);
         Box::pin(async move {
             if gone {
@@ -134,7 +129,6 @@ impl Conversations for Conversation {
 struct Host {
     conversation: Arc<Conversation>,
     secrets: std::sync::OnceLock<SecretStore>,
-    settings: Mutex<BTreeMap<String, Settings>>,
     /// What the agent's repository was charged, and when.
     charges: Mutex<Vec<(i64, u64)>>,
     /// What each tool answers next, in turn; none is a failure.
@@ -167,30 +161,9 @@ impl Host {
 impl Env for Host {
     fn refresh(&self) {}
 
-    fn settings(&self, agent: &str) -> Settings {
-        self.settings
-            .lock()
-            .unwrap()
-            .get(agent)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn save_settings(
-        &self,
-        agent: &str,
-        settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.settings
-            .lock()
-            .unwrap()
-            .insert(agent.to_owned(), settings);
-        Box::pin(async { Ok(()) })
-    }
-
     fn used_since(
         &self,
-        _agent: &str,
+        _agent: heiko_agents::AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
         let used = self
@@ -206,10 +179,6 @@ impl Env for Host {
 
     fn conversations(&self) -> Option<Arc<dyn Conversations>> {
         Some(self.conversation.clone())
-    }
-
-    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        common::default_vcs()
     }
 
     fn luau_packages(
@@ -296,23 +265,19 @@ impl Fixture {
     /// The agent `greet` with `source` as its `src/agent.luau`.
     fn with(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        common::init_agent_repo(home.path(), "greet", source);
-        // Made as `Agents::create` makes one: with the chat it talks in.
-        let kept = home.path().join("state").join("agents");
-        std::fs::create_dir_all(&kept).unwrap();
-        block_on_io(
-            heiko_agents::state::Store::at(kept).update("greet", |state| {
-                state.chat = Some("chat-of-greet".into())
-            }),
-        )
-        .unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
         let host = Arc::new(Host::default());
         host.secrets
             .set(SecretStore::in_dir(&home.path().join("config")))
             .unwrap();
         let agents = open(home.path(), &clock, &host);
-        block_on_io(agents.registry().scan());
+        let id = block_on_io(common::register(
+            &agents,
+            "greet",
+            source,
+            Settings::default(),
+        ));
+        host.conversation.primary.set(id).unwrap();
         Self {
             _home: home,
             clock,
@@ -323,9 +288,7 @@ impl Fixture {
 
     /// The same agents as heiko opened again.
     fn restarted(&self) -> Agents {
-        let agents = open(self._home.path(), &self.clock, &self.host);
-        block_on_io(agents.registry().scan());
-        agents
+        open(self._home.path(), &self.clock, &self.host)
     }
 
     /// A tick, and the polls it started, to their end.
@@ -353,9 +316,20 @@ impl Fixture {
         block_on_io(self.agents.overview()).agents[0].clone()
     }
 
+    fn id(&self) -> heiko_agents::AgentId {
+        self.agents.identity("greet").unwrap().id
+    }
+    fn configure(&self, settings: Settings) {
+        block_on_io(
+            self.agents
+                .roster()
+                .update_settings(self.id(), move |config| *config = settings),
+        )
+        .unwrap()
+    }
     fn command(&self, who: &str) {
         block_on_io(self.agents.act(Act::Command {
-            agent: "greet".into(),
+            agent: self.id(),
             command: "hello".into(),
             args: who.into(),
             from: Some("run-1".into()),
@@ -365,12 +339,13 @@ impl Fixture {
 }
 
 fn open(home: &Path, clock: &Arc<FakeClock>, host: &Arc<Host>) -> Agents {
-    Agents::at(
+    block_on_io(Agents::at(
         home.to_owned(),
         home.join("state"),
         host.clone(),
         clock.clone(),
-    )
+    ))
+    .unwrap()
 }
 
 /// What a turn's message says, read back as the card reads it.
@@ -389,7 +364,7 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting);
-    assert_eq!(agent.chat.as_deref(), Some("chat-of-greet"));
+    assert!(agent.chat.is_none());
     let next = |name: &str| {
         f.agent()
             .triggers
@@ -470,6 +445,7 @@ fn commands_wait_for_the_window_and_a_turn_that_is_going() {
     f.tick();
     assert!(f.turns().is_empty(), "the oldest waited 29 s");
 
+    block_on_io(f.agents.chat(f.id())).unwrap();
     // A turn of it is going: they wait for the next.
     f.host.conversation.running.store(true, Ordering::SeqCst);
     f.clock.advance(1);
@@ -497,7 +473,7 @@ fn commands_wait_for_the_window_and_a_turn_that_is_going() {
 
     // A command it does not have is refused.
     let error = block_on_io(f.agents.act(Act::Command {
-        agent: "greet".into(),
+        agent: f.id(),
         command: "bye".into(),
         args: String::new(),
         from: None,
@@ -551,10 +527,7 @@ fn at_its_cap_it_waits_until_the_person_allows_more() {
     assert_eq!(agent.cap_today, 1_000_000);
     assert_eq!(agent.queued, 1, "events keep waiting");
 
-    block_on_io(f.agents.act(Act::AllowMore {
-        agent: "greet".into(),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::AllowMore { agent: f.id() })).unwrap();
     // As much again as its cap.
     assert_eq!(f.agent().cap_today, 2_000_000);
     f.tick();
@@ -572,62 +545,58 @@ fn at_its_cap_it_waits_until_the_person_allows_more() {
 fn a_paused_agent_takes_no_turn() {
     let f = Fixture::new();
     f.tick();
-    block_on_io(f.agents.act(Act::Pause {
-        agent: "greet".into(),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
     f.command("ada");
     f.clock.advance(60);
     f.tick();
     assert!(f.turns().is_empty());
     assert_eq!(f.agent().status, Status::Paused);
-    block_on_io(f.agents.act(Act::Resume {
-        agent: "greet".into(),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
     f.tick();
     assert_eq!(f.turns().len(), 1);
 }
 
 #[test]
-fn making_an_agent_lists_it_and_starts_its_conversation() {
+fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let f = Fixture::new();
     let answer = block_on_io(f.agents.act(Act::Create {
-        name: "pr-triage".into(),
-        purpose: "Label new pull requests.".into(),
+        name: "pr-triage".to_owned().try_into().unwrap(),
+        purpose: "Label new pull requests.".to_owned().try_into().unwrap(),
         model: None,
         daily_cap: Some(2_500_000),
         window_secs: None,
         servers: vec!["github".into()],
     }))
     .unwrap();
-    assert_eq!(answer, Some(json!({ "repo": "pr-triage" })));
-    assert_eq!(*f.host.conversation.listed.lock().unwrap(), ["pr-triage"]);
-    let settings = f.host.settings("pr-triage");
+    let profile = f.agents.identity("pr-triage").unwrap();
+    assert_eq!(answer, Some(json!({"agent":"pr-triage","id":profile.id})));
+    assert!(profile.servers.contains("github"));
+    let settings = f.agents.roster().settings(profile.id).unwrap();
     assert_eq!(settings.daily_cap, 2_500_000);
     assert_eq!(settings.window_secs, 30);
-    let turns = f.turns();
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].by, By::Person);
-    assert_eq!(turns[0].run, "chat-of-pr-triage");
+    assert!(f.turns().is_empty());
+    assert!(!f._home.path().join("agents").exists());
     assert!(
-        turns[0]
-            .text
-            .starts_with("/heiko-agents Label new pull requests."),
-        "{}",
-        turns[0].text
+        block_on_io(f.agents.overview())
+            .agent("pr-triage")
+            .unwrap()
+            .chat
+            .is_none()
     );
-    assert!(turns[0].text.contains("github"), "{}", turns[0].text);
-
-    let refused = block_on_io(f.agents.act(Act::Create {
-        name: "Not An Agent".into(),
-        purpose: "x".into(),
-        model: None,
-        daily_cap: None,
-        window_secs: None,
-        servers: Vec::new(),
-    }));
-    assert!(refused.is_err());
+    assert!(
+        serde_json::from_value::<Act>(
+            json!({"act":"create","name":"Not An Agent","purpose":"x"})
+        )
+        .is_err()
+    );
+    let next = f.restarted();
+    assert_eq!(next.identity("pr-triage").unwrap(), profile);
+    assert!(
+        block_on_io(next.act(Act::Pause {
+            agent: heiko_agents::AgentId::allocate()
+        }))
+        .is_err()
+    );
 }
 
 #[test]
@@ -636,24 +605,21 @@ fn a_version_that_fails_is_heard_as_an_event() {
     f.tick();
     // The agent commits a version that does not load.
     let home = f._home.path();
-    let broken = CheckoutRepo::init(
-        home.join("v2"),
-        Identity::default(),
-        &heiko_agents::package("greet", "return heiko.agent {"),
+    let failed = block_on_io(
+        f.agents.registry().install(
+            f.id(),
+            heiko_agents::package("greet", "return heiko.agent {")
+                .into_iter()
+                .collect(),
+        ),
     )
     .unwrap();
-    let trunk = broken.trunk().unwrap();
-    let repo = heiko_vcs::JjRepository::new(
-        heiko_vcs::Checkout::from(broken),
-        Identity::default(),
-    );
-    block_on_io(f.agents.registry().reload("greet", &repo, &trunk));
-    // A restart here must see the failure, even before any clock tick.
+    assert!(!failed.live);
     let reopened = heiko_agents::state::Store::at(home.join("state/agents"));
     let pending =
-        block_on_io(reopened.read("greet", |kept| kept.queue.clone())).unwrap();
+        block_on_io(reopened.read(f.id(), |kept| kept.queue.clone())).unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].data["commit"], trunk);
+    assert_eq!(pending[0].data["commit"], failed.commit);
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting, "the version before is live");
@@ -679,15 +645,21 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
     };
     assert_eq!(names(&f), [("github".to_owned(), false)]);
     // Another agent's key of the same name is not this one's.
+    let other = block_on_io(common::register(
+        &f.agents,
+        "other",
+        QUIET,
+        Settings::default(),
+    ));
     block_on_io(f.agents.act(Act::SetSecret {
-        agent: "other".into(),
+        agent: other,
         name: "github".into(),
         value: "another-agents-value".into(),
     }))
     .unwrap();
     assert_eq!(names(&f), [("github".to_owned(), false)]);
     block_on_io(f.agents.act(Act::SetSecret {
-        agent: "greet".into(),
+        agent: f.id(),
         name: "github".into(),
         value: "a-value-never-shown".into(),
     }))
@@ -697,21 +669,21 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
     let shown = serde_json::to_string(&f.agent()).unwrap();
     assert!(!shown.contains("a-value-never-shown"));
     block_on_io(f.agents.act(Act::RemoveSecret {
-        agent: "greet".into(),
+        agent: f.id(),
         name: "github".into(),
     }))
     .unwrap();
     assert_eq!(names(&f), [("github".to_owned(), false)]);
     assert!(
         block_on_io(f.agents.act(Act::SetSecret {
-            agent: "greet".into(),
+            agent: f.id(),
             name: "not a name".into(),
             value: "x".into(),
         }))
         .is_err()
     );
     // The other agent's key is still its own.
-    let other = block_on_io(f.host.secrets("other").read()).unwrap();
+    let other = block_on_io(f.host.secrets(&other.to_string()).read()).unwrap();
     assert_eq!(
         other.get("github").map(String::as_str),
         Some("another-agents-value")
@@ -744,7 +716,11 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();
     assert_eq!(called.len(), 1);
-    assert!(called[0].0.ends_with("agents/greet"), "{:?}", called[0].0);
+    assert!(
+        called[0].0.ends_with(format!("agents/{}", f.id())),
+        "{:?}",
+        called[0].0
+    );
     assert_eq!(called[0].1, tool);
     assert_eq!(called[0].2, json!({ "state": "open" }));
     assert_eq!(f.agent().queued, 0);
@@ -941,8 +917,12 @@ fn an_http_poll_sends_its_secret_and_fires_what_is_new() {
     ]);
     let f = Fixture::with(&http_agent(&server.url));
     f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(f.host.secrets("greet").set("github", "tok-value-1234"))
-        .unwrap();
+    block_on_io(
+        f.host
+            .secrets(&f.id().to_string())
+            .set("github", "tok-value-1234"),
+    )
+    .unwrap();
     f.tick();
     assert_eq!(f.trigger("releases").error, None);
     let sent = server.seen.lock().unwrap().clone();
@@ -973,8 +953,12 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
     )]);
     let f = Fixture::with(&http_agent(&server.url));
     f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(f.host.secrets("greet").set("github", "tok-value-1234"))
-        .unwrap();
+    block_on_io(
+        f.host
+            .secrets(&f.id().to_string())
+            .set("github", "tok-value-1234"),
+    )
+    .unwrap();
     f.tick();
     let error = f.trigger("releases").error.unwrap();
     assert!(error.contains("500"), "{error}");
@@ -989,24 +973,26 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
 #[test]
 fn an_agents_commands_run_in_its_sandbox() {
     let f = Fixture::new();
-    let checkout = f._home.path().join("agents").join("greet");
+    let checkout = f._home.path().join("agents").join(f.id().to_string());
     let agents = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Ok("/bin/bwrap".into()));
-    let sandbox = agents.sandbox("greet", &checkout).unwrap();
+    let sandbox = agents.sandbox(f.id()).unwrap();
     assert_eq!(sandbox.bwrap, Path::new("/bin/bwrap"));
-    assert_eq!(sandbox.home, f._home.path().join("state/homes/greet"));
+    assert_eq!(
+        sandbox.home,
+        f._home.path().join("state/homes").join(f.id().to_string())
+    );
+    assert_eq!(agents.agent_at(&checkout), Some(f.id()));
     assert!(
         agents
-            .sandbox("heiko-agent", Path::new("/src/heiko-agent"))
+            .agent_at(&f._home.path().join("agents/greet"))
             .is_none()
     );
-    block_on_io(agents.registry().scan());
     assert_eq!(block_on_io(agents.overview()).agents[0].sandbox, None);
 
     let without = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Err("bwrap cannot make a sandbox here".into()));
-    assert!(without.sandbox("greet", &checkout).is_none());
-    block_on_io(without.registry().scan());
+    assert!(without.sandbox(f.id()).is_none());
     let problem = block_on_io(without.overview()).agents[0].sandbox.clone();
     let problem = problem.unwrap();
     assert!(
@@ -1018,47 +1004,19 @@ fn an_agents_commands_run_in_its_sandbox() {
 /// The person's messages to an agent go to the model and effort set for
 /// it; another repository's are not the agents' to set.
 #[test]
-fn the_person_s_messages_go_to_the_agent_s_model() {
-    use heiko_ui_plugin::{HostHalf as _, ModelPick, RepoCtx};
+fn turns_use_the_owning_agents_model_and_effort() {
     let f = Fixture::new();
-    f.host.settings.lock().unwrap().insert(
-        "greet".into(),
-        Settings {
-            model: Some("gpt-6-sol".into()),
-            effort: Some("high".into()),
-            ..Settings::default()
-        },
-    );
-    let at = |checkout: PathBuf| RepoCtx {
-        id: heiko_ui_plugin::RepoId("repo".into()),
-        project: heiko_ui_plugin::ProjectId("project".into()),
-        remote: None,
-        folder: None,
-        name: "greet".into(),
-        checkout,
-        dir: PathBuf::new(),
-        workspaces: PathBuf::new(),
-    };
-    let agents = f._home.path().join("agents");
-    assert_eq!(
-        block_on_io(
-            heiko_agents::AgentsHost
-                .conversation_model(&f.agents, &at(agents.join("greet")),)
-        ),
-        Some(ModelPick {
-            model: "gpt-6-sol".into(),
-            effort: "high".into(),
-        })
-    );
-    assert_eq!(
-        block_on_io(
-            heiko_agents::AgentsHost.conversation_model(
-                &f.agents,
-                &at(f._home.path().join("code")),
-            )
-        ),
-        None
-    );
+    f.configure(Settings {
+        model: Some("gpt-6-sol".into()),
+        effort: Some("high".into()),
+        ..Settings::default()
+    });
+    f.command("Ada");
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns[0].model, "gpt-6-sol");
+    assert_eq!(turns[0].effort, "high");
 }
 
 /// An agent's repository is one no person attends: its MCP servers start
@@ -1067,7 +1025,7 @@ fn the_person_s_messages_go_to_the_agent_s_model() {
 #[test]
 fn an_agent_s_servers_start_in_its_sandbox_or_not_at_all() {
     let f = Fixture::new();
-    let checkout = f._home.path().join("agents").join("greet");
+    let checkout = f._home.path().join("agents").join(f.id().to_string());
     let with = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Ok("/bin/bwrap".into()));
     let sandbox = with.unattended_repo(&checkout).unwrap().sandbox.unwrap();
@@ -1170,7 +1128,7 @@ fn the_ui_reads_every_timer_from_the_live_agent_overview() {
         ("repeat", json!({"every":"15m"})),
         ("standup", json!({"at":"08:30","days":["Mon","Fri"]})),
     ] {
-        block_on_io(f.agents.schedule("greet", plan(name, timing))).unwrap();
+        block_on_io(f.agents.schedule(f.id(), plan(name, timing))).unwrap();
     }
     let actual = block_on_io(f.agents.overview());
     let wire: OverviewData =
@@ -1195,7 +1153,7 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     let f = Fixture::with(QUIET);
     let made = block_on_io(
         f.agents
-            .schedule("greet", plan("check-pr-412", json!({ "in": "2h" }))),
+            .schedule(f.id(), plan("check-pr-412", json!({ "in": "2h" }))),
     )
     .unwrap();
     assert!(!made.replaced);
@@ -1235,7 +1193,7 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
 fn once_on_a_local_date_and_time() {
     let f = Fixture::with(QUIET);
     let made = block_on_io(f.agents.schedule(
-        "greet",
+        f.id(),
         plan("tomorrow", json!({ "on": "2026-10-13 09:00" })),
     ))
     .unwrap();
@@ -1248,11 +1206,11 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
     let f = Fixture::with(QUIET);
     block_on_io(
         f.agents
-            .schedule("greet", plan("sweep", json!({ "every": "1h" }))),
+            .schedule(f.id(), plan("sweep", json!({ "every": "1h" }))),
     )
     .unwrap();
     block_on_io(f.agents.schedule(
-        "greet",
+        f.id(),
         plan("standup", json!({ "at": "09:30", "days": ["Mon", "Wed"] })),
     ))
     .unwrap();
@@ -1359,7 +1317,7 @@ fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
         _ => json!({ "every": format!("{ahead}s") }),
     };
     let made = try_plan("x", when)
-        .and_then(|parsed| block_on_io(f.agents.schedule("greet", parsed)));
+        .and_then(|parsed| block_on_io(f.agents.schedule(f.id(), parsed)));
     if ahead < SHORTEST {
         tc.event("too soon");
         let why = made.unwrap_err();
@@ -1405,8 +1363,7 @@ fn invalid_plans_fail_before_the_clock_or_registry_are_needed() {
 fn a_timer_cannot_shadow_a_declared_trigger() {
     let f = Fixture::with(QUIET);
     let reason = block_on_io(
-        f.agents
-            .schedule("greet", plan("hello", json!({"in":"1h"}))),
+        f.agents.schedule(f.id(), plan("hello", json!({"in":"1h"}))),
     )
     .unwrap_err();
     assert!(reason.contains("trigger of yours"));
@@ -1419,7 +1376,7 @@ fn at_most_a_hundred_and_a_name_again_replaces_it() {
     for n in 0..heiko_agents::MAX_SCHEDULED {
         block_on_io(
             f.agents.schedule(
-                "greet",
+                f.id(),
                 plan(&format!("s{n}"), json!({ "in": "1h" })),
             ),
         )
@@ -1427,13 +1384,12 @@ fn at_most_a_hundred_and_a_name_again_replaces_it() {
     }
     let error = block_on_io(
         f.agents
-            .schedule("greet", plan("one-more", json!({ "in": "1h" }))),
+            .schedule(f.id(), plan("one-more", json!({ "in": "1h" }))),
     )
     .unwrap_err();
     assert!(error.contains("100 scheduled"), "{error}");
     let again = block_on_io(
-        f.agents
-            .schedule("greet", plan("s7", json!({ "in": "3h" }))),
+        f.agents.schedule(f.id(), plan("s7", json!({ "in": "3h" }))),
     )
     .unwrap();
     assert!(again.replaced);
@@ -1452,21 +1408,20 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
     let f = Fixture::with(QUIET);
     for name in ["one", "two"] {
         block_on_io(
-            f.agents
-                .schedule("greet", plan(name, json!({ "in": "1h" }))),
+            f.agents.schedule(f.id(), plan(name, json!({ "in": "1h" }))),
         )
         .unwrap();
     }
-    assert!(block_on_io(f.agents.unschedule("greet", "one")).unwrap());
-    assert!(!block_on_io(f.agents.unschedule("greet", "one")).unwrap());
+    assert!(block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
+    assert!(!block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
     block_on_io(f.agents.act(Act::Unschedule {
-        agent: "greet".into(),
+        agent: f.id(),
         name: "two".into(),
     }))
     .unwrap();
     assert!(
         block_on_io(f.agents.act(Act::Unschedule {
-            agent: "greet".into(),
+            agent: f.id(),
             name: "two".into(),
         }))
         .is_err()
@@ -1510,13 +1465,14 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         json!({
             "kind": "main",
             "project": "project",
-            "repos": [{ "id": "greet", "name": "greet", "path": "" }],
+            "repos": [],
             "repo_kind": "agent",
             "agent": "greet",
             "model": "test",
         }),
         None,
     )
+    .with_actor(Some(f.id()))
     .with_dispatch(Dispatch {
         allows: registry.allows(),
         forms: registry.forms(),
@@ -1664,7 +1620,7 @@ fn missing_or_failing_agent_policy_fails_closed() {
         agent.status
     );
     let plan_err = block_on_io(
-        f.agents.schedule("greet", plan("ping", json!({"in":"5m"}))),
+        f.agents.schedule(f.id(), plan("ping", json!({"in":"5m"}))),
     )
     .unwrap_err();
     assert!(plan_err.contains("heiko.agent-policy"), "{plan_err}");
@@ -1710,14 +1666,11 @@ return heiko.agent { triggers = {
 #[test]
 fn an_agent_with_events_waiting_is_counted_on_every_tick() {
     let f = Fixture::with(COMMAND_ONLY);
-    f.host.settings.lock().unwrap().insert(
-        "greet".into(),
-        Settings {
-            daily_cap: 1_000,
-            window_secs: 10,
-            ..Settings::default()
-        },
-    );
+    f.configure(Settings {
+        daily_cap: 1_000,
+        window_secs: 10,
+        ..Settings::default()
+    });
     f.command("cmd-1");
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
@@ -1764,12 +1717,8 @@ impl AgentsLifecycleMachine {
             window_secs: 10,
             ..Settings::default()
         };
-        fixture
-            .host
-            .settings
-            .lock()
-            .unwrap()
-            .insert("greet".into(), settings.clone());
+        fixture.configure(settings.clone());
+        block_on_io(fixture.agents.chat(fixture.id())).unwrap();
         Self {
             fixture,
             queue: Vec::new(),
@@ -1816,13 +1765,13 @@ impl AgentsLifecycleMachine {
     fn pause_or_resume(&mut self, tc: hegel::TestCase) {
         if tc.draw(hegel::generators::booleans()) {
             block_on_io(self.fixture.agents.act(Act::Pause {
-                agent: "greet".into(),
+                agent: self.fixture.id(),
             }))
             .unwrap();
             self.paused = true;
         } else {
             block_on_io(self.fixture.agents.act(Act::Resume {
-                agent: "greet".into(),
+                agent: self.fixture.id(),
             }))
             .unwrap();
             self.paused = false;
@@ -1874,7 +1823,7 @@ impl AgentsLifecycleMachine {
     #[rule]
     fn allow_more(&mut self, _tc: hegel::TestCase) {
         block_on_io(self.fixture.agents.act(Act::AllowMore {
-            agent: "greet".into(),
+            agent: self.fixture.id(),
         }))
         .unwrap();
         self.cap_today += self.daily_cap;
@@ -2013,30 +1962,26 @@ fn a_reminder_survives_the_chat_and_catches_up_once_without_a_turn() {
     assert_eq!(state.queued, 0);
     f.clock.advance(840);
     tick_on(&next);
-    assert_eq!(block_on_io(next.waiting("greet")).unwrap().len(), 2);
+    assert_eq!(block_on_io(next.waiting(f.id())).unwrap().len(), 2);
     assert!(f.turns().is_empty());
 }
 
 #[test]
 fn pause_and_a_failed_commit_do_not_consume_a_one_shot_reminder() {
     let f = Fixture::with(QUIET);
-    block_on_io(f.agents.schedule(
-        "greet",
-        plan("alarm", json!({"in":"1m","action":"notify"})),
-    ))
+    block_on_io(
+        f.agents.schedule(
+            f.id(),
+            plan("alarm", json!({"in":"1m","action":"notify"})),
+        ),
+    )
     .unwrap();
-    block_on_io(f.agents.act(Act::Pause {
-        agent: "greet".into(),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
     f.clock.advance(60);
     f.tick();
     assert!(f.agent().notices.is_empty());
-    block_on_io(f.agents.act(Act::Resume {
-        agent: "greet".into(),
-    }))
-    .unwrap();
-    let path = f._home.path().join("state/agents/greet.json");
+    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
+    let path = f._home.path().join(format!("state/agents/{}.json", f.id()));
     let saved = path.with_extension("saved");
     std::fs::rename(&path, &saved).unwrap();
     std::fs::create_dir(&path).unwrap();
@@ -2058,16 +2003,20 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
     let source =
         r#"return require("heiko").agent {triggers={hello={command="hello"}}}"#;
     let f = Fixture::with(source);
-    common::init_agent_repo(f._home.path(), "zeta", source);
+    block_on_io(common::register(
+        &f.agents,
+        "zeta",
+        source,
+        Settings::default(),
+    ));
     let delay = f.host.conversation.delay.get_or_init(Delay::default);
     let hello = |agent: &str, who: &str| Act::Command {
-        agent: agent.to_owned(),
+        agent: f.agents.identity(agent).unwrap().id,
         command: "hello".into(),
         args: who.to_owned(),
         from: None,
     };
     block_on_io(async {
-        f.agents.registry().scan().await;
         f.agents.act(hello("greet", "a")).await.unwrap();
         f.agents.act(hello("zeta", "b")).await.unwrap();
         f.clock.advance(30);
