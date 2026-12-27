@@ -14,18 +14,20 @@ use serde_json::Value;
 use super::{AccountId, OpenRouterAuth, with_attribution};
 use crate::{
     event::AssistantEvent,
-    http::{self, Dialer, Request, Tls},
+    http::{self, Dialer, Tls},
     llm::{Llm, LlmError, LlmSession},
     message::{Message, Timestamp},
     refusal::Refusal,
     responses::{
-        input::InputCache,
+        input::{InputCache, to_input},
         request::{Settings, Wire, fields_on},
         stream::StreamProcessor,
     },
     retry::{Class, Recovery},
     sse::{
         JsonEvents,
+        Payload,
+        Source,
         SseLimits,
         SseLlmSession,
         SseParser,
@@ -102,15 +104,12 @@ pub fn build_request_body(
     settings: &Settings,
     transcript: &[Message],
 ) -> Value {
-    let mut cache = InputCache::new();
-    build_request_body_with_cache(settings, transcript, &mut cache)
+    let mut fields = request_fields(settings);
+    fields.insert("input".into(), Value::Array(to_input(transcript)));
+    Value::Object(fields)
 }
 
-fn build_request_body_with_cache(
-    settings: &Settings,
-    transcript: &[Message],
-    cache: &mut InputCache,
-) -> Value {
+fn request_fields(settings: &Settings) -> serde_json::Map<String, Value> {
     let wire = Wire {
         reasoning_model: PLAN_MODELS
             .iter()
@@ -129,13 +128,22 @@ fn build_request_body_with_cache(
     fields.insert("store".into(), Value::Bool(false));
     fields.insert("stream".into(), Value::Bool(true));
 
-    let input: Vec<Value> = cache
-        .input(transcript)
-        .into_iter()
-        .map(|v| (*v).clone())
-        .collect();
-    fields.insert("input".into(), Value::Array(input));
-    Value::Object(fields)
+    fields
+}
+
+fn payload(
+    settings: &Settings,
+    transcript: Source<'_>,
+    cache: &mut InputCache,
+) -> Payload {
+    let input = match transcript {
+        Source::History(history) => cache.input_history(history),
+        Source::Slice(messages) => cache.items(messages),
+    };
+    Payload {
+        fields: request_fields(settings),
+        input,
+    }
 }
 
 /// Incremental SSE parser for OpenRouter's OpenAI-compatible Responses API
@@ -311,11 +319,7 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
             settings,
             move |settings, transcript, timestamp, budget| {
                 let client = client.clone();
-                let body = build_request_body_with_cache(
-                    settings,
-                    transcript,
-                    &mut input_cache,
-                );
+                let body = payload(settings, transcript, &mut input_cache);
                 let model = settings.model.clone();
                 let turn = SseTurn::new(
                     model.clone(),
@@ -354,9 +358,7 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
                                     None,
                                 )
                             })?;
-                        Ok(with_attribution(
-                            Request::post_json(url, &body).bearer(&api_key),
-                        ))
+                        Ok(with_attribution(body.request(url).bearer(&api_key)))
                     },
                 )
             },

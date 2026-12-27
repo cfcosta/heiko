@@ -553,3 +553,23 @@ fn google_only_authorizes_complete_well_typed_calls(tc: TestCase) {
         "{raw}"
     );
 }
+
+#[tokio::test]
+async fn google_posts_the_complete_current_history_after_rewrites() {
+    let payload = sse_frame(&json!({
+        "event_type": "interaction.completed",
+        "interaction": {"id":"id","status":"completed"}
+    }));
+    let replies = (0..6)
+        .map(|_| crate::common::MockReply::sse(&payload))
+        .collect();
+    let (port, recorded) = crate::common::spawn_mock_server(replies).await;
+    let (_dir, client) = signed_in_google(port).await;
+    crate::common::check_http_history(
+        &client,
+        crate::common::model_settings("gemini-4-hydrogen"),
+        recorded,
+        build_request_body,
+    )
+    .await;
+}

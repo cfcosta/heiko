@@ -220,6 +220,14 @@ impl Request {
 
     /// A JSON POST.
     pub fn post_json(url: Url, body: &serde_json::Value) -> Self {
+        Self::post_serialized(url, body)
+    }
+
+    /// For internal payloads made only of JSON values and string keys.
+    pub(crate) fn post_serialized(
+        url: Url,
+        body: &impl serde::Serialize,
+    ) -> Self {
         Self {
             method: "POST",
             url,

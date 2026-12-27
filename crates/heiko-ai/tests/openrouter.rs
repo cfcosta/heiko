@@ -619,3 +619,19 @@ async fn clones_share_the_connection_and_never_replay_after_a_lost_reply() {
     .await
     .expect("the same open socket serves both clients");
 }
+
+#[tokio::test]
+async fn openrouter_posts_the_complete_current_history_after_rewrites() {
+    let payload = String::from_utf8(sample_sse_payload()).unwrap();
+    let (port, recorded) =
+        spawn_mock_server((0..6).map(|_| MockReply::sse(&payload)).collect())
+            .await;
+    let (_dir, client) = local_client(port).await;
+    crate::common::check_http_history(
+        &client,
+        sample_settings("anthropic/claude-sonnet-4.6"),
+        recorded,
+        build_request_body,
+    )
+    .await;
+}

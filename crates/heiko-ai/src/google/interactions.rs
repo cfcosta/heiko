@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use super::{AccountId, GoogleAuth};
 use crate::{
     event::{AssistantEvent, DoneReason, ErrorReason},
-    http::{self, Dialer, Request, Tls},
+    history::Revision,
+    http::{self, Dialer, Tls},
     llm::{Llm, LlmError, LlmSession},
     message::{
         AssistantBlock,
@@ -25,10 +26,15 @@ use crate::{
         UserContent,
     },
     refusal::Refusal,
-    responses::request::{ReasoningEffort, Settings},
+    responses::{
+        input::InputItems,
+        request::{ReasoningEffort, Settings},
+    },
     retry::Class,
     sse::{
         JsonEvents,
+        Payload,
+        Source,
         SseLimits,
         SseLlmSession,
         SseParser,
@@ -106,9 +112,14 @@ pub fn build_request_body(
     let input: Vec<Value> =
         transcript.iter().flat_map(convert_message).collect();
 
+    let mut body = request_fields(settings);
+    body.insert("input".into(), Value::Array(input));
+    Value::Object(body)
+}
+
+fn request_fields(settings: &Settings) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("model".into(), json!(settings.model));
-    body.insert("input".into(), Value::Array(input));
     body.insert("store".into(), Value::Bool(false));
     body.insert("stream".into(), Value::Bool(true));
 
@@ -147,7 +158,53 @@ pub fn build_request_body(
         body.insert("generation_config".into(), Value::Object(generation));
     }
 
-    Value::Object(body)
+    body
+}
+
+/// Interactions input is a direct concatenation of per-message steps.
+/// Unlike Responses, no later step changes the selection of an old one.
+#[derive(Default)]
+struct Steps {
+    revision: Option<Arc<Revision>>,
+    converted: usize,
+    input: InputItems,
+}
+
+impl Steps {
+    fn payload(&mut self, settings: &Settings, source: Source<'_>) -> Payload {
+        let (messages, revision) = match source {
+            Source::Slice(messages) => (messages, None),
+            Source::History(history) => (&history[..], Some(&history.revision)),
+        };
+        if !self
+            .revision
+            .as_ref()
+            .zip(revision)
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            self.revision = revision.cloned();
+            self.converted = 0;
+            self.input = InputItems::default();
+        }
+        if self.converted < messages.len() {
+            self.input.append(
+                messages[self.converted..]
+                    .iter()
+                    .flat_map(convert_message)
+                    .map(Arc::new),
+            );
+            self.converted = messages.len();
+        }
+        let input = if revision.is_some() {
+            self.input.clone()
+        } else {
+            std::mem::take(&mut self.input)
+        };
+        Payload {
+            fields: request_fields(settings),
+            input,
+        }
+    }
 }
 
 fn convert_input_block(block: &InputBlock, pad_empty: bool) -> Value {
@@ -984,11 +1041,12 @@ impl<D: Dialer + Clone> Llm for Google<D> {
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
         let client = self.clone();
+        let mut steps = Steps::default();
         SseLlmSession::open_tracked(
             settings,
             move |settings, transcript, timestamp, budget| {
                 let client = client.clone();
-                let body = build_request_body(settings, transcript);
+                let body = steps.payload(settings, transcript);
                 let model = settings.model.clone();
                 let model_for_classify = model.clone();
                 let turn = SseTurn::new(
@@ -1041,7 +1099,8 @@ impl<D: Dialer + Clone> Llm for Google<D> {
                                 None,
                             )
                         })?;
-                        Ok(Request::post_json(url, &body)
+                        Ok(body
+                            .request(url)
                             .bearer(&token)
                             .header("Api-Revision", API_REVISION))
                     },

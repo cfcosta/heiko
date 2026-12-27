@@ -517,3 +517,96 @@ pub fn google_account_record(
         }),
     }
 }
+
+/// Exercise the actual session wire path across appends, full rewrites,
+/// reasoning changes and an unrelated borrowed slice. A response from
+/// the previous request must never change the next request's input.
+pub async fn check_http_history(
+    provider: &dyn heiko_ai::llm::Llm,
+    settings: Settings,
+    recorded: Arc<Mutex<Vec<RecordedRequest>>>,
+    stateless: fn(&Settings, &[Message]) -> Value,
+) {
+    use futures_util::StreamExt;
+    use heiko_ai::{
+        event::AssistantEvent,
+        history::Transcript,
+        llm::ReasoningEffort,
+        message::{
+            InputBlock,
+            TextContent,
+            ToolCall,
+            ToolResultMessage,
+            Usage,
+        },
+        retry::{AttemptBudget, Delivery},
+    };
+    let mut session = provider.open(settings).await.unwrap();
+    let mut history = Transcript::default();
+    history.extend((0..130).map(|i| user(&format!("message {i}"))));
+    let call = Message::Assistant(AssistantMessage {
+        content: vec![AssistantBlock::ToolCall(ToolCall {
+            id: "call|fc".into(),
+            name: "test".into(),
+            arguments: Map::new(),
+            arguments_error: None,
+        })],
+        model: session.settings().model.clone(),
+        usage: Usage::default(),
+        stop_reason: StopReason::ToolUse,
+        response_id: Some("resp".into()),
+        error_message: None,
+        timestamp: 1,
+    });
+    let result = Message::ToolResult(ToolResultMessage {
+        tool_call_id: "call|fc".into(),
+        tool_name: "test".into(),
+        content: vec![InputBlock::Text(TextContent {
+            text: "ok".into(),
+            text_signature: None,
+        })],
+        details: None,
+        meter: Some("meter".into()),
+        is_error: false,
+        timestamp: 2,
+    });
+    for step in 0..6 {
+        match step {
+            0 => history.push(call.clone()),
+            1 => history.push(result.clone()),
+            2 => session.set_reasoning(Some(ReasoningEffort::Low)),
+            3 => {
+                history.replace(vec![
+                    user("rewritten"),
+                    call.clone(),
+                    result.clone(),
+                ]);
+            }
+            4 => {}
+            _ => history.push(user("new tail")),
+        }
+        let other = [user("slice input")];
+        let budget = AttemptBudget::default();
+        let (events, expected) = if step == 4 {
+            (
+                session.respond_with(&other, 0, &budget),
+                stateless(session.settings(), &other),
+            )
+        } else {
+            (
+                session.respond_history(&history, 0, &budget),
+                stateless(session.settings(), &history),
+            )
+        };
+        let events = events.collect::<Vec<_>>().await;
+        assert!(
+            matches!(events.last(), Some(AssistantEvent::Done { .. })),
+            "{events:?}"
+        );
+        assert_eq!(budget.history()[0].delivery, Delivery::Completed);
+        let requests = recorded.lock().unwrap();
+        assert_eq!(requests.len(), step + 1);
+        let actual: Value = serde_json::from_str(&requests[step].body).unwrap();
+        assert_eq!(actual, expected, "request {step}");
+    }
+}

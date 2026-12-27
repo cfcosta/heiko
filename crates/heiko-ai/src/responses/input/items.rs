@@ -93,6 +93,10 @@ impl InputItems {
                 .all(|(a, b)| Arc::ptr_eq(a, b) || a.starts_with(b))
     }
 
+    pub(crate) fn append(&mut self, items: impl IntoIterator<Item = Item>) {
+        self.rewrite(self.len(), items);
+    }
+
     /// Only the cache writes, always from an unsliced snapshot.
     pub(super) fn rewrite(
         &mut self,
@@ -116,6 +120,15 @@ impl InputItems {
             Arc::make_mut(data.pages.last_mut().expect("nonempty")).push(item);
             data.len += 1;
         }
+    }
+}
+
+impl serde::Serialize for InputItems {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter().map(Arc::as_ref))
     }
 }
 
