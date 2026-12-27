@@ -9,13 +9,11 @@
 
 #[path = "../tests/common/https.rs"]
 mod https;
+mod samples;
 #[path = "../tests/common/sse.rs"]
 mod sse;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use futures_util::StreamExt;
 use heiko_ai::{
@@ -27,17 +25,11 @@ use heiko_ai::{
     sse::{SseTurn, drive_sse_with_client},
 };
 use http::Version;
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn parameter(name: &str, default: usize) -> usize {
     std::env::var(name)
         .map_or(default, |v| v.parse().expect("unsigned integer"))
-}
-
-fn distribution(mut times: Vec<Duration>) -> Value {
-    times.sort_unstable();
-    let nth = |p: usize| times[(times.len() * p).div_ceil(100) - 1].as_micros();
-    json!({"p50":nth(50),"p99":nth(99),"max":nth(100)})
 }
 
 async fn measure() {
@@ -128,20 +120,20 @@ async fn measure() {
                 assert_eq!(attempts.len(), 1);
                 assert_eq!(attempts[0].http_version, Some(version));
                 assert_eq!(attempts[0].delivery, Delivery::Completed);
-                samples.push((first.unwrap(), elapsed));
+                samples.push(samples::Sample {
+                    first_text: first,
+                    complete: elapsed,
+                });
             }
             samples
         });
     }
-    let mut first = Vec::new();
-    let mut total = Vec::new();
+    let mut measurements = Vec::with_capacity(runs);
     while let Some(result) = tasks.join_next().await {
-        for (ttft, elapsed) in result.unwrap() {
-            first.push(ttft);
-            total.push(elapsed);
-        }
+        measurements.push(result.unwrap());
     }
-    let wall = start.elapsed().as_secs_f64();
+    let elapsed = start.elapsed();
+    let wall = elapsed.as_secs_f64();
     let (handshakes, h2, requests) = peer.counts();
     assert_eq!(requests, runs * turns);
     assert_eq!(h2, if mode == "http2" { handshakes } else { 0 });
@@ -154,10 +146,13 @@ async fn measure() {
     // handshakes separately from POSTs, even with a single caller.
     println!(
         "{}",
-        json!({"mode":mode, "runs":runs,"turns":turns,"payload":payload,"deltas":deltas,
+        samples::report(
+            json!({"mode":mode, "runs":runs,"turns":turns,"payload":payload,"deltas":deltas,
         "handshakes":handshakes,"h2":h2,"requests":requests,
         "turns_per_second": (requests as f64 / wall).round() as u64,
-        "ttft_us":distribution(first), "turn_us":distribution(total)})
+        "wall_ns":elapsed.as_nanos(), "request_bytes":serde_json::to_vec(&*body).unwrap().len()}),
+            &measurements
+        )
     );
 }
 

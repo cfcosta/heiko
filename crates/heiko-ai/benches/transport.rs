@@ -14,13 +14,15 @@
 //! ```text
 //! cargo bench -p heiko-ai --bench transport
 //! RUNS=128 TURNS=60 PAYLOAD=16384 cargo bench -p heiko-ai --bench transport
-//! HISTORY=1 TURNS=100 cargo bench -p heiko-ai --bench transport
+//! HISTORY=1 JSON=1 TURNS=100 cargo bench -p heiko-ai --bench transport
 //! ```
 
 #![allow(
     clippy::disallowed_methods,
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
+
+mod samples;
 
 use std::{
     io,
@@ -110,6 +112,7 @@ async fn serve(stream: DuplexStream, config: Config, counters: Arc<Counters>) {
             }
         }
     });
+    let payload = "x".repeat(config.payload);
     let mut next_id = 0u64;
     while let Some(Ok(message)) = source.next().await {
         let tungstenite::Message::Text(text) = message else {
@@ -119,9 +122,16 @@ async fn serve(stream: DuplexStream, config: Config, counters: Arc<Counters>) {
             .bytes_in
             .fetch_add(text.len() as u64, Ordering::Relaxed);
         let body: Value = serde_json::from_str(&text).unwrap();
-        if body.get("previous_response_id").is_some() {
+        let input = body["input"].as_array().expect("expected a wire input");
+        assert_eq!(input.len(), 1, "unexpected prefix replay");
+        assert_eq!(input[0]["role"], "user");
+        let prompt = &input[0]["content"][0]["text"];
+        if let Some(id) = body.get("previous_response_id") {
+            assert_eq!(id, &format!("resp_{next_id}"));
+            assert_eq!(prompt, &payload);
             counters.delta.fetch_add(1, Ordering::Relaxed);
         } else {
+            assert_eq!(prompt, "start");
             counters.full.fetch_add(1, Ordering::Relaxed);
         }
         next_id += 1;
@@ -181,8 +191,8 @@ fn response(id: u64, deltas: u64) -> Vec<Value> {
     frames
 }
 
-/// One run. Returns each turn's latency, from the request to `Done`.
-async fn run(client: OpenAi, config: Config) -> Vec<Duration> {
+/// Measure each turn to its first text and to its validated reply.
+async fn run(client: OpenAi, config: Config) -> Vec<samples::Sample> {
     let settings = Settings {
         model: "gpt-bench".into(),
         instructions: Some("You are a benchmark.".into()),
@@ -201,12 +211,14 @@ async fn run(client: OpenAi, config: Config) -> Vec<Duration> {
         } else {
             session.respond(&transcript, 0)
         };
+        let mut first_text = None;
         let mut deltas = 0;
         let mut pos = 0;
         let mut accumulator = Accumulator::new();
         while let Some(event) = response.next().await {
             let done = matches!(event, AssistantEvent::Done { .. });
             if let AssistantEvent::TextDelta { delta, .. } = &event {
+                first_text.get_or_insert_with(|| started.elapsed());
                 assert!(expected[pos..].starts_with(delta));
                 pos += delta.len();
                 deltas += 1;
@@ -216,8 +228,11 @@ async fn run(client: OpenAi, config: Config) -> Vec<Duration> {
                 break;
             }
         }
-        latencies.push(started.elapsed());
         let message = accumulator.finish().unwrap();
+        latencies.push(samples::Sample {
+            first_text,
+            complete: started.elapsed(),
+        });
         assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
         assert_eq!(message.usage.total_tokens, 100 + config.deltas);
         assert_eq!(message.text(), expected);
@@ -250,6 +265,7 @@ fn main() {
         deltas: env("DELTAS", 200),
         think: Duration::from_millis(env("THINK_MS", 5)),
     };
+    assert!(config.runs > 0 && config.turns > 0);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -267,14 +283,29 @@ fn main() {
         let runs: Vec<_> = (0..config.runs)
             .map(|_| tokio::spawn(run(client.clone(), config)))
             .collect();
-        let mut latencies = Vec::new();
+        let mut measurements = Vec::with_capacity(runs.len());
         for run in runs {
-            latencies.extend(run.await.unwrap());
+            measurements.push(run.await.unwrap());
         }
         let wall = started.elapsed();
-        latencies.sort();
-        let turns = latencies.len() as f64;
+        let turns = (config.runs * config.turns) as f64;
         let deltas = turns * config.deltas as f64;
+        let full = counters.full.load(Ordering::Relaxed);
+        let delta = counters.delta.load(Ordering::Relaxed);
+        let bytes = counters.bytes_in.load(Ordering::Relaxed);
+        assert_eq!(full,config.runs);
+        assert_eq!(delta, config.runs * (config.turns - 1));
+        if env("JSON",0)==1 {
+            println!("{}", samples::report(json!({
+                "runs":config.runs,"turns":config.turns,"history":config.history,
+                "deltas":config.deltas,"think_ms":config.think.as_millis(),"payload":config.payload,
+                "full":full,"delta":delta,"bytes_sent":bytes,"wall_ns":wall.as_nanos(),
+                "turns_per_second":(turns/wall.as_secs_f64()).round() as u64,
+            }),&measurements));
+            return;
+        }
+        let mut latencies: Vec<_> = measurements.iter().flatten().map(|s|s.complete).collect();
+        latencies.sort_unstable();
         println!(
             "runs={} turns={} payload={}B deltas={} think={:?} history={}",
             config.runs,
@@ -297,16 +328,11 @@ fn main() {
             percentile(&latencies, 0.99),
             latencies[latencies.len() - 1]
         );
-        assert_eq!(counters.full.load(Ordering::Relaxed), config.runs);
-        assert_eq!(
-            counters.delta.load(Ordering::Relaxed),
-            config.runs * (config.turns - 1)
-        );
         println!(
             "requests full {} delta {}  bytes sent {:.1} MiB",
-            counters.full.load(Ordering::Relaxed),
-            counters.delta.load(Ordering::Relaxed),
-            counters.bytes_in.load(Ordering::Relaxed) as f64
+            full,
+            delta,
+            bytes as f64
                 / (1024.0 * 1024.0)
         );
     });
