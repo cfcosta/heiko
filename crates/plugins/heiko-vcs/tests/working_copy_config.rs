@@ -101,7 +101,7 @@ fn line() -> impl hegel::generators::PrintableGenerator<String> {
     gs::from_regex("[a-z]{1,8}").fullmatch(true)
 }
 
-/// In every style, the conflicted file a landing writes, `vcs_diff` of
+/// In every style, the conflicted file a update writes, `vcs_diff` of
 /// the conflicted commit and the checkout's diff of it carry exactly that
 /// style's markers.
 #[hegel::test(test_cases = 15)]
@@ -123,17 +123,17 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
     block_on(parent.commit_all("ours", run_head("parent"))).unwrap();
     std::fs::write(child.root().join("a.txt"), format!("{theirs}\n")).unwrap();
     let edit = block_on(child.commit_all("theirs", run_head("child"))).unwrap();
-    let landing =
-        block_on(parent.land(&edit.commit_id, run_head("parent"), true))
+    let update =
+        block_on(parent.move_onto(&edit.commit_id, run_head("parent")))
             .unwrap();
-    assert_eq!(landing.conflicts, ["a.txt"]);
+    assert_eq!(update.conflicts, ["a.txt"]);
     let expected = expected_markers(style);
 
     let on_disk = std::fs::read_to_string(parent.root().join("a.txt")).unwrap();
     assert_eq!(markers(&on_disk, ""), expected, "{on_disk}");
 
     // The landed commit, under `@`.
-    let head = landing.changes[0].commit_id.clone();
+    let head = update.changes[0].commit_id.clone();
     let diff = checkout.diff(&trunk, &head).unwrap();
     let unified = diff[0].unified();
     assert_eq!(markers(&unified, "+"), expected, "{unified}");

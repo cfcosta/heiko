@@ -1,10 +1,8 @@
 //! Where a run's newest commit is kept: its [`Head`]
 //! (`docs/reference/vcs.md`, "Run heads").
 //!
-//! A run's commits move a head as they are made, landed, caught up and
-//! undone, and the host reads it back to land the run, open a pull
-//! request from it, keep or drop a sub-agent's work, and sweep what a
-//! closed run left. A run's own head is [`Head::Run`]; a main chat,
+//! A commit, rebase or undo moves the workspace head. Publication
+//! reads this same head. A run uses [`Head::Run`]. A main chat,
 //! which commits on trunk, moves the branch [`Head::Branch`]. Every
 //! reader and writer goes through this module, so nothing else knows
 //! how a head is stored.
@@ -16,7 +14,7 @@
 //!
 //! - **While the run's workspace exists, its head is that workspace's
 //!   `@-`.** Every [`point`] names that commit (a commit, a turn's end,
-//!   a landing on the run, a catch-up), so jj already moves it with each
+//!   a catch-up), so jj already moves it with each
 //!   rewrite, and [`point`] for a run only records which workspace is
 //!   the run's: a file in the workspace's `.jj`, [`CLAIM`], naming the
 //!   run, which goes with the workspace's directory.

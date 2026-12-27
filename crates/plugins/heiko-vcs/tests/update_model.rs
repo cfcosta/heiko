@@ -661,8 +661,7 @@ impl Machine {
             .map(|own| (self.now(&own.change_id), own.change_id.clone()))
             .collect();
         let moved =
-            block_on(self.main.move_onto(trunk.clone(), name.clone(), true))
-                .unwrap();
+            block_on(self.main.move_onto(trunk.clone(), name.clone())).unwrap();
         let ids: Vec<&str> =
             moved.changes.iter().map(|c| c.change_id.as_str()).collect();
         let want: Vec<&str> =
@@ -896,8 +895,7 @@ fn caught_up() -> (tempfile::TempDir, PathBuf, CheckoutRepo, Vcs) {
     ))
     .unwrap();
     let trunk = checkout.trunk().unwrap();
-    block_on(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
-        .unwrap();
+    block_on(main.move_onto(trunk, checkout.trunk_name().unwrap())).unwrap();
     (home, work, checkout, main)
 }
 
@@ -911,14 +909,13 @@ fn a_catch_up_leaves_what_upstream_dropped() {
     git(&work, &["commit", "--quiet", "-am", "second"]);
     checkout.update(UpdateFrom::Clone(&work)).unwrap();
     let name = checkout.trunk_name().unwrap();
-    block_on(main.move_onto(checkout.trunk().unwrap(), name.clone(), true))
-        .unwrap();
+    block_on(main.move_onto(checkout.trunk().unwrap(), name.clone())).unwrap();
 
     git(&work, &["reset", "--quiet", "--hard", "HEAD~1"]);
     let first = git(&work, &["rev-parse", "HEAD"]);
     let updated = checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(updated.after, first);
-    let moved = block_on(main.move_onto(first.clone(), name, true)).unwrap();
+    let moved = block_on(main.move_onto(first.clone(), name)).unwrap();
     assert_eq!(moved.changes, [], "the catch-up moved upstream's commits");
     assert_eq!(checkout.trunk().unwrap(), first);
 }
@@ -942,7 +939,7 @@ fn a_catch_up_onto_an_amend_moves_only_the_main_chats_commits() {
     let amended = git(&work, &["rev-parse", "HEAD"]);
     checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(checkout.trunk().unwrap(), amended);
-    let moved = block_on(main.move_onto(amended.clone(), name, true)).unwrap();
+    let moved = block_on(main.move_onto(amended.clone(), name)).unwrap();
     let ids: Vec<&str> =
         moved.changes.iter().map(|c| c.change_id.as_str()).collect();
     assert_eq!(ids, [ours.change_id.as_str()]);
@@ -968,12 +965,12 @@ fn a_bookmark_the_main_chat_moved_takes_upstreams_side() {
     checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(checkout.trunk_name().unwrap(), "trunk");
     assert_eq!(checkout.bookmarks("").unwrap(), ["trunk"]);
-    let moved = block_on(main.move_onto(
-        checkout.trunk().unwrap(),
-        checkout.trunk_name().unwrap(),
-        true,
-    ))
-    .unwrap();
+    let moved =
+        block_on(main.move_onto(
+            checkout.trunk().unwrap(),
+            checkout.trunk_name().unwrap(),
+        ))
+        .unwrap();
     assert_eq!(moved.changes[0].change_id, ours.change_id);
 }
 
@@ -990,7 +987,7 @@ fn a_catch_up_onto_no_trunk_points_no_bookmark_at_the_root() {
     let updated = checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(updated.after, ROOT);
     let name = checkout.trunk_name().unwrap();
-    let moved = block_on(main.move_onto(ROOT, name, true)).unwrap();
+    let moved = block_on(main.move_onto(ROOT, name)).unwrap();
     assert_eq!(moved.head, ROOT);
     assert_eq!(checkout.bookmarks("").unwrap(), Vec::<String>::new());
     assert_eq!(checkout.trunk().unwrap(), ROOT);
@@ -1085,8 +1082,7 @@ fn a_bookmark_upstream_moved_under_the_main_chats_commit_takes_upstreams_side()
     git(&work, &["commit", "--quiet", "-am", "side"]);
     let side = git(&work, &["rev-parse", "HEAD"]);
     checkout.update(UpdateFrom::Clone(&work)).unwrap();
-    let moved =
-        block_on(main.move_onto(side.clone(), name.clone(), true)).unwrap();
+    let moved = block_on(main.move_onto(side.clone(), name.clone())).unwrap();
     assert_eq!(checkout.parent_of(&moved.head).unwrap(), Some(side.clone()));
     assert_eq!(checkout.bookmark(&name).unwrap(), Some(moved.head.clone()));
 

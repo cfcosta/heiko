@@ -1,5 +1,5 @@
 //! Shared jj-lib commit, change-id, revset-range, and conflict helpers
-//! used across checkouts, run heads, landings, and workspace operations.
+//! used across checkouts, run heads, rebases, and workspace operations.
 
 #![allow(
     clippy::disallowed_methods,
@@ -81,14 +81,6 @@ pub(crate) fn visible_change_commits(
         ChangeResolution::Single(id) => vec![id],
         ChangeResolution::Divergent(ids) => ids,
     })
-}
-
-/// Whether `commit` itself is currently visible under its change id.
-pub(crate) fn is_visible(
-    repo: &dyn Repo,
-    commit: &Commit,
-) -> Result<bool, VcsError> {
-    Ok(visible_change_commits(repo, commit.change_id())?.contains(commit.id()))
 }
 
 /// Whether multiple visible commits share `change_id` in `repo`.

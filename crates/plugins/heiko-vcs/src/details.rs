@@ -1,8 +1,7 @@
-//! What the tools put in their results' details, and what landing a
-//! run does: the shapes the cards read, with or without the host half.
+//! The tool result details shared with the renderer.
 
 pub use heiko_ui_data::format::byte_size;
-pub use heiko_ui_plugin::vcs::{ChangeInfo, ChangeKind, ChangedPath, Landing};
+pub use heiko_ui_plugin::vcs::{ChangeInfo, ChangeKind, ChangedPath};
 use serde::{Deserialize, Serialize};
 
 /// The names the model calls the reading tools by.

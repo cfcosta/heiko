@@ -48,11 +48,8 @@ use heiko_ui_plugin::{
     registry::HostFuture,
     vcs::{
         After,
-        Discard,
         FileDiff,
         Held,
-        Land,
-        Landing,
         Newest,
         Owner,
         Remote,
@@ -490,52 +487,6 @@ impl Repository for FusedRepository {
     ) -> HostFuture<'a, anyhow::Result<()>> {
         match self.fuse.write("ready_workspace") {
             Ok(()) => self.inner.ready_workspace(name),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        match self.fuse.write("ready_fork_workspace") {
-            Ok(()) => self.inner.ready_fork_workspace(name, parent_run),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
-        // Only a landing that lands writes.
-        if land.confirm
-            && let Err(error) = self.fuse.write("land")
-        {
-            return closed(error);
-        }
-        self.inner.land(land)
-    }
-
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<heiko_ui_plugin::vcs::LandingLookup>>
-    {
-        self.inner.landed(child)
-    }
-
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        match self.fuse.write("clear_landing_receipt") {
-            Ok(()) => self.inner.clear_landing_receipt(child),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>> {
-        match self.fuse.write("discard") {
-            Ok(()) => self.inner.discard(discard),
             Err(error) => closed(error),
         }
     }

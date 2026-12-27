@@ -138,10 +138,10 @@ fn accepting_markerless_contents_keeps_native_executable_choice() {
             .unwrap();
         let edit = block_on(child.commit_all("edit script", run_head("child")))
             .unwrap();
-        let landing =
-            block_on(parent.land(&edit.commit_id, run_head("parent"), true))
+        let update =
+            block_on(parent.move_onto(&edit.commit_id, run_head("parent")))
                 .unwrap();
-        assert_eq!(landing.conflicts, ["script"]);
+        assert_eq!(update.conflicts, ["script"]);
         let bytes = std::fs::read(parent.root().join("script")).unwrap();
         assert_eq!(bytes, b"#!/bin/sh\necho hello\n");
         assert_eq!(
@@ -214,13 +214,13 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
     let child_side =
         block_on(child.commit_all("child deletions", run_head("child")))
             .unwrap();
-    let landing =
-        block_on(parent.land(&child_side.commit_id, run_head("parent"), true))
+    let update =
+        block_on(parent.move_onto(&child_side.commit_id, run_head("parent")))
             .unwrap();
     let mut expected: BTreeSet<String> =
         conflicts.iter().map(|case| case.path.clone()).collect();
     assert_eq!(
-        landing.conflicts.into_iter().collect::<BTreeSet<_>>(),
+        update.conflicts.into_iter().collect::<BTreeSet<_>>(),
         expected
     );
     for case in &conflicts {

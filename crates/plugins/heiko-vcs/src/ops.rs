@@ -43,7 +43,6 @@ use crate::{
         CAUGHT_UP_ATTRIBUTE,
         HEAD_ATTRIBUTE,
         Immutable,
-        LANDED_ATTRIBUTE,
         Snapshot,
         TOOL_ATTRIBUTE,
         UNDO_ATTRIBUTE,
@@ -636,10 +635,10 @@ pub(crate) fn commit_all(
     head: &Head,
 ) -> Result<Committed, VcsError> {
     let name = workspace_name(worker)?;
-    let record = crate::land::MovedOnto::load(worker)?;
+    let record = crate::rebase::MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
     let (_, committed) = session::mutate_host(worker, CHECKPOINT, |tx, wc| {
-        let (wc, onto) = crate::land::follow_head(
+        let (wc, onto) = crate::rebase::follow_head(
             tx,
             wc,
             &name,
@@ -736,10 +735,10 @@ pub(crate) fn end_turn(
     since: Option<&str>,
 ) -> Result<TurnSnapshot, VcsError> {
     let name = workspace_name(worker)?;
-    let record = crate::land::MovedOnto::load(worker)?;
+    let record = crate::rebase::MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
     let (_, turn) = session::mutate_host(worker, CHECKPOINT, |tx, snapped| {
-        let (wc, onto) = crate::land::follow_head(
+        let (wc, onto) = crate::rebase::follow_head(
             tx,
             snapped,
             &name,
@@ -784,7 +783,7 @@ pub(crate) fn end_turn(
 }
 
 /// How this workspace's run moved under it since the turn whose
-/// snapshot is `since`, oldest first: for each landing (`land`) and
+/// snapshot is `since`, oldest first: for each
 /// catch-up (`move_onto`, or a step after an update) since, in any
 /// workspace, the run's newest commit before and after it, when it
 /// changed. A turn's paths count from `since` with these moves replayed
@@ -812,9 +811,7 @@ fn moved_since(
             break;
         };
         let attributes = &op.metadata().attributes;
-        if attributes.contains_key(LANDED_ATTRIBUTE)
-            || attributes.contains_key(CAUGHT_UP_ATTRIBUTE)
-        {
+        if attributes.contains_key(CAUGHT_UP_ATTRIBUTE) {
             let before =
                 block_on(parent.view())?.get_wc_commit_id(name).cloned();
             if let Some(before) = before {
@@ -1185,8 +1182,7 @@ fn undoable(
             continue;
         }
         // Only the model's own tools: what the host writes in this
-        // workspace (a turn's checkpoint, a catch-up with trunk, a
-        // landing) is the host's, and undoing it would move commits the
+        // workspace (a turn's checkpoint, a catch-up with trunk) is the host's, and undoing it would move commits the
         // host links to, or that other runs stand on.
         let ours = metadata.workspace_name.as_deref() == Some(name)
             && metadata

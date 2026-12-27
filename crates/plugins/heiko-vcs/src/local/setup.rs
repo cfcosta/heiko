@@ -182,7 +182,7 @@ fn heiko_dir(folder: &Path) -> PathBuf {
 /// repository heiko set up, or is setting up: its `default` workspace is
 /// the person's, and heiko's writes import Git's refs first.
 pub(crate) fn is_local(repo_path: &Path) -> bool {
-    // Managed clones also keep landing receipts under heiko/. Only a
+    // A heiko/ directory alone cannot identify a local checkout. Only a
     // local setup writes state.json, the making mark or the journal
     // (an existing jj repository gets no making mark during setup).
     let dir = repo_path.join(HEIKO_DIR);

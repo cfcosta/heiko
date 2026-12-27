@@ -15,15 +15,11 @@ use heiko_ui_plugin::{
     vcs::{
         self,
         After,
-        Discard,
         ExistingLocalSetup,
         FileDiff,
         Held,
-        Land,
-        Landing,
         LocalFolder,
         Newest,
-        Onto,
         Open,
         Owner,
         Remote,
@@ -217,16 +213,6 @@ impl JjRepository {
     async fn open(&self, name: &str) -> Result<Vcs, VcsError> {
         Vcs::open(self.checkout.workspace_dir(name), self.identity.clone())
             .await
-    }
-
-    /// The head `onto` names: trunk's branch, or the run's own.
-    async fn head(&self, onto: Onto) -> anyhow::Result<Head> {
-        Ok(match onto {
-            Onto::Trunk => Head::Branch(
-                self.checkout.read(|checkout| checkout.trunk_name()).await?,
-            ),
-            Onto::Run(run) => Head::Run(run),
-        })
     }
 }
 
@@ -461,8 +447,6 @@ impl vcs::Repository for JjRepository {
         read diff(from: &str, to: &str) -> Vec<FileDiff>;
         read diff_path(from: &str, to: &str, path: &str) -> Option<FileDiff>;
         read workspaces() -> Vec<String>;
-        read landed(child: &str) -> heiko_ui_plugin::vcs::LandingLookup;
-        run clear_landing_receipt(child: &str) -> ();
         read trunk() -> String;
         read files_under(commit: &str, prefix: &str) -> Vec<(String, Vec<u8>)>;
         read description_of(commit: &str) -> String;
@@ -492,7 +476,7 @@ impl vcs::Repository for JjRepository {
             }
             self.open(workspace)
                 .await?
-                .move_onto(trunk, Head::Branch(trunk_name), true)
+                .move_onto(trunk, Head::Branch(trunk_name))
                 .await?;
             Ok(())
         })
@@ -530,82 +514,6 @@ impl vcs::Repository for JjRepository {
             self.checkout
                 .run(move |checkout| {
                     checkout.add_workspace(&name, &checkout.trunk()?)?;
-                    anyhow::Ok(())
-                })
-                .await
-        })
-    }
-
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let name = name.to_owned();
-            let parent_run = parent_run.clone();
-            self.checkout
-                .run(move |checkout| {
-                    let base = match checkout.head(&Head::Run(parent_run))? {
-                        Some(head) => head,
-                        None => checkout.trunk()?,
-                    };
-                    checkout.add_workspace(&name, &base)?;
-                    anyhow::Ok(())
-                })
-                .await
-        })
-    }
-
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
-        Box::pin(async move {
-            let head = self.head(land.onto).await?;
-            let vcs = self.open(&land.workspace).await?;
-            Ok(vcs.land(land.child, head, land.confirm).await?)
-        })
-    }
-
-    /// A main chat's child keeps what the main chat's working copy stands
-    /// on: its commits that an update moved trunk past are its own, not
-    /// the child's. Any other keeps what its parent's head has, else
-    /// trunk.
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async move {
-            let Discard {
-                run,
-                onto,
-                workspace,
-            } = discard;
-            let child_head = Head::Run(run);
-            self.checkout
-                .run(move |checkout| {
-                    let main = onto == Onto::Trunk;
-                    let into = match onto {
-                        Onto::Trunk => Head::Branch(checkout.trunk_name()?),
-                        Onto::Run(run) => Head::Run(run),
-                    };
-                    if let Some(head) = checkout.head(&child_head)? {
-                        let stands_on = match checkout
-                            .workspace_head(checkout.main_workspace())?
-                        {
-                            Some(wc) if main => checkout.parent_of(&wc)?,
-                            _ => None,
-                        };
-                        let keep = match stands_on {
-                            Some(keep) => keep,
-                            None => match checkout.head(&into)? {
-                                Some(keep) => keep,
-                                None => checkout.trunk()?,
-                            },
-                        };
-                        checkout.abandon_between(&keep, &head)?;
-                    }
-                    if let Some(name) =
-                        workspace.and_then(crate::RunWorkspaceName::new)
-                    {
-                        checkout.forget_workspace(&name)?;
-                    }
-                    checkout.remove_head(&child_head)?;
                     anyhow::Ok(())
                 })
                 .await
@@ -665,8 +573,7 @@ impl vcs::Repository for JjRepository {
     }
 }
 
-/// The commits on `head`'s stack, the model's and those its children
-/// landed (ADR 0014), replayed onto the remote's trunk as the last fetch
+/// Replay the commits on `head` onto trunk as the last fetch
 /// left it ([`vcs::Repository::replay_run`]), with what each copy
 /// changes. Runs in a job on the checkout.
 fn replay(
@@ -688,7 +595,7 @@ fn replay(
         }),
     };
     let (onto, changes) = match after {
-        // Changes keep their ids when a landing restacks them, OR when a user
+        // Changes keep their ids when a rebase restacks them, or when a user
         // amends/rewrites an already-published change in place. Verify that the
         // exact published commit_ids up to `after.change_id` still match before
         // replaying incrementally (issue #18).

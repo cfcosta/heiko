@@ -78,8 +78,7 @@ pub fn checkout_with(home: &Path, files: &[(&str, &str)]) -> CheckoutRepo {
 pub fn catch_up_main(checkout: &CheckoutRepo, identity: Identity) -> Vcs {
     let main = block_on_io(Vcs::open(checkout.main_dir(), identity)).unwrap();
     let trunk = checkout.trunk().unwrap();
-    block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
-        .unwrap();
+    block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap())).unwrap();
     main
 }
 
@@ -174,8 +173,6 @@ pub fn coder(llm: ScriptedModel, workspace: &RunWorkspace, vcs: bool) -> Agent {
     };
     agent.plugin(workspace.clone())
 }
-
-
 
 /// The coding agent on `workspace`, with the VCS's parts after the
 /// coding tools, as the host builds a run.

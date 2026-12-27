@@ -34,7 +34,6 @@ mod jj_config;
 #[cfg(feature = "host")]
 mod jj_config_model;
 #[cfg(feature = "host")]
-mod land;
 #[cfg(feature = "host")]
 mod local_setup;
 #[cfg(feature = "host")]

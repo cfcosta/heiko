@@ -473,7 +473,7 @@ impl Machine {
         self.checkout.update(UpdateFrom::Clone(&src)).unwrap();
         let trunk = self.checkout.trunk().unwrap();
         let name = self.checkout.trunk_name().unwrap();
-        block_on_io(self.main.vcs.move_onto(trunk, name, true)).unwrap();
+        block_on_io(self.main.vcs.move_onto(trunk, name)).unwrap();
         self.main_head = self.main.parent();
         for run in self.runs.values_mut() {
             if run.on_main {

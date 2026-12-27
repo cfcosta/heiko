@@ -2,16 +2,7 @@
 //! "A repository's main chat"; ADR 0043, "Where things live"): it is
 //! `heiko-main`, in `main/`, and jj's `default` workspace is never heiko's.
 //!
-//! - A checkout made before, whose main chat worked in `default`, is
-//!   renamed as it opens. The old layout is built for real: by the jj
-//!   CLI's `jj workspace rename default` when it is installed, else by
-//!   the same steps through jj-lib, with work left uncommitted in
-//!   `main/` and staged in Git's index. Opening it keeps the
-//!   working-copy commit, the files, Git's `HEAD` and index and
-//!   `.jj/heiko-moved-onto`, and leaves no `default`; runs then go on as
-//!   in a twin checkout that never had one (metamorphic).
-//! - A rename cut off between its steps is finished by the next open,
-//!   to the same end.
+//! - Independent commits leave the main checkout and its Git HEAD alone.
 //! - The jj CLI of jj-lib's version lists `heiko-main` and works in
 //!   `main/`. heiko's `forget_workspace` leaves the workspace store as `jj
 //!   workspace remove` does, and as `jj workspace forget` does but for
@@ -37,7 +28,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE, Vcs};
+use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE};
 use jj_lib::{
     ref_name::WorkspaceName,
     simple_workspace_store::SimpleWorkspaceStore,
@@ -45,8 +36,6 @@ use jj_lib::{
 };
 
 use crate::common::{IsolatedWorld, jj_cli};
-
-const PATHS: [&str; 3] = ["a.txt", "c.txt", "dir/b.txt"];
 
 /// A source repository, and the config every checkout and the jj CLI
 /// read here.
@@ -104,123 +93,38 @@ fn store(
         .collect()
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
-    let path = dir.join(file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
-/// What a run does once the checkout opened.
-#[derive(Debug, Clone, hegel::PrettyPrintable)]
-enum Step {
-    MainCommit,
-    AddRun,
-    RunWrite {
-        run: usize,
-        file: String,
-        text: String,
-    },
-    RunCommit {
-        run: usize,
-    },
-    /// The run's newest commit lands on the main chat.
-    Land {
-        run: usize,
-    },
-}
-
-/// A checkout and its runs, as one twin drives them.
-struct Twin {
-    checkout: CheckoutRepo,
-    main: Vcs,
-    /// Each run's name and `Vcs`, until it is forgotten.
-    runs: Vec<(String, Option<Vcs>)>,
-}
-
-impl Twin {
-    fn new(world: &World, checkout: CheckoutRepo, runs: usize) -> Self {
-        let main = world.vcs(checkout.main_dir());
-        let mut twin = Self {
-            checkout,
-            main,
-            runs: Vec::new(),
-        };
-        for (at, file) in PATHS.iter().enumerate().take(runs) {
-            twin.step(&Step::AddRun).unwrap();
-            twin.step(&Step::RunWrite {
-                run: at,
-                file: (*file).to_owned(),
-                text: format!("run {at}\n"),
-            })
-            .unwrap();
-            twin.step(&Step::RunCommit { run: at }).unwrap();
+#[test]
+fn independent_commits_leave_the_main_checkout_alone() {
+    let world = World::new();
+    for name in ["clean", "dirty"] {
+        let checkout = world.import(name);
+        let main = checkout.main_dir();
+        let branch = checkout.trunk_name().unwrap();
+        let before = git(main, &["rev-parse", "HEAD"]);
+        let other = checkout.add_workspace("other", &before).unwrap();
+        let file = main.join("a.txt");
+        if name == "dirty" {
+            std::fs::write(&file, "uncommitted\n").unwrap();
         }
-        twin
-    }
+        let original = std::fs::read(&file).unwrap();
+        std::fs::write(other.root().join("a.txt"), "other\n").unwrap();
+        block_on_io(
+            other.commit_all("other", Head::Run(RunId("other".into()))),
+        )
+        .unwrap();
+        assert_eq!(git(main, &["rev-parse", "HEAD"]), before);
+        assert_eq!(checkout.trunk().unwrap(), before);
+        assert_eq!(std::fs::read(&file).unwrap(), original);
 
-    fn run(&self, at: usize) -> Option<(&str, &Vcs)> {
-        let (name, vcs) = self.runs.get(at)?;
-        Some((name, vcs.as_ref()?))
-    }
-
-    /// Takes `step`; says what it came to, for the twins to agree on.
-    fn step(&mut self, step: &Step) -> Result<(), String> {
-        let trunk_name = self.checkout.trunk_name().unwrap();
-        let result = match step {
-            Step::MainCommit => {
-                block_on_io(self.main.commit_all("feat: main", trunk_name))
-                    .map(drop)
-            }
-            Step::AddRun => {
-                let name = format!("r{}", self.runs.len());
-                let trunk = self.checkout.trunk().unwrap();
-                let vcs = self.checkout.add_workspace(&name, &trunk).unwrap();
-                self.runs.push((name, Some(vcs)));
-                Ok(())
-            }
-            Step::RunWrite { run, file, text } => {
-                if let Some((_, vcs)) = self.run(*run) {
-                    write(vcs.root(), file, text);
-                }
-                Ok(())
-            }
-            Step::RunCommit { run } => match self.run(*run) {
-                Some((name, vcs)) => block_on_io(vcs.commit_all(
-                    format!("feat: {name}"),
-                    Head::Run(RunId((*name).into())),
-                ))
-                .map(drop),
-                None => Ok(()),
-            },
-            Step::Land { run } => match self.run(*run) {
-                Some((name, _)) => {
-                    let head = Head::Run(RunId((*name).into()));
-                    match self.checkout.head(&head).unwrap() {
-                        Some(head) => {
-                            block_on_io(self.main.land(head, trunk_name, true))
-                                .map(drop)
-                        }
-                        None => Ok(()),
-                    }
-                }
-                None => Ok(()),
-            },
-        };
-        result.map_err(|error| error.to_string())
-    }
-
-    /// Asserts that Git's `HEAD` in `main/` follows the main chat's `@`.
-    fn seen(&self) {
-        let checkout = &self.checkout;
-        let wc = checkout
-            .workspace_head(checkout.main_workspace())
-            .unwrap()
-            .unwrap();
-        let parent = checkout.parent_of(&wc).unwrap().unwrap();
+        let vcs = world.vcs(main);
+        std::fs::write(&file, "main\n").unwrap();
+        let committed = block_on_io(vcs.commit_all("main", branch)).unwrap();
+        assert_eq!(git(main, &["rev-parse", "HEAD"]), committed.commit_id);
+        assert_eq!(git(main, &["show", "HEAD:a.txt"]), "main");
+        assert!(git(main, &["status", "--porcelain"]).is_empty());
         assert_eq!(
-            git(checkout.main_dir(), &["rev-parse", "HEAD"]),
-            parent,
-            "Git's HEAD follows the main chat"
+            std::fs::read(other.root().join("a.txt")).unwrap(),
+            b"other\n"
         );
     }
 }
@@ -538,33 +442,4 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
         shared.world.jj(&jj, dir, &["status"]);
     }
     tc.event_value("persons", shared.persons.len() as f64);
-}
-
-/// Landing writes a receipt in .jj/repo/heiko, which must not make
-/// the managed clone look like a local repository on its next commit.
-#[test]
-fn git_head_follows_a_main_commit_after_landing_a_run() {
-    let world = World::new();
-    for name in ["clean", "dirty"] {
-        let mut twin = Twin::new(&world, world.import(name), 1);
-        if name == "dirty" {
-            // The minimized main_workspace model case. The run and main
-            // chat edited the same file before the landing.
-            write(twin.checkout.main_dir(), "a.txt", "");
-        }
-        twin.step(&Step::Land { run: 0 }).unwrap();
-        let main = twin.checkout.main_dir();
-        let landed = git(main, &["rev-parse", "HEAD"]);
-        if name == "clean" {
-            write(main, "a.txt", "after landing\n");
-        }
-        twin.step(&Step::MainCommit).unwrap();
-        let main = twin.checkout.main_dir();
-        assert_ne!(git(main, &["rev-parse", "HEAD"]), landed);
-        if name == "clean" {
-            assert_eq!(git(main, &["show", "HEAD:a.txt"]), "after landing");
-            assert!(git(main, &["status", "--porcelain"]).is_empty());
-        }
-        twin.seen();
-    }
 }

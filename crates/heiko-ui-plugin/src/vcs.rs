@@ -54,35 +54,6 @@ pub struct ChangeInfo {
     pub bookmarks: Vec<String>,
 }
 
-/// What landing a child did, or would do.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Landing {
-    /// The child's changes as they are on the parent's stack after the
-    /// landing, newest first. Empty when the child had nothing the
-    /// parent lacks.
-    #[n(0)]
-    pub changes: Vec<ChangeInfo>,
-    /// Unresolved paths in the parent's new newest commit, whether jj's
-    /// native materialization contains markers or not.
-    #[n(1)]
-    pub conflicts: Vec<String>,
-    /// The parent's newest commit after the landing, in hex.
-    #[n(2)]
-    pub head: String,
-}
-
 pub use heiko_ui_data::diff::ChangeKind;
 
 /// One changed path.
@@ -408,10 +379,7 @@ pub trait RunWorkspace: Send + Sync {
     /// run's services hold.
     fn turns(&self) -> TurnHooks;
 
-    /// The VCS's parts of the run's agent, in the order they go on it:
-    /// its tools, with the landing tool the run's kind calls for, then
-    /// the plugin that makes the workspace as the run starts, snapshots
-    /// it each turn and commits what is left at the end.
+    /// The tools and the plugin that maintains the run's workspace.
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>>;
 
     /// Records the listed repository name of this workspace so VCS tools
@@ -534,47 +502,14 @@ pub trait RepoTreeReader: Send + Sync {
     ) -> HostFuture<'a, Result<RepoFileSlice, String>>;
 }
 
-/// What a run's commits land on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Onto {
-    /// Trunk's branch: the main chat's, which commits on it.
-    Trunk,
-    /// The run's own head.
-    Run(RunId),
-}
-
-/// A run's newest commit, as a landing reads it.
+/// A run's publication status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Newest {
     /// Its id, in hex.
     Commit(String),
     /// Its workspace holds work not committed, or files too large to
-    /// keep: it has none to land yet.
+    /// include in the commit.
     Uncommitted,
-}
-
-/// A landing to read or carry out ([`Repository::land`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Land {
-    /// The child's newest commit, in hex.
-    pub child: String,
-    /// The parent's workspace, by name, where it lands.
-    pub workspace: String,
-    /// The parent's head, which moves to the landed commits.
-    pub onto: Onto,
-    /// It lands; otherwise it changes nothing and says what landing
-    /// would do.
-    pub confirm: bool,
-}
-
-/// A run thrown away ([`Repository::discard`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Discard {
-    pub run: RunId,
-    /// Its parent's head: what the parent has stays.
-    pub onto: Onto,
-    /// Its workspace, by name, if it has one: it goes.
-    pub workspace: Option<String>,
 }
 
 /// Where a run stands, as far as its workspaces and head go.
@@ -620,22 +555,6 @@ pub struct Owner {
 pub struct Held {
     pub workspaces: Vec<String>,
     pub heads: Vec<String>,
-}
-
-/// Outcome of checking whether a landing for a given `child_head` already
-/// committed in the repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LandingLookup {
-    /// A durable receipt or operation-log entry proved the landing committed
-    /// and returned its [`Landing`] payload.
-    Found(Landing),
-    /// The entire reachable operation history was inspected and no landing
-    /// for `child_head` exists.
-    NotFound,
-    /// No durable receipt was present and the operation history could not be
-    /// exhaustively inspected; callers must not treat this as authorization
-    /// to replay the landing.
-    Inconclusive,
 }
 
 /// What shipping a run asks of a repository: pull requests across
@@ -815,41 +734,6 @@ pub trait Repository: ShipVcs {
         &'a self,
         name: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    /// Materializes a fork workspace `name` on disk standing on `parent_run`'s
-    /// committed head (falling back to `trunk` when `parent_run` has no commits
-    /// in this repository).
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    /// Lands a child's commits on its parent (ADR 0009), or says what
-    /// landing them would do.
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>>;
-
-    /// What the confirmed landing of the child whose newest commit was
-    /// `child` did, if it happened: for finishing a landing heiko closed
-    /// in the middle of.
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<LandingLookup>>;
-
-    /// Removes the durable landing recovery receipt for `child` after the
-    /// host has durably persisted the landing record.
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        let _ = child;
-        Box::pin(async { Ok(()) })
-    }
-
-    /// Throws a run's work away: its own commits, those its parent lacks,
-    /// its workspace and its head.
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>>;
 
     /// What the repository holds of runs now.
     fn held(&self) -> HostFuture<'_, anyhow::Result<Held>>;

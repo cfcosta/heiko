@@ -26,8 +26,6 @@ mod half;
 #[cfg(feature = "host")]
 pub mod heads;
 #[cfg(feature = "host")]
-mod land;
-#[cfg(feature = "host")]
 pub mod local;
 #[cfg(feature = "host")]
 mod lock;
@@ -37,6 +35,8 @@ mod operations;
 mod ops;
 #[cfg(feature = "host")]
 pub mod plugin;
+#[cfg(feature = "host")]
+mod rebase;
 #[cfg(feature = "host")]
 mod reflink;
 #[cfg(feature = "host")]
@@ -79,14 +79,7 @@ pub use checkout::{
 pub use clone::{CloneError, TransferError};
 #[cfg(feature = "host")]
 pub use config::{JjEnv, settings as jj_settings};
-pub use details::{
-    ChangeInfo,
-    ChangeKind,
-    ChangedPath,
-    Landing,
-    TooLarge,
-    byte_size,
-};
+pub use details::{ChangeInfo, ChangeKind, ChangedPath, TooLarge, byte_size};
 #[cfg(feature = "host")]
 pub use diff::MAX_DIFF_BYTES;
 #[cfg(feature = "host")]
@@ -107,6 +100,8 @@ pub use ops::{
 };
 #[cfg(feature = "host")]
 pub use plugin::VcsPlugin;
+#[cfg(feature = "host")]
+pub use rebase::Rebase;
 #[cfg(feature = "host")]
 pub use repository::{JjRepository, JjVcs};
 #[cfg(feature = "host")]

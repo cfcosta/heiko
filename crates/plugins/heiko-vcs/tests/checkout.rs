@@ -93,7 +93,7 @@ fn a_clone_is_colocated_with_its_main_workspace() {
     // The main chat catches up with trunk: `HEAD` follows.
     let vcs =
         block_on(heiko_vcs::Vcs::open(&main, Identity::default())).unwrap();
-    block_on(vcs.move_onto(head.clone(), "main", true)).unwrap();
+    block_on(vcs.move_onto(head.clone(), "main")).unwrap();
     assert_eq!(git(&main, &["rev-parse", "HEAD"]), head);
     std::fs::write(main.join("b.txt"), "b\n").unwrap();
     let ours = block_on(vcs.commit_all("ours", "main")).unwrap();

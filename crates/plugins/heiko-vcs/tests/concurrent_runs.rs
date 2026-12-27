@@ -1,42 +1,9 @@
-//! Runs in one checkout, side by side (`docs/reference/vcs.md`,
-//! "Threading", "Stale working copies", "A repository's main chat"):
-//! the host runs chats in parallel, each on its own `Vcs` thread and
-//! jj workspace of one repository, while the main chat takes turns,
-//! catches up with trunk, takes landings and drops, and an update
-//! brings upstream's commits. jj sees these as concurrent operations
-//! and merges the operation log's heads on the next load.
-//!
-//! The property runs rounds. Each round draws one action for the main
-//! chat, one for the host (an update, or a new chat), and one for each
-//! open chat, then runs them all at once from threads that start
-//! together. Each actor owns one file: the main chat `main.txt`,
-//! upstream `up.txt`, chat `i` `chat<i>.txt`. So every order of a
-//! round's actions has the same outcome, and the model needs no
-//! interleaving: what any sequential order does is what the round must
-//! do. After each round it holds to:
-//! - no action fails;
-//! - each run's own file on disk is what it last wrote: no work is
-//!   lost, whatever ran beside it;
-//! - the main chat's workspace holds each landed chat's file, as the
-//!   chat committed it, and no other chat's;
-//! - trunk's bookmark names one commit, never the root, and holds
-//!   upstream's newest commit;
-//! - `CheckoutRepo::current` resolves every change a run committed to one
-//!   commit, and once the main chat has caught up, trunk holds the main
-//!   chat's commits and every landed chat's;
-//! - an open chat's head names its newest commit, and Git has it as
-//!   `refs/heiko/runs/<chat>`. A recorded fork base stays at its original
-//!   commit under `refs/heiko/bases/<chat>` until that chat closes.
-//!
-//! At the end the main chat catches up and commits once more, and
-//! trunk's files are the model's: the main chat's, upstream's, and the
-//! landed chats'.
-//!
-//! The races it found are examples below, each one shrunk to its steps,
-//! with what went wrong before the fix. The landing and the drop follow
-//! the host as it is now: the chat's head is read after the main chat's
-//! catch-up, and a drop catches up and keeps what the main chat's `@`
-//! stands on.
+//! In each round the host updates the checkout or opens a workspace,
+//! the main workspace advances or drops a change, and the other
+//! workspaces take turns at the same time. Each owns a separate file,
+//! so all interleavings must agree on disk and in the commit graph.
+//! Only upstream and the main workspace can change trunk. A snapshot
+//! stays pinned while the corresponding workspace is open.
 
 #![allow(
     clippy::disallowed_methods,
@@ -154,7 +121,7 @@ fn catch_up(checkout: &CheckoutRepo) -> Result<(), String> {
     .map_err(|e| format!("open: {e}"))?;
     let trunk = checkout.trunk().map_err(|e| format!("trunk: {e}"))?;
     let name = checkout.trunk_name().map_err(|e| format!("name: {e}"))?;
-    block_on(vcs.move_onto(trunk, name, true))
+    block_on(vcs.move_onto(trunk, name))
         .map_err(|e| format!("catch-up: {e}"))?;
     Ok(())
 }
@@ -170,8 +137,6 @@ enum MainAct {
     },
     /// The host's catch-up alone.
     CatchUp,
-    /// `Host::land` of a chat: catch-up, landing, then the chat closes.
-    Land(usize),
     /// `Host::drop_child` of a chat.
     Drop(usize),
 }
@@ -220,12 +185,8 @@ struct Chat {
     vcs: Vcs,
     /// Its file on disk.
     wc: Val,
-    /// Its file in its newest commit.
-    committed: Val,
     /// The base recorded at fork, before any turn claims the workspace.
     base: Option<String>,
-    /// A commit has pointed its head.
-    headed: bool,
     /// The changes it committed, as `(change id, commit id)`.
     changes: Vec<(String, String)>,
     state: State,
@@ -234,8 +195,6 @@ struct Chat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Open,
-    /// Landed on the main chat with its file as it committed it.
-    Landed(Val),
     Dropped,
 }
 
@@ -264,7 +223,6 @@ enum Outcome {
     Done,
     Committed(heiko_vcs::Committed),
     Snapshot(heiko_vcs::TurnSnapshot),
-    Landed(heiko_vcs::Landing),
     Forked(Vcs),
 }
 
@@ -312,17 +270,6 @@ impl Model {
             .collect()
     }
 
-    /// A chat that can land: open, its work committed, with a head.
-    fn landable(&self) -> Vec<usize> {
-        self.open_chats()
-            .into_iter()
-            .filter(|&c| {
-                let chat = &self.chats[c];
-                chat.headed && chat.wc == chat.committed
-            })
-            .collect()
-    }
-
     /// The main chat's job for one round, as the host runs it.
     fn main_job(&self, main: MainAct) -> Option<Job> {
         let checkout = self.repo.checkout.clone();
@@ -348,35 +295,6 @@ impl Model {
             }
             MainAct::CatchUp => {
                 Box::new(move || catch_up(&checkout).map(|()| Outcome::Done))
-            }
-            MainAct::Land(c) => {
-                let name = self.chats[c].name.clone();
-                Box::new(move || {
-                    let chat_head = run_head(&name);
-                    catch_up(&checkout)?;
-                    // After the catch-up, which may restack the chat:
-                    // `Host::land` reads it before, and lands a stale
-                    // head (`landing_a_chat_after_an_update_makes_it_divergent`).
-                    let head = checkout
-                        .head(&chat_head)
-                        .map_err(|e| e.to_string())?
-                        .ok_or("the chat has no head")?;
-                    let trunk = checkout.trunk().map_err(|e| e.to_string())?;
-                    let parent = checkout
-                        .add_workspace(MAIN_WORKSPACE, &trunk)
-                        .map_err(|e| format!("open: {e}"))?;
-                    let landing = block_on(parent.land(head, trunk_name, true))
-                        .map_err(|e| format!("land: {e}"))?;
-                    checkout
-                        .forget_workspace(
-                            &heiko_vcs::RunWorkspaceName::new(&name).unwrap(),
-                        )
-                        .map_err(|e| format!("forget: {e}"))?;
-                    checkout
-                        .remove_head(&chat_head)
-                        .map_err(|e| format!("remove head: {e}"))?;
-                    Ok(Outcome::Landed(landing))
-                })
             }
             MainAct::Drop(c) => {
                 let name = self.chats[c].name.clone();
@@ -553,24 +471,6 @@ impl Model {
                 }
             }
             MainAct::CatchUp => self.behind = false,
-            MainAct::Land(c) => {
-                self.behind = false;
-                let chat = &mut self.chats[c];
-                chat.state = State::Landed(chat.committed);
-                // `Host::land` links the landed changes at the main chat's
-                // latest turn, so new chats fork at the newest of them.
-                let Some(Outcome::Landed(landing)) = results.remove("main")
-                else {
-                    unreachable!()
-                };
-                if let Some(head) = landing.changes.first() {
-                    self.latest = Latest::Change {
-                        change_id: head.change_id.clone(),
-                        commit_id: head.commit_id.clone(),
-                    };
-                    self.last_change = self.latest.clone();
-                }
-            }
             MainAct::Drop(c) => {
                 self.behind = false;
                 self.chats[c].state = State::Dropped;
@@ -594,8 +494,6 @@ impl Model {
                     base: read(vcs.root(), ".jj/heiko-base"),
                     vcs,
                     wc: None,
-                    committed: None,
-                    headed: false,
                     changes: Vec::new(),
                     state: State::Open,
                 });
@@ -611,8 +509,6 @@ impl Model {
                 }
                 ChatAct::Commit(value) => {
                     chat.wc = value;
-                    chat.committed = value;
-                    chat.headed = true;
                     let Some(Outcome::Committed(c)) = results.remove(&name)
                     else {
                         unreachable!()
@@ -639,13 +535,9 @@ impl Model {
         );
         for (c, chat) in self.chats.iter().enumerate() {
             let file = chat_file(c);
-            let in_main = match chat.state {
-                State::Landed(value) => value,
-                _ => None,
-            };
             assert_eq!(
                 read(&main_dir, &file).as_deref(),
-                in_main,
+                None,
                 "{file} in the main chat"
             );
             if chat.state == State::Open {
@@ -671,18 +563,18 @@ impl Model {
         );
 
         // Every change a run committed is one commit; once the main chat
-        // has caught up, trunk holds its commits and the landed chats'.
-        let mut on_trunk = self.main_changes.clone();
+        // has caught up, trunk holds its commits.
         let mut open = Vec::new();
         for chat in &self.chats {
             match chat.state {
-                State::Landed(_) => on_trunk.extend(chat.changes.clone()),
                 State::Open => open.push(chat),
                 State::Dropped => {}
             }
         }
         let now = checkout
-            .current(on_trunk.iter().map(|(ch, co)| change_link(ch, co)))
+            .current(
+                self.main_changes.iter().map(|(ch, co)| change_link(ch, co)),
+            )
             .expect("every committed change is one commit");
         if !self.behind {
             for link in &now {
@@ -740,7 +632,7 @@ impl Model {
     }
 
     /// The main chat catches up and commits all it has: trunk's files
-    /// are then the main chat's, upstream's, and the landed chats'.
+    /// then belong to upstream and the main chat.
     fn finish(&self) {
         let checkout = &self.repo.checkout;
         catch_up(checkout).unwrap();
@@ -760,12 +652,8 @@ impl Model {
         assert_eq!(at("a.txt").as_deref(), Some("one\n"));
         assert_eq!(at("main.txt").as_deref(), self.main_wc, "main.txt");
         assert_eq!(at("up.txt").as_deref(), self.up, "up.txt");
-        for (c, chat) in self.chats.iter().enumerate() {
-            let want = match chat.state {
-                State::Landed(value) => value,
-                _ => None,
-            };
-            assert_eq!(at(&chat_file(c)).as_deref(), want, "{}", chat_file(c));
+        for c in 0..self.chats.len() {
+            assert_eq!(at(&chat_file(c)).as_deref(), None, "{}", chat_file(c));
         }
     }
 }
@@ -777,7 +665,6 @@ fn draw_round(
     m: &Model,
 ) -> (MainAct, HostAct, Vec<(usize, ChatAct)>) {
     let open = m.open_chats();
-    let landable = m.landable();
     let value = || tc.draw(gs::sampled_from(VALUES.to_vec()));
 
     let mut mains = vec![
@@ -788,12 +675,6 @@ fn draw_round(
             commit: tc.draw(gs::booleans()),
         },
     ];
-    if !landable.is_empty() {
-        // Twice: a chat must commit before it can land, and drops close
-        // chats as well.
-        let chat = tc.draw(gs::sampled_from(landable));
-        mains.extend([MainAct::Land(chat), MainAct::Land(chat)]);
-    }
     if !open.is_empty() {
         mains.push(MainAct::Drop(tc.draw(gs::sampled_from(open.clone()))));
     }
@@ -807,7 +688,7 @@ fn draw_round(
     let host = tc.draw(gs::sampled_from(hosts));
 
     let busy = match main {
-        MainAct::Land(c) | MainAct::Drop(c) => Some(c),
+        MainAct::Drop(c) => Some(c),
         _ => None,
     };
     let mut chats = Vec::new();
@@ -850,9 +731,9 @@ fn events(
     }
     if tools > 0 {
         match main {
-            MainAct::Turn { .. } | MainAct::Land(_) if m.behind => tc.event(
-                "a main chat turn or landing that restacks races a chat's turn",
-            ),
+            MainAct::Turn { .. } if m.behind => {
+                tc.event("a main chat turn that restacks races a chat's turn")
+            }
             MainAct::Turn { commit: true, .. } => {
                 tc.event("a main chat commit races a chat's turn")
             }
@@ -863,7 +744,6 @@ fn events(
                 tc.event("a catch-up that restacks races a chat's turn")
             }
             MainAct::CatchUp => tc.event("a catch-up races a chat's turn"),
-            MainAct::Land(_) => tc.event("a landing races a chat's turn"),
             MainAct::Drop(_) => tc.event("a drop races a chat's turn"),
             MainAct::Idle => {}
         }
@@ -883,12 +763,6 @@ fn events(
         (MainAct::CatchUp, HostAct::Update(_)) => {
             tc.event("an update races a catch-up")
         }
-        (MainAct::Land(_), HostAct::Update(_)) => {
-            tc.event("an update races a landing")
-        }
-        (MainAct::Land(_), HostAct::Fork) => {
-            tc.event("a new chat races a landing")
-        }
         (MainAct::Drop(_), HostAct::Fork) => {
             tc.event("a new chat races a drop")
         }
@@ -907,11 +781,6 @@ fn events(
         } else {
             tc.event("a catch-up after an update restacks chats");
         }
-    }
-    if let MainAct::Land(c) = main
-        && !m.chats[c].changes.is_empty()
-    {
-        tc.event("a landing with changes");
     }
 }
 
@@ -1049,7 +918,7 @@ fn an_update_racing_a_main_chat_commit_leaves_trunk_one_commit() {
 /// operation. After jj merged them, `@`'s change was divergent and the
 /// workspace pointed at the catch-up's side, so the chat's next tool
 /// checked out its files without the new one. With `commit_all`, the
-/// chat's commit was divergent and could not land.
+/// chat's commit was divergent.
 #[test]
 fn a_catch_up_racing_a_chat_turn_keeps_the_chats_work() {
     for _ in 0..5 {
@@ -1089,7 +958,7 @@ fn a_catch_up_racing_a_chat_turn_keeps_the_chats_work() {
 }
 
 /// An update while the main chat's turn runs keeps upstream's commit on
-/// trunk: the turn's commit, its snapshot and a landing on the main chat
+/// trunk: the turn's commit and its snapshot
 /// catch it up first, and a catch-up that read trunk before the update
 /// goes onto upstream's newest commit.
 ///
@@ -1097,7 +966,7 @@ fn a_catch_up_racing_a_chat_turn_keeps_the_chats_work() {
 /// but `update_repo` can run while the turn does. `commit_all` and
 /// `end_turn` pointed trunk at the main chat's head whatever trunk named
 /// then, so trunk moved aside and lost upstream's commit. Now they move
-/// the run onto trunk first (`land::follow_bookmark`), and `move_onto`
+/// the run onto trunk first (`rebase::follow_head`), and `move_onto`
 /// goes onto the bookmark when it moved on from the commit it was given.
 #[test]
 fn an_update_during_a_main_chat_turn_keeps_upstream_on_trunk() {
@@ -1135,8 +1004,7 @@ fn an_update_during_a_main_chat_turn_keeps_upstream_on_trunk() {
     repo.checkout
         .update(UpdateFrom::Clone(&repo.src()))
         .unwrap();
-    block_on(repo.main.move_onto(before, repo.trunk_name.clone(), true))
-        .unwrap();
+    block_on(repo.main.move_onto(before, repo.trunk_name.clone())).unwrap();
     let trunk = repo.checkout.trunk().unwrap();
     assert!(
         repo.checkout.is_ancestor(&up, &trunk).unwrap(),
@@ -1205,106 +1073,6 @@ fn dropping_a_chat_after_an_update_keeps_the_main_chats_commits() {
     assert_eq!(dropped, 1, "only the chat's own commit goes");
     block_on(repo.main.working_copy()).unwrap();
     assert_eq!(read(&repo.main_dir(), "main.txt").as_deref(), Some("x\n"));
-}
-
-/// A landing given a chat head that a catch-up rewrote since it was
-/// read is refused, naming the head, and changes nothing.
-///
-/// `Host::landing` read the chat's head, then caught the main chat up,
-/// which restacked the chat and moved its head.
-/// `Vcs::land` then took what the old head had that the main chat's new
-/// head lacked: the old copies of the main chat's commit and the chat's,
-/// rebased again beside the new ones, and failed with
-/// `DivergentAfterLanding`, every time. The host now reads the head after
-/// the catch-up, and a stale head gets a clear error.
-#[test]
-fn a_landing_refuses_a_head_that_was_rewritten() {
-    let repo = Repo::new();
-    write(&repo.main_dir(), "main.txt", Some("x\n"));
-    let main =
-        block_on(repo.main.commit_all("main turn", repo.trunk_name.clone()))
-            .unwrap();
-    let chat = repo.checkout.add_workspace("c0", &main.commit_id).unwrap();
-    write(&repo.checkout.workspace_dir("c0"), "chat0.txt", Some("x\n"));
-    block_on(chat.commit_all("chat turn", run_head("c0"))).unwrap();
-    repo.push_upstream(Some("x\n"));
-    repo.checkout
-        .update(UpdateFrom::Clone(&repo.src()))
-        .unwrap();
-    let stale = repo.checkout.head(&run_head("c0")).unwrap().unwrap();
-    catch_up(&repo.checkout).unwrap();
-    let trunk = repo.checkout.trunk().unwrap();
-    let parent = repo.checkout.add_workspace(MAIN_WORKSPACE, &trunk).unwrap();
-    let err =
-        block_on(parent.land(stale.clone(), repo.trunk_name.clone(), true))
-            .unwrap_err();
-    assert!(
-        matches!(&err, heiko_vcs::VcsError::HiddenHead(head) if *head == stale),
-        "{err}"
-    );
-    assert_eq!(repo.checkout.trunk().unwrap(), trunk, "nothing moved");
-    // The head read after the catch-up lands.
-    let head = repo.checkout.head(&run_head("c0")).unwrap().unwrap();
-    let landing =
-        block_on(parent.land(head, repo.trunk_name.clone(), true)).unwrap();
-    assert_eq!(landing.changes.len(), 1);
-}
-
-/// A landing on the main chat that follows an update made after the
-/// host read the chat's head lands that head where the follow put it.
-///
-/// `Host::land` catches the main chat up, reads the chat's head, then
-/// lands it. An update in between moved trunk to upstream's commit, and
-/// the landing's first step (`land::follow_bookmark`) moved the main
-/// chat's commits onto it, and the chat's with them, in the landing's own
-/// transaction. The landing then looked for the head it was given, which
-/// that step had just rewritten, and refused it with
-/// `VcsError::HiddenHead`. The head is now checked when the landing
-/// starts, and landed where the follow left it, as an update before the
-/// catch-up would have had it.
-#[test]
-fn a_landing_follows_an_update_made_after_the_head_was_read() {
-    let repo = Repo::new();
-    write(&repo.main_dir(), "main.txt", Some("x\n"));
-    let main =
-        block_on(repo.main.commit_all("main turn", repo.trunk_name.clone()))
-            .unwrap();
-    let chat = repo.checkout.add_workspace("c0", &main.commit_id).unwrap();
-    write(&repo.checkout.workspace_dir("c0"), "chat0.txt", Some("x\n"));
-    let committed =
-        block_on(chat.commit_all("chat turn", run_head("c0"))).unwrap();
-    // `Host::land`: the catch-up, then the chat's head.
-    catch_up(&repo.checkout).unwrap();
-    let head = repo.checkout.head(&run_head("c0")).unwrap().unwrap();
-    // The update, between the read and the landing.
-    let up = repo.push_upstream(Some("x\n"));
-    repo.checkout
-        .update(UpdateFrom::Clone(&repo.src()))
-        .unwrap();
-    let trunk = repo.checkout.trunk().unwrap();
-    let parent = repo.checkout.add_workspace(MAIN_WORKSPACE, &trunk).unwrap();
-    let landing =
-        block_on(parent.land(head.clone(), repo.trunk_name.clone(), true))
-            .unwrap();
-    assert_eq!(landing.changes.len(), 1, "only the chat's change lands");
-    assert_eq!(landing.changes[0].change_id, committed.change_id);
-    assert_ne!(landing.head, head, "the follow moved the chat's head");
-    let trunk = repo.checkout.trunk().unwrap();
-    assert_eq!(trunk, landing.head);
-    assert!(repo.checkout.is_ancestor(&up, &trunk).unwrap());
-    let now = repo
-        .checkout
-        .current([
-            change_link(&main.change_id, &main.commit_id),
-            change_link(&committed.change_id, &committed.commit_id),
-        ])
-        .expect("each change is one commit");
-    for link in &now {
-        assert!(repo.checkout.is_ancestor(&link.commit_id, &trunk).unwrap());
-    }
-    for file in ["main.txt", "up.txt", "chat0.txt"] {
-        assert_eq!(read(&repo.main_dir(), file).as_deref(), Some("x\n"));
-    }
 }
 
 /// The repository's lock never deadlocks: threads that each take turns

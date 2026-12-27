@@ -7,8 +7,8 @@
 //! chat's file edits and tool calls run on it, and between them the
 //! other workspaces act: upstream moves and the main chat catches up
 //! (`CheckoutRepo::update`, `Vcs::move_onto`), restacking the commits the
-//! chat stands on; the main chat commits; other chats come, land on the
-//! main chat or are dropped, and go; an idle chat snapshots, ends turns
+//! chat stands on. Other chats make independent commits.
+//! An idle chat snapshots, ends turns
 //! and describes. Checked after every step against a model of the chat:
 //! its stack of changes above the main chat's commit, each a description
 //! and a file tree, its `@`, and the files on disk.
@@ -253,8 +253,6 @@ struct Machine {
     /// The main chat's last turn's snapshot, its tree, the main chat's
     /// commit it stood on, and that commit's tree then.
     main_since: Option<(String, Tree, usize, Tree)>,
-    /// The main chat's commits landed since that snapshot.
-    main_landed: Vec<usize>,
     /// The checkout's operation log, as another program reads it.
     log: common::ops::OpLog,
     /// The runs, the chat and the idle one, whose heads a turn's end or
@@ -320,7 +318,6 @@ impl Machine {
             shown: BTreeMap::new(),
             chats: 0,
             main_since: Some((turn.commit_id, first.clone(), 0, first.clone())),
-            main_landed: Vec::new(),
             log,
             headed: BTreeSet::new(),
         }
@@ -841,8 +838,7 @@ impl Machine {
         self.checkout.update(UpdateFrom::Clone(&src)).unwrap();
         let trunk = self.checkout.trunk().unwrap();
         let name = self.checkout.trunk_name().unwrap();
-        let moved =
-            block_on(self.main.vcs.move_onto(trunk, name, true)).unwrap();
+        let moved = block_on(self.main.vcs.move_onto(trunk, name)).unwrap();
         let head_before = self.parent_tree();
         self.rebase_all(&old);
         // The catch-up is tagged: the chat's next turn leaves out what it
@@ -889,17 +885,10 @@ impl Machine {
         )
         .unwrap();
         // The turn's paths count from the snapshot before, rebased onto
-        // its parent as that is now, with what landed since on top: the
+        // its parent as that is now. Only count the
         // main chat's own commit alone.
         let (_, then, at, parent_then) = since.unwrap();
-        let mut base = rebase_tree(&self.main_chain[at].0, &parent_then, &then);
-        if !self.main_landed.is_empty() {
-            tc.event("a main chat turn leaves out what landed");
-        }
-        for at in std::mem::take(&mut self.main_landed) {
-            let (tree, _) = &self.main_chain[at];
-            base = rebase_tree(tree, &self.main_chain[at - 1].0, &base);
-        }
+        let base = rebase_tree(&self.main_chain[at].0, &parent_then, &then);
         let head = self.main_chain.last().unwrap().0.clone();
         let got: Vec<(String, String)> = turn
             .paths
@@ -918,42 +907,20 @@ impl Machine {
         self.main_since = Some((turn.commit_id, head.clone(), at, head));
     }
 
-    /// Another chat starts on trunk, commits, and lands on the main chat
-    /// or is dropped; then its workspace goes.
+    /// Another chat commits from trunk without moving it.
     fn do_another_chat(&mut self, tc: &TestCase) {
         tc.assume(self.chats < MAX_CHATS);
         let edits = tc.draw(edits(1));
-        let land = tc.draw(gs::booleans());
         let name = format!("other{}", self.chats);
         self.chats += 1;
         let trunk = self.checkout.trunk().unwrap();
         let other =
             Workspace::new(self.checkout.add_workspace(&name, &trunk).unwrap());
-        let head = self.main_chain.last().unwrap().0.clone();
-        let tree = write_edits(&self.dir(&name), &head, &edits);
-        let (_, details) = other
-            .ok("vcs_commit", json!({ "message": format!("{name}'s work") }));
-        let committed = &details["committed"];
-        let commit = committed["commit_id"].as_str().unwrap();
-        if land {
-            tc.event("another chat lands");
-            let name = self.checkout.trunk_name().unwrap();
-            let landing =
-                block_on(self.main.vcs.land(commit, name, true)).unwrap();
-            assert_eq!(landing.head, commit, "a landing on trunk's head moved");
-            let id = committed["change_id"].as_str().unwrap().to_owned();
-            self.main_chain.push((tree, id));
-            self.main_landed.push(self.main_chain.len() - 1);
-        } else {
-            tc.event("another chat is dropped");
-            assert_eq!(
-                self.checkout.abandon_between(&trunk, commit).unwrap(),
-                1
-            );
-        }
-        self.checkout
-            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
-            .unwrap();
+        let head = &self.main_chain.last().unwrap().0;
+        let tree = write_edits(&self.dir(&name), head, &edits);
+        other.ok("vcs_commit", json!({"message": format!("{name}'s work")}));
+        check_files(&self.dir(&name), &tree, "other workspace");
+        assert_eq!(self.checkout.trunk().unwrap(), trunk);
         self.other();
     }
 
@@ -1264,22 +1231,6 @@ fn undo_refuses_the_hosts_catch_up() {
     assert_eq!(status["parents"][0]["commit_id"], json!(trunk));
 }
 
-/// The same for a landing on the main chat: undoing it would hide the
-/// landed changes its links name.
-#[test]
-fn undo_refuses_a_landing() {
-    let (_home, checkout, main) = checkout();
-    let trunk = checkout.trunk().unwrap();
-    let chat = Workspace::new(checkout.add_workspace("c", &trunk).unwrap());
-    std::fs::write(checkout.workspace_dir("c").join("b.txt"), "b\n").unwrap();
-    let (_, committed) = chat.ok("vcs_commit", json!({ "message": "Add b" }));
-    let head = committed["committed"]["commit_id"].as_str().unwrap();
-    let name = checkout.trunk_name().unwrap();
-    let landing = block_on(main.vcs.land(head, name, true)).unwrap();
-    assert_refused(main.call("vcs_undo", json!({})));
-    assert_eq!(checkout.trunk().unwrap(), landing.head);
-}
-
 /// A checkout, its main chat with a commit of its own on trunk, and a
 /// chat started on that commit, with the chat's directory.
 fn a_chat_on_main() -> (
@@ -1310,7 +1261,7 @@ fn upstream_writes_a(home: &Path, checkout: &CheckoutRepo, main: &Workspace) {
     checkout.update(UpdateFrom::Clone(&src)).unwrap();
     let trunk = checkout.trunk().unwrap();
     let name = checkout.trunk_name().unwrap();
-    block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
+    block_on(main.vcs.move_onto(trunk, name)).unwrap();
 }
 
 /// A chat whose `@` holds a conflict in `a.txt`: upstream changed it,
@@ -1357,25 +1308,6 @@ fn a_turns_paths_leave_out_what_a_catch_up_brought() {
     let second =
         block_on(chat.vcs.end_turn(run_head("chat"), Some(first.commit_id)))
             .unwrap();
-    assert_eq!(second.paths, ["c.txt"], "the turn only wrote c.txt");
-}
-
-/// The same for a landing: the main chat's turn after a chat landed on
-/// it lists only its own edits. The landed changes are recorded by
-/// their own links. It used to list the landed files as the turn's.
-#[test]
-fn a_turns_paths_leave_out_what_landed() {
-    let (_home, checkout, main, chat, dir) = a_chat_on_main();
-    let name = checkout.trunk_name().unwrap();
-    let first = block_on(main.vcs.end_turn(name.clone(), None)).unwrap();
-    std::fs::write(dir.join("d.txt"), "d\n").unwrap();
-    let (_, committed) = chat.ok("vcs_commit", json!({ "message": "Add d" }));
-    let head = committed["committed"]["commit_id"].as_str().unwrap();
-    block_on(main.vcs.land(head, name.clone(), true)).unwrap();
-    let main_dir = checkout.main_dir().to_owned();
-    std::fs::write(main_dir.join("c.txt"), "c\n").unwrap();
-    let second =
-        block_on(main.vcs.end_turn(name, Some(first.commit_id))).unwrap();
     assert_eq!(second.paths, ["c.txt"], "the turn only wrote c.txt");
 }
 
@@ -1431,7 +1363,7 @@ fn an_undo_takes_back_a_restored_conflict() {
     checkout.update(UpdateFrom::Clone(&src)).unwrap();
     let trunk = checkout.trunk().unwrap();
     let name = checkout.trunk_name().unwrap();
-    block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
+    block_on(main.vcs.move_onto(trunk, name)).unwrap();
     let b = || std::fs::read_to_string(dir.join("b.txt")).unwrap();
     let (_, status) = chat.ok("vcs_status", json!({}));
     assert_eq!(status["conflicts"], json!(["a.txt"]));
@@ -1462,7 +1394,7 @@ fn a_restored_conflict_is_nothing_to_commit() {
         checkout.update(UpdateFrom::Clone(&src)).unwrap();
         let trunk = checkout.trunk().unwrap();
         let name = checkout.trunk_name().unwrap();
-        block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
+        block_on(main.vcs.move_onto(trunk, name)).unwrap();
     };
     // a.txt deleted in the chat and changed upstream: `@` is in
     // conflict there when the chat commits.
@@ -1551,7 +1483,7 @@ fn an_undone_describe_with_an_edit_since_stays_undone_after_an_update() {
     checkout.update(UpdateFrom::Clone(&src)).unwrap();
     let trunk = checkout.trunk().unwrap();
     let name = checkout.trunk_name().unwrap();
-    block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
+    block_on(main.vcs.move_onto(trunk, name)).unwrap();
     let (_, details) =
         chat.ok("vcs_describe", json!({ "message": "Fix the parser" }));
     assert_eq!(details["working_copy"]["divergent"], json!(false));

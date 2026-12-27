@@ -1,43 +1,8 @@
-//! Runs in a checkout against a model (`docs/reference/vcs.md`,
-//! "Checkouts", "Runs and turns", "Landing a child run", "Merging a run
-//! into trunk"; ADR 0009, 0014): random sequences of runs, turns, edits
-//! left uncommitted, forks, landings, drops, merges into trunk and
-//! forgotten workspaces on a real checkout, checked after every step.
-//!
-//! The model is a graph of commits, each a parent and a file tree, the
-//! runs that point into it, each with the tree of its `@`, and trunk.
-//! What it holds to:
-//! - a turn commits what it changed on top of the run's head, and a turn
-//!   that changed nothing names the commit before it; the run's head
-//!   (`Head::Run`) names its newest commit, as does its ref
-//!   `refs/heiko/runs/<run>` in Git, and no run's head is a bookmark,
-//!   after a restart too;
-//! - a turn that ends as `RunWorkspace` ends one snapshots `@` and leaves
-//!   it uncommitted, listing the paths changed since the last snapshot,
-//!   with what each landing and catch-up since brought to the run's
-//!   newest commit applied on top;
-//! - a fork at a change's link starts on exactly that link's files; one
-//!   at a snapshot starts on the snapshot's files, on its parent as it
-//!   is now, with what the parent gained since merged in;
-//! - runs are isolated: a run's files are its `@`'s tree, whatever the
-//!   other runs do;
-//! - landing moves the child's own changes (what its head has that the
-//!   parent's lacks) onto the parent's head, in order, each keeping its
-//!   change id, each tree rebased as jj rebases (`onto + old - base`,
-//!   path by path, resolved by jj's trivial merge, else a conflict); a
-//!   child already on the parent's head is not rewritten; the parent's
-//!   files and head follow, and its uncommitted work moves on top;
-//!   the child closes;
-//! - moving a top-level run onto trunk restacks its changes and its `@`
-//!   the same way, reporting conflicts in `@` too; trunk moves forward
-//!   to a merged run and never sideways;
-//! - dropping abandons the child's own changes; whatever descended from
-//!   a rewritten or abandoned commit follows it, as jj rebases it;
-//! - `CheckoutRepo::current` moves each link to its change's commit now, and
-//!   leaves a link to an abandoned change, or to a snapshot, where it
-//!   was;
-//! - `forget_workspace` deletes the directory and keeps the commits and
-//!   the head.
+//! Compare each step in real workspaces with a graph of commits and
+//! file trees. Workspaces can start at a revision or a saved snapshot,
+//! keep uncommitted edits, advance with trunk and be forgotten.
+//! Independent checks cover paths changed each turn, rebased conflicts,
+//! heads across restart, and changes that move with their parents.
 //!
 //! File contents are one line or empty, so jj's line merge of a file
 //! resolves exactly when its trivial merge of whole files does.
@@ -85,7 +50,6 @@ struct Commit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Open,
-    Landed,
     Dropped,
     Forgotten,
 }
@@ -121,7 +85,7 @@ struct Run {
     /// as it started, until its first turn.
     since: Option<(String, Tree)>,
     /// How the run's newest commit moved under it since that snapshot,
-    /// oldest first, by a landing or a catch-up: its tree before and
+    /// oldest first, by a catch-up: its tree before and
     /// after. A turn's paths leave out what each brought.
     moves: Vec<(Tree, Tree)>,
     turns: u32,
@@ -196,7 +160,7 @@ impl Machine {
         .unwrap();
         let trunk = machine.commits[0].commit_id.clone();
         let name = machine.checkout.trunk_name().unwrap();
-        let moved = block_on(vcs.move_onto(trunk.clone(), name, true)).unwrap();
+        let moved = block_on(vcs.move_onto(trunk.clone(), name)).unwrap();
         assert_eq!(moved.head, trunk);
         let tree = machine.commits[0].tree.clone();
         machine.runs.push(Run {
@@ -333,7 +297,7 @@ impl Machine {
 
     /// The files in `run`'s workspace are `@`'s tree: resolved files as
     /// they are, conflicts as jj materializes them (see
-    /// `a_markerless_landed_conflict_can_be_explicitly_accepted`).
+    /// `accepting_markerless_contents_keeps_native_executable_choice`).
     fn check_files(&self, run: usize) {
         let disk = self.disk(run);
         let r = &self.runs[run];
@@ -403,7 +367,7 @@ impl Machine {
         );
     }
 
-    /// Closes `run` as the host does after landing or dropping it.
+    /// Closes `run` and removes its workspace.
     fn close(&mut self, run: usize, state: State) {
         let name = self.runs[run].name.clone();
         self.checkout
@@ -430,7 +394,7 @@ impl Machine {
                 == &self.commits[run.head].tree
     }
 
-    /// A chat that can land on the main chat or be dropped: open or
+    /// A chat that can be dropped: open or
     /// forgotten, and finished. Runs nest one level (ADR 0016), so no
     /// chat has runs under it.
     fn closable(&self) -> Vec<usize> {
@@ -651,14 +615,14 @@ impl Machine {
         ))
         .unwrap();
         // The paths count from the turn before's snapshot with what each
-        // landing and catch-up since brought applied, else from the
+        // catch-up since brought applied, else from the
         // run's head.
         let base = match since {
             Some((_, tree)) => {
                 let mut base = tree;
                 for (from, to) in &self.runs[run].moves {
                     if from != to {
-                        tc.event("a turn leaves out what landed or caught up");
+                        tc.event("a turn leaves out what came from upstream");
                     }
                     base = rebase_tree(to, from, &base);
                 }
@@ -697,7 +661,7 @@ impl Machine {
     }
 
     /// The tree a fork at `link` starts with in `@`: a change's own, or
-    /// a snapshot's files on its parent as it is now, what a landing
+    /// a snapshot's files on its parent as it is now, what a rebase
     /// brought to the parent since merged in.
     fn fork_tree(&self, linked: &Linked) -> Tree {
         match &linked.snapshot {
@@ -802,163 +766,9 @@ impl Machine {
         self.check_files(self.runs.len() - 1);
     }
 
-    /// Lands `child` on its parent, previewed first, then closes it.
-    fn do_land(&mut self, tc: &TestCase, child: usize) {
-        let parent = self.runs[child].parent.unwrap();
-        let child_head = self
-            .checkout
-            .head(&self.runs[child].moves_head)
-            .unwrap()
-            .expect("a child's head");
-        assert_eq!(child_head, self.commits[self.runs[child].head].commit_id);
-        let p = &self.runs[parent];
-        let files = self.disk(parent);
-        let parent_head = self.checkout.head(&p.moves_head).unwrap();
-        let wc = self.wc_parent(parent);
-
-        let preview =
-            block_on(p.vcs.land(&child_head, p.moves_head.clone(), false))
-                .unwrap();
-        let p = &self.runs[parent];
-        assert_eq!(self.disk(parent), files, "a preview changed files");
-        assert_eq!(self.checkout.head(&p.moves_head).unwrap(), parent_head);
-        // A preview snapshots `@`, which may rewrite it; it stays put.
-        assert_eq!(self.wc_parent(parent), wc);
-
-        let landing =
-            block_on(p.vcs.land(&child_head, p.moves_head.clone(), true))
-                .unwrap();
-
-        // The model's landing.
-        if !self.clean(parent) {
-            tc.event("a landing under uncommitted work");
-        }
-        let old_head = self.runs[parent].head;
-        let old_head_tree = self.commits[old_head].tree.clone();
-        let moving = self.own_changes(self.runs[child].head, old_head);
-        let old_ids: Vec<String> = moving
-            .iter()
-            .map(|&at| self.commits[at].commit_id.clone())
-            .collect();
-        let (rewrite, dragged) = self.restack(&moving, old_head);
-        match (moving.is_empty(), rewrite) {
-            (true, _) => tc.event("a landing with nothing to land"),
-            (false, false) => tc.event("a landing that rewrites nothing"),
-            (false, true) => tc.event("a landing that restacks"),
-        }
-        if !dragged.is_empty() {
-            tc.event("a landing drags a forgotten fork along");
-        }
-
-        // Its changes, newest first, keep their change ids.
-        let ids: Vec<String> = landing
-            .changes
-            .iter()
-            .map(|change| change.change_id.clone())
-            .collect();
-        let want: Vec<String> = moving
-            .iter()
-            .rev()
-            .map(|&at| self.commits[at].change_id.clone().unwrap())
-            .collect();
-        assert_eq!(ids, want, "the landed changes");
-        assert_eq!(
-            preview
-                .changes
-                .iter()
-                .map(|c| &c.change_id)
-                .collect::<Vec<_>>(),
-            ids.iter().collect::<Vec<_>>(),
-            "the preview's changes"
-        );
-        assert_eq!(
-            preview.conflicts, landing.conflicts,
-            "the preview's conflicts"
-        );
-        for (change, &at) in landing.changes.iter().zip(moving.iter().rev()) {
-            self.commits[at].commit_id = change.commit_id.clone();
-            let conflicted = !conflicts(&self.commits[at].tree).is_empty();
-            assert_eq!(change.conflict, conflicted, "conflict flag of {at}");
-        }
-        if !rewrite {
-            let now: Vec<String> = moving
-                .iter()
-                .map(|&at| self.commits[at].commit_id.clone())
-                .collect();
-            assert_eq!(now, old_ids, "a child on the parent's head moved");
-        }
-        self.learn(&dragged);
-        if let Some(&last) = moving.last() {
-            self.runs[parent].head = last;
-        }
-        let head = self.runs[parent].head;
-        // The parent's uncommitted work moves on top, as jj rebases it.
-        let p = &mut self.runs[parent];
-        p.wc = rebase_tree(&self.commits[head].tree, &old_head_tree, &p.wc);
-        p.seen = p.wc.clone();
-        if parent == MAIN {
-            // Landing on the main chat moves trunk.
-            self.trunk = head;
-        }
-        let want_conflicts = conflicts(&self.commits[head].tree);
-        if !want_conflicts.is_empty() {
-            tc.event("a landing conflicts");
-        }
-        assert_eq!(
-            landing.conflicts, want_conflicts,
-            "the landing's conflicts"
-        );
-        assert_eq!(landing.head, self.commits[head].commit_id);
-        for &at in moving.iter().chain(&dragged) {
-            self.check_commit(at);
-        }
-        if !moving.is_empty() {
-            assert_eq!(
-                self.checkout.head(&self.runs[parent].moves_head).unwrap(),
-                Some(landing.head.clone()),
-                "the parent's head"
-            );
-            self.runs[parent].headed = true;
-        }
-
-        let new_head_tree = self.commits[self.runs[parent].head].tree.clone();
-        self.runs[parent]
-            .moves
-            .push((old_head_tree.clone(), new_head_tree));
-        // The host links the landed changes in the parent.
-        let from = self.runs[child].name.clone();
-        let turn = self.runs[parent].turns;
-        let workspace = self.runs[parent].name.clone();
-        for change in landing.changes.iter().rev() {
-            let at = moving
-                .iter()
-                .copied()
-                .find(|&at| {
-                    self.commits[at].change_id.as_ref()
-                        == Some(&change.change_id)
-                })
-                .unwrap();
-            self.runs[parent].links.push(Linked {
-                link: Link {
-                    turn,
-                    workspace: workspace.clone(),
-                    commit_id: change.commit_id.clone(),
-                    change_id: change.change_id.clone(),
-                    changed: true,
-                    from: Some(from.clone()),
-                    snapshot: false,
-                    repo: None,
-                },
-                at,
-                snapshot: None,
-            });
-        }
-        self.close(child, State::Landed);
-    }
-
     /// The main chat catches up with trunk, as the host has it before
-    /// each of its turns and before a chat lands on it: its changes, up
-    /// to `@`, move onto trunk's head, previewed first, and trunk follows
+    /// each of its turns: its changes, up
+    /// to `@`, move onto trunk's head, and trunk follows
     /// them. Whatever stands on the commits it rewrote follows too: a
     /// chat's `@` moves with them, and its files on its next tool.
     fn do_catch_up(&mut self, tc: &TestCase) {
@@ -967,30 +777,10 @@ impl Machine {
         let trunk_id = self.commits[trunk].commit_id.clone();
         let r = &mut self.runs[MAIN];
         retain_same_materializations(tc, &r.seen, &mut r.wc);
-        let r = &self.runs[MAIN];
-        let files = self.disk(MAIN);
-        let wc = self.wc_parent(MAIN);
-        let preview = block_on(r.vcs.move_onto(
-            trunk_id.clone(),
-            r.moves_head.clone(),
-            false,
-        ))
-        .unwrap();
-        assert_eq!(self.disk(MAIN), files, "a preview changed files");
-        assert_eq!(
-            self.checkout.trunk().unwrap(),
-            trunk_id,
-            "a preview moved trunk"
-        );
-        assert_eq!(self.wc_parent(MAIN), wc, "a preview moved @");
-        // The preview snapshots without deciding untouched conflicts.
-        // The reference tree does not depend on the observed conflict set.
-        let r = &mut self.runs[MAIN];
         r.seen = r.wc.clone();
         let r = &self.runs[MAIN];
         let moved =
-            block_on(r.vcs.move_onto(trunk_id, r.moves_head.clone(), true))
-                .unwrap();
+            block_on(r.vcs.move_onto(trunk_id, r.moves_head.clone())).unwrap();
 
         // The model's catch-up.
         let chain = self.own_changes(head, trunk);
@@ -1020,19 +810,6 @@ impl Machine {
             .map(|&at| self.commits[at].change_id.clone().unwrap())
             .collect();
         assert_eq!(ids, want, "the moved changes");
-        assert_eq!(
-            preview
-                .changes
-                .iter()
-                .map(|c| &c.change_id)
-                .collect::<Vec<_>>(),
-            ids.iter().collect::<Vec<_>>(),
-            "the preview's changes"
-        );
-        assert_eq!(
-            preview.conflicts, moved.conflicts,
-            "the preview's conflicts"
-        );
         for (change, &at) in moved.changes.iter().zip(chain.iter().rev()) {
             self.commits[at].commit_id = change.commit_id.clone();
             let conflicted = !conflicts(&self.commits[at].tree).is_empty();
@@ -1235,21 +1012,6 @@ impl Machine {
         self.do_upstream(&tc, &edits);
     }
 
-    /// Lands a chat on the main chat, previewed first, then closes it.
-    /// The main chat catches up with trunk first, as the host has it.
-    #[rule(weight = 3)]
-    fn land(&mut self, tc: TestCase) {
-        let candidates: Vec<usize> = self
-            .closable()
-            .into_iter()
-            .filter(|&r| self.runs[r].headed)
-            .collect();
-        tc.assume(!candidates.is_empty());
-        let child = tc.draw(gs::sampled_from(candidates));
-        self.do_catch_up(&tc);
-        self.do_land(&tc, child);
-    }
-
     /// Drops a child: its own changes are abandoned, as `Host::drop_child`
     /// does, and it closes. The main chat catches up with trunk first, as
     /// the host has it.
@@ -1431,57 +1193,11 @@ fn some_edits(tc: &TestCase, min: usize) -> Edits {
     )
 }
 
-/// Landing, head on: the main chat's turns, chats forked at drawn links,
-/// turns on every side, the chats landing one after another in a drawn
-/// order, and a last main chat turn on top, against the same model. The
-/// state machine reaches these steps only now and then.
-#[hegel::test(
-    test_cases = 30,
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-fn chats_land_like_the_model(tc: TestCase) {
-    let mut m = Machine::new();
-    for edits in tc.draw(gs::vecs(edits()).min_size(1).max_size(3)) {
-        m.do_turn(&tc, MAIN, &edits);
-    }
-    let chats = tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
-    for _ in 0..chats {
-        let count = m.runs[MAIN].links.len();
-        let k = tc.draw(gs::integers::<usize>().max_value(count - 1));
-        m.do_fork(&tc, MAIN, k);
-    }
-    let ids: Vec<usize> = (1..=chats).collect();
-    // Turns in a drawn order: the main chat's and its chats'.
-    let turns: Vec<(usize, Edits)> = tc.draw(
-        gs::vecs(gs::tuples!(
-            gs::integers::<usize>().max_value(chats),
-            edits()
-        ))
-        .max_size(6),
-    );
-    for (run, edits) in turns {
-        m.do_turn(&tc, run, &edits);
-    }
-    for &chat in &ids {
-        if !m.runs[chat].headed {
-            m.do_turn(&tc, chat, &[]);
-        }
-    }
-    for chat in tc.draw(gs::permutations(ids)) {
-        m.do_catch_up(&tc);
-        m.do_land(&tc, chat);
-        m.the_checkout_is_the_model(tc.clone());
-    }
-    let last = tc.draw(edits());
-    m.do_turn(&tc, MAIN, &last);
-    m.the_checkout_is_the_model(tc.clone());
-}
-
 /// Updating, head on: the main chat takes turns, committed or left in
 /// `@`; chats fork it and work; the source moves on and an update brings
 /// it in, so trunk moves without the main chat; its next turn catches
 /// up, restacking its commits and the chats standing on them. Each chat
-/// then works on, maybe after edits made while it was stale, and lands.
+/// then works on, maybe after edits made while it was stale.
 /// A fork at an older link starts on a snapshot whose parent the
 /// catch-up rewrote. Against the same model; the state machine reaches
 /// these steps only now and then.
@@ -1544,11 +1260,6 @@ fn chats_follow_an_update_like_the_model(tc: TestCase) {
             tc.draw(gs::sampled_from(snapshots))
         };
         m.do_fork(&tc, MAIN, k);
-        m.the_checkout_is_the_model(tc.clone());
-    }
-    for chat in tc.draw(gs::permutations(ids)) {
-        m.do_catch_up(&tc);
-        m.do_land(&tc, chat);
         m.the_checkout_is_the_model(tc.clone());
     }
 }

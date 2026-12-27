@@ -1368,12 +1368,12 @@ impl Machine {
                 !machine.abandon
                     && matches!(
                         error,
-                        VcsError::DivergentAfterLanding(_)
+                        VcsError::DivergentAfterRebase(_)
                             | VcsError::DivergentChange(_)
                     )
             };
             let trunk = machine.main().expect("trunk");
-            match block_on_io(machine.vcs.move_onto(trunk, "main", true)) {
+            match block_on_io(machine.vcs.move_onto(trunk, "main")) {
                 Err(error) if divergent(&error) => return,
                 moved => moved.unwrap(),
             };

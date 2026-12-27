@@ -58,24 +58,19 @@ pub enum VcsError {
     Uncommitted(String),
     #[error(
         "New files exceed jj's snapshot size limit ({0}). Keep the workspace \
-         and track or reduce these files before landing."
+         and track or reduce these files before publishing."
     )]
     UntrackedLarge(String),
-    #[error("The parent's working copy is a merge")]
-    ParentMerge,
-    #[error("The child's changes do not form one stack")]
+    #[error("The working copy is a merge")]
+    WorkingCopyMerge,
+    #[error("The changes to rebase do not form one stack")]
     NotOneStack,
     #[error("The workspace has no working-copy commit")]
     NoWorkingCopy,
-    #[error("A landed change went missing")]
-    LandedMissing,
-    #[error("Change {0} is divergent after landing")]
-    DivergentAfterLanding(String),
-    #[error(
-        "The child's head {0} is no longer visible: it was rewritten or \
-         abandoned since it was read. Read the child's head again."
-    )]
-    HiddenHead(String),
+    #[error("A rebased change went missing")]
+    MissingAfterRebase,
+    #[error("Change {0} is divergent after rebase")]
+    DivergentAfterRebase(String),
     #[error(
         "GitHub's {branch} moved since the last fetch: nothing was pushed. \
          Fetch, then push again."
