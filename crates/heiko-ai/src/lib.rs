@@ -1,5 +1,6 @@
 //! Streaming inference, pooled HTTP and WebSocket connections, retry and cost.
 
+mod admission;
 pub mod chatgpt;
 pub mod client;
 pub mod cost;

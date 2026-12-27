@@ -11,13 +11,15 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use super::Command;
-use crate::event::AssistantEvent;
+use crate::{admission::Admission, event::AssistantEvent};
 
 /// Admission and response limits for one transport. The number of open
 /// lanes is independent of the number of idle sockets in the pool.
 #[derive(Debug, Clone, Copy)]
 pub struct QueueLimits {
     pub max_lanes: usize,
+    /// Callers waiting for a lane. Zero rejects excess calls immediately.
+    pub max_waiting: usize,
     pub admission_timeout: Duration,
     pub events_per_response: usize,
     pub bytes_per_response: usize,
@@ -30,6 +32,7 @@ impl Default for QueueLimits {
     fn default() -> Self {
         Self {
             max_lanes: 256,
+            max_waiting: 256,
             admission_timeout: Duration::from_secs(30),
             events_per_response: 1024,
             bytes_per_response: 16 * 1024 * 1024,
@@ -42,7 +45,7 @@ impl Default for QueueLimits {
 #[derive(Debug)]
 pub(super) struct Queues {
     pub(super) limits: QueueLimits,
-    pub(super) lanes: Arc<Semaphore>,
+    pub(super) lanes: Admission,
     shared: Arc<Semaphore>,
 }
 
@@ -51,7 +54,7 @@ impl Queues {
         limits.max_lanes =
             limits.max_lanes.clamp(1, (Semaphore::MAX_PERMITS - 8) / 4);
         Self {
-            lanes: Arc::new(Semaphore::new(limits.max_lanes)),
+            lanes: Admission::new(limits.max_lanes, limits.max_waiting),
             shared: Arc::new(Semaphore::new(
                 limits.total_queued_bytes.min(Semaphore::MAX_PERMITS),
             )),

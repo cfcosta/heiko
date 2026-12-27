@@ -143,6 +143,8 @@ pub enum Stopped {
     Closed,
     #[error("timed out waiting for WebSocket capacity")]
     AdmissionTimeout,
+    #[error("WebSocket admission queue is full")]
+    AdmissionFull,
     #[error("the ChatGPT plan cannot enforce an output token limit")]
     UnsupportedOutputLimit,
 }
@@ -283,10 +285,9 @@ impl Transport {
             let lease = self
                 .queues
                 .lanes
-                .clone()
-                .acquire_owned()
+                .acquire()
                 .await
-                .map_err(|_| Stopped::Closed)?;
+                .ok_or(Stopped::AdmissionFull)?;
             let close = self
                 .commands
                 .clone()

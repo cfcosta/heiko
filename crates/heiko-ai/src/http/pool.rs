@@ -37,13 +37,18 @@ use super::{
     invalid,
     within,
 };
-use crate::retry::{AttemptBudget, Delivery};
+use crate::{
+    admission::Admission,
+    retry::{AttemptBudget, Delivery},
+};
 
 /// HTTP limits per client, shared by its clones. Account refresh and
 /// metadata use separate one-shot connections.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_active: usize,
+    /// Callers waiting for active capacity. Zero rejects excess calls immediately.
+    pub max_waiting: usize,
     pub max_connecting: usize,
     /// Set to zero to use a fresh HTTP/1.1 connection on each request.
     pub max_idle_per_host: usize,
@@ -61,6 +66,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_active: 128,
+            max_waiting: 256,
             max_connecting: 16,
             max_idle_per_host: 8,
             idle_timeout: Duration::from_secs(60),
@@ -84,7 +90,7 @@ struct RuntimePool<D> {
 struct Shared<D> {
     dialer: Arc<D>,
     limits: Limits,
-    active: Arc<Semaphore>,
+    admission: Admission,
     connecting: Arc<Semaphore>,
     // Keep at most one pool. A runtime switch cannot reuse a socket
     // driven by a stopped or unrelated runtime. Live calls own clones.
@@ -115,14 +121,13 @@ impl<D: Dialer> Client<D> {
     }
 
     pub(crate) fn shared(dialer: Arc<D>, limits: Limits) -> Self {
-        let capacity = |n: usize| {
-            Arc::new(Semaphore::new(n.clamp(1, Semaphore::MAX_PERMITS)))
-        };
         Self(Arc::new(Shared {
             dialer,
             limits,
-            active: capacity(limits.max_active),
-            connecting: capacity(limits.max_connecting),
+            admission: Admission::new(limits.max_active, limits.max_waiting),
+            connecting: Arc::new(Semaphore::new(
+                limits.max_connecting.clamp(1, Semaphore::MAX_PERMITS),
+            )),
             runtime: Mutex::new(None),
         }))
     }
@@ -185,25 +190,22 @@ impl<D: Dialer> Client<D> {
         &self,
         budget: &AttemptBudget,
     ) -> io::Result<OwnedSemaphorePermit> {
-        let start = Instant::now();
-        let permit = budget
+        let _timer = QueueTime(budget, Instant::now());
+        budget
             .until_deadline(within(
                 self.0.limits.admission_timeout,
                 "HTTP admission timed out",
                 async {
-                    Ok(self
-                        .0
-                        .active
-                        .clone()
-                        .acquire_owned()
-                        .await
-                        .expect("never closed"))
+                    self.0.admission.acquire().await.ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::WouldBlock,
+                            "HTTP admission queue is full",
+                        )
+                    })
                 },
             ))
             .await
-            .flatten();
-        budget.current(|record| record.queued_for = start.elapsed());
-        permit
+            .flatten()
     }
 
     pub(crate) async fn submit(
@@ -259,6 +261,16 @@ impl<D: Dialer> Client<D> {
         };
         streaming.lease = Some(lease);
         Ok(streaming)
+    }
+}
+
+// A dropped queue wait is still part of the cancelled attempt.
+struct QueueTime<'a>(&'a AttemptBudget, Instant);
+
+impl Drop for QueueTime<'_> {
+    fn drop(&mut self) {
+        self.0
+            .current(|attempt| attempt.queued_for = self.1.elapsed());
     }
 }
 

@@ -1284,6 +1284,7 @@ fn lane_admission_times_out_and_cancellation_does_not_leak_a_permit() {
     use heiko_ai::ws::io::driver::{QueueLimits, Stopped};
     let queues = QueueLimits {
         max_lanes: 1,
+        max_waiting: 1,
         admission_timeout: Duration::from_millis(100),
         ..QueueLimits::default()
     };
@@ -1297,7 +1298,18 @@ fn lane_admission_times_out_and_cancellation_does_not_leak_a_permit() {
                 queues,
             );
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
-            let waiter = transport.open_lane(Affinity::default());
+            let mut waiter = Box::pin(transport.open_lane(Affinity::default()));
+            assert!(
+                futures_util::FutureExt::now_or_never(waiter.as_mut())
+                    .is_none()
+            );
+            let denied = transport.reserve_lane(Affinity::default());
+            assert_eq!(
+                futures_util::FutureExt::now_or_never(denied)
+                    .unwrap()
+                    .unwrap_err(),
+                Stopped::AdmissionFull
+            );
             assert!(
                 tokio::time::timeout(Duration::from_millis(25), waiter)
                     .await

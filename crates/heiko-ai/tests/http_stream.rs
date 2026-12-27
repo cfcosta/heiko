@@ -293,6 +293,74 @@ fn one_shot_connects_obey_the_shared_dial_limit() {
 }
 
 #[test]
+fn a_full_http_queue_refuses_before_preparation_and_releases_cancelled_waits() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits {
+            max_active: 1,
+            max_waiting: 1,
+            ..Default::default()
+        });
+        let held = AttemptBudget::default();
+        let mut active = drive_sse_with_client(
+            client.clone(),
+            Default::default(),
+            deadline_turn(&held),
+            "test",
+            || async { std::future::pending().await },
+        );
+        assert!(active.next().now_or_never().is_none());
+        let enqueue = |budget| {
+            drive_sse_with_client(
+                client.clone(),
+                Default::default(),
+                deadline_turn(budget),
+                "test",
+                || async { panic!("an excess request reached preparation") },
+            )
+        };
+        let queued = AttemptBudget::default();
+        let mut waiter = enqueue(&queued);
+        assert!(waiter.next().now_or_never().is_none());
+        sleep(Duration::from_millis(50)).await;
+        let denied = AttemptBudget::default();
+        let events =
+            enqueue(&denied).collect::<Vec<_>>().now_or_never().unwrap();
+        assert!(matches!(events.as_slice(), [
+            AssistantEvent::Start { .. },
+            AssistantEvent::Error { message, class: Class::Fatal, .. }
+        ] if message.contains("queue is full")));
+        assert_eq!(denied.history()[0].delivery, Delivery::Rejected);
+        assert_eq!(
+            client
+                .open(request())
+                .now_or_never()
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(waiter);
+        assert!(queued.wait_for_idle().now_or_never().is_some());
+        let attempt = &queued.history()[0];
+        assert!(
+            attempt.cancelled
+                && attempt.queued_for >= Duration::from_millis(50),
+            "{attempt:?}"
+        );
+        assert!(peers.try_recv().is_err());
+        let mut replacement = Box::pin(client.open(request()));
+        assert!(replacement.as_mut().now_or_never().is_none());
+        drop(active);
+        let (stream, ()) = tokio::join!(replacement, async {
+            let (_, mut peer) = peers.recv().await.unwrap();
+            head(&mut peer, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+        });
+        assert_eq!(stream.unwrap().status, 204);
+        assert!(peers.try_recv().is_err());
+    });
+}
+
+#[test]
 fn dropping_a_stalled_body_releases_the_permit_and_the_connection() {
     block_on(async {
         let (client, mut peers) = pool(http::Limits {
