@@ -1,5 +1,7 @@
-//! Real Responses frames through the socket, agent, tool boundary and
+//! Real provider frames through HTTP, WebSockets, agent, tool boundary and
 //! SQLite. Expected counts are independent of the client's retry counters.
+
+mod sse;
 
 use std::{
     sync::{Arc, Mutex},
@@ -13,6 +15,7 @@ use heiko_agent::{
 };
 use heiko_ai::{
     client::OpenAi,
+    llm::Llm,
     message::{Message, StopReason as MessageStop},
     retry::RetryPolicy,
 };
@@ -31,15 +34,15 @@ use crate::common::{
     stored,
 };
 
-struct Trace {
-    requests: Vec<Received>,
+struct Trace<Request = Received> {
+    requests: Vec<Request>,
     calls: Vec<Value>,
     messages: Vec<Message>,
     events: Vec<RunEvent>,
     outcome: Outcome,
 }
 
-impl Trace {
+impl<Request> Trace<Request> {
     fn live_text(&self) -> String {
         self.events
             .iter()
@@ -61,7 +64,7 @@ impl Trace {
     }
 
     fn failed_once(&self) {
-        assert_eq!(self.requests.len(), 1, "{:?}", self.requests);
+        assert_eq!(self.requests.len(), 1);
         assert_eq!(self.messages.len(), 2, "{:?}", self.messages);
         assert!(
             matches!(self.outcome.stop, StopReason::Error(_)),
@@ -86,6 +89,26 @@ impl Trace {
 
 async fn drive(replies: Vec<Reply>, cap: u32) -> Trace {
     let fake = FakeOpenAi::new(replies);
+    let trace = fake
+        .with_local(|connector| {
+            run_agent(
+                OpenAi::with_connector(connector, Default::default()),
+                "gpt-5.5",
+                cap,
+                || fake.received(),
+            )
+        })
+        .await;
+    assert!(fake.violations().is_empty());
+    trace
+}
+
+async fn run_agent<R>(
+    model: impl Llm,
+    name: &str,
+    cap: u32,
+    requests: impl FnOnce() -> Vec<R>,
+) -> Trace<R> {
     let store = memory_store().await;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let spy = calls.clone();
@@ -99,23 +122,16 @@ async fn drive(replies: Vec<Reply>, cap: u32) -> Trace {
             Ok(ToolOutput::text("result"))
         },
     );
-    let run =
-        fake.with_local(|connector| {
-            let model = OpenAi::with_connector(connector, Default::default());
-            let agent = Agent::new(model).model("gpt-5.5").tool(tool).retry(
-                RetryPolicy {
-                    base: Duration::ZERO,
-                    max_delay: Duration::ZERO,
-                    max_attempts: cap,
-                },
-            );
-            drain_run(agent.start("read", &store))
-        });
+    let agent = Agent::new(model).model(name).tool(tool).retry(RetryPolicy {
+        base: Duration::ZERO,
+        max_delay: Duration::ZERO,
+        max_attempts: cap,
+    });
+    let run = drain_run(agent.start("read", &store));
     let (events, outcome) = tokio::time::timeout(Duration::from_secs(15), run)
         .await
         .expect("loopback stalled");
     assert_grammar(&events);
-    assert!(fake.violations().is_empty());
     let messages = stored(&store, &outcome.run.0).await;
     assert_results_follow_calls(&messages);
     let row = store.run(&outcome.run.0).await.unwrap().unwrap();
@@ -138,7 +154,7 @@ async fn drive(replies: Vec<Reply>, cap: u32) -> Trace {
     );
     let calls = calls.lock().unwrap().clone();
     Trace {
-        requests: fake.received(),
+        requests: requests(),
         calls,
         messages,
         events,

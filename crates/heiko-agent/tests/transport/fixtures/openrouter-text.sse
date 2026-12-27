@@ -1,0 +1,15 @@
+data: {"type":"response.created","response":{"id":"r2","status":"in_progress"}}
+
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","role":"assistant","content":[]}}
+
+data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"ré"}
+
+data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"sultat 🌍"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"résultat 🌍"}]}}
+
+data: {"type":"response.completed","response":{"id":"r2","status":"completed","usage":{"input_tokens":23,"input_tokens_details":{"cached_tokens":8},"output_tokens":4,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":27}}}
+
+data: [DONE]
+
+: end

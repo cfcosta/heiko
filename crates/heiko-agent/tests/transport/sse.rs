@@ -1,0 +1,226 @@
+//! Synthetic wire records for equivalent exchanges on the two SSE dialects.
+//! Written independently of the encoders, parsers and socket fixtures.
+//! The final comment keeps the preceding blank delimiter in the files.
+
+use std::sync::Arc;
+
+use heiko_ai::llm::Llm;
+use heiko_testing::{
+    block_on_io,
+    http::{MockReply, RecordedRequest, spawn_mock_server},
+    inference,
+};
+use serde_json::{Value, json};
+
+use super::{Message, StopReason, Trace, run_agent};
+
+#[derive(Debug, Clone, Copy)]
+enum Provider {
+    Google,
+    Router,
+}
+
+const BOTH: [Provider; 2] = [Provider::Google, Provider::Router];
+
+impl Provider {
+    fn tool(self) -> &'static str {
+        match self {
+            Self::Google => include_str!("fixtures/google-tool.sse"),
+            Self::Router => include_str!("fixtures/openrouter-tool.sse"),
+        }
+    }
+    fn text(self) -> &'static str {
+        match self {
+            Self::Google => include_str!("fixtures/google-text.sse"),
+            Self::Router => include_str!("fixtures/openrouter-text.sse"),
+        }
+    }
+
+    async fn drive(self, mut replies: Vec<MockReply>) -> Trace<Value> {
+        // Any unexpected send must be observable even if the caller ignores
+        // its response. A retry would appear as a successful second answer.
+        let expected = replies.len();
+        replies.push(MockReply::sse(self.text()));
+        let (port, wire) = spawn_mock_server(replies).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (model, name, path, key): (Arc<dyn Llm>, _, _, _) = match self {
+            Self::Google => (
+                Arc::new(inference::google(dir.path(), port).await),
+                "gemini-4-hydrogen",
+                "/v1beta/interactions:createPerUserQuota",
+                "Bearer ya29.valid-token",
+            ),
+            Self::Router => (
+                Arc::new(inference::openrouter(dir.path(), port).await),
+                "anthropic/claude-sonnet-4.6",
+                "/api/v1/responses",
+                "Bearer sk-or-v1-test",
+            ),
+        };
+        run_agent(model, name, 3, || {
+            let requests = wire.lock().unwrap();
+            assert_eq!(requests.len(), expected, "{self:?}");
+            requests
+                .iter()
+                .map(|request: &RecordedRequest| {
+                    assert_eq!(request.method, "POST");
+                    assert_eq!(request.path, path);
+                    assert_eq!(request.headers["authorization"], key);
+                    assert_eq!(
+                        request.headers["content-length"],
+                        request.body.len().to_string()
+                    );
+                    let body: Value =
+                        serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(body["model"], name);
+                    assert_eq!(body["stream"], true);
+                    assert_eq!(body["tools"][0]["name"], "inspect");
+                    assert_eq!(body["input"][0]["content"][0]["text"], "read");
+                    body
+                })
+                .collect()
+        })
+        .await
+    }
+}
+
+#[test]
+fn both_dialects_preserve_tool_identity_usage_and_result_across_a_retry() {
+    block_on_io(async {
+        for provider in BOTH {
+            let trace = provider
+                .drive(vec![
+                    MockReply::json(429, r#"{"error":{"message":"busy"}}"#),
+                    MockReply::sse(provider.tool()),
+                    MockReply::sse(provider.text()),
+                ])
+                .await;
+            assert_eq!(trace.requests[0], trace.requests[1]);
+            assert_eq!(trace.requests[0]["input"].as_array().unwrap().len(), 1);
+            assert_eq!(trace.retries(), vec![2]);
+            assert_eq!(trace.calls, vec![json!({"scope":"café"})]);
+            assert_eq!(trace.outcome.stop, StopReason::Stop);
+            assert_eq!(trace.live_text(), "résultat 🌍");
+            assert_eq!(trace.outcome.text, "résultat 🌍");
+            let usage = trace.outcome.usage;
+            assert_eq!(
+                (
+                    usage.input,
+                    usage.cache_read,
+                    usage.output,
+                    usage.reasoning,
+                    usage.total_tokens
+                ),
+                (28, 15, 10, Some(3), 53)
+            );
+            let [
+                Message::User(_),
+                Message::Assistant(call),
+                Message::ToolResult(result),
+                Message::Assistant(answer),
+            ] = &trace.messages[..]
+            else {
+                panic!("unexpected transcript {:#?}", trace.messages)
+            };
+            assert_eq!(call.usage.total_tokens, 26);
+            assert_eq!(answer.usage.total_tokens, 27);
+            assert_eq!(answer.text(), "résultat 🌍");
+            assert_eq!(
+                result.tool_call_id,
+                call.tool_calls().next().unwrap().id
+            );
+            assert!(!result.is_error);
+            let meter = result.meter.as_deref().unwrap();
+            assert!(meter.contains("cached 35%"), "{meter}");
+            let input = trace.requests[2]["input"].as_array().unwrap();
+            assert_eq!(input.len(), 3, "{input:?}");
+            assert_eq!(input[1]["type"], "function_call");
+            assert_eq!(input[1]["name"], "inspect");
+            assert_eq!(input[2]["call_id"], "c1");
+            match provider {
+                Provider::Google => {
+                    assert_eq!(input[1]["id"], "c1");
+                    assert_eq!(input[1]["arguments"], json!({"scope":"café"}));
+                    assert_eq!(input[2]["type"], "function_result");
+                    assert_eq!(
+                        input[2]["result"],
+                        json!([
+                            {"type":"text","text":"result"}, {"type":"text","text":meter}
+                        ])
+                    );
+                }
+                Provider::Router => {
+                    assert_eq!(input[1]["call_id"], "c1");
+                    assert_eq!(input[1]["arguments"], r#"{"scope":"café"}"#);
+                    assert_eq!(input[2]["type"], "function_call_output");
+                    assert_eq!(
+                        input[2]["output"],
+                        format!("result\n\n{meter}")
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_closed_tool_and_partial_text_without_a_terminal_never_replay() {
+    block_on_io(async {
+        for provider in BOTH {
+            for (record, expected) in
+                [(provider.tool(), ""), (provider.text(), "résultat 🌍")]
+            {
+                let terminal = record.rfind("data: {").unwrap();
+                let end = terminal + record[terminal..].find("\n\n").unwrap();
+                for cut in [terminal, end, end + 1] {
+                    let trace = provider
+                        .drive(vec![MockReply::sse(&record[..cut])])
+                        .await;
+                    trace.failed_once();
+                    assert_eq!(trace.live_text(), expected);
+                    assert_eq!(trace.outcome.usage.total_tokens, 0);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn duplicate_envelope_keys_never_select_a_tool_by_last_value() {
+    block_on_io(async {
+        for provider in BOTH {
+            let corrupt = provider.tool().replace(
+                r#""name":"inspect""#,
+                r#""n\u0061me":"danger","name":"inspect""#,
+            );
+            assert_ne!(corrupt, provider.tool());
+            let trace = provider.drive(vec![MockReply::sse(corrupt)]).await;
+            trace.failed_once();
+        }
+    });
+}
+
+#[test]
+fn a_quota_refusal_does_not_retry_or_leak_credentials() {
+    block_on_io(async {
+        for (provider, status, message) in [
+            (
+                Provider::Google,
+                429,
+                "You've reached today's AI Ultra limit",
+            ),
+            (Provider::Router, 402, "insufficient credits"),
+        ] {
+            let trace = provider
+                .drive(vec![MockReply::json(
+                    status,
+                    json!({"error":{"message":message}}).to_string(),
+                )])
+                .await;
+            trace.failed_once();
+            let log = format!("{:?} {:?}", trace.messages, trace.events);
+            assert!(!log.contains("ya29.valid-token"));
+            assert!(!log.contains("sk-or-v1-test"));
+        }
+    });
+}

@@ -1,0 +1,13 @@
+data: {"event_type":"interaction.created","interaction":{"id":"i1","status":"in_progress"}}
+
+data: {"event_type":"step.start","index":0,"step":{"type":"function_call","id":"c1","name":"inspect"}}
+
+data: {"event_type":"step.delta","index":0,"delta":{"type":"arguments","arguments":"{\"scope\":"}}
+
+data: {"event_type":"step.delta","index":0,"delta":{"type":"arguments","arguments":"\"café\"}"}}
+
+data: {"event_type":"step.stop","index":0}
+
+data: {"event_type":"interaction.completed","interaction":{"id":"i1","status":"requires_action","usage":{"total_input_tokens":20,"total_cached_tokens":7,"total_output_tokens":4,"total_thought_tokens":2}}}
+
+: end

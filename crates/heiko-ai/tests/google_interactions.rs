@@ -10,14 +10,7 @@ use futures_util::StreamExt;
 use hegel::{Generator, TestCase, generators as gs};
 use heiko_ai::{
     event::Accumulator,
-    google::{
-        DpopKey,
-        Google,
-        InteractionsParser,
-        SavedAccount,
-        Store,
-        build_request_body,
-    },
+    google::{Google, InteractionsParser, build_request_body},
     llm::{Llm, ReasoningEffort, Settings},
     message::{
         AssistantBlock,
@@ -40,28 +33,14 @@ use serde_json::{Map, Value, json};
 
 use crate::common::{
     PlainTcp,
-    google_account_record,
-    google_auth,
     spawn_one_shot_server,
     sse_data_frame as sse_frame,
 };
 
 async fn signed_in_google(port: u16) -> (tempfile::TempDir, Google<PlainTcp>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_async(dir.path()).await.unwrap();
-    let key = DpopKey::generate().unwrap();
-    let record = google_account_record(
-        "sub-1",
-        Some("u@example.com"),
-        "u@example.com",
-        "ya29.valid-token",
-        "1//ref",
-        i64::MAX,
-        &key,
-    );
-    let id = record.id();
-    store.save(&record).await.unwrap();
-    (dir, Google::new(google_auth(store, port), id))
+    let client = heiko_testing::inference::google(dir.path(), port).await;
+    (dir, client)
 }
 
 // ---------------------------------------------------------------------------

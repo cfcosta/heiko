@@ -23,18 +23,6 @@ use heiko_ai::{
         SignedIn,
     },
     client::OpenAi,
-    google::{
-        AccountRecord,
-        DpopBinding,
-        DpopKey,
-        Endpoints,
-        GoogleAuth,
-        OAuthClientConfig,
-        SCOPES,
-        Store,
-        Tokens,
-    },
-    http::Dialer,
     message::{
         AssistantBlock,
         AssistantMessage,
@@ -56,12 +44,7 @@ use heiko_testing::{
     openai,
 };
 use serde_json::{Map, Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http};
-use url::Url;
 
 /// WebSocket connector for a turmoil simulated host.
 #[derive(Clone, Copy)]
@@ -93,194 +76,18 @@ impl Connector for SimConnector {
     }
 }
 
-/// Plain TCP dialer for local mock HTTP servers in tests.
-#[derive(Clone, Copy)]
-pub struct PlainTcp;
-
-impl Dialer for PlainTcp {
-    type Stream = TcpStream;
-
-    async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
-        let host = url.host_str().unwrap_or("127.0.0.1");
-        let port = url.port_or_known_default().unwrap_or(80);
-        TcpStream::connect((host, port)).await
-    }
-}
-
-/// An HTTP request captured by a local mock TCP server.
-#[derive(Debug, Clone)]
-pub struct RecordedRequest {
-    pub method: String,
-    pub path: String,
-    pub headers: HashMap<String, String>,
-    pub body: String,
-}
-
-/// A scripted HTTP reply for [`spawn_mock_server`].
-pub struct MockReply {
-    pub status: u16,
-    pub content_type: &'static str,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-impl MockReply {
-    pub fn json(status: u16, body: impl Into<String>) -> Self {
-        Self {
-            status,
-            content_type: "application/json",
-            headers: Vec::new(),
-            body: body.into(),
-        }
-    }
-
-    pub fn json_with_headers(
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: impl Into<String>,
-    ) -> Self {
-        Self {
-            status,
-            content_type: "application/json",
-            headers,
-            body: body.into(),
-        }
-    }
-
-    pub fn sse(body: impl Into<String>) -> Self {
-        Self {
-            status: 200,
-            content_type: "text/event-stream",
-            headers: Vec::new(),
-            body: body.into(),
-        }
-    }
-}
-
-fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        400 => "Bad Request",
-        402 => "Payment Required",
-        403 => "Forbidden",
-        429 => "Too Many Requests",
-        _ => "Error",
-    }
-}
-
-pub async fn write_http_reply(socket: &mut TcpStream, reply: &MockReply) {
-    let reason = reason_phrase(reply.status);
-    let mut head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\n\
-         Content-Length: {}\r\nConnection: close\r\n",
-        reply.status,
-        reply.content_type,
-        reply.body.len()
-    );
-    for (k, v) in &reply.headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    head.push_str("\r\n");
-    socket.write_all(head.as_bytes()).await.unwrap();
-    socket.write_all(reply.body.as_bytes()).await.unwrap();
-    let _ = socket.shutdown().await;
-}
-
-/// Reads a single HTTP/1.1 request (headers + `Content-Length` body) from
-/// `socket`.
-pub async fn read_http_request(socket: &mut TcpStream) -> RecordedRequest {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let header_end;
-    loop {
-        let n = socket.read(&mut chunk).await.unwrap();
-        assert!(n > 0, "unexpected EOF reading HTTP request");
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            header_end = pos + 4;
-            break;
-        }
-    }
-    let head = String::from_utf8_lossy(&buf[..header_end - 4]);
-    let mut lines = head.lines();
-    let request_line = lines.next().unwrap();
-    let method = request_line.split_whitespace().next().unwrap().to_owned();
-    let path = request_line
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("/")
-        .to_owned();
-    let mut headers = HashMap::new();
-    let mut content_len = 0usize;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().to_owned();
-            if key == "content-length" {
-                content_len = val.parse().unwrap_or(0);
-            }
-            headers.insert(key, val);
-        }
-    }
-    let mut body = buf[header_end..].to_vec();
-    while body.len() < content_len {
-        let n = socket.read(&mut chunk).await.unwrap();
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    RecordedRequest {
-        method,
-        path,
-        headers,
-        body: String::from_utf8_lossy(&body[..content_len]).into_owned(),
-    }
-}
-
-/// Spawns a local mock HTTP server answering `replies` in sequence.
-pub async fn spawn_mock_server(
-    replies: Vec<MockReply>,
-) -> (u16, Arc<Mutex<Vec<RecordedRequest>>>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let recorded_out = recorded.clone();
-    tokio::spawn(async move {
-        for reply in replies {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let req = read_http_request(&mut socket).await;
-            recorded.lock().unwrap().push(req);
-            write_http_reply(&mut socket, &reply).await;
-        }
-    });
-    (port, recorded_out)
-}
-
-/// Spawns a single-request local mock HTTP server.
-pub async fn spawn_one_shot_server(
-    status: u16,
-    content_type: &'static str,
-    response_body: String,
-) -> (u16, Arc<Mutex<Option<RecordedRequest>>>) {
-    let reply = MockReply {
-        status,
-        content_type,
-        headers: Vec::new(),
-        body: response_body,
-    };
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let recorded = Arc::new(Mutex::new(None));
-    let recorded_out = recorded.clone();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let req = read_http_request(&mut socket).await;
-        *recorded.lock().unwrap() = Some(req);
-        write_http_reply(&mut socket, &reply).await;
-    });
-    (port, recorded_out)
-}
+pub use heiko_testing::{
+    http::{
+        MockReply,
+        PlainTcp,
+        RecordedRequest,
+        read_http_request,
+        spawn_mock_server,
+        spawn_one_shot_server,
+        write_http_reply,
+    },
+    inference::{google_account_record, google_auth, google_mock_endpoints},
+};
 
 pub fn user_msg(text: &str, timestamp: Timestamp) -> Message {
     Message::User(UserMessage {
@@ -467,59 +274,6 @@ pub mod https;
 mod sse;
 
 pub use sse::{openrouter_sse_payload, sse_data_frame};
-
-/// Mock Google OAuth/API endpoints pointing at `127.0.0.1:{port}`.
-pub fn google_mock_endpoints(port: u16) -> Endpoints {
-    Endpoints {
-        auth_url: Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
-            .unwrap(),
-        token_url: Url::parse(&format!("http://127.0.0.1:{port}/token"))
-            .unwrap(),
-        revoke_url: Url::parse(&format!("http://127.0.0.1:{port}/revoke"))
-            .unwrap(),
-        api_base_url: Url::parse(&format!("http://127.0.0.1:{port}/v1beta"))
-            .unwrap(),
-    }
-}
-
-/// Constructs a [`GoogleAuth`] wired to `127.0.0.1:{port}` over [`PlainTcp`].
-pub fn google_auth(store: Store, port: u16) -> GoogleAuth<PlainTcp> {
-    GoogleAuth::with_endpoints(
-        store,
-        OAuthClientConfig::new("cid", "csec"),
-        google_mock_endpoints(port),
-        PlainTcp,
-    )
-}
-
-/// Builds a DPoP-bound Google [`AccountRecord`] for mock tests.
-pub fn google_account_record(
-    subject: &str,
-    email: Option<&str>,
-    label: &str,
-    access_token: &str,
-    refresh_token: &str,
-    expires_at_ms: i64,
-    key: &DpopKey,
-) -> AccountRecord {
-    AccountRecord {
-        subject: subject.into(),
-        email: email.map(str::to_owned),
-        label: label.into(),
-        client_id: "cid".into(),
-        tokens: Some(Tokens {
-            access_token: access_token.into(),
-            refresh_token: refresh_token.into(),
-            expires_at_ms,
-            refresh_expires_at_ms: None,
-            scope: SCOPES.into(),
-        }),
-        dpop: Some(DpopBinding {
-            pkcs8_b64: key.to_pkcs8_b64(),
-            nonce: None,
-        }),
-    }
-}
 
 /// Exercise the actual session wire path across appends, full rewrites,
 /// reasoning changes and an unrelated borrowed slice. A response from

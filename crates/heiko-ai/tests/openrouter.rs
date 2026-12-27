@@ -16,7 +16,6 @@ use heiko_ai::{
         APP_REFERER,
         APP_TITLE,
         AccountStore,
-        Endpoints,
         OpenRouter,
         OpenRouterAuth,
         SseResponsesParser,
@@ -28,7 +27,7 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{AttemptBudget, Class, Delivery, Recovery},
 };
-use url::Url;
+use heiko_testing::inference::openrouter_endpoints as mock_endpoints;
 
 use crate::common::{
     MockReply,
@@ -174,16 +173,6 @@ fn http_error_classification_maps_credits_auth_and_rate_limits() {
         r#"{"error":{"message":"max_output_tokens must be positive"}}"#,
     );
     assert_eq!(class, Class::Fatal);
-}
-
-fn mock_endpoints(port: u16) -> Endpoints {
-    let base = format!("http://127.0.0.1:{port}");
-    Endpoints {
-        auth_url: Url::parse(&format!("{base}/auth")).unwrap(),
-        exchange_url: Url::parse(&format!("{base}/api/v1/auth/keys")).unwrap(),
-        key_info_url: Url::parse(&format!("{base}/api/v1/key")).unwrap(),
-        api_base_url: Url::parse(&format!("{base}/api/v1")).unwrap(),
-    }
 }
 
 #[tokio::test]
@@ -333,22 +322,8 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
 
 async fn local_client(port: u16) -> (tempfile::TempDir, OpenRouter<PlainTcp>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_async(dir.path().join("openrouter"))
-        .await
-        .unwrap();
-    let id = heiko_ai::openrouter::AccountId::from_seed("u1");
-    store
-        .save(&heiko_ai::openrouter::AccountRecord {
-            id: id.clone(),
-            label: "acct".into(),
-            api_key: "sk-or-v1-test".into(),
-            user_id: Some("u1".into()),
-        })
-        .await
-        .unwrap();
-    let auth =
-        OpenRouterAuth::with_dialer(store, mock_endpoints(port), PlainTcp);
-    (dir, OpenRouter::new(auth, id))
+    let client = heiko_testing::inference::openrouter(dir.path(), port).await;
+    (dir, client)
 }
 
 #[tokio::test]

@@ -1,0 +1,17 @@
+: OPENROUTER PROCESSING
+
+data: {"type":"response.created","response":{"id":"r1","status":"in_progress"}}
+
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"inspect","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"scope\":"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"\"café\"}"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"inspect","arguments":"{\"scope\":\"café\"}","status":"completed"}}
+
+data: {"type":"response.completed","response":{"id":"r1","status":"completed","usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":7},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":26}}}
+
+data: [DONE]
+
+: end

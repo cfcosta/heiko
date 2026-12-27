@@ -6,6 +6,8 @@ pub mod fake_openai;
 pub mod files;
 pub mod generators;
 pub mod git;
+pub mod http;
+pub mod inference;
 pub mod openai;
 /// The scripted model, a crate of its own so Luau plugins' loop tests ship it
 /// (ADR 0053).
