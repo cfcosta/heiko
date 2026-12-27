@@ -2,7 +2,6 @@
 //! plus `RuneShellState` convenience wrappers.
 
 pub(crate) use heiko_ui_shell::format::{
-    attention_summary,
     format_retry_label,
     format_stop_notice,
     format_tokens,

@@ -2,7 +2,6 @@
 //! state machine shared by heiko's Rune (`heiko-ui-rune`) and headless
 //! (`heiko-ui`) frontends.
 
-pub mod attention;
 pub mod blobs;
 pub mod catalog;
 pub mod class_a;
@@ -13,7 +12,6 @@ pub mod pairing;
 pub mod phones;
 pub mod plugins;
 pub mod pull_request;
-pub mod queue;
 pub mod remote;
 pub mod route;
 pub mod run_display;

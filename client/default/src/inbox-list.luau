@@ -124,7 +124,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 						else {grow = true}
 					-- A waiting row says its run's state; a resolved one is done.
 					name_style.mark = if type(entry.status) == "string"
-						then kit.run_group(entry.status, "inbox")
+						then entry.status
 						else "done"
 					local name: heiko.Piece = if entry.selectable
 						then ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)

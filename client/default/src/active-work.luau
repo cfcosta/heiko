@@ -20,7 +20,7 @@ local function render_row(
 		),
 		{
 			variant = "ghost",
-			mark = kit.run_group(row.status),
+			mark = row.status,
 			grow = true,
 		}
 	)

@@ -37,23 +37,17 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     update::HostUpdate,
-    workspace::{
-        WorkspaceEvent,
-        headless::{HeadlessWorkspace, run_attention},
-    },
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::TextEdit;
 
-use crate::{
-    format::attention_summary,
-    machines::{
-        ComposerPopover,
-        EditBuffers,
-        ShellOverlay,
-        SyncedEdit,
-        SyncedField,
-        local_field,
-    },
+use crate::machines::{
+    ComposerPopover,
+    EditBuffers,
+    ShellOverlay,
+    SyncedEdit,
+    SyncedField,
+    local_field,
 };
 
 pub(crate) type PrInput = heiko_ui_shell::PrInput<crate::text_buffer::RuneEdit>;
@@ -1994,14 +1988,14 @@ impl RuneShellState {
                 .iter()
                 .filter(|run| ws.run_in_inbox(run))
                 .map(|run| {
-                    let attention = run_attention(run);
+                    let display = RunDisplay::of(run);
                     let unread = ws.unread(run);
                     WaitingInboxRun {
                         id: format!("inbox-{}", run.id.0),
                         run_id: run.id.0.to_string(),
                         title: run.title.clone(),
-                        summary: attention_summary(&attention, unread),
-                        display: RunDisplay::of(run),
+                        summary: display.summary(unread),
+                        display,
                     }
                 })
                 .collect()
@@ -2077,14 +2071,14 @@ impl RuneShellState {
                     !ws.run_in_inbox(run) && ws.run_in_inbox_done(run)
                 })
                 .map(|run| {
-                    let attention = run_attention(run);
+                    let display = RunDisplay::of(run);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
                         project_id: ws.project_of(run).0,
                         run_id: Some(run.id.0.to_string()),
                         title: run.title.clone(),
-                        summary: attention_summary(&attention, 0),
-                        resolution: RunDisplay::of(run).word().to_owned(),
+                        summary: display.summary(0),
+                        resolution: display.word().to_owned(),
                     }
                 })
                 .collect()
@@ -2127,14 +2121,14 @@ impl RuneShellState {
                 .runs
                 .iter()
                 .find(|run| run.id == run_id && ws.run_in_inbox(run))?;
-            let attention = run_attention(run);
+            let display = RunDisplay::of(run);
             let unread = ws.unread(run);
             Some(WaitingInboxRun {
                 id: format!("inbox-{}", run.id.0),
                 run_id: run.id.0.to_string(),
                 title: run.title.clone(),
-                summary: attention_summary(&attention, unread),
-                display: RunDisplay::of(run),
+                summary: display.summary(unread),
+                display,
             })
         })
     }

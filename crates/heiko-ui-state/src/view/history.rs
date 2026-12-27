@@ -53,9 +53,6 @@ impl RunView {
             plugin_states: Default::default(),
             pending_rewrites: Default::default(),
             ending: None,
-            landing_queue: Vec::new(),
-            main_conflicts: None,
-            forecast: None,
             heads: Default::default(),
             unread_ends: Vec::new(),
         }

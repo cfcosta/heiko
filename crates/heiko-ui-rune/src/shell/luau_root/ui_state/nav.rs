@@ -36,12 +36,11 @@ use heiko_ui_plugin::{
     points::{self, AtApp, AtProject, InboxItem as PluginItem},
 };
 use heiko_ui_state::{
-    attention::Attention,
     plugins::registry,
     route::{Route, Tab as WorkspaceTab},
     run_display::RunDisplay,
     view::RunView,
-    workspace::headless::{HeadlessWorkspace, run_attention},
+    workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Map, Value};
 
@@ -160,17 +159,14 @@ impl ActiveLane {
         }
     }
 
-    fn of(run: &RunView, unread: usize) -> Self {
-        let attention = run_attention(run);
-        if attention.needs_you()
-            || unread > 0
-            || matches!(attention, Attention::Failed | Attention::Interrupted)
-        {
-            Self::NeedsYou
-        } else if run.status.is_live() {
-            Self::Working
-        } else {
-            Self::Idle
+    fn of(display: RunDisplay, unread: usize) -> Self {
+        match display {
+            _ if unread > 0 => Self::NeedsYou,
+            RunDisplay::Failed | RunDisplay::Interrupted => Self::NeedsYou,
+            RunDisplay::Working { .. } => Self::Working,
+            RunDisplay::Stopped | RunDisplay::Done | RunDisplay::Merged => {
+                Self::Idle
+            }
         }
     }
 }
@@ -205,6 +201,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
             let project = workspace.project_of(run);
             let place = order.iter().position(|id| **id == project)?;
             let unread = workspace.unread(run);
+            let display = RunDisplay::of(run);
             Some((
                 place,
                 at,
@@ -214,9 +211,9 @@ pub(in crate::shell::luau_root) fn active_work_runs(
                     project,
                     title: run.title.clone(),
                     issue: run.issue.clone(),
-                    lane: ActiveLane::of(run, unread),
+                    lane: ActiveLane::of(display, unread),
                     unread,
-                    display: RunDisplay::of(run),
+                    display,
                     live: run.status.is_live(),
                 },
             ))

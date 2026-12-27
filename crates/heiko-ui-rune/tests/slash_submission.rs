@@ -5,7 +5,6 @@ use heiko_ui_rune::{RuneShellState, ShellAction};
 use heiko_ui_state::{
     catalog::{Catalog, Project},
     models::{Effort, ModelChoice},
-    queue::MainConflicts,
     route::Route,
     update::HostUpdate,
     view::{Item, RunStatus, RunView},
@@ -21,10 +20,6 @@ fn seed(shell: &mut RuneShellState, project: usize) {
         run.project = ProjectId::from(PROJECTS[project]);
         run.status = RunStatus::Finished(StopReason::Stop);
         run.items.push(Item::Text("Synthetic output".into()));
-        run.main_conflicts = Some(MainConflicts {
-            files: vec!["fixture.md".into()],
-            ..MainConflicts::default()
-        });
         shell.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     }
 }
@@ -132,7 +127,32 @@ enum Step {
     Retry,
 }
 
-#[hegel::test(test_cases = 40)]
+#[test]
+fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
+    let mut shell = RuneShellState::new_workspace(1440.0);
+    let catalog = Catalog {
+        projects: vec![Project::new(PROJECTS[0], PROJECTS[0], [])],
+        ..Catalog::default()
+    };
+    shell.apply_host_update(&HostUpdate::catalog(catalog), 0);
+    seed(&mut shell, 0);
+    navigate(&mut shell, 0, Surface::Run(0));
+    navigate(&mut shell, 0, Surface::Preview(0));
+    shell.set_composer_text("/plan only for a");
+    shell.apply(ShellAction::SubmitPrompt);
+    assert_eq!(shell.composer_text(), "/plan only for a");
+    assert!(!shell.take_workspace_events().iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+    )));
+    navigate(&mut shell, 0, Surface::Preview(1));
+    assert_eq!(
+        shell.with_workspace(|ws| ws.composer_target_run()),
+        Some(RunId("b".into()))
+    );
+}
+
+#[hegel::test(test_cases = 250)]
 fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     use Step::*;
     let steps = tc.draw(
@@ -167,6 +187,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     let mut project = 0;
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
+    let mut unread = [[true; 2]; 2];
     let mut model = "one";
     let mut submissions = Vec::new();
     let mut clears = Vec::new();
@@ -209,8 +230,11 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
             }
             Submit => {
                 let target = match surface {
-                    Surface::Run(slot) | Surface::Preview(slot)
-                        if present[project] =>
+                    Surface::Run(slot) if present[project] => {
+                        Some(Target::Run(RUNS[project][slot].into()))
+                    }
+                    Surface::Preview(slot)
+                        if present[project] && unread[project][slot] =>
                     {
                         Some(Target::Run(RUNS[project][slot].into()))
                     }
@@ -233,6 +257,12 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                         model: model.into(),
                     });
                     assert!(shell.composer_text().is_empty());
+                } else {
+                    assert_eq!(
+                        shell.composer_text(),
+                        prompt,
+                        "preserve drafts when a target is gone"
+                    );
                 }
             }
             Drain => {
@@ -255,6 +285,11 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                     submissions.push(submission.clone());
                 }
             }
+        }
+        if let Surface::Run(slot) = surface
+            && present[project]
+        {
+            unread[project][slot] = false;
         }
     }
     drain(&mut shell, &mut submissions, &mut clears);

@@ -22,7 +22,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		{
 			variant = "ghost",
 			selected = run.selected,
-			mark = kit.run_group(run.status),
+			mark = run.status,
 			grow = true,
 		}
 	)

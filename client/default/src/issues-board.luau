@@ -86,7 +86,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 		)
 	elseif kit.non_empty(item.run_title) then
 		local mark = if kit.non_empty(item.run_status)
-			then kit.run_group(item.run_status, "board")
+			then item.run_status
 			else column_mark(item.column)
 		table.insert(
 			card_items,
@@ -150,7 +150,7 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 		)
 	elseif kit.non_empty(item.run_title) then
 		local mark = if kit.non_empty(item.run_status)
-			then kit.run_group(item.run_status, "board")
+			then item.run_status
 			else column_mark(item.column)
 		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = mark })
 	elseif kit.non_empty(item.blocked_by) then

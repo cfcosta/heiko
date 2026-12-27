@@ -1443,12 +1443,6 @@ fn build_seeded_run(
             heiko_agent::event::StopReason::Stop,
         );
     }
-    if spec["inbox_status"].as_str() == Some("waiting") {
-        view.main_conflicts = Some(heiko_ui_state::queue::MainConflicts {
-            files: vec!["fixture.txt".into()],
-            ..Default::default()
-        });
-    }
     if !spec["ending"].is_null() {
         view.ending = serde_json::from_value(spec["ending"].clone())
             .map_err(|err| format!("invalid seed_run ending: {err}"))?;
@@ -1456,6 +1450,10 @@ fn build_seeded_run(
     if let Some(prompt) = spec["prompt"].as_str() {
         view.items
             .push(heiko_ui_state::view::Item::User(prompt.to_owned()));
+    }
+    if spec["inbox_status"].as_str() == Some("waiting") {
+        view.items
+            .push(heiko_ui_state::view::Item::Text("Unread reply".into()));
     }
     Ok(view)
 }

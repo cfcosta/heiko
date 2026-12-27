@@ -52,8 +52,6 @@ impl RunView {
             RunEvent::RunStart { agent, .. } => {
                 self.agent = agent.to_string();
                 self.status = RunStatus::Running;
-                // What it would land changes with what it does next.
-                self.forecast = None;
                 // A resumed chat starts again with what it cost so far.
                 self.cost_before = self.usage.cost;
             }

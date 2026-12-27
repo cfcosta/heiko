@@ -16,7 +16,7 @@ local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Pi
 	}
 	local trailing_detail: string? = if type(entry.detail) == "string" and #entry.detail > 0 then entry.detail else nil
 	if kind.kind == "run" then
-		style.mark = kit.run_group(kind.status)
+		style.mark = kind.status
 		trailing_detail = nil
 	elseif entry.label == "New run" then
 		style.icon = "plus"

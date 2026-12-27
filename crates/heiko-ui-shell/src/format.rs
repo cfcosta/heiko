@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use heiko_agent::event::{LimitKind, StopReason};
 use heiko_ui_data::theme::{UNIT, size};
-use heiko_ui_state::attention::Attention;
 
 /// Formats token counts compactly (e.g., `184k`, `1M`) with no dollar amounts.
 pub fn format_tokens(tokens: u64) -> String {
@@ -20,57 +19,6 @@ pub fn format_tokens(tokens: u64) -> String {
         format!("{}k", tokens / 1_000)
     } else {
         tokens.to_string()
-    }
-}
-
-/// Human-readable summary of a run's attention state for Inbox rows.
-pub fn attention_summary(attention: &Attention, unread: usize) -> String {
-    match attention {
-        Attention::Asks { question } => question.clone(),
-        Attention::ReadyToLand { changes } => {
-            format!(
-                "Ready to land ({}).",
-                heiko_ui_state::attention::count(*changes, "change")
-            )
-        }
-        Attention::WouldConflict { files } => {
-            format!(
-                "Landing would conflict in {}.",
-                heiko_ui_state::attention::count(files.len(), "file")
-            )
-        }
-        Attention::ConflictsOnMain { files } => {
-            format!(
-                "Conflicts on main in {}.",
-                heiko_ui_state::attention::count(files.len(), "file")
-            )
-        }
-        Attention::Queued(queued) => {
-            format!("Queued at #{} to land.", queued.position)
-        }
-        Attention::Failed => "Run stopped with an error.".to_owned(),
-        Attention::Interrupted => "Run was interrupted.".to_owned(),
-        Attention::Working { turn } => {
-            if unread > 0 {
-                format!(
-                    "{} unread while working (turn {turn}).",
-                    heiko_ui_state::attention::count(unread, "reply")
-                )
-            } else {
-                format!("Working on turn {turn}.")
-            }
-        }
-        Attention::Landed => "Landed.".to_owned(),
-        Attention::Idle => {
-            if unread > 0 {
-                format!(
-                    "{} unread.",
-                    heiko_ui_state::attention::count(unread, "reply")
-                )
-            } else {
-                "Waiting for your next message.".to_owned()
-            }
-        }
     }
 }
 

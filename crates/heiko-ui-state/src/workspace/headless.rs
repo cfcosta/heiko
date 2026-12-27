@@ -36,7 +36,6 @@ use super::{
     replies,
 };
 use crate::{
-    attention::{Attention, Facts, Status as AttentionStatus},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
     class_b::{ClassBMerkle, PersistedReplica},
     launch::{Launch, LaunchAsk, Launches},
@@ -47,23 +46,6 @@ use crate::{
     update::HostUpdate,
     view::RunView,
 };
-
-/// Computes the [`Attention`] state for `run` from its [`RunView`] facts.
-pub fn run_attention(run: &RunView) -> Attention {
-    let facts = Facts {
-        status: AttentionStatus::of(&run.status),
-        turn: run.turn,
-        asks: None,
-        forecast: run.forecast.clone(),
-        ending: run.ending.clone(),
-        queued: None,
-        main_conflicts: run
-            .main_conflicts
-            .as_ref()
-            .map(|conflicts| conflicts.files.clone()),
-    };
-    Attention::of(&facts)
-}
 
 /// An exact selected run borrowed from the canonical replica under the shell lock.
 pub struct SelectedRun<'a> {
@@ -755,7 +737,7 @@ impl HeadlessWorkspace {
         if !self.run_in_active_project(run) {
             return false;
         }
-        run_attention(run).needs_you() || self.unread(run) > 0
+        self.unread(run) > 0
     }
 
     /// Whether `run` appears in the active project's Done inbox tab (resolved

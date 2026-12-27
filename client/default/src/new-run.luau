@@ -106,7 +106,7 @@ local function render_recent_row(
 		),
 		{ accessible_name = recent.title, variant = "ghost", grow = not compact }
 	)
-	local meta = kit.mono(kit.run_group(recent.status))
+	local meta = kit.mono(recent.status)
 	if compact then
 		return kit.stack({ open_btn, meta }, "none")
 	end

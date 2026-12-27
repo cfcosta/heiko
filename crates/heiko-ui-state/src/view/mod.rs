@@ -137,22 +137,6 @@ pub struct RunView {
     #[n(23)]
     #[serde(default)]
     pub ending: Option<Ending>,
-    /// A main chat's: the finished chats waiting to land on it, in the
-    /// order they land (ADR 0024). Empty for any other run.
-    #[n(24)]
-    #[serde(default)]
-    pub landing_queue: Vec<crate::queue::Waiting>,
-    /// A main chat's: conflicts a turn left on its stack, until it is
-    /// clean. Nothing lands on it and no chat forks it meanwhile.
-    #[n(25)]
-    #[serde(default)]
-    pub main_conflicts: Option<crate::queue::MainConflicts>,
-    /// What landing it on its parent would do, as the host last worked
-    /// it out in the background: a finished fork's. Gone once it goes
-    /// on.
-    #[n(26)]
-    #[serde(default)]
-    pub forecast: Option<crate::attention::Forecast>,
     /// The run's newest commit in each repository it works in, by the
     /// repository's name, in hex, as the host last said (ADR 0082): what a
     /// pull request's validation is checked against.

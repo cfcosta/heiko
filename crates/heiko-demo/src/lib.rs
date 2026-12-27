@@ -176,12 +176,6 @@ pub fn history() -> Vec<RunView> {
             return view;
         }
         view.status = RunStatus::Finished(StopReason::Stop);
-        if id == "mutants-triage" {
-            view.forecast = Some(heiko_ui_state::attention::Forecast {
-                changes: 4,
-                conflicts: Vec::new(),
-            });
-        }
         view.items.push(heiko_ui_state::view::Item::Stop {
             stop: StopReason::Stop,
             turns,

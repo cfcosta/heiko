@@ -4,11 +4,8 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
--- The one word the host sends for a run's state (`RunDisplay::word` in
--- heiko-ui-state).
-export type RunWord = "working" | "asks" | "ready" | "flagged" | "held" | "failed" | "stopped" | "landed" | "done"
--- The five states most screens tell apart. Each is a mark's name too.
-export type RunGroup = "working" | "waiting" | "done" | "failed" | "stopped"
+-- Session marks come from RunDisplay::word in heiko-ui-state.
+export type RunWord = "working" | "done" | "failed" | "stopped"
 export type Spacing = "none" | "small" | "normal" | "large"
 export type Align = "start" | "center" | "end"
 export type Surface = "none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head"
@@ -243,52 +240,19 @@ local function empty_state(message: string): heiko.Piece
 	return caption(message)
 end
 
--- How each run word is grouped by a screen that tells fewer states
--- apart. `group` is the five most screens draw and name; `board` is the
--- mark the issues board draws and `inbox` the mark the inbox draws. A
--- screen that tells all nine apart uses the word itself as the mark.
-local RUN_WORDS: { [string]: { group: RunGroup, board: string, inbox: string } } = {
-	working = { group = "working", board = "working", inbox = "working" },
-	asks = { group = "waiting", board = "asks", inbox = "asks" },
-	ready = { group = "waiting", board = "ready", inbox = "ready" },
-	flagged = { group = "waiting", board = "asks", inbox = "failed" },
-	held = { group = "waiting", board = "asks", inbox = "ready" },
-	failed = { group = "failed", board = "failed", inbox = "failed" },
-	stopped = { group = "stopped", board = "stopped", inbox = "stopped" },
-	landed = { group = "done", board = "done", inbox = "ready" },
-	done = { group = "done", board = "done", inbox = "done" },
-}
-
-local RUN_GROUPS: { [RunGroup]: { label: string, tone: Tone } } = {
+local RUN_WORDS: { [RunWord]: { label: string, tone: Tone } } = {
 	working = { label = "Working", tone = "info" },
-	waiting = { label = "Waiting", tone = "warn" },
 	done = { label = "Done", tone = "good" },
 	failed = { label = "Failed", tone = "bad" },
 	stopped = { label = "Stopped", tone = "neutral" },
 }
 
--- The group a run's word falls in: one of the five, or the mark the
--- issues board (`"board"`) or the inbox (`"inbox"`) draws for it. A word
--- the host does not send reads as stopped.
-local function run_group(word: string, by: ("board" | "inbox")?): string
-	local entry = RUN_WORDS[word]
-	if entry == nil then
-		return "stopped"
-	elseif by == "board" then
-		return entry.board
-	elseif by == "inbox" then
-		return entry.inbox
-	end
-	return entry.group
+local function run_label(word: RunWord): string
+	return RUN_WORDS[word].label
 end
 
--- What a person reads for a run's word: its group's name.
-local function run_label(word: string): string
-	return RUN_GROUPS[run_group(word) :: RunGroup].label
-end
-
-local function run_tone(word: string): Tone
-	return RUN_GROUPS[run_group(word) :: RunGroup].tone
+local function run_tone(word: RunWord): Tone
+	return RUN_WORDS[word].tone
 end
 
 local STATUS_TONES: { [string]: Tone } = {
@@ -833,7 +797,6 @@ return table.freeze({
 	mono = mono,
 	error_banner = error_banner,
 	empty_state = empty_state,
-	run_group = run_group,
 	run_label = run_label,
 	run_tone = run_tone,
 	status_tone = status_tone,

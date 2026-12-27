@@ -64,7 +64,7 @@ local function detail_body(
 		else window.run_chrome
 
 	if details ~= nil then
-		local status_style: heiko.Style = { text = "body", mark = kit.run_group(details.status) }
+		local status_style: heiko.Style = { text = "body", mark = details.status }
 		local meta_items: { heiko.Piece } = {
 			meta_row("Status", ui.style(ui.text(kit.run_label(details.status)), status_style)),
 			meta_row("Turn", kit.body(tostring(details.turns))),
