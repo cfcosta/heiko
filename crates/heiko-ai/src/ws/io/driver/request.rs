@@ -194,7 +194,7 @@ impl Request {
         self.activity.finish(|attempt| {
             attempt.delivery = Delivery::Rejected;
             attempt.refusal(refusal);
-            attempt.retry_after = retry_after;
+            attempt.hint(retry_after);
             // Never suppress an earlier stream's start to switch transports.
             if !self.start_sent {
                 attempt.upgrade_generation = generation;

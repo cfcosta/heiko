@@ -567,3 +567,70 @@ fn attempts_reject_local_encoding_failures_before_dispatch() {
         assert!(budget.retry(Class::Retryable, 0.).is_none());
     });
 }
+
+#[test]
+fn a_socket_cannot_consume_a_retry_reservation_before_its_time() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use crate::{
+        event::AssistantEvent,
+        retry::{AttemptBudget, Class},
+        ws::io::driver::Transport,
+    };
+    block_on(async {
+        let (client, mut server) = duplex(2048);
+        let transport = Transport::start_with_sockets(
+            Local(Mutex::new(Some(client))),
+            Default::default(),
+            limits(),
+        );
+        let lane = transport.reserve_lane(Default::default()).await.unwrap();
+        let budget = AttemptBudget::default();
+        let send =
+            || lane.request_with(Body::default(), "m".into(), 1, &budget);
+        let mut first = send();
+        let mut buf = [0; 1024];
+        let n = server.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET "));
+        server.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        assert!(matches!(
+            first.next().await,
+            Some(AssistantEvent::Start { .. })
+        ));
+        assert!(matches!(
+            first.next().await,
+            Some(AssistantEvent::Error {
+                class: Class::Retryable,
+                ..
+            })
+        ));
+        let ready = budget.history()[0].retry_at.unwrap();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(
+            budget.retry(Class::Retryable, 0.),
+            Some(ready - Instant::now())
+        );
+        let mut early = send();
+        assert!(matches!(
+            early.next().await,
+            Some(AssistantEvent::Start { .. })
+        ));
+        assert!(
+            matches!(early.next().await,Some(AssistantEvent::Error{message,..}) if message.contains("backoff"))
+        );
+        assert_eq!(transport.stats().await.unwrap().connections_opened, 1);
+        assert!(budget.history()[1].transport.is_none());
+        tokio::time::sleep_until(ready).await;
+        let mut second = send();
+        assert!(matches!(
+            second.next().await,
+            Some(AssistantEvent::Start { .. })
+        ));
+        // The connector stalls on the next dial. Only the on-time
+        // request may use the dial slot and hit this timeout.
+        assert!(
+            matches!(second.next().await,Some(AssistantEvent::Error{class:Class::Retryable,message,..}) if message.contains("timed out"))
+        );
+        assert_eq!(transport.stats().await.unwrap().connections_opened, 2);
+    });
+}

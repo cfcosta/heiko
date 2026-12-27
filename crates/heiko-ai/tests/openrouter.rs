@@ -334,8 +334,8 @@ async fn retry_hints_and_request_ids_belong_to_their_attempt() {
             429,
             vec![
                 ("X-Request-Id".into(), "req_first".into()),
-                ("Retry-After".into(), "2".into()),
-                ("Retry-After-Ms".into(), "2400".into()),
+                ("Retry-After".into(), "0".into()),
+                ("Retry-After-Ms".into(), "24".into()),
             ],
             r#"{"error":{"message":"busy"}}"#,
         ),
@@ -359,9 +359,13 @@ async fn retry_hints_and_request_ids_belong_to_their_attempt() {
         })
     ));
     assert_eq!(
-        budget.retry(Class::Retryable, 0.0),
-        Some(Duration::from_millis(2400))
+        budget.history()[0].retry_after,
+        Some(Duration::from_millis(24))
     );
+    let delay = budget.retry(Class::Retryable, 0.0).unwrap();
+    assert!(delay <= Duration::from_millis(24));
+    assert!(budget.history()[1].not_before >= budget.history()[0].retry_at);
+    tokio::time::sleep(delay).await;
     let events: Vec<_> =
         session.respond_with(&input, 3, &budget).collect().await;
     assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
@@ -723,9 +727,18 @@ async fn a_gateway_error_does_not_prove_rejection_of_an_inference_post() {
         assert_eq!(attempt.class, Some(expected));
         assert_eq!(attempt.status, Some(status));
         assert_eq!(
-            budget.retry(Class::Retryable, 0.),
-            allowed.then_some(std::time::Duration::from_secs(1))
+            attempt.retry_after,
+            Some(std::time::Duration::from_secs(1))
         );
+        let delay = budget.retry(Class::Retryable, 0.);
+        assert_eq!(delay.is_some(), allowed);
+        if allowed {
+            assert!(delay.unwrap() <= std::time::Duration::from_secs(1));
+            assert!(
+                budget.history()[1].not_before.unwrap()
+                    >= attempt.retry_at.unwrap()
+            );
+        }
         assert_eq!(received.lock().unwrap().len(), i + 1);
     }
 }

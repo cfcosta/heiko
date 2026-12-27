@@ -21,7 +21,7 @@ use crate::{
         Class,
         Delivery,
         TransportKind,
-        activity::{Activity, IN_USE},
+        activity::Activity,
         parse_retry_after,
     },
 };
@@ -216,16 +216,22 @@ where
 {
     let fut = async move {
         let claimed = match turn.reservation.take() {
-            Some(Reservation::Fallback(activity)) => Some(activity),
+            Some(Reservation::Fallback(activity)) => Ok(activity),
             Some(Reservation::Pending(budget)) => {
                 Activity::claim(budget, TransportKind::Http)
             }
             None => Activity::claim(Default::default(), TransportKind::Http),
         };
-        let Some(mut activity) = claimed else {
-            let (events, _) =
-                turn.fail_before_open(IN_USE.to_owned(), Class::Fatal, None);
-            return stream::iter(events).boxed();
+        let mut activity = match claimed {
+            Ok(activity) => activity,
+            Err(reason) => {
+                let (events, _) = turn.fail_before_open(
+                    reason.to_owned(),
+                    Class::Fatal,
+                    None,
+                );
+                return stream::iter(events).boxed();
+            }
         };
         let budget = activity.budget.clone();
         *last_refusal.lock().expect("not poisoned") = None;
@@ -289,11 +295,13 @@ where
             attempt.request_id = streaming.request_id().map(str::to_owned);
             attempt.status = Some(streaming.status);
             attempt.http_version = Some(streaming.version);
-            attempt.retry_after = streaming
-                .headers
-                .iter()
-                .filter_map(|(name, value)| parse_retry_after(name, value))
-                .max();
+            attempt.hint(
+                streaming
+                    .headers
+                    .iter()
+                    .filter_map(|(name, value)| parse_retry_after(name, value))
+                    .max(),
+            );
         });
 
         if !streaming.is_success() {

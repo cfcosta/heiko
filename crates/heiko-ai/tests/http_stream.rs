@@ -1087,3 +1087,72 @@ fn dropping_a_reader_preserves_any_already_decoded_terminal() {
         });
     }
 }
+
+#[test]
+fn a_slow_error_body_spends_the_wait_from_receipt_of_the_hint() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits::default());
+        let started = Instant::now();
+        let budget = AttemptBudget::default()
+            .with_deadline(started + Duration::from_secs(6));
+        let server = tokio::spawn(async move {
+            let (_, mut peer) = peers.recv().await.unwrap();
+            head(&mut peer,b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 4\r\nRetry-After-Ms: 5000\r\nConnection: close\r\nContent-Length: 2\r\nContent-Type: application/json\r\n\r\n").await;
+            sleep(Duration::from_secs(3)).await;
+            peer.write_all(b"{}").await.unwrap();
+            drop(peer);
+            let (_, mut peer) = peers.recv().await.unwrap();
+            assert!(started.elapsed() >= Duration::from_secs(5));
+            head(&mut peer, HEAD).await;
+            peer.write_all(END).await.unwrap();
+        });
+        let send = || {
+            drive_sse_with_client(
+                client.clone(),
+                Default::default(),
+                deadline_turn(&budget),
+                "test",
+                || async { Ok(request()) },
+            )
+        };
+        let events = send().collect::<Vec<_>>().await;
+        assert!(
+            matches!(
+                events.last(),
+                Some(AssistantEvent::Error {
+                    class: Class::Retryable,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+        assert_eq!(
+            budget.history()[0].retry_after,
+            Some(Duration::from_secs(5))
+        );
+        let delay = budget
+            .retry(Class::Retryable, 0.)
+            .expect("two seconds of the five remain");
+        let ready = Instant::now() + delay;
+        assert_eq!(ready, started + Duration::from_secs(5));
+        let early = drive_sse_with_client(
+            client.clone(),
+            Default::default(),
+            deadline_turn(&budget),
+            "early",
+            || async { panic!("prepared an early retry") },
+        );
+        assert!(
+            matches!(early.collect::<Vec<_>>().await.last(),Some(AssistantEvent::Error{class:Class::Fatal,message,..}) if message.contains("backoff"))
+        );
+        assert_eq!(budget.retry(Class::Retryable, 0.), None);
+        assert_eq!(budget.number(), 2);
+        tokio::time::sleep_until(ready).await;
+        let events = send().collect::<Vec<_>>().await;
+        assert!(
+            matches!(events.last(), Some(AssistantEvent::Done { .. })),
+            "{events:?}"
+        );
+        server.await.unwrap();
+    });
+}

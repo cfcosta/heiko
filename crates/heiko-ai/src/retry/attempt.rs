@@ -70,7 +70,12 @@ pub struct Attempt {
     pub upgrade_generation: Option<u64>,
     pub request_id: Option<String>,
     pub code: Option<String>,
+    /// Original delay requested by the provider, before reading an error body.
     pub retry_after: Option<Duration>,
+    /// Earliest retry on Tokio's monotonic clock, if representable.
+    pub retry_at: Option<Instant>,
+    /// A reserved retry cannot dispatch before this instant. Includes jitter.
+    pub not_before: Option<Instant>,
     /// Time queued before this transport dispatched the request.
     pub queued_for: Duration,
     /// Time from transport entry to evidence the provider accepted it.
@@ -92,6 +97,11 @@ pub struct Attempt {
 }
 
 impl Attempt {
+    pub(crate) fn hint(&mut self, delay: Option<Duration>) {
+        self.retry_after = delay;
+        self.retry_at = delay.and_then(|wait| Instant::now().checked_add(wait));
+    }
+
     pub(crate) fn refusal(&mut self, refusal: &Refusal) {
         self.recovery = Some(refusal.recovery);
         self.status = refusal.status.or(self.status);
@@ -252,17 +262,23 @@ impl AttemptBudget {
     }
 
     /// Claiming the slot and identifying its position are one operation.
-    pub(super) fn claim(&self, kind: TransportKind) -> Option<u32> {
+    pub(super) fn claim(
+        &self,
+        kind: TransportKind,
+    ) -> Result<u32, &'static str> {
         let mut attempts = self.shared.attempts.lock().expect("not poisoned");
-        let record = attempts.last_mut()?;
+        let record = attempts.last_mut().expect("initial attempt");
         if record.transport.is_some()
             || record.delivery != Delivery::Preparing
             || record.class.is_some()
         {
-            return None;
+            return Err("inference attempt budget already used");
+        }
+        if record.not_before.is_some_and(|at| Instant::now() < at) {
+            return Err("inference retry backoff has not elapsed");
         }
         record.transport = Some(kind);
-        Some(attempts.len() as u32)
+        Ok(attempts.len() as u32)
     }
 
     pub(crate) fn current<T>(&self, f: impl FnOnce(&mut Attempt) -> T) -> T {
@@ -271,11 +287,22 @@ impl AttemptBudget {
     }
 
     /// Reserve the next attempt, if safe and within policy. A server's
-    /// minimum wait above the local cap stops automatic retry.
+    /// minimum wait above the local cap stops automatic retry. Sleep
+    /// for the returned delay before starting the next attempt. An early
+    /// call to a built-in transport fails locally and leaves the slot free.
     pub fn retry(&self, class: Class, jitter: f64) -> Option<Duration> {
         let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
+        let previous_owned = attempts
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|a| a.transport.is_some());
         let last = attempts.last_mut().expect("initial attempt");
+        // An unused reservation cannot supersede its own backoff.
+        if last.transport.is_none() && previous_owned {
+            return None;
+        }
         if last.transport.is_some()
             && (last.elapsed.is_none() || !last.may_repeat())
         {
@@ -294,14 +321,19 @@ impl AttemptBudget {
         {
             return None;
         }
-        let delay = self.policy.delay_with_hint(n, jitter, last.retry_after);
-        if self.deadline.is_some_and(|at| {
-            delay >= at.saturating_duration_since(Instant::now())
-        }) {
+        let now = Instant::now();
+        let remaining = last
+            .retry_at
+            .map(|at| at.saturating_duration_since(now))
+            .or(last.retry_after);
+        let delay = self.policy.delay_with_hint(n, jitter, remaining);
+        let ready = now.checked_add(delay)?;
+        if self.deadline.is_some_and(|at| ready >= at) {
             return None;
         }
         attempts.push(Attempt {
             reason: AttemptReason::Backoff,
+            not_before: Some(ready),
             ..Attempt::default()
         });
         Some(delay)

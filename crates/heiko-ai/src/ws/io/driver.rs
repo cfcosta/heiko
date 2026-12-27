@@ -67,7 +67,7 @@ use crate::{
         Delivery,
         Recovery,
         TransportKind,
-        activity::{Activity, IN_USE},
+        activity::Activity,
     },
     ws::proto::{
         continuation::Body,
@@ -357,13 +357,16 @@ impl LaneHandle {
             Activity::claim(budget.clone(), TransportKind::WebSocket);
         let response = Response {
             lane: self.lane,
-            attempt: activity.as_ref().map(|claimed| claimed.number),
+            attempt: activity.as_ref().ok().map(|claimed| claimed.number),
             events: receiver,
             cancel,
         };
-        let Some(activity) = activity else {
-            events.reject(model, timestamp, IN_USE);
-            return response;
+        let activity = match activity {
+            Ok(activity) => activity,
+            Err(reason) => {
+                events.reject(model, timestamp, reason);
+                return response;
+            }
         };
         let command = Command::Request {
             lane: self.lane,

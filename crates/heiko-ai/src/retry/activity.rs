@@ -15,8 +15,6 @@ use super::{
 };
 use crate::event::AssistantEvent;
 
-pub(crate) const IN_USE: &str = "inference attempt budget already used";
-
 #[derive(Debug)]
 pub(crate) struct Activity {
     pub(crate) budget: AttemptBudget,
@@ -33,9 +31,9 @@ impl Activity {
     pub(crate) fn claim(
         budget: AttemptBudget,
         kind: TransportKind,
-    ) -> Option<Self> {
+    ) -> Result<Self, &'static str> {
         let number = budget.claim(kind)?;
-        Some(Self::new(budget, number))
+        Ok(Self::new(budget, number))
     }
 
     pub(super) fn new(budget: AttemptBudget, number: u32) -> Self {
