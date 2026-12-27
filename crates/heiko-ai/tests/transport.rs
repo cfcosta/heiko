@@ -1515,6 +1515,10 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                     ..
                 })
             ));
+            // Start well between one-second maintenance ticks. The
+            // interrupt grace must be measured from cancellation itself.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let cut = Instant::now();
             drop(old);
             // Wait for the driver to hold the next request, then cancel
             // it while the first interrupt is still waiting on the peer.
@@ -1551,14 +1555,15 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                 )
                 .is_none()
             );
-            let (((), ()), next) =
+            let (elapsed, next) =
                 tokio::time::timeout(Duration::from_secs(7), async {
                     tokio::join!(
                         async {
                             tokio::join!(
                                 interrupted.wait_for_idle(),
                                 interrupted.wait_for_idle()
-                            )
+                            );
+                            cut.elapsed()
                         },
                         collect(ask(&lane))
                     )
@@ -1566,6 +1571,11 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                 .await
                 .unwrap();
             assert_eq!(next.text(), "ok");
+            assert!(
+                (Duration::from_secs(5)..Duration::from_millis(5050))
+                    .contains(&elapsed),
+                "{elapsed:?}"
+            );
             assert!(interrupted.history()[0].cancelled);
             assert!(
                 futures_util::FutureExt::now_or_never(

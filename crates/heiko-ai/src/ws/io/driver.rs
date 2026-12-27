@@ -99,7 +99,7 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
 struct Interrupt {
     id: String,
-    started: Instant,
+    expires: Instant,
     /// The next request. Kept off the socket until the old response ends.
     pending: Option<Command>,
     _work: crate::retry::InFlight,
@@ -453,12 +453,6 @@ impl<C: Connector> Driver<C> {
                 },
                 _ = tick.tick() => {
                     self.expire_due();
-                    let expired: Vec<_> = self.interrupting.iter()
-                        .filter_map(|(id, state)| (state.started.elapsed() >= INTERRUPT_GRACE).then_some(*id))
-                        .collect();
-                    for id in expired {
-                        self.finish_interrupt(id, false);
-                    }
                     let actions = self.pool.tick(self.origin.elapsed());
                     self.apply(actions);
                 }
@@ -624,11 +618,13 @@ impl<C: Connector> Driver<C> {
                 "mode": "discard_partial_items",
             })))
         {
+            let expires = Instant::now() + INTERRUPT_GRACE;
+            deadline::schedule(&mut self.next_deadline, expires);
             self.interrupting.insert(
                 cut.on,
                 Interrupt {
                     id,
-                    started: Instant::now(),
+                    expires,
                     pending: None,
                     _work: cut.work,
                 },

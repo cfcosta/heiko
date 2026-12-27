@@ -1,4 +1,4 @@
-//! One timer for the earliest live deadline. A completion may leave a
+//! One timer for the earliest turn or interrupt deadline. Completion may leave a
 //! harmless early wakeup, never a per-request sleeper or a growing heap.
 
 use tokio::time::{Instant, sleep_until};
@@ -35,7 +35,15 @@ impl<C: Connector> Driver<C> {
                 }
             }
         }
-        for state in self.interrupting.values_mut() {
+        let mut close = Vec::new();
+        for (&id, state) in &mut self.interrupting {
+            // Expire any waiting turn before waking it on a new socket,
+            // even if the two limits fall on the same instant.
+            if state.expires <= now {
+                close.push(id);
+            } else {
+                schedule(&mut self.next_deadline, state.expires);
+            }
             if let Some(Command::Request { activity, .. }) = &state.pending
                 && let Some(at) = activity.budget.deadline()
             {
@@ -49,6 +57,9 @@ impl<C: Connector> Driver<C> {
                     schedule(&mut self.next_deadline, at);
                 }
             }
+        }
+        for id in close {
+            self.finish_interrupt(id, false);
         }
         for lane in expired {
             self.cut(lane, &Input::Expire);
