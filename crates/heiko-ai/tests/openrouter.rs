@@ -26,7 +26,7 @@ use heiko_ai::{
         parse_callback,
     },
     responses::request::Settings,
-    retry::{Class, Recovery},
+    retry::{AttemptBudget, Class, Delivery, Recovery},
 };
 use url::Url;
 
@@ -308,6 +308,30 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
     ])
     .await;
 
+    let (_dir, client) = local_client(port).await;
+    let mut session = client
+        .open(sample_settings("anthropic/claude-sonnet-4.6"))
+        .await
+        .unwrap();
+
+    // First turn hits 402 -> records UsageLimit refusal with x-request-id.
+    let events: Vec<_> =
+        session.respond(&[user_msg("hi", 1)], 2).collect().await;
+    assert!(matches!(events.last(), Some(AssistantEvent::Error { .. })));
+    let refusal = client.last_refusal().expect("402 refusal recorded");
+    assert_eq!(refusal.recovery, Recovery::UsageLimit);
+    assert_eq!(refusal.request_id.as_deref(), Some("req-or-402"));
+
+    // Second turn succeeds and clears the stale refusal.
+    let events: Vec<_> = session
+        .respond(&[user_msg("hi again", 3)], 4)
+        .collect()
+        .await;
+    assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
+    assert_eq!(client.last_refusal(), None);
+}
+
+async fn local_client(port: u16) -> (tempfile::TempDir, OpenRouter<PlainTcp>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_async(dir.path().join("openrouter"))
         .await
@@ -324,27 +348,89 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
         .unwrap();
     let auth =
         OpenRouterAuth::with_dialer(store, mock_endpoints(port), PlainTcp);
-    let client = OpenRouter::new(auth, id);
+    (dir, OpenRouter::new(auth, id))
+}
+
+#[tokio::test]
+async fn retry_hints_and_request_ids_belong_to_their_attempt() {
+    use std::time::Duration;
+    let (port, recorded) = spawn_mock_server(vec![
+        MockReply::json_with_headers(
+            429,
+            vec![
+                ("X-Request-Id".into(), "req_first".into()),
+                ("Retry-After".into(), "2".into()),
+                ("Retry-After-Ms".into(), "2400".into()),
+            ],
+            r#"{"error":{"message":"busy"}}"#,
+        ),
+        MockReply::sse(String::from_utf8(sample_sse_payload()).unwrap()),
+    ])
+    .await;
+    let (_dir, client) = local_client(port).await;
     let mut session = client
         .open(sample_settings("anthropic/claude-sonnet-4.6"))
         .await
         .unwrap();
-
-    // First turn hits 402 -> records UsageLimit refusal with x-request-id.
+    let input = [user_msg("hi", 1)];
+    let budget = AttemptBudget::default();
     let events: Vec<_> =
-        session.respond(&[user_msg("hi", 1)], 2).collect().await;
-    assert!(matches!(events.last(), Some(AssistantEvent::Error { .. })));
-    let refusal = client.last_refusal().expect("402 refusal recorded");
-    assert_eq!(refusal.recovery, Recovery::UsageLimit);
-    assert_eq!(refusal.request_id.as_deref(), Some("req-or-402"));
+        session.respond_with(&input, 2, &budget).collect().await;
+    assert!(matches!(
+        events.last(),
+        Some(AssistantEvent::Error {
+            class: Class::Retryable,
+            ..
+        })
+    ));
+    assert_eq!(
+        budget.retry(Class::Retryable, 0.0),
+        Some(Duration::from_millis(2400))
+    );
+    let events: Vec<_> =
+        session.respond_with(&input, 3, &budget).collect().await;
+    assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
+    let attempts = budget.history();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].request_id.as_deref(), Some("req_first"));
+    assert_eq!(attempts[0].status, Some(429));
+    assert_eq!(attempts[0].delivery, Delivery::Rejected);
+    assert_eq!(attempts[1].request_id, None);
+    assert_eq!(attempts[1].delivery, Delivery::Completed);
+    assert_eq!(attempts[1].retry_after, None);
+    assert_eq!(recorded.lock().unwrap().len(), 2);
+}
 
-    // Second turn succeeds -> clears stale refusal.
+#[tokio::test]
+async fn a_read_post_lost_before_the_headers_cannot_retry() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let (_dir, client) =
+        local_client(listener.local_addr().unwrap().port()).await;
+    let mut session = client
+        .open(sample_settings("anthropic/claude-sonnet-4.6"))
+        .await
+        .unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        crate::common::read_http_request(&mut socket).await
+    });
+    let budget = AttemptBudget::default();
     let events: Vec<_> = session
-        .respond(&[user_msg("hi again", 3)], 4)
+        .respond_with(&[user_msg("sent once", 1)], 2, &budget)
         .collect()
         .await;
-    assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
-    assert_eq!(client.last_refusal(), None);
+    assert!(server.await.unwrap().body.contains("sent once"));
+    assert!(matches!(
+        events.last(),
+        Some(AssistantEvent::Error {
+            class: Class::Fatal,
+            ..
+        })
+    ));
+    assert_eq!(budget.history()[0].delivery, Delivery::Ambiguous);
+    assert_eq!(budget.retry(Class::Retryable, 0.0), None);
 }
 
 /// The store's files, byte for byte: the record under its id, and the

@@ -168,15 +168,18 @@ response is the provider's: see `openai-websocket.md`, "Cancel".
   dispatch can retry. Quota and billing failures stop immediately. A lost
   connection after dispatch, a provider acknowledgment or streamed content
   rules out automatic replay.
-- **Backoff:** exponential with full jitter, capped at 60 s. The
-  defaults are 3 attempts and a 2 s base; `Agent::retry(RetryPolicy)`
-  changes them.
+- The default policy allows three attempts per input, including a
+  WebSocket recovery. Exponential backoff uses full jitter, a two-second
+  base and a 60-second cap. Configure it with `Agent::retry(RetryPolicy)`.
+  Honor the longest valid `Retry-After` or `retry-after-ms` delay. If it
+  exceeds the cap, return the failure. A context rewrite changes the
+  input and starts a fresh budget.
 - The provider assigns the error class where the delivery phase and
   provider code are known. The reader also stops after any content, even
   if an adapter labels the error retryable. Context repair can only
   restart an empty response.
-- **What the loop does:** a failed response that is retried is neither
-  stored nor counted as a turn. Each new attempt is announced with a
+- The runner charges every reported usage. A retried failure adds no
+  separate transcript entry or turn. Each delayed retry is announced with a
   `RunEvent::Retry { turn, attempt, delay, error }` inside the turn. A
   cancel during the backoff ends the run as cancelled. The compaction
   summary request uses the same policy.

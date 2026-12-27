@@ -14,12 +14,13 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::{input::response_items, stream::StreamProcessor},
-    retry::Class,
+    retry::{AttemptBudget, AttemptReason, Class, Delivery, TransportKind},
     ws::proto::{lane, pool::ConnectionId},
 };
 
 /// What a request keeps across its attempts.
 pub(super) struct Request {
+    budget: AttemptBudget,
     events: mpsc::UnboundedSender<AssistantEvent>,
     model: String,
     timestamp: Timestamp,
@@ -49,7 +50,7 @@ pub(super) enum Input<'a> {
     /// The lane gave up after dispatch or rejected a recovery.
     Failed,
     /// The connection was refused before the request could be sent.
-    Refused(&'a Refusal),
+    Refused(&'a Refusal, Option<std::time::Duration>),
     /// The caller cancelled it.
     Cancel,
 }
@@ -76,8 +77,10 @@ impl Request {
         model: String,
         timestamp: Timestamp,
         lite: bool,
+        budget: AttemptBudget,
     ) -> Self {
         Self {
+            budget,
             events,
             model,
             timestamp,
@@ -92,6 +95,10 @@ impl Request {
     }
 
     fn attempt(&self) -> Attempt {
+        self.budget.current(|attempt| {
+            attempt.transport = Some(TransportKind::WebSocket);
+            attempt.delivery = Delivery::Dispatched;
+        });
         Attempt {
             processor: StreamProcessor::new(self.model.clone(), self.timestamp),
             accumulator: Accumulator::new(),
@@ -120,7 +127,16 @@ impl Request {
     }
 
     /// Ends the request with `refusal`'s error.
-    fn refuse(&mut self, refusal: &Refusal) {
+    fn refuse(
+        &mut self,
+        refusal: &Refusal,
+        retry_after: Option<std::time::Duration>,
+    ) {
+        self.budget.current(|attempt| {
+            attempt.delivery = Delivery::Rejected;
+            attempt.refusal(refusal);
+            attempt.retry_after = retry_after;
+        });
         self.send(AssistantEvent::Start {
             model: self.model.clone(),
             response_id: None,
@@ -136,6 +152,14 @@ impl Request {
 
     /// Ends the request as `attempt`'s stream stands.
     fn close(&mut self, attempt: &mut Attempt) {
+        self.budget.current(|record| {
+            record.delivery = if attempt.output_reported {
+                Delivery::Accepted
+            } else {
+                Delivery::Ambiguous
+            };
+            record.class = Some(Class::Fatal);
+        });
         for event in attempt.processor.close() {
             self.forward(attempt, event);
         }
@@ -150,8 +174,8 @@ impl Request {
         match event {
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
             Input::Frame(_) => Handled,
-            Input::Refused(refusal) => {
-                self.refuse(refusal);
+            Input::Refused(refusal, retry_after) => {
+                self.refuse(refusal, *retry_after);
                 Transition(State::over())
             }
             Input::Failed => {
@@ -177,8 +201,8 @@ impl Request {
                 Transition(State::sent(*again, self.attempt()))
             }
             Input::Frame(frame) => self.frame(attempt, context, frame),
-            Input::Refused(refusal) => {
-                self.refuse(refusal);
+            Input::Refused(refusal, retry_after) => {
+                self.refuse(refusal, *retry_after);
                 Transition(State::over())
             }
             Input::Failed => {
@@ -209,14 +233,30 @@ impl Request {
         event: &Input<'_>,
     ) -> Outcome<State> {
         match event {
-            Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
+            Input::Sent(on) => {
+                let reason = self.budget.current(|record| {
+                    if record.code.as_deref()
+                        == Some(lane::CONNECTION_LIMIT_REACHED)
+                    {
+                        AttemptReason::Reconnect
+                    } else {
+                        AttemptReason::FullResend
+                    }
+                });
+                if self.budget.recover(reason) {
+                    Transition(State::sent(*on, self.attempt()))
+                } else {
+                    self.send(error.clone());
+                    Transition(State::over())
+                }
+            }
             Input::Frame(_) => Handled,
             Input::Failed => {
                 self.send(error.clone());
                 Transition(State::over())
             }
-            Input::Refused(refusal) => {
-                self.refuse(refusal);
+            Input::Refused(refusal, retry_after) => {
+                self.refuse(refusal, *retry_after);
                 Transition(State::over())
             }
             Input::Cancel => Transition(State::over()),
@@ -238,17 +278,42 @@ impl Request {
         context: &mut Effects,
         frame: &Value,
     ) -> Outcome<State> {
-        if !attempt.output_reported && frame["type"] == "response.created" {
+        if !attempt.output_reported
+            && (frame["type"] == "response.created"
+                || frame.pointer("/response/id").is_some_and(Value::is_string)
+                || frame
+                    .pointer("/response/usage")
+                    .is_some_and(Value::is_object))
+        {
             // The provider acknowledged this creation. A later error may
             // not be treated as a pre-dispatch rejection.
             attempt.output_reported = true;
+            self.budget
+                .current(|record| record.delivery = Delivery::Accepted);
             context.lane.push(lane::Event::Output);
         }
         for event in attempt.processor.push(frame) {
             match event {
-                AssistantEvent::Error { .. } => {
+                AssistantEvent::Error { class, .. } => {
+                    let code = attempt.processor.error_code();
+                    self.budget.current(|record| {
+                        record.delivery = if attempt.output_reported {
+                            Delivery::Accepted
+                        } else {
+                            Delivery::Rejected
+                        };
+                        record.class = Some(class);
+                        record.code = code.map(str::to_owned);
+                        record.status = frame["status"]
+                            .as_u64()
+                            .and_then(|status| status.try_into().ok());
+                        record.request_id =
+                            frame["request_id"].as_str().map(str::to_owned);
+                    });
                     context.lane.push(lane::Event::ServerError {
-                        code: attempt.processor.error_code().map(str::to_owned),
+                        code: code
+                            .filter(|_| self.budget.can_recover())
+                            .map(str::to_owned),
                     });
                     return Transition(State::held(event));
                 }
@@ -280,6 +345,9 @@ impl Request {
                             ));
                         }
                     };
+                    self.budget.current(|record| {
+                        record.delivery = Delivery::Completed
+                    });
                     self.send(event);
                     context.lane.push(lane::Event::Completed {
                         response_id: message
@@ -294,6 +362,9 @@ impl Request {
                 _ => {
                     if !attempt.output_reported {
                         attempt.output_reported = true;
+                        self.budget.current(|record| {
+                            record.delivery = Delivery::Accepted
+                        });
                         context.lane.push(lane::Event::Output);
                     }
                     self.forward(attempt, event);

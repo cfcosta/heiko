@@ -28,7 +28,14 @@ use crate::{
     message::{Message, Timestamp, Usage},
     refusal::{Refusal, is_context_overflow},
     responses::request::{ReasoningEffort, Settings},
-    retry::{Class, Recovery},
+    retry::{
+        AttemptBudget,
+        Class,
+        Delivery,
+        Recovery,
+        TransportKind,
+        parse_retry_after,
+    },
 };
 
 /// One decoded Server-Sent Events block (`event:` optional, `data:` joined
@@ -339,6 +346,7 @@ pub struct SseTurn<P, F> {
     parser: P,
     classify: F,
     phase: StateMachine<TurnPhases>,
+    budget: Option<AttemptBudget>,
 }
 
 impl<P, F> SseTurn<P, F>
@@ -358,7 +366,13 @@ where
             parser,
             classify,
             phase: TurnPhases.state_machine(),
+            budget: None,
         }
+    }
+
+    pub(crate) fn with_budget(mut self, budget: &AttemptBudget) -> Self {
+        self.budget = Some(budget.clone());
+        self
     }
 
     pub fn is_finished(&self) -> bool {
@@ -482,11 +496,20 @@ where
         + 'static,
 {
     let fut = async move {
+        let budget = turn.budget.take().unwrap_or_default();
+        budget.current(|attempt| attempt.transport = Some(TransportKind::Http));
         *last_refusal.lock().expect("not poisoned") = None;
 
         let req = match prepare().await {
             Ok(req) => req,
             Err((message, class, refusal)) => {
+                budget.current(|attempt| {
+                    attempt.delivery = Delivery::Rejected;
+                    if let Some(refusal) = &refusal {
+                        attempt.refusal(refusal);
+                    }
+                    attempt.class = Some(class);
+                });
                 let (events, refusal) =
                     turn.fail_before_open(message, class, refusal);
                 if let Some(r) = refusal {
@@ -496,17 +519,46 @@ where
             }
         };
 
-        let mut streaming = match http::open(&dialer, &req).await {
-            Ok(streaming) => streaming,
-            Err(error) => {
-                let (events, _) = turn.fail_before_open(
-                    format!("{provider_name} request failed: {error}"),
-                    Class::Retryable,
-                    None,
-                );
-                return stream::iter(events).boxed();
-            }
-        };
+        let mut streaming =
+            match http::open_tracked(&dialer, &req, Some(&budget)).await {
+                Ok(streaming) => streaming,
+                Err(error) => {
+                    let class = budget.current(|attempt| {
+                        let class = if attempt.delivery == Delivery::Dispatched
+                        {
+                            attempt.delivery = Delivery::Ambiguous;
+                            Class::Fatal
+                        } else {
+                            attempt.delivery = Delivery::Rejected;
+                            match error.kind() {
+                                std::io::ErrorKind::InvalidInput
+                                | std::io::ErrorKind::InvalidData => {
+                                    Class::Fatal
+                                }
+                                _ => Class::Retryable,
+                            }
+                        };
+                        attempt.class = Some(class);
+                        class
+                    });
+                    let (events, _) = turn.fail_before_open(
+                        format!("{provider_name} request failed: {error}"),
+                        class,
+                        None,
+                    );
+                    return stream::iter(events).boxed();
+                }
+            };
+
+        budget.current(|attempt| {
+            attempt.request_id = streaming.request_id().map(str::to_owned);
+            attempt.status = Some(streaming.status);
+            attempt.retry_after = streaming
+                .headers
+                .iter()
+                .filter_map(|(name, value)| parse_retry_after(name, value))
+                .max();
+        });
 
         if !streaming.is_success() {
             let status = streaming.status;
@@ -517,6 +569,16 @@ where
             }
             let text = String::from_utf8_lossy(&err_body).into_owned();
             let (events, refusal) = turn.http_error(status, request_id, &text);
+            budget.current(|attempt| {
+                attempt.delivery = Delivery::Rejected;
+                if let Some(refusal) = &refusal {
+                    attempt.refusal(refusal);
+                }
+                if let Some(AssistantEvent::Error { class, .. }) = events.last()
+                {
+                    attempt.class = Some(*class);
+                }
+            });
             if let Some(r) = refusal {
                 *last_refusal.lock().expect("not poisoned") = Some(r);
             }
@@ -548,6 +610,30 @@ where
                 }
             },
         );
+        let mut accepted = false;
+        let s = s.inspect(move |event| match event {
+            AssistantEvent::Done { .. } => {
+                budget.current(|attempt| attempt.delivery = Delivery::Completed)
+            }
+            AssistantEvent::Error { class, .. } => budget.current(|attempt| {
+                attempt.class = Some(*class);
+                attempt.delivery = if accepted {
+                    Delivery::Accepted
+                } else if *class == Class::Fatal {
+                    Delivery::Ambiguous
+                } else {
+                    Delivery::Rejected
+                };
+            }),
+            AssistantEvent::Start {
+                response_id: None, ..
+            } => {}
+            _ if !accepted => {
+                accepted = true;
+                budget.current(|attempt| attempt.delivery = Delivery::Accepted);
+            }
+            _ => {}
+        });
         Box::pin(s) as BoxStream<'static, AssistantEvent>
     };
 
@@ -562,6 +648,13 @@ where
 pub struct SseLlmSession<F> {
     settings: Settings,
     respond: F,
+    invoke: fn(
+        &mut F,
+        &Settings,
+        &[Message],
+        Timestamp,
+        &AttemptBudget,
+    ) -> EventStream,
 }
 
 impl<F> SseLlmSession<F>
@@ -569,7 +662,11 @@ where
     F: FnMut(&Settings, &[Message], Timestamp) -> EventStream + Send + 'static,
 {
     pub fn new(settings: Settings, respond: F) -> Self {
-        Self { settings, respond }
+        Self {
+            settings,
+            respond,
+            invoke: |f, settings, input, now, _| f(settings, input, now),
+        }
     }
 
     pub fn open_future(
@@ -581,10 +678,28 @@ where
     }
 }
 
-impl<F> LlmSession for SseLlmSession<F>
+impl<F> SseLlmSession<F>
 where
-    F: FnMut(&Settings, &[Message], Timestamp) -> EventStream + Send + 'static,
+    F: FnMut(&Settings, &[Message], Timestamp, &AttemptBudget) -> EventStream
+        + Send
+        + 'static,
 {
+    pub(crate) fn open_tracked(
+        settings: Settings,
+        respond: F,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        let session = Self {
+            settings,
+            respond,
+            invoke: |f, settings, input, now, budget| {
+                f(settings, input, now, budget)
+            },
+        };
+        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
+    }
+}
+
+impl<F: Send + 'static> LlmSession for SseLlmSession<F> {
     fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -598,7 +713,22 @@ where
         transcript: &[Message],
         timestamp: Timestamp,
     ) -> EventStream {
-        (self.respond)(&self.settings, transcript, timestamp)
+        self.respond_with(transcript, timestamp, &AttemptBudget::default())
+    }
+
+    fn respond_with(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> EventStream {
+        (self.invoke)(
+            &mut self.respond,
+            &self.settings,
+            transcript,
+            timestamp,
+            budget,
+        )
     }
 }
 

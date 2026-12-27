@@ -344,8 +344,18 @@ fn a_temporary_refusal_is_retryable_with_its_details() {
         api,
         |_, api, chatgpt, account| async move {
             let client = OpenAi::chatgpt(chatgpt, account);
-            let events = respond(&client, settings()).await;
+            let mut session = client.session(settings()).await.unwrap();
+            let budget = heiko_ai::retry::AttemptBudget::default();
+            let mut response = session.respond_with(&hello(), 0, &budget);
+            let mut events = Vec::new();
+            while let Some(event) = response.next().await {
+                events.push(event);
+            }
             let (class, message) = failure(&events);
+            let history = budget.history();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].status, Some(503));
+            assert_eq!(history[0].request_id.as_deref(), Some("req_busy"));
             assert_eq!(api.authorizations().len(), 1);
             assert_eq!(class, Class::Retryable);
             assert!(message.contains("503"), "{message}");

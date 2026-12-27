@@ -4,11 +4,8 @@
 //! sample jitter themselves and inject [`SystemTime`] where a "now" is
 //! needed, so every function here is a plain, testable computation.
 //!
-//! This module does **not** implement the WebSocket recovery ladder
-//! (`previous_response_not_found`, `websocket_connection_limit_reached`,
-//! reconnect-and-resend); the WebSocket layer handles that, invisibly to
-//! callers (see `docs/reference/openai-websocket.md`). What reaches this
-//! module is a failure the ladder did not absorb.
+//! [`AttemptBudget`] tracks delivery, protocol recovery and backoff for
+//! one input. The caller reserves a fresh budget after a context rewrite.
 //!
 //! ## Classification table
 //!
@@ -70,6 +67,15 @@
 //! will see a proper `error` event carrying an [`Failure::Api`] instead.
 
 use std::time::Duration;
+
+mod attempt;
+pub use attempt::{
+    Attempt,
+    AttemptBudget,
+    AttemptReason,
+    Delivery,
+    TransportKind,
+};
 
 /// A classified failure: either an OpenAI API error, or a transport
 /// failure below the API layer (connect refused, TLS, socket closed).

@@ -112,6 +112,7 @@ fn frames_flow_in_order(tc: TestCase) {
     }));
     expected.push(ConnectionEvent::Closed {
         connection: 7,
+        retry_after: None,
         refusal: None,
     });
     assert_eq!(*events.borrow(), expected);
@@ -143,6 +144,7 @@ fn failed_connect_reports_closed_only() {
         *events.borrow(),
         vec![ConnectionEvent::Closed {
             connection: 3,
+            retry_after: None,
             refusal: None
         }]
     );
@@ -184,6 +186,7 @@ fn dropping_the_handle_closes_the_socket() {
                 rx.recv().await,
                 Some(ConnectionEvent::Closed {
                     connection: 1,
+                    retry_after: None,
                     refusal: None
                 })
             );

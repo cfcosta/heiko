@@ -290,9 +290,9 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
         let client = self.clone();
         let mut input_cache = InputCache::new();
-        SseLlmSession::open_future(
+        SseLlmSession::open_tracked(
             settings,
-            move |settings, transcript, timestamp| {
+            move |settings, transcript, timestamp, budget| {
                 let client = client.clone();
                 let body = build_request_body_with_cache(
                     settings,
@@ -305,7 +305,8 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
                     timestamp,
                     SseResponsesParser::new(model, timestamp),
                     classify_http_error,
-                );
+                )
+                .with_budget(budget);
                 drive_sse_turn(
                     client.auth.dialer.clone(),
                     client.last_refusal.clone(),

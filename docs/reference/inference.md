@@ -25,3 +25,19 @@ A successful Google function call needs a name and a closed step. The service
 can omit arguments for a call with no inputs. Explicit initial arguments
 must be an object and streamed argument fragments must be strings encoding
 an object. Malformed fields must never become a valid empty call.
+
+## Attempt diagnostics
+
+Create an `AttemptBudget` with the desired `RetryPolicy` for each new
+inference input. Pass it to `LlmSession::respond_with` on the initial
+call and on retries. The caller can inspect `history()` on either outcome.
+The records preserve the ordering of protocol recoveries and delayed
+attempts, their delivery state, status, code, request ID and any HTTP wait
+hint. They omit headers containing credentials and the request and response
+bodies. An account's latest refusal is a convenience for displaying account
+state. Use the turn's budget for retry decisions.
+
+An HTTP request that loses its connection while waiting for headers can
+already have reached the provider. Such a failure ends that input. A
+provider that only implements `LlmSession::respond` can still use the
+default adapter and must classify its own delivery failures conservatively.

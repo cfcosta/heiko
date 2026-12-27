@@ -60,7 +60,7 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::request::LITE_MARKER,
-    retry::{Class, Recovery},
+    retry::{AttemptBudget, Class, Recovery, TransportKind},
     ws::proto::{
         continuation::Body,
         lane::Event,
@@ -132,6 +132,7 @@ enum Command {
         model: String,
         timestamp: Timestamp,
         events: mpsc::UnboundedSender<AssistantEvent>,
+        budget: AttemptBudget,
     },
     /// Cancels the lane's request, if its caller dropped the response.
     Cancel(LaneId),
@@ -228,6 +229,20 @@ impl LaneHandle {
         model: String,
         timestamp: Timestamp,
     ) -> Response {
+        self.request_with(body, model, timestamp, &AttemptBudget::default())
+    }
+
+    /// Like [`Self::request`], with a budget shared with the retry loop.
+    pub fn request_with(
+        &self,
+        body: Body,
+        model: String,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> Response {
+        budget.current(|attempt| {
+            attempt.transport = Some(TransportKind::WebSocket)
+        });
         let (events, receiver) = mpsc::unbounded_channel();
         let _ = self.commands.send(Command::Request {
             lane: self.lane,
@@ -235,6 +250,7 @@ impl LaneHandle {
             model,
             timestamp,
             events,
+            budget: budget.clone(),
         });
         Response {
             lane: self.lane,
@@ -372,6 +388,7 @@ impl<C: Connector> Driver<C> {
                 model,
                 timestamp,
                 events,
+                budget,
             } => {
                 let lite = body
                     .fields
@@ -380,7 +397,7 @@ impl<C: Connector> Driver<C> {
                     .is_some();
                 self.lanes.insert(
                     lane,
-                    Request::new(events, model, timestamp, lite)
+                    Request::new(events, model, timestamp, lite, budget)
                         .state_machine(),
                 );
                 match self.pool.submit(lane, body) {
@@ -453,6 +470,7 @@ impl<C: Connector> Driver<C> {
             ConnectionEvent::Closed {
                 connection,
                 refusal,
+                retry_after,
             } => {
                 let Some(handle) = self.connections.get(&connection) else {
                     return;
@@ -474,7 +492,7 @@ impl<C: Connector> Driver<C> {
                         )
                     })
                 });
-                self.lose_connection(connection, refusal);
+                self.lose_connection(connection, refusal, retry_after);
             }
             ConnectionEvent::Frame { connection, frame } => {
                 // Frames still queued from a connection the pool closed
@@ -582,13 +600,14 @@ impl<C: Connector> Driver<C> {
         &mut self,
         connection: ConnectionId,
         refusal: Option<Refusal>,
+        retry_after: Option<Duration>,
     ) {
         let interrupt = self.interrupting.remove(&connection);
         if self.connections.remove(&connection).is_some() {
             if let Some(refusal) = refusal
                 && let Some(lane) = self.pool.lane_on(connection)
             {
-                self.feed(lane, &Input::Refused(&refusal));
+                self.feed(lane, &Input::Refused(&refusal, retry_after));
             }
             let actions = self.pool.connection_lost(connection);
             self.apply(actions);
@@ -626,7 +645,14 @@ impl<C: Connector> Driver<C> {
                     if self.feed(lane, &Input::Sent(connection)).is_none() {
                         continue;
                     }
-                    if let Some(handle) = self.connections.get(&connection) {
+                    if !self.lanes.contains_key(&lane) {
+                        // The budget was exhausted before a held resend.
+                        if let Ok(actions) = self.pool.cancel(lane) {
+                            self.apply(actions);
+                        }
+                    } else if let Some(handle) =
+                        self.connections.get(&connection)
+                    {
                         handle.send(Outgoing::Request(body));
                     }
                 }

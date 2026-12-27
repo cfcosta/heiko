@@ -1106,6 +1106,23 @@ fn incomplete_or_conflicting_terminal_never_authorizes_a_tool() {
 
 #[test]
 fn failed_response_preserves_billed_usage() {
+    for marker in [
+        json!({"id":"resp_accepted"}),
+        json!({"usage":{"input_tokens":16}}),
+    ] {
+        let mut response = marker;
+        response["error"] = json!({"code":"server_error"});
+        let mut processor = StreamProcessor::new("m".into(), 0);
+        let events = processor
+            .push(&json!({"type":"response.failed", "response":response}));
+        assert!(matches!(
+            events.last(),
+            Some(AssistantEvent::Error {
+                class: Class::Fatal,
+                ..
+            })
+        ));
+    }
     let msg = run(
         "m",
         0,

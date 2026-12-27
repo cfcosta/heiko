@@ -1104,3 +1104,62 @@ fn a_response_whose_item_closes_as_another_type_fails_and_frees_the_lane() {
         Some("reasoning"),
     )));
 }
+
+#[test]
+fn an_upgrade_limit_and_a_delayed_retry_spend_one_budget() {
+    use heiko_ai::retry::{
+        AttemptBudget,
+        AttemptReason,
+        Delivery,
+        RetryPolicy,
+    };
+    for limit in 1..=3 {
+        let (fake, (history, delay)) = run_transport(
+            vec![
+                Reply::Error {
+                    code: CONNECTION_LIMIT_REACHED.into(),
+                },
+                Reply::Error {
+                    code: "server_error".into(),
+                },
+            ],
+            Limits::default(),
+            move |transport| async move {
+                let lane =
+                    transport.open_lane(Affinity::default()).await.unwrap();
+                let budget = AttemptBudget::new(RetryPolicy {
+                    max_attempts: limit,
+                    ..RetryPolicy::default()
+                });
+                let events = drain(lane.request_with(
+                    body(&model_settings("gpt-5.5"), to_input(&[user("hi")])),
+                    "gpt-5.5".into(),
+                    7,
+                    &budget,
+                ))
+                .await;
+                let [
+                    AssistantEvent::Start { .. },
+                    AssistantEvent::Error { class, .. },
+                ] = events.as_slice()
+                else {
+                    panic!("one start and one error expected, got {events:?}")
+                };
+                let delay = budget.retry(*class, 0.5);
+                (budget.history(), delay)
+            },
+        );
+        assert_eq!(fake.received().len(), limit.min(2) as usize);
+        assert_eq!(history.len(), limit as usize);
+        assert_eq!(history[0].delivery, Delivery::Rejected);
+        assert_eq!(history[0].code.as_deref(), Some(CONNECTION_LIMIT_REACHED));
+        assert_eq!(delay.is_some(), limit == 3);
+        if limit >= 2 {
+            assert_eq!(history[1].reason, AttemptReason::Reconnect);
+            assert_eq!(history[1].code.as_deref(), Some("server_error"));
+        }
+        if limit == 3 {
+            assert_eq!(history[2].reason, AttemptReason::Backoff);
+        }
+    }
+}

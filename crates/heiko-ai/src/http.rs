@@ -286,12 +286,25 @@ pub async fn open<D: Dialer>(
     dialer: &D,
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
+    open_tracked(dialer, request, None).await
+}
+
+pub(crate) async fn open_tracked<D: Dialer>(
+    dialer: &D,
+    request: &Request,
+    budget: Option<&crate::retry::AttemptBudget>,
+) -> io::Result<Streaming<D::Stream>> {
     let http_request = request.to_hyper()?;
     let stream = dialer.dial(&request.url).await?;
     let io = TokioIo::new(CloseOnUnexpectedEof(stream));
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
         .map_err(hyper_error)?;
+    if let Some(budget) = budget {
+        budget.current(|attempt| {
+            attempt.delivery = crate::retry::Delivery::Dispatched
+        });
+    }
     let response_fut = sender.send_request(http_request);
     let driver = AbortOnDrop(tokio::spawn(async move {
         let _ = conn.await;

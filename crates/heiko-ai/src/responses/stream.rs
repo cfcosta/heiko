@@ -768,6 +768,10 @@ impl StreamProcessor {
         events: &mut Vec<AssistantEvent>,
     ) {
         let response = frame.get("response");
+        // A failed generation may carry an id or billed usage even when
+        // the server omitted its response.created event.
+        self.accepted |= response
+            .is_some_and(|r| r["id"].is_string() || r["usage"].is_object());
         let error = response.and_then(|r| r.get("error"));
         self.error_code = error
             .and_then(|e| e.get("code"))

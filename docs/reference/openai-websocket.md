@@ -306,7 +306,11 @@ the cut answer to finish, about 14 s for a long one.
 A recovery that resends on the same lane or a new connection does not
 start a new stream for the caller. The caller sees exactly one `start`
 event and no `error` event for the turn. An `error` event appears only
-when recovery gives up.
+when recovery gives up. The recovery counts toward the same attempt
+limit as delayed retries. Pass an `AttemptBudget` to `respond_with` and
+read its `history()` for per-attempt details. When a side request has an
+admission observer, each send requires a new permit, so transparent
+protocol recovery is disabled.
 
 ## Usage on abort
 

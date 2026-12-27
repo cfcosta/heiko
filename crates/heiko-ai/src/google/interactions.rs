@@ -965,9 +965,9 @@ impl<D: Dialer + Clone> Llm for Google<D> {
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
         let client = self.clone();
-        SseLlmSession::open_future(
+        SseLlmSession::open_tracked(
             settings,
-            move |settings, transcript, timestamp| {
+            move |settings, transcript, timestamp, budget| {
                 let client = client.clone();
                 let body = build_request_body(settings, transcript);
                 let model = settings.model.clone();
@@ -987,7 +987,7 @@ impl<D: Dialer + Clone> Llm for Google<D> {
                         );
                         (class, message, refusal)
                     },
-                );
+                ).with_budget(budget);
                 drive_sse_turn(
                     client.auth.dialer.clone(),
                     client.last_refusal.clone(),

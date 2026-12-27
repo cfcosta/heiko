@@ -52,7 +52,7 @@ use heiko_ai::{
     },
     model,
     responses::request::Settings,
-    retry::{Class, RetryPolicy},
+    retry::{AttemptBudget, Class, RetryPolicy},
 };
 use heiko_store::{Entry, RewriteStats, Store, StoreError, TurnUsage};
 use serde_json::Value;
@@ -382,8 +382,7 @@ impl Runner {
             self.respond(transcript, turn).await;
         let can_repair = |ended: &Ended, message: &AssistantMessage| {
             message.content.is_empty()
-                && (ended.class() == Class::ContextOverflow
-                    || is_context_overflow(message))
+                && ended.class() == Class::ContextOverflow
         };
         let mut overflow = can_repair(&ended, &message);
         if overflow && self.rollback_clm_overflow(transcript).await? {

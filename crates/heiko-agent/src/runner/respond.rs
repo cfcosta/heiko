@@ -196,21 +196,30 @@ impl Runner {
         transcript: &[Message],
         turn: u32,
     ) -> (AssistantMessage, Ended, Usage) {
-        let mut attempts = 1;
+        let budget = AttemptBudget::new(self.retry);
         let mut spent = Usage::default();
         loop {
-            let (message, ended) = self.respond_once(transcript).await;
-            if ended.class() != Class::Retryable || !self.retry.allows(attempts)
-            {
+            let (message, mut ended) =
+                self.respond_once(transcript, &budget).await;
+            let Some(delay) =
+                budget.retry(ended.class(), heiko_ai::retry::jitter())
+            else {
+                if let Ended::Done(class) = &mut ended {
+                    if !budget.can_repair() {
+                        *class = Class::Fatal;
+                    } else if message.content.is_empty()
+                        && is_context_overflow(&message)
+                    {
+                        *class = Class::ContextOverflow;
+                    }
+                }
                 return (message, ended, spent);
-            }
+            };
             spent += &message.usage;
-            let delay = self.retry.delay(attempts, heiko_ai::retry::jitter());
-            attempts += 1;
             self.emit(RunEvent::Retry {
                 run: self.run.clone(),
                 turn,
-                attempt: attempts,
+                attempt: budget.number(),
                 delay,
                 error: message.error_message.clone().unwrap_or_default(),
             })
@@ -234,9 +243,10 @@ impl Runner {
     pub(super) async fn respond_once(
         &mut self,
         transcript: &[Message],
+        budget: &AttemptBudget,
     ) -> (AssistantMessage, Ended) {
         let timestamp = (self.clock)();
-        let stream = self.session.respond(transcript, timestamp);
+        let stream = self.session.respond_with(transcript, timestamp, budget);
         let model = self.session.settings().model.clone();
         let mut reading = Reading::new(stream);
         let mut call_id = String::new();

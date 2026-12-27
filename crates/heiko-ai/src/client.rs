@@ -24,6 +24,7 @@ use crate::{
         input::InputCache,
         request::{ReasoningEffort, Settings, Wire, fields_on},
     },
+    retry::AttemptBudget,
     ws::{
         io::{
             connection::Connector,
@@ -154,12 +155,14 @@ impl Session {
         &self,
         request: Body,
         timestamp: Timestamp,
+        budget: &AttemptBudget,
     ) -> SessionResponse {
         SessionResponse {
-            response: self.lane.request(
+            response: self.lane.request_with(
                 request,
                 self.settings.model.clone(),
                 timestamp,
+                budget,
             ),
             model: self.model,
             tier: service_tier(self.wire.service_tier.as_deref()),
@@ -173,9 +176,19 @@ impl Session {
         transcript: &[Message],
         timestamp: Timestamp,
     ) -> SessionResponse {
+        self.respond_with(transcript, timestamp, &AttemptBudget::default())
+    }
+
+    /// Asks for a response under this input's shared attempt budget.
+    pub fn respond_with(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> SessionResponse {
         let request =
             Body::new(self.fields.clone(), self.input.input(transcript));
-        self.send_body(request, timestamp)
+        self.send_body(request, timestamp, budget)
     }
 
     /// A warm-up (`docs/reference/openai-websocket.md`, "Warm-up"): the
@@ -185,7 +198,11 @@ impl Session {
     pub fn warm_up(&self, timestamp: Timestamp) -> SessionResponse {
         let mut fields = (*self.fields).clone();
         fields.insert("generate".into(), false.into());
-        self.send_body(Body::new(Arc::new(fields), Vec::new()), timestamp)
+        self.send_body(
+            Body::new(Arc::new(fields), Vec::new()),
+            timestamp,
+            &AttemptBudget::default(),
+        )
     }
 
     pub fn settings(&self) -> &Settings {

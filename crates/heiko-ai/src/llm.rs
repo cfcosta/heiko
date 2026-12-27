@@ -21,6 +21,7 @@ use crate::{
     client::{OpenAi, Session},
     event::AssistantEvent,
     message::{Message, Timestamp, Usage},
+    retry::AttemptBudget,
 };
 pub use crate::{
     responses::request::{ReasoningEffort, Settings},
@@ -82,6 +83,17 @@ pub trait LlmSession: Send + 'static {
         timestamp: Timestamp,
     ) -> EventStream;
 
+    /// Like [`Self::respond`] with a shared retry budget and diagnostics.
+    /// Adapters without internal retries can use the default.
+    fn respond_with(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+        _budget: &AttemptBudget,
+    ) -> EventStream {
+        self.respond(transcript, timestamp)
+    }
+
     /// Prepares the session before its first turn, if the provider can:
     /// OpenAI's `generate: false`. Returns what it cost. A provider that
     /// cannot warm up does nothing.
@@ -127,7 +139,22 @@ impl LlmSession for Session {
         transcript: &[Message],
         timestamp: Timestamp,
     ) -> EventStream {
-        let response = Session::respond(self, transcript, timestamp);
+        LlmSession::respond_with(
+            self,
+            transcript,
+            timestamp,
+            &AttemptBudget::default(),
+        )
+    }
+
+    fn respond_with(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> EventStream {
+        let response =
+            Session::respond_with(self, transcript, timestamp, budget);
         stream::unfold(response, |mut response| async move {
             response.next().await.map(|event| (event, response))
         })

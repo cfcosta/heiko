@@ -22,7 +22,7 @@ use heiko_ai::{
     llm::{Llm, LlmError, LlmSession},
     message::{AssistantMessage, Message, Timestamp, Usage},
     responses::request::{ReasoningEffort, Settings},
-    retry::{Class, RetryPolicy, jitter},
+    retry::{AttemptBudget, Class, RetryPolicy, jitter},
 };
 use heiko_store::{Entry, RunKind, Store, StoreError, TurnUsage};
 use serde_json::Value;
@@ -865,15 +865,13 @@ impl PluginCtx {
             now: &now,
             charge: &charge,
         };
-        let mut attempts = 1;
+        let budget = AttemptBudget::new(self.retry);
         loop {
-            let stream = session.respond(input, self.now());
+            let stream = session.respond_with(input, self.now(), &budget);
             let (message, class) = asking.read(stream, None).await?;
-            if class != Class::Retryable || !self.retry.allows(attempts) {
+            let Some(delay) = budget.retry(class, jitter()) else {
                 return Ok(message);
-            }
-            let delay = self.retry.delay(attempts, jitter());
-            attempts += 1;
+            };
             if !respond::wait(&self.cancel, delay).await {
                 return Err(AskError::Cancelled);
             }
@@ -1053,13 +1051,18 @@ impl Asking<'_> {
             return Err(AskError::OutputLimitUnsupported);
         }
         let mut session = None;
-        let mut attempts = 1;
+        let budget = AttemptBudget::new(self.retry);
+        let budget = if observer.is_some() {
+            budget.observed()
+        } else {
+            budget
+        };
         loop {
             let mut permit = if let Some(observer) = observer {
                 let admitted = tokio::select! {
                     biased;
                     _ = self.cancel.cancelled() => return Err(AskError::Cancelled),
-                    result = observer.admit(attempts, self.cancel) => result,
+                    result = observer.admit(budget.number(), self.cancel) => result,
                 };
                 // An observer can cancel while returning a rejection in this
                 // same poll. Cancellation still wins and any permit is dropped.
@@ -1097,13 +1100,11 @@ impl Asking<'_> {
             let stream = session
                 .as_mut()
                 .expect("session opened")
-                .respond(input, (self.now)());
+                .respond_with(input, (self.now)(), &budget);
             let (message, class) = self.read(stream, permit.as_mut()).await?;
-            if class != Class::Retryable || !self.retry.allows(attempts) {
+            let Some(delay) = budget.retry(class, jitter()) else {
                 return Ok(message);
-            }
-            let delay = self.retry.delay(attempts, jitter());
-            attempts += 1;
+            };
             drop(permit);
             if !respond::wait(self.cancel, delay).await {
                 return Err(AskError::Cancelled);

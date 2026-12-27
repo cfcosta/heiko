@@ -5,7 +5,7 @@
 //! dropped: the Responses protocol never sends one, and the driver has no
 //! way to route it.
 
-use std::{future::Future, io, sync::Arc};
+use std::{future::Future, io, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -56,6 +56,7 @@ pub enum ConnectionEvent {
     Closed {
         connection: ConnectionId,
         refusal: Option<Refusal>,
+        retry_after: Option<Duration>,
     },
 }
 
@@ -109,10 +110,13 @@ pub fn spawn<C: Connector>(
 ) -> ConnectionHandle {
     let (outgoing, frames) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let refusal = run(connection, connector, frames, &events).await;
+        let mut retry_after = None;
+        let refusal =
+            run(connection, connector, frames, &events, &mut retry_after).await;
         let _ = events.send(ConnectionEvent::Closed {
             connection,
             refusal,
+            retry_after,
         });
     });
     ConnectionHandle {
@@ -128,6 +132,7 @@ async fn run<C: Connector>(
     connector: Arc<C>,
     mut frames: mpsc::UnboundedReceiver<Outgoing>,
     events: &mpsc::UnboundedSender<ConnectionEvent>,
+    retry_after: &mut Option<Duration>,
 ) -> Option<Refusal> {
     let stream = match connector.connect().await {
         Ok(stream) => stream,
@@ -137,6 +142,16 @@ async fn run<C: Connector>(
     let mut socket = match client_async(request, stream).await {
         Ok((socket, _)) => socket,
         Err(tungstenite::Error::Http(response)) => {
+            *retry_after = response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    crate::retry::parse_retry_after(
+                        name.as_str(),
+                        value.to_str().ok()?,
+                    )
+                })
+                .max();
             return Some(upgrade_refusal(&response));
         }
         Err(_) => return None,
