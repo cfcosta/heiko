@@ -279,26 +279,14 @@ t.case("a run with no issue has no move of its own to propose", function()
 	t.equal(#book(person).moves, 0)
 end)
 
-t.case("a fork of a run with no issue has none, and one of a run with one has its", function()
-	local store = {}
-	local run = t.run({ id = "person", store = store })
-	t.equal(run:started({ run = "fork", parent = "look", text = "Try backoff." }), nil)
-	local id = open_in(run, "retry", "Honor Retry-After")
-	t.equal(run:started({ run = "fork-2", parent = "retry", text = "Again." }), id)
-	t.equal(listed(run, id).runs, { "retry", "fork-2" })
-end)
-
-t.case("a fork works on its parent's issue", function()
-	local run = t.run({ id = "r1" })
-	local id = open_in(run, "main", "Honor Retry-After")
-	t.equal(run:started({ run = "fork", parent = "main", issue = id, text = "Try backoff instead." }), id)
-	t.equal(listed(run, id).runs, { "main", "fork" })
-	-- Even one heiko named no issue for, or another.
-	local other = open_in(run, "side", "Something else")
-	t.equal(run:started({ run = "fork-2", parent = "main", text = "Again." }), id)
-	t.equal(run:started({ run = "fork-3", parent = "main", issue = other, text = "Again." }), id)
-	t.equal(listed(run, id).runs, { "main", "fork", "fork-2", "fork-3" })
-	t.equal(#book(run).issues, 2)
+t.case("only an explicit issue attaches a second session", function()
+	local run = t.run({id="main"})
+	local first = open_in(run, "main", "Fix it")
+	local second = save_issue(run, "Another task")
+	t.equal(run:started({run="notes"}), nil)
+	t.equal(run:started({run="peer", issue=second}), second)
+	t.equal(listed(run, first).runs, {"main"})
+	t.equal(listed(run, second).runs, {"peer"})
 end)
 
 t.case("a run moves no issue: it proposes, and the person confirms", function()
@@ -1066,7 +1054,7 @@ t.property("the book is the same from any run on the project's store", function(
 end, { cases = 100 })
 
 -- The book of a small scripted world, for heiko's own tests to read
--- (`fixtures/book.json`): every column, both makers, a fork, an issue
+-- (`fixtures/book.json`): every column, both makers, a second session, an issue
 -- that waits on another and one on something else, a move that waits,
 -- an issue Done before today, and a run that only investigated, on no
 -- issue. Every other issue a run's agent opened as it turned to code.
@@ -1086,7 +1074,7 @@ t.fixture("book", function()
 	run:at("2026-11-05T09:00:00Z")
 	run:started({ run = "retry", text = "Servers send Retry-After on 429 and 503, and the loop ignores it." })
 	local honor = opened("retry", "Honor Retry-After on 429 and 503", "The hint should win over our own backoff.")
-	run:started({ run = "fork", parent = "retry", issue = honor, text = "Try exponential backoff instead." })
+	run:started({ run = "review", issue = honor, text = "Try exponential backoff instead." })
 	run:at("2026-11-05T09:10:00Z")
 	local log = run:tool("issue_create", { title = "Log malformed headers once per run", priority = "P3", type = "bug" }).issue.id
 	run:tool("issue_create", { title = "Document the header's log line", priority = "P1", blocked_by = { log } })

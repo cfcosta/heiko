@@ -1,5 +1,5 @@
 -- Issues own runs (ADR 0075): the whole life of a project's issues,
--- held to a plain model. Runs start on issues, with none, and as forks;
+-- held to a plain model. Runs start with and without issues.
 -- runs with none research, then open their issue or join one; runs
 -- propose moves and links, land and end; the person saves issues,
 -- confirms and refuses. The model says, before each step, what the
@@ -36,7 +36,6 @@ local function world()
 		ids = {},
 		runs = {},
 		run_ids = {},
-		parents = {},
 		moves = {},
 		declined = {},
 		seq = 0,
@@ -206,18 +205,16 @@ local function add_issue(w, id, issue)
 end
 
 -- A run that started on no issue, in the model.
-local function bare(w, run, parent)
+local function bare(w, run)
 	table.insert(w.run_ids, run)
-	w.parents[run] = parent
 end
 
 -- A run joins `id` in the model: as it starts, or later, `known` once
 -- it has started.
-local function join(w, run, id, parent, known)
+local function join(w, run, id, known)
 	w.runs[run] = id
 	if not known then
 		table.insert(w.run_ids, run)
-		w.parents[run] = parent
 	end
 	table.insert(w.issues[id].runs, run)
 	if shown(w, id) == "ready" then
@@ -391,35 +388,6 @@ rules.start_new = {
 	end,
 }
 
--- A fork works on its parent's issue; a fork of a run with none has
--- the one heiko names, if there is one, else none.
-rules.fork = {
-	weight = 2,
-	run = function(w, draw)
-		tick(w, draw)
-		local parent = a_run(w, draw)
-		w.chats += 1
-		local run = "fork-" .. w.chats
-		local of_parent = w.runs[parent]
-		-- heiko names the parent's issue; a fork that names none, or
-		-- another, is its parent's all the same.
-		local named = draw(g.sampled_from({ "its", "its", "none", "other" }))
-		local issue = of_parent
-		if named == "none" then
-			issue = nil
-		elseif named == "other" and #w.ids > 0 then
-			issue = draw(g.sampled_from(w.ids))
-		end
-		local id = of_parent or issue
-		t.equal(run_of(w):started({ run = run, parent = parent, issue = issue, text = "Try it another way." }), id)
-		if id then
-			join(w, run, id, parent)
-		else
-			bare(w, run, parent)
-		end
-	end,
-}
-
 -- A run with no issue: one heiko told of, or one it never did.
 local function a_bare_run(w, draw)
 	local out = {}
@@ -493,12 +461,12 @@ rules.open = {
 		local known = table.find(w.run_ids, run) ~= nil
 		if joins then
 			t.equal(out.issue.id, args.id, "the issue it joined")
-			join(w, run, args.id, nil, known)
+			join(w, run, args.id, known)
 		else
 			local id = out.issue.id
 			t.equal(new_ids(w), { id }, "exactly one issue is made")
 			add_issue(w, id, { column = "in_progress", created = w.clock, maker = "agent", made_in = run, title = args.title, description = args.description })
-			join(w, run, id, nil, known)
+			join(w, run, id, known)
 		end
 		-- heiko asks again: the run's issue now.
 		t.equal(run_of(w):started({ run = run, text = "" }), w.runs[run])
@@ -1062,8 +1030,8 @@ local function a_started(world, draw)
 end
 
 -- heiko tells of the run `run` on `issue`.
-local function tell(r, world, run, issue, parent)
-	local id = r:started({ run = run, issue = issue, parent = parent, text = "Work." })
+local function tell(r, world, run, issue)
+	local id = r:started({ run = run, issue = issue })
 	world.runs = world.runs or {}
 	world.of = world.of or {}
 	if world.of[run] == nil then
@@ -1153,12 +1121,6 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 				tell(r, world, "run-" .. started, issue)
 			end,
 		},
-		fork = function(r, draw, world)
-			local parent = a_started(world, draw)
-			started += 1
-			tell(r, world, "fork-" .. started, world.of[parent] or nil, parent)
-			t.equal(world.of["fork-" .. started], world.of[parent], "a fork's issue is its parent's")
-		end,
 		propose = {
 			weight = 3,
 			run = function(r, draw, world)

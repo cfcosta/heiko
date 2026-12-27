@@ -1073,17 +1073,17 @@ return heiko.plugin({
 		-- The same words every turn, so the prompt's prefix stays cached:
 		-- whether the run has an issue yet changes as it works. The run
 		-- reads its issue from issue_show, with no id.
-		return heiko.start({ instructions = PROMPT })
+		local start = heiko.start({ instructions = PROMPT })
+		-- Recover an attachment committed just before a host interruption.
+		start.assignment = issues.of_run(heiko.store, env.run.id)
+		return start
 	end,
 	-- What another run or the person changed shows in the band by the
 	-- next turn.
 	turn_end = function(_, model, env)
 		refresh(model, env)
 	end,
-	-- A run started, in its project (ADR 0075): it joins the issue it
-	-- names, or its parent's, or none. heiko asks again as each of a
-	-- run's steps ends while it has none: the answer is then the issue
-	-- its agent opened, or still none. Gives the issue's id.
+	-- A committed assignment can be replayed during resume.
 	run_started = refreshing(function(input, model, env, store)
 		local had = issues.of_run(store, input.run)
 		local id = issues.started(store, heiko.now(env), input)

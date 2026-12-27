@@ -219,8 +219,6 @@ fn every_write_is_a_place_to_close() {
             Op::Started {
                 run: "r2".into(),
                 issue: Some(b.clone()),
-                parent: None,
-                text: "Work on it.".into(),
             },
         ),
         at(

@@ -98,6 +98,7 @@ struct Inner {
     /// The run's project with all its repositories, as the host has it:
     /// `env.project`, and heiko's directory for each.
     project: Option<heiko_ui_plugin::ProjectCtx>,
+    issue_link: Option<heiko_ui_plugin::IssueLink>,
     decide: Option<Arc<dyn Decider>>,
     /// heiko's configuration directory, where each plugin's secrets are.
     config: Option<std::path::PathBuf>,
@@ -204,6 +205,7 @@ impl LuauPlugins {
             versions: Arc::new(Fixed(active)),
             run,
             project: None,
+            issue_link: None,
             decide,
             config: None,
             stores: None,
@@ -219,6 +221,16 @@ impl LuauPlugins {
             dispatch: None,
             runs: Mutex::default(),
         }))
+    }
+
+    pub(crate) fn with_issue_link(
+        mut self,
+        link: Option<heiko_ui_plugin::IssueLink>,
+    ) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("configured before sharing")
+            .issue_link = link;
+        self
     }
 
     /// The plugins, each with its store in the run's project.
@@ -353,6 +365,7 @@ impl LuauPlugins {
             versions,
             run,
             project: None,
+            issue_link: None,
             decide,
             config: None,
             stores: None,

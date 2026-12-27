@@ -3,12 +3,10 @@
 
 use super::*;
 
-/// Records how a run started: the repository it works on, so history
-/// lists the run under it, and its plan, so history shows it; then the
-/// issue it works on, once it has one (ADR 0075).
+/// An assignment known at launch is atomic with the first input.
 pub(super) struct RunTag(
     pub(super) HostRecord,
-    pub(super) Option<super::issues::Finding>,
+    pub(super) super::issues::Tracking,
 );
 
 #[async_trait]
@@ -22,107 +20,8 @@ impl Plugin for RunTag {
         plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        // Stored with the run's message: no run is without its place,
-        // whenever heiko closes (ADR 0076: a top-level run has no parent
-        // to tell it).
-        let done = match serde_json::to_value(&self.0) {
-            Ok(record) => {
-                plan.record_with_input(record);
-                true
-            }
-            Err(_) => false,
-        };
-        let (named, asker) = match self.1.clone() {
-            Some(finding) => (finding.named, Some(finding.asker)),
-            None => (None, None),
-        };
-        Ok(Box::new(TagOnce {
-            record: self.0.clone(),
-            done,
-            named,
-            asker,
-        }))
-    }
-}
-
-pub(super) struct TagOnce {
-    pub(super) record: HostRecord,
-    pub(super) done: bool,
-    /// What the host says of the run's issue as it starts, until it said
-    /// it.
-    pub(super) named: Option<super::issues::Named>,
-    /// What asks the plugins for the run's issue as each of its steps
-    /// ends, while it has none.
-    pub(super) asker: Option<super::issues::Asker>,
-}
-
-#[async_trait]
-impl PluginRun for TagOnce {
-    async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
-        self.record_issue(event, ctx).await;
-        // At its first turn: the run is stored by then.
-        let RunEvent::TurnStart { run, .. } = event else {
-            return;
-        };
-        if self.done || run != &ctx.run {
-            return;
-        }
-        self.done = ctx.record(&self.record).await.is_ok();
-    }
-}
-
-impl TagOnce {
-    /// Records the run's issue at the first event after the host knows
-    /// it: the run stores it itself, so what it knows of its own entries
-    /// stays whole. The host asks the plugins once the run's first turn
-    /// started, so no event waits for the answer but the run's end. A
-    /// run that has none then asks the plugins again as each of its
-    /// steps ends, and as it ends, until its agent opened one (ADR
-    /// 0075).
-    async fn record_issue(&mut self, event: &RunEvent, ctx: &PluginCtx) {
-        if let Some(named) = &mut self.named {
-            let ends = matches!(
-                event,
-                RunEvent::RunEnd { run, .. } if run == &ctx.run
-            );
-            let decided = match ends {
-                true => named.wait().await,
-                false => named.now(),
-            };
-            let Some(issue) = decided else {
-                return;
-            };
-            self.named = None;
-            if let Some(issue) = issue {
-                self.asker = None;
-                Self::tell(issue, ctx).await;
-                return;
-            }
-        }
-        let Some(asker) = &self.asker else {
-            return;
-        };
-        let step_ends = matches!(
-            event,
-            RunEvent::TurnEnd { run, .. } | RunEvent::RunEnd { run, .. }
-                if run == &ctx.run
-        );
-        if !step_ends {
-            return;
-        }
-        if let Some(issue) = asker.ask(&ctx.run).await {
-            self.asker = None;
-            Self::tell(issue, ctx).await;
-        }
-    }
-
-    /// Records `issue` with the run, and reports it: every interface's
-    /// view of the run takes it at once.
-    async fn tell(issue: String, ctx: &PluginCtx) {
-        let record = heiko_ui_plugin::IssueRecord { issue };
-        if let Err(error) = ctx.try_publish(&record).await {
-            eprintln!("{}'s issue was not recorded: {error}", ctx.run.0);
-        }
+        plan.record_with_input(serde_json::to_value(&self.0)?);
+        Ok(Box::new(self.1.clone()))
     }
 }
 

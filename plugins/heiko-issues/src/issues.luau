@@ -345,32 +345,23 @@ local function join(store, now, all, run, id)
 	issues.settle(store)
 end
 
--- A run started (ADR 0075): `input` is `{ run, issue?, parent?, text? }`.
--- A fork joins the issue of the run it came from; a run that names an
--- issue there is joins it; any other starts with no issue, and its
--- agent opens one once its work turns to changing code (`issues.open`).
--- Gives the issue's id, or nil; the same for the same run, however
--- often, and the issue its agent opened by then.
+-- The host can replay the assignment after interruption. A retry
+-- always returns the stored id, even after the issue has moved.
 function issues.started(store, now, input)
 	local run = opt(input.run)
 	if type(run) ~= "string" or run == "" then
 		fail("a run that starts has its id")
 	end
-	local all = issues.all(store)
 	local had = issues.of_run(store, run)
 	if had ~= nil then
 		return had
 	end
-	local id
-	local parent = opt(input.parent)
-	if type(parent) == "string" then
-		id = issues.of_run(store, parent)
-	end
-	local named = opt(input.issue)
-	if id == nil and type(named) == "string" and all[named] ~= nil then
-		id = named
-	end
+	local id = opt(input.issue)
 	if id == nil then
+		return nil
+	end
+	local all = issues.all(store)
+	if all[id] == nil then
 		return nil
 	end
 	join(store, now, all, run, id)

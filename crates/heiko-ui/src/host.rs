@@ -122,7 +122,7 @@ fn for_model(
     choice: &ModelChoice,
     window: Option<u64>,
     start: HostRecord,
-    finding: Option<issues::Finding>,
+    tracking: issues::Tracking,
 ) -> Agent {
     let mut agent = base
         .model(&choice.model)
@@ -136,7 +136,7 @@ fn for_model(
             effort: Some(choice.effort.label().to_owned()),
             ..start
         },
-        finding,
+        tracking,
     ))
 }
 
@@ -1108,7 +1108,6 @@ impl Host {
         target: &entering::Target,
         name: String,
         issue: Option<String>,
-        named: Option<issues::Named>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
@@ -1166,17 +1165,13 @@ impl Host {
             services = services
                 .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
         }
-        let run = registered.run(choice, services);
+        let mut run = registered.run(choice, services);
         let models = self.models();
         let window = models
             .find(&choice.model)
             .map(|option| option.context)
             .or_else(|| find(&choice.model).map(|model| model.context_window));
-        let finding =
-            (named.is_some() || issue.is_none()).then(|| issues::Finding {
-                named,
-                asker: self.asker(&run),
-            });
+        let tracking = self.tracking(&mut run, issue.as_deref());
         let start = HostRecord {
             project: run.project.id.clone(),
             repos: run.repos.iter().map(|repo| repo.id.clone()).collect(),
@@ -1190,7 +1185,7 @@ impl Host {
             choice,
             window,
             start,
-            finding,
+            tracking,
         )
         .working_dir(dir.clone());
         let agent = if is_external {
@@ -1328,10 +1323,7 @@ impl Host {
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let name = workspace_name(&branch_slug(&prompt.text));
-        let (naming, named) = issues::Naming::new();
-        let built = self
-            .agent_for_run(choice, &target, name, issue.clone(), Some(named))
-            .await?;
+        let built = self.agent_for_run(choice, &target, name, issue).await?;
         let running = built.agent.start(
             Input::new(&prompt.text).images(prompt.images.clone()),
             &self.store,
@@ -1348,7 +1340,6 @@ impl Host {
             self.take_unshown(&id);
             return Err(error);
         }
-        naming.say(self.name_issue(&id, &built.run, issue, &prompt.text).await);
         let initial = built.registered.starting(&built.run).await;
         Ok(self.view(id, &prompt, &built.run, choice, built.window, initial))
     }
@@ -1458,7 +1449,7 @@ impl Host {
             .unwrap_or_else(|| workspace_name(&branch_slug(&prompt.text)));
         let issue = self.issue_of(run).await;
         let built = self
-            .agent_for_run(choice, &target, workspace, issue, None)
+            .agent_for_run(choice, &target, workspace, issue)
             .await?;
         let resumed = built
             .agent

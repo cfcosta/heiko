@@ -167,14 +167,14 @@ pub trait ErasedPlugin: Send + Sync {
         project: &'a crate::ProjectCtx,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue>;
-    /// The id of the issue it gives a run of `project` that started.
+    /// A session started on an explicit issue.
     fn run_started<'a>(
         &'a self,
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
         started: &'a crate::RunStarted,
         cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, Option<String>>;
+    ) -> HostFuture<'a, ()>;
     /// A run of `project` landed.
     fn run_landed<'a>(
         &'a self,
@@ -576,7 +576,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         project: &'a crate::ProjectCtx,
         started: &'a crate::RunStarted,
         cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, Option<String>> {
+    ) -> HostFuture<'a, ()> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
             self.half

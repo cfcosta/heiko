@@ -80,6 +80,7 @@ pub use host::{
     HomeDir,
     HostRecord,
     Interrupted,
+    IssueLink,
     IssueRecord,
     LeftOut,
     ModelPick,
@@ -725,22 +726,15 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(Default::default())
     }
 
-    /// A run of `project` started, its first message stored: the plugin
-    /// that keeps the project's issues adds the run to the one it was
-    /// started on, or its parent's, and answers the issue's id; a run
-    /// started on none has none (ADR 0075). While a run has none, the
-    /// host asks again as each of its steps ends, naming none: the
-    /// answer is the issue its agent opened by then, and nothing is
-    /// made. The first plugin that answers names the run's issue; the
-    /// host records it. None by default: the plugin keeps no issues.
+    /// Record an explicit assignment before the first model call.
     fn run_started(
         &self,
         _host: &Self::Host,
         _project: &ProjectCtx,
         _started: &RunStarted,
         _cx: &ScopedHostCx,
-    ) -> impl Future<Output = Option<String>> + Send {
-        std::future::ready(None)
+    ) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
     }
 
     /// A run of `project` landed its work in `landed.repos`: every

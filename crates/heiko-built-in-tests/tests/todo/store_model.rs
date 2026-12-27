@@ -119,8 +119,6 @@ fn an_issue_is_filed_as_the_one_its_run_works_on_is_deleted() {
         Op::Started {
             run: "r2".into(),
             issue: Some(own.clone()),
-            parent: None,
-            text: "Work on it.".into(),
         },
     );
     model = at_once(&plugin, &store, &model, &[started]).0;
@@ -172,8 +170,6 @@ fn a_run_proposes_and_the_person_confirms() {
         Op::Started {
             run: "r1".into(),
             issue: None,
-            parent: None,
-            text: "Honor the header".into(),
         },
     );
     assert_eq!(started, Ok(serde_json::Value::Null), "it has no issue");
@@ -218,7 +214,7 @@ fn a_run_proposes_and_the_person_confirms() {
 }
 
 /// Found by the model: heiko tells of one run twice at once, once with
-/// no issue and once on an issue there is, as a fork of itself, while
+/// no issue and once on an issue there is, as a retry, while
 /// its agent opens its issue. Whichever the store takes first decides
 /// the run's issue: the run is one issue's, and no second issue is
 /// made for it. (The model took the first answer for a new issue's id
@@ -258,8 +254,6 @@ fn a_run_told_of_twice_at_once_is_one_issues() {
                 Op::Started {
                     run: run.clone(),
                     issue: None,
-                    parent: None,
-                    text: "asked".into(),
                 },
             ),
             at(
@@ -267,8 +261,6 @@ fn a_run_told_of_twice_at_once_is_one_issues() {
                 Op::Started {
                     run: run.clone(),
                     issue: Some(there.clone()),
-                    parent: Some(run.clone()),
-                    text: "asked again".into(),
                 },
             ),
         ];

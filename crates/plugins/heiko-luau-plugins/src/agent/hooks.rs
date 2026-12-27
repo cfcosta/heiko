@@ -469,6 +469,13 @@ impl Plugin for LuauPlugins {
                 let name = &active.loaded.declaration.name;
                 return Err(PluginError::Message(format!("{name}: {why}")));
             }
+            if active.loaded.declaration.name == crate::names::ISSUES
+                && let Some(link) = &self.0.issue_link
+                && let Some(issue) = answer["assignment"].as_str()
+            {
+                link.attach(issue)
+                    .map_err(|error| PluginError::Message(error.to_owned()))?;
+            }
             apply_start(plan, &answer, &mut replaced);
         }
         Ok(Box::new(LuauRun {

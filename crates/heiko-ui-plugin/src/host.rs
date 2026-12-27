@@ -780,37 +780,34 @@ impl HostRecord {
     }
 }
 
-/// A run that started, as the host tells the plugin that keeps its
-/// project's issues ([`crate::HostHalf::run_started`], ADR 0075).
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// The first message of a session on an explicit issue is durable.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RunStarted {
-    #[n(0)]
     pub run: RunId,
-    /// The issue it was started on; none when it starts on none, and
-    /// when the host asks again which issue a run works on by now.
-    #[n(1)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issue: Option<String>,
-    /// The run it is a fork of, when the person forked one: it works on
-    /// that run's issue.
-    #[n(2)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<RunId>,
-    /// What it was asked.
-    #[n(3)]
-    pub text: String,
-    /// Its home repository, by the name it is listed under.
-    #[n(4)]
-    pub repo: String,
+    pub issue: String,
+}
+
+/// Only a session that started unassigned gives its tracker this
+/// capability. The tracker can announce one committed assignment.
+#[derive(Clone, Debug, Default)]
+pub struct IssueLink(Arc<std::sync::OnceLock<IssueRecord>>);
+
+impl IssueLink {
+    pub fn attach(&self, issue: &str) -> Result<(), &'static str> {
+        if issue.trim().is_empty() {
+            return Err("an issue needs an id");
+        }
+        let linked = self.0.get_or_init(|| IssueRecord {
+            issue: issue.to_owned(),
+        });
+        if linked.issue != issue {
+            return Err("the session already belongs to another issue");
+        }
+        Ok(())
+    }
+    pub fn assignment(&self) -> Option<&IssueRecord> {
+        self.0.get()
+    }
 }
 
 /// A run whose work landed or whose PR set changed stage, as the host

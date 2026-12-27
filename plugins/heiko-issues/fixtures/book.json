@@ -114,7 +114,7 @@
       "made_in": "retry",
       "maker": "agent",
       "priority": "P2",
-      "runs": ["retry", "fork"],
+      "runs": ["retry", "review"],
       "tags": ["done"],
       "title": "Honor Retry-After on 429 and 503",
       "triage": [

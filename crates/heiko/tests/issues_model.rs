@@ -25,6 +25,7 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use heiko_ui_plugin::{
     HostHalf,
+    IssueLink,
     Manifest,
     PluginInfo,
     ProjectCtx,
@@ -50,63 +51,30 @@ use crate::common::host::{
 
 const NAME: &str = "tracker";
 
-/// How the tracker answers a run that started.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, hegel::PrettyPrintable,
-)]
-enum Mode {
-    /// As the contract says: the issue the run was started on, or none.
-    #[default]
-    Kept,
-    /// A new issue, whatever the run was started on.
-    Other,
-    /// Nothing, as a plugin that keeps no issues.
-    Nothing,
-}
-
-/// A run the tracker heard start: in which project, and what it
-/// answered.
+/// Notifications record an explicit issue. A plugin cannot choose
+/// a different issue in its reply or make one by hearing a read.
 #[derive(Debug, Clone)]
 struct Heard {
     project: ProjectId,
     started: RunStarted,
-    answered: Option<String>,
 }
 
-/// What the tracker keeps, in memory: the process has one registry, and
-/// a test one host at a time.
 #[derive(Debug, Default)]
 struct Book {
-    mode: Mode,
     made: u32,
     started: Vec<Heard>,
-    /// The issue of each run the tracker gave one: by its start, or as
-    /// its agent opened one.
     issues: BTreeMap<RunId, String>,
-    /// How often the host asked again which issue a run works on.
-    asked: usize,
 }
 
 static BOOK: Mutex<Book> = Mutex::new(Book {
-    mode: Mode::Kept,
     made: 0,
     started: Vec::new(),
     issues: BTreeMap::new(),
-    asked: 0,
 });
-
-/// Whether `started` is the host asking again which issue a run works
-/// on by now, as each of its steps ends: it names nothing, and says
-/// nothing was asked.
-fn asks_again(started: &RunStarted) -> bool {
-    started.issue.is_none()
-        && started.parent.is_none()
-        && started.text.is_empty()
-}
 
 /// The tool that opens the run's issue, as the agent calls it once its
 /// work turns to changing code: a new one, or the one `id` names.
-struct OpenIssue;
+struct OpenIssue(IssueLink);
 
 #[async_trait::async_trait]
 impl AgentTool for OpenIssue {
@@ -143,12 +111,13 @@ impl AgentTool for OpenIssue {
             }
         };
         book.issues.insert(ctx.run.clone(), id.clone());
+        self.0.attach(&id)?;
         Ok(ToolOutput::text(format!("opened {id}")))
     }
 }
 
 /// What the tracker adds to every run: the tool that opens its issue.
-struct OpenIssues;
+struct OpenIssues(IssueLink);
 
 #[async_trait::async_trait]
 impl heiko_agent::plugin::Plugin for OpenIssues {
@@ -156,7 +125,7 @@ impl heiko_agent::plugin::Plugin for OpenIssues {
         NAME
     }
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
-        vec![Arc::new(OpenIssue)]
+        vec![Arc::new(OpenIssue(self.0.clone()))]
     }
 }
 
@@ -181,6 +150,7 @@ impl UiPlugin for Tracker {
         // Its tool that opens a run's issue.
         heiko_ui_plugin::Declaration::new()
             .seams(&[heiko_ui_plugin::Seam::Tools])
+            .services(&[heiko_ui_plugin::services::names::ISSUE_LINK])
     }
 
     fn manifest(&self) -> Manifest<Self> {
@@ -197,10 +167,13 @@ impl HostHalf for TrackerHost {
     async fn agent_plugins(
         &self,
         _: &(),
-        _: &RunCtx,
+        run: &RunCtx,
         _: &(),
     ) -> anyhow::Result<Vec<Box<dyn heiko_agent::plugin::Plugin>>> {
-        Ok(vec![Box::new(OpenIssues)])
+        Ok(match run.services.get::<IssueLink>() {
+            Some(link) => vec![Box::new(OpenIssues(link.clone()))],
+            None => Vec::new(),
+        })
     }
 
     async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
@@ -213,34 +186,21 @@ impl HostHalf for TrackerHost {
         project: &ProjectCtx,
         started: &RunStarted,
         _: &ScopedHostCx,
-    ) -> Option<String> {
+    ) {
         let mut book = book();
-        // Asked again: the issue the run has by now, and nothing made.
-        if asks_again(started) {
-            book.asked += 1;
-            return book.issues.get(&started.run).cloned();
-        }
-        let answered = if let Some(had) = book.issues.get(&started.run) {
-            Some(had.clone())
-        } else {
-            match book.mode {
-                Mode::Kept => started.issue.clone(),
-                Mode::Nothing => None,
-                Mode::Other => {
-                    book.made += 1;
-                    Some(format!("is-{}", book.made))
-                }
-            }
-        };
-        if let Some(answered) = &answered {
-            book.issues.insert(started.run.clone(), answered.clone());
+        if let Some(before) = book
+            .issues
+            .insert(started.run.clone(), started.issue.clone())
+        {
+            assert_eq!(
+                before, started.issue,
+                "a replay keeps its original assignment"
+            );
         }
         book.started.push(Heard {
             project: project.id.clone(),
             started: started.clone(),
-            answered: answered.clone(),
         });
-        answered
     }
 }
 
@@ -392,18 +352,7 @@ impl Hosts {
     }
 
     /// The last run the plugin heard start, which must be `run`.
-    fn last_heard(&self, run: &RunId) -> Heard {
-        let book = book();
-        let heard = book.started.last().expect("the plugin heard a run");
-        assert_eq!(&heard.started.run, run, "{:?}", book.started);
-        heard.clone()
-    }
-
-    /// `who` writes `text` to the main chat, which writes a file and
-    /// commits it: No plugin hears of it, and it
-    /// gets no issue, however the plugin answers.
-    fn write_to_main(&mut self, mode: Mode, who: Writer, text: &str) {
-        book().mode = mode;
+    fn write_to_main(&mut self, who: Writer, text: &str) {
         let heard = book().started.len();
         self.said += 1;
         let file = format!("main-{}.txt", self.said);
@@ -432,9 +381,9 @@ impl Hosts {
     }
 
     /// The person writes to the main chat.
-    fn say_to_main(&mut self, mode: Mode) {
+    fn say_to_main(&mut self) {
         let text = self.words();
-        self.write_to_main(mode, Writer::Person, &text);
+        self.write_to_main(Writer::Person, &text);
     }
 
     /// A new run, on `given` or on none. With `opens`, its agent opens
@@ -442,12 +391,10 @@ impl Hosts {
     /// run started on none does.
     fn start_run(
         &mut self,
-        mode: Mode,
         given: Option<String>,
         opens: Option<Option<String>>,
     ) {
         assert!(opens.is_none() || given.is_none());
-        book().mode = mode;
         let text = self.words();
         let llm = self.llm.clone();
         let llm = match &opens {
@@ -474,27 +421,9 @@ impl Hosts {
             ))
             .unwrap();
         self.wait(&view.id);
-        let heard = self.last_heard(&view.id);
-        assert_eq!(
-            heard.started,
-            RunStarted {
-                run: view.id.clone(),
-                issue: given.clone(),
-                parent: None,
-                text,
-                repo: REPO.to_owned(),
-            }
-        );
-        // The plugin's answer, else what it was started on.
-        let started = heard.answered.or(given.clone());
-        if mode == Mode::Kept && opens.is_none() {
-            assert_eq!(
-                started, given,
-                "it works on the issue it named, or none"
-            );
-        }
-        assert_eq!(view.issue, started, "the view it starts with says so");
-        // Its agent's issue, once it opened one.
+        assert_eq!(view.issue, given, "the first view agrees with the request");
+        let heard = usize::from(given.is_some());
+        let started = given;
         let issue = match &opens {
             Some(_) => {
                 let opened = book().issues.get(&view.id).cloned();
@@ -506,7 +435,7 @@ impl Hosts {
         self.chats.push(Known {
             id: view.id,
             issue,
-            heard: 1,
+            heard,
         });
     }
 
@@ -533,7 +462,6 @@ impl Hosts {
         let _ = llm.turn(|t| t.text("read it all"));
         let text = self.words();
         let heard = book().started.len();
-        let asked = book().asked;
         let host = self.host();
         host.block_on(host.resume(
             &known.id,
@@ -542,9 +470,14 @@ impl Hosts {
         ))
         .unwrap();
         self.wait(&known.id);
-        assert_eq!(book().started.len(), heard, "going on is no start");
+        // A replay can repair an explicit assignment lost before the
+        // first hook ran. Reading an unassigned session sends nothing.
+        self.chats[at].heard += usize::from(known.issue.is_some());
+        assert_eq!(
+            book().started.len(),
+            heard + usize::from(known.issue.is_some())
+        );
         if known.issue.is_none() {
-            assert!(book().asked > asked, "the host asks as its steps end");
             if opens.is_some() {
                 let opened = book().issues.get(&known.id).cloned();
                 assert!(opened.is_some(), "its agent opened its issue");
@@ -583,6 +516,11 @@ impl Hosts {
                 .unwrap_or_else(|| panic!("{} is not in history", id.0));
             assert_eq!(view.issue, known.issue, "{}'s issue, stored", id.0);
             assert_eq!(view.info().issue, known.issue);
+            assert_eq!(
+                book.issues.get(id),
+                known.issue.as_ref(),
+                "tracker disagrees"
+            );
             let heard: Vec<&Heard> = book
                 .started
                 .iter()
@@ -596,7 +534,8 @@ impl Hosts {
         assert_eq!(self.main.issue, None, "the main chat has no issue");
         assert_eq!(
             book.started.len(),
-            self.main.heard + self.chats.len(),
+            self.main.heard
+                + self.chats.iter().map(|chat| chat.heard).sum::<usize>(),
             "the plugin heard no other run start"
         );
         self.llm.assert_exhausted();
@@ -618,39 +557,27 @@ impl Hosts {
 }
 
 /// Mostly as the contract says.
-fn draw_mode(tc: &TestCase) -> Mode {
-    tc.draw(gs::sampled_from(vec![
-        Mode::Kept,
-        Mode::Kept,
-        Mode::Kept,
-        Mode::Other,
-        Mode::Nothing,
-    ]))
-}
-
 #[hegel::state_machine]
 impl Hosts {
     #[rule(weight = 3)]
     fn someone_writes_to_main(&mut self, tc: TestCase) {
-        let mode = draw_mode(&tc);
         let who = tc.draw(gs::sampled_from(vec![
             Writer::Person,
             Writer::Person,
             Writer::Heiko,
         ]));
         let text = self.words();
-        self.write_to_main(mode, who, &text);
+        self.write_to_main(who, &text);
     }
 
     #[rule(weight = 4)]
     fn a_run_starts(&mut self, tc: TestCase) {
-        let mode = draw_mode(&tc);
         let given = self.draw_issue(&tc);
         let opens = match given {
             None if tc.draw(gs::booleans()) => Some(self.draw_issue(&tc)),
             _ => None,
         };
-        self.start_run(mode, given, opens);
+        self.start_run(given, opens);
     }
 
     /// A run goes on: it reads, or opens its issue or joins one.
@@ -695,22 +622,18 @@ fn every_run_works_on_one_issue_nightly(tc: TestCase) {
     run(tc, 30);
 }
 
-/// The whole of it once, by hand, with a plugin that keeps to the
-/// contract: the main chat gets no issue at its messages; a new run gets
-/// none, or the one it names; and each
-/// names the same issue after a restart, when no plugin hears of them
-/// again.
+/// An explicit assignment survives an application restart.
 #[test]
 fn runs_name_their_issues_across_a_restart() {
     let mut hosts = Hosts::new();
     hosts.check();
-    hosts.say_to_main(Mode::Kept);
-    hosts.say_to_main(Mode::Kept);
+    hosts.say_to_main();
+    hosts.say_to_main();
     assert_eq!((hosts.main.issue.clone(), book().started.len()), (None, 0));
-    hosts.start_run(Mode::Kept, None, None);
-    hosts.start_run(Mode::Kept, Some("is-1".into()), None);
-    hosts.start_run(Mode::Kept, Some("is-elsewhere".into()), None);
-    hosts.start_run(Mode::Kept, None, None);
+    hosts.start_run(None, None);
+    hosts.start_run(Some("is-1".into()), None);
+    hosts.start_run(Some("is-elsewhere".into()), None);
+    hosts.start_run(None, None);
     let issues = |hosts: &Hosts| -> Vec<Option<String>> {
         hosts.chats.iter().map(|chat| chat.issue.clone()).collect()
     };
@@ -722,11 +645,11 @@ fn runs_name_their_issues_across_a_restart() {
     hosts.check();
     hosts.restart();
     hosts.check();
-    hosts.say_to_main(Mode::Kept);
-    hosts.start_run(Mode::Kept, None, None);
+    hosts.say_to_main();
+    hosts.start_run(None, None);
     assert_eq!(hosts.chats.last().unwrap().issue, None);
     hosts.check();
-    assert_eq!(book().started.len(), 5);
+    assert_eq!(book().started.len(), 2);
 }
 
 /// The person's case: a run that only reads makes no issue, however
@@ -737,7 +660,7 @@ fn runs_name_their_issues_across_a_restart() {
 #[test]
 fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
     let mut hosts = Hosts::new();
-    hosts.start_run(Mode::Kept, None, None);
+    hosts.start_run(None, None);
     assert_eq!(hosts.chats[0].issue, None);
     hosts.go_on(0, None);
     hosts.go_on(0, None);
@@ -751,9 +674,9 @@ fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
     // It has one: opening again changes nothing.
     hosts.go_on(0, Some(None));
     assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
-    hosts.start_run(Mode::Kept, None, Some(None));
+    hosts.start_run(None, Some(None));
     assert_eq!(hosts.chats[1].issue.as_deref(), Some("is-2"));
-    hosts.start_run(Mode::Kept, None, Some(Some("is-1".into())));
+    hosts.start_run(None, Some(Some("is-1".into())));
     assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-1"));
     hosts.check();
     hosts.restart();
@@ -768,39 +691,38 @@ fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
 fn the_first_message_in_the_main_chat_makes_no_issue() {
     let mut hosts = Hosts::new();
     hosts.write_to_main(
-        Mode::Kept,
         Writer::Person,
         "Hey, I want you to do an audit of the last 24h of changes.",
     );
     assert!(book().started.is_empty(), "{:?}", book().started);
     hosts.check();
-    hosts.write_to_main(Mode::Kept, Writer::Heiko, "The landing finished.");
+    hosts.write_to_main(Writer::Heiko, "The check finished.");
     hosts.check();
     hosts.restart();
-    hosts.write_to_main(Mode::Kept, Writer::Person, "And the day before?");
+    hosts.write_to_main(Writer::Person, "And the day before?");
     hosts.check();
     assert!(book().started.is_empty());
 }
 
-/// With no plugin that keeps issues, a run works on the issue it was
-/// started on, or on none.
+/// Reads and restarts leave unassigned sessions alone.
 #[test]
-fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
+fn only_explicit_assignments_notify_the_tracker() {
     let mut hosts = Hosts::new();
-    hosts.say_to_main(Mode::Nothing);
-    hosts.start_run(Mode::Nothing, None, None);
-    hosts.start_run(Mode::Nothing, Some("is-7a20".into()), None);
-    hosts.start_run(Mode::Nothing, None, None);
+    hosts.say_to_main();
+    hosts.start_run(None, None);
+    hosts.start_run(Some("is-7a20".into()), None);
+    hosts.start_run(None, None);
     let issues: Vec<Option<&str>> = hosts
         .chats
         .iter()
         .map(|chat| chat.issue.as_deref())
         .collect();
     assert_eq!(issues, [None, Some("is-7a20"), None]);
+    assert_eq!(book().started.len(), 1);
     hosts.check();
     hosts.restart();
     hosts.check();
-    hosts.say_to_main(Mode::Kept);
+    hosts.say_to_main();
     assert_eq!(hosts.main.issue, None);
     hosts.check();
 }

@@ -42,9 +42,9 @@ local function demo_run()
 			end)
 		end)
 	end
-	local function start(at, name, id, parent)
+	local function start(at, name, id)
 		run:at("2026-11-05T" .. at .. ":00Z")
-		t.equal(run:started({ run = name, issue = id, parent = parent, text = "Work on " .. id .. "." }), id)
+		t.equal(run:started({ run = name, issue = id, text = "Work on " .. id .. "." }), id)
 	end
 	-- `name` ships pull requests (moving its issue to In review).
 	local function ship_prs(at, name, prs)

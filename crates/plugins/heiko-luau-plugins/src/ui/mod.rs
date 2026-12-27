@@ -343,6 +343,7 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::CONVERSATIONS,
                 heiko_ui_plugin::services::names::AGENT_NAME,
+                heiko_ui_plugin::services::names::ISSUE_LINK,
                 heiko_ui_plugin::services::names::AGENTS,
                 // Each turn's commit, for `turn_end` (ADR 0050, gap L).
                 heiko_ui_plugin::services::names::TURN_HOOKS,

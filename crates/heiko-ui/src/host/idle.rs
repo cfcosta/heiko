@@ -522,7 +522,7 @@ impl Host {
                 stored_start(&self.store, &run.0).await.ok_or_else(|| {
                     anyhow::anyhow!("No record for {}", run.0)
                 })?,
-                None,
+                issues::Tracking::Linked,
             )
         };
         let ctx = registered.run(&choice, Services::default());

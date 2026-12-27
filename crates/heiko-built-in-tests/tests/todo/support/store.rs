@@ -44,13 +44,10 @@ pub enum Op {
         id: Option<String>,
         title: String,
     },
-    /// heiko tells of the run `run`: on `issue`, as a fork of `parent`,
-    /// or with neither.
+    /// The session assignment is idempotent.
     Started {
         run: String,
         issue: Option<String>,
-        parent: Option<String>,
-        text: String,
     },
     /// The step's run proposes a move of `id`, or of its own issue.
     Propose {
@@ -139,15 +136,9 @@ impl Step {
             Op::Open { id: None, title } => {
                 tool("issue_open", json!({ "title": title }))
             }
-            Op::Started {
-                run,
-                issue,
-                parent,
-                text,
-            } => (
-                Hook::RunStarted,
-                json!({ "run": run, "issue": issue, "parent": parent, "text": text, "repo": "home" }),
-            ),
+            Op::Started { run, issue } => {
+                (Hook::RunStarted, json!({"run":run,"issue":issue}))
+            }
             Op::Propose { id, to, reason } => {
                 let mut args = json!({ "to": to, "reason": reason });
                 if let Some(id) = id {
@@ -653,25 +644,15 @@ impl Store {
                 self.save(issue, now);
                 self.settle();
             }
-            Op::Started {
-                run,
-                issue,
-                parent,
-                text: asked,
-            } => {
+            Op::Started { run, issue } => {
                 if let Some(had) = self.of_run(run) {
                     return Self::answered(answer, &had);
                 }
-                let id = parent
-                    .as_deref()
-                    .and_then(|parent| self.of_run(parent))
-                    .or_else(|| {
-                        issue.clone().filter(|id| self.issues.contains_key(id))
-                    });
+                let id =
+                    issue.clone().filter(|id| self.issues.contains_key(id));
                 let Some(id) = id else {
                     // It starts on no issue: none is made, and none is
                     // answered (ADR 0075).
-                    let _ = asked;
                     return match answer {
                         Ok(said) if !said.is_null() => Err(()),
                         _ => Ok(()),
@@ -1031,13 +1012,9 @@ pub fn draw_step(tc: &TestCase, model: &Store, now: &mut i64) -> Step {
         },
         7..=9 => {
             let named = tc.draw(gs::booleans()).then(&id);
-            let parent = (tc.draw(gs::integers::<u8>().max_value(3)) == 0)
-                .then(&started);
             Op::Started {
                 run: started(),
                 issue: named,
-                parent,
-                text: format!("asked {}", tc.draw(gs::integers::<u16>())),
             }
         }
         10..=12 => {

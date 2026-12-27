@@ -13,6 +13,8 @@ use std::{
 /// The names of the services the host offers ([`Services::offer`]),
 /// which a plugin declares to be given them.
 pub mod names {
+    /// Attach one local issue to an unassigned session.
+    pub const ISSUE_LINK: &str = "heiko.issue-link";
     /// A run's workspace ([`crate::WorkspaceDir`]).
     pub const WORKSPACE_DIR: &str = "heiko.workspace-dir";
     /// The repositories of a run's project, and those it works in

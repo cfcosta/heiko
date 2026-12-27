@@ -222,7 +222,10 @@ impl HostHalf for LuauPluginsHost {
         let luau = luau
             .with_stores(host.stores())
             .with_searches(host.searches())
-            .with_project(&run.project);
+            .with_project(&run.project)
+            .with_issue_link(
+                run.services.get::<heiko_ui_plugin::IssueLink>().cloned(),
+            );
         // What their tools read, relative to the run's workspace, and
         // the blobs they keep (`uses.files`).
         let workspace = run
@@ -634,18 +637,16 @@ impl HostHalf for LuauPluginsHost {
         host.project_data(project.id.as_str()).await
     }
 
-    /// The issue the first Luau plugin with a `run_started` gives the
-    /// run, on its store in `project` (ADR 0075).
     async fn run_started(
         &self,
         host: &Self::Host,
         project: &ProjectCtx,
         started: &heiko_ui_plugin::RunStarted,
         _cx: &ScopedHostCx,
-    ) -> Option<String> {
+    ) {
         host.knows_project(project);
-        let started = serde_json::to_value(started).ok()?;
-        host.run_started(project.id.as_str(), started).await
+        host.run_started(project.id.as_str(), serde_json::json!(started))
+            .await;
     }
 
     async fn run_landed(

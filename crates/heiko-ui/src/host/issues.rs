@@ -5,89 +5,73 @@ use heiko_ui_plugin::{RunLanded, RunStarted};
 
 use super::*;
 
-/// How long a run that ended waits for the host to say its issue.
-const NAMING: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Says a run's issue to the run, once the host knows it: the run
-/// records it ([`Named`]).
-pub(super) struct Naming(tokio::sync::watch::Sender<Option<Option<String>>>);
-
-/// A run's end of a [`Naming`]: its issue, once the host said it.
+/// Only the tracker may attach a new issue. An explicit assignment
+/// is already part of the host record when the first input is stored.
 #[derive(Clone)]
-pub(super) struct Named(tokio::sync::watch::Receiver<Option<Option<String>>>);
-
-impl Naming {
-    pub(super) fn new() -> (Self, Named) {
-        let (naming, named) = tokio::sync::watch::channel(None);
-        (Self(naming), Named(named))
-    }
-
-    /// The run works on `issue`, or on none.
-    pub(super) fn say(self, issue: Option<String>) {
-        self.0.send_replace(Some(issue));
-    }
+pub(super) enum Tracking {
+    Notify(Box<Assignment>),
+    Open(heiko_ui_plugin::IssueLink),
+    Linked,
 }
 
-impl Named {
-    /// What the host said so far: the issue, or that there is none.
-    pub(super) fn now(&self) -> Option<Option<String>> {
-        self.0.borrow().clone()
-    }
-
-    /// [`Self::now`], once the host said it; no issue when it never
-    /// does.
-    pub(super) async fn wait(&mut self) -> Option<Option<String>> {
-        let said = self.0.wait_for(|said| said.is_some());
-        match tokio::time::timeout(NAMING, said).await {
-            Ok(Ok(said)) => said.clone(),
-            _ => Some(None),
-        }
-    }
-}
-
-/// Asks the plugins which issue a run of one project works on by now
-/// ([`heiko_ui_plugin::HostHalf::run_started`], naming none): the one
-/// its agent opened, or none yet. A plugin that keeps issues answers
-/// the same for the same run however often, and makes nothing.
 #[derive(Clone)]
-pub(super) struct Asker {
+pub(super) struct Assignment {
     hosted: Vec<crate::hosted::Hosted>,
     project: heiko_ui_plugin::ProjectCtx,
     cx: heiko_ui_plugin::UnscopedHostCx,
-    repo: String,
+    issue: String,
 }
 
-impl Asker {
-    /// The issue `run` works on by now, if a plugin says it has one.
-    pub(super) async fn ask(&self, run: &RunId) -> Option<String> {
-        let asked = RunStarted {
-            run: run.clone(),
-            issue: None,
-            parent: None,
-            text: String::new(),
-            repo: self.repo.clone(),
-        };
-        crate::hosted::run_started(
-            &self.hosted,
-            &self.project,
-            &asked,
-            &self.cx,
-        )
-        .await
+#[async_trait]
+impl PluginRun for Tracking {
+    async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
+        match self {
+            Self::Notify(assignment)
+                if matches!(event, RunEvent::TurnStart { .. }) =>
+            {
+                let started = RunStarted {
+                    run: ctx.run.clone(),
+                    issue: assignment.issue.clone(),
+                };
+                for hosted in &assignment.hosted {
+                    hosted
+                        .plugin
+                        .run_started(
+                            &hosted.state,
+                            &assignment.project,
+                            &started,
+                            &assignment.cx,
+                        )
+                        .await;
+                }
+            }
+            Self::Open(link)
+                if matches!(
+                    event,
+                    RunEvent::ToolEnd { .. }
+                        | RunEvent::TurnEnd { .. }
+                        | RunEvent::RunEnd { .. }
+                ) =>
+            {
+                let Some(record) = link.assignment() else {
+                    return;
+                };
+                // A failed projection stays pending until the next boundary.
+                if let Err(error) = ctx.record(record).await {
+                    eprintln!(
+                        "{}'s issue was not recorded: {error}",
+                        ctx.run.0
+                    );
+                    return;
+                }
+                ctx.report(serde_json::json!(record));
+            }
+            _ => return,
+        }
+        *self = Self::Linked;
     }
 }
 
-/// How a run comes by its issue, for the run to record it
-/// ([`repos::TagOnce`]): what the host says as it starts, when it is
-/// starting, then, while it has none, what the plugins say as each of
-/// its steps ends.
-#[derive(Clone)]
-pub(super) struct Finding {
-    pub(super) named: Option<Named>,
-    pub(super) asker: Asker,
-}
-
-/// The id of the issue the stored run `run` recorded, if it did.
 pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<String> {
     stored_start(store, run).await?.issue
 }
@@ -107,52 +91,25 @@ impl Host {
         Some(issue)
     }
 
-    /// What asks the plugins which issue a run of `repo`'s project works
-    /// on by now.
-    pub(super) fn asker(&self, session: &heiko_ui_plugin::RunCtx) -> Asker {
-        Asker {
-            hosted: self.hosted.clone(),
-            project: session.project.clone(),
-            cx: self.host_cx(),
-            repo: session
-                .checkout()
-                .map(|repo| repo.name.clone())
-                .unwrap_or_default(),
-        }
-    }
-
-    /// A plugin may attach work during startup. Preserve any explicit
-    /// issue if no plugin answers.
-    pub(super) async fn name_issue(
+    pub(super) fn tracking(
         &self,
-        run: &RunId,
-        session: &heiko_ui_plugin::RunCtx,
-        given: Option<String>,
-        text: &str,
-    ) -> Option<String> {
-        let started = RunStarted {
-            run: run.clone(),
-            issue: given.clone(),
-            parent: None,
-            text: text.to_owned(),
-            repo: session
-                .checkout()
-                .map(|repo| repo.name.clone())
-                .unwrap_or_default(),
-        };
-        let project = session.project.clone();
-        let answered = crate::hosted::run_started(
-            &self.hosted,
-            &project,
-            &started,
-            &self.host_cx(),
-        )
-        .await;
-        let issue = answered.or(given)?;
-        self.session(run, |session| session.issue = Some(issue.clone()));
-        // What the plugin keeps of the project changed.
-        self.catalog_changed();
-        Some(issue)
+        run: &mut heiko_ui_plugin::RunCtx,
+        issue: Option<&str>,
+    ) -> Tracking {
+        match issue {
+            Some(issue) => Tracking::Notify(Box::new(Assignment {
+                hosted: self.hosted.clone(),
+                project: run.project.clone(),
+                cx: self.host_cx(),
+                issue: issue.to_owned(),
+            })),
+            None => {
+                let link = heiko_ui_plugin::IssueLink::default();
+                run.services = std::mem::take(&mut run.services)
+                    .offer(names::ISSUE_LINK, link.clone());
+                Tracking::Open(link)
+            }
+        }
     }
 
     /// Fails unless `project`'s issues (as its plugins keep them) have
