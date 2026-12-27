@@ -510,3 +510,48 @@ fn oversized_lines_never_publish_a_partial_event() {
     decoder.push_frames(b"data: x\ndata: much longer");
     assert_eq!(decoder.finish(), None);
 }
+
+#[test]
+fn every_split_preserves_ids_retries_empty_fields_and_overflow_recovery() {
+    // Include a codepoint split inside the BOM and inside a field value,
+    // and a CR/LF split across an empty chunk. A single oversized line
+    // and many small data lines must each produce exactly one rejection.
+    let wire = concat!(
+        "\u{feff}id: α\rretry: 42\r\nevent: pong\n: comment\r",
+        "data:\ndata: café\rdata\r\r\n",
+        "id: bad\0value\nretry: -1\ndata: abcdefghijkl\n\n",
+        "data: abcdefghi\ndata: ghijklm\n\n",
+        "data: 1234567890\r\r",
+        "id:\ndata: 🍵\n\ndata: tail",
+    )
+    .as_bytes();
+    let event = |event: Option<&str>, data: &str, id: &str| {
+        SseFrame::Event(SseEvent {
+            event: event.map(str::to_owned),
+            data: data.to_owned(),
+            id: Some(id.to_owned()),
+        })
+    };
+    let expected = [
+        event(Some("pong"), "\ncafé\n", "α"),
+        SseFrame::TooLarge,
+        SseFrame::TooLarge,
+        event(None, "1234567890", "α"),
+        event(None, "🍵", ""),
+    ];
+    for cut in 0..=wire.len() {
+        let mut decoder = SseDecoder::with_limit(Some("seed".into()), 16);
+        let frames = [&wire[..cut], &[], &wire[cut..]]
+            .into_iter()
+            .flat_map(|slice| decoder.push_frames(slice))
+            .collect::<Vec<_>>();
+        assert_eq!(frames, expected, "cut {cut}");
+        assert_eq!(decoder.last_id(), Some(""));
+        assert_eq!(decoder.retry(), Some(std::time::Duration::from_millis(42)));
+        assert_eq!(
+            decoder.finish().map(SseFrame::Event),
+            Some(event(None, "tail", ""))
+        );
+        assert!(decoder.finish().is_none());
+    }
+}

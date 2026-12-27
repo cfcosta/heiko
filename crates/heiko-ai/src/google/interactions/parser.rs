@@ -66,6 +66,7 @@ impl InteractionsParser {
     }
 
     /// Feeds raw HTTP response bytes and returns all resulting events.
+    #[inline]
     pub fn feed(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
         while !self.finished {
@@ -553,6 +554,7 @@ impl InteractionsParser {
 }
 
 impl SseParser for InteractionsParser {
+    #[inline]
     fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
         self.feed(bytes)
     }

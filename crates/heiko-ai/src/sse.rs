@@ -89,14 +89,15 @@ impl SseDecoder {
 
     /// Feeds raw bytes and returns every complete [`SseEvent`] (dropping
     /// oversized frames when a limit is configured).
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
-        self.push_frames(bytes)
-            .into_iter()
-            .filter_map(|frame| match frame {
-                SseFrame::Event(ev) => Some(ev),
-                SseFrame::TooLarge => None,
-            })
-            .collect()
+    #[inline]
+    pub fn push(&mut self, mut bytes: &[u8]) -> Vec<SseEvent> {
+        let mut events = Vec::new();
+        while let Ok(Some(frame)) = self.next_frame(&mut bytes, false) {
+            if let SseFrame::Event(event) = frame {
+                events.push(event);
+            }
+        }
+        events
     }
 
     /// Feeds raw bytes, reporting an overflow once at the end of its block.
@@ -126,52 +127,86 @@ impl SseDecoder {
     // One event at a time so a terminal can stop parsing a large HTTP chunk.
     // Feed readers recover at a blank line. Inference fails immediately,
     // including when the peer never sends another line ending.
+    #[inline]
     fn next_frame(
         &mut self,
         bytes: &mut &[u8],
         strict: bool,
     ) -> Result<Option<SseFrame>, &'static str> {
-        while let Some((&byte, rest)) = bytes.split_first() {
-            *bytes = rest;
-            if std::mem::take(&mut self.after_cr) && byte == b'\n' {
+        while !bytes.is_empty() {
+            if std::mem::take(&mut self.after_cr) && bytes[0] == b'\n' {
+                *bytes = &bytes[1..];
                 continue;
             }
-            if byte == b'\n' || byte == b'\r' {
-                self.after_cr = byte == b'\r';
-                if std::mem::take(&mut self.skipping) {
-                    self.too_large = true;
-                    self.saw_line = true;
-                } else if self.line.is_empty() {
-                    self.saw_line = true;
-                    if let Some(frame) = self.dispatch() {
-                        return Ok(Some(frame));
-                    }
-                } else {
-                    let mut line = std::mem::take(&mut self.line);
-                    if strict {
-                        self.process_line(
-                            std::str::from_utf8(&line)
-                                .map_err(|_| "Invalid UTF-8 in SSE stream")?,
-                        );
-                    } else {
-                        self.process_line(&String::from_utf8_lossy(&line));
-                    }
-                    line.clear();
-                    self.line = line;
-                }
-            } else if !self.skipping {
-                if self.max_frame.is_some_and(|max| self.line.len() >= max) {
-                    self.line.clear();
-                    self.skipping = true;
-                } else {
-                    self.line.push(byte);
-                }
+            // Borrow complete lines. Only a line spanning chunks needs
+            // the scratch buffer. Check the limit before extending it.
+            // A scalar scan costs less than setting up a vector search
+            // for a fragment shorter than a single SIMD register.
+            let end = if bytes.len() < 16 {
+                bytes.iter().position(|b| matches!(b, b'\r' | b'\n'))
+            } else {
+                memchr::memchr2(b'\r', b'\n', bytes)
             }
-            if strict && (self.skipping || self.too_large) {
+            .unwrap_or(bytes.len());
+            let (part, rest) = bytes.split_at(end);
+            if self
+                .max_frame
+                .is_some_and(|max| self.line.len() + part.len() > max)
+            {
+                if strict {
+                    return Err("SSE event exceeded the byte limit");
+                }
+                self.line.clear();
+                self.skipping = true;
+            }
+            let Some((&separator, tail)) = rest.split_first() else {
+                *bytes = &[];
+                if !self.skipping {
+                    if let [byte] = part {
+                        self.line.push(*byte);
+                    } else {
+                        self.line.extend_from_slice(part);
+                    }
+                }
+                return Ok(None);
+            };
+            *bytes = tail;
+            self.after_cr = separator == b'\r';
+            if std::mem::take(&mut self.skipping) {
+                self.too_large = true;
+                self.saw_line = true;
+            } else if self.line.is_empty() && part.is_empty() {
+                self.saw_line = true;
+                if let Some(frame) = self.dispatch() {
+                    return Ok(Some(frame));
+                }
+            } else if self.line.is_empty() {
+                self.process_bytes(part, strict)?;
+            } else {
+                let mut line = std::mem::take(&mut self.line);
+                line.extend_from_slice(part);
+                self.process_bytes(&line, strict)?;
+                line.clear();
+                self.line = line;
+            }
+            if strict && self.too_large {
                 return Err("SSE event exceeded the byte limit");
             }
         }
         Ok(None)
+    }
+
+    fn process_bytes(
+        &mut self,
+        bytes: &[u8],
+        strict: bool,
+    ) -> Result<(), &'static str> {
+        match std::str::from_utf8(bytes) {
+            Ok(line) => self.process_line(line),
+            Err(_) if strict => return Err("Invalid UTF-8 in SSE stream"),
+            Err(_) => self.process_line(&String::from_utf8_lossy(bytes)),
+        }
+        Ok(())
     }
 
     fn process_line(&mut self, line: &str) {
@@ -198,6 +233,7 @@ impl SseDecoder {
                 {
                     self.too_large = true;
                 } else {
+                    self.data.reserve(value.len() + 1);
                     self.data.push_str(value);
                     self.data.push('\n');
                 }
@@ -241,6 +277,7 @@ impl JsonEvents {
         Self(SseDecoder::with_limit(None, 16 * 1024 * 1024))
     }
 
+    #[inline]
     pub(crate) fn next(
         &mut self,
         bytes: &mut &[u8],

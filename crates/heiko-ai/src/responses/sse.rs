@@ -38,6 +38,7 @@ impl SseResponsesParser {
         }
     }
 
+    #[inline]
     pub fn push(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
         while !self.processor.is_finished() {
@@ -98,6 +99,7 @@ impl SseParser for SseResponsesParser {
         self.refusal.take()
     }
 
+    #[inline]
     fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
         Self::push(self, bytes)
     }

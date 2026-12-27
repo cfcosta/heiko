@@ -27,6 +27,7 @@ hyper-util = { version = "0.1.21", features = [
   "tokio",
 ] }
 jiff = { workspace = true, default-features = false, features = ["alloc"] }
+memchr = "2.8.3"
 minicbor.workspace = true
 # ID-token signatures; already built for rustls.
 ring = "0.17.14"
