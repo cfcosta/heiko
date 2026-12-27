@@ -48,11 +48,6 @@ pub(super) async fn stored_view(
     )
     .started(started(&record.created_at));
     let start = stored_start(store, &record.id).await;
-    if let Some(start) = &start {
-        view.project = start.owner.scope();
-        view.repos = start.checkout.iter().cloned().collect();
-    }
-    view.issue = super::issues::stored_issue(store, &record.id).await;
     let plugin_cost = store
         .plugin_costs(&record.id)
         .await?
@@ -72,14 +67,13 @@ pub(super) async fn stored_view(
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
-    // The plan it started with, as it showed live.
     if let Some(start) = start {
-        view.set_base_plan(
-            &record.model,
-            start.effort.as_deref().unwrap_or("medium"),
-            start.access.as_deref().unwrap_or_default(),
-            start.workspace.as_deref(),
-        );
+        view.project = start.origin.owner.scope();
+        view.repos = start.origin.checkout.into_iter().collect();
+        view.issue = start.issue;
+        if let Some(plan) = start.plan {
+            view.set_base_plan(&plan);
+        }
     }
     view.ending = record
         .ending

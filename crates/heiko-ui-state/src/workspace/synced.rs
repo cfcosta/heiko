@@ -174,7 +174,7 @@ impl Synced {
             return false;
         };
         let mut view = self.runs.remove(at);
-        view.switch_model(&resume.model.model, resume.model.effort.label());
+        view.set_base_plan(&resume.plan);
         if self.crdt.is_closed(run) != Some(true) {
             self.closed.remove(run);
         }

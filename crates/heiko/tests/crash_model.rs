@@ -1623,16 +1623,14 @@ fn check(machine: &mut Machine) {
                     .plugin_entries(&record.id, heiko_ui_plugin::HOST_RECORD),
             )
             .unwrap();
-        for (_, body) in entries {
-            let Ok(heiko_ui_plugin::HostEntry::Session(tag)) =
-                serde_json::from_str::<heiko_ui_plugin::HostEntry>(&body)
-            else {
-                continue;
-            };
-            let Some(dir) = tag.workspace else { continue };
-            // Each repository has its own workspaces: the name is one
-            // of its home's.
-            let home = tag.checkout.as_ref().map(|id| id.0.as_str());
+        if !entries.is_empty() {
+            let tag = heiko_ui_plugin::HostRecord::of(
+                entries.iter().map(|(_, body)| body.as_str()),
+            )
+            .expect("each session has one valid origin");
+            let Some(plan) = tag.plan else { continue };
+            let dir = plan.workspace;
+            let home = tag.origin.checkout.as_ref().map(|id| id.0.as_str());
             let name = format!(
                 "{}/{}",
                 home.unwrap_or_default(),

@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{Catalog, Project, Repo},
-    models::ModelChoice,
     pull_request::{PrState, PullRequest},
     setup::SetupUpdate,
     view::RunView,
@@ -31,7 +30,7 @@ pub struct Resumption {
     #[n(0)]
     pub run: RunId,
     #[n(1)]
-    pub model: ModelChoice,
+    pub plan: heiko_ui_plugin::SessionPlan,
     #[n(2)]
     pub input: Input,
 }

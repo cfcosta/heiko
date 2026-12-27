@@ -286,67 +286,34 @@ impl RunView {
         }
     }
 
-    /// The plan a run starts with: its model and effort, what it reaches
-    /// models through, and the workspace it works in, which also gets a
-    /// line in the plugin list. A live run and its stored view both show
-    /// it.
-    pub fn set_base_plan(
-        &mut self,
-        model: &str,
-        effort: &str,
-        access: &str,
-        workspace: Option<&str>,
-    ) {
+    /// The accepted plan is projected the same way on launch, resume
+    /// and restart. A private directory has no VCS status.
+    pub fn set_base_plan(&mut self, plan: &heiko_ui_plugin::SessionPlan) {
+        self.model.clone_from(&plan.choice.model);
+        self.context.window = plan.window;
+        let checkout = !self.repos.is_empty();
         let field = |name: &str, value: &str, set_by: Option<&str>| PlanField {
             name: name.into(),
             value: value.into(),
             set_by: set_by.map(str::to_owned),
         };
         self.plan = vec![
-            field("model", model, None),
-            field("reasoning", effort, None),
-            field("access", access, None),
+            field("model", &plan.choice.model, None),
+            field("reasoning", plan.choice.effort.label(), None),
+            field("access", &plan.access, None),
             field(
                 "workspace",
-                workspace.unwrap_or_default(),
-                workspace.map(|_| "workspace"),
+                &plan.workspace,
+                checkout.then_some("workspace"),
             ),
         ];
         self.plugins.retain(|status| status.name != "workspace");
-        if workspace.is_some() {
+        if checkout {
             self.plugins.push(PluginStatus {
                 name: "workspace".into(),
                 state: "a commit per turn".into(),
                 tone: heiko_ui_data::theme::Tone::Quiet,
             });
-        }
-    }
-
-    /// Goes on on `model` at `effort`: the plan says so, and the context
-    /// window is the new model's. A chat can change model between
-    /// messages; the conversation carries over.
-    pub fn switch_model(&mut self, model: &str, effort: &str) {
-        self.model = model.to_owned();
-        // A run read back from the store has no plan yet: its fields are
-        // added, so the choice is still there for the next message.
-        for (name, value) in [("reasoning", effort), ("model", model)] {
-            match self.plan.iter_mut().find(|field| field.name == name) {
-                Some(field) => {
-                    field.value = value.to_owned();
-                    field.set_by = None;
-                }
-                None => self.plan.insert(
-                    0,
-                    PlanField {
-                        name: name.into(),
-                        value: value.to_owned(),
-                        set_by: None,
-                    },
-                ),
-            }
-        }
-        if let Some(found) = heiko_ai::model::find(model) {
-            self.context.window = Some(found.context_window);
         }
     }
 

@@ -572,7 +572,12 @@ mod tests {
         let mut headless = headless_with(&run);
         headless.apply(&HostUpdate::Resumed(Box::new(Resumption {
             run: run.clone(),
-            model: heiko_ui_state::models::ModelChoice::default(),
+            plan: heiko_ui_plugin::SessionPlan {
+                choice: heiko_ui_state::models::ModelChoice::default(),
+                window: Some(2048),
+                access: "local".into(),
+                workspace: "here".into(),
+            },
             input: Input::Heiko("Check the build.".into()),
         })));
         assert_eq!(
@@ -1184,8 +1189,7 @@ mod tests {
                         "resumed",
                         HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            model: ModelChoice::new("gpt-6", Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High)),
-                            input: Input::Person {
+                            plan: heiko_ui_plugin::SessionPlan{choice:ModelChoice::new("gpt-6", Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High)),window:Some(2048),access:"local".into(),workspace:"here".into()},input: Input::Person {
                                 prompt: format!("follow-up {step}"),
                                 pictures: vec![Picture {
                                     key: Picture::key_for_bytes(b"pic"),
@@ -1224,7 +1228,12 @@ mod tests {
                         "heiko turn",
                         HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            model: ModelChoice::default(),
+                            plan: heiko_ui_plugin::SessionPlan {
+                                choice: ModelChoice::default(),
+                                window: Some(2048),
+                                access: "local".into(),
+                                workspace: "here".into(),
+                            },
                             input: Input::Heiko(format!("Check status {step}")),
                         })),
                     );
@@ -1251,7 +1260,12 @@ mod tests {
                         } else {
                             HostUpdate::Resumed(Box::new(Resumption {
                                 run: main_id.clone(),
-                                model: ModelChoice::default(),
+                                plan: heiko_ui_plugin::SessionPlan {
+                                    choice: ModelChoice::default(),
+                                    window: Some(2048),
+                                    access: "local".into(),
+                                    workspace: "here".into(),
+                                },
                                 input: Input::Background(ended),
                             }))
                         },
@@ -1586,12 +1600,17 @@ mod tests {
             "resume r1",
             HostUpdate::Resumed(Box::new(Resumption {
                 run: r1.clone(),
-                model: ModelChoice::new(
-                    "gpt-6",
-                    Effort::Exact(
-                        heiko_ai::responses::request::ReasoningEffort::High,
+                plan: heiko_ui_plugin::SessionPlan {
+                    choice: ModelChoice::new(
+                        "gpt-6",
+                        Effort::Exact(
+                            heiko_ai::responses::request::ReasoningEffort::High,
+                        ),
                     ),
-                ),
+                    window: Some(2048),
+                    access: "local".into(),
+                    workspace: "here".into(),
+                },
                 input: Input::Person {
                     prompt: "next turn".into(),
                     pictures: Vec::new(),

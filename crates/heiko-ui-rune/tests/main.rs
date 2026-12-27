@@ -542,7 +542,12 @@ fn steering_messages_unread_at_stop_follow_the_host() {
     state.apply_host_update(
         &HostUpdate::Resumed(Box::new(heiko_ui_state::update::Resumption {
             run: run.clone(),
-            model: ModelChoice::default(),
+            plan: heiko_ui_plugin::SessionPlan {
+                choice: ModelChoice::default(),
+                window: Some(2048),
+                access: "local".into(),
+                workspace: "here".into(),
+            },
             input: heiko_ui_state::update::Input::Person {
                 prompt: "same words\n\nsame words".into(),
                 pictures: Vec::new(),

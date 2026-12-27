@@ -515,15 +515,7 @@ impl Host {
         let agent = {
             let base =
                 self.base.clone().instructions(registered.instructions());
-            for_model(
-                base,
-                &choice,
-                window,
-                stored_start(&self.store, &run.0).await.ok_or_else(|| {
-                    anyhow::anyhow!("No record for {}", run.0)
-                })?,
-                issues::Tracking::Linked,
-            )
+            for_model(base, &choice, window)
         };
         let ctx = registered.run(&choice, Services::default());
         let agent = registered.agent_plugins(agent, &ctx).await?;

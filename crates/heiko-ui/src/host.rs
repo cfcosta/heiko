@@ -39,6 +39,8 @@ use heiko_ui_plugin::{
     ProjectId,
     RepoId,
     Services,
+    SessionOrigin,
+    SessionPlan,
     services::names,
     vcs::{LocalFolder, Open, Remote, Repository, Updated},
 };
@@ -52,14 +54,7 @@ use crate::{
     pull_request::PrState,
     setup::{CloneState, RepoClone, SetupUpdate},
     update::{HostUpdate, Input, Resumption},
-    view::{
-        ContextWindow,
-        Ending,
-        HEIKO_MESSAGE_RECORD,
-        Picture,
-        RunView,
-        Stored,
-    },
+    view::{Ending, HEIKO_MESSAGE_RECORD, Picture, RunView, Stored},
     workspace::{AddTo, WorkspaceEvent},
 };
 
@@ -104,16 +99,8 @@ impl Saving {
     }
 }
 
-/// `base` on `choice`: its model, context window, and effort (auto leaves
-/// it to a plugin, such as heiko-reasoning), recording how it started
-/// (`start`, whose effort is `choice`'s).
-fn for_model(
-    base: Agent,
-    choice: &ModelChoice,
-    window: Option<u64>,
-    start: HostRecord,
-    tracking: issues::Tracking,
-) -> Agent {
+/// Apply the fitted choice to a model invocation.
+fn for_model(base: Agent, choice: &ModelChoice, window: Option<u64>) -> Agent {
     let mut agent = base
         .model(&choice.model)
         .context_window(window)
@@ -121,13 +108,7 @@ fn for_model(
     if let Some(effort) = choice.effort.reasoning() {
         agent = agent.reasoning(effort);
     }
-    agent.plugin(RunTag(
-        HostRecord {
-            effort: Some(choice.effort.label().to_owned()),
-            ..start
-        },
-        tracking,
-    ))
+    agent
 }
 
 pub struct Host {
@@ -1156,20 +1137,27 @@ impl Host {
             }
             _ => heiko_ui_plugin::SessionOwner::Local(run.project.id.clone()),
         };
-        let start = HostRecord {
-            checkout: run.checkout.as_ref().map(|repo| repo.id.clone()),
+        let plan = SessionPlan {
+            choice: choice.clone(),
+            access: models.provider_label_for(&choice.model).to_owned(),
+            workspace: dir.display().to_string(),
+            window,
+        };
+        let tag = RunTag {
+            origin: SessionOrigin {
+                owner,
+                checkout: run.checkout.as_ref().map(|repo| repo.id.clone()),
+            },
             issue: issue.clone(),
-            access: Some(models.provider_label_for(&choice.model).to_owned()),
-            workspace: Some(dir.display().to_string()),
-            ..HostRecord::new(owner)
+            plan: plan.clone(),
+            tracking,
         };
         let agent = for_model(
             self.base.clone().instructions(instructions),
             choice,
             window,
-            start,
-            tracking,
         )
+        .plugin(tag)
         .working_dir(dir.clone());
         let agent = if is_external {
             agent
@@ -1187,7 +1175,7 @@ impl Host {
             run,
             workspace: dir,
             issue,
-            window,
+            plan,
         })
     }
 
@@ -1277,7 +1265,7 @@ impl Host {
             .await
             .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
         use heiko_ui_plugin::SessionOwner;
-        Ok(match (start.owner, start.checkout) {
+        Ok(match (start.origin.owner, start.origin.checkout) {
             (SessionOwner::Agent(id), None) => {
                 entering::Target::Agent(self.identity(id)?.into())
             }
@@ -1343,7 +1331,7 @@ impl Host {
             return Err(error);
         }
         let initial = built.registered.starting(&built.run).await;
-        Ok(self.view(id, &prompt, &built.run, choice, built.window, initial))
+        Ok(self.view(id, &prompt, &built.run, &built.plan, initial))
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1595,7 +1583,7 @@ impl Host {
         let resume = resume.map(|input| {
             Box::new(Resumption {
                 run: id.clone(),
-                model: choice.clone(),
+                plan: built.plan.clone(),
                 input,
             })
         });
@@ -1707,15 +1695,14 @@ impl Host {
         id: RunId,
         prompt: &Prompt,
         run: &heiko_ui_plugin::RunCtx,
-        choice: &ModelChoice,
-        window: Option<u64>,
+        plan: &SessionPlan,
         initial: Vec<(String, serde_json::Value)>,
     ) -> RunView {
         let mut view = RunView::new(
             id,
             crate::titles::placeholder(&prompt.text),
             "coder",
-            &choice.model,
+            &plan.choice.model,
         )
         .started("just now");
         view.project = run.project.id.clone();
@@ -1725,25 +1712,10 @@ impl Host {
             view.push_user(prompt.text.clone());
         }
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
-        // What plugins say as it starts.
-        let models = self.models();
-        view.context = ContextWindow {
-            window,
-            ..ContextWindow::default()
-        };
-        let dir = self
-            .session_of(&view.id)
-            .workspace
-            .map(|dir| dir.display().to_string());
         for (plugin, body) in initial {
             view.fold(&plugin, &body);
         }
-        view.set_base_plan(
-            &choice.model,
-            choice.effort.label(),
-            models.provider_label_for(&choice.model),
-            dir.as_deref(),
-        );
+        view.set_base_plan(plan);
         view
     }
 

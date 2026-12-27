@@ -19,7 +19,7 @@ pub(super) struct Built {
     pub(super) registered: hosted::Registered,
     pub(super) workspace: PathBuf,
     pub(super) issue: Option<String>,
-    pub(super) window: Option<u64>,
+    pub(super) plan: SessionPlan,
 }
 
 /// Resources granted to this session. A directory has no VCS hooks or

@@ -578,90 +578,78 @@ impl SessionOwner {
     }
 }
 
-/// Durable session origin, workspace and model choice.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Established before a session takes input and immutable afterwards.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HostRecord {
+pub struct SessionOrigin {
     pub owner: SessionOwner,
     pub checkout: Option<RepoId>,
-    /// The reasoning effort picked, as the plan says it: `auto`, `high`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    /// What the run reached models through: `ChatGPT plan`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access: Option<String>,
-    /// The directory of the workspace it worked in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    /// The session's issue at launch or the one it later attached.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issue: Option<String>,
 }
 
-/// A session starts before it can acquire a local issue. Tagged entries
-/// make a partial or corrupt launch impossible to mistake for an assignment.
+/// The actual model, limits and location used together for a turn.
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPlan {
+    #[n(0)]
+    pub choice: crate::choice::ModelChoice,
+    #[n(1)]
+    pub window: Option<u64>,
+    #[n(2)]
+    pub access: String,
+    #[n(3)]
+    pub workspace: String,
+}
+
+/// A session can be created empty. Only an accepted input activates it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostEntry {
-    Session(HostRecord),
+    Session(SessionOrigin),
+    Activated(SessionPlan),
     Assigned { issue: String },
 }
 
-impl HostRecord {
-    pub fn new(owner: SessionOwner) -> Self {
-        Self {
-            owner,
-            checkout: None,
-            effort: None,
-            access: None,
-            workspace: None,
-            issue: None,
-        }
-    }
+/// Read model of one session. The origin is required, a plan and an
+/// assignment can arrive separately.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRecord {
+    pub origin: SessionOrigin,
+    pub plan: Option<SessionPlan>,
+    pub issue: Option<String>,
+}
 
-    /// Fold the session's entries in order. Replaying an attachment is
-    /// harmless. A conflicting identity or assignment is not a session.
+impl HostRecord {
     pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let mut entries =
             bodies.into_iter().map(serde_json::from_str::<HostEntry>);
-        let HostEntry::Session(mut session) = entries.next()?.ok()? else {
+        let HostEntry::Session(origin) = entries.next()?.ok()? else {
             return None;
         };
-        if session
-            .issue
-            .as_deref()
-            .is_some_and(|id| id.trim().is_empty())
-        {
-            return None;
-        }
+        let mut plan = None;
+        let assigned = IssueLink::default();
         for entry in entries {
-            let issue = match entry.ok()? {
-                HostEntry::Session(later) => {
-                    if later.owner != session.owner
-                        || later.checkout != session.checkout
-                    {
-                        return None;
-                    }
-                    if let Some(dir) = later.workspace
-                        && session.workspace.get_or_insert_with(|| dir.clone())
-                            != &dir
-                    {
-                        return None;
-                    }
-                    later.issue
+            match entry.ok()? {
+                HostEntry::Session(_) => return None,
+                HostEntry::Activated(next) => plan = Some(next),
+                HostEntry::Assigned { issue } => {
+                    assigned.attach(&issue).ok()?
                 }
-                HostEntry::Assigned { issue } => Some(issue),
-            };
-            if let Some(issue) = issue {
-                if issue.trim().is_empty()
-                    || session.issue.as_ref().is_some_and(|id| id != &issue)
-                {
-                    return None;
-                }
-                session.issue = Some(issue);
             }
         }
-        Some(session)
+        Some(Self {
+            origin,
+            plan,
+            issue: assigned.assignment().map(str::to_owned),
+        })
     }
 }
 
@@ -1182,7 +1170,7 @@ impl ScopedHostCx {
 
     async fn runs_matching(
         &self,
-        matches: impl Fn(&HostRecord) -> bool,
+        matches: impl Fn(&SessionOrigin) -> bool,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
         Ok(self
             .records_everywhere(HOST_RECORD)

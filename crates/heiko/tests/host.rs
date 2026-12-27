@@ -162,6 +162,41 @@ fn a_stored_run_shows_the_plan_it_ran_with() {
     assert_eq!(workspace(stored), workspace(&live));
 }
 
+#[test]
+fn an_empty_chat_remembers_the_plan_of_its_latest_accepted_message() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("one"))
+        .turn(|t| t.text("two"));
+    let (host, mut events) = host(llm);
+    let chat = host.block_on(host.new_conversation(REPO)).unwrap();
+    for effort in [
+        Effort::Auto,
+        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High),
+    ] {
+        let choice = ModelChoice::new("gpt-5.5", effort);
+        host.block_on(host.resume(&chat.id, "continue", &choice))
+            .unwrap();
+        finish_run(&host, &mut events, &chat.id);
+        let stored = host
+            .block_on(host.history())
+            .unwrap()
+            .into_iter()
+            .find(|view| view.id == chat.id)
+            .unwrap();
+        let field = |name| {
+            &stored
+                .plan
+                .iter()
+                .find(|field| field.name == name)
+                .unwrap()
+                .value
+        };
+        assert_eq!(field("model"), &choice.model);
+        assert_eq!(field("reasoning"), effort.label());
+        assert!(!field("workspace").is_empty());
+    }
+}
+
 /// A PNG of `n`×1 pixels: a different image for each `n`.
 fn png(n: u32) -> heiko_ai::message::ImageContent {
     use base64::Engine as _;

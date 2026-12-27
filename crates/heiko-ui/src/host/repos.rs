@@ -3,11 +3,14 @@
 
 use super::*;
 
-/// An assignment known at launch is atomic with the first input.
-pub(super) struct RunTag(
-    pub(super) HostRecord,
-    pub(super) super::issues::Tracking,
-);
+/// The first accepted input binds a new session. Later inputs can only
+/// record their plan, including a model change on resume.
+pub(super) struct RunTag {
+    pub(super) origin: SessionOrigin,
+    pub(super) plan: SessionPlan,
+    pub(super) issue: Option<String>,
+    pub(super) tracking: super::issues::Tracking,
+}
 
 #[async_trait]
 impl Plugin for RunTag {
@@ -20,15 +23,27 @@ impl Plugin for RunTag {
         plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        plan.record_with_input(serde_json::to_value(
-            heiko_ui_plugin::HostEntry::Session(self.0.clone()),
-        )?);
-        Ok(Box::new(self.1.clone()))
+        use heiko_ui_plugin::HostEntry;
+        if plan.records().is_empty() {
+            plan.record_with_input(serde_json::to_value(HostEntry::Session(
+                self.origin.clone(),
+            ))?);
+            if let Some(issue) = &self.issue {
+                plan.record_with_input(serde_json::to_value(
+                    HostEntry::Assigned {
+                        issue: issue.clone(),
+                    },
+                )?);
+            }
+        }
+        plan.record_with_input(serde_json::to_value(HostEntry::Activated(
+            self.plan.clone(),
+        ))?);
+        Ok(Box::new(self.tracking.clone()))
     }
 }
 
-/// How a stored run started, if it recorded it, with every repository
-/// it works in by now.
+/// The origin and current plan of a persisted session.
 pub(super) async fn stored_start(
     store: &Store,
     run: &str,
@@ -377,13 +392,16 @@ impl Host {
         {
             let record = stored_start(&self.store, &run.0).await;
             anyhow::ensure!(
-                record.is_some_and(|record| record.owner == owner),
+                record.is_some_and(|record| record.origin.owner == owner),
                 "conversation {run} does not belong to {agent}"
             );
             return Ok((run, None));
         }
         let view = self
-            .new_conversation_with_record(HostRecord::new(owner))
+            .new_conversation_with_record(SessionOrigin {
+                owner,
+                checkout: None,
+            })
             .await?;
         Ok((view.id.clone(), Some(view)))
     }
@@ -401,7 +419,7 @@ impl Host {
 
     pub(super) async fn new_conversation_with_record(
         &self,
-        record: HostRecord,
+        record: SessionOrigin,
     ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
         let model = self.default_model();
@@ -460,7 +478,7 @@ impl Host {
             Some(id) => id,
             None => stored_start(&self.store, &run.0)
                 .await
-                .and_then(|start| start.checkout)
+                .and_then(|start| start.origin.checkout)
                 .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?,
         };
         self.checkout_by_id(&id)
@@ -489,7 +507,7 @@ impl Host {
     /// What a run that starts in the repository `repo` records of where
     /// it works: the project the repository is in now, and the
     /// repository as its home.
-    fn record_for(&self, repo: &str) -> anyhow::Result<HostRecord> {
+    fn record_for(&self, repo: &str) -> anyhow::Result<SessionOrigin> {
         let cat = self.catalog_state();
         let listed = cat
             .list
@@ -499,11 +517,9 @@ impl Host {
             .list
             .project_of(&listed.id)
             .ok_or_else(|| anyhow::anyhow!("No owner for {repo}"))?;
-        Ok(HostRecord {
+        Ok(SessionOrigin {
             checkout: Some(listed.id.clone()),
-            ..HostRecord::new(heiko_ui_plugin::SessionOwner::Local(
-                project.id.clone(),
-            ))
+            owner: heiko_ui_plugin::SessionOwner::Local(project.id.clone()),
         })
     }
 
