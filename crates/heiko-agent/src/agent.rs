@@ -835,6 +835,13 @@ async fn run_task(
     for (tool, owner, schema) in tools {
         plan.push_tool(tool, owner, Some(schema));
     }
+    let context_mirror = agent.0.context_mirror_dir.as_deref().map(|dir| {
+        crate::context_mirror::ContextMirror::install(
+            dir,
+            &mut plan,
+            agent.0.clock.clone(),
+        )
+    });
     let mut plugins = Vec::with_capacity(agent.0.plugins.len());
     for (index, plugin) in agent.0.plugins.iter().enumerate() {
         plan.set_starting(Some(index));
@@ -906,11 +913,7 @@ async fn run_task(
                 instructions: plan.instructions,
                 reasoning: plan.reasoning,
                 input: first,
-                working_dir: agent
-                    .0
-                    .working_dir
-                    .clone()
-                    .or_else(|| agent.0.context_mirror_dir.clone()),
+                working_dir: agent.0.working_dir.clone(),
                 resumed,
                 plugins,
                 store,
@@ -992,11 +995,7 @@ async fn run_task(
         idle: false,
         turns_before,
         context_window: agent.0.context_window,
-        context_mirror: agent
-            .0
-            .context_mirror_dir
-            .as_deref()
-            .map(crate::context_mirror::ContextMirror::new),
+        context_mirror,
         symbolic_io: agent.0.symbolic_io.clone(),
         context_blocks,
     };

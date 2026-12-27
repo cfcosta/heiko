@@ -357,9 +357,7 @@ impl Runner {
         };
         let mut overflow = can_repair(&ended, &message);
         if overflow && self.rollback_clm_overflow(transcript).await? {
-            // CLM Appendix E: roll back the trailing turn first so the model
-            // can prune `.heiko/context.md` directly before falling back to
-            // lossy harness compaction.
+            // Remove the last complete tool batch before retrying the request.
             spent += &message.usage;
             self.mirror_context(transcript).await;
             prefix_invalidated = transcript.invalidated();
@@ -417,7 +415,6 @@ impl Runner {
         }
         transcript.checkpoint();
         // What the turn paid: its response and every attempt before it.
-        let base_len = transcript.len();
         let mut paid = spent;
         paid += &message.usage;
         *own += &paid;
@@ -432,6 +429,9 @@ impl Runner {
         } else if message.stop_reason == MessageStop::Length {
             (self.fail_truncated(&calls).await, Vec::new())
         } else {
+            if let Some(mirror) = &self.context_mirror {
+                mirror.begin_batch(calls.len());
+            }
             self.execute(&calls, transcript, &message).await
         };
 
@@ -460,7 +460,6 @@ impl Runner {
                 prefix_invalidated,
             );
         }
-        self.tell_rejected_edit(transcript, &mut new).await;
         if symbolic_handles.is_empty() {
             self.persist_turn(&new, &paid).await?;
         } else {
@@ -470,6 +469,22 @@ impl Runner {
             self.persist_entries(entries, &paid, 1).await?;
         }
         transcript.extend(new);
+        if let Some(edit) = self
+            .context_mirror
+            .as_ref()
+            .and_then(|mirror| mirror.end_batch(transcript.len()))
+            && !self.cancel.is_cancelled()
+        {
+            let tokens = estimate_context_tokens(transcript);
+            self.apply_rewrite(
+                transcript,
+                Arc::from(crate::context_mirror::PLUGIN_NAME),
+                edit,
+                tokens,
+                Trigger::Model,
+            )
+            .await?;
+        }
 
         let verdict = if timed_out {
             Some(StopReason::Limit(LimitKind::Time))
@@ -551,11 +566,8 @@ impl Runner {
                 message: text,
             })
             .await;
-            transcript.push(message);
+            transcript.extend(vec![message]);
         }
-        // Sync any model edit to `.heiko/context.md` before offering the
-        // transcript to turn-end compaction plugins.
-        self.sync_context_mirror(transcript, base_len).await?;
         // Failures were reported as events; the run goes on with the
         // transcript as it is.
         let _ = self
@@ -890,9 +902,9 @@ pub fn format_meter(
     }
     if clm_mirror_active && let Some(pct) = pct_used {
         if pct >= 90 {
-            parts.push("near limit — prune .heiko/context.md now".to_owned());
+            parts.push("near limit — use the context tool now".to_owned());
         } else if pct >= 75 {
-            parts.push("high context — prune .heiko/context.md".to_owned());
+            parts.push("high context — use the context tool".to_owned());
         }
     }
     format!("[meter: {}]", parts.join(" | "))
@@ -927,7 +939,6 @@ mod tests {
     use heiko_ai::message::AssistantBlock;
 
     use super::{
-        seams::check_rewrite,
         toolbox::{model_only, not_found},
         *,
     };
@@ -974,15 +985,9 @@ mod tests {
     }
 
     fn check(messages: Vec<Message>) -> Result<(), String> {
-        let transcript = vec![user("last")];
-        check_rewrite(
-            &transcript,
-            &Rewrite {
-                messages,
-                details: Value::Null,
-                drops_conversation: false,
-            },
-        )
+        crate::context::Exchanges::parse(&messages)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     #[test]
@@ -1030,10 +1035,6 @@ mod tests {
         );
         assert_eq!(check(vec![]), Err("it is empty".into()));
         assert_eq!(
-            check(vec![user("other")]),
-            Err("it does not end with the transcript's last message".into())
-        );
-        assert_eq!(
             check(vec![calls(&["a", "b"], ok), result("a"), user("last")]),
             Err("tool call b has no result".into())
         );
@@ -1050,27 +1051,8 @@ mod tests {
             ]),
             Err("tool call a has no result".into())
         );
-        let transcript = vec![calls(&["a"], ok), result("a")];
         assert_eq!(
-            check_rewrite(
-                &transcript,
-                &Rewrite {
-                    messages: vec![calls(&["a"], ok)],
-                    details: Value::Null,
-                    drops_conversation: false,
-                }
-            ),
-            Err("it does not end with the transcript's last message".into())
-        );
-        assert_eq!(
-            check_rewrite(
-                &[calls(&["a"], ok)],
-                &Rewrite {
-                    messages: vec![calls(&["a"], ok)],
-                    details: Value::Null,
-                    drops_conversation: false,
-                }
-            ),
+            check(vec![calls(&["a"], ok)]),
             Err("tool call a has no result".into())
         );
     }
@@ -1123,12 +1105,7 @@ mod tests {
                 rewritten[slot] = transcript[from].clone();
             }
         }
-        let rewrite = Rewrite {
-            messages: rewritten,
-            details: Value::Null,
-            drops_conversation: false,
-        };
-        assert_eq!(check_rewrite(&transcript, &rewrite), Ok(()));
+        assert_eq!(check(rewritten), Ok(()));
     }
 
     /// A tool that only has a name and an exposure.
@@ -1298,55 +1275,21 @@ mod tests {
         }
     }
 
-    /// A rewrite's layout is an in-order matching: each `Some(i)` points
-    /// at a message of `before` equal to the one it lays out, the indices
-    /// strictly increase, and when the rewrite keeps a subsequence of
-    /// `before`, with new messages anywhere among it, every kept message
-    /// is found and every new one is not. Three texts make repeats
-    /// common, where a greedy match could go wrong.
-    #[hegel::test(test_cases = 500)]
-    fn a_rewrite_s_layout_is_an_in_order_matching(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let texts = || gs::sampled_from(vec!["a", "b", "c"]);
-        let before: Vec<Message> = tc
-            .draw(gs::vecs(texts()).max_size(8))
-            .into_iter()
-            .map(user)
-            .collect();
-        let mut after = Vec::new();
-        let mut kept = Vec::new();
-        for message in &before {
-            while tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
-                kept.push(false);
-                after.push(user("new"));
-            }
-            if tc.draw(gs::booleans()) {
-                kept.push(true);
-                after.push(message.clone());
-            }
+    #[test]
+    fn identical_text_does_not_authorize_dropping_the_final_message() {
+        let source = [user("same"), user("same")];
+        let plan = |slots| Rewrite {
+            slots,
+            details: Value::Null,
+            drops_conversation: false,
+        };
+        for slot in [Slot::Keep(0), Slot::insert(user("same"))] {
+            assert!(plan(vec![slot]).project(&source).is_err());
         }
-        let any: Vec<Message> = tc
-            .draw(gs::vecs(gs::sampled_from(vec!["a", "b", "c", "new"])))
-            .into_iter()
-            .map(user)
-            .collect();
-        let subsequence = tc.draw(gs::booleans());
-        let after = if subsequence { after } else { any };
-
-        let layout = seams::layout(&before, &after);
-        assert_eq!(layout.len(), after.len());
-        for (k, from) in layout.iter().enumerate() {
-            if let Some(i) = from {
-                assert_eq!(before[*i], after[k], "{k} lays out {i}");
-            }
-        }
-        let found: Vec<usize> = layout.iter().flatten().copied().collect();
-        assert!(found.windows(2).all(|pair| pair[0] < pair[1]), "{found:?}");
-        if subsequence {
-            let actual: Vec<bool> =
-                layout.iter().map(Option::is_some).collect();
-            assert_eq!(actual, kept, "{layout:?}");
-        }
+        let first = plan(vec![Slot::insert(user("same")), Slot::Keep(1)]);
+        let composed = plan(vec![Slot::Keep(1)]).after(first).unwrap();
+        assert_eq!(composed.slots, [Slot::Keep(1)]);
+        assert_eq!(composed.project(&source).unwrap(), [user("same")]);
     }
 
     /// A rewrite that drops any one result is rejected, naming the call
@@ -1362,15 +1305,16 @@ mod tests {
         let Message::ToolResult(dropped) = &transcript[drop] else {
             unreachable!("a result position")
         };
-        let mut messages = transcript.clone();
-        messages.remove(drop);
         let rewrite = Rewrite {
-            messages,
+            slots: (0..transcript.len())
+                .filter(|i| *i != drop)
+                .map(Slot::Keep)
+                .collect(),
             details: Value::Null,
             drops_conversation: false,
         };
         assert_eq!(
-            check_rewrite(&transcript, &rewrite),
+            rewrite.project(&transcript),
             Err(format!("tool call {} has no result", dropped.tool_call_id))
         );
     }

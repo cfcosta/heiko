@@ -20,57 +20,17 @@ impl Conversation for RunConversation<'_> {
     }
 }
 
-/// Why a rewrite cannot replace `transcript`, if it cannot: it must not
-/// be empty, must end with the message the transcript ends with (the one
-/// the next request answers), and must keep every tool call of a
-/// completed assistant message paired with its result, calls first.
-pub(super) fn check_rewrite(
-    transcript: &[Message],
-    rewrite: &Rewrite,
-) -> Result<(), String> {
-    let Some(last) = rewrite.messages.last() else {
-        return Err("it is empty".into());
-    };
-    if Some(last) != transcript.last() {
-        return Err("it does not end with the transcript's last message".into());
-    }
-    crate::context::Exchanges::parse(&rewrite.messages)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
 /// The context's size after a rewrite from `before` to `after`, from
 /// its size `tokens` before.
 fn tokens_after(tokens: u64, before: &[Message], after: &[Message]) -> u64 {
     estimate_tokens_after_rewrite(tokens, before, after)
 }
 
-/// Where each message of `after` comes from: `Some(i)` for one equal to
-/// `before[i]`, matched in order, `None` for one a rewrite made or
-/// changed.
-pub(super) fn layout(
-    before: &[Message],
-    after: &[Message],
-) -> Vec<Option<usize>> {
-    let mut from = 0;
-    after
-        .iter()
-        .map(|message| {
-            let index = before[from..]
-                .iter()
-                .position(|kept| kept == message)
-                .map(|offset| from + offset)?;
-            from = index + 1;
-            Some(index)
-        })
-        .collect()
-}
-
 /// Store the original message wire shape, including images, usage,
 /// timestamps, tool details and references to other artifacts.
 fn archive_rows(
     transcript: &History,
-    layout: &[Option<usize>],
+    slots: &[Slot],
 ) -> Result<String, StoreError> {
     #[derive(serde::Serialize)]
     struct Row<'a> {
@@ -78,7 +38,13 @@ fn archive_rows(
         message: &'a Message,
     }
     let mut archived = String::new();
-    let mut kept = layout.iter().flatten().copied().peekable();
+    let mut kept = slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Slot::Keep(i) => Some(*i),
+            Slot::Insert(_) => None,
+        })
+        .peekable();
     for (index, (&id, message)) in transcript
         .positions
         .ids()
@@ -171,31 +137,27 @@ impl Runner {
             let (name, outcome) = result;
             match outcome {
                 Ok(None) => {}
-                Ok(Some(rewrite)) => {
-                    match check_rewrite(transcript, &rewrite) {
-                        Ok(()) => {
-                            tokens = self
-                                .apply_rewrite(
-                                    transcript,
-                                    name.clone(),
-                                    rewrite,
-                                    tokens,
-                                    trigger,
-                                )
-                                .await?;
-                            last_plugin = Some(name);
-                            let resolved = trigger != Trigger::Overflow
-                                || window.is_none_or(|w| tokens < w);
-                            if resolved {
-                                break;
-                            }
+                Ok(Some(rewrite)) => match rewrite.project(transcript) {
+                    Ok(_) => {
+                        tokens = self
+                            .apply_rewrite(
+                                transcript,
+                                name.clone(),
+                                rewrite,
+                                tokens,
+                                trigger,
+                            )
+                            .await?;
+                        last_plugin = Some(name);
+                        let resolved = trigger != Trigger::Overflow
+                            || window.is_none_or(|w| tokens < w);
+                        if resolved {
+                            break;
                         }
-                        Err(problem) => failures.push((
-                            name,
-                            format!("rejected rewrite: {problem}"),
-                        )),
                     }
-                }
+                    Err(problem) => failures
+                        .push((name, format!("rejected rewrite: {problem}"))),
+                },
                 Err(error) => failures.push((name, describe(&error))),
             }
         }
@@ -213,11 +175,14 @@ impl Runner {
     /// Mirrors `transcript` to `.heiko/context.md` if CLM is active for this
     /// run. I/O failures are surfaced as a `PluginError` without stopping the
     /// run.
-    pub(super) async fn mirror_context(&mut self, transcript: &[Message]) {
+    pub(super) async fn mirror_context(&mut self, transcript: &History) {
         let Some(mirror) = self.context_mirror.as_mut() else {
             return;
         };
-        if let Err(err) = mirror.write(transcript).await {
+        if let Err(err) = mirror
+            .write(transcript, &transcript.positions, transcript.active)
+            .await
+        {
             self.emit(RunEvent::PluginError {
                 run: self.run.clone(),
                 plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
@@ -227,87 +192,7 @@ impl Runner {
         }
     }
 
-    /// Tells the model, on the turn's last tool result, that its edit of
-    /// `.heiko/context.md` is malformed and will not apply. It would
-    /// otherwise go on as if it had freed the space.
-    pub(super) async fn tell_rejected_edit(
-        &mut self,
-        transcript: &[Message],
-        new: &mut [Message],
-    ) {
-        let Some(mirror) = &self.context_mirror else {
-            return;
-        };
-        if !matches!(new.last(), Some(Message::ToolResult(_))) {
-            return;
-        }
-        let Some(error) = mirror.pending_rejection(transcript, new).await
-        else {
-            return;
-        };
-        let notice = format!(
-            "[context edit rejected: {error}. Nothing was changed and \
-             .heiko/context.md was restored; read it again before editing.]"
-        );
-        if let Some(Message::ToolResult(last)) = new.last_mut() {
-            last.meter = Some(match last.meter.take() {
-                Some(meter) => format!("{meter}\n{notice}"),
-                None => notice,
-            });
-        }
-    }
-
-    /// Checks whether `.heiko/context.md` was modified by the model during
-    /// the turn. Valid edits are synced into `transcript` via `apply_rewrite`
-    /// with `Trigger::Model`, with a notice naming the artifact that holds
-    /// the turns it dropped; malformed edits are rolled back on disk and
-    /// reported as a `PluginError`.
-    pub(super) async fn sync_context_mirror(
-        &mut self,
-        transcript: &mut History,
-        base_len: usize,
-    ) -> Result<(), StoreError> {
-        let Some(mirror) = self.context_mirror.as_mut() else {
-            return Ok(());
-        };
-        let split = base_len.min(transcript.len());
-        let outcome = mirror
-            .sync_if_modified(&transcript[..split], &transcript[split..])
-            .await;
-        match outcome {
-            crate::context_mirror::SyncOutcome::Unchanged => Ok(()),
-            crate::context_mirror::SyncOutcome::Rewritten(sync) => {
-                let tokens = estimate_context_tokens(transcript);
-                self.apply_rewrite(
-                    transcript,
-                    Arc::from(crate::context_mirror::PLUGIN_NAME),
-                    sync.rewrite,
-                    tokens,
-                    Trigger::Model,
-                )
-                .await?;
-                Ok(())
-            }
-            crate::context_mirror::SyncOutcome::RolledBack(err) => {
-                self.emit(RunEvent::PluginError {
-                    run: self.run.clone(),
-                    plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
-                    message: format!(
-                        "context mirror edit rejected and rolled back: {err}"
-                    ),
-                })
-                .await;
-                Ok(())
-            }
-        }
-    }
-
-    /// CLM Appendix E overflow recovery: rolls back the last tool exchange (archiving
-    /// it into `heiko-artifacts` when `symbolic_io` is active) and appends a
-    /// compact notice instructing the model to prune `.heiko/context.md`.
-    ///
-    /// Returns `Ok(true)` if the transcript was rolled back and rewritten, or
-    /// `Ok(false)` when CLM is inactive or the transcript cannot be rolled back.
+    /// Archive one complete tool exchange to recover from overflow.
     pub(super) async fn rollback_clm_overflow(
         &mut self,
         transcript: &mut History,
@@ -315,25 +200,25 @@ impl Runner {
         if self.context_mirror.is_none() {
             return Ok(false);
         }
-        let Some((mut rolled, removed_indices)) =
-            crate::context_mirror::rollback_last_turn(transcript)
+        let Some(range) = crate::context_mirror::rollback_range(transcript)
         else {
             return Ok(false);
         };
-        let details = serde_json::json!({
-            "source": crate::context_mirror::PLUGIN_NAME,
-            "reason": "overflow_rollback",
-            "turns_removed": removed_indices.len(),
-        });
-        let notice = "[Context overflow. The last tool exchange was removed from this view. Free space before continuing.]".to_owned();
-        // In the place of what it rolled back: a steer after it stays last.
-        rolled.insert(removed_indices[0], self.user(notice));
-        let tokens = estimate_context_tokens(transcript);
+        let notice = self.user(
+            "[Context overflow. The last tool exchange was removed from this view. \
+             Use the context tool to free space before continuing.]".to_owned(),
+        );
+        let slots = (0..range.start)
+            .map(Slot::Keep)
+            .chain(std::iter::once(Slot::insert(notice)))
+            .chain((range.end..transcript.len()).map(Slot::Keep))
+            .collect();
         let rewrite = Rewrite {
-            messages: rolled,
+            slots,
             drops_conversation: false,
-            details,
+            details: serde_json::json!({"op":"overflow_rollback","exchange":transcript.positions.ids()[range.start]}),
         };
+        let tokens = estimate_context_tokens(transcript);
         self.apply_rewrite(
             transcript,
             Arc::from(crate::context_mirror::PLUGIN_NAME),
@@ -348,7 +233,7 @@ impl Runner {
     async fn archive(
         &mut self,
         transcript: &History,
-        layout: &[Option<usize>],
+        slots: &[Slot],
     ) -> Result<
         Option<(
             crate::symbolic_io::ExternalizedHandle,
@@ -359,7 +244,7 @@ impl Runner {
         let Some(config) = &self.symbolic_io else {
             return Ok(None);
         };
-        let text = archive_rows(transcript, layout)?;
+        let text = archive_rows(transcript, slots)?;
         if text.is_empty() {
             return Ok(None);
         }
@@ -369,7 +254,7 @@ impl Runner {
             .map_err(|error| StoreError::Archive(Box::new(error)))
     }
 
-    async fn apply_rewrite(
+    pub(super) async fn apply_rewrite(
         &mut self,
         transcript: &mut History,
         plugin: Arc<str>,
@@ -379,9 +264,8 @@ impl Runner {
     ) -> Result<u64, StoreError> {
         // The messages it kept are stored once already: the rewrite
         // points at them, and stores only the ones it made or changed.
-        let mut layout = layout(transcript, &rewrite.messages);
         let mut entries = Vec::new();
-        let archive = self.archive(transcript, &layout).await?;
+        let archive = self.archive(transcript, &rewrite.slots).await?;
         if let Some((handle, _)) = &archive {
             entries.push(super::symbolic_handle_entry(handle));
             if plugin.as_ref() == crate::context_mirror::PLUGIN_NAME
@@ -397,47 +281,43 @@ impl Runner {
                 handle.handle
             );
             if trigger == Trigger::Model {
-                if let Some(at) = rewrite.messages.iter().rposition(|message| {
-                    matches!(message, Message::Assistant(_))
-                }) {
-                    rewrite.messages.insert(at, self.user(notice));
-                    layout.insert(at, None);
+                let batch = rewrite.slots.iter().rposition(|slot| {
+                    matches!(slot, Slot::Keep(i) if matches!(transcript[*i], Message::Assistant(_)))
+                });
+                if let Some(at) = batch {
+                    rewrite.slots.insert(at, Slot::insert(self.user(notice)));
                 }
-            } else if let Some(text) = rewrite
-                .messages
-                .iter_mut()
-                .zip(&layout)
-                .find_map(|(message, slot)| match (message, slot) {
-                    (
+            } else if let Some(text) =
+                rewrite.slots.iter_mut().find_map(|slot| {
+                    let Slot::Insert(message) = slot else {
+                        return None;
+                    };
+                    match message.as_mut() {
                         Message::User(heiko_ai::message::UserMessage {
-                            content: heiko_ai::message::UserContent::Text(text),
+                            content: UserContent::Text(text),
                             ..
-                        }),
-                        None,
-                    ) => Some(text),
-                    _ => None,
+                        }) => Some(text),
+                        _ => None,
+                    }
                 })
             {
                 text.push_str("\n\n");
                 text.push_str(&notice);
             }
         }
-        let tokens_after = tokens_after(tokens, transcript, &rewrite.messages);
-        let slots: Vec<_> = layout
-            .into_iter()
-            .zip(&rewrite.messages)
-            .map(|(index, message)| match index {
-                Some(i) => Slot::Keep(i),
-                None => Slot::insert(message.clone()),
-            })
-            .collect();
-        let positions = transcript.positions.revised(&slots)?;
+        let messages = heiko_store::project(
+            &rewrite.slots,
+            transcript.iter().cloned(),
+            Message::clone,
+        )?;
+        let tokens_after = tokens_after(tokens, transcript, &messages);
+        let positions = transcript.positions.revised(&rewrite.slots)?;
         entries.push(Entry::Context {
             plugin: plugin.to_string(),
             edit: ContextEdit {
                 base: transcript.positions.revision(),
                 details: rewrite.details.clone(),
-                slots,
+                slots: rewrite.slots.clone(),
                 tokens_before: tokens,
                 tokens_after,
                 trigger,
@@ -455,7 +335,7 @@ impl Runner {
             }
         }
         self.report_failures(&failures).await;
-        transcript.replace(rewrite.messages, positions);
+        transcript.replace(messages, positions);
         self.emit(RunEvent::ContextRewritten {
             run: self.run.clone(),
             plugin,

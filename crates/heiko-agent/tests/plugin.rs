@@ -42,7 +42,7 @@ use heiko_ai::{
     },
     responses::request::ReasoningEffort,
 };
-use heiko_store::{Completion, Store};
+use heiko_store::{Completion, Slot, Store};
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -801,7 +801,7 @@ impl PluginRun for Pruner {
         if self.on.is_some_and(|on| on != view.trigger) {
             return Ok(None);
         }
-        let messages = match self.how {
+        let slots = match self.how {
             Prune::Decline => return Ok(None),
             Prune::KeepLastUser => {
                 let from = view
@@ -812,14 +812,14 @@ impl PluginRun for Pruner {
                 if from == 0 {
                     return Ok(None);
                 }
-                view.transcript[from..].to_vec()
+                (from..view.transcript.len()).map(Slot::Keep).collect()
             }
             Prune::DropLast => {
-                view.transcript[..view.transcript.len() - 1].to_vec()
+                (0..view.transcript.len() - 1).map(Slot::Keep).collect()
             }
         };
         Ok(Some(heiko_agent::plugin::Rewrite {
-            messages,
+            slots,
             details: json!({"pruned_at": view.transcript.len()}),
             drops_conversation: false,
         }))
@@ -1098,7 +1098,7 @@ impl PluginRun for Watcher {
         self.seen
             .lock()
             .unwrap()
-            .push((replaced.len(), rewrite.messages.len()));
+            .push((replaced.len(), rewrite.slots.len()));
         Ok(())
     }
 }
@@ -1695,7 +1695,7 @@ impl PluginRun for IdleSummary {
         if view.trigger != heiko_agent::plugin::Trigger::Idle {
             return Ok(None);
         }
-        let (last, before) = view.transcript.split_last().unwrap();
+        let (_, before) = view.transcript.split_last().unwrap();
         let mut input = before.to_vec();
         input.push(Message::User(heiko_ai::message::UserMessage {
             content: UserContent::Text("summarize".into()),
@@ -1712,7 +1712,7 @@ impl PluginRun for IdleSummary {
             timestamp: ctx.now(),
         });
         Ok(Some(heiko_agent::plugin::Rewrite {
-            messages: vec![summary, last.clone()],
+            slots: vec![Slot::insert(summary), Slot::Keep(before.len())],
             details: json!({}),
             drops_conversation: true,
         }))
@@ -1855,7 +1855,7 @@ impl PluginRun for ResumedMeanwhile {
             .await
             .map_err(PluginError::other)?;
         Ok(Some(heiko_agent::plugin::Rewrite {
-            messages: view.transcript[view.transcript.len() - 1..].to_vec(),
+            slots: vec![Slot::Keep(view.transcript.len() - 1)],
             details: json!({}),
             drops_conversation: true,
         }))
@@ -2084,23 +2084,26 @@ fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
                 return Ok(None);
             }
             *self.called.lock().unwrap() += 1;
-            let mut replacement = view.transcript.to_vec();
-            let last_idx = replacement.len().saturating_sub(1);
-            for (idx, message) in replacement.iter_mut().enumerate() {
-                if idx == last_idx {
-                    continue;
-                }
-                if let Message::ToolResult(result) = message {
-                    result.content = vec![InputBlock::Text(
-                        heiko_ai::message::TextContent {
-                            text: "x".repeat(self.target_chars),
-                            text_signature: None,
-                        },
-                    )];
-                }
-            }
+            let slots = view
+                .transcript
+                .iter()
+                .enumerate()
+                .map(|(idx, message)| {
+                    if let Message::ToolResult(result) = message
+                        && idx + 1 < view.transcript.len()
+                    {
+                        let mut result = result.clone();
+                        result.content = vec![InputBlock::text(
+                            "x".repeat(self.target_chars),
+                        )];
+                        Slot::insert(Message::ToolResult(result))
+                    } else {
+                        Slot::Keep(idx)
+                    }
+                })
+                .collect();
             Ok(Some(Rewrite {
-                messages: replacement,
+                slots,
                 details: json!({ "by": self.name }),
                 drops_conversation: false,
             }))
@@ -2223,6 +2226,7 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
         rewrite: bool,
         charge: bool,
         did_rewrite: bool,
+        charged_input: Arc<Mutex<Option<u64>>>,
     }
 
     #[async_trait]
@@ -2276,11 +2280,14 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
                         )),
                         timestamp: ctx.now(),
                     })];
-                view.conversation
+                let answer = view
+                    .conversation
                     .ask(&prompt, ctx)
                     .await
-                    .map_err(PluginError::other)?
-                    .text()
+                    .map_err(PluginError::other)?;
+                *self.charged_input.lock().unwrap() =
+                    Some(answer.usage.input_tokens());
+                answer.text()
             } else {
                 format!("summary by {}", self.name)
             };
@@ -2288,14 +2295,15 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
                 content: UserContent::Text(text),
                 timestamp: ctx.now(),
             });
-            let last = view.transcript.last().unwrap().clone();
-            let messages = if matches!(last, Message::Assistant(_)) {
-                vec![summary, last]
-            } else {
-                vec![summary]
-            };
+
+            let tail = heiko_agent::context::Exchanges::parse(view.transcript)
+                .unwrap()
+                .last();
+            let slots = std::iter::once(Slot::insert(summary))
+                .chain(tail.map(Slot::Keep))
+                .collect();
             Ok(Some(heiko_agent::plugin::Rewrite {
-                messages,
+                slots,
                 details: json!({ "by": self.name }),
                 drops_conversation: true,
             }))
@@ -2314,6 +2322,7 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
             rewrite,
             charge,
             did_rewrite: false,
+            charged_input: Default::default(),
         });
     }
     let tool_turns = tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
@@ -2323,8 +2332,14 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
     let run_once = || {
         let specs = specs.clone();
         block_on(async move {
-            // Build enough turns for main loop + any plugin `conversation.ask`
-            // side-calls (which pull from the same ScriptedModel queue).
+            // One rewrite can win each turn. Model the two short circuits
+            // independently. A denial ends the before-tool chain for that
+            // call, and a successful proposal ends the rewrite chain.
+            let mut expected = vec![Vec::new(); specs.len()];
+            let mut winners =
+                specs.iter().enumerate().filter(|(_, p)| p.rewrite);
+            let mut charged = Vec::new();
+            let mut rewrites = Vec::new();
             let mut llm = ScriptedModel::new();
             for turn in 0..tool_turns {
                 llm = llm.turn(move |mut t| {
@@ -2336,9 +2351,25 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
                     }
                     t.usage(50, 5)
                 });
-                // Extra reply slots in case plugins ask during TurnEnd.
-                for p in &specs {
-                    if p.charge {
+                for i in 0..calls_per_turn {
+                    for (index, p) in specs.iter().enumerate() {
+                        expected[index].push("before");
+                        if p.deny_even && i % 2 == 0 {
+                            break;
+                        }
+                    }
+                }
+                let winner = winners.next();
+                for phases in expected
+                    .iter_mut()
+                    .take(winner.map_or(specs.len(), |(i, _)| i + 1))
+                {
+                    phases.push("turn_end");
+                }
+                if let Some((_, plugin)) = winner {
+                    rewrites.push(plugin.name.clone());
+                    if plugin.charge {
+                        charged.push(plugin.name.clone());
                         llm = llm.turn(|t| {
                             t.text("plugin summary").cost(0.10).usage(20, 2)
                         });
@@ -2346,13 +2377,6 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
                 }
             }
             llm = llm.turn(|t| t.text("final answer").usage(50, 5));
-            for p in &specs {
-                if p.charge {
-                    llm = llm.turn(|t| {
-                        t.text("plugin summary end").cost(0.10).usage(20, 2)
-                    });
-                }
-            }
 
             let store = memory_store().await;
             let mut agent = Agent::new(llm.clone())
@@ -2368,16 +2392,49 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
 
             let transcript = store.transcript(&id.0).await.unwrap();
             let mut records = Vec::new();
-            for p in &specs {
+            let applied = events
+                .iter()
+                .filter_map(|event| match event {
+                    RunEvent::ContextRewritten { plugin, .. } => {
+                        Some(plugin.to_string())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(applied, rewrites);
+            for (p, expected) in specs.iter().zip(expected) {
                 let recs = store.records(&id.0, &p.name).await.unwrap();
-                assert!(
-                    !recs.is_empty(),
-                    "plugin {} lost all records under composition",
-                    p.name
-                );
+                let phases = recs
+                    .iter()
+                    .map(|record| {
+                        serde_json::from_str::<Value>(record).unwrap()["phase"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(phases, expected, "records of {}", p.name);
                 records.push((p.name.clone(), recs));
             }
             let costs = store.plugin_costs(&id.0).await.unwrap();
+            assert_eq!(
+                costs
+                    .iter()
+                    .map(|line| line.plugin.clone())
+                    .collect::<Vec<_>>(),
+                charged
+            );
+            for line in &costs {
+                let plugin =
+                    specs.iter().find(|p| p.name == line.plugin).unwrap();
+                let input =
+                    plugin.charged_input.lock().unwrap().take().unwrap();
+                assert_eq!(
+                    (line.input_tokens, line.output_tokens, line.cost_usd),
+                    (input as i64, 2, 0.10)
+                );
+            }
+            llm.assert_exhausted();
             let request_lens: Vec<usize> =
                 llm.requests().iter().map(|r| r.transcript.len()).collect();
             (transcript, records, costs, request_lens)

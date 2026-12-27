@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::{
     context::{Exchanges, estimate_message_tokens},
-    plugin::Rewrite,
+    plugin::{Rewrite, Slot},
 };
 use heiko_ai::message::{
     AssistantBlock,
@@ -19,6 +19,7 @@ use heiko_ai::message::{
     UserMessage,
     text_of,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// `transcript` as `rewrite_context` reads it: each message by its place
@@ -181,180 +182,135 @@ pub fn rebuild(
     plugin: &str,
     now: Timestamp,
 ) -> Result<Option<Rewrite>, String> {
-    let count = transcript.len();
-    if count == 0 {
+    if transcript.is_empty() {
         return Ok(None);
     }
-    let (working, gone, changed) = changed(transcript, answer)?;
-    let mut keep: BTreeSet<usize> = BTreeSet::new();
-    for index in answer["keep"].as_array().into_iter().flatten() {
-        match index.as_u64().map(|i| i as usize) {
-            Some(i) if (1..=count).contains(&i) => {
-                keep.insert(i - 1);
-            }
-            _ => return Err(format!("`keep` holds {index}, not a message")),
-        }
-    }
-    // The message the next request answers stays.
-    keep.insert(count - 1);
-    keep.retain(|at| !gone.contains(at));
-    let exchanges =
-        Exchanges::parse(transcript).map_err(|error| error.to_string())?;
-    for group in exchanges.iter() {
-        if keep.range(group.clone()).next().is_some() {
-            keep.extend(group.filter(|at| !gone.contains(at)));
-        }
-    }
+    let proposal =
+        Proposal::deserialize(answer).map_err(|error| error.to_string())?;
+    let last = transcript.len() - 1;
+    let index = |n: usize| {
+        n.checked_sub(1)
+            .filter(|&i| i <= last)
+            .ok_or_else(|| format!("{n} is not a message"))
+    };
+    let mut keep: BTreeSet<usize> = proposal
+        .keep
+        .into_iter()
+        .map(index)
+        .collect::<Result<_, _>>()?;
+    keep.insert(last);
 
-    let mut inserts: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for insert in answer["insert"].as_array().into_iter().flatten() {
-        let before = insert["before"].as_u64().map(|i| i as usize);
-        let Some(text) = insert["text"].as_str() else {
-            return Err("each of `insert` needs its `text`".into());
-        };
-        let Some(before) = before.filter(|i| (1..=count).contains(i)) else {
-            return Err(format!(
-                "an insert goes `before` a message, from 1 to {count}"
-            ));
-        };
-        let at = place(&working, &keep, before - 1);
-        inserts.entry(at).or_default().push(text.to_owned());
-    }
-
-    if keep.len() == count && inserts.is_empty() && !changed {
-        return Ok(None);
-    }
-    let mut messages = Vec::new();
-    for (at, message) in working.into_iter().enumerate() {
-        for text in inserts.remove(&at).into_iter().flatten() {
-            messages.push(Message::User(UserMessage {
+    let mut inserts = BTreeMap::<usize, Vec<Slot>>::new();
+    for Insert { before, text } in proposal.insert {
+        let mut at = index(before)?;
+        // Inserting before any result means before its entire exchange.
+        while at > 0 && matches!(transcript[at], Message::ToolResult(_)) {
+            at -= 1;
+        }
+        inserts
+            .entry(at)
+            .or_default()
+            .push(Slot::insert(Message::User(UserMessage {
                 content: UserContent::Text(text),
                 timestamp: now,
-            }));
-        }
-        if keep.contains(&at) {
-            messages.push(message);
-        }
+            })));
     }
-    Ok(Some(Rewrite {
-        messages,
-        drops_conversation: answer["drops_conversation"]
-            .as_bool()
-            .unwrap_or(false),
-        details: json!({
-            "plugin": plugin,
-            "details": answer["details"],
-            "says": answer["says"].as_str(),
-            "body": answer["body"],
-        }),
-    }))
-}
-
-/// `transcript` with what `answer` drops and replaces: the messages, the
-/// places of those that go, and whether any message changed.
-fn changed(
-    transcript: &[Message],
-    answer: &Value,
-) -> Result<(Vec<Message>, BTreeSet<usize>, bool), String> {
-    let mut working = transcript.to_vec();
-    let mut gone = BTreeSet::new();
-    let mut changed = false;
-    let mut dropped: BTreeSet<&str> = answer["drop_calls"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    // The message the next request answers stays as it is, with the call
-    // it answers.
-    let count = transcript.len();
-    match &transcript[count - 1] {
-        Message::ToolResult(result) => {
-            dropped.remove(result.tool_call_id.as_str());
-        }
-        Message::Assistant(assistant) => {
-            for call in assistant.tool_calls() {
-                dropped.remove(call.id.as_str());
-            }
-        }
-        Message::User(_) => {}
-    }
-    for (at, message) in working.iter_mut().enumerate() {
-        match message {
-            Message::Assistant(answer) => {
-                let before = answer.content.len();
-                answer.content.retain(|block| {
-                    !matches!(block, AssistantBlock::ToolCall(call)
-                        if dropped.contains(call.id.as_str()))
-                });
-                if answer.content.len() == before {
-                    continue;
-                }
-                changed = true;
-                let left = answer.content.iter().any(|block| {
-                    matches!(
-                        block,
-                        AssistantBlock::Text(_) | AssistantBlock::ToolCall(_)
-                    )
-                });
-                if !left {
-                    gone.insert(at);
-                }
-            }
-            Message::ToolResult(result)
-                if dropped.contains(result.tool_call_id.as_str()) =>
-            {
-                gone.insert(at);
-            }
-            _ => {}
-        }
-    }
-    for change in answer["texts"].as_array().into_iter().flatten() {
-        let index = change["index"].as_u64().map(|i| i as usize);
-        let (Some(index), Some(text)) = (
-            index.filter(|i| (1..=count).contains(i)),
-            change["text"].as_str(),
-        ) else {
-            return Err(format!(
-                "each of `texts` is {{ index, text }}, the index from 1 to {count}"
-            ));
-        };
-        if index == count {
+    let mut replacements = BTreeMap::new();
+    for Replacement { index: n, text } in proposal.texts.into_iter().flatten() {
+        let at = index(n)?;
+        if at == last {
             continue;
         }
-        let block = InputBlock::text(text);
-        match &mut working[index - 1] {
-            Message::ToolResult(result) => result.content = vec![block],
-            Message::User(user) => {
-                user.content = UserContent::Text(text.to_owned());
+        let mut message = transcript[at].clone();
+        match &mut message {
+            Message::User(user) => user.content = UserContent::Text(text),
+            Message::ToolResult(result) => {
+                result.content = vec![InputBlock::text(text)]
             }
             Message::Assistant(_) => {
                 return Err(format!(
-                    "message {index} is an answer: `texts` replaces a \
-                     person's message or a result"
+                    "message {n} is an answer. `texts` can replace only a person's message or a result"
                 ));
             }
         }
-        changed = true;
+        replacements.insert(at, Slot::insert(message));
     }
-    Ok((working, gone, changed))
+    let mut drop_calls = proposal.drop_calls.unwrap_or_default();
+    if let Message::ToolResult(result) = &transcript[last] {
+        drop_calls.remove(&result.tool_call_id);
+    }
+    let groups =
+        Exchanges::parse(transcript).map_err(|error| error.to_string())?;
+    let mut slots = Vec::new();
+    for group in groups.iter() {
+        if let Some(notes) = inserts.remove(&group.start) {
+            slots.extend(notes);
+        }
+        let mut remaining=group.clone().filter(|&i| !matches!(&transcript[i],Message::ToolResult(result) if drop_calls.contains(&result.tool_call_id)));
+        if !remaining.clone().any(|i| keep.contains(&i)) {
+            continue;
+        }
+        if let Message::Assistant(assistant) = &transcript[group.start]
+            && group.len() > 1
+            && assistant
+                .tool_calls()
+                .any(|call| drop_calls.contains(&call.id))
+        {
+            remaining.next();
+            let mut answer = assistant.clone();
+            answer.content.retain(|block|!matches!(block,AssistantBlock::ToolCall(call) if drop_calls.contains(&call.id)));
+            if answer.content.iter().any(|block| {
+                matches!(
+                    block,
+                    AssistantBlock::Text(_) | AssistantBlock::ToolCall(_)
+                )
+            }) {
+                slots.push(Slot::insert(Message::Assistant(answer)));
+            }
+        }
+        slots.extend(
+            remaining.map(|i| replacements.remove(&i).unwrap_or(Slot::Keep(i))),
+        );
+    }
+    if slots.len() == transcript.len()
+        && slots.iter().all(|s| matches!(s, Slot::Keep(_)))
+    {
+        return Ok(None);
+    }
+    Ok(Some(Rewrite {
+        slots,
+        drops_conversation: proposal.drops_conversation,
+        details: json!({"plugin":plugin,"details":proposal.details,"says":proposal.says,"body":proposal.body}),
+    }))
 }
 
-/// Where an insert before the message at `before` goes: before the next
-/// kept message from there, and never between a call and its results,
-/// whose call it goes before.
-fn place(
-    transcript: &[Message],
-    keep: &BTreeSet<usize>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    keep: Vec<usize>,
+    #[serde(default)]
+    insert: Vec<Insert>,
+    texts: Option<Vec<Replacement>>,
+    drop_calls: Option<BTreeSet<String>>,
+    #[serde(default)]
+    drops_conversation: bool,
+    #[serde(default)]
+    details: Value,
+    says: Option<String>,
+    #[serde(default)]
+    body: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Insert {
     before: usize,
-) -> usize {
-    let mut at = keep
-        .range(before..)
-        .next()
-        .copied()
-        .unwrap_or(transcript.len() - 1);
-    while at > 0 && matches!(transcript[at], Message::ToolResult(_)) {
-        at -= 1;
-    }
-    at
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    index: usize,
+    text: String,
 }

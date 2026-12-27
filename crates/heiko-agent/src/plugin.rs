@@ -335,7 +335,7 @@ impl RequestPatch {
     }
 }
 
-pub use heiko_store::Trigger;
+pub use heiko_store::{Slot, Trigger};
 
 /// A new working transcript, from [`PluginRun::rewrite_context`].
 ///
@@ -345,7 +345,8 @@ pub use heiko_store::Trigger;
 /// result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rewrite {
-    pub messages: Vec<Message>,
+    /// Select original messages in order and insert only new or changed rows.
+    pub slots: Vec<Slot>,
     /// Whether the rewrite drops conversation from the context: a
     /// summary, or lines standing for older messages. Pruning, which
     /// keeps the conversation and cuts tool output, does not. A plugin
@@ -355,6 +356,43 @@ pub struct Rewrite {
     /// Stored with the rewrite. A resumed session gets it back from
     /// [`RunPlan::last_rewrite`] when the rewrite is the latest.
     pub details: Value,
+}
+
+impl Rewrite {
+    /// Project the plugin proposal over the actual view it was offered.
+    /// The last row is retained by identity, even when it has a twin.
+    pub fn project(&self, before: &[Message]) -> Result<Vec<Message>, String> {
+        let Some(last) = self.slots.last() else {
+            return Err("it is empty".into());
+        };
+        if !matches!(last, Slot::Keep(i) if before.len().checked_sub(1)==Some(*i))
+        {
+            return Err(
+                "it does not end with the transcript's last message".into()
+            );
+        }
+        let messages = heiko_store::project(
+            &self.slots,
+            before.iter().cloned(),
+            Message::clone,
+        )
+        .map_err(|error| error.to_string())?;
+        crate::context::Exchanges::parse(&messages)
+            .map_err(|e| e.to_string())?;
+        Ok(messages)
+    }
+
+    /// Compose a cascade of plugin edits while retaining original row IDs.
+    pub fn after(mut self, previous: Self) -> Result<Self, String> {
+        self.slots = heiko_store::project(
+            &self.slots,
+            previous.slots.into_iter(),
+            |message| Slot::insert(message.clone()),
+        )
+        .map_err(|e| e.to_string())?;
+        self.drops_conversation |= previous.drops_conversation;
+        Ok(self)
+    }
 }
 
 /// Whether a run may stop. See [`PluginRun::before_stop`].

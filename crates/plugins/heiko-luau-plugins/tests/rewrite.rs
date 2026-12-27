@@ -169,14 +169,15 @@ fn a_rewrite_is_one_the_loop_takes(tc: TestCase) {
         assert!(inserts.is_empty());
         return;
     };
-    takes(&transcript, &rewrite.messages).unwrap();
+    let projected = rewrite.project(&transcript).unwrap();
+    takes(&transcript, &projected).unwrap();
     // What it asked to keep is kept, and each note is there once.
     for index in &keep {
-        assert!(rewrite.messages.contains(&transcript[index - 1]));
+        assert!(projected.contains(&transcript[index - 1]));
     }
     for n in 0..inserts.len() {
         let note = user(&format!("note {n}"));
-        assert_eq!(rewrite.messages.iter().filter(|m| **m == note).count(), 1);
+        assert_eq!(projected.iter().filter(|m| **m == note).count(), 1);
     }
     assert!(rewrite.drops_conversation);
     assert_eq!(rewrite.details["plugin"], "p");
@@ -196,7 +197,7 @@ fn the_last_message_and_its_call_always_stay() {
     let rewrite = rebuild(&transcript, &json!({ "keep": [] }), "p", 0)
         .unwrap()
         .unwrap();
-    assert_eq!(rewrite.messages, transcript[3..]);
+    assert_eq!(rewrite.project(&transcript).unwrap(), transcript[3..]);
 }
 
 /// A place outside the transcript is refused, with why.
@@ -282,7 +283,8 @@ fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
         "texts": texts,
     });
     if let Some(rewrite) = rebuild(&transcript, &answer, "p", 0).unwrap() {
-        takes(&transcript, &rewrite.messages).unwrap();
+        let projected = rewrite.project(&transcript).unwrap();
+        takes(&transcript, &projected).unwrap();
     }
 }
 

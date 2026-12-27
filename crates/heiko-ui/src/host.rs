@@ -1110,11 +1110,9 @@ impl Host {
             )
         })
         .await??;
-        let clm_notice = "Your live working transcript is mirrored at \
-            `.heiko/context.md` (system instructions remain outside it). \
-            You may inspect, prune, or condense `.heiko/context.md` directly \
-            with file tools or scripts; edits are validated and synced at \
-            turn end (supports `role=notes` for working ledgers).";
+        let clm_notice = "Use the context tool to read the working transcript and its revision, \
+            add a note, prune, summarize, or rewind whole exchanges. The readable .heiko/context.md \
+            mirror is a projection. File edits never change your context.";
         let is_external = self.is_external_model(&choice.model);
         let mut instructions = registered.instructions();
         if let entering::Target::Agent(acting) = target {
@@ -1188,12 +1186,9 @@ impl Host {
         let agent = if is_external {
             agent
         } else {
-            agent
-                .context_mirror_dir(dir)
-                .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
-                    artifacts,
-                ))
-                .plugin(heiko_agent::context_rewind::ContextRewindPlugin::new())
+            agent.context_mirror_dir(dir).symbolic_io(
+                heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts),
+            )
         };
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {

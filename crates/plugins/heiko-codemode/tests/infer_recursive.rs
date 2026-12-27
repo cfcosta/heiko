@@ -1051,6 +1051,33 @@ fn the_dag_recipe_stops_and_names_what_it_could_not_solve() {
 }
 
 #[test]
+fn codemode_can_read_a_revision_and_queue_a_working_note() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let model = ScriptedModel::new()
+            .turn(outer_call(r#"
+local view = tools.context({op = "read"})
+local edit = tools.context({op = "note", revision = view.revision, text = "keep this observation"})
+return { queued = edit.queued, revision = view.revision, protected = string.find(view.text, "protected") ~= nil }
+"#))
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(model.clone())
+            .context_mirror_dir(dir.path())
+            .plugin(Codemode::new(None));
+        let res = go(&agent).await;
+        assert!(!res[0].is_error, "{}", result_text(&res[0]));
+        assert_eq!(
+            body(&res[0]),
+            json!({"queued":true, "revision":1,"protected":true})
+        );
+        assert!(model.requests()[1].transcript.iter().any(|message| matches!(
+            message, Message::User(user) if matches!(&user.content,UserContent::Text(text) if text == "[Working note]\nkeep this observation")
+        )));
+        model.assert_exhausted();
+    });
+}
+
+#[test]
 fn recursive_worker_mirrors_transcript_to_crew_dir() {
     block_on(async {
         let ws = tempfile::tempdir().unwrap();
@@ -1091,7 +1118,7 @@ return { seen = ctx.secret }
         let mirror_path = ws.path().join(crew_mirror);
         let disk = std::fs::read_to_string(&mirror_path)
             .expect("recursive worker crew mirror must exist on disk");
-        assert!(disk.contains("[[CTX_TURN "), "{disk}");
+        assert!(disk.contains("# Inference trace"), "{disk}");
         assert!(disk.contains("mirror_marker_42"), "{disk}");
         assert!(disk.contains("done_answer"), "{disk}");
         model.assert_exhausted();

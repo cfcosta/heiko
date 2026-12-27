@@ -614,7 +614,7 @@ impl PluginRun for LuauRun {
             return Ok(None);
         }
         let mut tokens = view.tokens;
-        let mut combined: Option<Rewrite> = None;
+        let mut combined: Option<(Rewrite, Vec<Message>)> = None;
         let mut cascaded: Vec<String> = Vec::new();
         // What a hook asks in the run's conversation (`infer{
         // conversation }`), asked here, which holds it.
@@ -633,7 +633,7 @@ impl PluginRun for LuauRun {
             }
             let current: &[Message] = combined
                 .as_ref()
-                .map_or(view.transcript, |rewrite| rewrite.messages.as_slice());
+                .map_or(view.transcript, |(_, messages)| messages.as_slice());
             let mut input = json!({
                 "trigger": view.trigger,
                 "turn": view.turn,
@@ -684,21 +684,19 @@ impl PluginRun for LuauRun {
                 ctx.now(),
             ) {
                 Ok(Some(mut rewrite)) => {
-                    let next_tokens =
-                        tokens_after(tokens, current, &rewrite.messages);
-                    let drops = combined
-                        .as_ref()
-                        .is_some_and(|prev| prev.drops_conversation)
-                        || rewrite.drops_conversation;
+                    let messages = rewrite.project(current)?;
+                    let next_tokens = tokens_after(tokens, current, &messages);
+                    if let Some((previous, _)) = combined.take() {
+                        rewrite = rewrite.after(previous)?;
+                    }
                     cascaded.push(name.clone());
                     if cascaded.len() > 1
                         && let Some(obj) = rewrite.details.as_object_mut()
                     {
                         obj.insert("cascaded".into(), json!(cascaded));
                     }
-                    rewrite.drops_conversation = drops;
                     tokens = next_tokens;
-                    combined = Some(rewrite);
+                    combined = Some((rewrite, messages));
                     let resolved = view.trigger
                         != heiko_agent::plugin::Trigger::Overflow
                         || view.window.is_none_or(|w| tokens < w);
@@ -718,7 +716,7 @@ impl PluginRun for LuauRun {
                 }
             }
         }
-        if let Some(rewrite) = combined {
+        if let Some((rewrite, _)) = combined {
             return Ok(Some(rewrite));
         }
         if failed.is_empty() {
@@ -758,7 +756,7 @@ impl PluginRun for LuauRun {
         let input = json!({
             "plugin": rewrite.details["plugin"],
             "before": replaced.len(),
-            "after": rewrite.messages.len(),
+            "after": rewrite.slots.len(),
             "drops_conversation": rewrite.drops_conversation,
         });
         for active in inner.active().iter() {

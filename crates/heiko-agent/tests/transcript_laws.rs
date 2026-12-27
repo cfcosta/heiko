@@ -22,6 +22,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{AssistantBlock, Message, UserContent, UserMessage};
+use heiko_store::Slot;
 use heiko_testing::{block_on, block_on_io, scripted::ScriptedModel};
 use serde_json::json;
 
@@ -427,20 +428,20 @@ impl PluginRun for RecordingCompactor {
         {
             return Ok(None);
         }
-        let last = view.transcript.last().unwrap().clone();
+
         let summary = Message::User(UserMessage {
             content: UserContent::Text(format!("summary-{}", self.tag)),
             timestamp: ctx.now(),
         });
-        // Keep a wire-valid pair: [User(summary), last] if last is Assistant,
-        // otherwise just [User(summary)].
-        let messages = if matches!(last, Message::Assistant(_)) {
-            vec![summary, last]
-        } else {
-            vec![summary]
-        };
+
+        let tail = heiko_agent::context::Exchanges::parse(view.transcript)
+            .unwrap()
+            .last();
+        let slots = std::iter::once(Slot::insert(summary))
+            .chain(tail.map(Slot::Keep))
+            .collect();
         Ok(Some(Rewrite {
-            messages,
+            slots,
             details: json!({ "tag": self.tag }),
             drops_conversation: true,
         }))

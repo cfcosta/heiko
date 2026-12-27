@@ -28,7 +28,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
-use heiko_store::Completion;
+use heiko_store::{Completion, Slot};
 use heiko_testing::{
     block_on_io,
     scripted::ScriptedModel,
@@ -520,7 +520,7 @@ impl PluginRun for IdleCompactor {
         if view.trigger != Trigger::Idle {
             return Ok(None);
         }
-        let (last, before) = view.transcript.split_last().unwrap();
+        let (_, before) = view.transcript.split_last().unwrap();
         let mut input = before.to_vec();
         input.push(Message::User(UserMessage {
             content: UserContent::Text("summarize".into()),
@@ -536,7 +536,7 @@ impl PluginRun for IdleCompactor {
             timestamp: ctx.now(),
         });
         Ok(Some(Rewrite {
-            messages: vec![summary, last.clone()],
+            slots: vec![Slot::insert(summary), Slot::Keep(before.len())],
             details: json!({}),
             drops_conversation: true,
         }))

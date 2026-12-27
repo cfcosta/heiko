@@ -14,6 +14,7 @@ use super::prefix_invalidated_tokens;
 #[derive(Default)]
 pub(crate) struct History {
     pub(super) positions: heiko_store::Positions,
+    pub(super) active: Option<heiko_store::MessageId>,
     current: Transcript,
     previous: Previous,
 }
@@ -50,6 +51,7 @@ impl History {
             Self {
                 current: messages.into(),
                 positions,
+                active: None,
                 previous: Previous::None,
             },
             latest,
@@ -67,6 +69,7 @@ impl Deref for History {
 impl History {
     pub(super) fn push(&mut self, message: Message) {
         self.positions.append(1);
+        self.active = self.positions.ids().last().copied();
         self.current.push(message);
     }
 

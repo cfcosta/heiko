@@ -100,6 +100,7 @@ use heiko_store::{
     PluginCost,
     ResumePoint,
     RunRecord,
+    Slot,
     Store,
     StoreError,
     Table,
@@ -488,7 +489,7 @@ impl PluginRun for HarnessRun {
                 world.summaries += 1;
                 let n = world.summaries;
                 Ok(Some(Rewrite {
-                    messages: compact(view.transcript, n),
+                    slots: compact(view.transcript, n),
                     drops_conversation: true,
                     details: json!({ "summary": n }),
                 }))
@@ -569,23 +570,21 @@ fn is_summary(message: &Message) -> bool {
 /// A summary of `transcript`: every turn but the last goes, every user
 /// message stays. The last message's turn stays whole, so its calls keep
 /// their results.
-fn compact(transcript: &[Message], n: u32) -> Vec<Message> {
-    let tail = match transcript.last() {
-        Some(Message::ToolResult(_)) => transcript
-            .iter()
-            .rposition(|m| matches!(m, Message::Assistant(_)))
-            .unwrap_or(0),
-        _ => transcript.len().saturating_sub(1),
-    };
-    let mut messages = vec![user(format!("{SUMMARY} {n}"))];
-    messages.extend(
-        transcript[..tail]
-            .iter()
-            .filter(|m| matches!(m, Message::User(_)) && !is_summary(m))
-            .cloned(),
+fn compact(transcript: &[Message], n: u32) -> Vec<Slot> {
+    let tail = heiko_agent::context::Exchanges::parse(transcript)
+        .unwrap()
+        .last();
+    let mut slots = vec![Slot::insert(user(format!("{SUMMARY} {n}")))];
+    slots.extend(
+        (0..tail.start)
+            .filter(|&i| {
+                matches!(transcript[i], Message::User(_))
+                    && !is_summary(&transcript[i])
+            })
+            .map(Slot::Keep),
     );
-    messages.extend(transcript[tail..].iter().cloned());
-    messages
+    slots.extend(tail.map(Slot::Keep));
+    slots
 }
 
 // The store's side: one that fails the write it is told to, and counts
