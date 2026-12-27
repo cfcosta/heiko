@@ -31,7 +31,10 @@ use heiko_ai::message::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::plugin::Rewrite;
+use crate::{
+    context::{ExchangeError, Exchanges},
+    plugin::Rewrite,
+};
 
 /// Plugin/source name recorded on `ContextRewritten` and `PluginError` events
 /// emitted by the Live Context Mirror.
@@ -88,10 +91,8 @@ pub enum MirrorError {
         "toolResult turn {turn_index} is missing required `call_id` metadata"
     )]
     MissingToolCallMetadata { turn_index: usize },
-    #[error("tool call `{call_id}` has no matching toolResult")]
-    UnpairedToolCall { call_id: String },
-    #[error("toolResult `{call_id}` has no preceding matching tool call")]
-    OrphanedToolResult { call_id: String },
+    #[error(transparent)]
+    InvalidExchange(#[from] ExchangeError),
     #[error("context mirror I/O error: {0}")]
     Io(String),
 }
@@ -955,58 +956,8 @@ fn reconstruct_message(
     }
 }
 
-/// Validates structural transcript invariants:
-/// - non-empty transcript
-/// - every tool call in a completed assistant message is matched by a
-///   `ToolResult` before the next non-`ToolResult` message or EOF
-/// - no `ToolResult` appears without a preceding open `ToolCall`
-pub fn validate_transcript(messages: &[Message]) -> Result<(), MirrorError> {
-    if messages.is_empty() {
-        return Err(MirrorError::EmptyTranscript);
-    }
-    let mut open: Vec<&str> = Vec::new();
-    for message in messages {
-        match message {
-            Message::Assistant(assistant)
-                if !matches!(
-                    assistant.stop_reason,
-                    MessageStop::Error | MessageStop::Aborted
-                ) =>
-            {
-                if let Some(call) = open.first() {
-                    return Err(MirrorError::UnpairedToolCall {
-                        call_id: (*call).to_owned(),
-                    });
-                }
-                open = assistant
-                    .tool_calls()
-                    .map(|call| call.id.as_str())
-                    .collect();
-            }
-            Message::ToolResult(result) => {
-                let Some(pos) =
-                    open.iter().position(|id| *id == result.tool_call_id)
-                else {
-                    return Err(MirrorError::OrphanedToolResult {
-                        call_id: result.tool_call_id.clone(),
-                    });
-                };
-                open.remove(pos);
-            }
-            _ => {
-                if let Some(call) = open.first() {
-                    return Err(MirrorError::UnpairedToolCall {
-                        call_id: (*call).to_owned(),
-                    });
-                }
-            }
-        }
-    }
-    if let Some(call) = open.first() {
-        return Err(MirrorError::UnpairedToolCall {
-            call_id: (*call).to_owned(),
-        });
-    }
+fn validate_transcript(messages: &[Message]) -> Result<(), MirrorError> {
+    Exchanges::parse(messages)?;
     Ok(())
 }
 
@@ -1199,22 +1150,17 @@ pub fn rewind_to_turn(
 pub fn rollback_last_turn(
     transcript: &[Message],
 ) -> Option<(Vec<Message>, Vec<usize>)> {
-    let end = transcript
+    let exchange = Exchanges::parse(transcript)
+        .ok()?
         .iter()
-        .rposition(|message| !matches!(message, Message::User(_)))?
-        + 1;
-    let start = transcript[..end]
-        .iter()
-        .rposition(|message| !matches!(message, Message::ToolResult(_)))?;
-    let exchange =
-        start + 1 < end && matches!(transcript[start], Message::Assistant(_));
-    if !exchange || start == 0 {
+        .rev()
+        .find(|range| !matches!(transcript[range.start], Message::User(_)))?;
+    if exchange.len() == 1 || exchange.start == 0 {
         return None;
     }
-    let mut kept = transcript[..start].to_vec();
-    kept.extend_from_slice(&transcript[end..]);
-    validate_transcript(&kept).ok()?;
-    Some((kept, (start..end).collect()))
+    let mut kept = transcript[..exchange.start].to_vec();
+    kept.extend_from_slice(&transcript[exchange.end..]);
+    Some((kept, exchange.collect()))
 }
 
 #[cfg(test)]
@@ -1500,9 +1446,9 @@ mod tests {
              [[CTX_TOOL_CALL id=c1 name=read]]\n{\"path\":\"a.rs\"}\n[[/CTX_TOOL_CALL]]\n";
         assert_eq!(
             apply_mirror_edit(&base, missing_result, &[]),
-            Err(MirrorError::UnpairedToolCall {
-                call_id: "c1".to_owned()
-            })
+            Err(MirrorError::InvalidExchange(ExchangeError::Missing(
+                "c1".to_owned()
+            )))
         );
 
         // Drop the assistant tool call while keeping the toolResult.
@@ -1510,9 +1456,9 @@ mod tests {
                              [[CTX_TURN 2 role=toolResult call_id=c1 tool=read]]\nok\n";
         assert_eq!(
             apply_mirror_edit(&base, orphan_result, &[]),
-            Err(MirrorError::OrphanedToolResult {
-                call_id: "c1".to_owned()
-            })
+            Err(MirrorError::InvalidExchange(ExchangeError::Orphan(
+                "c1".to_owned()
+            )))
         );
     }
 
@@ -1728,10 +1674,7 @@ mod tests {
                 Ok(None) => {
                     panic!("proper subset cannot equal full transcript")
                 }
-                Err(
-                    MirrorError::UnpairedToolCall { .. }
-                    | MirrorError::OrphanedToolResult { .. },
-                ) => {}
+                Err(MirrorError::InvalidExchange(_)) => {}
                 Err(other) => {
                     panic!("unexpected error on valid subset: {other:?}")
                 }

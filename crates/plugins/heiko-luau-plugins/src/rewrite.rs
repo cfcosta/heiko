@@ -6,7 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_agent::{context::estimate_message_tokens, plugin::Rewrite};
+use heiko_agent::{
+    context::{Exchanges, estimate_message_tokens},
+    plugin::Rewrite,
+};
 use heiko_ai::message::{
     AssistantBlock,
     InputBlock,
@@ -195,7 +198,13 @@ pub fn rebuild(
     // The message the next request answers stays.
     keep.insert(count - 1);
     keep.retain(|at| !gone.contains(at));
-    keep_pairs(&working, &mut keep);
+    let exchanges =
+        Exchanges::parse(transcript).map_err(|error| error.to_string())?;
+    for group in exchanges.iter() {
+        if keep.range(group.clone()).next().is_some() {
+            keep.extend(group.filter(|at| !gone.contains(at)));
+        }
+    }
 
     let mut inserts: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for insert in answer["insert"].as_array().into_iter().flatten() {
@@ -329,41 +338,6 @@ fn changed(
         changed = true;
     }
     Ok((working, gone, changed))
-}
-
-/// Keeps every tool call's message with its result's: a kept call keeps
-/// its results, and a kept result its call.
-fn keep_pairs(transcript: &[Message], keep: &mut BTreeSet<usize>) {
-    let mut call_at: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut results_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (at, message) in transcript.iter().enumerate() {
-        match message {
-            Message::Assistant(assistant) => {
-                for call in assistant.tool_calls() {
-                    call_at.insert(&call.id, at);
-                }
-            }
-            Message::ToolResult(result) => {
-                if let Some(&call) = call_at.get(result.tool_call_id.as_str()) {
-                    results_of.entry(call).or_default().push(at);
-                }
-            }
-            Message::User(_) => {}
-        }
-    }
-    loop {
-        let before = keep.len();
-        for (&call, results) in &results_of {
-            if keep.contains(&call) || results.iter().any(|r| keep.contains(r))
-            {
-                keep.insert(call);
-                keep.extend(results.iter().copied());
-            }
-        }
-        if keep.len() == before {
-            return;
-        }
-    }
 }
 
 /// Where an insert before the message at `before` goes: before the next

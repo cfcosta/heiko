@@ -34,45 +34,9 @@ pub(super) fn check_rewrite(
     if Some(last) != transcript.last() {
         return Err("it does not end with the transcript's last message".into());
     }
-    let mut open: Vec<&str> = Vec::new();
-    for message in &rewrite.messages {
-        match message {
-            Message::Assistant(assistant)
-                if !matches!(
-                    assistant.stop_reason,
-                    MessageStop::Error | MessageStop::Aborted
-                ) =>
-            {
-                if let Some(call) = open.first() {
-                    return Err(format!("tool call {call} has no result"));
-                }
-                open = assistant
-                    .tool_calls()
-                    .map(|call| call.id.as_str())
-                    .collect();
-            }
-            Message::ToolResult(result) => {
-                let Some(index) =
-                    open.iter().position(|id| *id == result.tool_call_id)
-                else {
-                    return Err(format!(
-                        "tool result {} has no call before it",
-                        result.tool_call_id
-                    ));
-                };
-                open.remove(index);
-            }
-            _ => {
-                if let Some(call) = open.first() {
-                    return Err(format!("tool call {call} has no result"));
-                }
-            }
-        }
-    }
-    match open.first() {
-        Some(call) => Err(format!("tool call {call} has no result")),
-        None => Ok(()),
-    }
+    crate::context::Exchanges::parse(&rewrite.messages)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// The context's size after a rewrite from `before` to `after`, from

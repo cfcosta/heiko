@@ -6,6 +6,8 @@
 //! and to offer an overflow to context plugins; plugins use them to
 //! decide when to rewrite.
 
+mod exchanges;
+pub use exchanges::{ExchangeError, Exchanges};
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,

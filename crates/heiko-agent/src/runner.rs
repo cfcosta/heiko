@@ -985,6 +985,30 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_call_id_cannot_pair_with_two_calls_or_a_different_tool() {
+        let mut wrong = result("a");
+        let Message::ToolResult(ref mut reply) = wrong else {
+            unreachable!()
+        };
+        reply.tool_name = "other".into();
+        let duplicate = calls(&["a", "a"], MessageStop::ToolUse);
+        let request = calls(&["a"], MessageStop::ToolUse);
+        use crate::context::{ExchangeError, Exchanges};
+        assert!(matches!(
+            Exchanges::parse(&[duplicate, result("a"), result("a")]),
+            Err(ExchangeError::Duplicate(_))
+        ));
+        assert!(matches!(
+            Exchanges::parse(&[request.clone(), wrong]),
+            Err(ExchangeError::WrongTool { .. })
+        ));
+        assert!(matches!(
+            Exchanges::parse(&[request, result("a"), result("a")]),
+            Err(ExchangeError::Orphan(_))
+        ));
+    }
+
     /// A rewrite keeps every completed call paired with its result, in
     /// any order within the batch, and ends with the transcript's last
     /// message. A failed turn's calls need no results.
