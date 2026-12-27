@@ -29,14 +29,7 @@ use heiko_agents::{
 };
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
-use heiko_ui_plugin::{
-    By,
-    Conversations,
-    CreatedRepo,
-    RepoId,
-    Turn,
-    registry::HostFuture,
-};
+use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
 use heiko_vcs::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
@@ -63,37 +56,6 @@ return heiko.agent { triggers = {
 }
 "#;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CreationBoundary {
-    Before,
-    After,
-}
-
-struct CreationCut {
-    step: usize,
-    boundary: CreationBoundary,
-    reached: tokio::sync::Notify,
-}
-
-#[derive(Default)]
-struct TrackedCreation {
-    cut: Mutex<Option<Arc<CreationCut>>>,
-    calls: [AtomicUsize; 4],
-}
-
-impl TrackedCreation {
-    async fn pause(&self, step: usize, boundary: CreationBoundary) {
-        let cut = self.cut.lock().unwrap().clone();
-        if let Some(cut) = cut
-            && cut.step == step
-            && cut.boundary == boundary
-        {
-            cut.reached.notify_one();
-            std::future::pending::<()>().await;
-        }
-    }
-}
-
 #[derive(Default)]
 struct Delay {
     entered: tokio::sync::Notify,
@@ -111,7 +73,6 @@ struct Conversation {
     no_chat: AtomicBool,
     listed: Mutex<Vec<String>>,
     turns: Mutex<Vec<Turn>>,
-    creation: TrackedCreation,
 }
 
 impl Conversations for Conversation {
@@ -122,42 +83,6 @@ impl Conversations for Conversation {
     ) -> HostFuture<'_, anyhow::Result<()>> {
         self.listed.lock().unwrap().push(name.to_owned());
         Box::pin(async { Ok(()) })
-    }
-
-    fn make_repo_with_identity(
-        &self,
-        _kind: &str,
-        name: &str,
-    ) -> HostFuture<'_, anyhow::Result<CreatedRepo>> {
-        let name = name.to_owned();
-        Box::pin(async move {
-            self.creation.pause(0, CreationBoundary::Before).await;
-            {
-                let mut listed = self.listed.lock().unwrap();
-                anyhow::ensure!(
-                    !listed.contains(&name),
-                    "Name is already in use"
-                );
-                listed.push(name.clone());
-            }
-            self.creation.calls[0].fetch_add(1, Ordering::SeqCst);
-            self.creation.pause(0, CreationBoundary::After).await;
-            Ok(CreatedRepo {
-                id: RepoId(format!("native-id-{name}")),
-                project: format!("native-project-{name}").as_str().into(),
-                name,
-            })
-        })
-    }
-
-    fn chat_in(&self, repo: &RepoId) -> HostFuture<'_, anyhow::Result<String>> {
-        let repo = repo.clone();
-        Box::pin(async move {
-            self.creation.pause(2, CreationBoundary::Before).await;
-            self.creation.calls[2].fetch_add(1, Ordering::SeqCst);
-            self.creation.pause(2, CreationBoundary::After).await;
-            Ok(format!("created-chat-{repo}"))
-        })
     }
 
     fn chat(
@@ -191,15 +116,6 @@ impl Conversations for Conversation {
                 });
             }
             delay.peer_started.notify_one();
-        }
-        if turn.run.starts_with("created-chat-") {
-            return Box::pin(async move {
-                self.creation.pause(3, CreationBoundary::Before).await;
-                self.creation.calls[3].fetch_add(1, Ordering::SeqCst);
-                self.turns.lock().unwrap().push(turn);
-                self.creation.pause(3, CreationBoundary::After).await;
-                Ok(())
-            });
         }
         let refused = self.refuse.load(Ordering::SeqCst);
         if !refused {
@@ -270,22 +186,6 @@ impl Env for Host {
             .unwrap()
             .insert(agent.to_owned(), settings);
         Box::pin(async { Ok(()) })
-    }
-
-    fn save_created_settings(
-        &self,
-        repo: &CreatedRepo,
-        settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        let name = repo.name.clone();
-        Box::pin(async move {
-            let creation = &self.conversation.creation;
-            creation.pause(1, CreationBoundary::Before).await;
-            self.save_settings(&name, settings).await?;
-            creation.calls[1].fetch_add(1, Ordering::SeqCst);
-            creation.pause(1, CreationBoundary::After).await;
-            Ok(())
-        })
     }
 
     fn used_since(

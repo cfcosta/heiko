@@ -74,7 +74,6 @@ pub use host::{
     By,
     ConfigDir,
     Conversations,
-    CreatedRepo,
     ExternalRun,
     HOST_RECORD,
     HomeDir,

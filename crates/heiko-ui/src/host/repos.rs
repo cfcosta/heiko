@@ -567,25 +567,6 @@ impl Host {
         }
     }
 
-    pub(super) fn record_for_repository(
-        &self,
-        id: &RepoId,
-    ) -> anyhow::Result<HostRecord> {
-        let catalog = self.catalog_state();
-        anyhow::ensure!(
-            catalog.list.repo_by_id(id).is_some(),
-            "The repository is no longer listed"
-        );
-        let project = catalog.list.project_of(id).ok_or_else(|| {
-            anyhow::anyhow!("The repository is outside a project")
-        })?;
-        Ok(HostRecord {
-            project: project.id.clone(),
-            repos: vec![id.clone()],
-            ..HostRecord::default()
-        })
-    }
-
     /// Whether a repository is still being imported.
     pub fn is_importing(&self) -> bool {
         self.catalog_state().repos.iter().any(|slot| {
