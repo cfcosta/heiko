@@ -518,19 +518,7 @@ pub fn difference(at: &str, kept: &Value, made: &Value) -> Option<String> {
     }
 }
 
-/// heiko's data directory, as the app finds it (`HostConfig::data_dir`):
-/// `$XDG_DATA_HOME/heiko`, or `~/.local/share/heiko`.
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".local/share"))
-        })
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("heiko")
-}
+pub use heiko_ai::files::default_data_dir;
 
 /// What `install` did: the package, and trunk's commit that holds it.
 #[derive(Debug, Clone, Serialize)]

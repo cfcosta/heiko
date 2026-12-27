@@ -157,7 +157,7 @@ impl Files {
             home: std::env::var_os("HOME").map(PathBuf::from),
             blobs,
             package: None,
-            data: Some(crate::packages::data_dir()),
+            data: heiko_ai::files::default_data_dir(),
             skills: None,
             changed: None,
         }

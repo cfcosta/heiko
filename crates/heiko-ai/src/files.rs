@@ -29,6 +29,22 @@ pub fn default_config_dir() -> Option<PathBuf> {
     Some(config.join("heiko"))
 }
 
+/// Runtime data has its own generation. Startup recovery only owns the
+/// current store, checkout directories and plugin state. Credentials and
+/// preferences stay in the independent user config directory.
+pub const DATA_ROOT: &str = "heiko/v2";
+
+/// The application and package installer must resolve the same directory.
+/// A missing home never grants access to the current working directory.
+pub fn default_data_dir() -> Option<PathBuf> {
+    use etcetera::BaseStrategy as _;
+    let base = etcetera::base_strategy::Xdg::new()
+        .map(|xdg| xdg.data_dir())
+        .ok()
+        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))?;
+    base.is_absolute().then(|| base.join(DATA_ROOT))
+}
+
 /// A saved account's stable, filesystem-safe identifier (`[A-Za-z0-9_-]+`).
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,

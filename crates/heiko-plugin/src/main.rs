@@ -294,7 +294,9 @@ fn main() -> ExitCode {
     };
     match cli.command {
         Command::PackClient(_) => {
-            eprintln!("heiko-plugin: pack-client is removed (the Luau UI is embedded directly)");
+            eprintln!(
+                "heiko-plugin: pack-client is removed (the Luau UI is embedded directly)"
+            );
             ExitCode::FAILURE
         }
         Command::CheckRoot => match packaged_root::check()
@@ -405,14 +407,12 @@ async fn install(json: bool, folder: &std::path::Path) -> bool {
         Err(error) => return fail(&error.to_string()),
     };
     let has_client = prepared.files().manifest.client.is_some();
-    match packages::install_prepared(
-        prepared,
-        &packages::data_dir(),
-        &vcs,
-        &options,
-    )
-    .await
-    {
+    let Some(data) = packages::default_data_dir() else {
+        return fail(
+            "cannot locate heiko's data directory from XDG_DATA_HOME or HOME",
+        );
+    };
+    match packages::install_prepared(prepared, &data, &vcs, &options).await {
         Ok(installed) => {
             if json {
                 println!("{}", json!(installed));

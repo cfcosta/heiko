@@ -10,14 +10,14 @@ pub struct HostConfig {
     /// The model runs use when nothing else is chosen; `None` takes the
     /// provider's first (`Models::fit`).
     pub model: Option<String>,
-    /// The run store, usually `$XDG_DATA_HOME/heiko/runs.db`.
+    /// The run store, usually `$XDG_DATA_HOME/heiko/v2/runs.db`.
     pub store: PathBuf,
-    /// Where checkouts live, usually `$XDG_DATA_HOME/heiko/repos`.
+    /// Where checkouts live, usually `$XDG_DATA_HOME/heiko/v2/repos`.
     pub repos: PathBuf,
     /// The user's model choices, usually `$XDG_CONFIG_HOME/heiko/models.json`.
     pub settings: PathBuf,
     /// The projects heiko lists and their repositories, usually
-    /// `$XDG_DATA_HOME/heiko/projects.json`.
+    /// `$XDG_DATA_HOME/heiko/v2/projects.json`.
     pub project_list: PathBuf,
     /// The person's home, where plugins find the other tools' files they
     /// say they read (`Manifest::reads`): `$HOME` in the app. `None`
@@ -38,31 +38,11 @@ impl HostConfig {
         self.model.clone().unwrap_or_default()
     }
 
-    /// Resolves `$XDG_DATA_HOME/heiko` or `~/.local/share/heiko`, returning an
-    /// error if neither `XDG_DATA_HOME` nor `HOME` is set.
+    /// Resolves Heiko's private runtime directory before opening any state.
     pub fn try_data_dir() -> anyhow::Result<PathBuf> {
-        use etcetera::BaseStrategy as _;
-        let base = etcetera::base_strategy::Xdg::new()
-            .map(|xdg| xdg.data_dir())
-            .ok()
-            .or_else(|| {
-                std::env::var_os("XDG_DATA_HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-            })
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "neither XDG_DATA_HOME nor HOME is set; cannot locate \
-                     heiko's data directory"
-                )
-            })?;
-        Ok(base.join("heiko"))
-    }
-
-    /// `$XDG_DATA_HOME/heiko`, or `~/.local/share/heiko`.
-    pub fn data_dir() -> PathBuf {
-        Self::try_data_dir()
-            .unwrap_or_else(|_| std::env::temp_dir().join("heiko"))
+        heiko_ai::files::default_data_dir().ok_or_else(|| {
+            anyhow::anyhow!("cannot locate heiko's data directory from XDG_DATA_HOME or HOME")
+        })
     }
 
     /// `models.json` in heiko's config directory.

@@ -2,7 +2,7 @@
 //! (`docs/reference/vcs.md`, "Checkouts").
 //!
 //! A checkout lives in a directory of its own, usually under
-//! `$XDG_DATA_HOME/heiko/repos/`:
+//! `$XDG_DATA_HOME/heiko/v2/repos/`:
 //!
 //! - `main/`: the jj repository, colocated with its Git store as
 //!   `jj git init --colocate` makes one (`main/.git` beside `main/.jj`),

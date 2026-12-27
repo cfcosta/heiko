@@ -51,7 +51,6 @@ tokio = { workspace = true, features = [
 # A sub-agent's stop, as its plugins get it.
 tokio-util.workspace = true
 anyhow.workspace = true
-etcetera.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
 

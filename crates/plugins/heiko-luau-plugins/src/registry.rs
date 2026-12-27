@@ -111,7 +111,7 @@ struct Shared {
     /// when configured on the host (e.g. `HostConfig.home`).
     home: Option<PathBuf>,
     /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
-    /// a tempdir in tests so plugins never write into `~/.local/share/heiko`.
+    /// a tempdir in tests so plugins never write into `~/.local/share/heiko/v2`.
     data: Option<PathBuf>,
     /// Known repository directories (`uses.files`' `repository`, ADR 0050
     /// gap L), the repositories heiko currently lists and the projects

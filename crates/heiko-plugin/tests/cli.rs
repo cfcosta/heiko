@@ -254,7 +254,7 @@ fn a_new_package_passes_and_installs() {
     assert_eq!(said["name"], "greeter");
     assert_eq!(
         std::path::PathBuf::from(said["repository"].as_str().unwrap()),
-        home.path().join("data/heiko/luau-plugins")
+        home.path().join("data/heiko/v2/luau-plugins")
     );
     let theirs =
         run(&["install", source().join("heiko-titles").to_str().unwrap()]);

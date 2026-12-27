@@ -299,7 +299,7 @@ pub struct Setup {
     pub repos_state: ReposState,
     #[n(2)]
     pub clones: Vec<RepoClone>,
-    /// Where clones go, as the user reads it: `~/.local/share/heiko/repos/`.
+    /// Where clones go, as the user reads it: `~/.local/share/heiko/v2/repos/`.
     #[n(3)]
     pub storage: String,
     /// Where tokens are kept, as the user reads it.
@@ -386,7 +386,7 @@ impl Setup {
             storage: display_xdg_path(
                 data_home,
                 ".local/share",
-                "heiko/repos/",
+                &format!("{}/repos/", heiko_ai::files::DATA_ROOT),
             ),
             config: display_xdg_path(config_home, ".config", "heiko"),
         }

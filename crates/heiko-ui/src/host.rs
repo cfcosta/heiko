@@ -8,7 +8,7 @@
 //!
 //! Repositories are cloned from the forge (`heiko.forge`'s plugin), or
 //! added from the person's folders: the VCS (`heiko.vcs`'s plugin) makes
-//! each a checkout under `$XDG_DATA_HOME/heiko/repos`, and
+//! each a checkout under `$XDG_DATA_HOME/heiko/v2/repos`, and
 //! each run gets a workspace there from the VCS ([`RunWorkspace`]) with
 //! a commit per turn, so a fork starts from a turn's conversation and code. The
 //! repositories heiko lists, and which the sidebar shows open, are kept in
