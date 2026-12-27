@@ -85,23 +85,23 @@ async fn an_agent_declares_what_wakes_it() {
                 "headers": { "authorization": { "$secret": "ci", "prefix": "Bearer " } },
             } },
             { "name": "ci_status", "kind": { "kind": "mcp", "server": "ci", "uri": "ci://heiko-agent/main" } },
-            { "name": "evening", "kind": { "kind": "schedule", "at": "18:00", "days": ["Mon", "Fri"] } },
-            { "name": "hourly", "kind": { "kind": "schedule", "every": "1h", "days": [] } },
+            { "name": "evening", "kind": { "kind": "schedule", "cadence": "daily_at", "at": "18:00", "days": ["Mon", "Fri"] } },
+            { "name": "hourly", "kind": { "kind": "schedule", "cadence": "every", "every": "1h" } },
             { "name": "inbox", "kind": { "kind": "message" } },
             { "name": "pull_requests", "kind": {
                 "kind": "poll", "source": "tool mcp__github__list_pull_requests", "every": "10m",
-                "tool": "mcp__github__list_pull_requests", "args": { "state": "open" },
+                "poll": {"tool": {"name": "mcp__github__list_pull_requests", "args": { "state": "open" }}},
             } },
             // The whole request goes to the host, its secrets as markers.
             { "name": "releases", "kind": {
                 "kind": "poll", "source": "https://example.com/releases", "every": "1h",
-                "http": {
+                "poll": { "http": {
                     "url": "https://example.com/releases",
                     "headers": {
                         "authorization": { "$secret": "github", "prefix": "Bearer " },
                         "x-ci": { "$secret": "ci" },
                     },
-                },
+                } },
             } },
             { "name": "triage", "kind": { "kind": "command", "command": "pr-triage", "hint": "<number>" } },
         ])

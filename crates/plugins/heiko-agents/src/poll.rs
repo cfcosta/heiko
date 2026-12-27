@@ -15,13 +15,9 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    TriggerKind,
-    clock,
+    Poll,
     event::{Event, Kind},
 };
-
-/// The shortest interval a poll may have: a poll costs a request each time.
-const SHORTEST: i64 = 60;
 
 /// How many keys a poll keeps: the oldest go first.
 pub const KEYS: usize = 10_000;
@@ -33,33 +29,11 @@ pub const BACK_OFF_AFTER: u32 = 3;
 /// is longer.
 const BACK_OFF_MAX: i64 = 3600;
 
-/// `every` as seconds, or why a poll cannot go by it: a poll costs a
-/// request each time, and at least a minute goes between two.
-pub fn every(every: &str) -> Result<i64, String> {
-    let seconds = clock::duration(every)
-        .ok_or_else(|| format!("`{every}` is not a duration, like \"15m\""))?;
-    if seconds < SHORTEST {
-        return Err(format!(
-            "`{every}` is shorter than a minute, the shortest a poll may be"
-        ));
-    }
-    Ok(seconds)
-}
-
-/// How long a poll that failed `failures` times in a row waits.
-pub fn wait(every: i64, failures: u32) -> i64 {
-    if failures >= BACK_OFF_AFTER {
-        (every * 4).min(BACK_OFF_MAX.max(every))
-    } else {
-        every
-    }
-}
-
 /// What heiko keeps of one poll across restarts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Polled {
     /// What it polls: a poll that changes starts over.
-    pub kind: TriggerKind,
+    pub kind: Poll,
     /// When it polls next.
     pub next: i64,
     /// The keys it saw, oldest first.
@@ -78,7 +52,7 @@ pub struct Polled {
 
 impl Polled {
     /// A poll of `kind` not polled yet, due at `next`.
-    pub fn new(kind: TriggerKind, next: i64) -> Self {
+    pub fn new(kind: Poll, next: i64) -> Self {
         Self {
             kind,
             next,
@@ -96,7 +70,6 @@ impl Polled {
         &mut self,
         trigger: &str,
         items: Vec<(String, Value)>,
-        every: i64,
         now: i64,
     ) -> Vec<Event> {
         let mut known: BTreeSet<String> = self.seen.iter().cloned().collect();
@@ -122,15 +95,21 @@ impl Polled {
         self.primed = true;
         self.failures = 0;
         self.error = None;
-        self.next = now + every;
+        self.next = now.saturating_add(self.kind.every.seconds());
         events
     }
 
     /// Notes that a poll failed with `error` at `now`.
-    pub fn failed(&mut self, error: String, every: i64, now: i64) {
-        self.failures += 1;
+    pub fn failed(&mut self, error: String, now: i64) {
+        self.failures = self.failures.saturating_add(1);
         self.error = Some(error);
-        self.next = now + wait(every, self.failures);
+        let every = self.kind.every.seconds();
+        let delay = if self.failures >= BACK_OFF_AFTER {
+            (every * 4).min(BACK_OFF_MAX.max(every))
+        } else {
+            every
+        };
+        self.next = now.saturating_add(delay);
     }
 }
 
@@ -186,9 +165,9 @@ mod tests {
 
     fn poll() -> Polled {
         Polled::new(
-            TriggerKind::Poll {
+            Poll {
                 source: "s".into(),
-                every: "10m".into(),
+                every: "10m".parse().unwrap(),
                 poll: crate::PollSource::Tool {
                     name: "t".into(),
                     args: None,
@@ -235,7 +214,7 @@ mod tests {
                 keys.splice(0..0, fillers.iter().map(String::as_str));
             }
             let now = 1_000 * n as i64;
-            let events = polled.found("r", keyed(&keys), 600, now);
+            let events = polled.found("r", keyed(&keys), now);
             let mut fired = Vec::new();
             if n == 0 {
                 // Distinct, and the first held: each is new.

@@ -253,9 +253,8 @@ heiko outside that time, with a limit of its own.
     base, run_id, run_title, slug, prompt, answer, turns, changed,
     commits }`. It runs outside any run and may reach `infer` when
     declared in `uses`.
-  - `heiko.agent-policy`: `agent_policy` table (`{ next_due, validate_plan,
-    decide_delivery, format_batch, hops_of }`) governs autonomous agent
-    scheduling, coalescing windows, daily token caps, event batch
+  - `heiko.agent-policy`: `agent_policy` table (`{ decide_delivery,
+    format_batch, hops_of }`) governs coalescing windows, daily token caps, event batch
     formatting, and message hop limits (fail-closed if disabled).
   - `heiko.sub-agent-policy`: `sub_agent_policy` table (`{ max_running,
     only_main_spawns, report_end, spawn_description_template, ... }`)

@@ -41,9 +41,9 @@ fn every_command_trigger_is_a_composer_command() {
                         command: "triage".into(),
                         hint: Some("<number>".into()),
                     }),
-                    trigger(TriggerKind::Schedule(ScheduleCadence::Every(
-                        "1h".into(),
-                    ))),
+                    trigger(TriggerKind::Schedule(ScheduleCadence::Every {
+                        every: "1h".parse().unwrap(),
+                    })),
                 ],
             ),
             agent(

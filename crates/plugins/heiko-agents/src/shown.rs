@@ -1,16 +1,7 @@
 //! How every interface words an agent: its state, what wakes it, and
 //! when, said relative to now so no window needs the host's time zone.
 
-use crate::{
-    Agent,
-    ScheduleCadence,
-    Status,
-    Trigger,
-    TriggerKind,
-    Weekday,
-    When,
-    valid_name,
-};
+use crate::{Agent, Status, Trigger, TriggerKind, When, valid_name};
 
 /// Now, in seconds since the epoch.
 pub fn now() -> i64 {
@@ -98,10 +89,8 @@ impl When {
     /// How often, in a few words: `once`, `every 15m`, `09:00 Mon Fri`.
     pub fn label(&self) -> String {
         match self {
-            When::Once { .. } => "once".to_owned(),
-            When::Every { every } => format!("every {every}"),
-            When::Daily { at, days } if days.is_empty() => at.clone(),
-            When::Daily { at, days } => format!("{at} {}", days.join(" ")),
+            When::Once => "once".to_owned(),
+            When::Repeat(cadence) => cadence.label(),
         }
     }
 }
@@ -111,23 +100,12 @@ impl Trigger {
     /// `/triage <number>`.
     pub fn label(&self) -> String {
         match &self.kind {
-            TriggerKind::Schedule(ScheduleCadence::Every(every)) => {
-                format!("every {every}")
-            }
-            TriggerKind::Schedule(ScheduleCadence::DailyAt { at, days }) => {
-                if days.is_empty() {
-                    at.clone()
-                } else {
-                    let days: Vec<&str> =
-                        days.iter().map(Weekday::as_str).collect();
-                    format!("{at} {}", days.join(" "))
-                }
-            }
+            TriggerKind::Schedule(cadence) => cadence.label(),
             TriggerKind::Command { command, hint } => match hint {
                 Some(hint) => format!("/{command} {hint}"),
                 None => format!("/{command}"),
             },
-            TriggerKind::Poll { source, every, .. } => {
+            TriggerKind::Poll(crate::Poll { source, every, .. }) => {
                 format!("{source} every {every}")
             }
             TriggerKind::Stream { url, .. } => url.clone(),
@@ -154,7 +132,7 @@ impl Trigger {
         match self.kind {
             TriggerKind::Schedule { .. } => "schedule",
             TriggerKind::Command { .. } => "command",
-            TriggerKind::Poll { .. } => "poll",
+            TriggerKind::Poll(_) => "poll",
             TriggerKind::Stream { .. } => "stream",
             TriggerKind::Mcp { .. } => "mcp",
             TriggerKind::Message => "message",

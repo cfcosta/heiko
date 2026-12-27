@@ -1211,11 +1211,15 @@ return heiko.agent { triggers = { hello = { command = "hello" } },
 "#;
 
 fn plan(name: &str, when: Value) -> heiko_agents::Plan {
+    try_plan(name, when).unwrap()
+}
+
+fn try_plan(name: &str, when: Value) -> Result<heiko_agents::Plan, String> {
     let mut args = json!({ "name": name, "note": format!("{name}, then") });
     args.as_object_mut()
         .unwrap()
         .extend(when.as_object().unwrap().clone());
-    serde_json::from_value(args).unwrap()
+    serde_json::from_value(args).map_err(|e| e.to_string())
 }
 
 /// What a turn's events carried, as JSON.
@@ -1394,11 +1398,12 @@ fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
         "in" => json!({ "in": format!("{ahead}s") }),
         _ => json!({ "every": format!("{ahead}s") }),
     };
-    let made = block_on_io(f.agents.schedule("greet", plan("x", when)));
+    let made = try_plan("x", when)
+        .and_then(|parsed| block_on_io(f.agents.schedule("greet", parsed)));
     if ahead < SHORTEST {
         tc.event("too soon");
         let why = made.unwrap_err();
-        let says = if way == "every" {
+        let says = if way != "on" {
             "shorter than a minute"
         } else {
             "a minute from now is the soonest"
@@ -1417,31 +1422,34 @@ fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
     }
 }
 
-/// Runtime refusals that depend on agent state or calendar horizon: colliding
-/// with a declared trigger, an unparseable local date, or a duration past the
-/// year horizon. Structural shape errors (bad name, blank note, missing/extra
-/// `when`, invalid weekday) are rejected at [`heiko_agents::Plan`] parsing.
 #[test]
-fn a_schedule_it_cannot_keep_is_refused_and_says_why() {
+fn invalid_plans_fail_before_the_clock_or_registry_are_needed() {
+    for (when, why) in [
+        (json!({"on":"tomorrow"}), "YYYY-MM-DD HH:MM"),
+        (json!({"in":"9223372036854775807s"}), "A year ahead"),
+        (json!({"every":"9223372036854775807s"}), "A year ahead"),
+        (json!({"at":"21:60"}), "time of day"),
+        (json!({"every":"2m","at":"10:00"}), "one of"),
+        (json!({"in":"3m","days":[]}), "weekdays"),
+        (json!({"at":"10:00","days":["Foo"]}), "Foo"),
+        (json!({}), "one of"),
+    ] {
+        let error = try_plan("x", when).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+    assert!(try_plan("Bad name", json!({"in":"1h"})).is_err());
+    assert!(try_plan("ok", json!({"in":"1h","note":" "})).is_err());
+}
+
+#[test]
+fn a_timer_cannot_shadow_a_declared_trigger() {
     let f = Fixture::with(QUIET);
-    let refused = |name: &str, when: Value| {
-        block_on_io(f.agents.schedule("greet", plan(name, when))).unwrap_err()
-    };
-    assert!(
-        refused("hello", json!({ "in": "1h" })).contains("trigger of yours")
-    );
-    assert!(
-        refused("x", json!({ "on": "tomorrow" }))
-            .contains("like \"2026-10-13 08:00\"")
-    );
-    assert!(
-        refused("x", json!({ "in": "9223372036854775807s" }))
-            .contains("A year ahead")
-    );
-    assert!(
-        refused("x", json!({ "every": "9223372036854775807s" }))
-            .contains("A year ahead")
-    );
+    let reason = block_on_io(
+        f.agents
+            .schedule("greet", plan("hello", json!({"in":"1h"}))),
+    )
+    .unwrap_err();
+    assert!(reason.contains("trigger of yours"));
     assert!(f.agent().scheduled.is_empty());
 }
 
@@ -1462,7 +1470,7 @@ fn at_most_a_hundred_and_a_name_again_replaces_it() {
             .schedule("greet", plan("one-more", json!({ "in": "1h" }))),
     )
     .unwrap_err();
-    assert!(error.contains("the most you may"), "{error}");
+    assert!(error.contains("100 scheduled"), "{error}");
     let again = block_on_io(
         f.agents
             .schedule("greet", plan("s7", json!({ "in": "3h" }))),
@@ -1638,23 +1646,6 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
 struct FailingPolicy;
 
 impl heiko_ui_plugin::agent_policy::AgentPolicy for FailingPolicy {
-    fn next_due<'a>(
-        &'a self,
-        _input: heiko_ui_plugin::agent_policy::ScheduleEvalInput,
-    ) -> HostFuture<'a, Result<i64, String>> {
-        Box::pin(async { Err("policy exploded".into()) })
-    }
-
-    fn validate_plan<'a>(
-        &'a self,
-        _input: heiko_ui_plugin::agent_policy::PlanInput,
-    ) -> HostFuture<
-        'a,
-        Result<heiko_ui_plugin::agent_policy::ValidatedPlan, String>,
-    > {
-        Box::pin(async { Err("policy exploded".into()) })
-    }
-
     fn decide_delivery<'a>(
         &'a self,
         _input: heiko_ui_plugin::agent_policy::DeliveryInput,
@@ -1711,14 +1702,9 @@ fn missing_or_failing_agent_policy_fails_closed() {
         "expected Status::Broken naming heiko.agent-policy, got {:?}",
         agent.status
     );
-    let plan_err = block_on_io(f.agents.schedule(
-        "greet",
-        heiko_agents::Plan {
-            name: heiko_agents::ScheduleName::parse("ping").unwrap(),
-            note: heiko_agents::NonEmptyTrimmedString::parse("check").unwrap(),
-            when: heiko_agents::PlanWhen::In("5m".into()),
-        },
-    ))
+    let plan_err = block_on_io(
+        f.agents.schedule("greet", plan("ping", json!({"in":"5m"}))),
+    )
     .unwrap_err();
     assert!(plan_err.contains("heiko.agent-policy"), "{plan_err}");
 

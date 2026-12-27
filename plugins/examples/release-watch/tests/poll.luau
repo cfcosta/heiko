@@ -40,6 +40,6 @@ t.case("the request names its key, not its value", function()
       found = trigger.kind
     end
   end
-  t.equal(found.http.headers.authorization, { ["$secret"] = "github", prefix = "Bearer " })
+  t.equal(found.poll.http.headers.authorization, { ["$secret"] = "github", prefix = "Bearer " })
   t.equal(described.secrets, { "github" })
 end)

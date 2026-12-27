@@ -1432,15 +1432,14 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 				kind = "poll",
 				source = `tool {poll.tool}`,
 				every = trigger.every,
-				tool = poll.tool,
-				args = poll.args or {},
+				poll = { tool = { name = poll.tool, args = poll.args or {} } },
 			}
 		end
 		if type(poll.http) ~= "table" or type(poll.http.url) ~= "string" then
 			error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
 		end
 		-- The whole request, secrets' markers and all: the host makes it.
-		return { kind = "poll", source = poll.http.url, every = trigger.every, http = poll.http }
+		return { kind = "poll", source = poll.http.url, every = trigger.every, poll = { http = poll.http } }
 	end
 	if trigger.stream ~= nil then
 		local stream = trigger.stream
@@ -1519,7 +1518,10 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 	if trigger.at ~= nil and type(trigger.at) ~= "string" then
 		error(`trigger \`{name}\`: \`at\` is a time of day, like "09:00"`, 0)
 	end
-	return { kind = "schedule", every = trigger.every, at = trigger.at, days = days }
+	if trigger.every ~= nil then
+		return { kind = "schedule", cadence = "every", every = trigger.every }
+	end
+	return { kind = "schedule", cadence = "daily_at", at = trigger.at, days = days }
 end
 
 -- How many keys a poll keeps: the host's too.

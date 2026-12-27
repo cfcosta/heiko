@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Last, Notice, Scheduled, TriggerKind, event::Event};
+use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
 
 /// One agent's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -55,7 +55,7 @@ pub struct Kept {
 /// out: a schedule that changes starts over.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Due {
-    pub kind: TriggerKind,
+    pub cadence: ScheduleCadence,
     pub next: i64,
 }
 

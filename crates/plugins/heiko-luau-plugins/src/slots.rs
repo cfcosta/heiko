@@ -12,9 +12,6 @@ use heiko_ui_plugin::{
         DeliveryInput,
         FormattedBatch,
         HopCheck,
-        PlanInput,
-        ScheduleEvalInput,
-        ValidatedPlan,
     },
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
@@ -462,30 +459,6 @@ async fn app_context(
 }
 
 impl AgentPolicy for LuauAgentPolicy {
-    fn next_due<'a>(
-        &'a self,
-        input: ScheduleEvalInput,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<i64, String>> {
-        Box::pin(async move {
-            let body =
-                serde_json::to_value(&input).map_err(|e| e.to_string())?;
-            let value = self.call_op("next_due", body).await?;
-            value.get("next").and_then(|v| v.as_i64()).ok_or_else(|| {
-                "agent_policy.next_due returned no `next`".into()
-            })
-        })
-    }
-
-    fn validate_plan<'a>(
-        &'a self,
-        input: PlanInput,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<ValidatedPlan, String>>
-    {
-        Box::pin(async move {
-            self.call_op_json("validate_plan", &input, "plan").await
-        })
-    }
-
     fn decide_delivery<'a>(
         &'a self,
         input: DeliveryInput,

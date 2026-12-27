@@ -1,34 +1,61 @@
-//! What an agent schedules for itself from its conversation (ADR 0037,
-//! ADR 0070): once, or again and again, kept in heiko's state beside its
-//! queue rather than in its `src/agent.luau`. Validation and next-due
-//! calculation are delegated to `heiko.agent-policy`.
+//! Declared and agent-created schedules share the same local clock and cadence.
 
-use heiko_ui_plugin::agent_policy::{PlanInput, ValidatedWhen};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Agents, local_week};
+use super::Agents;
 use crate::{
     NAME,
+    ScheduleCadence,
     Scheduled,
+    TriggerKind,
     Weekday,
     When,
     clock,
     event::{Event, Kind},
+    registry::Read,
+    state::Due,
 };
 
 /// The most an agent may have scheduled at once: one that schedules in
 /// a loop stops here, not at its cap.
 pub const MAX_SCHEDULED: usize = 100;
 
-/// A validated schedule name: lower-case ASCII letters, digits, `-` and `_`,
-/// starting with a letter, at most 40 bytes.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ScheduleName(String);
+/// Only a parsed plan can be installed. The time zone and current date
+/// are resolved at installation, once, against the host's clock.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "PlanWire")]
+pub struct Plan {
+    name: String,
+    note: String,
+    when: PlanWhen,
+}
 
-impl ScheduleName {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        let name = raw.trim();
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PlanWhen {
+    In(crate::Interval),
+    On(clock::LocalMinute),
+    Repeat(ScheduleCadence),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanWire {
+    name: String,
+    note: String,
+    #[serde(rename = "in")]
+    after: Option<String>,
+    on: Option<String>,
+    every: Option<String>,
+    at: Option<String>,
+    days: Option<Vec<Weekday>>,
+}
+
+impl TryFrom<PlanWire> for Plan {
+    type Error = String;
+
+    fn try_from(wire: PlanWire) -> Result<Self, Self::Error> {
+        let name = wire.name.trim();
         let valid = (1..=40).contains(&name.len())
             && name.starts_with(|c: char| c.is_ascii_lowercase())
             && name.chars().all(|c| {
@@ -37,116 +64,81 @@ impl ScheduleName {
                     || c == '-'
                     || c == '_'
             });
-        if valid {
-            Ok(Self(name.to_owned()))
-        } else {
-            Err(format!(
+        if !valid {
+            return Err(format!(
                 "`{name}` cannot name a schedule: lower-case letters, digits, \
                  `-` and `_`, starting with a letter, at most 40"
-            ))
+            ));
         }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn into_inner(self) -> String {
-        self.0
-    }
-}
-
-/// A trimmed, non-empty string (such as a schedule's note).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NonEmptyTrimmedString(String);
-
-impl NonEmptyTrimmedString {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            Err("Leave yourself a note: what to do then".to_owned())
-        } else {
-            Ok(Self(trimmed.to_owned()))
+        let note = wire.note.trim();
+        if note.is_empty() {
+            return Err("Leave a note for the scheduled time".into());
         }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn into_inner(self) -> String {
-        self.0
-    }
-}
-
-/// When a [`Plan`] asks to fire: once (`In` or `On`) or again and again
-/// (`Every` or `At`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlanWhen {
-    /// Once, after this long: `"2h"`.
-    In(String),
-    /// Once, at this local date and time: `"2026-10-13 09:00"`.
-    On(String),
-    /// Every interval: `"15m"`.
-    Every(String),
-    /// At a local time each day (`"09:00"`), on `days` (empty is every day).
-    At { at: String, days: Vec<Weekday> },
-}
-
-/// What an agent asks to schedule: a validated name, a non-empty note, and
-/// exactly one of `in`, `on`, `every`, or `at`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "PlanWire")]
-pub struct Plan {
-    pub name: ScheduleName,
-    pub note: NonEmptyTrimmedString,
-    pub when: PlanWhen,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlanWire {
-    name: String,
-    note: String,
-    #[serde(default, rename = "in")]
-    after: Option<String>,
-    #[serde(default)]
-    on: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
-    #[serde(default)]
-    at: Option<String>,
-    #[serde(default)]
-    days: Vec<String>,
-}
-
-impl TryFrom<PlanWire> for Plan {
-    type Error = String;
-
-    fn try_from(wire: PlanWire) -> Result<Self, Self::Error> {
-        let name = ScheduleName::parse(&wire.name)?;
-        let note = NonEmptyTrimmedString::parse(&wire.note)?;
-        let when = match (wire.after, wire.on, wire.every, wire.at) {
-            (Some(after), None, None, None) => PlanWhen::In(after),
-            (None, Some(on), None, None) => PlanWhen::On(on),
-            (None, None, Some(every), None) => PlanWhen::Every(every),
-            (None, None, None, Some(at)) => {
-                let days = wire
-                    .days
-                    .iter()
-                    .map(|day| Weekday::parse(day))
-                    .collect::<Result<Vec<_>, _>>()?;
-                PlanWhen::At { at, days }
+        if note.chars().count() > crate::MAX_TEXT {
+            return Err(format!(
+                "Keep the note under {} characters",
+                crate::MAX_TEXT
+            ));
+        }
+        let when = match (wire.after, wire.on, wire.every, wire.at, wire.days) {
+            (Some(after), None, None, None, None) => {
+                PlanWhen::In(after.parse()?)
+            }
+            (None, Some(on), None, None, None) => PlanWhen::On(on.parse()?),
+            (None, None, Some(every), None, None) => {
+                PlanWhen::Repeat(ScheduleCadence::Every {
+                    every: every.parse()?,
+                })
+            }
+            (None, None, None, Some(at), days) => {
+                PlanWhen::Repeat(ScheduleCadence::DailyAt {
+                    at: at.parse()?,
+                    days: days.unwrap_or_default(),
+                })
+            }
+            (_, _, _, None, Some(_)) => {
+                return Err("Choose weekdays only with `at`".into());
             }
             _ => {
                 return Err(
-                    "Say when with one of `in` or `on`, for once, or `every` \
-                     or `at`, for again and again"
-                        .to_owned(),
+                    "Say when with one of `in`, `on`, `every` or `at`".into()
                 );
             }
         };
-        Ok(Self { name, note, when })
+        Ok(Self {
+            name: name.to_owned(),
+            note: note.to_owned(),
+            when,
+        })
+    }
+}
+
+impl PlanWhen {
+    fn resolve(
+        self,
+        clock: &dyn clock::Clock,
+        now: i64,
+    ) -> Result<(When, i64), String> {
+        let at = match self {
+            Self::In(delay) => now
+                .checked_add(delay.seconds())
+                .ok_or("A year ahead is the furthest")?,
+            Self::On(date) => date
+                .resolve(clock)
+                .ok_or("That minute is skipped by the local clock")?,
+            Self::Repeat(cadence) => {
+                let next = cadence.next(clock, now, now)?;
+                return Ok((When::Repeat(cadence), next));
+            }
+        };
+        match at.saturating_sub(now) {
+            ..60 => {
+                Err("Pick a later time: a minute from now is the soonest"
+                    .into())
+            }
+            60..=crate::cadence::YEAR => Ok((When::Once, at)),
+            _ => Err("A year ahead is the furthest".into()),
+        }
     }
 }
 
@@ -166,94 +158,43 @@ impl Agents {
         agent: &str,
         plan: Plan,
     ) -> Result<Made, String> {
-        let policy = self.policy()?;
-        let now = self.0.clock.now();
-        let clock = self.0.clock.as_ref();
-        let declared_triggers: Vec<String> = self
-            .0
-            .registry
-            .live(agent)
-            .await
-            .map(|live| {
+        // An inactive policy must not admit new autonomous work.
+        self.policy()?;
+        let Plan { name, note, when } = plan;
+        if name == "ask"
+            || self.0.registry.live(agent).await.is_some_and(|live| {
                 live.declared
                     .triggers
                     .iter()
-                    .map(|known| known.name.clone())
-                    .collect()
+                    .any(|known| known.name == name)
             })
-            .unwrap_or_default();
-        let (current_count, replacing) = self
-            .read_kept(agent, |kept| {
-                (
-                    kept.scheduled.len(),
-                    kept.scheduled.contains_key(plan.name.as_str()),
-                )
-            })
-            .await;
-        let (after, on, every, at, days) = match plan.when {
-            PlanWhen::In(after) => (Some(after), None, None, None, Vec::new()),
-            PlanWhen::On(on) => (None, Some(on), None, None, Vec::new()),
-            PlanWhen::Every(every) => {
-                (None, None, Some(every), None, Vec::new())
-            }
-            PlanWhen::At { at, days } => (
-                None,
-                None,
-                None,
-                Some(at),
-                days.into_iter().map(|d| d.as_str().to_owned()).collect(),
-            ),
-        };
-        let on_parsed =
-            on.as_deref().and_then(|on| clock::parse_local(clock, on));
-        let on_local = on_parsed.map(|at| clock::local(clock, at));
-        let on_example = clock::local(clock, now.saturating_add(86_400));
-        let (day_midnights, day_weekdays) = local_week(clock, now);
-
-        let validated = policy
-            .validate_plan(PlanInput {
-                name: plan.name.into_inner(),
-                note: plan.note.into_inner(),
-                after,
-                on,
-                on_parsed,
-                on_local,
-                on_example,
-                every,
-                at,
-                days,
-                now,
-                declared_triggers,
-                current_count,
-                replacing,
-                day_midnights,
-                day_weekdays,
-            })
-            .await?;
-
-        let when = match validated.when {
-            ValidatedWhen::Once { at } => When::Once { at },
-            ValidatedWhen::Every { every } => When::Every { every },
-            ValidatedWhen::Daily { at, days } => When::Daily { at, days },
-        };
+        {
+            return Err(format!(
+                "`{name}` is a trigger of yours already: name it otherwise"
+            ));
+        }
+        let clock = self.0.clock.as_ref();
+        let now = clock.now();
+        let (when, next) = when.resolve(clock, now)?;
         let scheduled = Scheduled {
-            name: validated.name.clone(),
-            note: validated.note,
+            name: name.clone(),
+            note,
             when,
-            next: validated.next,
+            next,
             last: None,
         };
         let made = self
             .with_kept(agent, |kept| {
-                let replaced = kept.scheduled.contains_key(&validated.name);
-                if !replaced && kept.scheduled.len() >= MAX_SCHEDULED {
+                if kept.scheduled.len() >= MAX_SCHEDULED
+                    && !kept.scheduled.contains_key(&name)
+                {
                     return Err(format!(
-                        "You have {MAX_SCHEDULED} scheduled, the most you may: \
-                         cancel some first"
+                        "You have {MAX_SCHEDULED} scheduled. Cancel some first"
                     ));
                 }
-                kept.scheduled.insert(validated.name, scheduled.clone());
-                Ok(Made {
+                let replaced =
+                    kept.scheduled.insert(name, scheduled.clone()).is_some();
+                Ok::<_, String>(Made {
                     scheduled,
                     replaced,
                 })
@@ -295,153 +236,108 @@ impl Agents {
         clock::local(self.0.clock.as_ref(), at)
     }
 
-    /// Queues what `agent` scheduled that came due: one that fires once
-    /// goes, one that repeats moves past now. Whether anything did.
-    pub(super) async fn fire_scheduled(&self, agent: &str, now: i64) -> bool {
-        let due: Vec<Scheduled> = self
-            .read_kept(agent, |kept| {
-                kept.scheduled
-                    .values()
-                    .filter(|scheduled| scheduled.next <= now)
-                    .cloned()
-                    .collect()
+    /// Resolve each due occurrence and enqueue it under the same lock. No
+    /// suspended computation can consume a cancelled or replaced timer.
+    pub(super) async fn fire_schedules(
+        &self,
+        agent: &str,
+        read: &Read,
+        now: i64,
+    ) -> bool {
+        let clock = self.0.clock.as_ref();
+        let declared: std::collections::BTreeMap<_, _> = read
+            .live
+            .iter()
+            .flat_map(|live| &live.declared.triggers)
+            .filter_map(|trigger| match &trigger.kind {
+                TriggerKind::Schedule(cadence) => {
+                    Some((trigger.name.as_str(), cadence))
+                }
+                _ => None,
             })
-            .await;
-        if due.is_empty() {
-            return false;
-        }
-        let policy = match self.policy() {
-            Ok(policy) => policy,
-            Err(error) => {
-                eprintln!(
-                    "{NAME}: {agent}: cannot evaluate scheduled plans: {error}"
-                );
-                return false;
-            }
-        };
-        let (day_midnights, day_weekdays) =
-            local_week(self.0.clock.as_ref(), now);
-        let mut outcomes: Vec<(Scheduled, Option<i64>)> =
-            Vec::with_capacity(due.len());
-        for scheduled in due {
-            let next_after = match &scheduled.when {
-                When::Once { .. } => None,
-                When::Every { every } => {
-                    super::eval_next_due(
-                        policy.as_ref(),
-                        agent,
-                        "scheduled",
-                        &scheduled.name,
-                        Some(every.clone()),
-                        None,
-                        Vec::new(),
-                        now,
-                        Some(scheduled.next),
-                        &day_midnights,
-                        &day_weekdays,
-                    )
-                    .await
-                }
-                When::Daily { at, days } => {
-                    super::eval_next_due(
-                        policy.as_ref(),
-                        agent,
-                        "scheduled",
-                        &scheduled.name,
-                        None,
-                        Some(at.clone()),
-                        days.clone(),
-                        now,
-                        Some(scheduled.next),
-                        &day_midnights,
-                        &day_weekdays,
-                    )
-                    .await
-                }
-            };
-            outcomes.push((scheduled, next_after));
-        }
+            .collect();
+
         self.with_kept(agent, |kept| {
-            let mut fired_any = false;
-            for (scheduled, next_after) in outcomes {
-                let still_due = kept
-                    .scheduled
-                    .get(&scheduled.name)
-                    .is_some_and(|current| current.next == scheduled.next);
-                if !still_due {
+            let before = kept.schedules.len();
+            kept.schedules.retain(|name, due| {
+                declared
+                    .get(name.as_str())
+                    .is_some_and(|&c| c == &due.cadence)
+            });
+            let mut changed = kept.schedules.len() != before;
+            for (name, cadence) in declared {
+                if kept.schedules.contains_key(name) {
                     continue;
                 }
-                fired_any = true;
-                let event = Event {
-                    trigger: scheduled.name.clone(),
-                    kind: Kind::Scheduled,
-                    id: format!("{}:{}", scheduled.name, scheduled.next),
-                    at: now,
-                    data: json!({
-                        "note": scheduled.note,
-                        "due": scheduled.next,
-                        "repeats": next_after.is_some(),
-                    }),
-                };
-                let known = kept.queue.iter().any(|queued| {
-                    queued.trigger == event.trigger && queued.id == event.id
-                });
-                if !known {
-                    kept.fired.insert(scheduled.name.clone(), now);
-                    kept.queue.push(event);
-                }
-                match next_after {
-                    Some(next) => {
-                        let entry = kept
-                            .scheduled
-                            .get_mut(&scheduled.name)
-                            .expect("just seen");
-                        entry.next = next;
-                        entry.last = Some(now);
+                match cadence.next(clock, now, now) {
+                    Ok(next) => {
+                        kept.schedules.insert(
+                            name.to_owned(),
+                            Due {
+                                cadence: cadence.clone(),
+                                next,
+                            },
+                        );
+                        changed = true;
                     }
-                    None => {
-                        kept.scheduled.remove(&scheduled.name);
-                    }
+                    Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
                 }
             }
-            fired_any
+            let mut enqueue = |name: &str, due: i64, kind: Kind, data| {
+                changed = true;
+                kept.fired.insert(name.to_owned(), now);
+                kept.queue.push(Event {
+                    trigger: name.to_owned(),
+                    kind,
+                    id: format!("{name}:{due}"),
+                    at: now,
+                    data,
+                });
+            };
+            for (name, timer) in &mut kept.schedules {
+                let due = timer.next;
+                if due > now {
+                    continue;
+                }
+                match timer.cadence.next(clock, due, now) {
+                    Ok(next) => {
+                        timer.next = next;
+                        enqueue(name, due, Kind::Schedule, json!({"due":due}));
+                    }
+                    Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
+                }
+            }
+            kept.scheduled.retain(|name, timer| {
+                let due = timer.next;
+                if due > now {
+                    return true;
+                }
+                let repeats = match &timer.when {
+                    When::Once => false,
+                    When::Repeat(cadence) => {
+                        match cadence.next(clock, due, now) {
+                            Ok(next) => {
+                                timer.next = next;
+                                timer.last = Some(now);
+                                true
+                            }
+                            Err(e) => {
+                                eprintln!("{NAME}: {agent}: {name}: {e}");
+                                return true;
+                            }
+                        }
+                    }
+                };
+                enqueue(
+                    name,
+                    due,
+                    Kind::Scheduled,
+                    json!({"note":timer.note,"due":due,"repeats":repeats}),
+                );
+                repeats
+            });
+            changed
         })
         .await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plan_wire_rejects_invalid_name_note_when_and_days() {
-        let err = |value: serde_json::Value| {
-            serde_json::from_value::<Plan>(value)
-                .unwrap_err()
-                .to_string()
-        };
-        assert!(
-            err(json!({ "name": "Check", "note": "n", "in": "1h" }))
-                .contains("cannot name")
-        );
-        assert!(
-            err(json!({ "name": "x", "note": " ", "in": "1h" }))
-                .contains("note")
-        );
-        assert!(err(json!({ "name": "x", "note": "n" })).contains("Say when"));
-        assert!(
-            err(json!({ "name": "x", "note": "n", "in": "1h", "every": "1h" }))
-                .contains("Say when")
-        );
-        assert!(
-            err(json!({
-                "name": "x",
-                "note": "n",
-                "at": "09:00",
-                "days": ["Someday"],
-            }))
-            .contains("not a day")
-        );
     }
 }

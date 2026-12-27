@@ -97,7 +97,6 @@ fn open(home: &Path) -> (Registry, Told) {
             sink.lock().unwrap().push((agent.to_owned(), event));
         },
     );
-    registry.bind_policy(crate::built_in_policy());
     (registry, told)
 }
 

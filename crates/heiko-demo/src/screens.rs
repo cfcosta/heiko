@@ -933,14 +933,14 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             status: Status::Working,
             triggers: vec![Trigger {
                 name: "pulls".into(),
-                kind: TriggerKind::Poll {
+                kind: TriggerKind::Poll(heiko_agents::Poll {
                     source: "mcp__github__list_pull_requests".into(),
-                    every: "5m".into(),
+                    every: "5m".parse().unwrap(),
                     poll: heiko_agents::PollSource::Tool {
                         name: "mcp__github__list_pull_requests".into(),
                         args: None,
                     },
-                },
+                }),
                 last: Some(now - 240),
                 next: Some(now + 60),
                 error: None,

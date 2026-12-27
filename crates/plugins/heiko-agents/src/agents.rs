@@ -27,13 +27,7 @@ use heiko_ui_plugin::{
     PluginHost,
     ScopedHostCx,
     Turn,
-    agent_policy::{
-        AgentPolicy,
-        BatchEvent,
-        BatchInput,
-        DeliveryInput,
-        ScheduleEvalInput,
-    },
+    agent_policy::{AgentPolicy, BatchEvent, BatchInput, DeliveryInput},
     luau::long_string,
 };
 use serde_json::{Value, json};
@@ -61,7 +55,7 @@ use crate::{
     event::{Event, Kind},
     poll::{self, Polled},
     registry::{Read, Registry},
-    state::{Due, Kept, Store},
+    state::{Kept, Store},
 };
 
 pub(crate) mod scheduled;
@@ -79,58 +73,6 @@ const USE_FOR: i64 = 30;
 
 /// How long reading a poll's items in its agent's Luau may take.
 const ITEMS_LIMIT: Duration = Duration::from_secs(2);
-
-/// Precomputes 8 days of local midnights and weekday indices (`0 = Mon .. 6 = Sun`)
-/// starting at the local day of `after`, for `heiko.agent-policy` schedule
-/// evaluation (ADR 0070).
-pub(crate) fn local_week(
-    clock: &dyn Clock,
-    after: i64,
-) -> (Vec<i64>, Vec<usize>) {
-    let midnight = clock::midnight(clock, after);
-    let mut midnights = Vec::with_capacity(8);
-    let mut weekdays = Vec::with_capacity(8);
-    for day in 0..8 {
-        let day_midnight = midnight.saturating_add(day * 86_400);
-        midnights.push(day_midnight);
-        weekdays.push(clock::weekday(clock, day_midnight));
-    }
-    (midnights, weekdays)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn eval_next_due(
-    policy: &dyn heiko_ui_plugin::agent_policy::AgentPolicy,
-    agent: &str,
-    label: &str,
-    name: &str,
-    every: Option<String>,
-    at: Option<String>,
-    days: Vec<String>,
-    after: i64,
-    fired_due: Option<i64>,
-    day_midnights: &[i64],
-    day_weekdays: &[usize],
-) -> Option<i64> {
-    match policy
-        .next_due(ScheduleEvalInput {
-            every,
-            at,
-            days,
-            after,
-            fired_due,
-            day_midnights: day_midnights.to_vec(),
-            day_weekdays: day_weekdays.to_vec(),
-        })
-        .await
-    {
-        Ok(next) => Some(next),
-        Err(error) => {
-            eprintln!("{NAME}: {agent}: {label} `{name}`: {error}");
-            None
-        }
-    }
-}
 
 /// Aborts tracked background tasks when the owning host drops.
 #[derive(Default)]
@@ -297,9 +239,6 @@ impl Agents {
         if let Some(luau) = self.0.env.luau_packages() {
             self.0.registry.bind_luau(luau);
         }
-        if let Some(policy) = self.0.env.agent_policy() {
-            self.0.registry.bind_policy(policy);
-        }
     }
 
     /// Live models offered by signed-in providers.
@@ -354,9 +293,6 @@ impl Agents {
                 let _ = tell.send((agent.to_owned(), event));
             },
         );
-        if let Some(policy) = env.agent_policy() {
-            registry.bind_policy(policy);
-        }
         Self(Arc::new(Inner {
             root,
             registry,
@@ -442,7 +378,6 @@ impl Agents {
             streams.push((name.clone(), streams::declared(&read)));
             watches.push((name.clone(), resources::declared(&read)));
             changed |= self.fire_schedules(&name, &read, now).await;
-            changed |= self.fire_scheduled(&name, now).await;
             changed |= self.start_polls(&name, &read, now).await;
             let counted = self
                 .0
@@ -636,146 +571,7 @@ impl Agents {
         .await;
     }
 
-    /// Keeps `agent`'s schedules as its live version declares them, and
-    /// queues those that came due. Whether anything changed.
-    async fn fire_schedules(&self, agent: &str, read: &Read, now: i64) -> bool {
-        let declared: Vec<(String, TriggerKind)> = read
-            .live
-            .iter()
-            .flat_map(|live| &live.declared.triggers)
-            .filter(|trigger| {
-                matches!(trigger.kind, TriggerKind::Schedule { .. })
-            })
-            .map(|trigger| (trigger.name.clone(), trigger.kind.clone()))
-            .collect();
-        let (pruned, missing, due_now) = self
-            .with_kept(agent, |kept| {
-                let before_len = kept.schedules.len();
-                kept.schedules.retain(|name, _| {
-                    declared.iter().any(|(known, _)| known == name)
-                });
-                let pruned = kept.schedules.len() != before_len;
-                let mut missing = Vec::new();
-                let mut due_now = Vec::new();
-                for (name, kind) in &declared {
-                    match kept.schedules.get(name) {
-                        Some(due) if due.kind == *kind => {
-                            if due.next <= now {
-                                due_now.push((
-                                    name.clone(),
-                                    kind.clone(),
-                                    due.next,
-                                ));
-                            }
-                        }
-                        _ => missing.push((name.clone(), kind.clone())),
-                    }
-                }
-                (pruned, missing, due_now)
-            })
-            .await;
-        if missing.is_empty() && due_now.is_empty() {
-            return pruned;
-        }
-        let policy = match self.policy() {
-            Ok(policy) => policy,
-            Err(error) => {
-                eprintln!(
-                    "{NAME}: {agent}: cannot evaluate schedules: {error}"
-                );
-                return pruned;
-            }
-        };
-        let (day_midnights, day_weekdays) =
-            local_week(self.0.clock.as_ref(), now);
-        let mut initialized = Vec::with_capacity(missing.len());
-        for (name, kind) in missing {
-            let TriggerKind::Schedule(cadence) = &kind else {
-                continue;
-            };
-            let (every, at, days) = cadence.as_policy_parts();
-            if let Some(next) = eval_next_due(
-                policy.as_ref(),
-                agent,
-                "schedule",
-                &name,
-                every,
-                at,
-                days,
-                now,
-                None,
-                &day_midnights,
-                &day_weekdays,
-            )
-            .await
-            {
-                initialized.push((name, kind, next));
-            }
-        }
-        let mut advanced = Vec::with_capacity(due_now.len());
-        for (name, kind, fired) in due_now {
-            let TriggerKind::Schedule(cadence) = &kind else {
-                continue;
-            };
-            let (every, at, days) = cadence.as_policy_parts();
-            if let Some(next) = eval_next_due(
-                policy.as_ref(),
-                agent,
-                "schedule",
-                &name,
-                every,
-                at,
-                days,
-                now,
-                Some(fired),
-                &day_midnights,
-                &day_weekdays,
-            )
-            .await
-            {
-                advanced.push((name, kind, fired, next));
-            }
-        }
-        if initialized.is_empty() && advanced.is_empty() {
-            return pruned;
-        }
-        let applied = self
-            .with_kept(agent, |kept| {
-                let before = kept.clone();
-                for (name, kind, next) in initialized {
-                    let same = kept
-                        .schedules
-                        .get(&name)
-                        .is_some_and(|due| due.kind == kind);
-                    if !same {
-                        kept.schedules.insert(name, Due { kind, next });
-                    }
-                }
-                for (name, kind, fired, next) in advanced {
-                    let Some(due) = kept.schedules.get_mut(&name) else {
-                        continue;
-                    };
-                    if due.kind != kind || due.next != fired {
-                        continue;
-                    }
-                    due.next = next;
-                    kept.fired.insert(name.clone(), now);
-                    kept.queue.push(Event {
-                        trigger: name.clone(),
-                        kind: Kind::Schedule,
-                        id: format!("{name}:{fired}"),
-                        at: now,
-                        data: json!({ "due": fired }),
-                    });
-                }
-                *kept != before
-            })
-            .await;
-        pruned || applied
-    }
-
-    /// Waits for every poll going to end: for tests, which tick by
-    /// hand.
+    /// Waits for in-flight polls to finish.
     pub async fn polls_settled(&self) {
         let mut tasks = self.0.tasks.lock().await;
         while tasks.join_next().await.is_some() {}
@@ -785,57 +581,44 @@ impl Agents {
     /// starts those that are due and not going. Whether anything
     /// changed.
     async fn start_polls(&self, agent: &str, read: &Read, now: i64) -> bool {
-        let declared: Vec<(String, TriggerKind, i64)> = read
+        let declared: std::collections::BTreeMap<_, _> = read
             .live
             .iter()
             .flat_map(|live| &live.declared.triggers)
             .filter_map(|trigger| match &trigger.kind {
-                TriggerKind::Poll { every, .. } => {
-                    poll::every(every).ok().map(|every| {
-                        (trigger.name.clone(), trigger.kind.clone(), every)
-                    })
-                }
+                TriggerKind::Poll(poll) => Some((trigger.name.as_str(), poll)),
                 _ => None,
             })
             .collect();
-        let fresh: Vec<bool> = {
-            let mut polled = self.0.polled.lock().expect("not poisoned");
-            declared
-                .iter()
-                .map(|(name, ..)| {
-                    polled.insert((agent.to_owned(), name.clone()))
-                })
-                .collect()
-        };
         let (changed, due) = self
             .with_kept(agent, |kept| {
-                let before = kept.polls.clone();
-                kept.polls.retain(|name, _| {
-                    declared.iter().any(|(known, ..)| known == name)
+                let mut polled = self.0.polled.lock().expect("not poisoned");
+                let before = kept.polls.len();
+                kept.polls.retain(|name, state| {
+                    declared.get(name.as_str()) == Some(&&state.kind)
                 });
+                let mut changed = before != kept.polls.len();
                 let mut due = Vec::new();
-                for ((name, kind, every), fresh) in declared.iter().zip(fresh) {
-                    let same = kept
+                for (name, poll) in declared {
+                    let state = kept
                         .polls
-                        .get(name)
-                        .is_some_and(|polled| polled.kind == *kind);
-                    // New, or polling something else: from scratch, now.
-                    if !same {
-                        kept.polls.insert(
-                            name.clone(),
-                            Polled::new(kind.clone(), now),
-                        );
-                    }
-                    let polled = kept.polls.get_mut(name).expect("just kept");
+                        .entry(name.to_owned())
+                        .or_insert_with(|| {
+                            changed = true;
+                            Polled::new(poll.clone(), now)
+                        });
                     // Every poll runs at once when heiko starts.
-                    if fresh {
-                        polled.next = polled.next.min(now);
+                    if polled.insert((agent.to_owned(), name.to_owned()))
+                        && state.next > now
+                    {
+                        state.next = now;
+                        changed = true;
                     }
-                    if polled.next <= now {
-                        due.push((name.clone(), kind.clone(), *every));
+                    if state.next <= now {
+                        due.push((name.to_owned(), poll.clone()));
                     }
                 }
-                (kept.polls != before, due)
+                (changed, due)
             })
             .await;
         if !due.is_empty() {
@@ -849,10 +632,10 @@ impl Agents {
             };
             if !to_spawn.is_empty() {
                 let mut tasks = self.0.tasks.lock().await;
-                for (trigger, kind, every) in to_spawn {
+                for (trigger, kind) in to_spawn {
                     let (agents, agent) = (self.clone(), agent.to_owned());
                     tasks.spawn(async move {
-                        agents.run_poll(&agent, &trigger, &kind, every).await;
+                        agents.run_poll(&agent, &trigger, &kind).await;
                     });
                 }
             }
@@ -862,27 +645,16 @@ impl Agents {
 
     /// Polls `agent`'s `trigger` once: queues what it found that is new,
     /// or keeps why it failed.
-    async fn run_poll(
-        &self,
-        agent: &str,
-        trigger: &str,
-        kind: &TriggerKind,
-        every: i64,
-    ) {
-        let result = match kind {
-            TriggerKind::Poll {
-                poll: crate::PollSource::Tool { name: tool, args },
-                ..
-            } => {
+    async fn run_poll(&self, agent: &str, trigger: &str, kind: &crate::Poll) {
+        let result = match &kind.poll {
+            crate::PollSource::Tool { name: tool, args } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
                 let checkout = self.0.root.join(agent);
                 self.0.env.call_tool(&checkout, tool, args).await
             }
-            TriggerKind::Poll {
-                poll: crate::PollSource::Http(spec),
-                ..
-            } => self.0.env.fetch(agent, spec.clone()).await,
-            _ => unreachable!("run_poll is only called for Poll triggers"),
+            crate::PollSource::Http(spec) => {
+                self.0.env.fetch(agent, spec.clone()).await
+            }
         };
         let items = match result {
             Ok(result) => self.poll_items(agent, trigger, &result).await,
@@ -899,7 +671,7 @@ impl Agents {
             }
             match items {
                 Ok(items) => {
-                    let events = polled.found(trigger, items, every, now);
+                    let events = polled.found(trigger, items, now);
                     if !events.is_empty() {
                         kept.fired.insert(trigger.to_owned(), now);
                     }
@@ -915,7 +687,7 @@ impl Agents {
                 }
                 Err(error) => {
                     eprintln!("{NAME}: {agent}'s poll {trigger}: {error}");
-                    polled.failed(error, every, now);
+                    polled.failed(error, now);
                 }
             }
         })
