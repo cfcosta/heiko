@@ -14,6 +14,7 @@
 //! ```text
 //! cargo bench -p heiko-ai --bench transport
 //! RUNS=128 TURNS=60 PAYLOAD=16384 cargo bench -p heiko-ai --bench transport
+//! HISTORY=1 TURNS=100 cargo bench -p heiko-ai --bench transport
 //! ```
 
 #![allow(
@@ -34,8 +35,10 @@ use futures_util::{SinkExt, StreamExt};
 use heiko_ai::{
     client::OpenAi,
     event::{Accumulator, AssistantEvent},
-    message::{Message, UserContent, UserMessage},
+    history::Transcript,
+    message::{Message, StopReason, UserContent, UserMessage},
     responses::request::Settings,
+    retry::AttemptBudget,
     ws::{io::connection::Connector, proto::pool::Limits},
 };
 use serde_json::{Value, json};
@@ -52,6 +55,7 @@ fn env(name: &str, default: u64) -> u64 {
 #[derive(Clone, Copy)]
 struct Config {
     runs: u64,
+    history: bool,
     turns: u64,
     payload: usize,
     deltas: u64,
@@ -186,14 +190,27 @@ async fn run(client: OpenAi, config: Config) -> Vec<Duration> {
     };
     let mut session = client.session(settings).await.unwrap();
     let payload = "x".repeat(config.payload);
-    let mut transcript = vec![user("start".into())];
+    let mut transcript = Transcript::from(vec![user("start".into())]);
+    let expected: String =
+        (0..config.deltas).map(|i| format!("token{i} ")).collect();
     let mut latencies = Vec::with_capacity(config.turns as usize);
     for _ in 0..config.turns {
         let started = Instant::now();
-        let mut response = session.respond(&transcript, 0);
+        let mut response = if config.history {
+            session.respond_history(&transcript, 0, &AttemptBudget::default())
+        } else {
+            session.respond(&transcript, 0)
+        };
+        let mut deltas = 0;
+        let mut pos = 0;
         let mut accumulator = Accumulator::new();
         while let Some(event) = response.next().await {
             let done = matches!(event, AssistantEvent::Done { .. });
+            if let AssistantEvent::TextDelta { delta, .. } = &event {
+                assert!(expected[pos..].starts_with(delta));
+                pos += delta.len();
+                deltas += 1;
+            }
             accumulator.push(event).unwrap();
             if done {
                 break;
@@ -201,6 +218,11 @@ async fn run(client: OpenAi, config: Config) -> Vec<Duration> {
         }
         latencies.push(started.elapsed());
         let message = accumulator.finish().unwrap();
+        assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
+        assert_eq!(message.usage.total_tokens, 100 + config.deltas);
+        assert_eq!(message.text(), expected);
+        assert_eq!(deltas, config.deltas);
+        assert_eq!(pos, expected.len());
         transcript.push(Message::Assistant(message));
         transcript.push(user(payload.clone()));
     }
@@ -222,6 +244,7 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 fn main() {
     let config = Config {
         runs: env("RUNS", 64),
+        history: env("HISTORY", 0) == 1,
         turns: env("TURNS", 40),
         payload: env("PAYLOAD", 8192) as usize,
         deltas: env("DELTAS", 200),
@@ -253,12 +276,13 @@ fn main() {
         let turns = latencies.len() as f64;
         let deltas = turns * config.deltas as f64;
         println!(
-            "runs={} turns={} payload={}B deltas={} think={:?}",
+            "runs={} turns={} payload={}B deltas={} think={:?} history={}",
             config.runs,
             config.turns,
             config.payload,
             config.deltas,
-            config.think
+            config.think,
+            config.history
         );
         println!(
             "wall {:.3}s  {:.0} turns/s  {:.0} deltas/s",
@@ -272,6 +296,11 @@ fn main() {
             percentile(&latencies, 0.9),
             percentile(&latencies, 0.99),
             latencies[latencies.len() - 1]
+        );
+        assert_eq!(counters.full.load(Ordering::Relaxed), config.runs);
+        assert_eq!(
+            counters.delta.load(Ordering::Relaxed),
+            config.runs * (config.turns - 1)
         );
         println!(
             "requests full {} delta {}  bytes sent {:.1} MiB",

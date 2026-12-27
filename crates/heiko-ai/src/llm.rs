@@ -20,6 +20,7 @@ use futures_util::{
 use crate::{
     client::{OpenAi, Session},
     event::AssistantEvent,
+    history::Transcript,
     message::{Message, Timestamp, Usage},
     retry::AttemptBudget,
 };
@@ -94,6 +95,17 @@ pub trait LlmSession: Send + 'static {
         self.respond(transcript, timestamp)
     }
 
+    /// The owned history preserves prefix identity between turns.
+    /// Existing adapters continue to receive an ordinary slice.
+    fn respond_history(
+        &mut self,
+        transcript: &Transcript,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> EventStream {
+        self.respond_with(transcript, timestamp, budget)
+    }
+
     /// Prepares the session before its first turn, if the provider can:
     /// OpenAI's `generate: false`. Returns what it cost. A provider that
     /// cannot warm up does nothing.
@@ -155,6 +167,20 @@ impl LlmSession for Session {
     ) -> EventStream {
         let response =
             Session::respond_with(self, transcript, timestamp, budget);
+        stream::unfold(response, |mut response| async move {
+            response.next().await.map(|event| (event, response))
+        })
+        .boxed()
+    }
+
+    fn respond_history(
+        &mut self,
+        transcript: &Transcript,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> EventStream {
+        let response =
+            Session::respond_history(self, transcript, timestamp, budget);
         stream::unfold(response, |mut response| async move {
             response.next().await.map(|event| (event, response))
         })

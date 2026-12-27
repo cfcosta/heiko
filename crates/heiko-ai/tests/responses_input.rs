@@ -13,6 +13,7 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_ai::{
+    history::Transcript,
     message::{
         AssistantBlock,
         AssistantMessage,
@@ -1039,4 +1040,144 @@ fn item_origin(item: &Value) -> Option<usize> {
         .iter()
         .find_map(|prefix| id.strip_prefix(prefix))?;
     rest.split('_').next()?.parse().ok()
+}
+
+/// A snapshot stays immutable when the cache branches, changes API,
+/// rewinds, or sees a result for an older dropped call.
+#[hegel::test(test_cases = 220)]
+fn edited_history_matches_the_stateless_converter_at_every_step(tc: TestCase) {
+    let base = shared_call_ids(&tc, tc.draw(generators::damaged_transcript()));
+    let mut history = Transcript::default();
+    let mut cache = InputCache::new();
+    let mut snapshots = Vec::new();
+    let steps = tc.draw(
+        gs::vecs(gs::integers::<u8>().max_value(6))
+            .min_size(2)
+            .max_size(14),
+    );
+    for (step, op) in steps.into_iter().enumerate() {
+        match op {
+            0 => {
+                let n =
+                    tc.draw(gs::integers::<usize>().max_value(history.len()));
+                history.truncate(n);
+            }
+            1 => {
+                history.replace(base.clone());
+            }
+            2 => {
+                let mut branch = history.clone();
+                branch.push(crate::common::user("branch"));
+                let _ = cache.input_history(&branch);
+                history.push(crate::common::user("original"));
+            }
+            3 => {
+                let _ = cache.input(&base);
+            }
+            4 => {
+                let n = tc.draw(gs::integers::<usize>().max_value(base.len()));
+                history.extend(base[..n].iter().cloned());
+            }
+            5 => history.extend(shared_call_ids(
+                &tc,
+                tc.draw(generators::damaged_transcript()),
+            )),
+            _ => history.extend(with_call_and_result(Vec::new())),
+        }
+        let items = cache.input_history(&history);
+        assert_eq!(cache.work().compared, 0);
+        let expected = to_input(&history);
+        assert!(
+            items.iter().map(Arc::as_ref).eq(expected.iter()),
+            "step {step}"
+        );
+        let repeated = cache.input_history(&history);
+        assert_eq!(cache.work(), Default::default());
+        assert_eq!(items, repeated);
+        snapshots.push((items, expected));
+    }
+    for (snapshot, expected) in snapshots {
+        assert!(
+            snapshot
+                .as_slice()
+                .iter()
+                .map(Arc::as_ref)
+                .eq(expected.iter())
+        );
+        assert!(snapshot.iter().map(Arc::as_ref).eq(expected.iter()));
+    }
+}
+
+#[test]
+fn late_results_rebuild_from_the_earliest_affected_group_across_pages() {
+    use heiko_ai::ws::proto::continuation::{
+        Body,
+        Continuation,
+        RequestKind,
+        prepare,
+    };
+    let mut history = Transcript::default();
+    let mut cache = InputCache::new();
+    let mut pair = with_call_and_result(Vec::new());
+    let result = pair.pop().unwrap();
+    let Message::Assistant(mut assistant) = pair.pop().unwrap() else {
+        unreachable!()
+    };
+    assistant.content.insert(
+        0,
+        AssistantBlock::Thinking(ThinkingContent {
+            thinking: String::new(),
+            thinking_signature: Some(
+                json!({"type":"reasoning","id":"rs"}).to_string(),
+            ),
+            redacted: None,
+        }),
+    );
+    history.extend((0..67).map(|i| crate::common::user(&format!("item {i}"))));
+    history.push(Message::Assistant(assistant.clone()));
+    history.extend((0..130).map(|_| crate::common::user("later")));
+    history.push(Message::Assistant(assistant));
+    let first = cache.input_history(&history);
+    assert_eq!(first.len(), 197);
+    let fields = Arc::new(Map::new());
+    let before = Body::with_items(fields.clone(), first.clone());
+    let recorded = Continuation::record(&before, vec![], "old".into());
+    for (n, affected) in [(1, 133), (2, 3), (3, 1)] {
+        history.push(result.clone());
+        let selected = cache.input_history(&history);
+        let work = cache.work();
+        assert_eq!(
+            (work.compared, work.converted, work.reselected),
+            (0, 1, affected)
+        );
+        let body = Body::with_items(fields.clone(), selected);
+        let prepared = prepare(Some(&recorded), &body);
+        assert_eq!(prepared.kind, RequestKind::Full);
+        let expected = to_input(&history);
+        assert_eq!(expected.len(), 197 + n.min(2) * 3);
+        assert_eq!(prepared.body.to_map()["input"], Value::Array(expected));
+        assert!(Arc::ptr_eq(&first[66], &body.input[66]));
+    }
+    assert_eq!(first.len(), 197);
+
+    let full = Body::with_items(fields.clone(), cache.input_history(&history));
+    let recorded = Continuation::record(&full, vec![], "matched".into());
+    history.push(crate::common::user("next"));
+    let next = Body::with_items(fields.clone(), cache.input_history(&history));
+    assert_eq!(cache.work().reselected, 1);
+    let delta = prepare(Some(&recorded), &next);
+    assert_eq!(delta.kind, RequestKind::Delta);
+    assert_eq!(delta.body.input.len(), 1);
+    assert_eq!(recorded.delta(&next).unwrap(), delta.body.input.as_slice());
+    assert_eq!(
+        serde_json::from_str::<Value>(&delta.body.to_frame()).unwrap(),
+        Value::Object(delta.body.to_map())
+    );
+
+    let mut edited = history.to_vec();
+    edited[63] = crate::common::user("edit in the first page");
+    history.replace(edited);
+    let body = Body::with_items(fields, cache.input_history(&history));
+    assert_eq!(prepare(Some(&recorded), &body).kind, RequestKind::Full);
+    assert_eq!(body.to_map()["input"], Value::Array(to_input(&history)));
 }

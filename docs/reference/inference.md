@@ -93,3 +93,27 @@ checkout. They can start sending once the connection is available, before
 the first model replies. An HTTP/2 caller that drops a response releases its
 stream independently. The receive windows are 128 KiB per stream and
 16 MiB per connection. No protocol error causes a second POST.
+
+## Reusing input between turns
+
+`LlmSession::respond_history` accepts a `history::Transcript` and the
+same attempt budget as `respond_with`. Providers that only accept slices
+keep working through the default adapter. A transcript owns its messages.
+Appending preserves earlier contents. Truncation, replacement or cloning
+a branch starts an independent revision. A caller with an arbitrary
+slice still receives a value check of every reused message.
+
+The Responses input cache retains a FIFO queue per unresolved tool ID.
+A late result selects the matching call and can restore preceding
+reasoning. Selection restarts at the earliest affected message. Changes
+to the previous prefix replay the pairing rules. `InputCache::work`
+reports compared, converted and reselected message counts.
+
+WebSocket request snapshots share immutable pages of 64 items. Old
+requests remain valid across edits. Continuations compare shared pages
+by identity and other items by equality. Recording the completed output
+keeps it separate from the previous input. A delta is a suffix view.
+Low-level callers constructing `Body` can still use `Body::new` with a
+vector. The public `input` field now takes `InputItems`. Convert a vector
+with `.into()`, iterate without copying, or request a contiguous slice
+with `.as_slice()`.

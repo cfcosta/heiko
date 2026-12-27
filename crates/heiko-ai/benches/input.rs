@@ -9,11 +9,14 @@
 //! ```text
 //! cargo bench -p heiko-ai --bench input
 //! TURNS=800 PAYLOAD=16384 cargo bench -p heiko-ai --bench input
+//! HISTORY=1 cargo bench -p heiko-ai --bench input
+//! HISTORY=1 VERIFY=1 TURNS=60 cargo bench -p heiko-ai --bench input
 //! ```
 
 use std::{hint::black_box, time::Instant};
 
 use heiko_ai::{
+    history::Transcript,
     message::{
         AssistantBlock,
         AssistantMessage,
@@ -28,7 +31,7 @@ use heiko_ai::{
         UserContent,
         UserMessage,
     },
-    responses::input::InputCache,
+    responses::input::{InputCache, InputWork, to_input},
 };
 use serde_json::{Map, json};
 
@@ -88,10 +91,14 @@ fn turn(n: usize, payload: usize) -> [Message; 2] {
 fn main() {
     let turns = env("TURNS", 400);
     let payload = env("PAYLOAD", 8192);
-    let mut transcript = vec![Message::User(UserMessage {
+    let history = env("HISTORY", 0) == 1;
+    let verify = env("VERIFY", 0) == 1;
+    let mut last_snapshot = None;
+    let mut work = InputWork::default();
+    let mut transcript = Transcript::from(vec![Message::User(UserMessage {
         content: UserContent::Text("Fix the flaky test.".into()),
         timestamp: 0,
-    })];
+    })]);
     let mut cache = InputCache::new();
     let mut total = std::time::Duration::ZERO;
     let mut first = std::time::Duration::ZERO;
@@ -99,14 +106,55 @@ fn main() {
     for n in 0..turns {
         transcript.extend(turn(n, payload));
         let started = Instant::now();
-        black_box(cache.input(black_box(&transcript)));
-        let spent = started.elapsed();
+        let spent = if history {
+            // Keep the prior snapshot alive while extending, like a lane.
+            last_snapshot =
+                Some(black_box(cache.input_history(black_box(&transcript))));
+            let elapsed = started.elapsed();
+            let items = last_snapshot.as_ref().unwrap();
+            assert_eq!(items.len(), 1 + 3 * (n + 1));
+            if verify {
+                assert!(
+                    items
+                        .iter()
+                        .map(|v| v.as_ref())
+                        .eq(to_input(&transcript).iter())
+                );
+            }
+            elapsed
+        } else {
+            let items = black_box(cache.input(black_box(&transcript)));
+            let elapsed = started.elapsed();
+            assert_eq!(items.len(), 1 + 3 * (n + 1));
+            if verify {
+                assert!(
+                    items
+                        .iter()
+                        .map(|v| v.as_ref())
+                        .eq(to_input(&transcript).iter())
+                );
+            }
+            drop(items);
+            // Include releasing the vector, as the original control did.
+            if verify { elapsed } else { started.elapsed() }
+        };
+        let current = cache.work();
+        work.compared += current.compared;
+        work.converted += current.converted;
+        work.reselected += current.reselected;
         if n == 0 {
             first = spent;
         }
         last = spent;
         total += spent;
     }
+    black_box(last_snapshot);
+    if history {
+        assert_eq!(work.compared, 0);
+    }
+    assert_eq!(work.converted, transcript.len());
+    assert_eq!(work.reselected, transcript.len());
+    println!("history={history} verify={verify} work={work:?}");
     println!(
         "turns={turns} payload={payload}B messages={}",
         transcript.len()

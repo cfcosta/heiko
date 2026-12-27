@@ -112,11 +112,16 @@
 //!   fires on a round trip; we do not get to assume that, since
 //!   `response_items` must agree with `to_input` even in that case.
 
+mod cache;
+mod items;
+
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
 
+pub use cache::{InputCache, InputWork};
+pub use items::InputItems;
 use serde_json::{Value, json};
 
 use crate::message::{
@@ -160,48 +165,6 @@ pub fn to_input(messages: &[Message]) -> Vec<Value> {
     // the items unwrap without a copy.
     drop(groups);
     items.into_iter().map(Arc::unwrap_or_clone).collect()
-}
-
-/// Converts transcripts turn after turn, as [`to_input`] does, but keeps
-/// each message's items and reuses them while the message stays the
-/// same. A run's transcript only grows between turns, so each turn
-/// converts only its new messages.
-///
-/// The items come out shared, and an unchanged message yields the very
-/// same `Arc`s as before. That is what lets a lane match a request
-/// against its baseline by pointer (see
-/// [`continuation`](crate::ws::proto::continuation)).
-#[derive(Debug, Default)]
-pub struct InputCache {
-    groups: Vec<(Message, Vec<ConvertedItem>)>,
-}
-
-impl InputCache {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The `input` array for `messages`: equal to `to_input(messages)`.
-    pub fn input(&mut self, messages: &[Message]) -> Vec<Arc<Value>> {
-        let same = self
-            .groups
-            .iter()
-            .zip(messages)
-            .take_while(|((cached, _), message)| cached == *message)
-            .count();
-        self.groups.truncate(same);
-        self.groups.extend(
-            messages[same..]
-                .iter()
-                .map(|message| (message.clone(), build_group(message))),
-        );
-        let groups: Vec<&[ConvertedItem]> = self
-            .groups
-            .iter()
-            .map(|(_, items)| items.as_slice())
-            .collect();
-        select(&groups)
-    }
 }
 
 /// Picks the items [`to_input`] keeps from each message's converted

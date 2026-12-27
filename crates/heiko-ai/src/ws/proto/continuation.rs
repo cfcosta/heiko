@@ -31,6 +31,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::responses::input::InputItems;
+
 /// The fields of a `response.create` message other than `input` and
 /// `previous_response_id`.
 pub type Fields = Map<String, Value>;
@@ -47,12 +49,16 @@ pub struct Body {
     /// Every field but `input` and `previous_response_id`. A session
     /// builds them once and shares them across its requests.
     pub fields: Arc<Fields>,
-    pub input: Vec<Arc<Value>>,
+    pub input: InputItems,
     pub previous_response_id: Option<String>,
 }
 
 impl Body {
     pub fn new(fields: Arc<Fields>, input: Vec<Arc<Value>>) -> Self {
+        Self::with_items(fields, input.into())
+    }
+
+    pub fn with_items(fields: Arc<Fields>, input: InputItems) -> Self {
         Self {
             fields,
             input,
@@ -125,7 +131,7 @@ impl From<Map<String, Value>> for Body {
         };
         Self {
             fields: Arc::new(map),
-            input,
+            input: input.into(),
             previous_response_id,
         }
     }
@@ -139,7 +145,8 @@ fn write_json(out: &mut Vec<u8>, value: &(impl serde::Serialize + ?Sized)) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Continuation {
     fields: Arc<Fields>,
-    baseline: Vec<Arc<Value>>,
+    input: InputItems,
+    output: Arc<Vec<Value>>,
     response_id: String,
 }
 
@@ -154,13 +161,10 @@ impl Continuation {
         output_items: Vec<Value>,
         response_id: String,
     ) -> Self {
-        let mut baseline =
-            Vec::with_capacity(full_body.input.len() + output_items.len());
-        baseline.extend(full_body.input.iter().cloned());
-        baseline.extend(output_items.into_iter().map(Arc::new));
         Self {
             fields: full_body.fields.clone(),
-            baseline,
+            input: full_body.input.clone(),
+            output: Arc::new(output_items),
             response_id,
         }
     }
@@ -168,12 +172,29 @@ impl Continuation {
     /// The items to send after the baseline, if `full_body` can continue
     /// from this response.
     pub fn delta<'a>(&self, full_body: &'a Body) -> Option<&'a [Arc<Value>]> {
+        let start = self.delta_start(full_body)?;
+        Some(&full_body.input.as_slice()[start..])
+    }
+
+    /// Compare shared pages by identity and independently converted
+    /// items by value. Keep output separate so recording a completed
+    /// response never walks the full input.
+    fn delta_start(&self, full_body: &Body) -> Option<usize> {
+        let input = &full_body.input;
+        let start = self.input.len().checked_add(self.output.len())?;
         if self.response_id.is_empty()
             || !same_fields(&self.fields, &full_body.fields)
+            || input.len() < start
+            || !input.has_prefix(&self.input)
+            || !input
+                .iter()
+                .skip(self.input.len())
+                .zip(self.output.iter())
+                .all(|(a, b)| a.as_ref() == b)
         {
             return None;
         }
-        full_body.input.strip_prefix(self.baseline.as_slice())
+        Some(start)
     }
 }
 
@@ -212,11 +233,11 @@ pub fn prepare(
     continuation: Option<&Continuation>,
     full_body: &Body,
 ) -> Prepared {
-    match continuation.and_then(|c| Some((c, c.delta(full_body)?))) {
-        Some((continuation, items)) => Prepared {
+    match continuation.and_then(|c| Some((c, c.delta_start(full_body)?))) {
+        Some((continuation, start)) => Prepared {
             body: Body {
                 fields: full_body.fields.clone(),
-                input: items.to_vec(),
+                input: full_body.input.suffix(start),
                 previous_response_id: Some(continuation.response_id.clone()),
             },
             kind: RequestKind::Delta,

@@ -16,6 +16,7 @@ use crate::{
     chatgpt::{AccountId, ChatGpt, ChatGptConnector, UNSUPPORTED_FIELDS},
     cost::apply,
     event::AssistantEvent,
+    history::Transcript,
     http::Dialer,
     message::{Message, Timestamp},
     model::{Model, ServiceTier, find},
@@ -208,7 +209,22 @@ impl Session {
         budget: &AttemptBudget,
     ) -> SessionResponse {
         let request =
-            Body::new(self.fields.clone(), self.input.input(transcript));
+            Body::with_items(self.fields.clone(), self.input.items(transcript));
+        self.send_body(request, timestamp, budget)
+    }
+
+    /// Send only the changed part of an owned transcript through the
+    /// conversion cache. Continuation eligibility remains a lane decision.
+    pub fn respond_history(
+        &mut self,
+        transcript: &Transcript,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> SessionResponse {
+        let request = Body::with_items(
+            self.fields.clone(),
+            self.input.input_history(transcript),
+        );
         self.send_body(request, timestamp, budget)
     }
 
