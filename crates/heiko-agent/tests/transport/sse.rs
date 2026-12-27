@@ -124,6 +124,17 @@ fn both_dialects_preserve_tool_identity_usage_and_result_across_a_retry() {
             };
             assert_eq!(call.usage.total_tokens, 26);
             assert_eq!(answer.usage.total_tokens, 27);
+            let charges = (
+                call.usage.cost.total,
+                answer.usage.cost.total,
+                usage.cost.total,
+            );
+            match provider {
+                Provider::Google => assert_eq!(charges, (0., 0., 0.)),
+                Provider::Router => {
+                    assert_eq!(charges, (0.03125, 0.0625, 0.09375))
+                }
+            }
             assert_eq!(answer.text(), "résultat 🌍");
             assert_eq!(
                 result.tool_call_id,
@@ -258,7 +269,7 @@ fn a_non_success_status_cannot_hide_usage_or_trigger_a_second_generation() {
                 Provider::Router,
                 json!({
                     "error":{"code":"rate_limit_exceeded","message":"busy"},
-                    "usage":{"input_tokens":19,"input_tokens_details":{"cached_tokens":3},
+                    "usage":{"cost":0.125,"input_tokens":19,"input_tokens_details":{"cached_tokens":3},
                         "output_tokens":12,"output_tokens_details":{"reasoning_tokens":7},"total_tokens":31}
                 }),
             ),
@@ -275,9 +286,12 @@ fn a_non_success_status_cannot_hide_usage_or_trigger_a_second_generation() {
                 );
                 assert_eq!(usage.reasoning, Some(7));
                 assert_eq!(usage.total_tokens, 31);
-                // Neither fixture quotes a price. A token count alone
-                // cannot establish what a plan or router charged.
-                assert_eq!(usage.cost, Default::default());
+                match provider {
+                    Provider::Router => assert_eq!(usage.cost.total, 0.125),
+                    Provider::Google => {
+                        assert_eq!(usage.cost, Default::default())
+                    }
+                }
             }
         }
     });
@@ -298,7 +312,7 @@ fn a_stream_error_carries_the_usage_report_on_the_event() {
                 Provider::Router,
                 json!({
                     "type":"error","code":"server_error","message":"failure",
-                    "usage":{"input_tokens":8,"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":13}
+                    "usage":{"cost":0.25,"input_tokens":8,"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":13}
                 }),
             ),
         ] {
@@ -316,6 +330,10 @@ fn a_stream_error_carries_the_usage_report_on_the_event() {
                 ),
                 (8, 5, Some(2), 13)
             );
+            match provider {
+                Provider::Router => assert_eq!(usage.cost.total, 0.25),
+                Provider::Google => assert_eq!(usage.cost, Default::default()),
+            }
         }
     });
 }

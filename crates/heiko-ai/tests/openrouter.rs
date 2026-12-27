@@ -784,3 +784,47 @@ async fn a_throttle_requires_an_unambiguous_body_without_acceptance_evidence() {
     }
     assert_eq!(received.lock().unwrap().len(), cases.len());
 }
+
+#[test]
+fn only_the_router_charge_counts_even_when_an_upstream_cost_is_present() {
+    use heiko_ai::message::Usage;
+    let mut sum = Usage::default();
+    for (charge, expected) in [
+        (serde_json::json!(0.125), 0.125),
+        (serde_json::json!(null), 0.),
+        (serde_json::json!("0.8"), 0.),
+        (serde_json::json!(-2.), 0.),
+        (serde_json::json!(1.0e308), 1.0e308),
+    ] {
+        for kind in [
+            "response.completed",
+            "response.failed",
+            "response.incomplete",
+        ] {
+            let frame = serde_json::json!({
+                "type": kind,
+                "response":{
+                    "status":kind.trim_start_matches("response."),
+                    "incomplete_details":{"reason":"max_output_tokens"},
+                    "error":{"message":"failure","code":"server_error"},
+                    "usage":{"cost":charge,"total_tokens":14,
+                        "cost_details":{"upstream_inference_cost":5.,"upstream_inference_input_cost":1.,"upstream_inference_output_cost":4.}}
+                }
+            });
+            let mut parser = SseResponsesParser::new("model", 1);
+            let events = parser.push(format!("data: {frame}\n\n").as_bytes());
+            let Some(
+                AssistantEvent::Done { usage, .. }
+                | AssistantEvent::Error { usage, .. },
+            ) = events.last()
+            else {
+                panic!("{events:?}")
+            };
+            assert_eq!(usage.total_tokens, 14);
+            assert_eq!(usage.cost.total, expected);
+            assert_eq!((usage.cost.input, usage.cost.output), (0., 0.));
+            sum += usage;
+        }
+    }
+    assert_eq!(sum.cost.total, f64::MAX);
+}

@@ -425,15 +425,12 @@ impl std::ops::AddAssign<&Usage> for Usage {
         self.cache_write = self.cache_write.saturating_add(other.cache_write);
         self.total_tokens =
             self.total_tokens.saturating_add(other.total_tokens);
-        self.cost.input += other.cost.input;
-        self.cost.output += other.cost.output;
-        self.cost.cache_read += other.cost.cache_read;
-        self.cost.cache_write += other.cost.cache_write;
-        self.cost.total += other.cost.total;
+        self.cost += &other.cost;
     }
 }
 
-/// Cost in US dollars, split the way pi splits it.
+/// Cost in US dollars. A provider may report just the customer total.
+/// Unreported components stay zero, even when that total is nonzero.
 #[derive(
     Debug,
     Clone,
@@ -464,4 +461,17 @@ fn present<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
+}
+
+impl std::ops::AddAssign<&UsageCost> for UsageCost {
+    fn add_assign(&mut self, other: &Self) {
+        // Finite costs reported by a provider can still overflow when
+        // summed. Keep the aggregate representable in a JSON transcript.
+        let add = |a: f64, b: f64| (a + b).clamp(f64::MIN, f64::MAX);
+        self.input = add(self.input, other.input);
+        self.output = add(self.output, other.output);
+        self.cache_read = add(self.cache_read, other.cache_read);
+        self.cache_write = add(self.cache_write, other.cache_write);
+        self.total = add(self.total, other.total);
+    }
 }

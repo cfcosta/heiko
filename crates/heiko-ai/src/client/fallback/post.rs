@@ -50,11 +50,7 @@ impl<D: Dialer> Endpoint for Plan<D> {
         let auth = self.auth.clone();
         let account = self.account.clone();
         let policy = self.policy.clone();
-        let parser = SseResponsesParser::for_provider(
-            "OpenAI",
-            model.clone(),
-            timestamp,
-        );
+        let parser = SseResponsesParser::openai(model.clone(), timestamp);
         let turn = SseTurn::new(model, timestamp, parser, classify)
             .with_reservation(reservation);
         drive_sse_with_client(
