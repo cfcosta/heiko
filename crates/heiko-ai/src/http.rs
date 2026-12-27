@@ -376,8 +376,7 @@ pub async fn open<D: Dialer>(
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
     open_once(
-        dialer,
-        &request.url,
+        dialer.dial(&request.url),
         request.to_hyper()?,
         None,
         Limits::default(),
@@ -385,19 +384,17 @@ pub async fn open<D: Dialer>(
     .await
 }
 
-async fn open_once<D: Dialer>(
-    dialer: &D,
-    url: &Url,
+async fn open_once<S>(
+    dial: impl Future<Output = io::Result<S>>,
     http_request: http::Request<Full<Bytes>>,
     budget: Option<&crate::retry::AttemptBudget>,
     limits: Limits,
-) -> io::Result<Streaming<D::Stream>> {
-    let stream = within(
-        limits.connect_timeout,
-        "HTTP connect timed out",
-        dialer.dial(url),
-    )
-    .await?;
+) -> io::Result<Streaming<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let stream =
+        within(limits.connect_timeout, "HTTP connect timed out", dial).await?;
     let io = TokioIo::new(CloseOnUnexpectedEof(stream, http::Version::HTTP_11));
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await

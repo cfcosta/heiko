@@ -239,6 +239,60 @@ fn pool(
 }
 
 #[test]
+fn one_shot_connects_obey_the_shared_dial_limit() {
+    // Hold the dial and the response headers separately. Releasing the
+    // first must admit the next dial, even while headers are outstanding.
+    struct Dials(
+        tokio::sync::mpsc::UnboundedSender<
+            tokio::sync::oneshot::Sender<DuplexStream>,
+        >,
+    );
+    impl Dialer for Dials {
+        type Stream = DuplexStream;
+        async fn dial(&self, _: &Url) -> io::Result<Self::Stream> {
+            let (release, stream) = tokio::sync::oneshot::channel();
+            self.0.send(release).unwrap();
+            Ok(stream.await.unwrap())
+        }
+    }
+    block_on(async {
+        let (tx, mut dials) = tokio::sync::mpsc::unbounded_channel();
+        let client = http::Client::new(
+            Dials(tx),
+            http::Limits {
+                max_idle_per_host: 0,
+                max_connecting: 1,
+                ..Default::default()
+            },
+        );
+        let mut first = Box::pin(client.open(request()));
+        let second = client.clone();
+        let mut next = Box::pin(second.open(request()));
+        assert!(first.as_mut().now_or_never().is_none());
+        let cancelled = dials.try_recv().unwrap();
+        assert!(next.as_mut().now_or_never().is_none());
+        assert!(
+            dials.try_recv().is_err(),
+            "concurrent dial exceeded the cap"
+        );
+        drop(first);
+        assert!(cancelled.is_closed());
+        assert!(next.as_mut().now_or_never().is_none());
+        let (socket, mut server) = tokio::io::duplex(4096);
+        dials.try_recv().unwrap().send(socket).unwrap();
+        assert!(next.as_mut().now_or_never().is_none());
+        let mut third = Box::pin(client.open(request()));
+        assert!(third.as_mut().now_or_never().is_none());
+        let waiting = dials.try_recv().unwrap();
+        assert!(!waiting.is_closed());
+        let (response, ()) = tokio::join!(next, head(&mut server, HEAD));
+        assert_eq!(response.unwrap().status, 200);
+        drop(third);
+        assert!(waiting.is_closed());
+    });
+}
+
+#[test]
 fn dropping_a_stalled_body_releases_the_permit_and_the_connection() {
     block_on(async {
         let (client, mut peers) = pool(http::Limits {

@@ -242,8 +242,15 @@ impl<D: Dialer> Client<D> {
             super::streaming(response, None)
         } else {
             super::open_once(
-                &*self.0.dialer,
-                &request.url,
+                async {
+                    let _permit = self
+                        .0
+                        .connecting
+                        .acquire()
+                        .await
+                        .expect("never closed");
+                    self.0.dialer.dial(&request.url).await
+                },
                 req,
                 Some(budget),
                 limits,
