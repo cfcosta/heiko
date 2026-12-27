@@ -921,33 +921,6 @@ fn modify_repo_in_background(
     );
 }
 
-/// Finishes what the last heiko left as it closed (`Host::recover`) on
-/// the host, then brings in what changed upstream while it was closed.
-fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
-    if !slots.is_empty() {
-        host.catalog_changed();
-    }
-    let counted = host.job();
-    let job = host.spawn(async move |recoverer| recoverer.recover().await);
-    let host_ref = host.clone();
-    let out = out.clone();
-    host.runtime.spawn(async move {
-        let _counted = counted;
-        match job.await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                eprintln!("heiko-ui: cannot recover workspaces: {error:#}")
-            }
-            Err(error) => {
-                eprintln!("heiko-ui: cannot finish recovery: {error}")
-            }
-        }
-        for slot in slots.iter().filter(|slot| slot.local.is_none()) {
-            update_in_background(&host_ref, &slot.name, false, None, &out);
-        }
-    });
-}
-
 /// Starts a run with `start` on the host, then shows it and has its
 /// title written; a failure is an alert titled `failed`.
 /// Sends every event and plugin record buffered while `run`'s initial
@@ -1188,9 +1161,15 @@ impl Host {
             });
         }
 
-        // Recover unfinished work and update remote repos in the background.
+        // A missing session record says nothing about the files in
+        // its workspace. Only publication can release a checkout.
         let slots = host.catalog_state().repos.clone();
-        recover_in_background(&host, slots, &out_tx);
+        if !slots.is_empty() {
+            host.catalog_changed();
+        }
+        for slot in slots.iter().filter(|slot| slot.local.is_none()) {
+            update_in_background(&host, &slot.name, false, None, &out_tx);
+        }
 
         // Incoming WorkspaceEvents (from desktop Rune or headless mirror).
         {

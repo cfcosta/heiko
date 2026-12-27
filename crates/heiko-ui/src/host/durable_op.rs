@@ -1,27 +1,10 @@
-//! Shared durable multi-repository operation primitives:
-//! - [`StoreJournal`]: SQLite `Entry::Plugin` WAL / latest-record reader (used
-//!   by PR shipping records).
-//! - [`MultiRepoPermit`]: typed guard returned by sorted multi-repo lifecycle
-//!   locking so concurrent multi-repository operations never AB/BA deadlock.
+//! Store publication progress alongside session history.
 
 use std::marker::PhantomData;
 
 use heiko_agent::tool::RunId;
 use heiko_store::{Entry, Store, TurnUsage};
 use serde::{Serialize, de::DeserializeOwned};
-
-/// Guard holding lifecycle locks across a sorted, deduplicated set of
-/// repositories acquired via [`super::Host::lock_repos_sorted`].
-#[must_use]
-pub(super) struct MultiRepoPermit {
-    _guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
-}
-
-impl MultiRepoPermit {
-    pub(super) fn new(guards: Vec<tokio::sync::OwnedMutexGuard<()>>) -> Self {
-        Self { _guards: guards }
-    }
-}
 
 /// Append-only SQLite journal for publication intents and progress.
 pub(super) struct StoreJournal<T> {

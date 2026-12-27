@@ -50,8 +50,6 @@ mod session;
 #[cfg(feature = "host")]
 mod snapshot_config;
 #[cfg(feature = "host")]
-pub mod sweep;
-#[cfg(feature = "host")]
 pub mod tools;
 #[cfg(feature = "host")]
 mod tree;

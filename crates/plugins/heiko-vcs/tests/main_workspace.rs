@@ -7,8 +7,7 @@
 //!   `main/`. heiko's `forget_workspace` leaves the workspace store as `jj
 //!   workspace remove` does, and as `jj workspace forget` does but for
 //!   the forgotten name, which `forget` keeps on purpose, for `jj undo`.
-//! - A sweep never forgets a workspace the person made with `jj
-//!   workspace add`, wherever it is, nor deletes its directory.
+//! - Explicitly forgetting a run leaves unrelated workspaces intact.
 //!
 //! Where that CLI is not installed, the tests that need it say they did
 //! not run. Each world lives in a temporary directory and reads no real
@@ -27,7 +26,6 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
-use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE};
 use jj_lib::{
     ref_name::WorkspaceName,
@@ -348,16 +346,13 @@ enum Turn {
         place: Place,
         colocate: bool,
     },
-    /// The sweep, with each run's standing: kept, landed, discarded or
-    /// no owner at all.
-    Sweep(Vec<u8>),
     /// `forget_workspace` of one of the names, the person's included.
     Forget(usize),
 }
 
 #[hegel::composite]
 fn turn(tc: &TestCase) -> Turn {
-    match tc.draw(gs::integers::<u8>().max_value(3)) {
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
         0 => Turn::Run,
         1 => Turn::Person {
             place: tc.draw(gs::sampled_from(vec![
@@ -367,21 +362,16 @@ fn turn(tc: &TestCase) -> Turn {
             ])),
             colocate: tc.draw(gs::booleans()),
         },
-        2 => Turn::Sweep(
-            tc.draw(gs::vecs(gs::integers::<u8>().max_value(3)).max_size(6)),
-        ),
         _ => Turn::Forget(tc.draw(gs::integers::<usize>().max_value(8))),
     }
 }
 
-/// A sweep, and `forget_workspace`, never take a workspace the person
-/// made, wherever they put it, nor the main chat's; the runs' go as the
-/// sweep's rule says.
+/// Forgetting a run must respect every workspace the person created.
 #[hegel::test(
     test_cases = 15,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
 )]
-fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
+fn forget_preserves_personal_workspaces(tc: TestCase) {
     let Some(jj) = jj_cli::matching_jj() else {
         eprintln!("no jj CLI of jj-lib's version: did not compare");
         return;
@@ -395,36 +385,6 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
             }
             Turn::Person { place, colocate } => {
                 shared.add_persons_workspace(&jj, *place, *colocate);
-            }
-            Turn::Sweep(standings) => {
-                let main =
-                    Keep::Workspace(shared.checkout.main_workspace().into());
-                let owners: Vec<Owner> = shared
-                    .runs
-                    .iter()
-                    .zip(standings.iter().chain(std::iter::repeat(&3)))
-                    .filter_map(|(run, standing)| {
-                        let standing = match standing {
-                            0 => Standing::Kept,
-                            1 => Standing::Landed,
-                            2 => Standing::Discarded,
-                            _ => return None,
-                        };
-                        Some(Owner {
-                            run: run.clone(),
-                            standing,
-                            workspaces: vec![run.clone()],
-                            keep: main.clone(),
-                        })
-                    })
-                    .collect();
-                let sweep = shared.checkout.plan_sweep(&owners).unwrap();
-                shared.checkout.sweep(&sweep).unwrap();
-                shared.runs.retain(|run| {
-                    owners.iter().any(|owner| {
-                        owner.run == *run && owner.standing == Standing::Kept
-                    })
-                });
             }
             Turn::Forget(at) => {
                 let names: Vec<String> = shared.names().into_iter().collect();

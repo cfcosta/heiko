@@ -512,51 +512,6 @@ pub enum Newest {
     Uncommitted,
 }
 
-/// Where a run stands, as far as its workspaces and head go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    /// It keeps them: running, or open, as a chat that can go on, or a
-    /// sub-agent whose workspace was kept for recovery.
-    Kept,
-    /// Its work is on its parent now: they go, its commits stay.
-    Landed,
-    /// Its work is thrown away, as for a dropped chat or a sub-agent
-    /// that failed or was cut off: they go, and so do its own commits.
-    Discarded,
-}
-
-/// What a discarded run's commits are measured against: what its
-/// parent has stays, and so does trunk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Keep {
-    /// What this run's head has: the parent run's.
-    Run(RunId),
-    /// What this workspace's working copy has: the main chat's, which
-    /// commits on trunk, and whose own commits trunk may be past.
-    Workspace(String),
-}
-
-/// One run that may own workspaces and a head in a repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Owner {
-    /// The run's id.
-    pub run: String,
-    pub standing: Standing,
-    /// The workspaces it worked in, by name.
-    pub workspaces: Vec<String>,
-    /// For a discarded run: what stays when its commits go.
-    pub keep: Keep,
-}
-
-/// What a repository holds of runs: the workspaces they work in, never
-/// the main chat's nor one the person made, and the names of their
-/// heads.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Held {
-    pub workspaces: Vec<String>,
-    pub heads: Vec<String>,
-}
-
 /// What shipping a run asks of a repository: pull requests across
 /// repositories, keep-pushing, unshipped-work detection and the cleanup
 /// of shipped workspaces. Every [`Repository`] is one; the shipping
@@ -706,9 +661,6 @@ pub trait Repository: ShipVcs {
         })
     }
 
-    /// The names of the workspaces runs have ([`Held::workspaces`]).
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
-
     /// Brings the workspace `workspace` up to trunk, which moves without
     /// it on an update: the checkout's default workspace mirrors trunk
     /// this way (ADR 0077). A workspace that is not there is left be.
@@ -734,18 +686,6 @@ pub trait Repository: ShipVcs {
         &'a self,
         name: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    /// What the repository holds of runs now.
-    fn held(&self) -> HostFuture<'_, anyhow::Result<Held>>;
-
-    /// Removes from `held` what no kept run of `owners` has, and the own
-    /// commits of discarded runs (`docs/reference/vcs.md`, "Sweeping at
-    /// start").
-    fn sweep(
-        &self,
-        owners: Vec<Owner>,
-        held: Held,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
 
     /// The commit id of the repository's trunk branch.
     fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>>;

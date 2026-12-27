@@ -1190,7 +1190,6 @@ fn multi_repo_replay_and_local_bookmark_never_touch_main() {
 #[hegel::test(test_cases = 20)]
 fn non_main_bookmarks_and_has_run_commits_oracle(tc: hegel::TestCase) {
     use hegel::generators as gs;
-    use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 
     let root = tempfile::tempdir().unwrap();
     let project = Arc::new(Project::new(root.path()));
@@ -1325,21 +1324,8 @@ fn non_main_bookmarks_and_has_run_commits_oracle(tc: hegel::TestCase) {
                 .unwrap();
             assert_eq!(saved.is_some(), has);
 
-            // Sweep the finished run's workspace & run-head, then verify
-            // local `trunk()` never moved and `ship/feat` survived as a
-            // colocated Git ref.
-            let held = repo.held().await.unwrap();
-            repo.sweep(
-                vec![Owner {
-                    run: run.to_string(),
-                    workspaces: vec![RUN.into()],
-                    standing: Standing::Landed,
-                    keep: Keep::Workspace("default".into()),
-                }],
-                held,
-            )
-            .await
-            .unwrap();
+            repo.forget_workspaces(vec![RUN.into()]).await.unwrap();
+            repo.forget_run(run).await.unwrap();
 
             assert_eq!(
                 repo.trunk().await.unwrap(),
@@ -1353,7 +1339,7 @@ fn non_main_bookmarks_and_has_run_commits_oracle(tc: hegel::TestCase) {
                 assert_eq!(
                     kept.as_deref(),
                     Some(commit_hex.as_str()),
-                    "repo {i}: ship/feat bookmark must survive sweep"
+                    "repo {i}: ship/feat bookmark must survive workspace removal"
                 );
             } else {
                 assert_eq!(

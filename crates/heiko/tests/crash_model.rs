@@ -49,9 +49,7 @@ use heiko_ui_plugin::{
     vcs::{
         After,
         FileDiff,
-        Held,
         Newest,
-        Owner,
         Remote,
         Replayed,
         Repository,
@@ -450,10 +448,6 @@ impl Repository for FusedRepository {
         self.inner.diff(from, to)
     }
 
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        self.inner.workspaces()
-    }
-
     fn catch_up<'a>(
         &'a self,
         workspace: &'a str,
@@ -487,21 +481,6 @@ impl Repository for FusedRepository {
     ) -> HostFuture<'a, anyhow::Result<()>> {
         match self.fuse.write("ready_workspace") {
             Ok(()) => self.inner.ready_workspace(name),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn held(&self) -> HostFuture<'_, anyhow::Result<Held>> {
-        self.inner.held()
-    }
-
-    fn sweep(
-        &self,
-        owners: Vec<Owner>,
-        held: Held,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        match self.fuse.write("sweep") {
-            Ok(()) => self.inner.sweep(owners, held),
             Err(error) => closed(error),
         }
     }
@@ -935,9 +914,8 @@ impl Life {
         }
     }
 
-    /// Recover local workspaces before refreshing upstream state.
+    /// Refresh upstream state with every workspace intact.
     fn start(&mut self, disk: &Disk) {
-        self.host.block_on(self.host.recover()).unwrap();
         self.mark();
         self.host
             .block_on(self.repository.update(disk.remote()))

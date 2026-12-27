@@ -153,7 +153,6 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         .unwrap();
     assert_eq!(view.status, RunStatus::Interrupted);
     assert!(!view.status.is_live());
-    host.block_on(host.recover()).unwrap();
     assert!(
         dir.join(REPO).join("half.txt").exists(),
         "an open chat keeps its files"
@@ -188,4 +187,37 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         host.block_on(host.resume_cut_off(&run)).is_err(),
         "not cut off any more"
     );
+}
+
+#[test]
+fn startup_preserves_a_workspace_missing_its_session_record() {
+    let disk = Disk::new();
+    let checkout = disk.checkout.blocking();
+    let name = RunId("pending".into()).storage_key();
+    let vcs = checkout
+        .add_workspace(&name, &checkout.trunk().unwrap())
+        .unwrap();
+    let path = vcs.root().join("draft.txt");
+    std::fs::write(&path, "pending edit").unwrap();
+    drop(vcs);
+
+    // A missing row gives no authority to destroy files. This can
+    // happen after a crash or while another host starts a session.
+    let (host, events) = disk.start(ScriptedModel::new());
+    let (host, mut channels) = host.drive(events);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while host.busy() {
+        while channels.updates_rx.try_recv().is_ok() {}
+        assert!(std::time::Instant::now() < until, "startup did not settle");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+
+    assert!(
+        checkout.workspaces().unwrap().contains(&name),
+        "workspace forgotten"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "pending edit");
 }

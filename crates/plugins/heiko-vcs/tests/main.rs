@@ -59,7 +59,6 @@ mod snapshot;
 #[cfg(feature = "host")]
 mod snapshot_config_model;
 #[cfg(feature = "host")]
-mod sweep;
 #[cfg(feature = "host")]
 mod tools;
 #[cfg(feature = "host")]

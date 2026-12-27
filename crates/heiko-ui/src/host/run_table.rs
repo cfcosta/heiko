@@ -29,15 +29,10 @@ use super::{
 /// prepared, used to reject stale drafts before shipping (issue #37).
 pub(super) type DraftSnapshot = BTreeMap<String, Option<String>>;
 
-/// What the host knows of one run of this session: the repository it
-/// started in, those it entered since, its workspace, which has the
-/// same name in each, and the model it runs on.
+/// The active session and its local resources.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SessionRun {
     pub(super) repo: Option<String>,
-    /// The other repositories it works in, by name, in the order it
-    /// entered them.
-    pub(super) others: Vec<String>,
     pub(super) workspace: Option<String>,
     pub(super) choice: Option<ModelChoice>,
     /// The id of the issue it works on (ADR 0075), once known.

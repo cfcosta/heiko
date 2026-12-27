@@ -15,7 +15,7 @@ use heiko_ui_plugin::{
 
 use super::*;
 
-/// A directory needs no repository, workspace adapter, or lifecycle lock.
+/// A directory needs no repository or workspace adapter.
 pub(super) enum Target {
     Agent(heiko_ui_plugin::agents::Acting),
     Directory(heiko_ui_plugin::ProjectCtx),
@@ -32,7 +32,6 @@ pub(super) struct Built {
     pub(super) workspace: String,
     pub(super) issue: Option<String>,
     pub(super) window: Option<u64>,
-    pub(super) permit: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 /// Resources granted to this session. A directory has no VCS hooks or
@@ -41,7 +40,6 @@ pub(super) struct Resources {
     pub(super) dir: PathBuf,
     pub(super) services: Services,
     pub(super) plugins: Vec<Box<dyn Plugin>>,
-    pub(super) permit: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl Target {
@@ -95,10 +93,8 @@ impl Target {
                 dir,
                 services,
                 plugins: Vec::new(),
-                permit: None,
             });
         };
-        let permit = host.repo_state(&repo.id).lock_lifecycle_owned().await;
         let name = name.to_owned();
         let mut services = Services::default();
         let repository = repo.repository().await?;
@@ -159,7 +155,6 @@ impl Target {
             dir,
             services,
             plugins: workspace.agent_plugins(),
-            permit: Some(permit),
         })
     }
 }

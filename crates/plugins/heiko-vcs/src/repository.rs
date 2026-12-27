@@ -17,11 +17,9 @@ use heiko_ui_plugin::{
         After,
         ExistingLocalSetup,
         FileDiff,
-        Held,
         LocalFolder,
         Newest,
         Open,
-        Owner,
         Remote,
         Replayed,
         ReplayedCommit,
@@ -41,7 +39,6 @@ use crate::{
     Vcs,
     error::VcsError,
     local,
-    sweep,
 };
 
 /// Opens checkouts on jj, with commits by `identity`: heiko-vcs's host
@@ -446,7 +443,6 @@ impl vcs::Repository for JjRepository {
     delegate_checkout! {
         read diff(from: &str, to: &str) -> Vec<FileDiff>;
         read diff_path(from: &str, to: &str, path: &str) -> Option<FileDiff>;
-        read workspaces() -> Vec<String>;
         read trunk() -> String;
         read files_under(commit: &str, prefix: &str) -> Vec<(String, Vec<u8>)>;
         read description_of(commit: &str) -> String;
@@ -517,35 +513,6 @@ impl vcs::Repository for JjRepository {
                     anyhow::Ok(())
                 })
                 .await
-        })
-    }
-
-    fn held(&self) -> HostFuture<'_, anyhow::Result<Held>> {
-        Box::pin(async move {
-            self.checkout
-                .read(|checkout| {
-                    anyhow::Ok(Held {
-                        workspaces: checkout.workspaces()?,
-                        heads: checkout.run_heads()?,
-                    })
-                })
-                .await
-        })
-    }
-
-    fn sweep(
-        &self,
-        owners: Vec<Owner>,
-        held: Held,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async move {
-            let sweep = sweep::plan(&owners, &held.workspaces, &held.heads);
-            if !sweep.is_empty() {
-                self.checkout
-                    .run(move |checkout| checkout.sweep(&sweep))
-                    .await?;
-            }
-            Ok(())
         })
     }
 

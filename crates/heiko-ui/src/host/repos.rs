@@ -44,24 +44,6 @@ pub(super) async fn stored_repo(store: &Store, run: &str) -> Option<RepoId> {
         .and_then(|record| record.repos.into_iter().next())
 }
 
-/// Every stored run's start tag ([`HostRecord`]), keyed by run id, with
-/// every repository each run recorded across its turns.
-pub(super) async fn stored_tags(
-    store: &Store,
-) -> anyhow::Result<HashMap<String, HostRecord>> {
-    let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
-    for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
-        bodies.entry(run).or_default().push(body);
-    }
-    Ok(bodies
-        .into_iter()
-        .filter_map(|(run, bodies)| {
-            let tag = HostRecord::of(bodies.iter().map(String::as_str))?;
-            Some((run, tag))
-        })
-        .collect())
-}
-
 /// A stable 32-bit FNV-1a hash, for directory names.
 pub(super) fn fnv(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5, |hash, byte| {
@@ -134,32 +116,6 @@ pub(super) struct CatalogState {
     pub(super) updating: Vec<String>,
     /// What the latest update found.
     pub(super) last_update: Option<String>,
-}
-
-/// What one repository serializes (ADR 0028): its own multi-step work,
-/// so work in another repository never waits on it.
-#[derive(Default)]
-pub(super) struct RepoState {
-    starting: Arc<tokio::sync::Mutex<()>>,
-}
-
-impl RepoState {
-    /// Acquires an owned lifecycle guard on this repository (`OwnedMutexGuard`)
-    /// for multi-repository operations that hold sorted locks together.
-    pub(super) async fn lock_lifecycle_owned(
-        &self,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
-        self.starting.clone().lock_owned().await
-    }
-}
-
-/// Deduplicates and sorts `repo_ids` in deterministic [`RepoId`] order so
-/// multi-repository lock acquisitions never AB/BA deadlock.
-pub(super) fn sorted_unique_repo_ids(repo_ids: &[RepoId]) -> Vec<RepoId> {
-    let mut ordered = repo_ids.to_vec();
-    ordered.sort();
-    ordered.dedup();
-    ordered
 }
 
 /// A listed repository: its clone, and the checkout runs in it work in.
@@ -491,32 +447,6 @@ impl Host {
             super::history::stored_view(&self.store, &record).await?;
         self.fill_context_window(&mut view, &self.models());
         Ok(view)
-    }
-
-    /// The locks and per-repo state of repository `id`, made the first time.
-    pub(super) fn repo_state(&self, id: &RepoId) -> Arc<RepoState> {
-        self.repo_states
-            .lock()
-            .expect("not poisoned")
-            .entry(id.clone())
-            .or_default()
-            .clone()
-    }
-
-    /// Acquires lifecycle locks across `repo_ids` in deterministic sorted
-    /// [`RepoId`] order (deduplicated) so concurrent multi-repository
-    /// operations (`sweep`, `land_all_atomic`) never
-    /// AB/BA deadlock.
-    pub(super) async fn lock_repos_sorted(
-        &self,
-        repo_ids: &[RepoId],
-    ) -> durable_op::MultiRepoPermit {
-        let ordered = sorted_unique_repo_ids(repo_ids);
-        let mut guards = Vec::with_capacity(ordered.len());
-        for id in &ordered {
-            guards.push(self.repo_state(id).lock_lifecycle_owned().await);
-        }
-        durable_op::MultiRepoPermit::new(guards)
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {

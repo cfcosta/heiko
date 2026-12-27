@@ -16,7 +16,7 @@
 //! runs come back from the store under theirs.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -196,9 +196,6 @@ pub struct Host {
     slots: Arc<Mutex<heiko_ui_plugin::slots::Fills>>,
     /// A forge in place of the slot's: for tests.
     forge_override: Option<Arc<dyn heiko_ui_plugin::forge::Forge>>,
-    /// Held while a run starts, and while a sweep reads what the
-    /// checkouts hold and who owns it, so a sweep never takes a starting
-    /// run's workspace.
     /// The saves of `projects.json`, and of the model settings, in order.
     list_saving: Saving,
     settings_saving: Saving,
@@ -213,9 +210,6 @@ pub struct Host {
     // Durable namespace for effects from a locally installed workflow.
     effect_host: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
-    /// Lifecycle locks for each repository, by id
-    /// (ADR 0028).
-    repo_states: Mutex<HashMap<RepoId, Arc<RepoState>>>,
     /// Runs/workspaces with new commits awaiting a coalesced keep-pushing pass
     /// (issue #33).
     keep_push_dirty: Arc<Mutex<pull_request::KeepPushDirty>>,
@@ -617,7 +611,6 @@ impl Host {
             effect_host,
             replica_id,
             crdt_saving: Saving::default(),
-            repo_states: Mutex::default(),
             keep_push_dirty: Arc::default(),
             keep_push_wanted: Arc::default(),
             pr_update_tx,
@@ -1108,7 +1101,6 @@ impl Host {
             dir,
             mut services,
             plugins,
-            permit,
         } = target.open(self, &name).await?;
         let artifacts_dir = id.artifact_dir(&self.config.shared_dir());
         let artifacts = tokio::task::spawn_blocking(move || {
@@ -1211,7 +1203,6 @@ impl Host {
             workspace: name,
             issue,
             window,
-            permit,
         })
     }
 
@@ -1375,7 +1366,6 @@ impl Host {
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
         let (id, started) = self.track(running, &built, choice, None);
-        drop(built.permit);
         if let Err(error) = started.stored().await {
             self.take_unshown(&id);
             return Err(error);
@@ -1482,7 +1472,6 @@ impl Host {
         };
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));
-        drop(built.permit);
         started.stored().await
     }
 
@@ -1627,13 +1616,6 @@ impl Host {
         self.run_table().entry(&id).turn.start(turn, run.control());
         let session = SessionRun {
             repo: built.run.checkout().map(|repo| repo.name.clone()),
-            others: built
-                .run
-                .repos
-                .iter()
-                .skip(1)
-                .map(|repo| repo.name.clone())
-                .collect(),
             workspace: Some(built.workspace.clone()),
             choice: Some(choice.clone()),
             issue: built.issue.clone(),
@@ -1969,7 +1951,6 @@ impl Host {
             self.run_table().get(run).and_then(|e| e.turn.control())
         {
             control.cancel();
-            return;
         }
     }
 }
