@@ -84,13 +84,64 @@ pub fn duration(text: &str) -> Option<i64> {
     (number > 0).then(|| number.checked_mul(scale)).flatten()
 }
 
-/// `HH:MM` as seconds into the day.
-pub fn time_of_day(text: &str) -> Option<i64> {
-    let (hours, minutes) = text.trim().split_once(':')?;
-    let (hours, minutes): (i64, i64) =
-        (hours.parse().ok()?, minutes.parse().ok()?);
-    ((0..24).contains(&hours) && (0..60).contains(&minutes))
-        .then_some(hours * 3600 + minutes * 60)
+/// A valid local clock reading, independent of the length of any given day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeOfDay(i64);
+
+impl std::str::FromStr for TimeOfDay {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let field = |s: &str| {
+            (s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<i64>().ok())
+                .flatten()
+        };
+        let parsed = text.trim().split_once(':').and_then(|(h, m)| {
+            let (h, m) = (field(h)?, field(m)?);
+            (h < 24 && m < 60).then_some(Self(h * 3600 + m * 60))
+        });
+        parsed.ok_or_else(|| {
+            format!("`{text}` is not a time of day, like \"09:00\"")
+        })
+    }
+}
+
+impl std::fmt::Display for TimeOfDay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:02}:{:02}", self.0 / 3600, self.0 / 60 % 60)
+    }
+}
+
+impl TimeOfDay {
+    /// Next eligible local date strictly after `now`. Skip a missing wall
+    /// time and take only the first occurrence when the clock moves back.
+    /// Look one extra week ahead for a weekly event lost to a clock change.
+    pub fn next_after(
+        self,
+        clock: &dyn Clock,
+        now: i64,
+        allows: impl Fn(usize) -> bool,
+    ) -> Option<i64> {
+        let today = local_days(now, clock.offset(now));
+        (today..=today + 14)
+            .filter(|day| allows((day + 3).rem_euclid(7) as usize))
+            .find_map(|day| {
+                let wall = day.checked_mul(DAY)?.checked_add(self.0)?;
+                // Try the offsets on both sides of a local transition. Only
+                // instants that round-trip to the requested time can fire.
+                [wall.saturating_sub(DAY), wall, wall.saturating_add(DAY)]
+                    .into_iter()
+                    .filter_map(|probe| {
+                        wall.checked_sub(i64::from(clock.offset(probe)))
+                    })
+                    .filter(|&t| {
+                        t.checked_add(i64::from(clock.offset(t))) == Some(wall)
+                    })
+                    .min()
+                    .filter(|&t| t > now)
+            })
+    }
 }
 
 /// The local day `at` falls on, counted from 1970-01-01.
@@ -204,7 +255,7 @@ pub fn parse_local(clock: &dyn Clock, text: &str) -> Option<i64> {
     let field = |range: std::ops::Range<usize>| text[range].parse::<u32>().ok();
     let year = i64::from(field(0..4)?);
     let days = days_from_civil(year, field(5..7)?, field(8..10)?)?;
-    let wall = days * DAY + time_of_day(&text[11..])?;
+    let wall = days * DAY + text[11..].parse::<TimeOfDay>().ok()?.0;
     // The offset is the one at that time, not now's: across a change
     // of the clocks, the first guess is an hour out.
     let guess = wall - i64::from(clock.offset(wall));
@@ -557,6 +608,34 @@ mod tests {
             } else {
                 self.after
             }
+        }
+    }
+
+    #[test]
+    fn calendar_recurrence_uses_local_days_and_fires_once_per_date() {
+        let time: TimeOfDay = "02:30".parse().unwrap();
+        let spring = StepClock {
+            change: 2 * 3600,
+            before: 0,
+            after: 3600,
+        };
+        let fall = StepClock {
+            change: 2 * 3600,
+            before: 3600,
+            after: 0,
+        };
+        // Day zero is Thursday. In spring there is no 02:30.
+        assert_eq!(time.next_after(&spring, 0, |_| true), Some(DAY + 5400));
+        assert_eq!(
+            time.next_after(&spring, 0, |d| d == 3),
+            Some(7 * DAY + 5400)
+        );
+        // In autumn 02:30 occurs twice. Firing at the first exhausts the day.
+        assert_eq!(time.next_after(&fall, 0, |_| true), Some(5400));
+        assert_eq!(time.next_after(&fall, 5400, |_| true), Some(DAY + 9000));
+        assert_eq!(time.next_after(&fall, i64::MAX, |_| true), None);
+        for invalid in ["25:00", "00:60", "+1:2", "00:001", "12:"] {
+            assert!(invalid.parse::<TimeOfDay>().is_err());
         }
     }
 
