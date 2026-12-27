@@ -56,6 +56,8 @@ pub struct Attempt {
     pub request_id: Option<String>,
     pub code: Option<String>,
     pub retry_after: Option<Duration>,
+    /// Time queued before this transport dispatched the request.
+    pub queued_for: Duration,
     pub class: Option<Class>,
 }
 

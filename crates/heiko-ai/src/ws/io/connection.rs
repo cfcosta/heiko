@@ -6,7 +6,7 @@
 
 use std::{future::Future, io, sync::Arc, time::Duration};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -89,11 +89,10 @@ pub enum SocketError {
 pub enum ConnectionEvent {
     /// The connection is open and frames can flow.
     Opened { connection: ConnectionId },
-    /// A frame arrived.
-    Frame {
+    /// Frames already available in one read, with their wire lengths.
+    Frames {
         connection: ConnectionId,
-        frame: Value,
-        bytes: usize,
+        frames: Vec<(Value, usize)>,
     },
     /// The connection closed or could not open. Always the last event
     /// of a connection, and always sent exactly once. `refusal` says why
@@ -323,25 +322,60 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(
                     Ok(Ok(())) => {}
                 }
             },
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(text))) => {
-                    let bytes = text.len();
-                    let Ok(frame) = serde_json::from_str::<Value>(&text) else {
-                        return Some(SocketError::InvalidFrame);
-                    };
-                    if !frame.get("type").is_some_and(Value::is_string) {
-                        return Some(SocketError::InvalidFrame);
+            incoming = socket.next() => {
+                let mut batch = Vec::new();
+                let mut total = 0;
+                let mut next = incoming;
+                let end = loop {
+                    match decode(next) {
+                        Ok(Some((frame, bytes))) => {
+                            total += bytes;
+                            batch.push((frame, bytes));
+                        }
+                        // Yield on a ping so tungstenite can send its reply.
+                        Ok(None) => break None,
+                        Err(error) => break Some(error),
                     }
-                    events.send(ConnectionEvent::Frame { connection, frame, bytes }).await.ok()?;
+                    // Never wait on the network to fill a batch. A busy
+                    // socket gives pending writes and cancellation a turn.
+                    if total >= 64 * 1024 || batch.len() == 8 {
+                        break None;
+                    }
+                    let Some(ready) = socket.next().now_or_never() else { break None };
+                    next = ready;
+                };
+                if !batch.is_empty() {
+                    events.send(ConnectionEvent::Frames { connection, frames: batch }).await.ok()?;
                 }
-                Some(Ok(Message::Binary(_))) => return Some(SocketError::InvalidFrame),
-                Some(Err(tungstenite::Error::Capacity(_))) => return Some(SocketError::MessageTooLarge),
-                Some(Err(tungstenite::Error::Utf8(_))) => return Some(SocketError::InvalidFrame),
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return None,
-                // Tungstenite answers pings. Control frames prove liveness only.
-                Some(Ok(_)) => {}
-            },
+                if let Some(error) = end {
+                    return error;
+                }
+            }
         }
+    }
+}
+
+/// Preserve valid messages that preceded a close or framing error.
+fn decode(
+    message: Option<tungstenite::Result<Message>>,
+) -> Result<Option<(Value, usize)>, Option<SocketError>> {
+    match message {
+        Some(Ok(Message::Text(text))) => {
+            let frame: Value = serde_json::from_str(&text)
+                .map_err(|_| Some(SocketError::InvalidFrame))?;
+            if !frame.get("type").is_some_and(Value::is_string) {
+                return Err(Some(SocketError::InvalidFrame));
+            }
+            Ok(Some((frame, text.len())))
+        }
+        Some(Ok(Message::Binary(_)) | Err(tungstenite::Error::Utf8(_))) => {
+            Err(Some(SocketError::InvalidFrame))
+        }
+        Some(Err(tungstenite::Error::Capacity(_))) => {
+            Err(Some(SocketError::MessageTooLarge))
+        }
+        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => Err(None),
+        Some(Ok(_)) => Ok(None),
     }
 }
 

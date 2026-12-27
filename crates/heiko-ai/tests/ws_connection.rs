@@ -96,21 +96,36 @@ fn frames_flow_in_order(tc: TestCase) {
     sim.run().unwrap();
 
     assert_eq!(*received.borrow(), script.upstream);
-    let mut expected = vec![ConnectionEvent::Opened { connection: 7 }];
-    expected.extend(script.downstream.iter().map(|frame| {
-        ConnectionEvent::Frame {
+    let events = events.borrow();
+    assert_eq!(
+        events.first(),
+        Some(&ConnectionEvent::Opened { connection: 7 })
+    );
+    assert_eq!(
+        events.last(),
+        Some(&ConnectionEvent::Closed {
             connection: 7,
-            frame: frame.clone(),
-            bytes: frame.to_string().len(),
+            retry_after: None,
+            error: None,
+            refusal: None
+        })
+    );
+    let mut frames = Vec::new();
+    for event in &events[1..events.len() - 1] {
+        let ConnectionEvent::Frames {
+            connection: 7,
+            frames: ready,
+        } = event
+        else {
+            panic!("unexpected {event:?}")
+        };
+        assert!((1..=8).contains(&ready.len()));
+        for (frame, bytes) in ready {
+            assert_eq!(*bytes, frame.to_string().len());
+            frames.push(frame.clone());
         }
-    }));
-    expected.push(ConnectionEvent::Closed {
-        connection: 7,
-        retry_after: None,
-        error: None,
-        refusal: None,
-    });
-    assert_eq!(*events.borrow(), expected);
+    }
+    assert_eq!(frames, script.downstream);
 }
 
 /// A connection that cannot open reports `Closed` and nothing else.

@@ -27,8 +27,15 @@ use crate::{
     retry::AttemptBudget,
     ws::{
         io::{
-            connection::Connector,
-            driver::{CacheLapse, LaneHandle, Response, Stopped, Transport},
+            connection::{Connector, SocketLimits},
+            driver::{
+                CacheLapse,
+                LaneHandle,
+                QueueLimits,
+                Response,
+                Stopped,
+                Transport,
+            },
         },
         proto::{
             continuation::{Body, Fields},
@@ -62,6 +69,20 @@ impl OpenAi {
     pub fn with_connector<C: Connector>(connector: C, limits: Limits) -> Self {
         Self {
             transport: Transport::start(connector, limits),
+        }
+    }
+
+    /// Choose explicit lane, queue and I/O limits for this client.
+    pub fn with_limits<C: Connector>(
+        connector: C,
+        pool: Limits,
+        sockets: SocketLimits,
+        queues: QueueLimits,
+    ) -> Self {
+        Self {
+            transport: Transport::start_with_limits(
+                connector, pool, sockets, queues,
+            ),
         }
     }
 

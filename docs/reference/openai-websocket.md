@@ -95,7 +95,28 @@ Incoming text messages are limited to 16 MiB, including fragmented
 messages. Reject binary data, invalid JSON and missing event types.
 Unknown well-formed events can still be ignored. Outgoing requests have
 a 64 MiB limit. Each socket queues at most eight writes and the driver
-queues at most 32 incoming events.
+queues at most 32 incoming batches. A socket forwards up to eight
+ready frames together and stops gathering once it has 64 KiB. It never
+waits for a second message. A terminal frame ends the batch for that
+request. Callers still read individual events in order.
+
+### Backpressure
+
+`QueueLimits` defaults to 256 open lanes per transport and a 30-second
+FIFO admission wait. Dropping a pending admission or a lane returns
+capacity. The bounded command channel reserves cancellation and
+lane-close slots in advance. A second active request on a lane gets
+a start and a terminal error. Use `Transport::start_with_limits` or
+`OpenAi::with_limits` to set all three groups of limits.
+
+A response can queue 1,024 content events and 16 MiB of payload. All
+queues share 128 MiB of content credits. The driver releases each
+batch's credits on its last read or on drop. Start and terminal
+events have separate slots. Exceeding capacity fails that turn and
+closes its connection. No other lane has to wait for its reader.
+Each turn also has a 64 MiB incoming wire limit across all attempts
+on its lane. These bounds exclude allocator overhead, application-held
+messages and the conversation's input cache.
 
 Low-level connectors return the stream and its authenticated upgrade
 request together from `Connector::connect`. Build the request from the
@@ -385,7 +406,8 @@ setup. It is optional and set per agent.
     minutes (pi's cache lifetime); one that serves a conversation, or
     still has its lane, stays, since it holds that conversation's
     cache and continuation, and rotation bounds its age;
-  - a connection with requests in flight that receives nothing for 5
-    minutes (pi's idle timeout) is presumed dead and handled as lost.
+  - a connection with requests in flight that makes no response progress
+    for five minutes is presumed lost. Pings, metadata and unknown
+    events do not reset this clock.
     An outstanding generation fails even if the first frame never arrived.
     Both are `pool::Limits` fields (`idle_timeout`, `stall_timeout`).

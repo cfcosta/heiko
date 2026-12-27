@@ -30,9 +30,8 @@
 //! caller sees exactly one `Start` and no `Error`. An `Error` reaches the
 //! caller only when the lane gives up.
 //!
-//! Events go to each caller over an unbounded channel, so a slow caller
-//! never holds up another lane; backpressure within a run is the agent
-//! loop's job.
+//! Each response queue bounds pending events and payload bytes. A slow
+//! consumer gets a terminal error without blocking the other lanes.
 
 use std::{
     collections::HashMap,
@@ -43,7 +42,7 @@ use std::{
 use serde_json::Value;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, mpsc, oneshot},
     time::Instant,
 };
 
@@ -62,7 +61,7 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::request::LITE_MARKER,
-    retry::{AttemptBudget, Class, Recovery, TransportKind},
+    retry::{AttemptBudget, Class, Delivery, Recovery, TransportKind},
     ws::proto::{
         continuation::Body,
         lane::Event,
@@ -78,7 +77,11 @@ use crate::{
     },
 };
 
+mod queue;
 mod request;
+
+pub use queue::QueueLimits;
+use queue::{Events, Inbox, Queues, Ticket};
 
 /// How often the driver advances the pool's clock for rotation.
 const TICK: Duration = Duration::from_secs(1);
@@ -97,7 +100,8 @@ struct Interrupt {
 /// stops when every handle and lane is dropped.
 #[derive(Debug, Clone)]
 pub struct Transport {
-    commands: mpsc::UnboundedSender<Command>,
+    commands: mpsc::Sender<Command>,
+    queues: Arc<Queues>,
     /// The latest refusal, shared with the driver that records it.
     refusal: Arc<Mutex<Option<Refusal>>>,
 }
@@ -106,7 +110,10 @@ pub struct Transport {
 #[derive(Debug)]
 pub struct LaneHandle {
     lane: LaneId,
-    commands: mpsc::UnboundedSender<Command>,
+    commands: mpsc::Sender<Command>,
+    queues: Arc<Queues>,
+    close: Option<mpsc::OwnedPermit<Command>>,
+    _lease: OwnedSemaphorePermit,
 }
 
 /// The events of one request. Dropping it before the terminal event
@@ -114,26 +121,36 @@ pub struct LaneHandle {
 #[derive(Debug)]
 pub struct Response {
     lane: LaneId,
-    events: mpsc::UnboundedReceiver<AssistantEvent>,
-    commands: mpsc::UnboundedSender<Command>,
-    finished: bool,
+    events: Inbox,
+    cancel: Ticket,
 }
 
-/// The transport stopped before answering.
+/// A lane could not be admitted or the transport stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the WebSocket transport stopped")]
-pub struct Stopped;
+pub enum Stopped {
+    #[error("the WebSocket transport stopped")]
+    Closed,
+    #[error("timed out waiting for WebSocket capacity")]
+    AdmissionTimeout,
+}
 
 #[derive(Debug)]
 enum Command {
-    OpenLane(Affinity, oneshot::Sender<LaneId>),
+    OpenLane {
+        affinity: Affinity,
+        owner: Transport,
+        close: mpsc::OwnedPermit<Command>,
+        lease: OwnedSemaphorePermit,
+        reply: oneshot::Sender<LaneHandle>,
+    },
     CloseLane(LaneId),
     Request {
         lane: LaneId,
         body: Body,
         model: String,
         timestamp: Timestamp,
-        events: mpsc::UnboundedSender<AssistantEvent>,
+        events: Events,
+        submitted: Instant,
         budget: AttemptBudget,
     },
     /// Cancels the lane's request, if its caller dropped the response.
@@ -164,7 +181,24 @@ impl Transport {
         limits: Limits,
         sockets: SocketLimits,
     ) -> Self {
-        let (commands, receiver) = mpsc::unbounded_channel();
+        Self::start_with_limits(
+            connector,
+            limits,
+            sockets,
+            QueueLimits::default(),
+        )
+    }
+
+    /// Starts a transport with explicit pool, socket and queue limits.
+    pub fn start_with_limits<C: Connector>(
+        connector: C,
+        limits: Limits,
+        sockets: SocketLimits,
+        queues: QueueLimits,
+    ) -> Self {
+        let queues = Arc::new(Queues::new(queues));
+        let (commands, receiver) =
+            mpsc::channel(4 * queues.limits.max_lanes + 8);
         let (connection_events, connection_receiver) = mpsc::channel(32);
         let refusal = Arc::new(Mutex::new(None));
         let driver = Driver {
@@ -179,7 +213,11 @@ impl Transport {
             origin: Instant::now(),
         };
         tokio::spawn(driver.run(receiver, connection_receiver));
-        Self { commands, refusal }
+        Self {
+            commands,
+            refusal,
+            queues,
+        }
     }
 
     /// The latest refusal, if no response has completed since: a refused
@@ -194,8 +232,11 @@ impl Transport {
         command: impl FnOnce(oneshot::Sender<T>) -> Command,
     ) -> Result<T, Stopped> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(command(reply)).map_err(|_| Stopped)?;
-        answer.await.map_err(|_| Stopped)
+        self.commands
+            .send(command(reply))
+            .await
+            .map_err(|_| Stopped::Closed)?;
+        answer.await.map_err(|_| Stopped::Closed)
     }
 
     /// Opens a lane for a new run of `affinity`'s conversation.
@@ -203,11 +244,31 @@ impl Transport {
         &self,
         affinity: Affinity,
     ) -> Result<LaneHandle, Stopped> {
-        let lane = self.ask(|reply| Command::OpenLane(affinity, reply)).await?;
-        Ok(LaneHandle {
-            lane,
-            commands: self.commands.clone(),
+        tokio::time::timeout(self.queues.limits.admission_timeout, async {
+            let lease = self
+                .queues
+                .lanes
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| Stopped::Closed)?;
+            let close = self
+                .commands
+                .clone()
+                .reserve_owned()
+                .await
+                .map_err(|_| Stopped::Closed)?;
+            self.ask(|reply| Command::OpenLane {
+                affinity,
+                owner: self.clone(),
+                close,
+                lease,
+                reply,
+            })
+            .await
         })
+        .await
+        .map_err(|_| Stopped::AdmissionTimeout)?
     }
 
     /// When the prompt cache of `path`'s conversation lapses, while it
@@ -254,53 +315,61 @@ impl LaneHandle {
         budget.current(|attempt| {
             attempt.transport = Some(TransportKind::WebSocket)
         });
-        let (events, receiver) = mpsc::unbounded_channel();
-        let _ = self.commands.send(Command::Request {
+        let slot = self.commands.clone().try_reserve_owned().ok();
+        let admitted = slot.is_some();
+        let cancel = Arc::new(Mutex::new(slot));
+        let (events, receiver) = self.queues.channel(&cancel);
+        let command = Command::Request {
             lane: self.lane,
             body,
             model,
             timestamp,
             events,
+            submitted: Instant::now(),
             budget: budget.clone(),
-        });
+        };
+        if !admitted {
+            command.reject("WebSocket transport is busy or stopped");
+        } else if let Err(error) = self.commands.try_send(command) {
+            error
+                .into_inner()
+                .reject("WebSocket transport is busy or stopped");
+        }
         Response {
             lane: self.lane,
             events: receiver,
-            commands: self.commands.clone(),
-            finished: false,
+            cancel,
         }
     }
 }
 
 impl Drop for LaneHandle {
     fn drop(&mut self) {
-        let _ = self.commands.send(Command::CloseLane(self.lane));
+        if let Some(close) = self.close.take() {
+            close.send(Command::CloseLane(self.lane));
+        }
     }
 }
 
 impl Response {
-    /// The next event; `None` after the terminal event.
+    /// The next event. Reading it returns its byte credits to the queues.
     pub async fn next(&mut self) -> Option<AssistantEvent> {
-        let event = self.events.recv().await;
+        let event = self.events.recv().await?;
         if matches!(
             event,
-            Some(AssistantEvent::Done { .. } | AssistantEvent::Error { .. })
-                | None
+            AssistantEvent::Done { .. } | AssistantEvent::Error { .. }
         ) {
-            self.finished = true;
+            self.cancel.lock().expect("not poisoned").take();
         }
-        event
+        Some(event)
     }
 }
 
 impl Drop for Response {
-    /// Cancels the request, unless it finished. Closed first, so the
-    /// driver tells it from the lane's next request, which a response
-    /// whose `Done` it never read may outlive.
     fn drop(&mut self) {
         self.events.close();
-        if !self.finished {
-            let _ = self.commands.send(Command::Cancel(self.lane));
+        if let Some(ticket) = self.cancel.lock().expect("not poisoned").take() {
+            ticket.send(Command::Cancel(self.lane));
         }
     }
 }
@@ -322,7 +391,7 @@ struct Driver<C: Connector> {
 impl<C: Connector> Driver<C> {
     async fn run(
         mut self,
-        mut commands: mpsc::UnboundedReceiver<Command>,
+        mut commands: mpsc::Receiver<Command>,
         mut connection_events: mpsc::Receiver<ConnectionEvent>,
     ) {
         let mut tick = tokio::time::interval(TICK);
@@ -372,12 +441,27 @@ impl<C: Connector> Driver<C> {
             }
         }
         match command {
-            Command::OpenLane(affinity, reply) => {
+            Command::OpenLane {
+                affinity,
+                owner,
+                close,
+                lease,
+                reply,
+            } => {
+                if reply.is_closed() {
+                    return;
+                }
                 let (lane, actions) = self.pool.open_lane(affinity);
                 self.apply(actions);
-                if reply.send(lane).is_err() {
-                    self.command(Command::CloseLane(lane));
-                }
+                // Even cancellation after sending the reply drops a real
+                // lane handle and closes the lane through its reserved slot.
+                let _ = reply.send(LaneHandle {
+                    lane,
+                    commands: owner.commands,
+                    queues: owner.queues,
+                    close: Some(close),
+                    _lease: lease,
+                });
             }
             Command::CloseLane(lane) => {
                 self.feed(lane, &Input::Failed(None));
@@ -401,6 +485,7 @@ impl<C: Connector> Driver<C> {
                 timestamp,
                 events,
                 budget,
+                submitted,
             } => {
                 let lite = body
                     .fields
@@ -409,8 +494,10 @@ impl<C: Connector> Driver<C> {
                     .is_some();
                 self.lanes.insert(
                     lane,
-                    Request::new(events, model, timestamp, lite, budget)
-                        .state_machine(),
+                    Request::new(
+                        events, model, timestamp, lite, budget, submitted,
+                    )
+                    .state_machine(),
                 );
                 match self.pool.submit(lane, body) {
                     Ok(actions) => self.apply(actions),
@@ -513,15 +600,8 @@ impl<C: Connector> Driver<C> {
                 });
                 self.lose_connection(connection, refusal, retry_after, error);
             }
-            ConnectionEvent::Frame {
-                connection, frame, ..
-            } => {
-                // Frames still queued from a connection the pool closed
-                // (a stalled one) belong to requests resent elsewhere.
-                if self.connections.contains_key(&connection) {
-                    self.pool.activity(connection);
-                    self.frame(connection, &frame);
-                }
+            ConnectionEvent::Frames { connection, frames } => {
+                self.frames(connection, frames);
             }
         }
     }
@@ -545,48 +625,59 @@ impl<C: Connector> Driver<C> {
         }
     }
 
-    fn frame(&mut self, connection: ConnectionId, frame: &Value) {
-        let kind = frame.get("type").and_then(Value::as_str);
+    fn frames(
+        &mut self,
+        connection: ConnectionId,
+        frames: Vec<(Value, usize)>,
+    ) {
         if let Some(state) = self.interrupting.get(&connection) {
-            let response_id = frame
-                .get("response_id")
-                .or_else(|| frame.pointer("/response/id"))
-                .and_then(Value::as_str);
-            if response_id.is_some_and(|id| id != state.id) {
-                return;
-            }
-            match kind {
-                Some("response.interrupt.failed" | "error") => {
-                    self.finish_interrupt(connection, false)
+            for (frame, _) in frames {
+                let kind = frame.get("type").and_then(Value::as_str);
+                let response_id = frame
+                    .get("response_id")
+                    .or_else(|| frame.pointer("/response/id"))
+                    .and_then(Value::as_str);
+                if response_id.is_some_and(|id| id != state.id) {
+                    continue;
                 }
-                Some(
-                    "response.completed"
-                    | "response.failed"
-                    | "response.incomplete",
-                ) => {
-                    self.finish_interrupt(connection, response_id.is_some());
+                match kind {
+                    Some("response.interrupt.failed" | "error") => {
+                        return self.finish_interrupt(connection, false);
+                    }
+                    Some(
+                        "response.completed"
+                        | "response.failed"
+                        | "response.incomplete",
+                    ) => {
+                        return self.finish_interrupt(
+                            connection,
+                            response_id.is_some(),
+                        );
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
             return;
-        }
-        if matches!(
-            kind,
-            Some("response.interrupt.accepted" | "response.interrupt.failed")
-        ) {
-            // A late reply to an interrupt whose response already ended.
-            return;
-        }
-        if let Some(refusal) = Refusal::from_frame(frame) {
-            self.set_refusal(Some(refusal));
         }
         let Some(lane) = self.pool.lane_on(connection) else {
             return;
         };
-        let Some(effects) = self.feed(lane, &Input::Frame(frame)) else {
+        let Some(effects) = self.feed(lane, &Input::Frames(&frames)) else {
             return;
         };
-        self.report(lane, effects.lane);
+        if let Some(refusal) = effects.refusal {
+            self.set_refusal(Some(refusal));
+        }
+        if effects.abort {
+            if let Ok(actions) = self.pool.cancel(lane) {
+                self.apply(actions);
+            }
+        } else {
+            if effects.progress {
+                self.pool.activity(connection);
+            }
+            self.report(lane, effects.lane);
+        }
     }
 
     /// Gives `input` to the request on `lane`, dropping it once it is
@@ -709,15 +800,20 @@ impl Command {
             events,
             model,
             timestamp,
+            budget,
             ..
         } = self
         {
-            let _ = events.send(AssistantEvent::Start {
+            budget.current(|attempt| {
+                attempt.delivery = Delivery::Rejected;
+                attempt.class = Some(Class::Fatal);
+            });
+            events.send(AssistantEvent::Start {
                 model,
                 timestamp,
                 response_id: None,
             });
-            let _ = events.send(AssistantEvent::Error {
+            events.send(AssistantEvent::Error {
                 reason: ErrorReason::Error,
                 class: Class::Fatal,
                 message: reason.to_owned(),

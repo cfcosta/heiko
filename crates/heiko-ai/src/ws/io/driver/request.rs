@@ -7,8 +7,9 @@
 
 use serde_json::Value;
 use statig::prelude::*;
-use tokio::sync::mpsc;
+use tokio::time::Instant;
 
+use super::queue::Events;
 use crate::{
     event::{Accumulator, AssistantEvent, ErrorReason},
     message::{Timestamp, Usage},
@@ -24,7 +25,9 @@ use crate::{
 /// What a request keeps across its attempts.
 pub(super) struct Request {
     budget: AttemptBudget,
-    events: mpsc::UnboundedSender<AssistantEvent>,
+    submitted: Instant,
+    remaining: usize,
+    events: Events,
     model: String,
     timestamp: Timestamp,
     /// Whether the caller has seen `Start`.
@@ -49,7 +52,7 @@ pub(super) enum Input<'a> {
     /// The lane sent it, or sent it again, on this connection.
     Sent(ConnectionId),
     /// A frame of its response arrived.
-    Frame(&'a Value),
+    Frames(&'a [(Value, usize)]),
     /// The lane gave up after dispatch or rejected a recovery.
     Failed(Option<SocketError>),
     /// The connection was refused before the request could be sent.
@@ -65,6 +68,10 @@ pub(super) struct Effects {
     pub(super) lane: Vec<lane::Event>,
     /// A cancelled attempt whose response is still streaming.
     pub(super) cut: Option<Cut>,
+    pub(super) abort: bool,
+    pub(super) progress: bool,
+    pub(super) refusal: Option<Refusal>,
+    pending: Vec<AssistantEvent>,
 }
 
 /// A cancelled response still streaming on `on`: the driver stops it on
@@ -76,14 +83,17 @@ pub(super) struct Cut {
 
 impl Request {
     pub(super) fn new(
-        events: mpsc::UnboundedSender<AssistantEvent>,
+        events: Events,
         model: String,
         timestamp: Timestamp,
         lite: bool,
         budget: AttemptBudget,
+        submitted: Instant,
     ) -> Self {
         Self {
             budget,
+            submitted,
+            remaining: events.max_turn_bytes,
             events,
             model,
             timestamp,
@@ -97,10 +107,11 @@ impl Request {
         self.events.is_closed()
     }
 
-    fn attempt(&self) -> Attempt {
+    fn attempt(&mut self) -> Attempt {
         self.budget.current(|attempt| {
             attempt.transport = Some(TransportKind::WebSocket);
             attempt.delivery = Delivery::Dispatched;
+            attempt.queued_for = self.submitted.elapsed();
         });
         Attempt {
             processor: StreamProcessor::new(self.model.clone(), self.timestamp),
@@ -120,13 +131,57 @@ impl Request {
             }
             self.start_sent = true;
         }
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     /// Keeps `event` in `attempt`'s stream and sends it to the caller.
-    fn forward(&mut self, attempt: &mut Attempt, event: AssistantEvent) {
-        let _ = attempt.accumulator.push(event.clone());
-        self.send(event);
+    fn forward(
+        &mut self,
+        attempt: &mut Attempt,
+        event: AssistantEvent,
+        context: &mut Effects,
+    ) -> Result<(), &'static str> {
+        attempt
+            .accumulator
+            .push(event.clone())
+            .map_err(|_| "invalid WebSocket event sequence")?;
+        if matches!(
+            event,
+            AssistantEvent::Start { .. } | AssistantEvent::Error { .. }
+        ) {
+            self.send(event);
+            Ok(())
+        } else {
+            context.pending.push(event);
+            Ok(())
+        }
+    }
+
+    fn abort(
+        &mut self,
+        context: &mut Effects,
+        reason: &'static str,
+        usage: Usage,
+    ) -> Outcome<State> {
+        self.budget.current(|record| {
+            record.class = Some(Class::Fatal);
+            if record.delivery == Delivery::Dispatched {
+                record.delivery = Delivery::Ambiguous;
+            }
+        });
+        self.send(AssistantEvent::Start {
+            model: self.model.clone(),
+            response_id: None,
+            timestamp: self.timestamp,
+        });
+        self.send(AssistantEvent::Error {
+            reason: ErrorReason::Error,
+            class: Class::Fatal,
+            message: reason.to_owned(),
+            usage,
+        });
+        context.abort = true;
+        Transition(State::over())
     }
 
     /// Ends the request with `refusal`'s error.
@@ -168,7 +223,7 @@ impl Request {
             None => attempt.processor.close(),
         };
         for event in events {
-            self.forward(attempt, event);
+            self.send(event);
         }
     }
 }
@@ -180,7 +235,7 @@ impl Request {
     fn waiting(&mut self, event: &Input<'_>) -> Outcome<State> {
         match event {
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
-            Input::Frame(_) => Handled,
+            Input::Frames(_) => Handled,
             Input::Refused(refusal, retry_after) => {
                 self.refuse(refusal, *retry_after);
                 Transition(State::over())
@@ -207,7 +262,42 @@ impl Request {
             Input::Sent(again) => {
                 Transition(State::sent(*again, self.attempt()))
             }
-            Input::Frame(frame) => self.frame(attempt, context, frame),
+            Input::Frames(frames) => {
+                for (frame, bytes) in *frames {
+                    let Some(remaining) = self.remaining.checked_sub(*bytes)
+                    else {
+                        return self.abort(
+                            context,
+                            "WebSocket response exceeded its total byte limit",
+                            Usage::default(),
+                        );
+                    };
+                    self.remaining = remaining;
+                    match frame["type"].as_str() {
+                        Some(
+                            "response.interrupt.accepted"
+                            | "response.interrupt.failed",
+                        ) => continue,
+                        Some(
+                            "error" | "response.failed" | "response.incomplete",
+                        ) => {
+                            context.refusal = Refusal::from_frame(frame);
+                        }
+                        _ => {}
+                    }
+                    let outcome = self.frame(attempt, context, frame);
+                    // The entire batch predates any follow-up or recovery.
+                    if !matches!(outcome, Handled) {
+                        return outcome;
+                    }
+                }
+                match self.events.flush(&mut context.pending) {
+                    Ok(()) => Handled,
+                    Err(reason) => {
+                        self.abort(context, reason, Usage::default())
+                    }
+                }
+            }
             Input::Refused(refusal, retry_after) => {
                 self.refuse(refusal, *retry_after);
                 Transition(State::over())
@@ -257,7 +347,7 @@ impl Request {
                     Transition(State::over())
                 }
             }
-            Input::Frame(_) => Handled,
+            Input::Frames(_) => Handled,
             Input::Failed(_) => {
                 self.send(error.clone());
                 Transition(State::over())
@@ -300,9 +390,18 @@ impl Request {
             context.lane.push(lane::Event::Output);
         }
         for event in attempt.processor.push(frame) {
+            if let AssistantEvent::Error { usage, .. }
+            | AssistantEvent::Done { usage, .. } = &event
+                && let Err(reason) = self.events.flush(&mut context.pending)
+            {
+                // Retain a terminal usage report even if its preceding
+                // content exceeded the queue bound.
+                return self.abort(context, reason, usage.clone());
+            }
             match event {
                 AssistantEvent::Error { class, .. } => {
                     let code = attempt.processor.error_code();
+                    self.submitted = Instant::now();
                     self.budget.current(|record| {
                         record.delivery = if attempt.output_reported {
                             Delivery::Accepted
@@ -365,16 +464,20 @@ impl Request {
                     });
                     return Transition(State::over());
                 }
-                AssistantEvent::Start { .. } => self.forward(attempt, event),
                 _ => {
-                    if !attempt.output_reported {
+                    let start = matches!(event, AssistantEvent::Start { .. });
+                    context.progress |=
+                        !start || frame["type"] == "response.created";
+                    if !start && !attempt.output_reported {
                         attempt.output_reported = true;
                         self.budget.current(|record| {
                             record.delivery = Delivery::Accepted
                         });
                         context.lane.push(lane::Event::Output);
                     }
-                    self.forward(attempt, event);
+                    if let Err(reason) = self.forward(attempt, event, context) {
+                        return self.abort(context, reason, Usage::default());
+                    }
                 }
             }
         }

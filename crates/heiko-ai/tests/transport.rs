@@ -1163,3 +1163,232 @@ fn an_upgrade_limit_and_a_delayed_retry_spend_one_budget() {
         }
     }
 }
+
+fn short_reply(id: &str, text: &str) -> Reply {
+    Reply::Respond {
+        frames: one_message(id, text, Some("message")),
+        response_id: id.into(),
+        output_items: vec![],
+    }
+}
+
+fn ask(
+    lane: &heiko_ai::ws::io::driver::LaneHandle,
+) -> heiko_ai::ws::io::driver::Response {
+    lane.request(
+        body(&brief_settings(), to_input(&[user("hi")])),
+        "gpt-5.5".into(),
+        0,
+    )
+}
+
+#[test]
+fn an_unread_response_has_a_terminal_slot_and_does_not_block_another_lane() {
+    use std::time::Duration;
+
+    use heiko_ai::ws::io::driver::QueueLimits;
+
+    for queues in [
+        QueueLimits {
+            events_per_response: 4,
+            ..QueueLimits::default()
+        },
+        QueueLimits {
+            bytes_per_response: 256,
+            ..QueueLimits::default()
+        },
+        QueueLimits {
+            total_queued_bytes: 256,
+            ..QueueLimits::default()
+        },
+        QueueLimits {
+            max_turn_bytes: 1024,
+            ..QueueLimits::default()
+        },
+    ] {
+        let mut frames =
+            one_message("slow", &"x".repeat(2048), Some("message"));
+        // Too many events even when the byte cap permits them.
+        for _ in 0..8 {
+            frames.insert(3, frames[2].clone());
+        }
+        let fake = FakeOpenAi::new(vec![
+            Reply::Respond {
+                frames,
+                response_id: "slow".into(),
+                output_items: vec![],
+            },
+            short_reply("fast", "ok"),
+            short_reply("next", "next"),
+        ]);
+        let (fake, ()) = crate::common::simulate_openai_result(
+            fake,
+            move || async move {
+                let transport = Transport::start_with_limits(
+                    SimConnector::api(),
+                    limits(),
+                    Default::default(),
+                    queues,
+                );
+                let a = transport.open_lane(Affinity::default()).await.unwrap();
+                let b = transport.open_lane(Affinity::default()).await.unwrap();
+                let unread = ask(&a);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let fast = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    collect(ask(&b)),
+                )
+                .await
+                .unwrap();
+                assert_eq!(fast.text(), "ok", "{queues:?} {fast:?}");
+                let events = drain(unread).await;
+                assert!(matches!(
+                    events.first(),
+                    Some(AssistantEvent::Start { .. })
+                ));
+                assert!(
+                    matches!(events.last(), Some(AssistantEvent::Error {class:heiko_ai::retry::Class::Fatal,message,..}) if message.contains("limit")),
+                    "{events:?}"
+                );
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|e| matches!(
+                            e,
+                            AssistantEvent::Error { .. }
+                                | AssistantEvent::Done { .. }
+                        ))
+                        .count(),
+                    1
+                );
+                let mut trace = Accumulator::new();
+                for event in events {
+                    trace.push(event).unwrap();
+                }
+                assert_eq!(
+                    trace.finish().unwrap().stop_reason,
+                    StopReason::Error
+                );
+                assert_eq!(collect(ask(&a)).await.text(), "next");
+            },
+        );
+        assert_eq!(fake.received().len(), 3);
+        assert!(fake.violations().is_empty(), "{:?}", fake.violations());
+    }
+}
+
+#[test]
+fn lane_admission_times_out_and_cancellation_does_not_leak_a_permit() {
+    use std::time::Duration;
+
+    use heiko_ai::ws::io::driver::{QueueLimits, Stopped};
+    let queues = QueueLimits {
+        max_lanes: 1,
+        admission_timeout: Duration::from_millis(100),
+        ..QueueLimits::default()
+    };
+    let (fake, ()) = crate::common::simulate_openai_result(
+        FakeOpenAi::new(vec![short_reply("only", "ok")]),
+        move || async move {
+            let transport = Transport::start_with_limits(
+                SimConnector::api(),
+                limits(),
+                Default::default(),
+                queues,
+            );
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let waiter = transport.open_lane(Affinity::default());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(25), waiter)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                transport.open_lane(Affinity::default()).await.unwrap_err(),
+                Stopped::AdmissionTimeout
+            );
+            assert_eq!(transport.stats().await.unwrap().connections_opened, 1);
+            drop(lane);
+            // Cancel after admission was submitted, before reading the reply.
+            let mut open = Box::pin(transport.open_lane(Affinity::default()));
+            assert!(
+                futures_util::FutureExt::now_or_never(open.as_mut()).is_none()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            drop(open);
+            let next = transport.open_lane(Affinity::default()).await.unwrap();
+            assert_eq!(collect(ask(&next)).await.text(), "ok");
+        },
+    );
+    assert_eq!(fake.received().len(), 1);
+}
+
+#[test]
+fn a_busy_lane_never_gives_bare_eof_or_sends_a_second_request() {
+    let (fake, ()) = run_transport(
+        vec![Reply::Delay(
+            std::time::Duration::from_millis(50),
+            Box::new(short_reply("resp_1", "first")),
+        )],
+        limits(),
+        |transport| async move {
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let first = ask(&lane);
+            let second = drain(ask(&lane)).await;
+            assert!(
+                matches!(&second[..], [AssistantEvent::Start{..},AssistantEvent::Error{message,..}] if message.contains("already"))
+            );
+            assert_eq!(collect(first).await.text(), "first");
+        },
+    );
+    assert_eq!(fake.received().len(), 1);
+}
+
+#[test]
+fn heartbeat_frames_do_not_reset_the_progress_clock() {
+    use std::time::Duration;
+
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message as Frame;
+    let mut simulation = turmoil::Builder::new().build();
+    simulation.host("server", || async {
+        let listener = turmoil::net::TcpListener::bind(("0.0.0.0", 80)).await?;
+        let (stream, _) = listener.accept().await?;
+        let mut socket = tokio_tungstenite::accept_async(stream).await?;
+        assert!(matches!(socket.next().await, Some(Ok(Frame::Text(_)))));
+        for _ in 0..20 {
+            if socket
+                .send(Frame::text(r#"{"type":"heartbeat"}"#))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(())
+    });
+    simulation.client("client", async {
+        let transport =
+            Transport::start(SimConnector::new("server", 80), limits());
+        let lane = transport.open_lane(Affinity::default()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        let events = drain(ask(&lane)).await;
+        assert!(matches!(
+            &events[..],
+            [
+                AssistantEvent::Start { .. },
+                AssistantEvent::Error {
+                    class: heiko_ai::retry::Class::Fatal,
+                    ..
+                }
+            ]
+        ));
+        assert!(
+            start.elapsed() >= Duration::from_secs(2)
+                && start.elapsed() <= Duration::from_secs(4)
+        );
+        Ok(())
+    });
+    simulation.run().unwrap();
+}
