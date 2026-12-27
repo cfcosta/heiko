@@ -257,10 +257,17 @@ impl StreamProcessor {
         };
         // Even an unfamiliar progress frame can acknowledge a generation.
         // Keep it out of the event grammar while forbidding replay.
-        self.accepted |= frame_type == "response.created"
-            || frame.get("response").is_some_and(|response| {
-                response["id"].is_string() || response["usage"].is_object()
-            });
+        if !self.accepted {
+            self.accepted =
+                matches!(
+                    frame_type,
+                    "response.created"
+                        | "response.queued"
+                        | "response.in_progress"
+                ) || frame.get("response").is_some_and(|response| {
+                    response["id"].is_string() || response["usage"].is_object()
+                }) || frame.get("usage").is_some_and(Value::is_object);
+        }
         // A frame heiko-ai does not know (`codex.response.metadata`, which can
         // come before `response.created`) is skipped, and does not start
         // the stream: `Start` waits for a frame that carries the
@@ -734,10 +741,7 @@ impl StreamProcessor {
         if let Some(id) = response_field_str(frame, "id") {
             self.response_id = Some(id.to_owned());
         }
-        let usage = response
-            .and_then(|r| r.get("usage"))
-            .map(parse_usage)
-            .unwrap_or_default();
+        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
         let status = response
             .and_then(|r| r.get("status"))
             .and_then(Value::as_str);
@@ -839,10 +843,7 @@ impl StreamProcessor {
             kind: error.and_then(|e| e.get("type")).and_then(Value::as_str),
             status: None,
         });
-        let usage = response
-            .and_then(|r| r.get("usage"))
-            .map(parse_usage)
-            .unwrap_or_default();
+        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
         self.emit_error(message, usage, class, events);
     }
 
@@ -879,11 +880,7 @@ impl StreamProcessor {
         } else {
             format!("Error Code {code_text}: {message}")
         };
-        let usage = frame
-            .get("response")
-            .and_then(|response| response.get("usage"))
-            .map(parse_usage)
-            .unwrap_or_default();
+        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
         self.emit_error(message, usage, class, events);
     }
 }
@@ -978,6 +975,16 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
     }
     serde_json::to_string(&Value::Object(payload))
         .expect("a JSON object always serializes")
+}
+
+/// A failed frame may report usage at its top level. Prefer the
+/// nested response when supplied, and account for it only once.
+pub(super) fn frame_usage(frame: &Value) -> Option<&Value> {
+    frame
+        .get("response")
+        .and_then(|response| response.get("usage"))
+        .filter(|usage| usage.is_object())
+        .or_else(|| frame.get("usage").filter(|usage| usage.is_object()))
 }
 
 /// `finalizeResponse`'s usage mapping

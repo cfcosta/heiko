@@ -690,3 +690,34 @@ fn duplicate_fields_cannot_pick_which_google_arguments_are_used() {
         assert!(msg.tool_calls().next().is_none());
     }
 }
+
+#[tokio::test]
+async fn interaction_start_without_an_id_still_acknowledges_a_generation() {
+    use heiko_ai::retry::{AttemptBudget, Class, Delivery};
+    let mut sse =
+        sse_frame(&json!({"event_type":"interaction.start","interaction":{}}));
+    sse.push_str(&sse_frame(&json!({"event_type":"error","error":{"status":"UNAVAILABLE","message":"busy"}})));
+    let (port, _) = spawn_one_shot_server(200, "text/event-stream", sse).await;
+    let (_dir, google) = signed_in_google(port).await;
+    let mut session = google
+        .open(Settings {
+            model: "gemini-4-hydrogen".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let budget = AttemptBudget::default();
+    let mut acc = Accumulator::new();
+    let mut stream = session.respond_with(&[], 200, &budget);
+    while let Some(event) = stream.next().await {
+        acc.push(event).unwrap();
+    }
+    assert_eq!(acc.finish().unwrap().stop_reason, StopReason::Error);
+    let record = &budget.history()[0];
+    assert_eq!(record.delivery, Delivery::Accepted);
+    assert_eq!(record.code.as_deref(), Some("UNAVAILABLE"));
+    assert!(
+        record.accepted_after.is_some() && record.first_output_after.is_none()
+    );
+    assert_eq!(budget.retry(Class::Retryable, 0.), None);
+}

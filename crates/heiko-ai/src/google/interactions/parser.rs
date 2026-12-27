@@ -38,6 +38,8 @@ pub struct InteractionsParser {
     model: String,
     timestamp: Timestamp,
     started: bool,
+    accepted: bool,
+    error_code: Option<String>,
     finished: bool,
     next_index: usize,
     calls: HashSet<String>,
@@ -54,6 +56,8 @@ impl InteractionsParser {
             model: model.into(),
             timestamp,
             started: false,
+            accepted: false,
+            error_code: None,
             finished: false,
             next_index: 0,
             calls: HashSet::new(),
@@ -283,6 +287,11 @@ impl InteractionsParser {
             .or_else(|| event.get("id"))
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
+        self.accepted |= response_id.is_some()
+            || matches!(
+                event_type,
+                "interaction.start" | "step.start" | "step.stop"
+            );
         self.ensure_started(response_id.clone(), out);
 
         // A new step cannot implicitly close a tool call. Incomplete
@@ -325,9 +334,25 @@ impl InteractionsParser {
 
         match event_type {
             "error" => {
-                let msg = event
-                    .get("error")
-                    .and_then(|e| e.get("message"))
+                let error = event.get("error").unwrap_or(event);
+                self.error_code = error["status"]
+                    .as_str()
+                    .or_else(|| error["code"].as_str())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        error.get("code")?.as_u64().map(|code| code.to_string())
+                    });
+                if let Some(usage) = event
+                    .get("interaction")
+                    .and_then(|v| v.get("usage"))
+                    .and_then(Value::as_object)
+                    .or_else(|| event.get("usage").and_then(Value::as_object))
+                {
+                    self.accepted = true;
+                    self.latest_usage = parse_usage(usage);
+                }
+                let msg = error
+                    .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or("Google Interactions stream failed");
                 self.emit_error(msg, out);
@@ -554,6 +579,14 @@ impl InteractionsParser {
 }
 
 impl SseParser for InteractionsParser {
+    fn accepted(&self) -> bool {
+        self.accepted
+    }
+
+    fn error_code(&self) -> Option<&str> {
+        self.error_code.as_deref()
+    }
+
     fn http_error_usage(&self, usage: &Value) -> Usage {
         usage.as_object().map(parse_usage).unwrap_or_default()
     }

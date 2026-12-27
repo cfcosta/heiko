@@ -282,3 +282,40 @@ fn a_non_success_status_cannot_hide_usage_or_trigger_a_second_generation() {
         }
     });
 }
+
+#[test]
+fn a_stream_error_carries_the_usage_report_on_the_event() {
+    block_on_io(async {
+        for (provider, event) in [
+            (
+                Provider::Google,
+                json!({
+                    "event_type":"error","error":{"message":"failure"},
+                    "usage":{"total_input_tokens":8,"total_output_tokens":3,"total_thought_tokens":2,"total_tokens":13}
+                }),
+            ),
+            (
+                Provider::Router,
+                json!({
+                    "type":"error","code":"server_error","message":"failure",
+                    "usage":{"input_tokens":8,"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":13}
+                }),
+            ),
+        ] {
+            let trace = provider
+                .drive(vec![MockReply::sse(format!("data: {event}\n\n"))])
+                .await;
+            trace.failed_once();
+            let usage = trace.outcome.usage;
+            assert_eq!(
+                (
+                    usage.input,
+                    usage.output,
+                    usage.reasoning,
+                    usage.total_tokens
+                ),
+                (8, 5, Some(2), 13)
+            );
+        }
+    });
+}

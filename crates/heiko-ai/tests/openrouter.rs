@@ -615,6 +615,22 @@ async fn openrouter_posts_the_complete_current_history_after_rewrites() {
 async fn a_response_acknowledgement_blocks_replay_even_without_output() {
     let cases = [
         (
+            r#"{"type":"error","code":"server_error","usage":{"input_tokens":8}}"#,
+            8,
+        ),
+        (
+            r#"{"type":"response.queued","response":{}}
+
+data: {"type":"error","code":"server_error"}"#,
+            0,
+        ),
+        (
+            r#"{"type":"response.in_progress"}
+
+data: {"type":"error","code":"server_error"}"#,
+            0,
+        ),
+        (
             r#"{"type":"error","code":"server_error","response":{"usage":{"input_tokens":17}}}"#,
             17,
         ),
