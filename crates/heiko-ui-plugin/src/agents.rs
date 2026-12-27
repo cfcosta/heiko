@@ -44,12 +44,24 @@ pub trait AgentsControl: Send + Sync {
     ) -> HostFuture<'a, Result<Value, String>>;
 }
 
+/// What a due timer does. A notification never creates a model turn.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerAction {
+    #[default]
+    Wake,
+    Notify,
+}
+
 /// Persisted timer, also used by the local UI and the plugin bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scheduled {
     pub name: String,
     pub note: String,
     pub when: When,
+    pub action: TimerAction,
     /// Next occurrence as epoch seconds.
     pub next: i64,
 }

@@ -2049,3 +2049,74 @@ fn agents_lifecycle_state_machine_nightly(tc: hegel::TestCase) {
         .steps(24)
         .run(tc);
 }
+
+#[test]
+fn a_reminder_survives_the_chat_and_catches_up_once_without_a_turn() {
+    let f = Fixture::with(QUIET);
+    let reply = call(
+        &f,
+        "schedule",
+        json!({
+            "name":"stretch","note":"Stretch","every":"15m","action":"notify"
+        }),
+    )
+    .unwrap();
+    assert!(reply.contains("notification"), "{reply}");
+    assert!(call(&f, "scheduled", json!({})).unwrap().contains("notify"));
+    f.host.conversation.no_chat.store(true, Ordering::SeqCst);
+    f.clock.advance(4 * 900 + 60);
+    let agents = f.restarted();
+    tick_on(&agents);
+    assert_eq!(
+        agents.kept_writes(),
+        1,
+        "one write for the timer and notice"
+    );
+    let next = f.restarted();
+    tick_on(&next);
+    let state = block_on_io(next.overview()).agents.remove(0);
+    assert_eq!(state.notices.len(), 1);
+    assert_eq!(state.notices[0].text, "Stretch");
+    assert_eq!(state.scheduled[0].next, MONDAY_EIGHT + 5 * 900);
+    assert_eq!(state.queued, 0);
+    f.clock.advance(840);
+    tick_on(&next);
+    assert_eq!(block_on_io(next.waiting("greet")).unwrap().len(), 2);
+    assert!(f.turns().is_empty());
+}
+
+#[test]
+fn pause_and_a_failed_commit_do_not_consume_a_one_shot_reminder() {
+    let f = Fixture::with(QUIET);
+    block_on_io(f.agents.schedule(
+        "greet",
+        plan("alarm", json!({"in":"1m","action":"notify"})),
+    ))
+    .unwrap();
+    block_on_io(f.agents.act(Act::Pause {
+        agent: "greet".into(),
+    }))
+    .unwrap();
+    f.clock.advance(60);
+    f.tick();
+    assert!(f.agent().notices.is_empty());
+    block_on_io(f.agents.act(Act::Resume {
+        agent: "greet".into(),
+    }))
+    .unwrap();
+    let path = f._home.path().join("state/agents/greet.json");
+    let saved = path.with_extension("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    f.tick();
+    assert!(f.agent().notices.is_empty());
+    assert_eq!(f.agent().scheduled.len(), 1);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    f.tick();
+    let state = block_on_io(f.restarted().overview()).agents.remove(0);
+    assert!(state.scheduled.is_empty());
+    assert_eq!(state.notices.len(), 1);
+    assert_eq!(state.queued, 0);
+    assert!(f.turns().is_empty());
+}

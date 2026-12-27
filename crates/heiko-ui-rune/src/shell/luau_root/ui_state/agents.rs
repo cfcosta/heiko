@@ -729,7 +729,14 @@ pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
         (None, true) => String::new(),
         (None, false) => scheduled.note.clone(),
     };
-    (!text.is_empty()).then_some(text)
+    match scheduled.action {
+        heiko_ui_plugin::agents::TimerAction::Notify => {
+            Some(format!("Notify · {text}"))
+        }
+        heiko_ui_plugin::agents::TimerAction::Wake => {
+            (!text.is_empty()).then_some(text)
+        }
+    }
 }
 
 pub(crate) fn scheduled_row_revision(

@@ -155,7 +155,10 @@ work (check back on a pull request in two hours, look at a release
 on Friday, a routine you took on for the person) you schedule from
 your conversation, without a commit:
 
-- `schedule { name, note, in | on | every | at, days? }` wakes you
+- Use `schedule { name = "stretch", action = "notify", note = "Stretch", every = "15m" }`
+  to notify the person directly. This survives the chat and spends no model
+  tokens. Missed reminders produce one notice on resume.
+- `schedule { name, note, action = "wake", in | on | every | at, days? }` wakes you
   once, `in` a while (`"2h"`) or `on` a local date and time
   (`"2026-10-13 09:00"`), or again and again, `every` interval
   (`"6h"`) or `at` a local time (`"09:00"`) on some `days`. It reaches

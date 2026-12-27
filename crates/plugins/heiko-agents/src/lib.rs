@@ -18,7 +18,7 @@ pub mod alert;
 #[cfg(feature = "host")]
 pub mod artifacts;
 pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
-pub use heiko_ui_plugin::agents::{Scheduled, When};
+pub use heiko_ui_plugin::agents::{Scheduled, TimerAction, When};
 #[cfg(feature = "host")]
 pub mod env;
 pub mod event;

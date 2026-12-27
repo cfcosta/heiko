@@ -47,6 +47,7 @@ local function scheduled_entry(name, note, next_sec, repeating)
 		name = name,
 		note = note,
 		when = when,
+		action = "wake",
 		next = next_sec,
 	}
 end

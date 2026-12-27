@@ -143,15 +143,10 @@ return heiko.plugin({
 		},
 
 		schedule = {
-			description = "Wake yourself later, with a note to yourself for then: once (`in` "
-				.. "a while, or `on` a local date and time), or again and again "
-				.. "(`every` interval, or `at` a local time on some `days`). It "
-				.. "reaches you as an event from the trigger `name`, of kind "
-				.. "`scheduled`, with your note. Scheduling a name again replaces it. "
-				.. "Use it for what comes up: following something up, checking back, "
-				.. "a routine you took on. What should always wake you belongs in "
-				.. "src/agent.luau. The person sees what you scheduled on your page and "
-				.. "may cancel it.",
+            description = "Schedule a timer. Set action to `notify` for a direct reminder to the person, "
+                .. "or `wake` to run a turn with your note. Choose `in` or `on` for once, "
+                .. "`every` or `at` for a recurring timer. Scheduling the same name replaces it. "
+                .. "Missed occurrences coalesce into one when Heiko resumes.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -159,9 +154,14 @@ return heiko.plugin({
 						type = "string",
 						description = "Lower-case letters, digits, `-` and `_`: `check-pr-412`.",
 					},
-					note = {
-						type = "string",
-						description = "What to do then, for you to read when it comes.",
+                    action = {
+                        type = "string",
+                        enum = {"wake","notify"},
+                        description = "Use notify for reminders without inference. Default is wake.",
+                    },
+                    note = {
+                        type = "string",
+                        description = "For notify, the exact reminder. For wake, what to do then.",
 					},
 					["in"] = {
 						type = "string",
@@ -193,16 +193,11 @@ return heiko.plugin({
 			call = function(args)
 				local made = heiko.await(cmd.agents.schedule({ plan = args }))
 				local verb = made.replaced and "Replaced" or "Scheduled"
-				return verb
-					.. " `"
-					.. tostring(made.name)
-					.. "`: "
-					.. tostring(made.label)
-					.. ", next "
-					.. tostring(made.next_local)
-					.. ". It comes as an event `"
-					.. tostring(made.name)
-					.. " · scheduled`."
+                local message = verb .. " `" .. made.name .. "`: " .. made.label .. ", next " .. made.next_local
+                if made.action == "notify" then
+                    return message .. ". The person will get a notification."
+                end
+                return message .. ". It comes as an event `" .. made.name .. " · scheduled`."
 			end,
 		},
 
@@ -233,7 +228,8 @@ return heiko.plugin({
 						"- "
 							.. tostring(item.name)
 							.. " · "
-							.. tostring(item.label)
+							.. (item.action == "notify" and "notify · " or "")
+                            .. tostring(item.label)
 							.. " · next "
 							.. tostring(item.next_local)
 							.. " · "

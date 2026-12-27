@@ -195,6 +195,7 @@ impl Agents {
                 json!({
                     "replaced":made.replaced,
                     "name":s.name,
+                    "action":s.action,
                     "label":s.when.label(),
                     "next_local":self.local_time(s.next),
                 })
@@ -207,11 +208,12 @@ impl Agents {
                     .into_iter()
                     .map(|s| {
                         json!({
-                            "name":s.name,
-                            "label":s.when.label(),
-                            "next_local":self.local_time(s.next),
-                            "note":s.note,
-                        })
+                                "name":s.name,
+                                "action":s.action,
+                        "label":s.when.label(),
+                                "next_local":self.local_time(s.next),
+                                "note":s.note,
+                            })
                     })
                     .collect();
                 json!({
