@@ -9,7 +9,6 @@ use hegel::{TestCase, generators as gs};
 use crate::{
     HostRecord,
     IssueRecord,
-    Place,
     ProjectId,
     RepoId,
     RunRepos,
@@ -102,14 +101,17 @@ fn mounted_repositories_keep_distinct_order(tc: TestCase) {
             expected.push(name);
         }
     }
-    let named: Vec<String> =
-        repos.all().into_iter().map(|repo| repo.repo.name).collect();
+    let named: Vec<String> = repos
+        .all()
+        .iter()
+        .map(|repo| repo.repo.name.clone())
+        .collect();
     assert_eq!(named, expected);
 }
 
 /// `place` agrees with `get`: `@<name>/<path>` resolves into the
-/// mounted repository when `<name>` is mounted, and `Place::Home`
-/// otherwise. A path with no `@` is `Place::Home`.
+/// mounted repository when `<name>` is mounted, and `None`
+/// otherwise. A path with no `@` is `None`.
 #[hegel::test(test_cases = 300)]
 fn place_agrees_with_get(tc: TestCase) {
     let (repos, _) = draw_repos(&tc);
@@ -127,11 +129,8 @@ fn place_agrees_with_get(tc: TestCase) {
     } else {
         format!("@{name}/{path}")
     };
-    let expected = match repos.get(name) {
-        Some(repo) => Place::In(name.to_owned(), repo.dir.join(path)),
-        None => Place::Home,
-    };
+    let expected = repos.get(name).map(|repo| repo.dir.join(path));
     assert_eq!(repos.place(&input), expected, "{input}");
-    assert_eq!(repos.place(&input[1..]), Place::Home);
-    assert_eq!(repos.place(&format!("@{name}.md")), Place::Home);
+    assert_eq!(repos.place(&input[1..]), None);
+    assert_eq!(repos.place(&format!("@{name}.md")), None);
 }

@@ -43,7 +43,7 @@ fn mounted_project_repos_resolve_via_subdir_and_at_prefix() {
 
     let repos =
         RunRepos::mounted([(agent, agent_ws.clone()), (docs, docs_ws.clone())]);
-    let root = Root::new(&run_root).with_repos(repos);
+    let root = Root::mounted(&run_root, repos);
 
     // Direct subdirectory paths resolve through the mounted symlinks.
     let via_subdir = root.resolve_read_checked("docs/file.txt").unwrap();

@@ -86,7 +86,6 @@ pub use host::{
     NoHome,
     OutsideResources,
     OutsideTools,
-    Place,
     ProjectCtx,
     ProjectId,
     Push,

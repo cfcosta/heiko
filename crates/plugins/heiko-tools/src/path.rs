@@ -23,35 +23,24 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use heiko_ui_plugin::{Place, RunRepos};
+use heiko_ui_plugin::RunRepos;
 use unicode_normalization::UnicodeNormalization;
 
-/// Where a tool's paths resolve: its root directory, and the home
-/// directory `~` stands for. When `confined`, paths may never escape
-/// `dir` (including via `~`, `..`, absolute paths, or symlinks). With
-/// `repos`, `@<repository>/` names another repository of the run's
-/// project, and one the run was not allowed into is refused.
-#[derive(Debug, Clone)]
+/// The only way to resolve model input to a filesystem path.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Root {
     dir: PathBuf,
-    home: Option<PathBuf>,
-    confined: bool,
-    repos: Option<RunRepos>,
+    access: Access,
 }
 
-/// Two roots are equal when their repositories are too, as they are
-/// now: which the run works in may change later.
-impl PartialEq for Root {
-    fn eq(&self, other: &Self) -> bool {
-        let repos = |root: &Self| root.repos.as_ref().map(RunRepos::all);
-        self.dir == other.dir
-            && self.home == other.home
-            && self.confined == other.confined
-            && repos(self) == repos(other)
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Access {
+    Confined,
+    Local {
+        home: Option<PathBuf>,
+        repos: RunRepos,
+    },
 }
-
-impl Eq for Root {}
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
@@ -69,72 +58,45 @@ fn is_unicode_space(c: char) -> bool {
 impl Root {
     /// A root at `dir`, with `~` meaning `$HOME`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self::mounted(dir, RunRepos::default())
+    }
+
+    pub fn mounted(dir: impl Into<PathBuf>, repos: RunRepos) -> Self {
+        Self::local(dir, std::env::var_os("HOME").map(PathBuf::from), repos)
+    }
+
+    pub fn local(
+        dir: impl Into<PathBuf>,
+        home: Option<PathBuf>,
+        repos: RunRepos,
+    ) -> Self {
         Self {
             dir: dir.into(),
-            home: std::env::var_os("HOME").map(PathBuf::from),
-            confined: false,
-            repos: None,
+            access: Access::Local { home, repos },
         }
     }
 
-    /// A root confined strictly to `dir`: `~` does not expand and no path
-    /// (lexical or via symlink) may resolve outside `dir`.
+    /// Confined roots have neither a home directory nor mounts.
     pub fn confined(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
-            home: None,
-            confined: true,
-            repos: None,
+            access: Access::Confined,
         }
     }
 
-    /// Replaces the home directory `~` expands to. Ignored when confined.
-    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
-        if !self.confined {
-            self.home = Some(home.into());
-        }
-        self
-    }
-
-    /// The repositories of the run's project, which `@<repository>/`
-    /// paths name and which bound where its paths may lie. Ignored when
-    /// confined: an agent's sandbox has one repository.
-    pub fn with_repos(mut self, repos: RunRepos) -> Self {
-        if !self.confined {
-            self.repos = Some(repos);
-        }
-        self
-    }
-
-    /// [`Self::resolve`] among the run's mounted repositories:
-    /// `@<repository>/` resolves into that repository's workspace.
-    fn resolve_among(
-        &self,
-        repos: &RunRepos,
-        input: &str,
-    ) -> Result<PathBuf, String> {
-        let resolved = match repos.place(&clean_spaces(input)) {
-            Place::In(_, path) => normalize(&path),
-            Place::Home => self.resolve(input),
-        };
-        Ok(resolved)
-    }
-
-    /// Where to open `resolved`, a path this root resolved: beneath the
-    /// root's directory when confined ([`crate::beneath`]), else at the
-    /// path.
+    /// Resolve a checked path for filesystem operations.
     pub fn place(
         &self,
         resolved: &Path,
     ) -> std::io::Result<crate::beneath::Place> {
-        if !self.confined {
+        if !self.is_confined() {
             return Ok(crate::beneath::Place::Free(resolved.to_owned()));
         }
         crate::beneath::Place::beneath(&self.canonical_root(), resolved)
     }
 
     pub fn is_confined(&self) -> bool {
-        self.confined
+        matches!(self.access, Access::Confined)
     }
 
     pub fn dir(&self) -> &Path {
@@ -151,7 +113,7 @@ impl Root {
     /// Whether `path` lies inside this root (checking symlinks on the
     /// deepest existing ancestor). Always `true` when unconfined.
     pub fn contains(&self, path: &Path) -> bool {
-        if !self.confined {
+        if !self.is_confined() {
             return true;
         }
         self.check_confined(path).is_ok()
@@ -244,19 +206,32 @@ impl Root {
     /// The absolute, lexically normalized path `input` names, rejecting
     /// any escape outside `self.dir` when confined.
     pub fn resolve_checked(&self, input: &str) -> Result<PathBuf, String> {
-        if !self.confined {
-            return match &self.repos {
-                Some(repos) => self.resolve_among(repos, input),
-                None => Ok(self.resolve(input)),
-            };
+        let path = clean_spaces(input);
+        let relative = path.strip_prefix('@').unwrap_or(&path);
+        let from_home = match relative {
+            "~" => Some(""),
+            path => path.strip_prefix("~/"),
+        };
+        let outside = || format!("path is outside the workspace: {input}");
+        let local = || {
+            self.dir
+                .join(relative.strip_prefix("file://").unwrap_or(relative))
+        };
+        match &self.access {
+            Access::Local { home, repos } => {
+                if let Some(path) = repos.place(&path) {
+                    return Ok(normalize(&path));
+                }
+                if let (Some(home), Some(path)) = (home, from_home) {
+                    return Ok(normalize(&home.join(path)));
+                }
+                Ok(normalize(&local()))
+            }
+            Access::Confined if from_home.is_some() => Err(outside()),
+            Access::Confined => self
+                .check_confined(&normalize(&local()))
+                .map_err(|()| outside()),
         }
-        let cleaned = clean_input(input);
-        if cleaned == "~" || cleaned.starts_with("~/") {
-            return Err(format!("path is outside the workspace: {input}"));
-        }
-        let candidate = self.resolve(input);
-        self.check_confined(&candidate)
-            .map_err(|()| format!("path is outside the workspace: {input}"))
     }
 
     /// Async counterpart to [`Self::resolve_checked`], offloading symlink
@@ -265,7 +240,7 @@ impl Root {
         &self,
         input: &str,
     ) -> Result<PathBuf, String> {
-        if !self.confined {
+        if !self.is_confined() {
             // No file is touched: nothing to offload.
             return self.resolve_checked(input);
         }
@@ -276,23 +251,9 @@ impl Root {
             .map_err(|error| format!("path check failed: {error}"))?
     }
 
-    /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
-    /// when confined, and any path into a repository the run was not
-    /// allowed into.
+    /// Try macOS screenshot spelling variants only if the given file is
+    /// missing. Apply the same confinement to each candidate.
     pub fn resolve_read_checked(&self, input: &str) -> Result<PathBuf, String> {
-        if !self.confined {
-            let Some(repos) = &self.repos else {
-                return Ok(self.resolve_read(input));
-            };
-            let resolved = self.resolve_among(repos, input)?;
-            if resolved.exists() {
-                return Ok(resolved);
-            }
-            return Ok(screenshot_variants(&resolved)
-                .into_iter()
-                .find(|candidate| candidate.exists())
-                .unwrap_or(resolved));
-        }
         let resolved = self.resolve_checked(input)?;
         if resolved.exists() {
             return Ok(resolved);
@@ -300,38 +261,13 @@ impl Root {
         Ok(screenshot_variants(&resolved)
             .into_iter()
             .find_map(|candidate| {
-                let checked = self.check_confined(&candidate).ok()?;
-                checked.exists().then_some(checked)
+                let path = match self.access {
+                    Access::Local { .. } => candidate,
+                    Access::Confined => self.check_confined(&candidate).ok()?,
+                };
+                path.exists().then_some(path)
             })
             .unwrap_or(resolved))
-    }
-
-    /// The absolute, lexically normalized path `input` names.
-    pub fn resolve(&self, input: &str) -> PathBuf {
-        let path = clean_input(input);
-        let expanded = match (&self.home, path.as_str()) {
-            (Some(home), "~") => home.clone(),
-            (Some(home), p) if p.starts_with("~/") => home.join(&p[2..]),
-            (_, p) => match p.strip_prefix("file://") {
-                Some(local) => PathBuf::from(local),
-                None => PathBuf::from(p),
-            },
-        };
-        normalize(&self.dir.join(expanded))
-    }
-
-    /// [`Self::resolve`], then, if nothing exists there, the macOS
-    /// screenshot variants in pi's order; the first that exists wins,
-    /// and the resolved path is kept when none does.
-    pub fn resolve_read(&self, input: &str) -> PathBuf {
-        let resolved = self.resolve(input);
-        if resolved.exists() {
-            return resolved;
-        }
-        screenshot_variants(&resolved)
-            .into_iter()
-            .find(|candidate| candidate.exists())
-            .unwrap_or(resolved)
     }
 }
 
@@ -358,15 +294,6 @@ fn clean_spaces(input: &str) -> String {
         .chars()
         .map(|c| if is_unicode_space(c) { ' ' } else { c })
         .collect()
-}
-
-/// Normalizes unicode space variants and strips a leading `@` mention.
-fn clean_input(input: &str) -> String {
-    let mut path = clean_spaces(input);
-    if let Some(rest) = path.strip_prefix('@') {
-        path = rest.to_owned();
-    }
-    path
 }
 
 /// `" AM."`/`" pm."` and the like, with a narrow no-break space instead

@@ -144,10 +144,10 @@ impl HostHalf for ToolsHost {
         let root = if run.services.get::<AgentName>().is_some() {
             Root::confined(dir.clone())
         } else {
-            match run.services.get::<RunRepos>() {
-                Some(repos) => Root::new(dir.clone()).with_repos(repos.clone()),
-                None => Root::new(dir.clone()),
-            }
+            Root::mounted(
+                dir.clone(),
+                run.services.get::<RunRepos>().cloned().unwrap_or_default(),
+            )
         };
         let tools = CodingTools::new(root)
             .with_artifacts(artifacts)

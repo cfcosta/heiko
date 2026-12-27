@@ -191,18 +191,8 @@ pub struct RunRepo {
 /// A tool reaches any repository's files either directly under
 /// `<repo>/<path>` in the run's workspace root or by
 /// `@<repository>/<path>` ([`RunRepos::place`]).
-#[derive(Debug, Clone, Default)]
-pub struct RunRepos(std::sync::Arc<std::sync::Mutex<Vec<RunRepo>>>);
-
-/// Where a tool's path lies among a run's repositories
-/// ([`RunRepos::place`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Place {
-    /// Not a `@<repository>/` prefix: resolves against the run's root.
-    Home,
-    /// In the mounted repository named: the path there.
-    In(String, PathBuf),
-}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunRepos(Arc<[RunRepo]>);
 
 impl RunRepos {
     /// Mounts all repositories of a project into a run's workspace.
@@ -216,35 +206,27 @@ impl RunRepos {
                 out.push(RunRepo { repo, dir });
             }
         }
-        Self(std::sync::Arc::new(std::sync::Mutex::new(out)))
+        Self(out.into())
     }
 
     /// Every repository mounted in the run, in project order.
-    pub fn all(&self) -> Vec<RunRepo> {
-        self.0.lock().expect("not poisoned").clone()
+    pub fn all(&self) -> &[RunRepo] {
+        &self.0
     }
 
     /// The project's repository `name`, if mounted.
-    pub fn get(&self, name: &str) -> Option<RunRepo> {
-        self.all().into_iter().find(|repo| repo.repo.name == name)
+    pub fn get(&self, name: &str) -> Option<&RunRepo> {
+        self.0.iter().find(|repo| repo.repo.name == name)
     }
 
     /// Where `input`, a path as a model gave it, lies: a path that
     /// starts with `@<repository>/`, or is `@<repository>`, for a
     /// mounted repository of the project names that repository's files.
     /// Any other resolves against the run's workspace root.
-    pub fn place(&self, input: &str) -> Place {
-        let Some(rest) = input.strip_prefix('@') else {
-            return Place::Home;
-        };
+    pub fn place(&self, input: &str) -> Option<PathBuf> {
+        let rest = input.strip_prefix('@')?;
         let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let repos = self.0.lock().expect("not poisoned");
-        match repos.iter().find(|repo| repo.repo.name == name) {
-            Some(RunRepo { dir, .. }) => {
-                Place::In(name.to_owned(), dir.join(path))
-            }
-            None => Place::Home,
-        }
+        Some(self.get(name)?.dir.join(path))
     }
 }
 

@@ -63,7 +63,7 @@ fn macos_variants_are_found_from_the_typed_name(tc: TestCase) {
     std::fs::write(dir.path().join(&on_disk), b"x").unwrap();
     let root = Root::new(dir.path());
     assert_eq!(
-        root.resolve_read(&typed),
+        root.resolve_read_checked(&typed).unwrap(),
         dir.path().join(&on_disk),
         "{variant:?}"
     );
@@ -227,7 +227,7 @@ fn resolves_generated_paths_to_the_modeled_normalized_absolute_path(
     let (_dir, root) = root();
     let expected =
         modeled_path(root.dir().to_str().unwrap(), prefix, &segments);
-    let resolved = root.resolve(&typed);
+    let resolved = root.resolve_checked(&typed).unwrap();
     assert_eq!(resolved, expected, "{prefix:?}: {typed:?}");
     assert!(resolved.is_absolute(), "{typed:?} -> {resolved:?}");
     assert!(
@@ -238,7 +238,7 @@ fn resolves_generated_paths_to_the_modeled_normalized_absolute_path(
         "{typed:?} -> {resolved:?}"
     );
     assert_eq!(
-        root.resolve(resolved.to_str().unwrap()),
+        root.resolve_checked(resolved.to_str().unwrap()).unwrap(),
         resolved,
         "resolving {typed:?} twice"
     );
@@ -246,7 +246,11 @@ fn resolves_generated_paths_to_the_modeled_normalized_absolute_path(
 
 fn root() -> (tempfile::TempDir, Root) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Root::new(dir.path()).with_home("/home/someone");
+    let root = Root::local(
+        dir.path(),
+        Some("/home/someone".into()),
+        Default::default(),
+    );
     (dir, root)
 }
 
@@ -255,17 +259,26 @@ fn root() -> (tempfile::TempDir, Root) {
 #[test]
 fn tilde_expands_only_as_a_directory() {
     let (dir, root) = root();
-    assert_eq!(root.resolve("~"), PathBuf::from("/home/someone"));
     assert_eq!(
-        root.resolve("~/notes.md"),
+        root.resolve_checked("~").unwrap(),
+        PathBuf::from("/home/someone")
+    );
+    assert_eq!(
+        root.resolve_checked("~/notes.md").unwrap(),
         PathBuf::from("/home/someone/notes.md")
     );
     assert_eq!(
-        root.resolve("~/../../tilde-root-boundary"),
+        root.resolve_checked("~/../../tilde-root-boundary").unwrap(),
         PathBuf::from("/tilde-root-boundary")
     );
-    assert_eq!(root.resolve("~draft.md"), dir.path().join("~draft.md"));
-    assert_eq!(root.resolve("@~draft.md"), dir.path().join("~draft.md"));
+    assert_eq!(
+        root.resolve_checked("~draft.md").unwrap(),
+        dir.path().join("~draft.md")
+    );
+    assert_eq!(
+        root.resolve_checked("@~draft.md").unwrap(),
+        dir.path().join("~draft.md")
+    );
 }
 
 /// Lowercase `am`/`pm` are matched too (pi, `path-utils.test.ts:20`),
@@ -277,16 +290,20 @@ fn read_resolution_known_cases() {
     let on_disk = "Screenshot 2024-01-01 at 9.41.00\u{202F}pm.png";
     std::fs::write(dir.path().join(on_disk), b"x").unwrap();
     assert_eq!(
-        root.resolve_read("Screenshot 2024-01-01 at 9.41.00 pm.png"),
+        root.resolve_read_checked("Screenshot 2024-01-01 at 9.41.00 pm.png")
+            .unwrap(),
         dir.path().join(on_disk)
     );
 
     std::fs::write(dir.path().join("it's.png"), b"x").unwrap();
     std::fs::write(dir.path().join("it\u{2019}s.png"), b"x").unwrap();
-    assert_eq!(root.resolve_read("it's.png"), dir.path().join("it's.png"));
+    assert_eq!(
+        root.resolve_read_checked("it's.png").unwrap(),
+        dir.path().join("it's.png")
+    );
 
     assert_eq!(
-        root.resolve_read("missing.png"),
+        root.resolve_read_checked("missing.png").unwrap(),
         dir.path().join("missing.png")
     );
 }
@@ -307,7 +324,7 @@ fn confined_root_never_escapes_for_any_generated_path(tc: TestCase) {
     std::os::unix::fs::symlink(&secret, workspace.join("escape")).unwrap();
 
     let canon_ws = std::fs::canonicalize(&workspace).unwrap();
-    let root = Root::confined(&workspace).with_home(secret.clone());
+    let root = Root::confined(&workspace);
 
     let prefix = tc.draw(path_prefix());
     let segments = tc.draw(path_segments());

@@ -39,7 +39,7 @@ impl HostHalf for DirenvHost {
             .services
             .get::<heiko_ui_plugin::RunRepos>()
             .and_then(|repos| repos.get(&home.name))
-            .map(|repo| repo.dir);
+            .map(|repo| repo.dir.clone());
         let dir = mounted.or_else(|| {
             run.services
                 .get::<heiko_ui_plugin::WorkspaceDir>()
