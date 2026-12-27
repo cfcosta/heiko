@@ -174,6 +174,7 @@ fn interactions_parser_always_produces_valid_grammar_under_arbitrary_chunking(
     assert_eq!(msg.usage.input, 60);
     assert_eq!(msg.usage.cache_read, 40);
     assert_eq!(msg.usage.output, 35);
+    assert_eq!(msg.usage.reasoning, Some(10));
     assert_eq!(
         msg.stop_reason,
         if incomplete {
@@ -520,6 +521,7 @@ fn google_only_authorizes_complete_well_typed_calls(tc: TestCase) {
     ]));
     let mut step =
         json!({"type":"function_call","name":"optional","id":"call"});
+    let supplied = initial.is_some() || fragment.is_some();
     if let Some(args) = initial {
         step["arguments"] = args;
     }
@@ -549,7 +551,7 @@ fn google_only_authorizes_complete_well_typed_calls(tc: TestCase) {
         && msg.tool_calls().any(|c| c.arguments_error.is_none());
     assert_eq!(
         can_run,
-        closed && valid_status && valid_initial && valid_fragment,
+        closed && valid_status && valid_initial && valid_fragment && supplied,
         "{raw}"
     );
 }
@@ -572,4 +574,118 @@ async fn google_posts_the_complete_current_history_after_rewrites() {
         build_request_body,
     )
     .await;
+}
+
+#[test]
+fn indexed_arguments_cannot_move_to_another_google_step() {
+    let start = json!({"event_type":"step.start","index":3,"step":{
+        "type":"function_call","id":"unique","name":"inspect","arguments":{}
+    }});
+    let fragment = json!({"event_type":"step.delta","index":3,"delta":{
+        "type":"arguments_delta","arguments":"{\"scope\":\"café\"}"
+    }});
+    let end = json!({"event_type":"step.stop","index":3});
+    let parse = |frames: Vec<Value>| {
+        let mut bytes: String = frames.iter().map(sse_frame).collect();
+        bytes += &sse_frame(
+            &json!({"event_type":"interaction.completed","interaction":{
+                "id":"done","status":"requires_action",
+                "usage":{"total_input_tokens":21,"total_cached_tokens":5,"total_thought_tokens":11,
+                    "total_output_tokens":4,"total_tokens":36}
+            }}),
+        );
+        let mut parser = InteractionsParser::new("m", 1);
+        let mut acc = Accumulator::new();
+        for byte in bytes.as_bytes().chunks(1) {
+            for event in parser.feed(byte) {
+                acc.push(event).unwrap();
+            }
+        }
+        for event in parser.finish() {
+            acc.push(event).unwrap();
+        }
+        acc.finish().unwrap()
+    };
+    let valid = vec![start.clone(), fragment.clone(), end.clone()];
+    for (position, bad) in [
+        (1, json!(2)),
+        (2, json!(4)),
+        (0, Value::Null),
+        (1, json!("3")),
+    ] {
+        let mut corrupt = valid.clone();
+        corrupt[position]["index"] = bad;
+        assert_eq!(
+            parse(corrupt).stop_reason,
+            StopReason::Error,
+            "step {position}"
+        );
+    }
+    for field in ["id", "name"] {
+        let mut corrupt = valid.clone();
+        corrupt[0]["step"].as_object_mut().unwrap().remove(field);
+        assert_eq!(parse(corrupt).stop_reason, StopReason::Error, "{field}");
+    }
+    for position in 0..3 {
+        let mut missing = valid.clone();
+        missing[position].as_object_mut().unwrap().remove("index");
+        assert_eq!(
+            parse(missing).stop_reason,
+            StopReason::Error,
+            "missing index on {position}"
+        );
+    }
+    let mut repeated = valid.clone();
+    let mut next = valid.clone();
+    next[0]["step"]["id"] = json!("another");
+    repeated.extend(next);
+    assert_eq!(parse(repeated).stop_reason, StopReason::Error);
+    let mut wrong = valid.clone();
+    wrong[1]["delta"]["type"] = json!("typo");
+    assert_eq!(parse(wrong).stop_reason, StopReason::Error);
+    let mut duplicate = valid.clone();
+    for mut event in valid.clone() {
+        event["index"] = json!(4);
+        duplicate.push(event);
+    }
+    assert_eq!(parse(duplicate).stop_reason, StopReason::Error);
+    let mut no_args = start.clone();
+    no_args["step"].as_object_mut().unwrap().remove("arguments");
+    let empty = parse(vec![no_args, end.clone()]);
+    assert!(
+        empty.stop_reason == StopReason::Error
+            || empty
+                .tool_calls()
+                .all(|call| call.arguments_error.is_some())
+    );
+    let unit = parse(vec![start, end]);
+    assert_eq!(unit.stop_reason, StopReason::ToolUse);
+    assert_eq!(unit.tool_calls().next().unwrap().arguments_error, None);
+    let msg = parse(valid);
+    assert_eq!(msg.stop_reason, StopReason::ToolUse);
+    let calls: Vec<_> = msg.tool_calls().collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].arguments["scope"], "café");
+    assert_eq!(calls[0].id, "unique");
+    assert_eq!(msg.usage.output, 15);
+    assert_eq!(msg.usage.reasoning, Some(11));
+    assert_eq!(msg.usage.total_tokens, 36);
+}
+
+#[test]
+fn a_cut_after_an_invalid_step_cannot_keep_a_synthetic_tool_end() {
+    let mut parser = InteractionsParser::new("m", 0);
+    let mut acc = Accumulator::new();
+    for frame in [
+        json!({"event_type":"step.start", "index":1, "step":{
+            "type":"function_call","id":"id","name":"optional","arguments":{}
+        }}),
+        json!({"event_type":"step.stop", "index":2}),
+    ] {
+        for event in parser.feed(sse_frame(&frame).as_bytes()) {
+            acc.push(event).unwrap();
+        }
+    }
+    assert!(acc.is_finished());
+    assert_eq!(acc.cut(), None);
 }
