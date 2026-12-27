@@ -323,7 +323,7 @@ where
                 ),
             };
             activity.finish(|attempt| {
-                attempt.delivery = Delivery::Rejected;
+                attempt.delivery = super::post_delivery(status);
                 if let Some(refusal) = &refusal {
                     attempt.refusal(refusal);
                 }

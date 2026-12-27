@@ -224,3 +224,20 @@ fn a_quota_refusal_does_not_retry_or_leak_credentials() {
         }
     });
 }
+
+#[test]
+fn upstream_timeouts_and_invalid_replies_never_replay_a_post() {
+    block_on_io(async {
+        for provider in BOTH {
+            for status in [500, 502, 504] {
+                let trace = provider.drive(vec![MockReply::json_with_headers(
+                    status,
+                    vec![("Retry-After".into(), "0".into())],
+                    r#"{"error":{"code":"server_error","message":"try later"}}"#,
+                )]).await;
+                trace.failed_once();
+                assert_eq!(trace.live_text(), "");
+            }
+        }
+    });
+}

@@ -667,3 +667,49 @@ data: {"type":"error","code":"server_error"}"#,
     }
     assert_eq!(recorded.lock().unwrap().len(), cases.len());
 }
+
+#[tokio::test]
+async fn a_gateway_error_does_not_prove_rejection_of_an_inference_post() {
+    let cases = [
+        (500, Delivery::Ambiguous),
+        (502, Delivery::Ambiguous),
+        (504, Delivery::Ambiguous),
+        (503, Delivery::Rejected),
+        (429, Delivery::Rejected),
+        (408, Delivery::Rejected),
+    ];
+    let (port, received) = spawn_mock_server(cases.iter().map(|(status,_)|
+        MockReply::json_with_headers(
+            *status,
+            vec![("Retry-After".into(), "1".into())],
+            r#"{"error":{"code":"server_error","message":"try again"}}"#,
+        )).collect()).await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    for (i, (status, delivery)) in cases.into_iter().enumerate() {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> = session
+            .respond_with(&[user_msg("once", 1)], 2, &budget)
+            .collect()
+            .await;
+        let allowed = delivery == Delivery::Rejected;
+        let expected = if allowed {
+            Class::Retryable
+        } else {
+            Class::Fatal
+        };
+        assert!(
+            matches!(events.last(), Some(AssistantEvent::Error {class, ..}) if *class == expected),
+            "{status}: {events:?}"
+        );
+        let attempt = &budget.history()[0];
+        assert_eq!(attempt.delivery, delivery, "{status}");
+        assert_eq!(attempt.class, Some(expected));
+        assert_eq!(attempt.status, Some(status));
+        assert_eq!(
+            budget.retry(Class::Retryable, 0.),
+            allowed.then_some(std::time::Duration::from_secs(1))
+        );
+        assert_eq!(received.lock().unwrap().len(), i + 1);
+    }
+}

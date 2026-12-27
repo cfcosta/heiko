@@ -22,7 +22,7 @@ use crate::{
     event::{AssistantEvent, ErrorReason},
     message::{Timestamp, Usage},
     refusal::{Refusal, is_context_overflow},
-    retry::{AttemptBudget, Class, Recovery},
+    retry::{AttemptBudget, Class, Delivery, Recovery},
 };
 
 /// One decoded Server-Sent Events block (`event:` optional, `data:` joined
@@ -480,7 +480,18 @@ where
         if !self.step(TurnEvent::HttpError) {
             return (Vec::new(), None);
         }
-        let (class, message, mut refusal) = (self.classify)(status, body);
+        let (mut class, message, mut refusal) = (self.classify)(status, body);
+        // A provider error code describes the cause. The status still
+        // constrains what can safely be sent again, even with Retry-After.
+        let permitted = match class {
+            Class::Retryable => matches!(status, 408 | 429 | 503),
+            Class::ContextOverflow => matches!(status, 400 | 413),
+            Class::Fatal => true,
+        };
+        if !permitted {
+            class = Class::Fatal;
+            refusal = refusal.filter(|r| r.class() == Class::Fatal);
+        }
         if let Some(ref mut r) = refusal
             && r.request_id.is_none()
         {
@@ -555,6 +566,17 @@ fn is_terminal(ev: &AssistantEvent) -> bool {
     )
 }
 
+/// This applies to an inference POST, never to an upgrade or a dial.
+/// A proxy can return 502 or 504 after the origin has processed the
+/// request. A generic 500 provides no stronger evidence. Only a refusal
+/// allows another send (RFC 9110 sections 9.2.2 and 15.6).
+fn post_delivery(status: u16) -> Delivery {
+    match status {
+        400..=499 | 503 => Delivery::Rejected,
+        _ => Delivery::Ambiguous,
+    }
+}
+
 /// A typed denial takes precedence over a transient status or wording
 /// that resembles an overflow. Only fall back to overflow text for
 /// request-size failures. Authentication failures never cause replays.
@@ -618,7 +640,7 @@ pub fn classify_common_http_error(
         {
             (Class::ContextOverflow, None)
         }
-        408 | 429 | 500..=599 => (Class::Retryable, None),
+        408 | 429 | 503 => (Class::Retryable, None),
         _ => (Class::Fatal, None),
     }
 }
