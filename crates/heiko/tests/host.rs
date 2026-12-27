@@ -20,7 +20,7 @@ use heiko_ui::{
 use heiko_ui_plugin::RepoId;
 use heiko_ui_state::{
     models::{Effort, ModelChoice},
-    view::{Item, Origin, RunStatus},
+    view::{Item, RunStatus},
 };
 use heiko_vcs::{Checkout, Identity};
 
@@ -75,7 +75,6 @@ fn sessions_share_neither_their_conversations_nor_their_edits() {
     let first = host
         .block_on(host.start("one", &ModelChoice::default(), REPO))
         .unwrap();
-    assert_eq!(first.origin, Origin::Root);
     finish_run(&host, &mut events, &first.id);
 
     host.block_on(host.resume(

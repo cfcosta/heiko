@@ -155,12 +155,9 @@ impl Host {
     /// Runs from earlier sessions, newest first, rebuilt from the store.
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
         let mut views = history(&self.store).await?;
-        // A top-level run heiko closed under before it stored its first
-        // message is nobody's: the host answered that it did not start,
-        // and with no parent (ADR 0076) nothing says where it would work.
+        // A failed start can leave a row before there is any user input or owner.
         views.retain(|view| {
-            !(view.origin == Origin::Root
-                && view.repos.is_empty()
+            !(view.repos.is_empty()
                 && view.project.as_str().is_empty()
                 && !view
                     .items

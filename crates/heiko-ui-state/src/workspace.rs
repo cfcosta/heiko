@@ -39,14 +39,6 @@ pub fn replies(run: &RunView) -> usize {
         .count()
 }
 
-/// `run`'s transcript up to the end of `turn`, for a fork after it.
-pub fn inherited_items(run: &RunView, turn: u32) -> Vec<crate::view::Item> {
-    let end = run.items.iter().position(|item| {
-        matches!(item, crate::view::Item::TurnEnd { turn: t } if *t == turn)
-    });
-    end.map_or_else(Vec::new, |end| run.items[..=end].to_vec())
-}
-
 /// Causal Class A metadata carried directly on a Class A [`WorkspaceEvent`].
 #[derive(
     Debug,

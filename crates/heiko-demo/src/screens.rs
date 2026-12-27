@@ -1179,11 +1179,7 @@ fn open_scheduled(ws: &mut HeadlessWorkspace, name: &str) {
         MODEL,
         &messages,
     )
-    .in_repo("heiko-agent")
-    .with_origin(Origin::Fork {
-        from: run_id(),
-        turn: 2,
-    });
+    .in_repo("heiko-agent");
     view.status = RunStatus::Running;
     view.context = ContextWindow {
         used: 28_400,

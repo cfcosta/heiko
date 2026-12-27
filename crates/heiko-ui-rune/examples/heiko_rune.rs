@@ -19,7 +19,7 @@ use heiko_ui_state::{
     models::{ModelOption, Models},
     route::Route,
     update::HostUpdate,
-    view::{Item, Origin, RunStatus, RunView, ToolCard, ToolState},
+    view::{Item, RunStatus, RunView, ToolCard, ToolState},
     workspace::headless::HeadlessWorkspace,
 };
 use rune::AppSpec;
@@ -75,11 +75,7 @@ fn init_sample() -> RuneShellState {
         Item::Text("Added bounded decorrelated jitter above the server Retry-After hint and verified all 52 retry tests pass.".into()),
     ];
     let done = RunStatus::Finished(StopReason::Stop);
-    let fork = sample_run("run-backoff", "backoff, fork", 41_000, done.clone())
-        .with_origin(Origin::Fork {
-            from: run.id.clone(),
-            turn: 1,
-        });
+    let backoff = sample_run("run-backoff", "backoff", 41_000, done.clone());
     let mut docs = sample_run(
         "run-plugin-docs",
         "plugin-docs",
@@ -95,7 +91,7 @@ fn init_sample() -> RuneShellState {
     let goal_error = "The goal is not met, 2 of 2 continuations used";
     let history = vec![
         run,
-        fork,
+        backoff,
         sample_run("run-jitter", "rotation-jitter", 88_000, done.clone()),
         docs,
         sample_run("run-mutants", "mutants-triage", 95_000, done),

@@ -15,7 +15,6 @@ use super::{
     LandedCard,
     LandingRecord,
     Limits,
-    Origin,
     PlanField,
     PluginStatus,
     RunStatus,
@@ -51,8 +50,6 @@ impl RunView {
             usage: Totals::default(),
             context: ContextWindow::default(),
             plugins: Vec::new(),
-            children: Vec::new(),
-            origin: Origin::Root,
             started: String::new(),
             log: Vec::new(),
             cost_before: 0.0,
@@ -309,19 +306,6 @@ impl RunView {
         }
     }
 
-    /// A finished fork of this run waits in its chat, to land or be
-    /// dropped: once, and not when it landed already.
-    pub fn fork_finished(&mut self, fork: &RunId) {
-        let shown = self.items.iter().any(|item| match item {
-            Item::ForkReady { fork: ready } => ready == fork,
-            Item::Landed(card) => &card.from == fork,
-            _ => false,
-        });
-        if !shown {
-            self.items.push(Item::ForkReady { fork: fork.clone() });
-        }
-    }
-
     /// The plan a run starts with: its model and effort, what it reaches
     /// models through, and the workspace it works in, which also gets a
     /// line in the plugin list. A live run and its stored view both show
@@ -413,11 +397,6 @@ impl RunView {
         self.usage.cost = cost;
         self.usage.plugin_cost = plugin_cost;
         self.status = RunStatus::Interrupted;
-    }
-
-    pub fn with_origin(mut self, origin: Origin) -> Self {
-        self.origin = origin;
-        self
     }
 
     /// The run, in the repository with the id `repo`, the one

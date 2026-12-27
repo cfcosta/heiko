@@ -34,7 +34,7 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
-    view::{Item, Origin},
+    view::Item,
     workspace::{
         AddTo,
         headless::{FirstRunWait, HeadlessWorkspace},
@@ -572,7 +572,6 @@ fn repo_runs(
         .filter(|run| {
             !workspace.synced.closed.contains(&run.id)
                 && run.ending.is_none()
-                && !matches!(run.origin, Origin::SubAgent { .. })
                 && run.repos.contains(&repo.id)
                 && run
                     .landings

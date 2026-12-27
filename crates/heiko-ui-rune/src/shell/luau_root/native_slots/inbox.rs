@@ -571,7 +571,6 @@ fn render_run_item(
         | Item::Thinking { .. }
         | Item::Anchor { .. }
         | Item::Landed(_)
-        | Item::ForkReady { .. }
         | Item::Rewrite { .. }
         | Item::TurnEnd { .. } => None,
     }

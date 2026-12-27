@@ -3,15 +3,10 @@
 
 use std::time::Duration;
 
-use heiko_agent::{
-    event::{LimitKind, RunEvent, StopReason},
-    tool::RunId,
-};
+use heiko_agent::event::{LimitKind, RunEvent, StopReason};
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use super::RunView;
 
 mod cbor_cow_str {
     use std::borrow::Cow;
@@ -87,47 +82,6 @@ pub struct LogLine {
 
 /// How many events a run keeps for the Events tab.
 pub(super) const LOG_LIMIT: usize = 200;
-
-/// Where a run came from.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum Origin {
-    #[default]
-    #[n(0)]
-    Root,
-    /// Forked from `from` at the checkpoint after `turn`.
-    #[n(1)]
-    Fork {
-        #[n(0)]
-        from: RunId,
-        #[n(1)]
-        turn: u32,
-    },
-    #[n(2)]
-    SubAgent {
-        #[n(0)]
-        parent: RunId,
-    },
-}
-
-impl Origin {
-    pub fn parent(&self) -> Option<&RunId> {
-        match self {
-            Self::Root => None,
-            Self::Fork { from, .. } => Some(from),
-            Self::SubAgent { parent } => Some(parent),
-        }
-    }
-}
 
 #[derive(
     Debug,
@@ -278,12 +232,6 @@ pub enum Item {
     /// A child run's changes landed on this run (ADR 0009).
     #[n(7)]
     Landed(#[n(0)] LandedCard),
-    /// A fork of this run finished and waits to land or be dropped.
-    #[n(8)]
-    ForkReady {
-        #[n(0)]
-        fork: RunId,
-    },
     /// A message heiko sent to start a turn itself: resolving what a
     /// landing left in conflict (ADR 0014).
     #[n(9)]
@@ -514,63 +462,6 @@ impl ContextParts {
             results,
         }
     }
-}
-
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct ChildRun {
-    #[n(0)]
-    pub id: RunId,
-    #[n(1)]
-    pub title: String,
-    #[n(2)]
-    pub kind: ChildKind,
-    #[n(3)]
-    pub status: RunStatus,
-    /// The parent's tool call that started a live sub-agent.
-    #[n(4)]
-    #[serde(default)]
-    pub call: Option<String>,
-}
-
-impl ChildRun {
-    /// `child` as its parent lists it: a sub-agent it started (by its
-    /// call `call`), or a fork of it. Live and stored runs list them
-    /// alike.
-    pub fn of(child: &RunView, kind: ChildKind, call: Option<String>) -> Self {
-        Self {
-            id: child.id.clone(),
-            title: child.title.clone(),
-            kind,
-            status: child.status.clone(),
-            call,
-        }
-    }
-}
-
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum ChildKind {
-    #[n(0)]
-    SubAgent,
-    #[n(1)]
-    Fork,
 }
 
 /// Anything that changes a [`RunView`]: a run event, or what the host

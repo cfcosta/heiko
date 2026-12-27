@@ -34,8 +34,6 @@ pub use heiko_ui_plugin::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use types::{
-    ChildKind,
-    ChildRun,
     ContextParts,
     ContextWindow,
     Ending,
@@ -46,7 +44,6 @@ pub use types::{
     Limits,
     LogLine,
     Meter,
-    Origin,
     Picture,
     PluginNote,
     RepoLanding,
@@ -119,12 +116,6 @@ pub struct RunView {
     pub context: ContextWindow,
     #[n(14)]
     pub plugins: Vec<PluginStatus>,
-    /// Sub-agents and forks started from this run.
-    #[n(15)]
-    pub children: Vec<ChildRun>,
-    /// Where the run came from.
-    #[n(16)]
-    pub origin: Origin,
     /// When it started, as the run list shows it.
     #[n(18)]
     pub started: String,

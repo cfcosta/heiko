@@ -40,7 +40,7 @@ use heiko_ui_state::{
     plugins::registry,
     route::{Route, Tab as WorkspaceTab},
     run_display::RunDisplay,
-    view::{Origin, RunView},
+    view::RunView,
     workspace::headless::{HeadlessWorkspace, run_attention},
 };
 use serde_json::{Map, Value};
@@ -199,9 +199,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
         .iter()
         .enumerate()
         .filter(|(_, run)| {
-            !synced.closed.contains(&run.id)
-                && run.ending.is_none()
-                && !matches!(run.origin, Origin::SubAgent { .. })
+            !synced.closed.contains(&run.id) && run.ending.is_none()
         })
         .filter_map(|(at, run)| {
             let project = workspace.project_of(run);

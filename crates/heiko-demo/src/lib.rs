@@ -26,7 +26,6 @@ use heiko_ui_state::{
     view::{
         ContextWindow,
         Limits,
-        Origin,
         PlanField,
         PluginStatus,
         RunStatus,
@@ -108,10 +107,9 @@ docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT rera
 docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
 homelab.nix|backup-timer|Sep 24 21:30|0|4|61000|0.052|Add randomized delay and failure alerts to the restic systemd timer.";
 
-/// Finished runs for the run list: a run with a fork to compare, and
-/// older runs with only their outcome.
+/// Recent sessions for the run list.
 pub fn history() -> Vec<RunView> {
-    let mut runs = vec![backoff_fork(), rotation_jitter()];
+    let mut runs = vec![rotation_jitter()];
     runs.extend(HISTORY_STUBS.lines().map(|line| {
         let f: Vec<&str> = line.split('|').collect();
         let (repo, raw_title, started, live) = (f[0], f[1], f[2], f[3] == "1");
@@ -124,25 +122,12 @@ pub fn history() -> Vec<RunView> {
             "homelab.nix" => "homelab-main",
             _ => "retry-after",
         };
-        let (title, origin) = if raw_title == main {
-            ("main", Origin::Root)
-        } else if raw_title == "mutants-triage" {
-            (raw_title, Origin::Root)
-        } else {
-            (
-                raw_title,
-                Origin::Fork {
-                    from: RunId(Arc::from(main)),
-                    turn: 1,
-                },
-            )
-        };
-        let id = if title == "main" { main } else { title };
+        let title = if raw_title == main { "main" } else { raw_title };
+        let id = raw_title;
         let mut view =
             RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
                 .in_project(repo.trim_end_matches(".nix"), repo)
-                .started(started)
-                .with_origin(origin);
+                .started(started);
         view.issue = match id {
             "plugin-docs" => Some("is-8c41"),
             "mutants-triage" => Some("is-b3e9"),
@@ -301,11 +286,7 @@ fn rotation_jitter() -> RunView {
         RunView::new(id, "rotation-jitter", "coder", MODEL)
             .in_repo("heiko-agent")
             .on_issue("is-7a20")
-            .started("today 02:10")
-            .with_origin(Origin::Fork {
-                from: run_id(),
-                turn: 1,
-            }),
+            .started("today 02:10"),
         s,
     );
     let base = retry_after();
@@ -365,108 +346,6 @@ pub fn landing_preview(conflict: bool) -> heiko_ui_plugin::vcs::Landing {
         },
         head: "5c1e9a0b77d24f3e8a61f0c2b9d4e7a3f10c8b26".into(),
     }
-}
-
-pub fn fork_id() -> RunId {
-    RunId(Arc::from("backoff"))
-}
-
-fn backoff_fork() -> RunView {
-    let id = fork_id();
-    let mut s = Script::for_run(id.clone());
-    s.turn = 6;
-    s.user(0, "Try exponential backoff instead.");
-    s.start_run(0, "coder");
-    s.turn();
-    s.edit_file(
-        0,
-        "f1",
-        "crates/heiko-ai/src/ws/io/driver.rs",
-        "backoff",
-        "+    let mut backoff = Backoff::exponential(BASE, MAX);\n\
-         +    while let Err(error) = self.reconnect().await {\n\
-         +        sleep(backoff.next()).await;\n\
-         +    }\n\
-         -    self.rotate_at(deadline);\n",
-    );
-    s.end_turn(64_000, 1_100, 0.03);
-    s.turn();
-    s.failed_ws_tests("f2");
-    s.end_turn(70_000, 700, 0.03);
-    s.turn();
-    s.say(
-        "Backs off exponentially after each failed reconnect. It also moves \
-         the rotation into the driver, and two continuation tests fail: a lane \
-         can resume on a socket that already rotated.",
-    );
-    s.end_turn(71_000, 400, 0.028);
-    s.end_run(0, StopReason::Stop, 0.088);
-    let mut view = play(
-        RunView::new(id, "backoff, fork", "coder", MODEL)
-            .in_repo("heiko-agent")
-            .on_issue("is-3f2a")
-            .started("today 02:36")
-            .with_origin(Origin::Fork {
-                from: run_id(),
-                turn: 2,
-            }),
-        s,
-    );
-    view.context.window = retry_after().context.window;
-    view
-}
-
-pub fn fork_run(
-    from: &RunView,
-    turn: u32,
-    prompt: &str,
-    model: &heiko_ui_state::models::ModelChoice,
-    id: RunId,
-) -> (RunView, Vec<Step>) {
-    let mut s = Script::for_run(id.clone());
-    s.turn = turn;
-    s.start_run(300, "coder");
-    s.turn();
-    s.say(&format!(
-        "Starting from turn {turn} of {}, with its code as it was then.",
-        from.title
-    ));
-    s.edit_file(
-        400,
-        "k1",
-        "crates/heiko-ai/src/retry.rs",
-        "attempt",
-        "-    self.base * attempt\n+    self.base * 2u32.pow(attempt.min(6))\n",
-    );
-    s.end_turn(41_000, 600, 0.021);
-    s.turn();
-    s.say(
-        "Done: the delay doubles with each attempt, up to 64 times the base.",
-    );
-    s.end_turn(42_000, 300, 0.019);
-    s.end_run(200, StopReason::Stop, 0.04);
-    let mut view = RunView::new(
-        id,
-        heiko_ui_state::titles::placeholder(prompt),
-        "coder",
-        &model.model,
-    )
-    .in_run_of(from)
-    .started("just now")
-    .with_origin(Origin::Fork {
-        from: from.id.clone(),
-        turn,
-    });
-    view.issue.clone_from(&from.issue);
-    view.plan = vec![PlanField {
-        name: "reasoning".into(),
-        value: model.effort.label().into(),
-        set_by: None,
-    }];
-    if !prompt.trim().is_empty() {
-        view.push_user(prompt);
-    }
-    (view, s.steps)
 }
 
 const REPO_LIST: &str = "\
@@ -1368,26 +1247,6 @@ impl Script {
     fn exec_fail(&mut self, ms: u64, id: &str, cmd: &str, output: ToolOutput) {
         self.start_tool(id, "exec_command", json!({ "cmd": cmd }));
         self.fail_tool(ms, id, output);
-    }
-
-    fn failed_ws_tests(&mut self, call_id: &str) {
-        self.exec_fail(
-            0,
-            call_id,
-            "cargo nextest run -p heiko-ai ws::",
-            term_output(
-                &format!(
-                    "{RED}        FAIL{RESET} [   0.031s] heiko-ai ws::proto::continuation::tests::survives_rotation\n\
-                     {RED}        FAIL{RESET} [   0.027s] heiko-ai ws::proto::lane::tests::drain_before_rotate\n\
-                     \x20 lane 3 resumed on connection #7 after it was retired\n\
-                     {MAGENTA}     Summary{RESET} [   4.400s] 52 tests run: 50 {GREEN}passed{RESET}, 2 {RED}failed{RESET}\n"
-                ),
-                100,
-                1,
-                None,
-            ),
-        );
-        self.test_stats(call_id, 50, 52);
     }
 }
 

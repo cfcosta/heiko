@@ -288,9 +288,6 @@ fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                 MAX_LABEL_BYTES,
             ),
         },
-        Item::ForkReady { fork } => TranscriptPageItem::Other {
-            label: capped(&format!("Fork ready: {}", fork.0), MAX_LABEL_BYTES),
-        },
         Item::Rewrite {
             tokens,
             idle,

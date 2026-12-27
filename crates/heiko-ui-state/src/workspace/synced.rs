@@ -8,13 +8,12 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
 use serde::{Deserialize, Serialize};
 
-use super::inherited_items;
 use crate::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
     pull_request::{PrState, PullRequest},
     update::HostUpdate,
-    view::{ChildKind, ChildRun, Ending, Item, Origin, RunStatus, RunView},
+    view::{Ending, Item, RunStatus, RunView},
 };
 
 /// Role of a replica applying [`HostUpdate`]s and [`RunEvent`]s.
@@ -90,26 +89,7 @@ impl Synced {
             .project_model_settings(&mut self.catalog.models.settings);
     }
 
-    fn push_run(&mut self, mut run: RunView) {
-        if let Origin::Fork { from, turn } = &run.origin
-            && let Some(parent) = self.runs.iter().find(|r| &r.id == from)
-            && !run.items.iter().any(
-                |item| matches!(item, Item::TurnEnd { turn: t } if t == turn),
-            )
-        {
-            let inherited = inherited_items(parent, *turn);
-            run.items.splice(0..0, inherited);
-            run.turn = run.turn.max(*turn);
-        }
-        if let Origin::Fork { from, .. } = &run.origin
-            && let Some(parent) =
-                self.runs.iter_mut().find(|view| &view.id == from)
-            && !parent.children.iter().any(|c| c.id == run.id)
-        {
-            parent
-                .children
-                .push(ChildRun::of(&run, ChildKind::Fork, None));
-        }
+    fn push_run(&mut self, run: RunView) {
         self.runs.retain(|r| r.id != run.id);
         self.runs.insert(0, run);
     }
@@ -216,15 +196,8 @@ impl Synced {
     }
 
     fn retitle(&mut self, run: &RunId, title: &str) {
-        for view in self.runs.iter_mut() {
-            if &view.id == run {
-                view.title = title.to_owned();
-            }
-            for child in &mut view.children {
-                if &child.id == run {
-                    child.title = title.to_owned();
-                }
-            }
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            view.title = title.to_owned();
         }
     }
 
