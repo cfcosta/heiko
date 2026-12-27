@@ -794,3 +794,143 @@ fn an_absolute_deadline_survives_http_phase_changes_and_caller_pauses() {
         });
     }
 }
+
+#[test]
+fn an_in_flight_budget_cannot_authorize_a_second_http_send() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits::default());
+        let budget = AttemptBudget::default();
+        let mut active = drive_sse_with_client(
+            client.clone(),
+            Default::default(),
+            deadline_turn(&budget),
+            "first",
+            || async { std::future::pending().await },
+        );
+        assert!(active.next().now_or_never().is_none());
+        assert_eq!(
+            budget.retry(Class::Retryable, 0.0),
+            None,
+            "an admitted turn is still preparing"
+        );
+        let second = drive_sse_with_client(
+            client,
+            Default::default(),
+            deadline_turn(&budget),
+            "second",
+            || async { panic!("the same attempt reached preparation twice") },
+        );
+        let events = second.collect::<Vec<_>>().await;
+        assert!(
+            matches!(events.as_slice(),[AssistantEvent::Start{..},AssistantEvent::Error{class:Class::Fatal,message,..}] if message.contains("budget")),
+            "{events:?}"
+        );
+        assert_eq!(budget.history()[0].class, None);
+        assert!(peers.try_recv().is_err());
+        drop(active);
+        assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+        assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
+    });
+}
+
+#[test]
+fn attempt_milestones_follow_content_and_exclude_heartbeats() {
+    const TEXT:&[u8]=concat!(
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\"}}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"hi\"}\n\n"
+    ).as_bytes();
+    const CLOSE:&[u8]= b"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}}\n\n";
+    const PING: &[u8] = b": ping\n\n";
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits::default());
+        let budget = AttemptBudget::default();
+        let task = tokio::spawn(async move {
+            let (_, mut peer) = peers.recv().await.unwrap();
+            head(&mut peer, HEAD).await;
+            peer.write_all(PING).await.unwrap();
+            for (seconds, bytes) in
+                [(2, START), (3, TEXT), (2, CLOSE), (0, END)]
+            {
+                sleep(Duration::from_secs(seconds)).await;
+                peer.write_all(bytes).await.unwrap();
+            }
+        });
+        let events = drive_sse_with_client(
+            client,
+            Default::default(),
+            deadline_turn(&budget),
+            "first",
+            || async { Ok(request()) },
+        )
+        .collect::<Vec<_>>()
+        .await;
+        task.await.unwrap();
+        assert!(
+            matches!(events.last(), Some(AssistantEvent::Done { .. })),
+            "{events:?}"
+        );
+        let record = &budget.history()[0];
+        for (value, target) in [
+            (record.accepted_after, 2),
+            (record.first_output_after, 5),
+            (record.elapsed, 7),
+        ] {
+            assert!(
+                value.unwrap().abs_diff(Duration::from_secs(target))
+                    < Duration::from_millis(10),
+                "{record:?}"
+            );
+        }
+        assert_eq!(
+            record.response_bytes,
+            PING.len() + START.len() + TEXT.len() + CLOSE.len() + END.len()
+        );
+        assert!(!record.cancelled);
+    });
+}
+
+#[test]
+fn dropping_a_reader_preserves_any_already_decoded_terminal() {
+    for complete in [true, false] {
+        block_on(async move {
+            let (client, mut peers) = pool(http::Limits::default());
+            let budget = AttemptBudget::default();
+            let server = tokio::spawn(async move {
+                let (_, mut peer) = peers.recv().await.unwrap();
+                let response = if complete {
+                    [HEAD, START, END].concat()
+                } else {
+                    [HEAD, START].concat()
+                };
+                head(&mut peer, &response).await;
+                peer
+            });
+            let mut stream = drive_sse_with_client(
+                client,
+                Default::default(),
+                deadline_turn(&budget),
+                "first",
+                || async { Ok(request()) },
+            );
+            assert!(matches!(
+                stream.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            let _peer = server.await.unwrap();
+            drop(stream);
+            let record = &budget.history()[0];
+            assert_eq!(record.cancelled, !complete);
+            assert!(record.elapsed.is_some());
+            assert!(record.first_output_after.is_none());
+            assert_eq!(
+                record.delivery,
+                if complete {
+                    Delivery::Completed
+                } else {
+                    Delivery::Accepted
+                }
+            );
+            assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+        });
+    }
+}

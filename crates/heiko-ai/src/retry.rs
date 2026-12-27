@@ -68,6 +68,7 @@
 
 use std::time::Duration;
 
+pub(crate) mod activity;
 mod attempt;
 pub use attempt::{
     Attempt,

@@ -1,0 +1,117 @@
+//! Exactly one built-in transport owns each reserved attempt until it
+//! finishes or is dropped. Keep counters local to avoid locking per byte
+//! or token. Only milestones and the terminal snapshot cross the mutex.
+
+use tokio::time::Instant;
+
+use super::{Attempt, AttemptBudget, Class, Delivery, TransportKind};
+use crate::event::AssistantEvent;
+
+pub(crate) const IN_USE: &str = "inference attempt budget already used";
+
+#[derive(Debug)]
+pub(crate) struct Activity {
+    pub(crate) budget: AttemptBudget,
+    started: Instant,
+    bytes: usize,
+    accepted: bool,
+    output: bool,
+    finished: bool,
+}
+
+impl Activity {
+    pub(crate) fn claim(
+        budget: AttemptBudget,
+        kind: TransportKind,
+    ) -> Option<Self> {
+        let claimed = budget.current(|record| {
+            if record.transport.is_some()
+                || record.delivery != Delivery::Preparing
+                || record.class.is_some()
+            {
+                return false;
+            }
+            record.transport = Some(kind);
+            true
+        });
+        claimed.then(|| Self {
+            budget,
+            started: Instant::now(),
+            bytes: 0,
+            accepted: false,
+            output: false,
+            finished: false,
+        })
+    }
+
+    pub(crate) fn received(&mut self, len: usize) {
+        self.bytes = self.bytes.saturating_add(len);
+    }
+
+    /// Report the first acknowledgement even when it has no response id.
+    pub(crate) fn acknowledge(&mut self) -> bool {
+        if self.accepted {
+            return false;
+        }
+        self.accepted = true;
+        self.budget.current(|record| {
+            record.accepted_after = Some(self.started.elapsed());
+            record.delivery = Delivery::Accepted;
+        });
+        true
+    }
+
+    pub(crate) fn observe(&mut self, event: &AssistantEvent) {
+        if !self.output && is_output(event) {
+            self.acknowledge();
+            self.output = true;
+            self.budget.current(|record| {
+                record.first_output_after = Some(self.started.elapsed());
+            });
+        }
+    }
+
+    pub(crate) fn finish<T>(
+        &mut self,
+        update: impl FnOnce(&mut Attempt) -> T,
+    ) -> T {
+        self.finished = true;
+        self.budget.current(|record| {
+            record.elapsed = Some(self.started.elapsed());
+            record.response_bytes = self.bytes;
+            update(record)
+        })
+    }
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finish(|record| {
+            record.cancelled = true;
+            record.class = Some(Class::Fatal);
+            record.delivery = match record.delivery {
+                Delivery::Preparing => Delivery::Rejected,
+                Delivery::Dispatched => Delivery::Ambiguous,
+                phase => phase,
+            };
+        });
+    }
+}
+
+pub(crate) fn is_output(event: &AssistantEvent) -> bool {
+    match event {
+        AssistantEvent::TextDelta { delta, .. }
+        | AssistantEvent::ThinkingDelta { delta, .. }
+        | AssistantEvent::ToolCallDelta { delta, .. } => !delta.is_empty(),
+        AssistantEvent::ToolCallStart { .. }
+        | AssistantEvent::ToolCallEnd { .. } => true,
+        AssistantEvent::TextEnd { content, .. } => !content.text.is_empty(),
+        AssistantEvent::ThinkingEnd { content, .. } => {
+            !content.thinking.is_empty()
+        }
+        _ => false,
+    }
+}

@@ -17,7 +17,13 @@ use crate::{
     http::{self, Dialer, Request},
     llm::EventStream,
     refusal::Refusal,
-    retry::{AttemptBudget, Class, Delivery, TransportKind, parse_retry_after},
+    retry::{
+        Class,
+        Delivery,
+        TransportKind,
+        activity::{Activity, IN_USE, is_output},
+        parse_retry_after,
+    },
 };
 
 struct Reader<S, P, F> {
@@ -26,8 +32,7 @@ struct Reader<S, P, F> {
     pending: std::vec::IntoIter<AssistantEvent>,
     remaining: Duration,
     first: bool,
-    accepted: bool,
-    budget: AttemptBudget,
+    activity: Activity,
     refusal: Arc<Mutex<Option<Refusal>>>,
 }
 
@@ -36,34 +41,35 @@ where
     P: SseParser,
     F: Fn(u16, &str) -> (Class, String, Option<Refusal>),
 {
-    fn acknowledge(&mut self) {
-        self.accepted = true;
-        self.budget
-            .current(|attempt| attempt.delivery = Delivery::Accepted);
-    }
-
-    fn published(&mut self, event: &AssistantEvent) {
+    /// Capture the outcome at decode time. An unread terminal in a
+    /// complete body still belongs to the attempt that received it.
+    fn decoded(&mut self, event: &AssistantEvent) -> bool {
         match event {
             AssistantEvent::Done { .. } => {
-                self.budget
-                    .current(|attempt| attempt.delivery = Delivery::Completed);
+                self.activity
+                    .finish(|attempt| attempt.delivery = Delivery::Completed);
             }
             AssistantEvent::Error { class, .. } => {
                 let mut refusal = self.turn.parser.take_refusal();
-                self.budget.current(|attempt| {
+                self.activity.finish(|attempt| {
                     if let Some(refusal) = &mut refusal {
                         refusal.request_id.clone_from(&attempt.request_id);
+                        attempt.refusal(refusal);
                     }
-                    attempt.code =
-                        self.turn.parser.error_code().map(str::to_owned);
+                    attempt.code = self
+                        .turn
+                        .parser
+                        .error_code()
+                        .map(str::to_owned)
+                        .or_else(|| attempt.code.take());
                     attempt.class = Some(*class);
-                    attempt.delivery = if self.accepted {
-                        Delivery::Accepted
-                    } else if *class == Class::Fatal {
-                        Delivery::Ambiguous
-                    } else {
-                        Delivery::Rejected
-                    };
+                    if attempt.delivery != Delivery::Accepted {
+                        attempt.delivery = if *class == Class::Fatal {
+                            Delivery::Ambiguous
+                        } else {
+                            Delivery::Rejected
+                        };
+                    }
                 });
                 if let Some(refusal) = refusal {
                     *self.refusal.lock().expect("not poisoned") = Some(refusal);
@@ -72,15 +78,18 @@ where
             AssistantEvent::Start {
                 response_id: None, ..
             } => {}
-            _ if !self.accepted => self.acknowledge(),
-            _ => {}
+            _ => {
+                let first = self.activity.acknowledge();
+                self.activity.observe(event);
+                return first || is_output(event);
+            }
         }
+        false
     }
 
     async fn next(mut self) -> Option<(AssistantEvent, Self)> {
         loop {
             if let Some(event) = self.pending.next() {
-                self.published(&event);
                 return Some((event, self));
             }
             if self.turn.is_finished() {
@@ -89,9 +98,13 @@ where
             let start = tokio::time::Instant::now();
             // Only one timer per read. Progress time excludes pauses by
             // the reader, while the absolute deadline includes them.
-            let wait = self.budget.deadline().map_or(self.remaining, |at| {
-                at.saturating_duration_since(start).min(self.remaining)
-            });
+            let wait = self
+                .activity
+                .budget
+                .deadline()
+                .map_or(self.remaining, |at| {
+                    at.saturating_duration_since(start).min(self.remaining)
+                });
             let events = if wait.is_zero() {
                 self.timed_out()
             } else {
@@ -103,16 +116,20 @@ where
                 {
                     _ if start.elapsed() >= wait => self.timed_out(),
                     Err(_) => self.timed_out(),
-                    Ok(Ok(Some(chunk))) => self.turn.chunk(&chunk),
+                    Ok(Ok(Some(chunk))) => {
+                        self.activity.received(chunk.len());
+                        self.turn.chunk(&chunk)
+                    }
                     Ok(Ok(None)) => self.turn.eof(),
                     Ok(Err(err)) => self.turn.transport_error(&err.to_string()),
                 }
             };
-            let acknowledged = !self.accepted && self.turn.parser.accepted();
-            if acknowledged {
-                self.acknowledge();
+            let mut progress =
+                self.turn.parser.accepted() && self.activity.acknowledge();
+            for event in &events {
+                progress |= self.decoded(event);
             }
-            if acknowledged || events.iter().any(progress) {
+            if progress {
                 self.remaining = self.turn.limits.progress_timeout;
                 self.first = false;
             } else {
@@ -129,23 +146,14 @@ where
     }
 
     fn timed_out(&mut self) -> Vec<AssistantEvent> {
-        self.turn.transport_error(if self.budget.expired() {
-            "inference deadline exceeded"
-        } else if self.first {
-            "SSE first event timed out"
-        } else {
-            "SSE progress timed out"
-        })
-    }
-}
-
-fn progress(event: &AssistantEvent) -> bool {
-    match event {
-        AssistantEvent::Start { response_id, .. } => response_id.is_some(),
-        AssistantEvent::TextDelta { delta, .. }
-        | AssistantEvent::ThinkingDelta { delta, .. }
-        | AssistantEvent::ToolCallDelta { delta, .. } => !delta.is_empty(),
-        _ => true,
+        self.turn
+            .transport_error(if self.activity.budget.expired() {
+                "inference deadline exceeded"
+            } else if self.first {
+                "SSE first event timed out"
+            } else {
+                "SSE progress timed out"
+            })
     }
 }
 
@@ -201,7 +209,13 @@ where
 {
     let fut = async move {
         let budget = turn.budget.take().unwrap_or_default();
-        budget.current(|attempt| attempt.transport = Some(TransportKind::Http));
+        let Some(mut activity) =
+            Activity::claim(budget.clone(), TransportKind::Http)
+        else {
+            let (events, _) =
+                turn.fail_before_open(IN_USE.to_owned(), Class::Fatal, None);
+            return stream::iter(events).boxed();
+        };
         *last_refusal.lock().expect("not poisoned") = None;
 
         let prepared = match client.admit(&budget).await {
@@ -216,7 +230,7 @@ where
         let (req, lease) = match prepared {
             Ok(admitted) => admitted,
             Err((message, class, refusal)) => {
-                budget.current(|attempt| {
+                activity.finish(|attempt| {
                     attempt.delivery = Delivery::Rejected;
                     if let Some(refusal) = &refusal {
                         attempt.refusal(refusal);
@@ -235,7 +249,7 @@ where
         let mut streaming = match client.submit(req, lease, &budget).await {
             Ok(streaming) => streaming,
             Err(error) => {
-                let class = budget.current(|attempt| {
+                let class = activity.finish(|attempt| {
                     let class = if attempt.delivery == Delivery::Dispatched {
                         attempt.delivery = Delivery::Ambiguous;
                         Class::Fatal
@@ -280,6 +294,7 @@ where
                 .await
                 .flatten()
                 .and_then(|bytes| {
+                    activity.received(bytes.len());
                     String::from_utf8(bytes).map_err(|_| {
                         std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
@@ -295,7 +310,7 @@ where
                     None,
                 ),
             };
-            budget.current(|attempt| {
+            activity.finish(|attempt| {
                 attempt.delivery = Delivery::Rejected;
                 if let Some(refusal) = &refusal {
                     attempt.refusal(refusal);
@@ -316,7 +331,7 @@ where
                 mime.trim().eq_ignore_ascii_case("text/event-stream")
             })
         }) {
-            budget.current(|attempt| {
+            activity.finish(|attempt| {
                 attempt.delivery = Delivery::Ambiguous;
                 attempt.class = Some(Class::Fatal);
             });
@@ -334,8 +349,7 @@ where
             turn,
             pending: Vec::new().into_iter(),
             first: true,
-            accepted: false,
-            budget,
+            activity,
             refusal: last_refusal,
         };
         let s = stream::unfold(reader, Reader::next);

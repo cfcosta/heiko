@@ -9,7 +9,7 @@ use std::{
 
 use tokio::time::Instant;
 
-use super::{Class, RetryPolicy};
+use super::{Class, Recovery, RetryPolicy};
 use crate::refusal::Refusal;
 
 /// The route used for a particular attempt.
@@ -69,11 +69,27 @@ pub struct Attempt {
     pub retry_after: Option<Duration>,
     /// Time queued before this transport dispatched the request.
     pub queued_for: Duration,
+    /// Time from transport entry to evidence the provider accepted it.
+    pub accepted_after: Option<Duration>,
+    /// Time to first nonempty text, reasoning or tool output.
+    pub first_output_after: Option<Duration>,
+    /// End of the attempt, including admission and consumer pauses on
+    /// pull-based streams. Excludes backoff before the next attempt.
+    pub elapsed: Option<Duration>,
+    /// Response body or WebSocket text bytes received before termination.
+    /// Excludes headers, encryption and control frames.
+    pub response_bytes: usize,
+    /// The request was abandoned before a terminal event.
+    pub cancelled: bool,
+    /// The actionable refusal for this request, independent of other
+    /// requests on the same account.
+    pub recovery: Option<Recovery>,
     pub class: Option<Class>,
 }
 
 impl Attempt {
     pub(crate) fn refusal(&mut self, refusal: &Refusal) {
+        self.recovery = Some(refusal.recovery);
         self.status = refusal.status.or(self.status);
         if let Some(id) = &refusal.request_id {
             self.request_id = Some(id.clone());
@@ -83,7 +99,9 @@ impl Attempt {
     }
 
     fn may_repeat(&self) -> bool {
-        matches!(self.delivery, Delivery::Preparing | Delivery::Rejected)
+        self.delivery == Delivery::Rejected
+            || (self.delivery == Delivery::Preparing
+                && self.transport.is_none())
     }
 }
 
@@ -191,6 +209,9 @@ impl AttemptBudget {
         let mut attempts = self.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
         let last = attempts.last_mut().expect("initial attempt");
+        if last.transport.is_some() && !last.may_repeat() {
+            return None;
+        }
         if last.class.is_none() && last.delivery != Delivery::Completed {
             last.class = Some(class);
         }
