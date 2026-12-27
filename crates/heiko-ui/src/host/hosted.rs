@@ -424,13 +424,9 @@ impl Host {
             entering::Target::Directory(project) => {
                 (project.clone(), Vec::new())
             }
-            entering::Target::Checkout { repo, others } => (
-                self.project_ctx_of(repo),
-                std::iter::once(repo)
-                    .chain(others)
-                    .map(|slot| self.repo_ctx(slot))
-                    .collect(),
-            ),
+            entering::Target::Checkout(repo) => {
+                (self.project_ctx_of(repo), vec![self.repo_ctx(repo)])
+            }
         };
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");

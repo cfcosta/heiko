@@ -34,7 +34,6 @@ mod path;
 #[cfg(feature = "host")]
 mod read;
 #[cfg(feature = "host")]
-mod repos;
 #[cfg(feature = "host")]
 mod truncate;
 mod ui;

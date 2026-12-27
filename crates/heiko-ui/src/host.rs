@@ -935,7 +935,7 @@ impl Host {
             .is_some_and(|entry| entry.turn.control().is_some())
     }
 
-    /// The directory holding per-run project workspaces (`<data>/runs`).
+    /// Private files for sessions without a checkout.
     pub(super) fn runs_dir(&self) -> PathBuf {
         self.config.runs_dir()
     }
@@ -1126,13 +1126,6 @@ impl Host {
             instructions.push_str("\n\n");
             instructions.push_str(clm_notice);
         }
-        if let Some(note) = services
-            .get::<heiko_ui_plugin::RunRepos>()
-            .and_then(entering::project_note)
-        {
-            instructions.push_str("\n\n");
-            instructions.push_str(&note);
-        }
         let wake = {
             let (wakes, session) = (self.wakes.clone(), id.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
@@ -1198,11 +1191,7 @@ impl Host {
         })
     }
 
-    /// Starts a top-level chat in `repo`, which must be listed, with
-    /// every repository of its project mounted, each on its trunk (ADR
-    /// 0076). Returns the chat's view, ready to be pushed into the
-    /// workspace before its first event arrives. The chat starts on no
-    /// issue (ADR 0075).
+    /// Start a session in a single isolated checkout.
     pub async fn start(
         &self,
         prompt: impl Into<Prompt>,
@@ -1233,9 +1222,7 @@ impl Host {
         .await
     }
 
-    /// Starts a run in `project` (ADR 0076): mounts all repositories of
-    /// `project` side-by-side in `<runs>/<ws>/<repo>/`, or runs in a plain
-    /// workspace when `project` has 0 repositories.
+    /// Start without a checkout unless there is exactly one choice.
     pub async fn start_in_project(
         &self,
         prompt: impl Into<Prompt>,
@@ -1251,7 +1238,7 @@ impl Host {
         {
             return self.start_as(prompt, choice, profile.id, issue).await;
         }
-        let first_repo = {
+        let checkout = {
             let cat = self.catalog_state();
             let list = &cat.list;
             anyhow::ensure!(
@@ -1259,15 +1246,16 @@ impl Host {
                 "No project {}",
                 project.as_str()
             );
-            list.repos_of(project)
-                .into_iter()
-                .next()
-                .map(|listed| listed.name.clone())
+            match list.repos_of(project).as_slice() {
+                [] => None,
+                [repo] => Some(repo.name.clone()),
+                _ => anyhow::bail!("Choose a repository for this change"),
+            }
         };
         if let Some(id) = &issue {
             self.ensure_issue_in(project, id).await?;
         }
-        if let Some(repo) = first_repo {
+        if let Some(repo) = checkout {
             return self.start_on(prompt, choice, &repo, issue).await;
         }
         let ctx = self.project_ctx(project).ok_or_else(|| {
@@ -1302,14 +1290,10 @@ impl Host {
             }
             heiko_ui_plugin::SessionOwner::Local(_) => {}
         }
-        let repo = self.slot_of_run(run).await?;
-        let others = self.others_of(run, &repo).await;
-        Ok(entering::Target::Checkout { repo, others })
+        Ok(entering::Target::Checkout(self.slot_of_run(run).await?))
     }
 
-    /// Starts a session on `repo` and all sibling
-    /// repositories of its project (ADR 0076), with no synthetic `"main"`
-    /// parent run.
+    /// Acquire a checkout only for the repository requested.
     pub async fn start_on(
         &self,
         prompt: impl Into<Prompt>,
@@ -1321,17 +1305,10 @@ impl Host {
         let repo = self
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        let others: Vec<RepoSlot> = self
-            .project_ctx_of(&repo)
-            .repos
-            .into_iter()
-            .filter(|other| other.id != repo.id)
-            .filter_map(|other| self.slot(&other.name))
-            .collect();
         self.start_session(
             prompt,
             choice,
-            entering::Target::Checkout { repo, others },
+            entering::Target::Checkout(repo),
             issue,
         )
         .await

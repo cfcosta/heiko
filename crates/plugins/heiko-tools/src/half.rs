@@ -17,7 +17,6 @@ use heiko_ui_plugin::{
     RepoCtx,
     RunCommands,
     RunCtx,
-    RunRepos,
     RunWake,
     ScopedHostCx,
     WorkspaceDir,
@@ -129,10 +128,7 @@ impl HostHalf for ToolsHost {
         {
             Root::confined(dir.clone())
         } else {
-            Root::mounted(
-                dir.clone(),
-                run.services.get::<RunRepos>().cloned().unwrap_or_default(),
-            )
+            Root::new(dir.clone())
         };
         let mut tools = CodingTools::new(root).with_processes(running);
         if let Some(artifacts) = run.services.get::<Bytes>() {

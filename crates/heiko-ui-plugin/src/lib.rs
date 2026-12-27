@@ -91,8 +91,6 @@ pub use host::{
     RunCommands,
     RunCtx,
     RunLanded,
-    RunRepo,
-    RunRepos,
     RunStarted,
     RunWake,
     SHIPPED_SKILLS,

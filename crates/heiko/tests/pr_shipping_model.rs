@@ -65,13 +65,11 @@ fn open_host(
 
 fn queue_repo_commit(
     llm: &ScriptedModel,
-    repo: &str,
     file: &str,
     content: &str,
     message: String,
 ) {
-    let path = format!("@{repo}/{file}");
-    let repo = repo.to_owned();
+    let path = file.to_owned();
     let content = content.to_owned();
     let _ = llm
         .clone()
@@ -87,7 +85,6 @@ fn queue_repo_commit(
                 crate::common::script_call(
                     "vcs_commit",
                     &serde_json::json!({
-                        "repository": repo,
                         "message": message,
                     }),
                 ),
@@ -395,7 +392,6 @@ fn commit_file(m: &mut PrShippingMachine, file: &str, content: &str) {
     let repo_name = m.name;
     queue_repo_commit(
         &m.llm,
-        repo_name,
         file,
         content,
         format!("feat({repo_name}): add {file}"),
@@ -610,13 +606,7 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     let host = m.host.as_ref().unwrap();
     finish_run(host, &mut m.events, &run2.id);
 
-    queue_repo_commit(
-        &m.llm,
-        "notes",
-        "r2.txt",
-        "run2\n",
-        "feat(notes): run2".into(),
-    );
+    queue_repo_commit(&m.llm, "r2.txt", "run2\n", "feat(notes): run2".into());
     m.resume(&run2.id, "work");
 
     // Direct CAS guard: trying to overwrite `bm1` with run2's head must fail!
@@ -885,7 +875,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
             t.tool_call(
                 "write",
                 serde_json::json!({
-                    "path": "@api/pending_finish.txt",
+                    "path": "pending_finish.txt",
                     "content": "from finish\n"
                 }),
             )
@@ -923,7 +913,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
             t.tool_call(
                 "write",
                 serde_json::json!({
-                    "path": "@api/after_ext.txt",
+                    "path": "after_ext.txt",
                     "content": "v3\n"
                 }),
             )
@@ -1016,13 +1006,7 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
         .unwrap();
     finish_run(&host, &mut events, &run.id);
 
-    queue_repo_commit(
-        &llm,
-        "empty",
-        "init.txt",
-        "hi\n",
-        "feat: initial file".into(),
-    );
+    queue_repo_commit(&llm, "init.txt", "hi\n", "feat: initial file".into());
     resume_and_finish(&host, &mut events, &run.id, "add file");
 
     // 1. `prepare_pull_request` must refuse with an actionable error.

@@ -92,11 +92,9 @@ fn chat(
     start_and_finish(host, events, prompt)
 }
 
-/// A chat's script: it writes `file` in the repository, mounted in its
-/// project workspace as `repo/` (ADR 0076), and commits it.
+/// Write and commit a file at the checkout root.
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
-    let path = format!("{REPO}/{file}");
-    let write = serde_json::json!({ "path": path, "content": "x\n" });
+    let write = serde_json::json!({ "path": file, "content": "x\n" });
     let commit = vcs_commit(&format!("feat: {file}"));
     llm.turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("codemode", commit))
@@ -132,8 +130,7 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     let dir = host.block_on(host.workspace(&run)).unwrap();
     drop(host);
     disk.leave_running(&run);
-    std::fs::write(dir.join(REPO).join("half.txt"), "the cut-off turn's\n")
-        .unwrap();
+    std::fs::write(dir.join("half.txt"), "the cut-off turn's\n").unwrap();
 
     let commit = vcs_commit("feat: the cut-off turn");
     let llm = ScriptedModel::new()
@@ -154,7 +151,7 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     assert_eq!(view.status, RunStatus::Interrupted);
     assert!(!view.status.is_live());
     assert!(
-        dir.join(REPO).join("half.txt").exists(),
+        dir.join("half.txt").exists(),
         "an open chat keeps its files"
     );
 

@@ -90,7 +90,7 @@ impl HostConfig {
         self.repos.parent().unwrap_or(&self.repos).to_owned()
     }
 
-    /// Where per-run project workspaces live (`<data>/runs`, ADR 0076).
+    /// Private files for sessions without a checkout.
     pub fn runs_dir(&self) -> PathBuf {
         self.shared_dir().join("runs")
     }

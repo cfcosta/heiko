@@ -66,7 +66,7 @@ fn sessions_share_neither_their_conversations_nor_their_edits() {
         .turn(|t| {
             t.tool_call(
                 "write",
-                serde_json::json!({ "path": "repo/a.txt", "content": "a.txt\n" }),
+                serde_json::json!({ "path": "a.txt", "content": "a.txt\n" }),
             )
         })
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
@@ -830,10 +830,10 @@ fn a_finished_run_goes_on_in_its_workspace() {
     let repos = tempfile::tempdir().unwrap();
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("write", write_x("a.txt")))
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
+        .turn(|t| t.tool_call("write", write_x("b.txt")))
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -860,10 +860,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     wait_until_done(&host, &chat.id);
     // The same workspace, with both turns' files.
     assert_eq!(host.block_on(host.workspace(&chat.id)).unwrap(), dir);
-    assert!(
-        dir.join(REPO).join("a.txt").exists()
-            && dir.join(REPO).join("b.txt").exists()
-    );
+    assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists());
     // The model saw the whole chat.
     let last = llm.requests().pop().unwrap();
     assert!(last.transcript.len() > 4, "{}", last.transcript.len());
@@ -940,7 +937,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         "detail": "Read other.txt for labels.",
         "files": ["other.txt"],
     });
-    let exec = serde_json::json!({ "cmd": "echo two > repo/a.txt" });
+    let exec = serde_json::json!({ "cmd": "echo two > a.txt" });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call("codemode", common::script_call("memory_note", &note))
@@ -1026,12 +1023,12 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         .unwrap();
     let second_events = until_end(&mut events);
     wait_until_done(&host, &second.id);
-    // Confirm the scripted shell edit actually ran and modified repo/a.txt.
+    // Confirm the scripted shell edit actually ran and modified a.txt.
     let second_ws = host.block_on(host.workspace(&second.id)).unwrap();
     assert_eq!(
-        std::fs::read_to_string(second_ws.join("repo/a.txt")).unwrap(),
+        std::fs::read_to_string(second_ws.join("a.txt")).unwrap(),
         "two\n",
-        "scripted exec_command must have updated repo/a.txt; events={second_events:?}"
+        "scripted exec_command must have updated a.txt; events={second_events:?}"
     );
     // The mark is made off the run's thread; give it a moment.
     let deadline = std::time::Instant::now() + WAIT;
@@ -1056,9 +1053,9 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
 #[test]
 fn workspace_survives_an_unusable_final_commit_message() {
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
+        .turn(|t| t.tool_call("write", serde_json::json!({"path": "committed.txt", "content": "committed\n"})))
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: committed")))
-        .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
+        .turn(|t| t.tool_call("write", serde_json::json!({"path": "pending.txt", "content": "pending\n"})))
         .turn(|t| t.text("done"))
         .turn(|t| t.text("still done"))
         .turn(|t| t.text(""));
@@ -1070,11 +1067,11 @@ fn workspace_survives_an_unusable_final_commit_message() {
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
     let checkout = common::checkout(&host, REPO);
     assert_eq!(
-        std::fs::read(dir.join(REPO).join("pending.txt")).unwrap(),
+        std::fs::read(dir.join("pending.txt")).unwrap(),
         b"pending\n"
     );
     assert_eq!(
-        std::fs::read(dir.join(REPO).join("committed.txt")).unwrap(),
+        std::fs::read(dir.join("committed.txt")).unwrap(),
         b"committed\n"
     );
     assert!(
@@ -1266,7 +1263,7 @@ fn a_run_reads_the_repository_s_agents_file() {
     git(src.path(), &["add", "AGENTS.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let rules = serde_json::json!({
-        "path": "repo/AGENTS.md",
+        "path": "AGENTS.md",
         "content": "Use tabs.\n"
     });
     let llm = ScriptedModel::new()
@@ -2062,6 +2059,11 @@ return {path = file.path, content = file.content}"#,
         "{text}"
     );
     let dir = host.block_on(host.workspace(&run)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/main.txt")).unwrap(),
+        "orchard-417\n"
+    );
+    assert!(!dir.join(REPO).exists());
     assert!(!dir.join(".heiko/context.md").exists());
     assert!(!dir.join(".heiko/crew").exists());
     assert!(!dir.join("traces").exists());

@@ -44,10 +44,7 @@ impl UiPlugin for DirenvUi {
                 heiko_ui_plugin::Seam::Start,
                 heiko_ui_plugin::Seam::OnEvent,
             ])
-            .services(&[
-                heiko_ui_plugin::services::names::WORKSPACE_DIR,
-                heiko_ui_plugin::services::names::RUN_REPOS,
-            ])
+            .services(&[heiko_ui_plugin::services::names::WORKSPACE_DIR])
     }
 
     fn manifest(&self) -> Manifest<Self> {

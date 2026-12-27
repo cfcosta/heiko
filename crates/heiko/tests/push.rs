@@ -69,10 +69,10 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let forge =
         std::sync::Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
 
-    let commit_in = |repo: &str, message: &str| {
+    let commit = |message: &str| {
         crate::common::script_call(
             "vcs_commit",
-            &serde_json::json!({ "repository": repo, "message": message }),
+            &serde_json::json!({ "message": message }),
         )
     };
     let llm = ScriptedModel::new()
@@ -98,33 +98,19 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
                 ),
             )
         })
-        .turn(|t| {
-            t.tool_call("write", write("@api/auth.rs", "pub fn auth() {}\n"))
-        })
-        .turn(|t| {
-            t.tool_call("codemode", commit_in("api", "feat(api): add auth"))
-        })
+        .turn(|t| t.tool_call("write", write("auth.rs", "pub fn auth() {}\n")))
+        .turn(|t| t.tool_call("codemode", commit("feat(api): add auth")))
         .turn(|t| t.text("Implemented auth."))
         .turn(|t| {
-            t.tool_call(
-                "write",
-                write("@web/login.ts", "export const login = 1;\n"),
-            )
+            t.tool_call("write", write("login.ts", "export const login = 1;\n"))
         })
-        .turn(|t| {
-            t.tool_call("codemode", commit_in("web", "feat(web): add login"))
-        })
+        .turn(|t| t.tool_call("codemode", commit("feat(web): add login")))
         .turn(|t| t.text("Implemented login."))
         // Follow-up turn while In review:
         .turn(|t| {
-            t.tool_call(
-                "write",
-                write("@api/refresh.rs", "pub fn refresh() {}\n"),
-            )
+            t.tool_call("write", write("refresh.rs", "pub fn refresh() {}\n"))
         })
-        .turn(|t| {
-            t.tool_call("codemode", commit_in("api", "fix(api): refresh token"))
-        })
+        .turn(|t| t.tool_call("codemode", commit("fix(api): refresh token")))
         .turn(|t| t.text("Added token refresh."));
 
     let data = tempfile::tempdir().unwrap();

@@ -21,10 +21,7 @@ impl HostHalf for DirenvHost {
     type Plugin = DirenvUi;
     type Host = Host;
 
-    /// The run hears of its workspace's environment: that of its
-    /// repository's mount, which holds the `.envrc`, in a project
-    /// workspace that mounts it (ADR 0076). A sub-agent's commands go
-    /// through it too, but no one sees the sub-agent's cards.
+    /// Apply the checkout's environment to its session.
     async fn agent_plugins(
         &self,
         host: &Host,
@@ -37,20 +34,11 @@ impl HostHalf for DirenvHost {
         let Some(home) = run.checkout() else {
             return Ok(Vec::new());
         };
-        let mounted = run
-            .services
-            .get::<heiko_ui_plugin::RunRepos>()
-            .and_then(|repos| repos.get(&home.name))
-            .map(|repo| repo.dir.clone());
-        let dir = mounted.or_else(|| {
-            run.services
-                .get::<heiko_ui_plugin::WorkspaceDir>()
-                .map(|dir| dir.0.clone())
-        });
-        Ok(dir
-            .map(|dir| Box::new(host.plugin(home, dir)) as Box<dyn Plugin>)
-            .into_iter()
-            .collect())
+        let Some(dir) = run.services.get::<heiko_ui_plugin::WorkspaceDir>()
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(vec![Box::new(host.plugin(home, dir.0.clone()))])
     }
 
     async fn launcher(

@@ -532,13 +532,11 @@ impl Repository for FusedRepository {
     }
 }
 
-/// A marker names a file to write and commit, optionally in a
-/// particular repository. Other messages get a text response.
+/// A marker names a file to write and commit in the active checkout.
 #[derive(Debug, Clone, PartialEq)]
 enum Reply {
     Text,
-    /// The file, and the repository it goes in.
-    Write(String, String),
+    Write(String),
     Commit(String),
 }
 
@@ -574,14 +572,8 @@ fn reply(transcript: &[Message]) -> Reply {
         };
     }
     match (marker(&text), step) {
-        (Some(("write", file)), 0) => {
-            let (file, repo) = file.split_once(" in ").unwrap_or((file, REPO));
-            Reply::Write(file.to_owned(), repo.to_owned())
-        }
-        (Some(("write", file)), 1) => {
-            let (file, _) = file.split_once(" in ").unwrap_or((file, REPO));
-            Reply::Commit(file.to_owned())
-        }
+        (Some(("write", file)), 0) => Reply::Write(file.to_owned()),
+        (Some(("write", file)), 1) => Reply::Commit(file.to_owned()),
         _ => Reply::Text,
     }
 }
@@ -642,10 +634,10 @@ impl LlmSession for Session {
         let _drawing = self.coder.drawing.lock().unwrap();
         let _ = self.coder.model.clone().turn(|turn| match reply {
             Reply::Text => turn.text("Done."),
-            Reply::Write(file, repo) => turn.tool_call(
+            Reply::Write(file) => turn.tool_call(
                 "write",
                 serde_json::json!({
-                    "path": format!("@{repo}/{file}"),
+                    "path": file,
                     "content": format!("{file}\n"),
                 }),
             ),
@@ -1185,7 +1177,7 @@ impl Machine {
     /// Make an independent edit in another repository.
     fn start_elsewhere(&mut self, repo: &str) {
         let file = self.file("e");
-        let text = format!("«write {file} in {repo}»");
+        let text = format!("«write {file}»");
         let life = self.life();
         life.mark();
         let view = life
@@ -1744,10 +1736,8 @@ fn a_crash_anywhere_loses_nothing_nightly(tc: TestCase) {
 /// its first answer (found by `every_write_is_a_place_to_close` once a
 /// run had a project and a home: the chat came back with neither, and
 /// the interface lists such a run under whichever project comes first).
-/// Where a chat works goes in the same write as its message (ADR 0076: a
-/// top-level chat has no parent to say it; it records no issue as it
-/// starts, ADR 0075), so started again it is at home where it started,
-/// works in its project's other repository too, and is of that project.
+/// Store the checkout with the first input. Other listed repositories
+/// cannot join the session on restart.
 #[test]
 fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let mut machine = Machine::in_layout(vec![
@@ -1770,12 +1760,8 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let view = views.iter().find(|view| view.id == chat).unwrap();
     let catalog = host.block_on(host.catalog());
     let home = catalog.repo(REPO).unwrap();
-    let other = catalog.repo("repo-b").unwrap();
-    assert_eq!(
-        view.repos,
-        [home.id.clone(), other.id.clone()],
-        "at home where it started, and in its project's other repository"
-    );
+    assert!(catalog.repo("repo-b").is_some());
+    assert_eq!(view.repos, [home.id.clone()]);
     assert_eq!(view.project, home.project, "and of its project");
 }
 

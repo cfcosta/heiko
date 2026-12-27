@@ -246,11 +246,7 @@ fn resolves_generated_paths_to_the_modeled_normalized_absolute_path(
 
 fn root() -> (tempfile::TempDir, Root) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Root::local(
-        dir.path(),
-        Some("/home/someone".into()),
-        Default::default(),
-    );
+    let root = Root::local(dir.path(), Some("/home/someone".into()));
     (dir, root)
 }
 

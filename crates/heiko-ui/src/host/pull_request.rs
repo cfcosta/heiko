@@ -93,12 +93,8 @@ impl ShippingPort for HostShippingPort<'_> {
         run: &'a RunId,
     ) -> HostFuture<'a, anyhow::Result<Vec<ShipRepoHandle>>> {
         Box::pin(async move {
-            let (_, mounted) = self.0.mounted_slots_of(run).await?;
-            let mut handles = Vec::with_capacity(mounted.len());
-            for slot in mounted {
-                handles.push(self.handle_for(slot).await?);
-            }
-            Ok(handles)
+            let slot = self.0.slot_of_run(run).await?;
+            Ok(vec![self.handle_for(slot).await?])
         })
     }
 
@@ -302,31 +298,6 @@ impl Host {
         }
     }
 
-    /// Resolves all repository slots mounted for `run`, falling back to its
-    /// home repository when `repos_of(run)` is empty.
-    async fn mounted_slots_of(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<(RepoSlot, Vec<RepoSlot>)> {
-        let home = self.slot_of_run(run).await?;
-        let mut repo_ids = self.repos_of(run).await?;
-        if repo_ids.is_empty() {
-            repo_ids.push(home.id.clone());
-        }
-        let mut mounted = Vec::new();
-        for id in &repo_ids {
-            if let Some(name) = self.name_of(id)
-                && let Some(slot) = self.slot(&name)
-            {
-                mounted.push(slot);
-            }
-        }
-        if mounted.is_empty() {
-            mounted.push(home.clone());
-        }
-        Ok((home, mounted))
-    }
-
     /// Where `repo` pushes: its repository on the forge, with the
     /// forge's sign-in.
     pub(super) async fn forge_remote(
@@ -352,7 +323,7 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<PullRequest> {
-        let (home, mounted) = self.mounted_slots_of(run).await?;
+        let slot = self.slot_of_run(run).await?;
 
         let issue_head = self.issue_head_of(run).await;
         let issue_id = issue_head.as_ref().map(|h| h.id.clone());
@@ -395,19 +366,12 @@ impl Host {
         let mut local_bookmarks: Vec<LocalBookmark> = Vec::new();
         let mut draft_snapshot = DraftSnapshot::new();
 
-        for (idx, slot) in mounted.iter().enumerate() {
+        {
             let repository = slot.repository().await?;
             let run_head = repository.run_head(run).await?;
             draft_snapshot.insert(slot.name.clone(), run_head);
 
             let has_commits = repository.has_run_commits(run).await?;
-            // In a multi-repo project, untouched repositories are skipped.
-            // In a single-repo project with 0 commits, still run replay on
-            // the primary repo if forge-backed so callers get consistent
-            // empty/conflict diagnostics.
-            if !has_commits && (mounted.len() > 1 || idx > 0) {
-                continue;
-            }
             let is_forge = self.local_has_no_remote(&slot.name).is_none()
                 && self.forge_of(&slot.name).is_some();
             if is_forge {
@@ -453,9 +417,6 @@ impl Host {
                         removed: commit.removed,
                     })
                     .collect::<Vec<_>>();
-                if commits.is_empty() && mounted.len() > 1 {
-                    continue;
-                }
                 let base = repository.trunk_name().await?;
                 touched_forge.push(TouchedForge {
                     repo_name: slot.name.clone(),
@@ -508,7 +469,7 @@ impl Host {
                     .save_draft(draft.clone(), draft_snapshot);
                 return Ok(draft);
             }
-            if let Some(error) = self.local_has_no_remote(&home.name) {
+            if let Some(error) = self.local_has_no_remote(&slot.name) {
                 return Err(error);
             }
             let forge = self.forge().ok_or_else(no_forge)?;
@@ -516,7 +477,7 @@ impl Host {
                 "Pull requests need a repository cloned from {}; {} has no \
                  shippable commits",
                 forge.name(),
-                home.name
+                slot.name
             );
         }
 
@@ -635,21 +596,17 @@ impl Host {
         Ok(draft)
     }
 
-    /// `run`'s newest commit in each repository it works in, by the
-    /// repository's name (ADR 0082). A repository where it has no head
-    /// is left out.
+    /// The head of this change, when it has one.
     pub async fn run_heads(
         &self,
         run: &RunId,
     ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
-        let (_, mounted) = self.mounted_slots_of(run).await?;
-        let mut heads = std::collections::BTreeMap::new();
-        for slot in &mounted {
-            if let Some(head) = slot.repository().await?.run_head(run).await? {
-                heads.insert(slot.name.clone(), head);
-            }
-        }
-        Ok(heads)
+        let slot = self.slot_of_run(run).await?;
+        let head = slot.repository().await?.run_head(run).await?;
+        Ok(head
+            .into_iter()
+            .map(|head| (slot.name.clone(), head))
+            .collect())
     }
 
     /// The draft written for `run`, if any.
@@ -1024,31 +981,19 @@ impl Host {
     }
 
     async fn cleanup_shipped_workspaces(&self, run: &RunId) {
-        self.session(run, |s| s.workspace = None);
+        let Ok(slot) = self.slot_of_run(run).await else {
+            return;
+        };
+        let Ok(repository) = slot.repository().await else {
+            return;
+        };
         let workspace = run.storage_key();
-        let mut repo_ids = self.repos_of(run).await.unwrap_or_default();
-        if repo_ids.is_empty()
-            && let Ok(home) = self.slot_of_run(run).await
-        {
-            repo_ids.push(home.id);
-        }
-        for repo_id in repo_ids {
-            let Some(name) = self.name_of(&repo_id) else {
-                continue;
-            };
-            let Some(slot) = self.slot(&name) else {
-                continue;
-            };
-            let Ok(repository) = slot.repository().await else {
-                continue;
-            };
-            self.workspace_closed(run, &repository.workspace_dir(&workspace))
-                .await;
-            let _ = repository.forget_workspaces(vec![workspace.clone()]).await;
+        self.workspace_closed(run, &repository.workspace_dir(&workspace))
+            .await;
+        if repository.forget_workspaces(vec![workspace]).await.is_ok() {
+            self.session(run, |s| s.workspace = None);
             let _ = repository.forget_run(run).await;
         }
-        let _ =
-            tokio::fs::remove_dir_all(self.runs_dir().join(workspace)).await;
     }
 
     async fn resolve_pr_slot(

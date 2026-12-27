@@ -8,14 +8,6 @@
 //! - A `file://` URL becomes its path.
 //! - A relative path resolves against the tool's root.
 //!
-//! A run of a project with several repositories has them in its root
-//! ([`Root::with_repos`]). Its home's files stay at plain paths. A path
-//! that starts with `@<repository>/`, or is `@<repository>`, where
-//! `<repository>` names another repository of the project, is that
-//! repository's, relative to the run's workspace there. Any other
-//! leading `@` is a mention, as above. A path into a repository the run
-//! was not allowed into is refused, however it is written.
-//!
 //! For reading, a path that does not exist is retried as macOS writes
 //! screenshot names: a narrow no-break space before `AM`/`PM` (either
 //! case), NFD normalization, curly apostrophes, and NFD with curly
@@ -23,7 +15,6 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use heiko_ui_plugin::RunRepos;
 use unicode_normalization::UnicodeNormalization;
 
 /// The only way to resolve model input to a filesystem path.
@@ -36,10 +27,7 @@ pub struct Root {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Access {
     Confined,
-    Local {
-        home: Option<PathBuf>,
-        repos: RunRepos,
-    },
+    Local(Option<PathBuf>),
 }
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
@@ -58,25 +46,17 @@ fn is_unicode_space(c: char) -> bool {
 impl Root {
     /// A root at `dir`, with `~` meaning `$HOME`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self::mounted(dir, RunRepos::default())
+        Self::local(dir, std::env::var_os("HOME").map(PathBuf::from))
     }
 
-    pub fn mounted(dir: impl Into<PathBuf>, repos: RunRepos) -> Self {
-        Self::local(dir, std::env::var_os("HOME").map(PathBuf::from), repos)
-    }
-
-    pub fn local(
-        dir: impl Into<PathBuf>,
-        home: Option<PathBuf>,
-        repos: RunRepos,
-    ) -> Self {
+    pub fn local(dir: impl Into<PathBuf>, home: Option<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
-            access: Access::Local { home, repos },
+            access: Access::Local(home),
         }
     }
 
-    /// Confined roots have neither a home directory nor mounts.
+    /// Confined roots cannot expand a home directory.
     pub fn confined(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
@@ -218,10 +198,7 @@ impl Root {
                 .join(relative.strip_prefix("file://").unwrap_or(relative))
         };
         match &self.access {
-            Access::Local { home, repos } => {
-                if let Some(path) = repos.place(&path) {
-                    return Ok(normalize(&path));
-                }
+            Access::Local(home) => {
                 if let (Some(home), Some(path)) = (home, from_home) {
                     return Ok(normalize(&home.join(path)));
                 }
@@ -262,7 +239,7 @@ impl Root {
             .into_iter()
             .find_map(|candidate| {
                 let path = match self.access {
-                    Access::Local { .. } => candidate,
+                    Access::Local(_) => candidate,
                     Access::Confined => self.check_confined(&candidate).ok()?,
                 };
                 path.exists().then_some(path)

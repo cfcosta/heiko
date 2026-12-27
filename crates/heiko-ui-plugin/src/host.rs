@@ -168,61 +168,6 @@ pub struct RepoCtx {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceDir(pub PathBuf);
 
-/// One repository of a run's project, mounted in the run's workspace
-/// (ADR 0076).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunRepo {
-    pub repo: RepoCtx,
-    /// The run's workspace directory for this repository.
-    pub dir: PathBuf,
-}
-
-/// The repositories of a run's project, all mounted together in the
-/// run's workspace from the start (ADR 0076). The host puts it in
-/// [`RunCtx::services`].
-///
-/// A tool reaches any repository's files either directly under
-/// `<repo>/<path>` in the run's workspace root or by
-/// `@<repository>/<path>` ([`RunRepos::place`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RunRepos(Arc<[RunRepo]>);
-
-impl RunRepos {
-    /// Mounts all repositories of a project into a run's workspace.
-    /// Duplicate repository names are ignored (first wins).
-    pub fn mounted(
-        repos: impl IntoIterator<Item = (RepoCtx, PathBuf)>,
-    ) -> Self {
-        let mut out: Vec<RunRepo> = Vec::new();
-        for (repo, dir) in repos {
-            if out.iter().all(|known| known.repo.name != repo.name) {
-                out.push(RunRepo { repo, dir });
-            }
-        }
-        Self(out.into())
-    }
-
-    /// Every repository mounted in the run, in project order.
-    pub fn all(&self) -> &[RunRepo] {
-        &self.0
-    }
-
-    /// The project's repository `name`, if mounted.
-    pub fn get(&self, name: &str) -> Option<&RunRepo> {
-        self.0.iter().find(|repo| repo.repo.name == name)
-    }
-
-    /// Where `input`, a path as a model gave it, lies: a path that
-    /// starts with `@<repository>/`, or is `@<repository>`, for a
-    /// mounted repository of the project names that repository's files.
-    /// Any other resolves against the run's workspace root.
-    pub fn place(&self, input: &str) -> Option<PathBuf> {
-        let rest = input.strip_prefix('@')?;
-        let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
-        Some(self.get(name)?.dir.join(path))
-    }
-}
-
 /// Where the person's skills are: `~/.agents/skills`, the folder other
 /// agents read them from too, or a test's own. A host service, by
 /// [`crate::services::names::SKILLS_DIR`]; what a Luau plugin's
