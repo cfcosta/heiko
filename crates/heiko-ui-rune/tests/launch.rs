@@ -76,8 +76,7 @@ pub(crate) fn started(
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.project = ProjectId::from(project);
     run.repos = vec![RepoId(format!("org/{project}"))];
-    run.fork_request = request.map(str::to_owned);
-    HostUpdate::Run(Box::new(run))
+    HostUpdate::started(run, request.map(str::to_owned))
 }
 
 #[test]

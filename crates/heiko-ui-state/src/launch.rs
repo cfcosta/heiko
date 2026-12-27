@@ -3,7 +3,7 @@
 //!
 //! Each launch carries a request id, unique to this interface and this
 //! launch, that the host echoes on the run it starts
-//! ([`crate::view::RunView::fork_request`]). An interface opens a run
+//! ([`crate::update::HostUpdate::Launched`]). An interface opens a run
 //! only when it is the answer to its own launch, so a run another
 //! interface started, or a reply that comes late or out of order, never
 //! takes the person somewhere they did not ask to go. A second launch is

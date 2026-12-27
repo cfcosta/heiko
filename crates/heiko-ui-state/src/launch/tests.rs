@@ -44,12 +44,11 @@ fn interface(byte: u8) -> HeadlessWorkspace {
 }
 
 /// The run the host starts for `project`, echoing `request`.
-fn started_run(id: &str, project: &str, request: Option<&str>) -> RunView {
+fn started_run(id: &str, project: &str, request: Option<&str>) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.project = ProjectId::from(project);
     run.repos = vec![RepoId(format!("org/{project}"))];
-    run.fork_request = request.map(str::to_owned);
-    run
+    HostUpdate::started(run, request.map(str::to_owned))
 }
 
 fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
@@ -119,20 +118,22 @@ impl LaunchModel {
     /// Delivers `run` to both interfaces, checking that each opens it
     /// only when it is its own launch and it is still on that project's
     /// New run screen.
-    fn deliver(&mut self, run: &RunView) {
+    fn deliver(&mut self, update: &HostUpdate) {
+        let (run, request) = match update {
+            HostUpdate::Launched { view, request } => (view, Some(request)),
+            HostUpdate::Run(view) => (view, None),
+            _ => panic!("expected a run update"),
+        };
         let now = self.tick();
         for (n, ws) in self.interfaces.iter_mut().enumerate() {
             let before = ws.route().clone();
             let active = ws.active_project_id().unwrap_or_default();
-            let own = run
-                .fork_request
-                .as_ref()
-                .and_then(|req| self.asked[n].pending.remove(req));
-            ws.apply(&HostUpdate::Run(Box::new(run.clone())), now);
+            let own = request.and_then(|req| self.asked[n].pending.remove(req));
+            ws.apply(update, now);
             let opens = own.as_deref().is_some_and(|project| {
                 before == Route::NewRun
                     && active.as_str() == project
-                    && run.fork_request == self.asked[n].opens
+                    && request == self.asked[n].opens.as_ref()
             });
             if opens {
                 self.asked[n].opens = None;
@@ -467,10 +468,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     assert_eq!(project.as_str(), "alpha");
     assert_eq!(id, "is-14cd");
     assert!(start(&mut ws, 11).is_empty());
-    ws.apply(
-        &HostUpdate::Run(Box::new(started_run("other", "alpha", None))),
-        12,
-    );
+    ws.apply(&started_run("other", "alpha", None), 12);
     assert_eq!(ws.route(), &issue);
     assert!(start(&mut ws, 13).is_empty());
 
@@ -491,8 +489,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     ws.select_project(&ProjectId::from("beta"));
     ws.navigate(issue.clone());
     assert!(ws.issue_launch(id).is_none());
-    let launched =
-        HostUpdate::Run(Box::new(started_run("ours", "alpha", Some(request))));
+    let launched = started_run("ours", "alpha", Some(request));
     ws.apply(&launched, 17);
     assert_eq!(
         ws.route(),
@@ -513,13 +510,6 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
         panic!("expected a new launch: {later:?}")
     };
     assert_ne!(later_request, request);
-    ws.apply(
-        &HostUpdate::Run(Box::new(started_run(
-            "later",
-            "alpha",
-            Some(later_request),
-        ))),
-        19,
-    );
+    ws.apply(&started_run("later", "alpha", Some(later_request)), 19);
     assert_eq!(ws.route(), &Route::Run(RunId("later".into())));
 }

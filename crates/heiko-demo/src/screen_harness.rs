@@ -1017,9 +1017,13 @@ impl RuneSession {
             }
             "seed_run" => {
                 let view = build_seeded_run(&args["spec"])?;
-                self.runner
-                    .state_mut()
-                    .apply_host_update(&HostUpdate::Run(Box::new(view)), 0);
+                self.runner.state_mut().apply_host_update(
+                    &HostUpdate::started(
+                        view,
+                        args["spec"]["request"].as_str().map(str::to_owned),
+                    ),
+                    0,
+                );
                 self.settle();
                 Ok(Value::Null)
             }

@@ -470,6 +470,7 @@ pub(crate) fn update_active_plugin_page(
     let (event, source) = match update {
         HostUpdate::Catalog(_)
         | HostUpdate::Run(_)
+        | HostUpdate::Launched { .. }
         | HostUpdate::Snapshot(_)
         | HostUpdate::History(_) => (PageUpdate::DataChanged, None),
         HostUpdate::PluginActionFinished {

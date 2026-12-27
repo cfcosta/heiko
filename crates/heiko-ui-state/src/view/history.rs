@@ -53,7 +53,6 @@ impl RunView {
             plugins: Vec::new(),
             children: Vec::new(),
             origin: Origin::Root,
-            fork_request: None,
             started: String::new(),
             log: Vec::new(),
             cost_before: 0.0,

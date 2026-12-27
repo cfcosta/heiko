@@ -1070,7 +1070,7 @@ fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
 fn start_on_host<F>(
     host: &Arc<Host>,
     prompt: &str,
-    fork_request: Option<String>,
+    request: Option<String>,
     start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
     failed: impl FnOnce(String, &OutTx) + Send + 'static,
     out: &OutTx,
@@ -1083,13 +1083,12 @@ fn start_on_host<F>(
         host,
         out,
         start,
-        move |mut view, out| {
+        move |view, out| {
             if let Some(commit) = commit {
                 commit.confirm();
             }
             let run = view.id.clone();
-            view.fork_request = fork_request;
-            send_update(out, HostUpdate::Run(Box::new(view)));
+            send_update(out, HostUpdate::started(view, request));
             flush_unshown(&titler, &run, out);
             title_in_background(&titler, &run, &prompt, out);
         },

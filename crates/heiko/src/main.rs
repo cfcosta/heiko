@@ -460,11 +460,10 @@ impl RichDemoBridge {
                     .in_project(&project.0, repo)
                     .started("just now");
                     view.issue = issue;
-                    view.fork_request = request;
                     view.push_user(&prompt);
                     view.status = heiko_ui_state::view::RunStatus::Running;
                     state.apply_host_update(
-                        &HostUpdate::Run(Box::new(view)),
+                        &HostUpdate::started(view, request),
                         now_nanos,
                     );
                     changed = true;

@@ -917,9 +917,8 @@ impl HeadlessWorkspace {
             HostUpdate::ClassADelta(_) => {
                 self.sync_composer_draft();
             }
-            HostUpdate::Run(view) => {
-                if let Some(req) = view.fork_request.as_deref()
-                    && let Some(launch) = self.launches.started(req)
+            HostUpdate::Launched { request, view } => {
+                if let Some(launch) = self.launches.started(request)
                     && self.opens_launched(&launch)
                 {
                     events.extend(self.navigate(Route::Run(view.id.clone())));

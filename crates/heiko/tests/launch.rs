@@ -69,7 +69,7 @@ pub(crate) fn started(updates: &[HostUpdate]) -> Vec<String> {
     let mut started: Vec<String> = updates
         .iter()
         .filter_map(|update| match update {
-            HostUpdate::Run(view) => view.fork_request.clone(),
+            HostUpdate::Launched { request, .. } => Some(request.clone()),
             _ => None,
         })
         .collect();

@@ -311,7 +311,7 @@ define_workspace_events! {
             4 => issue: Option<String>,
             /// The asking interface's launch ([`crate::launch::Launch`]),
             /// which the host echoes on the run it starts
-            /// ([`crate::view::RunView::fork_request`]). The same request
+            /// ([`crate::update::HostUpdate::Launched`]). The same request
             /// sent again starts no second run.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             5 => request: Option<String>,

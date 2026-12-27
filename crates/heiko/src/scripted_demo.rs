@@ -211,9 +211,10 @@ fn build_demo_api(
             let spec: Value = lua.from_value(spec_val)?;
             push_effect(
                 &q,
-                DemoEffect::HostUpdate(Box::new(HostUpdate::Run(Box::new(
+                DemoEffect::HostUpdate(Box::new(HostUpdate::started(
                     run_from_spec(&spec),
-                )))),
+                    spec["request"].as_str().map(str::to_owned),
+                ))),
             );
             Ok(())
         })?,
@@ -381,7 +382,6 @@ fn run_from_spec(spec: &Value) -> RunView {
     );
     view.project = project.into();
     // The launch request the run answers (issue #102).
-    view.fork_request = spec["request"].as_str().map(str::to_owned);
     view.status = match spec["status"].as_str() {
         Some("done") => RunStatus::Finished(StopReason::Stop),
         Some("cancelled") => RunStatus::Finished(StopReason::Cancelled),

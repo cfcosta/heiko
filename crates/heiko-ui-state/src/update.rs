@@ -48,7 +48,7 @@ pub enum HostUpdate {
     /// Past runs, as the host loaded them.
     #[n(2)]
     History(#[n(0)] Vec<RunView>),
-    /// A run the host just started, forked or resumed.
+    /// A run the host started or resumed without a launch request.
     #[n(3)]
     Run(#[n(0)] Box<RunView>),
     #[n(4)]
@@ -273,7 +273,16 @@ pub enum HostUpdate {
     /// A run asked to go on could not.
     #[n(30)]
     ResumeFailed(#[n(0)] RunId),
-    /// The host could not start the run of a New Run or Fork `request`.
+    /// Acknowledges the requesting interface exactly once. Snapshots
+    /// and later updates to this run never repeat the launch.
+    #[n(52)]
+    Launched {
+        #[n(0)]
+        request: String,
+        #[n(1)]
+        view: Box<RunView>,
+    },
+    /// The host could not start the run for `request`.
     #[n(31)]
     LaunchFailed {
         #[n(0)]
@@ -476,6 +485,15 @@ pub enum HostUpdate {
 }
 
 impl HostUpdate {
+    /// Attach correlation only to the message that answers a launch.
+    pub fn started(view: RunView, request: Option<String>) -> Self {
+        let view = Box::new(view);
+        match request {
+            Some(request) => Self::Launched { request, view },
+            None => Self::Run(view),
+        }
+    }
+
     /// Which update it is, in words: the name its time is measured under
     /// (`heiko-perf`). A run's event says which event.
     pub fn kind(&self) -> &'static str {
@@ -484,6 +502,7 @@ impl HostUpdate {
             Self::Reasoned { .. } => "reasoned",
             Self::History(..) => "history",
             Self::Run(..) => "run",
+            Self::Launched { .. } => "launched",
             Self::Catalog(..) => "catalog",
             Self::Alert { .. } => "alert",
             Self::Stopped(..) => "stopped",
@@ -578,7 +597,9 @@ impl HostUpdate {
             Self::History(runs) => {
                 runs.iter_mut().for_each(RunView::strip_for_phones);
             }
-            Self::Run(run) => run.strip_for_phones(),
+            Self::Run(run) | Self::Launched { view: run, .. } => {
+                run.strip_for_phones()
+            }
             Self::Repo { project, repo: _ } => {
                 project.plugins.retain(|plugin, _| kept(plugin));
             }
@@ -871,7 +892,7 @@ mod tests {
             18 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
-                HostUpdate::Run(Box::new(view))
+                HostUpdate::started(view, Some("launch-id".into()))
             }
             19 | 20 => {
                 let mut project = Project::default();
