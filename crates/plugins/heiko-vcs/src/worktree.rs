@@ -67,6 +67,29 @@ pub(crate) fn id_for(name: &str) -> String {
     }
 }
 
+/// A crash before jj initialization can leave an empty directory
+/// or the single worktree link, even if Git has since pruned its entry.
+pub(crate) fn can_initialize(
+    common: &Path,
+    workspace: &Path,
+) -> io::Result<bool> {
+    for entry in std::fs::read_dir(workspace)? {
+        let entry = entry?;
+        if entry.file_name() != ".git" || !entry.file_type()?.is_file() {
+            return Ok(false);
+        }
+        if entry.metadata()?.len() > 0
+            && !gitlink(workspace).is_some_and(|admin| {
+                under_worktrees(common, &admin)
+                    && (!admin.exists() || names(&admin, workspace))
+            })
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Whether the workspace at `workspace` is a whole worktree of the Git
 /// store at `common`: its `.git` names a folder of the store's
 /// worktrees, whose `gitdir` names that `.git` back, and which has its

@@ -1374,46 +1374,61 @@ impl CheckoutRepo {
         range(&repo, head.id(), std::slice::from_ref(&base))
     }
 
-    /// Shared workspace creation lifecycle under [`Self::workspace_dir`].
+    /// Only a checkout can assign a directory to a run.
+    fn run_dir(
+        &self,
+        name: &crate::RunWorkspaceName,
+    ) -> Result<PathBuf, VcsError> {
+        let layout = self.layout();
+        let dir = layout.runs_dir.join(name.as_str());
+        if name.as_str() == self.main_workspace()
+            || layout.runs_dir.is_symlink()
+            || dir.is_symlink()
+            || dir.join(".jj").is_symlink()
+            || dir.join(".git").is_symlink()
+        {
+            return Err(VcsError::UnownedWorkspace(dir));
+        }
+        Ok(dir)
+    }
+
     fn create_workspace(
         &self,
         name: &str,
         make_wc: impl FnOnce(
             &Arc<ReadonlyRepo>,
             &mut jj_lib::transaction::Transaction,
+            &Path,
         ) -> Result<Commit, VcsError>,
     ) -> Result<Vcs, VcsError> {
-        self.create_workspace_at(name, &self.workspace_dir(name), make_wc)
-    }
-
-    /// Shared workspace creation lifecycle at an explicit `dir`: opens an
-    /// existing workspace (healing its Git worktree), or creates a new
-    /// workspace directory, runs `make_wc` inside a jj transaction to
-    /// produce the working-copy commit, commits and checks out via
-    /// reflinks, and opens the new [`Vcs`].
-    pub(crate) fn create_workspace_at(
-        &self,
-        name: &str,
-        dir: &Path,
-        make_wc: impl FnOnce(
-            &Arc<ReadonlyRepo>,
-            &mut jj_lib::transaction::Transaction,
-        ) -> Result<Commit, VcsError>,
-    ) -> Result<Vcs, VcsError> {
+        let key = crate::RunWorkspaceName::parse(name)?;
+        let dir = self.run_dir(&key)?;
+        let dir = dir.as_path();
         if crate::workspace_init::is_made(dir) {
-            self.link_worktree_at(name, dir)?;
+            if !self.owns_workspace(&key, dir)? {
+                return Err(VcsError::UnownedWorkspace(dir.to_owned()));
+            }
+            self.link_worktree(name)?;
             return Vcs::open_in_job(
                 dir.to_path_buf(),
                 self.inner.identity.clone(),
             );
         }
-        clear_unmade(dir)?;
-        std::fs::create_dir_all(dir).map_err(|source| VcsError::Create {
-            path: dir.to_path_buf(),
-            source,
-        })?;
         let lock = self.lock()?;
         let git = lock.git()?;
+        if crate::workspace_init::unfinished(dir) {
+            // The unfinished checkout may contain edits. Preserve it
+            // beside the replacement, just as for an interrupted clone.
+            let aside = dir.with_file_name(format!(
+                ".{name}.heiko-interrupted-{}",
+                uuid::Uuid::now_v7()
+            ));
+            std::fs::rename(dir, aside)?;
+        }
+        std::fs::create_dir_all(dir)?;
+        if !crate::worktree::can_initialize(&self.git_dir(), dir)? {
+            return Err(VcsError::UnownedWorkspace(dir.to_owned()));
+        }
         let main = self.main()?;
         let repo = self.load_to_write(&git)?;
         // Before the workspace, as `jj workspace add` makes it, so the
@@ -1423,7 +1438,7 @@ impl CheckoutRepo {
             crate::workspace_init::begin_workspace(dir, main.repo_path())
                 .map_err(VcsError::AddWorkspace)?;
         let mut tx = repo.start_transaction();
-        let wc = make_wc(&repo, &mut tx)?;
+        let wc = make_wc(&repo, &mut tx, dir)?;
         // A workspace made again after a crash leaves the commit it had.
         block_on(tx.repo_mut().rebase_descendants())?;
         let repo = crate::colocate::commit_in(
@@ -1453,21 +1468,14 @@ impl CheckoutRepo {
         Vcs::open_in_job(dir.to_path_buf(), self.inner.identity.clone())
     }
 
-    /// Makes a fork's workspace from `snapshot`, a turn's snapshot of
-    /// another run's `@` (ADR 0014): a new change with the snapshot's
-    /// files, uncommitted, on the snapshot's parent as it is now. A
-    /// rebase may have restacked that parent since; its new files and
-    /// the turn's work are then merged. When the parent's change is a
-    /// workspace's working copy now (a run undid the commit), the fork
-    /// starts on that parent's parent instead, with the turn's files.
-    /// Opens the workspace as it is if it exists already, its Git
-    /// worktree made whole first (`Self::link_worktree`).
+    /// Restore the files of a saved turn on its current parent. This
+    /// preserves local edits across an upstream rebase.
     pub fn add_workspace_from_snapshot(
         &self,
         name: &str,
         snapshot: &str,
     ) -> Result<Vcs, VcsError> {
-        self.create_workspace(name, |repo, tx| {
+        self.create_workspace(name, |repo, tx, _| {
             let turn = graph::commit(repo.as_ref(), snapshot)?;
             let then = turn.parent_ids().first().ok_or(VcsError::NoParent)?;
             let mut then = repo.store().get_commit(then)?;
@@ -1862,8 +1870,7 @@ impl CheckoutRepo {
         name: &str,
         base: &str,
     ) -> Result<Vcs, VcsError> {
-        let dir = self.workspace_dir(name);
-        self.create_workspace_at(name, &dir, |repo, tx| {
+        self.create_workspace(name, |repo, tx, dir| {
             // Where `base`'s change is now: a catch-up may have rewritten it
             // since the caller read it, and checking out the old commit would
             // bring it back beside the new one, a divergent change.
@@ -1874,7 +1881,7 @@ impl CheckoutRepo {
             if base.id() != repo.store().root_commit_id()
                 && block_on(repo.index().is_ancestor(base.id(), &trunk_id))?
             {
-                crate::heads::record_workspace_base(&dir, base.id())?;
+                crate::heads::record_workspace_base(dir, base.id())?;
             }
             Ok(block_on(
                 tx.repo_mut().check_out(WorkspaceNameBuf::from(name), &base),
@@ -1910,33 +1917,15 @@ impl CheckoutRepo {
         Ok(())
     }
 
-    /// Removes run `name`'s workspace, as `jj workspace remove` does: jj
-    /// forgets it, the workspace store drops it, its Git worktree goes
-    /// (`crate::worktree::unlink`, never another's), and its directory
-    /// is deleted. Its commits stay in the repository. Only a run's
-    /// workspace goes: the main chat's stays, and so does one heiko did
-    /// not make ([`Self::workspaces`]), and the directory of a workspace
-    /// the person put where a run's would be. A removal cut off part way
-    /// is finished by the next. What it held that no turn recorded is
-    /// committed first ([`Self::commit_unrecorded`]).
+    /// Release a registered run workspace and keep its commits. Never
+    /// infer ownership from the presence of files in the runs directory.
     pub fn forget_workspace(
         &self,
         name: &crate::RunWorkspaceName,
     ) -> Result<(), VcsError> {
-        self.forget_workspace_at(name, &self.workspace_dir(name.as_str()))
-    }
-
-    /// Removes workspace `name` at an explicit `dir`, preserving the same
-    /// ownership and Git-worktree safety rules as [`Self::forget_workspace`].
-    pub fn forget_workspace_at(
-        &self,
-        name: &crate::RunWorkspaceName,
-        dir: &Path,
-    ) -> Result<(), VcsError> {
-        if name.as_str() == self.main_workspace()
-            || crate::colocate::same_dir(dir, self.main_dir())
-            || crate::colocate::same_dir(dir, &self.inner.layout.repo_root)
-        {
+        let dir = self.run_dir(name)?;
+        let dir = dir.as_path();
+        if !self.owns_workspace(name, dir)? {
             return Ok(());
         }
         self.commit_unrecorded(dir)?;
@@ -1945,14 +1934,19 @@ impl CheckoutRepo {
         let repo = self.load_to_write(&git)?;
         let store = repo.loader().workspace_store().clone();
         let name_buf = WorkspaceNameBuf::from(name.as_str());
+        // The snapshot above can release the repository lock. Check
+        // ownership again under the lock before changing the registry.
+        if !is_at(store.get_workspace_path(&name_buf)?, dir) {
+            return Ok(());
+        }
         let mut someone_elses = false;
         for other in repo.view().wc_commit_ids().keys() {
-            let here = is_at(store.get_workspace_path(other)?, dir);
-            if *other == name_buf && !here {
-                // The person's, wherever it is.
-                return Ok(());
+            if *other != name_buf
+                && is_at(store.get_workspace_path(other)?, dir)
+            {
+                someone_elses = true;
+                break;
             }
-            someone_elses |= here && *other != name_buf;
         }
         if repo.view().get_wc_commit_id(&name_buf).is_some() {
             // Its run's ref is its head once it is gone.
@@ -1966,9 +1960,7 @@ impl CheckoutRepo {
                 &git,
             )?;
         }
-        if is_at(store.get_workspace_path(&name_buf)?, dir) {
-            store.forget(&[&name_buf])?;
-        }
+        store.forget(&[&name_buf])?;
         if !someone_elses {
             crate::worktree::unlink(&self.git_dir(), dir)?;
         }
@@ -2040,16 +2032,30 @@ impl CheckoutRepo {
         self.runs_in(self.load()?.as_ref())
     }
 
+    fn owns_workspace(
+        &self,
+        name: &crate::RunWorkspaceName,
+        dir: &Path,
+    ) -> Result<bool, VcsError> {
+        let repo = self.load()?;
+        let store = repo.loader().workspace_store();
+        Ok(is_at(
+            store.get_workspace_path(WorkspaceName::new(name.as_str()))?,
+            dir,
+        ))
+    }
+
     /// [`Self::workspaces`], as `repo` has them.
     fn runs_in(&self, repo: &ReadonlyRepo) -> Result<Vec<String>, VcsError> {
         let store = repo.loader().workspace_store();
         let mut names = Vec::new();
         for name in repo.view().wc_commit_ids().keys() {
             let name = name.as_str();
-            if name != self.main_workspace()
+            if let Some(key) = crate::RunWorkspaceName::new(name)
+                && let Ok(dir) = self.run_dir(&key)
                 && is_at(
                     store.get_workspace_path(WorkspaceName::new(name))?,
-                    &self.workspace_dir(name),
+                    &dir,
                 )
             {
                 names.push(name.to_owned());
@@ -2154,14 +2160,8 @@ impl CheckoutRepo {
     /// the main chat's in a clone, the person's `default` in a local
     /// repository, whose main workspace is a worktree too.
     fn link_worktree(&self, name: &str) -> Result<(), VcsError> {
-        self.link_worktree_at(name, &self.workspace_dir(name))
-    }
-
-    pub(crate) fn link_worktree_at(
-        &self,
-        name: &str,
-        dir: &Path,
-    ) -> Result<(), VcsError> {
+        let path = self.workspace_dir(name);
+        let dir = path.as_path();
         let common = self.git_dir();
         if crate::colocate::same_dir(dir, &self.inner.layout.repo_root)
             || !dir.join(".jj").is_dir()
@@ -2409,18 +2409,6 @@ fn made(root: &Path) -> Result<(), VcsError> {
     })
 }
 
-/// Takes away a run's workspace at `dir` that a crash cut off as it was
-/// made, so it is made again: it holds nothing of the run's yet.
-fn clear_unmade(dir: &Path) -> Result<(), VcsError> {
-    if !crate::workspace_init::unfinished(dir) {
-        return Ok(());
-    }
-    std::fs::remove_dir_all(dir).map_err(|source| VcsError::Delete {
-        path: dir.to_owned(),
-        source,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use heiko_testing::git::git;
@@ -2466,58 +2454,5 @@ mod tests {
             .get_string(["revset-aliases", "trunk()"])
             .unwrap();
         assert_eq!(trunk, "develop@origin");
-    }
-
-    /// A workspace created at an explicit directory outside `runs/` links
-    /// as a colocated Git worktree, heals when its `.git` link is pruned,
-    /// stays out of [`CheckoutRepo::workspaces`], and forgets cleanly via
-    /// [`CheckoutRepo::forget_workspace_at`] without touching `main/`.
-    #[test]
-    fn workspace_lifecycle_at_explicit_path_creates_heals_and_forgets() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        let checkout = CheckoutRepo::init(
-            root.join("repo"),
-            Identity::default(),
-            &[("a.txt".to_owned(), "hello\n".to_owned())],
-        )
-        .unwrap();
-        let trunk = checkout.trunk().unwrap();
-        let custom_dir = root.join("projects/p1/workspace/repo");
-        let name = "change-checkout";
-
-        let vcs = checkout
-            .create_workspace_at(name, &custom_dir, |repo, tx| {
-                let base = graph::commit(repo.as_ref(), &trunk)?;
-                Ok(block_on(
-                    tx.repo_mut()
-                        .check_out(WorkspaceNameBuf::from(name), &base),
-                )?)
-            })
-            .unwrap();
-        assert_eq!(vcs.root(), custom_dir);
-        assert_eq!(
-            std::fs::read_to_string(custom_dir.join("a.txt")).unwrap(),
-            "hello\n"
-        );
-        assert!(crate::worktree::is_linked(&checkout.git_dir(), &custom_dir));
-        assert!(checkout.workspace_head(name).unwrap().is_some());
-        assert!(checkout.workspaces().unwrap().is_empty());
-
-        // Prune `.git` link and heal via `link_worktree_at`.
-        std::fs::remove_file(custom_dir.join(".git")).unwrap();
-        assert!(!crate::worktree::is_linked(
-            &checkout.git_dir(),
-            &custom_dir
-        ));
-        checkout.link_worktree_at(name, &custom_dir).unwrap();
-        assert!(crate::worktree::is_linked(&checkout.git_dir(), &custom_dir));
-
-        drop(vcs);
-        let ws = crate::RunWorkspaceName::new(name).unwrap();
-        checkout.forget_workspace_at(&ws, &custom_dir).unwrap();
-        assert!(!custom_dir.exists());
-        assert!(checkout.workspace_head(name).unwrap().is_none());
-        assert!(checkout.main_dir().exists());
     }
 }

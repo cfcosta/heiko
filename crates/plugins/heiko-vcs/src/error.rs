@@ -15,6 +15,10 @@ use crate::clone::CloneError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VcsError {
+    #[error("Invalid run workspace name {0:?}")]
+    InvalidWorkspace(String),
+    #[error("Cannot use an unowned workspace at {}", .0.display())]
+    UnownedWorkspace(PathBuf),
     #[error("The folder {0:?} could not be read: {1}")]
     GitTree(String, String),
     #[error("The description must not be empty")]

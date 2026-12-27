@@ -490,10 +490,12 @@ fn the_main_chats_workspace_is_heiko_main() {
         None,
         "default is never heiko's"
     );
-    let vcs = checkout
-        .add_workspace(heiko_vcs::MAIN_WORKSPACE, &head)
-        .unwrap();
-    assert_eq!(vcs.root(), dir);
+    assert!(
+        checkout
+            .add_workspace(heiko_vcs::MAIN_WORKSPACE, &head)
+            .is_err()
+    );
+    assert_eq!(checkout.main_dir(), dir);
     assert!(checkout.workspaces().unwrap().is_empty());
     assert!(
         heiko_vcs::RunWorkspaceName::new(heiko_vcs::MAIN_WORKSPACE).is_none()
@@ -642,7 +644,22 @@ fn a_run_workspace_cut_off_as_it_was_made_is_made_again() {
     drop(checkout.add_workspace("run", &base).unwrap());
     let dir = checkout.workspace_dir("run");
     cut_off(&dir);
+    std::fs::write(dir.join("draft"), "pending").unwrap();
     drop(checkout.add_workspace("run", &base).unwrap());
+    let aside = std::fs::read_dir(dir.parent().unwrap())
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".run.heiko-interrupted-")
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(aside.join("draft")).unwrap(),
+        "pending"
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("README.md")).unwrap(),
         "hello\n"
@@ -772,4 +789,71 @@ fn http_fetch_never_prompts_and_sends_token_when_provided() {
     assert!(format!("{err}").contains("Cannot clone"), "{err}");
     assert!(msg.contains("clear text over http"), "{msg}");
     assert_eq!(seen, vec![None]);
+}
+
+#[test]
+fn a_workspace_name_cannot_select_a_path_or_a_reserved_workspace() {
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "/tmp",
+        "d/e",
+        "../x",
+        "x/..",
+        r"d\e",
+        "c:dir",
+        ".git",
+        ".jj",
+        "x\0y",
+        "default",
+        "heiko-main",
+        "heiko-main-2",
+    ] {
+        assert!(
+            heiko_vcs::RunWorkspaceName::new(invalid).is_none(),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn forgetting_an_unregistered_directory_cannot_delete_its_contents() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout =
+        CheckoutRepo::init(home.path().join("repo"), Identity::default(), &[])
+            .unwrap();
+    let name = heiko_vcs::RunWorkspaceName::new("other").unwrap();
+    let dir = checkout.workspace_dir(name.as_str());
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("draft");
+    std::fs::write(&file, "unsaved").unwrap();
+    checkout.forget_workspace(&name).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "unsaved");
+    assert!(
+        checkout
+            .add_workspace(name.as_str(), &checkout.trunk().unwrap())
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "unsaved");
+    assert!(!dir.join(".git").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_a_workspace_rejects_a_redirected_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout =
+        CheckoutRepo::init(home.path().join("repo"), Identity::default(), &[])
+            .unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let dir = checkout.workspace_dir("redirected");
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(other.path(), &dir).unwrap();
+    assert!(
+        checkout
+            .add_workspace("redirected", &checkout.trunk().unwrap())
+            .is_err()
+    );
+    assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 0);
 }

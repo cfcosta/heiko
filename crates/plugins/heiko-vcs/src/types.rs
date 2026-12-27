@@ -50,25 +50,27 @@ impl fmt::Debug for NonEmptyToken {
     }
 }
 
-/// A validated run workspace name that is never empty, never
-/// [`MAIN_WORKSPACE`], and never `"default"`.
-///
-/// Rejecting reserved workspace names at construction makes forgetting the
-/// main or default workspace unrepresentable in
-/// [`crate::CheckoutRepo::forget_workspace`].
+/// A single portable directory component in the run workspace namespace.
+/// The default workspace and Heiko's main checkout have their own names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RunWorkspaceName(String);
 
 impl RunWorkspaceName {
-    /// Validates `name` as a run workspace name. Returns `None` if `name` is
-    /// empty, [`MAIN_WORKSPACE`], or `"default"`.
     pub fn new(name: impl Into<String>) -> Option<Self> {
         let name = name.into();
-        if name.is_empty() || name == MAIN_WORKSPACE || name == "default" {
-            None
-        } else {
-            Some(Self(name))
-        }
+        let reserved = name.eq_ignore_ascii_case("default")
+            || name.eq_ignore_ascii_case(MAIN_WORKSPACE)
+            || name.to_ascii_lowercase().starts_with("heiko-main-");
+        let component = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+        (component && !reserved).then_some(Self(name))
+    }
+
+    pub(crate) fn parse(name: &str) -> Result<Self, VcsError> {
+        Self::new(name)
+            .ok_or_else(|| VcsError::InvalidWorkspace(name.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
