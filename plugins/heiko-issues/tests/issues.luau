@@ -776,83 +776,32 @@ t.case("issue_dispatch never asks the person twice when rev moves", function()
 	t.equal(starts, 1, "cmd.chats.start must not repeat")
 end)
 
-t.case("issue_create auto-starts a run for an unblocked issue and reports the started run", function()
-	local run = H.auto_start_run("r1", nil, "auto-1")
-	local res = run:tool("issue_create", {
+t.case("filing either a ready or a blocked issue keeps the session on its original work", function()
+	local run = t.run({ id = "r1" })
+	local original = run:tool("issue_open", { title = "Improve retry handling" }).issue.id
+	local ready = run:tool("issue_create", {
 		title = "Fix retry jitter",
 		description = "Spread retries over the backoff window.",
 		criteria = { "Jitter is bounded" },
 	})
-	local id = res.issue.id
-	t.equal(res.run, "auto-1")
-	t.contains(res.line, "auto-1")
-	t.contains(res.auto_start, "auto-1")
-	t.equal(#run.chats, 1)
-	t.equal({ run.chats[1].kind, run.chats[1].issue }, { "start", id })
-	t.starts_with(run.chats[1].text, "Work on " .. id .. ": Fix retry jitter.")
-	t.contains(run.chats[1].text, "Jitter is bounded")
-	t.equal(run.store["starting/" .. id], nil, "reservation is released after auto-start")
-	-- Once heiko notifies run_started, the issue moves to In progress with the run.
-	run:started({ run = "auto-1", issue = id, text = run.chats[1].text })
-	t.equal({ listed(run, id).column, listed(run, id).runs }, { "in_progress", { "auto-1" } })
-end)
-
-t.case("issue_create does not auto-start a blocked issue", function()
-	local run = t.run({ id = "r1" })
-	local blocker = save_issue(run, "Prerequisite work")
-	local res = run:tool("issue_create", {
-		title = "Follow-up work",
-		blocked_by = { blocker },
-	})
-	t.equal(res.issue.column, "blocked")
-	t.equal(res.run, nil)
-	t.contains(res.auto_start, "blocked")
-	t.contains(res.line, "blocked")
-	t.equal(#run.chats, 0, "blocked issues must not auto-start a run")
-end)
-
-t.case("issue_create caps auto-start recursion depth across agent-filed chains", function()
-	local store = {}
-	-- Depth 0: user conversation working on an issue opened via issue_open.
-	local r0 = H.auto_start_run("r0", store, "r1")
-	r0:tool("issue_open", { title = "Root work" })
-	local first = r0:tool("issue_create", { title = "Depth 1 follow-up" })
-	t.equal(first.run, "r1", "depth 0 -> depth 1 auto-starts")
-	t.equal(#r0.chats, 1)
-	r0:started({ run = "r1", issue = first.issue.id, text = r0.chats[1].text })
-
-	-- Depth 1: auto-started run r1 files a follow-up (depth 1 < 2, still allowed).
-	local r1 = H.auto_start_run("r1", store, "r2")
-	local second = r1:tool("issue_create", { title = "Depth 2 follow-up" })
-	t.equal(second.run, "r2", "depth 1 -> depth 2 auto-starts")
-	t.equal(#r1.chats, 1)
-	r1:started({ run = "r2", issue = second.issue.id, text = r1.chats[1].text })
-
-	-- Depth 2: auto-started run r2 files another follow-up -> blocked by depth cap!
-	local r2 = H.auto_start_run("r2", store, "r3")
-	local third = r2:tool("issue_create", { title = "Depth 3 follow-up" })
-	t.equal(third.run, nil, "depth 2 -> depth 3 must not auto-start")
-	t.equal(#r2.chats, 0, "no chat started when depth cap is reached")
-	t.contains(third.auto_start, "depth cap")
-	t.contains(third.line, "depth cap")
-	-- The issue itself is still created in Ready.
-	t.equal(listed(r2, third.issue.id).column, "ready")
-end)
-
-t.case("issue_create still succeeds and reports clearly if chats.start fails", function()
-	local run = t.run({
-		id = "r1",
-		chats = {
-			start = function()
-				error("no model is signed in", 0)
-			end,
-		},
-	})
-	local res = run:tool("issue_create", { title = "Still filed" })
-	t.equal(res.run, nil)
-	t.contains(res.auto_start, "was not started: no model is signed in")
-	t.equal(listed(run, res.issue.id).column, "ready")
-	t.equal(run.store["starting/" .. res.issue.id], nil)
+	local blocked = run:tool("issue_create", { title = "Profile the fix", blocked_by = { ready.issue.id } })
+	t.equal({ready.issue.column, blocked.issue.column}, {"ready", "blocked"})
+	for _, response in ipairs({ready, blocked}) do
+		local id = response.issue.id
+		t.equal(response.run, nil)
+		t.equal(run.store["starting/" .. id], nil)
+		t.equal(response.undo.forget, id)
+		t.equal(#listed(run, id).runs, 0)
+		local source
+		for _, link in ipairs(run:tool("issue_show", {id=id}).issue.links) do
+			if link.kind == "found_while" then
+				source = link.id
+			end
+		end
+		t.equal(source, original)
+	end
+	t.equal(#run.chats, 0)
+	t.equal(run:tool("issue_show", {}).issue.id, original)
 end)
 
 t.case("as heiko starts, a start left under way is dropped, and nothing else moves", function()

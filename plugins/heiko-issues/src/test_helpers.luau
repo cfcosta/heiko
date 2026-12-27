@@ -89,18 +89,6 @@ function H.pair(now_person, now_run)
 	return store, person, run
 end
 
-function H.auto_start_run(id, store, next_run)
-	return test_api().run({
-		id = id,
-		store = store,
-		chats = {
-			start = function(chat)
-				return { run = next_run, repo = chat.repo }
-			end,
-		},
-	})
-end
-
 function H.clone_json(value)
 	return json.decode(json.encode(value))
 end

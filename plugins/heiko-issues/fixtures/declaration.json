@@ -63,7 +63,7 @@
     },
     {
       "name": "issue_create",
-      "description": "Files a new persistent project issue and automatically starts a run for it when it is ready (unless blocked or the auto-start depth cap is reached). What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues and is not auto-started.",
+      "description": "File a persistent local issue. Work discovered during this session links back to its current issue. Use blocked_by for prerequisites and issue_dispatch to ask someone to start work.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
