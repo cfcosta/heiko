@@ -222,8 +222,6 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 		"inbox-land",
 		"run",
 		"ask",
-		"land",
-		"compare",
 		"pr",
 		"pr-opened",
 		"history",
@@ -233,26 +231,17 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 	end
 end)
 
-t.screen("ask, landing, and compare fit on desktop and phone", function(app)
+t.screen("ask screens fit on desktop and phone", function(app)
 	app:desktop()
 	local screens = {
 		"ask",
 		"ask-note",
 		"ask-review",
-		"land",
-		"land-repositories",
-		"compare",
 	}
 	for _, name in ipairs(screens) do
 		app:open(name)
 		app:assert_layout_clean()
 	end
-
-	-- Verify Compare shows Main and Fork sections clearly.
-	app:open("compare")
-	app:assert_text("Main")
-	app:assert_text("Fork")
-	app:assert_layout_clean()
 end)
 
 t.screen("phone issue detail opens and neighboring screens render without overflow", function(app)
@@ -266,7 +255,7 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	app:assert_route('Issue { issue: "is-14cd" }')
 	app:assert_layout_clean()
 
-	for _, name in ipairs({ "inbox", "runs", "ask", "land", "compare", "models", "plugins" }) do
+	for _, name in ipairs({ "inbox", "runs", "ask", "models", "plugins" }) do
 		app:open(name)
 		app:assert_layout_clean()
 	end

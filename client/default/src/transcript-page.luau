@@ -5,10 +5,8 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local transcript_text = require("./transcript-text")
 local transcript_tools = require("./transcript-tools")
-local run_fork = require("./run-fork")
 local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
-local vcs_landed = require("./vcs-landed")
 
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56
@@ -38,9 +36,6 @@ local function render_row(
 	local tools_state = if window and window.state and window.state.transcript_tools ~= nil
 		then window.state.transcript_tools
 		else window.transcript_tools
-	local fork_state = if window and window.state and window.state.run_fork ~= nil
-		then window.state.run_fork
-		else window.run_fork
 
 	if item.kind == "pending" then
 		return kit.caption("Loading message…")
@@ -98,26 +93,7 @@ local function render_row(
 		end
 		return kit.stack(lines, "none")
 	elseif item.kind == "turn_end" then
-		local checkpoint = run_fork.checkpoint_for_turn(fork_state, row.id, item.turn)
-		if checkpoint ~= nil then
-			return run_fork.render_checkpoint(checkpoint, nav)
-		end
-		local parts: { heiko.Piece } = {
-			kit.caption("Turn " .. tostring(item.turn) .. " ended"),
-		}
-		if item.can_fork then
-			table.insert(
-				parts,
-				ui.button(
-					item.fork_label,
-					{ kind = "transcript_fork", item = row.id, turn = item.turn },
-					"btn-fork"
-				)
-			)
-		else
-			table.insert(parts, kit.caption(item.fork_label))
-		end
-		return kit.row(parts, "small")
+		return kit.caption("Turn " .. tostring(item.turn) .. " ended")
 	elseif item.kind == "pictures" then
 		return kit.caption(string.format("%d image attachment(s)", item.count))
 	elseif item.kind == "anchor" then
@@ -269,10 +245,6 @@ local function render(
 	end
 	if state ~= nil and state.agent_panel ~= nil and #state.agent_panel.latest_events > 0 then
 		content = ui.with_header(agent_panel.render_events(state.agent_panel, window), content)
-	end
-	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
-	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
-		content = ui.with_header(vcs_landed.render(vcs_landed_view, window, nav, children), content)
 	end
 	if #status_items > 0 then
 		content = ui.with_header(kit.row(status_items, "small"), content)

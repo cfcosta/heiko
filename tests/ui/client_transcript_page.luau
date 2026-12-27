@@ -1,4 +1,4 @@
--- Ported bounded transcript window, streaming, fork action, run switching, and opt-in boundary.
+-- Ported bounded transcript window, streaming, run switching, and opt-in boundary.
 local heiko = require("heiko")
 local ui = require("ui")
 local fixtures = require("fixtures")
@@ -7,7 +7,7 @@ local setup_catalog = fixtures.seed_alpha
 local has_text = ui.has_text
 local t = heiko.test
 
-t.screen("client_transcript_page renders windowed items, streams updates, emits Fork, and survives resize", function(app)
+t.screen("client_transcript_page renders windowed items, streams updates, and survives resize", function(app)
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
@@ -57,22 +57,8 @@ t.screen("client_transcript_page renders windowed items, streams updates, emits 
 		},
 	})
 	t.equal(has_text(app, "Streamed assistant reply", 244), true, "streamed reply appears in transcript")
-	t.equal(has_text(app, "Fork here", 244), true, "turn checkpoint fork button renders")
+	t.equal(has_text(app, "Turn 1 ended", 244), true, "turn boundary renders")
 	app:assert_layout_clean()
-
-	-- Clicking Fork emits exact WorkspaceEvent::Fork for run-alpha turn 1.
-	app:take_events()
-	click_button(app, "Fork from turn 1", 244)
-	local events = app:take_events()
-	local forked = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Fork ~= nil then
-			forked = ev.Fork
-		end
-	end
-	t.equal(forked ~= nil, true, "clicking Fork here emits WorkspaceEvent::Fork")
-	t.equal(forked.run, "run-alpha", "Fork targets current run")
-	t.equal(forked.turn, 1, "Fork targets exact turn")
 
 	-- Resize across desktop and phone viewports without layout overflow.
 	app:resize(900, 640)
@@ -92,18 +78,18 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
-		id = "run-one",
-		title = "Run One",
-		project = "proj-a",
-		inbox_status = "waiting",
-		prompt = "Prompt unique to run one",
-	})
-	app:seed_run({
 		id = "run-two",
 		title = "Run Two",
 		project = "proj-a",
 		inbox_status = "waiting",
 		prompt = "Prompt unique to run two",
+	})
+	app:seed_run({
+		id = "run-one",
+		title = "Run One",
+		project = "proj-a",
+		inbox_status = "waiting",
+		prompt = "Prompt unique to run one",
 	})
 
 	-- Open run-one and verify its transcript item.

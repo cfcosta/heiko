@@ -42,13 +42,6 @@ use crate::{
 };
 
 #[derive(Copy, Clone)]
-enum ForkOp {
-    Retry,
-    Edit,
-    Dismiss,
-}
-
-#[derive(Copy, Clone)]
 enum LaunchOp {
     Retry,
     Edit,
@@ -93,11 +86,6 @@ pub(super) fn apply(
                 state.navigate_workspace(Route::PullRequest(run_id));
             }
         }
-        RunAction::RunHeaderFork => {
-            if active_run_id(state).is_some() {
-                state.apply(ShellAction::ForkActiveRun);
-            }
-        }
         RunAction::RunHeaderCancel => {
             let live_run = state.with_workspace(|ws| {
                 let Route::Run(_) = ws.route() else {
@@ -121,15 +109,6 @@ pub(super) fn apply(
             {
                 state.dismiss_run_alert();
             }
-        }
-        RunAction::RunHeaderRetryFork => {
-            apply_fork_intent(state, None, ForkOp::Retry);
-        }
-        RunAction::RunHeaderEditFork => {
-            apply_fork_intent(state, None, ForkOp::Edit);
-        }
-        RunAction::RunHeaderDismissFork => {
-            apply_fork_intent(state, None, ForkOp::Dismiss);
         }
 
         RunAction::RunSteerCancelRun { run } => {
@@ -155,19 +134,6 @@ pub(super) fn apply(
         }
         RunAction::RunSteerStartNewRun => {
             state.navigate_workspace(Route::NewRun);
-        }
-
-        RunAction::RunForkAt { turn } | RunAction::TranscriptFork { turn } => {
-            apply_fork_at(state, turn);
-        }
-        RunAction::RunForkRetry { request } => {
-            apply_fork_intent(state, Some(&request), ForkOp::Retry);
-        }
-        RunAction::RunForkEditDraft { request } => {
-            apply_fork_intent(state, Some(&request), ForkOp::Edit);
-        }
-        RunAction::RunForkDismiss { request } => {
-            apply_fork_intent(state, Some(&request), ForkOp::Dismiss);
         }
 
         RunAction::TranscriptSelect { item } => {
@@ -350,31 +316,6 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
     })
 }
 
-fn apply_fork_intent(
-    state: &mut RuneShellState,
-    expected_request: Option<&str>,
-    op: ForkOp,
-) {
-    let Some(run_id) = active_run_id(state) else {
-        return;
-    };
-    let ok = state.forks.get(run_id.0.as_ref()).is_some_and(|intent| {
-        intent.error.is_some()
-            && expected_request.is_none_or(|req| intent.request == req)
-            && (!matches!(op, ForkOp::Edit)
-                || !intent.prompt.is_empty()
-                || !intent.images.is_empty())
-    });
-    if !ok {
-        return;
-    }
-    match op {
-        ForkOp::Retry => state.retry_fork(run_id.0.as_ref()),
-        ForkOp::Edit => state.edit_fork(run_id.0.as_ref()),
-        ForkOp::Dismiss => state.dismiss_fork(run_id.0.as_ref()),
-    }
-}
-
 fn apply_new_run_launch(
     state: &mut RuneShellState,
     request: &str,
@@ -438,25 +379,6 @@ fn apply_steer_recovery(
         state.recover_pending_steer(run, steer_id);
     } else {
         state.dismiss_pending_steer(run, steer_id);
-    }
-}
-
-fn apply_fork_at(state: &mut RuneShellState, turn: u32) {
-    let allowed = state.with_workspace(|ws| {
-        let Route::Run(_) = ws.route() else {
-            return false;
-        };
-        let Some(run) = ws.selected_client_run().run() else {
-            return false;
-        };
-        run.items
-            .iter()
-            .any(|item| matches!(item, Item::TurnEnd { turn: t } if *t == turn))
-            && state.fork_action_status(run.id.0.as_ref()).is_none()
-            && !state.forks.contains_key(run.id.0.as_ref())
-    });
-    if allowed {
-        state.apply(ShellAction::ForkActiveRunAt(turn));
     }
 }
 

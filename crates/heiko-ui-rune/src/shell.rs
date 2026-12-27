@@ -169,7 +169,6 @@ fn active_route_title(s: &RuneShellState) -> String {
         Route::Issues { .. } => "Issues".to_owned(),
         Route::Issue { issue } => format!("Issues / {issue}"),
         Route::PullRequest(_) => "Review & ship".to_owned(),
-        Route::Compare { .. } => "Compare forks".to_owned(),
         Route::Plugin { plugin, page, .. } => {
             format_plugin_route_title(plugin, page)
         }

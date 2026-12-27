@@ -9,7 +9,6 @@ use heiko_agent::{
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::{Usage, UsageCost};
-use heiko_ui_data::diff::ChangeKind;
 use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
     pairing::{Computer, PairStep, Pairing, PairingUpdate, Progress},
@@ -25,10 +24,7 @@ use heiko_ui_state::{
     setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep},
     update::HostUpdate,
     view::{
-        BranchCode,
         ContextWindow,
-        FileChange,
-        FileStat,
         Limits,
         Origin,
         PlanField,
@@ -887,83 +883,6 @@ pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
     github_sign_in(ws, &host, signed_in());
     chatgpt_data(ws, &host, chatgpt(connected()));
     host
-}
-
-pub fn branch_code() -> BranchCode {
-    let stat = |path: &str, kind, added, removed| FileStat {
-        path: path.into(),
-        kind,
-        added,
-        removed,
-    };
-    let change = |s: FileStat, text: &str| FileChange {
-        stat: s,
-        lines: heiko_ui_data::diff::parse(text),
-        numbers: heiko_ui_data::diff::line_numbers(text),
-    };
-    BranchCode {
-        main: vec![
-            stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 18, 3),
-            stat(
-                "crates/heiko-ai/tests/retry_after.rs",
-                ChangeKind::Added,
-                42,
-                0,
-            ),
-        ],
-        fork: vec![
-            stat(
-                "crates/heiko-ai/src/ws/io/driver.rs",
-                ChangeKind::Modified,
-                9,
-                3,
-            ),
-            stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 6, 1),
-        ],
-        between: vec![
-            change(
-                stat(
-                    "crates/heiko-ai/src/retry.rs",
-                    ChangeKind::Modified,
-                    6,
-                    12,
-                ),
-                "@@ -27,4 +27,5 @@\n\
-                 \x20pub fn delay(&self, attempt: u32, hint: Option<Duration>) -> Duration {\n\
-                 -    hint.map(|wait| wait.min(self.max_delay))\n\
-                 -        .unwrap_or_else(|| self.base * attempt)\n\
-                 +    // Exponential backoff instead of honoring the server hint.\n\
-                 +    let _ = hint;\n\
-                 +    (self.base * 2u32.pow(attempt.min(6))).min(self.max_delay)\n\
-                 \x20}\n",
-            ),
-            change(
-                stat(
-                    "crates/heiko-ai/src/ws/io/driver.rs",
-                    ChangeKind::Modified,
-                    9,
-                    3,
-                ),
-                "@@ -129,3 +129,6 @@\n\
-                 \x20    async fn reconnect_loop(&mut self) {\n\
-                 -        self.rotate_at(deadline);\n\
-                 +        let mut backoff = Backoff::exponential(BASE, MAX);\n\
-                 +        while let Err(_) = self.reconnect().await {\n\
-                 +            sleep(backoff.next()).await;\n\
-                 +        }\n\
-                 \x20    }\n",
-            ),
-            change(
-                stat(
-                    "crates/heiko-ai/tests/retry_after.rs",
-                    ChangeKind::Removed,
-                    0,
-                    42,
-                ),
-                "@@ -1,4 +0,0 @@\n-#[test]\n-fn honors_seconds() {\n-    // ...\n-}\n",
-            ),
-        ],
-    }
 }
 
 pub const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];

@@ -70,13 +70,6 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 				)
 			)
 		end
-		table.insert(
-			secondary,
-			ui.style(
-				ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
-				{ variant = "ghost" }
-			)
-		)
 	end
 	if phone.cancellation == "available" then
 		table.insert(secondary, ui.style(ui.button("Cancel", kit.dispatch({ kind = "phone_nav", action = "cancel_run" }), "phone-cancel-run"), {variant = "danger"}))

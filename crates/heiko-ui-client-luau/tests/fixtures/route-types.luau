@@ -6,8 +6,8 @@ return ui.root {
 	render = function(window, nav, body)
 		local current = window.navigation.route
 		local title = "Routes"
-		if current.route == "compare" then
-			title = current.main .. ":" .. current.fork
+		if current.route == "run" then
+			title = current.run
 		end
 		return ui.stack({
 			ui.text(title),
@@ -17,7 +17,6 @@ return ui.root {
 			ui.button("New run", nav.go({route = "new_run"}), "new_run"),
 			ui.button("Runs", nav.go({route = "runs"}), "runs"),
 			ui.button("More", nav.go({route = "more"}), "more"),
-			ui.button("Compare", nav.go({route = "compare", main = "A", fork = "B"}), "compare"),
 			ui.button("History", nav.go({route = "history"}), "history"),
 			ui.button("Plugins", nav.go({route = "plugins"}), "plugins"),
 			ui.button("Setup welcome", nav.go({route = "setup", step = {kind = "welcome"}}), "setup_welcome"),

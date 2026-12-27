@@ -152,7 +152,6 @@ fn capture_transcript_page(
     run: &RunView,
 ) -> TranscriptPageState {
     let count = run.items.len();
-    let fork_status = state.fork_action_status(run.id.0.as_ref());
     let ended = run.ending.is_some();
     let follow_tail = state.transcript_follow_tail;
     let selected_item = state
@@ -179,7 +178,7 @@ fn capture_transcript_page(
             id,
             revision: String::new(),
             selected: row_selected,
-            item: project_page_row_kind(item, ended, fork_status),
+            item: project_page_row_kind(item, ended),
         });
     }
 
@@ -191,7 +190,6 @@ fn capture_transcript_page(
         &row_ids,
         follow_tail,
         selected_item,
-        fork_status,
         ended,
     ));
     for row in &mut rows {
@@ -210,11 +208,7 @@ fn capture_transcript_page(
     }
 }
 
-fn project_page_row_kind(
-    item: &Item,
-    ended: bool,
-    fork_status: Option<&str>,
-) -> TranscriptPageItem {
+fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
     match item {
         Item::User(body) => TranscriptPageItem::User {
             text: capped(body, MAX_TEXT_BYTES),
@@ -274,11 +268,7 @@ fn project_page_row_kind(
                 }
             }
         }
-        Item::TurnEnd { turn } => TranscriptPageItem::TurnEnd {
-            turn: *turn,
-            can_fork: fork_status.is_none(),
-            fork_label: fork_status.unwrap_or("Fork here").to_owned(),
-        },
+        Item::TurnEnd { turn } => TranscriptPageItem::TurnEnd { turn: *turn },
         Item::Pictures(pictures) => TranscriptPageItem::Pictures {
             count: pictures.len(),
         },

@@ -161,7 +161,6 @@ tagged!(Route, "route" {
     2 => NewRun = "new_run",
     3 => Runs = "runs",
     4 => More = "more",
-    5 => Compare = "compare" { 0 => main: String, 1 => fork: String },
     6 => History = "history",
     7 => Plugins = "plugins",
     8 => Setup = "setup" { 0 => step: SetupStep },

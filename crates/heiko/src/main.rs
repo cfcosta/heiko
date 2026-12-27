@@ -1843,12 +1843,6 @@ mod tests {
     #[test]
     fn wires_demo_open_steps_finished_and_centered_phone_preview() {
         for (screen, finished, steps, expected_route) in [
-            (
-                "compare",
-                true,
-                None,
-                Route::compare("retry-after", "backoff").slug(),
-            ),
             ("issues-board", false, None, Route::board().slug()),
             ("pr", true, None, Route::pull_request("retry-after").slug()),
             ("log", false, Some(0), Route::run_id("retry-after").slug()),

@@ -6,7 +6,7 @@ local families = {
 	Inbox = "inbox agents-home inbox-ask inbox-stopped inbox-move inbox-land inbox-pr inbox-issues inbox-server inbox-rule inbox-done",
 	More = "more",
 	Runs = "runs",
-	Run = "run land land-repositories agent background-commands ask ask-note ask-review outputs outputs-saved "
+	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "
 		.. "run-investigating "
 		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling "
 		.. "skill todo",
@@ -18,7 +18,6 @@ local families = {
 	Plugins = "plugins",
 	Models = "models models-not-ready models-cli-path",
 	Accounts = "accounts",
-	Compare = "compare",
 	NewRun = "new new-run",
 	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos new-project",
 	PullRequest = "pr ship-review pr-opened ship-draft ship-outdated ship-stale ship-ready",

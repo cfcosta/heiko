@@ -1,4 +1,4 @@
-//! Direct dispatch handlers for Review & ship and Compare forks.
+//! Direct dispatch handlers for Review & ship.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::ReviewCommand as ReviewDispatchEvent;
@@ -60,52 +60,7 @@ fn begin_ship(
     state.pending_workspace_events.push(event);
 }
 
-fn live_pair_valid(
-    state: &RuneShellState,
-    expected_main: &RunId,
-    expected_fork: &RunId,
-) -> bool {
-    if expected_main == expected_fork
-        || expected_main.0.is_empty()
-        || expected_fork.0.is_empty()
-    {
-        return false;
-    }
-    state.with_workspace(|ws| {
-        let Route::Compare { main, fork } = ws.route() else {
-            return false;
-        };
-        if main != expected_main || fork != expected_fork {
-            return false;
-        }
-        let is_active = |id: &RunId| {
-            ws.synced
-                .runs
-                .iter()
-                .any(|r| &r.id == id && r.ending.is_none())
-        };
-        is_active(expected_main) && is_active(expected_fork)
-    })
-}
-
-fn compare_keep(
-    state: &mut RuneShellState,
-    main_id: String,
-    fork_id: String,
-    keep_main: bool,
-) {
-    let main_id = RunId(main_id.into());
-    let fork_id = RunId(fork_id.into());
-    state.compare_drop_confirm = None;
-    if live_pair_valid(state, &main_id, &fork_id) {
-        let run = if keep_main { main_id } else { fork_id };
-        state
-            .pending_workspace_events
-            .push(WorkspaceEvent::KeepBranch { run });
-    }
-}
-
-/// Applies a Review & ship or Compare forks command.
+/// Applies a Review & ship command.
 pub(super) fn apply(state: &mut RuneShellState, event: ReviewDispatchEvent) {
     match event {
         ReviewDispatchEvent::ReviewSelectRepo { repo } => {
@@ -231,38 +186,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: ReviewDispatchEvent) {
                     WorkspaceEvent::MergePullRequest { run: run_id },
                 );
             }
-        }
-        ReviewDispatchEvent::CompareKeepMain { main_id, fork_id } => {
-            compare_keep(state, main_id, fork_id, true);
-        }
-        ReviewDispatchEvent::CompareKeepFork { main_id, fork_id } => {
-            compare_keep(state, main_id, fork_id, false);
-        }
-        ReviewDispatchEvent::CompareRequestDropFork { main_id, fork_id } => {
-            let main_id = RunId(main_id.into());
-            let fork_id = RunId(fork_id.into());
-            if live_pair_valid(state, &main_id, &fork_id) {
-                state.compare_drop_confirm = Some((main_id, fork_id));
-            }
-        }
-        ReviewDispatchEvent::CompareConfirmDropFork { main_id, fork_id } => {
-            let main_id = RunId(main_id.into());
-            let fork_id = RunId(fork_id.into());
-            let matched = state.compare_drop_confirm.as_ref()
-                == Some(&(main_id.clone(), fork_id.clone()));
-            state.compare_drop_confirm = None;
-            if matched && live_pair_valid(state, &main_id, &fork_id) {
-                state
-                    .pending_workspace_events
-                    .push(WorkspaceEvent::DropChild { run: fork_id });
-            }
-        }
-        ReviewDispatchEvent::CompareCancelDrop => {
-            state.compare_drop_confirm = None;
-        }
-        ReviewDispatchEvent::CompareBack => {
-            state.compare_drop_confirm = None;
-            state.update_workspace(|ws| ((), ws.go_back()));
         }
     }
 }

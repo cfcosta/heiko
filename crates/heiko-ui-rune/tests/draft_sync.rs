@@ -227,10 +227,10 @@ fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
     assert_eq!(root_d, root_p);
 }
 
-// ── Issue #55: Clear shared composer draft on submit, fork, and slash commands ──
+// ── Issue #55: Clear shared composer draft on submit and slash commands ──
 
 #[test]
-fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
+fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
     let mut desktop =
         make_workspace_runner(11, (1440.0, 900.0), &catalog, Route::NewRun);
@@ -311,13 +311,7 @@ fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
     }
     assert_eq!(desktop.state().composer_text(), "Fresh draft");
 
-    // 2. ForkActiveRun on Route::NewRun (no target run) is a no-op and must
-    // preserve the unsent draft.
-    desktop.state_mut().apply(ShellAction::ForkActiveRun);
-    assert_eq!(desktop.state().composer_text(), "Fresh draft");
-    assert!(desktop.state_mut().take_workspace_events().is_empty());
-
-    // 3. `/clear` slash command also emits a causal clear across peers.
+    // 2. `/clear` slash command also emits a causal clear across peers.
     desktop.set_composer("/clear");
     let _ = desktop.state_mut().take_workspace_events();
     desktop.click("composer-submit").expect("submit /clear");
@@ -336,65 +330,6 @@ fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
             .state_mut()
             .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 400);
     }
-    assert_eq!(phone.state().composer_text(), "");
-
-    // 3. ForkActiveRun on Route::Run also clears the shared run draft.
-    let run = make_waiting_run("r-fork", "Fork target", "hi");
-    desktop
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(Box::new(run.clone())), 450);
-    phone
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(Box::new(run)), 450);
-    desktop
-        .state_mut()
-        .navigate_workspace(Route::Run(AgentRunId("r-fork".into())));
-    phone
-        .state_mut()
-        .navigate_workspace(Route::Run(AgentRunId("r-fork".into())));
-    desktop.invalidate();
-    desktop.settle();
-    phone.invalidate();
-    phone.settle();
-    desktop.state_mut().take_workspace_events();
-    phone.state_mut().take_workspace_events();
-
-    desktop.click("composer-input").expect("focus run composer");
-    type_str(&mut desktop, "Fork branch prompt");
-    for delta in
-        extract_class_a_deltas(&desktop.state_mut().take_workspace_events())
-    {
-        phone
-            .state_mut()
-            .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 500);
-    }
-    assert_eq!(phone.state().composer_text(), "Fork branch prompt");
-
-    desktop.state_mut().apply(ShellAction::ForkActiveRun);
-    let fork_events = desktop.state_mut().take_workspace_events();
-    assert!(
-        has_causal_write(
-            &fork_events,
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.run.r-fork",
-            None,
-        ),
-        "ForkActiveRun must emit causal clear for draft.run.r-fork, got {fork_events:?}"
-    );
-    assert!(
-        fork_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Fork { run, prompt, .. }
-                if run.0.as_ref() == "r-fork" && prompt == "Fork branch prompt"
-        )),
-        "ForkActiveRun must emit WorkspaceEvent::Fork"
-    );
-    for delta in extract_class_a_deltas(&fork_events) {
-        phone
-            .state_mut()
-            .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 550);
-    }
-    assert_eq!(desktop.state().composer_text(), "");
     assert_eq!(phone.state().composer_text(), "");
 }
 
@@ -1249,7 +1184,7 @@ impl LiveDraftSyncModel {
     fn submit_or_clear(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
         let action_kind =
-            tc.draw(hegel::generators::integers::<u8>().max_value(2));
+            tc.draw(hegel::generators::integers::<u8>().max_value(1));
         let now = self.tick();
         let events = {
             let s = self.peer_mut(peer);
@@ -1269,10 +1204,6 @@ impl LiveDraftSyncModel {
                         );
                     }
                     evs
-                }
-                1 => {
-                    s.apply(ShellAction::ForkActiveRun);
-                    s.take_workspace_events()
                 }
                 _ => {
                     s.clear_composer_draft_in_workspace_at(now);

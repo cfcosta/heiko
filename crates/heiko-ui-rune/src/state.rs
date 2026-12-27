@@ -26,7 +26,6 @@ pub use heiko_ui_shell::{
 };
 pub(crate) use heiko_ui_shell::{
     ComposerSave,
-    ForkIntent,
     ShipPending,
     ShipRequest,
     WaitingInboxRun,
@@ -103,9 +102,6 @@ pub struct RuneShellState {
     pub fetched_trees: FetchedTreeCache,
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
-    /// The source run and request ID of the fork to open on completion.
-    pub(crate) pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
-    pub(crate) forks: HashMap<RunId, ForkIntent>,
     pub(crate) issue_edits: HashMap<
         (&'static str, String, String),
         crate::shell::luau_root::ui_dispatch::issues::PendingIssueEdit,
@@ -131,7 +127,7 @@ pub struct RuneShellState {
     /// Mutually exclusive inline popover above the prompt composer.
     pub composer_popover: ComposerPopover,
     slash_suggestions_dismissed: bool,
-    /// Selected reasoning effort for new/steered/forked runs.
+    /// Selected reasoning effort for new or steered runs.
     pub selected_effort: heiko_ui_state::models::Effort,
     pub selected_speed: Speed,
     /// Whether the Inspector's Events section is expanded.
@@ -155,15 +151,12 @@ pub struct RuneShellState {
     /// Per-run in-flight ship requests, last ship errors, and unsent draft edits.
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
-    /// Pending drop-fork confirmation on Compare forks (`(main_id, fork_id)`).
-    pub(crate) compare_drop_confirm:
-        Option<(heiko_agent::tool::RunId, heiko_agent::tool::RunId)>,
     /// In-flight or undelivered steering messages keyed by run ID.
     pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
     next_steer_id: u64,
     settled_steers: HashMap<RunId, HashSet<String>>,
     /// Most recent host alert, shown on the run that was on screen when it
-    /// came (a refused fork checkpoint, a message that could not be sent).
+    /// came (a message that could not be sent).
     pub run_alert: Option<RunAlert>,
     pub(crate) models_page_error: Option<&'static str>,
     pub(crate) open_model_selector: Option<String>,
@@ -279,8 +272,6 @@ impl RuneShellState {
             remote_connection: None,
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
-            pending_open_fork: None,
-            forks: HashMap::new(),
             issue_edits: HashMap::new(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
@@ -306,7 +297,6 @@ impl RuneShellState {
             expanded_cards: HashSet::new(),
             review_selected_repo: None,
             ship_requests: std::collections::BTreeMap::new(),
-            compare_drop_confirm: None,
             pending_steers: HashMap::new(),
             next_steer_id: 1,
             settled_steers: HashMap::new(),
@@ -826,38 +816,6 @@ impl RuneShellState {
                     message: message.clone(),
                 });
             }
-            HostUpdate::LaunchFailed { request, error } => {
-                if let Some(intent) = self
-                    .forks
-                    .values_mut()
-                    .find(|intent| &intent.request == request)
-                {
-                    intent.error = Some(error.clone());
-                    if self
-                        .pending_open_fork
-                        .as_ref()
-                        .is_some_and(|(_, _, id)| id == request)
-                    {
-                        self.pending_open_fork = None;
-                    }
-                }
-            }
-            HostUpdate::Run(view) => {
-                if let Some(request) = view.fork_request.as_ref() {
-                    self.forks.retain(|_, intent| &intent.request != request);
-                }
-                if self.pending_open_fork.as_ref().is_some_and(
-                    |(source, project, id)| {
-                        view.fork_request.as_ref() == Some(id)
-                            && self.with_workspace(|ws| {
-                                matches_fork_scope(ws, source, project)
-                            })
-                    },
-                ) {
-                    self.pending_open_fork = None;
-                    self.navigate_workspace(Route::Run(view.id.clone()));
-                }
-            }
             _ => {}
         }
         self.observe_ship_update(update);
@@ -933,11 +891,6 @@ impl RuneShellState {
         }
         if ws.route() != &Route::Models {
             self.models_page_error = None;
-        }
-        if self.pending_open_fork.as_ref().is_some_and(
-            |(source, project, _)| !matches_fork_scope(&ws, source, project),
-        ) {
-            self.pending_open_fork = None;
         }
         if self.transient_plugin_scope.as_ref().is_some_and(
             |(route, project)| {
@@ -1380,130 +1333,6 @@ impl RuneShellState {
         self.run_alert = None;
     }
 
-    pub(crate) fn keep_composing_on_fork_source(&mut self) {
-        if self
-            .pending_open_fork
-            .as_ref()
-            .is_some_and(|(source, _, _)| {
-                matches!(source, Route::Run(_))
-                    && self.with_workspace(|ws| ws.route() == source)
-            })
-        {
-            self.pending_open_fork = None;
-        }
-    }
-
-    pub(crate) fn fork_action_status(
-        &self,
-        source: &str,
-    ) -> Option<&'static str> {
-        self.forks.get(source).map(|intent| {
-            if intent.error.is_some() {
-                "Fork failed"
-            } else {
-                "Forking…"
-            }
-        })
-    }
-
-    fn fork_active_run(&mut self, turn: Option<u32>) {
-        let prompt = self.composer.text.trim().to_owned();
-        let Some(run) = self.with_workspace(|ws| ws.composer_target_run())
-        else {
-            return;
-        };
-        if self.forks.contains_key(run.0.as_ref()) {
-            return;
-        }
-        if !prompt.is_empty() {
-            self.clear_composer_draft_in_workspace();
-        }
-        let draft_key = self.active_draft_key();
-        let images = self.take_active_composer_images(draft_key.as_deref());
-        let intent = ForkIntent {
-            request: uuid::Uuid::new_v4().to_string(),
-            turn,
-            prompt,
-            model: self.active_model_choice(),
-            images,
-            error: None,
-        };
-        self.run_alert = None;
-        self.send_fork(run, intent);
-    }
-
-    fn send_fork(&mut self, run: heiko_agent::tool::RunId, intent: ForkIntent) {
-        let request = intent.request.clone();
-        self.pending_open_fork =
-            Some((Route::Run(run.clone()), None, request.clone()));
-        self.pending_workspace_events.push(WorkspaceEvent::Fork {
-            run: run.clone(),
-            turn: intent.turn,
-            request: Some(request),
-            prompt: intent.prompt.clone(),
-            model: intent.model.clone(),
-            images: intent
-                .images
-                .iter()
-                .cloned()
-                .map(ComposerImage::into_image_content)
-                .collect(),
-        });
-        self.forks.insert(run.0.to_string(), intent);
-    }
-
-    fn take_failed_fork(&mut self, source: &str) -> Option<ForkIntent> {
-        if self.forks.get(source)?.error.is_some() {
-            return self.forks.remove(source);
-        }
-        None
-    }
-
-    fn is_on_run_route(&self, run_id: &str) -> bool {
-        self.with_workspace(|ws| {
-            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == run_id)
-        })
-    }
-
-    pub(crate) fn retry_fork(&mut self, source: &str) {
-        if !self.is_on_run_route(source) {
-            return;
-        }
-        if let Some(mut intent) = self.take_failed_fork(source) {
-            intent.request = uuid::Uuid::new_v4().to_string();
-            intent.error = None;
-            self.send_fork(heiko_agent::tool::RunId(source.into()), intent);
-            if !self.composer.text.is_empty()
-                || self.has_active_composer_images()
-            {
-                self.keep_composing_on_fork_source();
-            }
-        }
-    }
-
-    pub(crate) fn edit_fork(&mut self, source: &str) {
-        if !self.is_on_run_route(source) {
-            return;
-        }
-        if let Some(intent) = self.take_failed_fork(source) {
-            if !intent.prompt.is_empty() {
-                let mut text = self.composer.text.clone();
-                if !text.is_empty() {
-                    text.push_str("\n\n");
-                }
-                text.push_str(&intent.prompt);
-                self.set_composer_text(text);
-            }
-            for image in intent.images {
-                self.push_composer_image_to_active_draft(image);
-            }
-        }
-    }
-
-    pub(crate) fn dismiss_fork(&mut self, source: &str) {
-        self.take_failed_fork(source);
-    }
-
     /// Selects a project in the workspace.
     pub fn select_workspace_project(&mut self, id: &ProjectId) {
         self.update_workspace(|ws| {
@@ -1821,7 +1650,6 @@ impl RuneShellState {
                 if prompt.is_empty() && !self.has_active_composer_images() {
                     return;
                 }
-                self.keep_composing_on_fork_source();
                 if let Some(rest) = prompt.strip_prefix('/') {
                     let command = rest
                         .split(char::is_whitespace)
@@ -1936,7 +1764,6 @@ impl RuneShellState {
             }
             ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
-                self.keep_composing_on_fork_source();
                 self.push_composer_image_to_active_draft(image);
             }
             ShellAction::RemoveComposerImage(idx) => {
@@ -1958,9 +1785,7 @@ impl RuneShellState {
                         false
                     }
                 };
-                if removed {
-                    self.keep_composing_on_fork_source();
-                }
+                if removed {}
             }
             ShellAction::ApplySlashCommand(cmd) => {
                 self.dismiss_slash_suggestions();
@@ -1979,12 +1804,6 @@ impl RuneShellState {
                 {
                     self.stop_run(&run);
                 }
-            }
-            ShellAction::ForkActiveRun => {
-                self.fork_active_run(None);
-            }
-            ShellAction::ForkActiveRunAt(turn) => {
-                self.fork_active_run(Some(turn));
             }
             ShellAction::ActivateModel(model_id) => {
                 self.request_default_model(&model_id, None);
@@ -2370,8 +2189,6 @@ impl RuneShellState {
 
     /// Deterministic-clock variant of [`Self::sync_composer_edit_to_workspace`].
     pub fn sync_composer_edit_to_workspace_at(&mut self, now_nanos: u64) {
-        self.keep_composing_on_fork_source();
-
         let text = self.composer.text.clone();
         self.emit_workspace_event(|ws| {
             ws.fields.composer.set_text(text);
@@ -2877,9 +2694,7 @@ impl RuneShellState {
         let mut store = std::mem::take(&mut self.draft_media);
         let pasted = store.complete_paste(self, &target, content).is_ok();
         self.draft_media = store;
-        if pasted {
-            self.keep_composing_on_fork_source();
-        }
+        if pasted {}
         pasted
     }
 
@@ -2933,17 +2748,6 @@ impl RuneShellState {
             .map(std::mem::take)
             .unwrap_or_default()
     }
-}
-
-fn matches_fork_scope(
-    ws: &HeadlessWorkspace,
-    source: &Route,
-    project: &Option<ProjectId>,
-) -> bool {
-    ws.route() == source
-        && project.as_ref().is_none_or(|project| {
-            ws.active_project_id().as_ref() == Some(project)
-        })
 }
 
 fn plugin_fetch_event(

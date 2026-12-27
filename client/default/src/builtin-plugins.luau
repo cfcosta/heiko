@@ -115,10 +115,6 @@ local function register_routes()
 		return require("./issue-detail")
 	end))
 
-	state_route("compare-forks", "Compare forks", nil, "compare_forks", nil, page(function()
-		return require("./compare-forks")
-	end))
-
 	state_route("phones-management", "Phones", "heiko-phones", "phones_management", nil, page(function()
 		return require("./phones-management")
 	end))

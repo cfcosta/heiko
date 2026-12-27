@@ -207,7 +207,7 @@ t.screen("sidebar renders Issues exactly once and Phones opens desktop heiko-pho
 	app:assert_layout_clean()
 end)
 
-t.screen("sidebar runs tree only nests real child/fork runs, never unrelated runs in same project", function(app)
+t.screen("independent runs have equal indentation in the sidebar", function(app)
 	app:fresh()
 	app:seed_catalog({
 		signed_in = true,
@@ -249,49 +249,6 @@ t.screen("sidebar runs tree only nests real child/fork runs, never unrelated run
 	local issue = rail_button(app, "Test project issue creation")
 	t.equal(orig ~= nil and issue ~= nil, true, "both independent runs render in sidebar")
 	t.equal(orig.x, issue.x, "unrelated runs in same project share the same x (not nested as parent/child)")
-end)
-
-t.screen("sidebar run branches collapse independently without navigating", function(app)
-	app:fresh()
-	app:seed_catalog({
-		signed_in = true,
-		projects = { { id = "p-1", name = "Demo Project" } },
-	})
-	for _, run in ipairs({
-		{ id = "main-a", title = "First run" },
-		{ id = "fork-a", title = "First fork", forked_from = "main-a" },
-		{ id = "main-b", title = "Second run" },
-		{ id = "fork-b", title = "Second fork", forked_from = "main-b" },
-		{ id = "standalone", title = "Standalone run" },
-	}) do
-		run.project = "p-1"
-		app:seed_run(run)
-	end
-	app:resize(1440, 1400)
-	app:open("inbox")
-	t.equal(rail_button(app, "First fork") ~= nil, true, "First fork is visible")
-	t.equal(rail_button(app, "Second fork") ~= nil, true, "Second fork is visible")
-	t.equal(rail_button(app, "Collapse runs under Standalone run"), nil, "a leaf has no disclosure")
-
-	click_rail_button(app, "First fork")
-	local open_run = app:route()
-	click_rail_button(app, "Collapse runs under First run")
-	t.equal(app:route(), open_run, "collapsing leaves the open run on screen")
-	t.equal(rail_button(app, "First fork"), nil, "the collapsed fork is hidden")
-	t.equal(rail_button(app, "Second fork") ~= nil, true, "Second fork remains visible")
-	click_rail_button(app, "First run")
-	app:assert_route('Run(RunId("main-a"))')
-	t.equal(rail_button(app, "First fork"), nil, "navigating does not expand the branch")
-	app:assert_layout_clean()
-
-	app:phone()
-	ui.click_button(app, "More")
-	t.equal(ui.find_button(app, "Close menu") ~= nil, true, "phone drawer opens")
-	t.equal(ui.find_button(app, "First fork"), nil, "the drawer shares the collapse state")
-	ui.click_button(app, "Expand runs under First run")
-	t.equal(ui.find_button(app, "First fork") ~= nil, true, "expanding reveals First fork")
-	t.equal(ui.find_button(app, "Second fork") ~= nil, true, "Second fork stays visible")
-	app:assert_layout_clean()
 end)
 
 t.screen("history rows navigate to the clicked run", function(app)

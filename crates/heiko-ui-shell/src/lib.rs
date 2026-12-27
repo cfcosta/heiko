@@ -28,7 +28,6 @@ pub use types::{
     ComposerSave,
     DesktopAction,
     FetchedTreeCache,
-    ForkIntent,
     PendingSteer,
     PrInput,
     ResolvedInboxItem,

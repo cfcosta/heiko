@@ -4,7 +4,6 @@ local heiko = require("@heiko")
 local review_draft = require("./review-draft")
 local review_merge = require("./review-merge")
 local review_open = require("./review-open")
-local vcs_landed = require("./vcs-landed")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
@@ -245,10 +244,6 @@ local function render(
 		table.insert(main_items, review_draft.render(review_draft_state, nav, children, window))
 	end
 
-	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
-	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
-		table.insert(main_items, vcs_landed.render(vcs_landed_view, window, nav, children))
-	end
 
 	local rail_items: { heiko.Piece } = {}
 

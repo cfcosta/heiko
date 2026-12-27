@@ -35,10 +35,6 @@ pub enum Route {
     /// The rest of a phone's places: History, Plugins, Models and what
     /// plugins list everywhere.
     More,
-    Compare {
-        main: RunId,
-        fork: RunId,
-    },
     History,
     Plugins,
     /// Onboarding: a model, plugins' steps, repositories, the first run.
@@ -133,14 +129,6 @@ impl Route {
         Self::PullRequest(RunId(id.into().into()))
     }
 
-    /// A compare-forks screen by string run ids.
-    pub fn compare(main: impl Into<String>, fork: impl Into<String>) -> Self {
-        Self::Compare {
-            main: RunId(main.into().into()),
-            fork: RunId(fork.into().into()),
-        }
-    }
-
     /// A plugin page route with empty params.
     pub fn plugin_page(
         plugin: impl Into<String>,
@@ -170,12 +158,6 @@ impl Route {
         {
             let id = id.trim();
             return (!id.is_empty()).then(|| Self::pull_request(id));
-        }
-        if let Some(pair) = trimmed.strip_prefix("compare:") {
-            let (main, fork) = pair.split_once("..")?;
-            let (main, fork) = (main.trim(), fork.trim());
-            return (!main.is_empty() && !fork.is_empty())
-                .then(|| Self::compare(main, fork));
         }
         if let Some(rest) = trimmed.strip_prefix("plugin:") {
             let (plugin, page) = rest.split_once('/').unwrap_or((rest, ""));
@@ -211,9 +193,6 @@ impl Route {
             Self::NewRun => "new_run".to_owned(),
             Self::Run(id) => format!("run:{}", id.0),
             Self::PullRequest(id) => format!("pull_request:{}", id.0),
-            Self::Compare { main, fork } => {
-                format!("compare:{}..{}", main.0, fork.0)
-            }
             Self::Plugin { plugin, page, .. } => {
                 if page.is_empty() {
                     format!("plugin:{plugin}")
@@ -275,7 +254,6 @@ impl Route {
     pub fn run(&self) -> Option<&RunId> {
         match self {
             Self::Run(run) | Self::PullRequest(run) => Some(run),
-            Self::Compare { main, .. } => Some(main),
             _ => None,
         }
     }
@@ -345,7 +323,6 @@ impl Route {
             Self::NewRun => "New run",
             Self::Runs => "Runs",
             Self::More => "More",
-            Self::Compare { .. } => "Compare forks",
             Self::History => "History",
             Self::Plugins => "Plugins",
             Self::Setup(step) => step.title(),
@@ -406,10 +383,6 @@ impl From<&Route> for client::Route {
             Route::NewRun => Self::NewRun,
             Route::Runs => Self::Runs,
             Route::More => Self::More,
-            Route::Compare { main, fork } => Self::Compare {
-                main: main.0.to_string(),
-                fork: fork.0.to_string(),
-            },
             Route::History => Self::History,
             Route::Plugins => Self::Plugins,
             Route::Setup(step) => Self::Setup {
@@ -504,10 +477,6 @@ impl Route {
             client::Route::NewRun => Self::NewRun,
             client::Route::Runs => Self::Runs,
             client::Route::More => Self::More,
-            client::Route::Compare { main, fork } => Self::Compare {
-                main: run_id(main, "main")?,
-                fork: run_id(fork, "fork")?,
-            },
             client::Route::History => Self::History,
             client::Route::Plugins => Self::Plugins,
             client::Route::Setup { step } => Self::Setup(match step {
@@ -606,7 +575,6 @@ mod tests {
         let suffix = tc.draw(gs::integers::<u64>());
         let identifier = format!("réunion-中-{suffix}");
         let run = RunId(identifier.clone().into());
-        let fork = RunId(format!("{identifier}-fork").into());
         let item = tc.draw(gs::booleans()).then(|| identifier.clone());
         let column = tc.draw(gs::booleans()).then(|| "未完了".to_owned());
         let mut routes = vec![
@@ -618,10 +586,6 @@ mod tests {
             Route::NewRun,
             Route::Runs,
             Route::More,
-            Route::Compare {
-                main: run.clone(),
-                fork,
-            },
             Route::History,
             Route::Plugins,
             Route::PullRequest(run),
@@ -694,10 +658,6 @@ mod tests {
             );
         }
         for (wire, path) in [
-            (
-                r#"{"route":"compare","main":"valid","fork":"\u0000"}"#,
-                "fork",
-            ),
             (r#"{"route":"inbox","done":true,"item":"  "}"#, "item"),
             (
                 r#"{"route":"setup","step":{"kind":"plugin","package":"forge","step":"unknown"}}"#,

@@ -91,7 +91,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			ui.stack({
 				kit.title("Coding agents on your repositories"),
 				ui.style(
-					ui.text("heiko runs agents on the repositories you choose. Every turn is a change you can go back to, fork or compare."),
+					ui.text("Give agents work, review changes and open pull requests."),
 					{ text = "body" }
 				),
 				ui.style(

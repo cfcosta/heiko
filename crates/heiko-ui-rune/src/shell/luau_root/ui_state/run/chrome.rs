@@ -1,7 +1,5 @@
 //! Direct-bridge `window.state` projections for `new_run`, `run_chrome`,
-//! `run_steer`, and `run_fork`.
-
-use std::collections::BTreeSet;
+//! `run_steer`.
 
 use heiko_ui_client::bridge::state::run::{
     LaunchStatusView,
@@ -13,10 +11,6 @@ use heiko_ui_client::bridge::state::run::{
     RunAlertView,
     RunChromeState,
     RunEndedView,
-    RunForkCheckpoint,
-    RunForkFailureDetail,
-    RunForkFailureSummary,
-    RunForkState,
     RunSteerState,
     SteerDeliveryView,
 };
@@ -24,16 +18,10 @@ use heiko_ui_state::{
     launch::LaunchState,
     route::Route,
     run_display::RunDisplay,
-    view::{Item, Origin},
 };
 use serde_json::{Map, Value};
 
-use super::{
-    super::insert_opt,
-    ended_bar_for,
-    logical_item_id,
-    unique_item_id,
-};
+use super::{super::insert_opt, ended_bar_for};
 use crate::{
     RuneShellState,
     shell::luau_root::{
@@ -55,7 +43,6 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
     insert_opt(map, "new_run", capture_new_run(state));
     insert_opt(map, "run_chrome", capture_run_chrome(state));
     insert_opt(map, "run_steer", capture_run_steer(state));
-    insert_opt(map, "run_fork", capture_run_fork(state));
 }
 
 fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
@@ -204,10 +191,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
         let can_cancel = run.status.is_live();
         let cancelling =
             can_cancel && state.cancelling_runs.contains(run.id.0.as_ref());
-        let fork_origin = match &run.origin {
-            Origin::Fork { turn, .. } => Some(*turn),
-            Origin::Root | Origin::SubAgent { .. } => None,
-        };
         let pr = workspace.synced.pull_requests.get(&run.id);
         let review = crate::shell::luau_root::ui_state::review::review_chrome(
             run,
@@ -222,16 +205,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
                 title: alert.title.clone(),
                 message: alert.message.clone(),
             });
-        let fork_failure =
-            state.forks.get(run.id.0.as_ref()).and_then(|intent| {
-                let error = intent.error.as_deref()?;
-                Some(RunForkFailureSummary {
-                    error: error.to_owned(),
-                    prompt: intent.prompt.clone(),
-                    can_edit: !intent.prompt.is_empty()
-                        || !intent.images.is_empty(),
-                })
-            });
         let revision = digest((
             project_id,
             &project_label,
@@ -240,7 +213,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             &run.title,
             can_cancel,
             cancelling,
-            fork_origin,
         ));
         Some(RunChromeState {
             revision,
@@ -250,10 +222,8 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             title: run.title.clone(),
             can_cancel,
             cancelling,
-            fork_origin,
             review,
             alert,
-            fork_failure,
         })
     })
 }
@@ -353,88 +323,6 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
             cancelling,
             pending,
             ended,
-        })
-    })
-}
-
-fn capture_run_fork(state: &RuneShellState) -> Option<RunForkState> {
-    state.with_workspace(|workspace| {
-        let Route::Run(_) = workspace.route() else {
-            return None;
-        };
-        let run = workspace.selected_client_run().run()?;
-        let project = workspace.active_project_id();
-        let project_id = project.as_ref().map(|id| id.as_str());
-
-        let status_label = state
-            .fork_action_status(run.id.0.as_ref())
-            .map(str::to_owned);
-        let (pending_request, failure) =
-            match state.forks.get(run.id.0.as_ref()) {
-                Some(intent) if intent.error.is_none() => {
-                    (Some(intent.request.clone()), None)
-                }
-                Some(intent) => {
-                    let error = intent.error.as_deref().unwrap_or_default();
-                    (
-                        None,
-                        Some(RunForkFailureDetail {
-                            request: intent.request.clone(),
-                            turn: intent.turn,
-                            error: capped(error, MAX_TEXT_BYTES),
-                            prompt: capped(&intent.prompt, MAX_TEXT_BYTES),
-                            can_edit: !intent.prompt.is_empty()
-                                || !intent.images.is_empty(),
-                        }),
-                    )
-                }
-                None => (None, None),
-            };
-
-        let can_fork = status_label.is_none()
-            && pending_request.is_none()
-            && failure.is_none();
-        let label = status_label
-            .clone()
-            .unwrap_or_else(|| "Fork here".to_owned());
-
-        let mut seen_ids = BTreeSet::new();
-        let mut checkpoint_positions = Vec::new();
-        for (index, item) in run.items.iter().enumerate() {
-            let Item::TurnEnd { turn } = item else {
-                continue;
-            };
-            let id =
-                unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
-            checkpoint_positions.push((index, id, *turn));
-        }
-
-        let revision = digest((
-            project_id,
-            run.id.0.as_ref(),
-            &status_label,
-            &pending_request,
-            &checkpoint_positions,
-            failure.is_some(),
-        ));
-        let checkpoints = checkpoint_positions
-            .into_iter()
-            .map(|(_, id, turn)| RunForkCheckpoint {
-                id,
-                revision: revision.clone(),
-                turn,
-                can_fork,
-                label: label.clone(),
-            })
-            .collect();
-
-        Some(RunForkState {
-            run: run.id.0.to_string(),
-            revision,
-            status_label,
-            pending_request,
-            checkpoints,
-            failure,
         })
     })
 }

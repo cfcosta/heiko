@@ -746,7 +746,6 @@ fn draw_composer(
                             if let Some(att_id) = draft_att_id.as_deref() {
                                 if state.draft_media.remove(&remove_key, att_id)
                                 {
-                                    state.keep_composing_on_fork_source();
                                 }
                             } else {
                                 state.apply(ShellAction::RemoveComposerImage(

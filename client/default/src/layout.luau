@@ -24,7 +24,6 @@ local BEFORE_WORK_ROUTES: { RouteMatcher } = {
 
 local AFTER_WORK_ROUTES: { RouteMatcher } = {
 	{ id = "issue-detail", active = function(_, s) return s ~= nil and s.issue_detail ~= nil end },
-	{ id = "compare-forks", active = function(_, s) return s ~= nil and s.compare_forks ~= nil end },
 	{ id = "phones-management", active = function(_, s) return s ~= nil and s.phones_management ~= nil end },
 	{
 		id = "decide-settings",

@@ -1,4 +1,4 @@
--- Plan approval, pull requests, landing, and branch comparison.
+-- Plan approval, pull requests.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -66,61 +66,6 @@ t.screen("opened pull request screen shows checks and opens GitHub URL", functio
 	app:open("pr-opened")
 	t.equal(ui.find_button(app, "Open on GitHub") ~= nil, true, "Open on GitHub button is visible on phone")
 	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
-	app:assert_layout_clean()
-end)
-
-t.screen("compare screen renders Main and Fork cards and emits branch decision events", function(app)
-	app:desktop()
-	app:open("compare")
-	app:assert_text("Main")
-	app:assert_text("Fork")
-	t.equal(ui.find_button(app, "Keep main") ~= nil, true, "Keep main button is visible")
-	t.equal(ui.find_button(app, "Keep fork") ~= nil, true, "Keep fork button is visible")
-	t.equal(ui.find_button(app, "Drop fork") ~= nil, true, "Drop fork button is visible")
-	app:assert_layout_clean()
-
-	app:take_events()
-	ui.click_button(app, "Keep main")
-	local main_events = app:take_events()
-	local kept_main = nil
-	for _, ev in ipairs(main_events) do
-		if type(ev) == "table" and ev.KeepBranch ~= nil then
-			kept_main = ev.KeepBranch
-		end
-	end
-	t.equal(kept_main ~= nil, true, "Keep main emits WorkspaceEvent::KeepBranch")
-	t.equal(kept_main.run, "retry-after", "Keep main targets main_id")
-
-	ui.click_button(app, "Keep fork")
-	local fork_events = app:take_events()
-	local kept_fork = nil
-	for _, ev in ipairs(fork_events) do
-		if type(ev) == "table" and ev.KeepBranch ~= nil then
-			kept_fork = ev.KeepBranch
-		end
-	end
-	t.equal(kept_fork ~= nil, true, "Keep fork emits WorkspaceEvent::KeepBranch")
-	t.equal(kept_fork.run ~= "retry-after", true, "Keep fork targets fork_id")
-
-	ui.click_button(app, "Drop fork")
-	app:assert_text("Drop fork branch? Main branch will remain untouched.")
-	ui.click_button(app, "Confirm drop fork")
-	local drop_events = app:take_events()
-	local dropped = nil
-	for _, ev in ipairs(drop_events) do
-		if type(ev) == "table" and ev.DropChild ~= nil then
-			dropped = ev.DropChild
-		end
-	end
-	t.equal(dropped ~= nil, true, "Drop fork emits WorkspaceEvent::DropChild")
-	t.equal(dropped.run, kept_fork.run, "Drop fork targets fork_id")
-	app:assert_layout_clean()
-
-	app:phone()
-	app:open("compare")
-	t.equal(ui.find_button(app, "Keep main") ~= nil, true, "Keep main button is visible on phone")
-	t.equal(ui.find_button(app, "Keep fork") ~= nil, true, "Keep fork button is visible on phone")
-	t.equal(ui.find_button(app, "Drop fork") ~= nil, true, "Drop fork button is visible on phone")
 	app:assert_layout_clean()
 end)
 

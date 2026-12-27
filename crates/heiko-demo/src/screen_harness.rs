@@ -1434,12 +1434,6 @@ fn build_seeded_run(
     } else if let Some(project) = spec["project"].as_str() {
         view.project = project.into();
     }
-    if let Some(parent) = spec["forked_from"].as_str() {
-        view = view.with_origin(heiko_ui_state::view::Origin::Fork {
-            from: heiko_agent::tool::RunId(parent.into()),
-            turn: 1,
-        });
-    }
     if matches!(spec["inbox_status"].as_str(), Some("waiting" | "done")) {
         view.status = heiko_ui_state::view::RunStatus::Finished(
             heiko_agent::event::StopReason::Stop,
@@ -1451,7 +1445,6 @@ fn build_seeded_run(
             ..Default::default()
         });
     }
-    view.fork_request = spec["request"].as_str().map(str::to_owned);
     if !spec["ending"].is_null() {
         view.ending = serde_json::from_value(spec["ending"].clone())
             .map_err(|err| format!("invalid seed_run ending: {err}"))?;

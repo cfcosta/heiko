@@ -36,18 +36,18 @@ t.screen("client_run_header updates title and review state, activates review, an
 
 	-- Seed target run (done -> review eligible) and an unrelated run.
 	app:seed_run({
-		id = "run-a",
-		title = "Initial alpha run",
-		project = "proj-a",
-		inbox_status = "waiting",
-		prompt = "Long transcript prompt content",
-	})
-	app:seed_run({
 		id = "run-b",
 		title = "Unrelated beta run",
 		project = "proj-a",
 		inbox_status = "waiting",
 		prompt = "Other prompt",
+	})
+	app:seed_run({
+		id = "run-a",
+		title = "Initial alpha run",
+		project = "proj-a",
+		inbox_status = "waiting",
+		prompt = "Long transcript prompt content",
 	})
 
 	-- Open run-a via inbox preview -> Open the run.
@@ -56,8 +56,8 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:assert_route('Run(RunId("run-a"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 
-	-- Branch and title render once in the main pane (no duplicate header from body).
-	t.equal(count_text(app, "main", 244), 1, "branch renders once in client run header")
+	-- Owner and title render once in the main pane (no duplicate header from body).
+	t.equal(count_text(app, "Alpha", 244), 1, "owner renders once in client run header")
 	assert_title_once(app, "Initial alpha run", "title renders once in client run header")
 	t.equal(has_text(app, "Push", 244), true, "finished run offers review")
 	t.equal(has_text(app, "Ready for review", 244), true, "initial review stage is shown")
@@ -102,7 +102,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	t.equal(#app:take_events(), 0, "review navigation emits no stray workspace events")
 end)
 
-t.screen("client_run_header clears review on replacement or unavailability, supports Back, alerts, fork origin, and opt-in boundary", function(app)
+t.screen("client_run_header clears review on replacement or unavailability, supports Back, alerts, and opt-in boundary", function(app)
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
@@ -110,17 +110,15 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
-		id = "run-forked",
-		title = "Forked work",
+		id = "run-waiting",
+		title = "Waiting work",
 		project = "proj-a",
-		forked_from = "run-root",
 		inbox_status = "waiting",
-		prompt = "Fork prompt",
+		prompt = "Waiting prompt",
 	})
-	click_button(app, "Forked work", 244)
+	click_button(app, "Waiting work", 244)
 	click_button(app, "Open the run", 244)
-	app:assert_route('Run(RunId("run-forked"))')
-	t.equal(has_text(app, "Forked from turn 1", 244), true, "fork origin renders in header")
+	app:assert_route('Run(RunId("run-waiting"))')
 
 	-- Deliver a run alert and dismiss it through the client binding.
 	app:host_update({ Alert = { title = "Delivery warning", message = "Host unreachable" } })

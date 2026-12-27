@@ -95,7 +95,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ensure_retry_after(ws);
         nav(ws, Route::Active);
     }),
-    ("land", open_land),
     ("land-repositories", |ws, _| {
         nav(ws, Route::Run(rid("rotation-jitter")))
     }),
@@ -155,7 +154,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         nav(ws, Route::Models);
         nav(ws, Route::Accounts);
     }),
-    ("compare", open_compare),
     ("new", open_new_run),
     ("new-run", open_new_run),
     // Memory & Constitution & Suggestions & MCP & Skills
@@ -402,32 +400,6 @@ fn open_issues_board(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 
 fn open_welcome(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     setup_at(ws, SetupStep::Welcome);
-}
-
-fn open_land(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    let run = fork_id();
-    nav(ws, Route::Run(run.clone()));
-    let _ = ws.apply(
-        &HostUpdate::LandingPreview {
-            run,
-            preview: Ok(landing_preview(true)),
-        },
-        0,
-    );
-}
-
-fn open_compare(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    ensure_retry_after(ws);
-    let (main, fork) = (run_id(), fork_id());
-    let _ = ws.apply(
-        &HostUpdate::BranchCode {
-            main: main.clone(),
-            fork: fork.clone(),
-            code: heiko_ui_state::view::CodeState::Ready(branch_code()),
-        },
-        0,
-    );
-    nav(ws, Route::Compare { main, fork });
 }
 
 fn open_mcp_add(ws: &mut HeadlessWorkspace, _: &DemoHost) {

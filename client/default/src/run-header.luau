@@ -1,7 +1,6 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
-local run_fork = require("./run-fork")
 local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
 local mcp_contributions = require("./mcp-contributions")
@@ -66,13 +65,6 @@ local function render(
 				)
 			)
 		end
-		table.insert(
-			action_parts,
-			ui.style(
-				ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
-				{ variant = "ghost" }
-			)
-		)
 		if chrome.can_cancel then
 			if chrome.cancelling then
 				table.insert(
@@ -105,13 +97,6 @@ local function render(
 				ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
 			)
 		end
-	end
-
-	if chrome.fork_origin ~= nil then
-		table.insert(
-			items,
-			kit.caption("Forked from turn " .. tostring(chrome.fork_origin))
-		)
 	end
 
 	for _, slot in window.slots do
@@ -164,33 +149,6 @@ local function render(
 	local plugin_banners = children["native/run-banners"]
 	local show_plugin_banners = plugin_banners ~= nil
 		and (not phone_chrome or phone_nav.has_run_banners == true)
-
-	local fork_state = if window and window.state and window.state.run_fork ~= nil
-		then window.state.run_fork
-		else window.run_fork
-	local fork_failure = chrome.fork_failure
-	if fork_state ~= nil then
-		if fork_state.failure ~= nil then
-			table.insert(items, run_fork.render_failure(fork_state.failure, navigation))
-		end
-	elseif fork_failure ~= nil then
-		local detail: { heiko.Piece } = {
-			kit.body("Could not fork the run", "bad"),
-			kit.caption(fork_failure.error),
-		}
-		if type(fork_failure.prompt) == "string" and #fork_failure.prompt > 0 then
-			table.insert(detail, kit.caption(fork_failure.prompt))
-		end
-		local controls: { heiko.Piece } = {
-			ui.button("Retry", { kind = "run_header_retry_fork" }, "fork-retry-btn"),
-		}
-		if fork_failure.can_edit then
-			table.insert(controls, ui.button("Edit draft", { kind = "run_header_edit_fork" }, "fork-edit-btn"))
-		end
-		table.insert(controls, ui.button("Dismiss", { kind = "run_header_dismiss_fork" }, "fork-dismiss-btn"))
-		table.insert(detail, kit.row(controls, "small"))
-		table.insert(items, kit.stack(detail, "small"))
-	end
 
 	if #items == 0 then
 		if show_plugin_banners then

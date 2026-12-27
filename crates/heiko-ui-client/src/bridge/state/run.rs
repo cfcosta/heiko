@@ -1,5 +1,5 @@
 //! Typed bridge state structs for Run, Transcript, Inspector, and Composer
-//! screens (`new_run`, `run_chrome`, `run_steer`, `run_fork`,
+//! screens (`new_run`, `run_chrome`, `run_steer`,
 //! `transcript_page`, `transcript_text`, `transcript_tools`, `inspector`,
 //! `composer_submit`, `composer_context`, `composer_media`, `composer_model`,
 //! and `composer_slash`).
@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::review::ReviewChromeBadge;
 
 // ---------------------------------------------------------------------------
-// Run chrome / new_run / steer / fork
+// Run chrome / new_run / steer
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -59,13 +59,6 @@ pub struct RunAlertView {
     pub message: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunForkFailureSummary {
-    pub error: String,
-    pub prompt: String,
-    pub can_edit: bool,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RunChromeState {
     pub revision: String,
@@ -76,13 +69,9 @@ pub struct RunChromeState {
     pub can_cancel: bool,
     pub cancelling: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fork_origin: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewChromeBadge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alert: Option<RunAlertView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fork_failure: Option<RunForkFailureSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -124,38 +113,6 @@ pub struct RunSteerState {
     pub ended: Option<RunEndedView>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunForkFailureDetail {
-    pub request: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn: Option<u32>,
-    pub error: String,
-    pub prompt: String,
-    pub can_edit: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunForkCheckpoint {
-    pub id: String,
-    pub revision: String,
-    pub turn: u32,
-    pub can_fork: bool,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunForkState {
-    pub run: String,
-    pub revision: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status_label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pending_request: Option<String>,
-    pub checkpoints: Vec<RunForkCheckpoint>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure: Option<RunForkFailureDetail>,
-}
-
 // ---------------------------------------------------------------------------
 // Transcript & Inspector
 // ---------------------------------------------------------------------------
@@ -185,8 +142,6 @@ pub enum TranscriptPageItem {
     },
     TurnEnd {
         turn: u32,
-        can_fork: bool,
-        fork_label: String,
     },
     Pictures {
         count: usize,

@@ -10,7 +10,7 @@ use std::{
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_state::{
     catalog::Catalog,
-    models::{ModelChoice, Speed},
+    models::Speed,
     route::Route,
     run_display::RunDisplay,
 };
@@ -262,17 +262,6 @@ pub struct RunAlert {
     pub message: String,
 }
 
-/// The source composer input consumed by a fork, held until success or dismissal.
-#[derive(Clone, Debug)]
-pub struct ForkIntent {
-    pub request: String,
-    pub turn: Option<u32>,
-    pub prompt: String,
-    pub model: ModelChoice,
-    pub images: Vec<ComposerImage>,
-    pub error: Option<String>,
-}
-
 #[derive(Clone)]
 pub struct ComposerSave {
     pub plugin: &'static str,
@@ -325,8 +314,6 @@ pub enum ShellAction {
     RemoveComposerImage(usize),
     ApplySlashCommand(String),
     StopActiveRun,
-    ForkActiveRun,
-    ForkActiveRunAt(u32),
     ToggleRunTree(RunId),
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),

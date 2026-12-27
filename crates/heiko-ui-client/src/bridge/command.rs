@@ -25,7 +25,7 @@ impl UiCommand {
     /// in a single O(1) dispatch on `"kind"`.
     pub fn from_value(value: serde_json::Value) -> Option<Self> {
         let kind = value.get("kind").and_then(serde_json::Value::as_str)?;
-        if kind.starts_with("review_") || kind.starts_with("compare_") {
+        if kind.starts_with("review_") {
             serde_json::from_value(value).ok().map(Self::Review)
         } else if kind.starts_with("models_")
             || kind.starts_with("openrouter_")
@@ -108,7 +108,7 @@ pub enum ShellCommand {
     },
 }
 
-/// Review & ship and Compare forks commands.
+/// Review & ship commands.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewCommand {
@@ -130,24 +130,6 @@ pub enum ReviewCommand {
         run: String,
         revisions_digest: String,
     },
-    CompareKeepMain {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareKeepFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareRequestDropFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareConfirmDropFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareCancelDrop,
-    CompareBack,
 }
 
 /// Models, OAuth provider accounts, decide settings, and agent keys commands.
@@ -416,12 +398,8 @@ pub enum RunCommand {
         run: String,
     },
     RunHeaderOpenReview,
-    RunHeaderFork,
     RunHeaderCancel,
     RunHeaderDismissAlert,
-    RunHeaderRetryFork,
-    RunHeaderEditFork,
-    RunHeaderDismissFork,
     RunSteerCancelRun {
         run: String,
     },
@@ -437,23 +415,8 @@ pub enum RunCommand {
         run: String,
     },
     RunSteerStartNewRun,
-    RunForkAt {
-        turn: u32,
-    },
-    RunForkRetry {
-        request: String,
-    },
-    RunForkEditDraft {
-        request: String,
-    },
-    RunForkDismiss {
-        request: String,
-    },
     TranscriptSelect {
         item: String,
-    },
-    TranscriptFork {
-        turn: u32,
     },
     TranscriptJumpToLatest,
     TranscriptOpenLink {

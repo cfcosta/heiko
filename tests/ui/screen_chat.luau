@@ -1,4 +1,4 @@
--- Run transcript, streaming, steering, forks, and the run inspector.
+-- Run transcript, streaming, steering, and the run inspector.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -66,55 +66,6 @@ t.screen("live HostUpdate Titled updates the open run header immediately", funct
 		},
 	})
 	app:assert_text("Honor Retry-After header cleanly")
-	app:assert_layout_clean()
-end)
-
-t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
-	app:desktop()
-	app:open("run")
-	app:run_event({
-		TurnEnd = {
-			run = "retry-after",
-			turn = 1,
-			usage = {
-				input = 0,
-				output = 0,
-				cacheRead = 0,
-				cacheWrite = 0,
-				totalTokens = 0,
-				cost = {
-					input = 0,
-					output = 0,
-					cacheRead = 0,
-					cacheWrite = 0,
-					total = 0,
-				},
-			},
-		},
-	})
-	app:take_events()
-
-	app:click("composer-input")
-	app:type("Try alternative lock-free design")
-	local fork_btn = assert(
-		ui.find_element(app, function(el)
-			return el.kind == "button"
-				and el.text ~= nil
-				and (el.text == "Fork" or string.sub(el.text, 1, 15) == "Fork from turn ")
-		end),
-		"missing Fork button"
-	)
-	app:assert_visible(fork_btn.id)
-	ui.click(app, fork_btn.id)
-
-	local events = app:take_events()
-	local fork_prompt = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Fork ~= nil then
-			fork_prompt = ev.Fork.prompt
-		end
-	end
-	t.equal(fork_prompt, "Try alternative lock-free design", "Fork emits WorkspaceEvent::Fork with composer prompt")
 	app:assert_layout_clean()
 end)
 

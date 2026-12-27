@@ -1,14 +1,9 @@
-//! Direct `window.state` projections for Review & ship and Compare forks.
+//! Direct `window.state` projections for Review & ship.
 
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::review::{
-    CompareBetweenFile,
-    CompareBranchCard,
-    CompareConfirmPair,
-    CompareDiffState,
-    CompareForksState,
     ReviewChromeBadge,
     ReviewCommitRow,
     ReviewDraftRepoRow,
@@ -22,18 +17,16 @@ use heiko_ui_client::bridge::state::review::{
     ReviewWriteState,
     ValidationFreshness,
 };
-use heiko_ui_data::format::counted;
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    run_display::RunDisplay,
-    view::{CodeState, Ending, FileStat, Origin, RunView},
-    workspace::{headless::HeadlessWorkspace, replies},
+    view::{Ending, Origin, RunView},
+    workspace::headless::HeadlessWorkspace,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{insert_opt, insert_view};
+use super::insert_view;
 use crate::{
     shell::luau_root::{canonical_digest as digest, display_capped as display},
     state::{RuneShellState, ShipPending, ShipRequest},
@@ -43,7 +36,6 @@ pub(in crate::shell::luau_root) const MAX_REPOS: usize = 32;
 const MAX_COMMITS: usize = 64;
 const MAX_VALIDATIONS: usize = 64;
 const MAX_BLOCKERS: usize = 32;
-const MAX_BETWEEN_FILES: usize = 64;
 const STEPS: [&str; 4] = ["Review", "Open", "Checks", "Merge"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -482,7 +474,7 @@ pub(in crate::shell::luau_root) fn can_write_review(
 }
 
 /// Inserts `review_status`, `review_draft`, `review_open`, `review_merge`,
-/// and `compare_forks` into `window.state` when their routes are active.
+/// into `window.state` when their routes are active.
 pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
     let review_bundle = state.with_workspace(|workspace| {
         let Route::PullRequest(run_id) = workspace.route() else {
@@ -526,7 +518,6 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
         insert_view(map, "review_open", open);
         insert_view(map, "review_merge", merge);
     }
-    insert_opt(map, "compare_forks", capture_compare_forks(state));
 }
 
 /// Returns true only for safe `http://` or `https://` external URLs with a
@@ -1065,148 +1056,4 @@ fn build_review_merge(
         error,
         outcome,
     }
-}
-
-fn branch_files_summary(files: &[FileStat]) -> String {
-    if files.is_empty() {
-        return "No file changes recorded.".to_owned();
-    }
-    let added: usize = files.iter().map(|f| f.added).sum();
-    let removed: usize = files.iter().map(|f| f.removed).sum();
-    format!(
-        "{} changed (+{added} -{removed})",
-        counted(files.len(), "file")
-    )
-}
-
-fn build_branch_card(
-    role: &'static str,
-    run_id: &RunId,
-    run_view: Option<&RunView>,
-    diff_summary: &str,
-) -> CompareBranchCard {
-    let title = run_view
-        .map(|r| r.title.as_str())
-        .filter(|t| !t.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    let status = run_view
-        .map(|run| RunDisplay::of(run).label())
-        .unwrap_or("Ready");
-    let model = run_view
-        .map(|r| r.model.as_str())
-        .filter(|m| !m.is_empty())
-        .unwrap_or("");
-    let turn_summary = match run_view {
-        Some(r) => format!(
-            "{} · {}",
-            counted(r.turn as usize, "turn"),
-            counted(replies(r), "reply")
-        ),
-        None => format!("Run {}", run_id.0),
-    };
-    CompareBranchCard {
-        role,
-        run_id: run_id.0.to_string(),
-        title: display(title, 200),
-        status: display(status, 60),
-        model: display(model, 120),
-        turn_summary: display(&turn_summary, 120),
-        diff_summary: display(diff_summary, 240),
-    }
-}
-
-fn capture_compare_forks(state: &RuneShellState) -> Option<CompareForksState> {
-    let (main_id, fork_id, main_view, fork_view, code_state, can_back) = state
-        .with_workspace(|ws| {
-            let Route::Compare { main, fork } = ws.route() else {
-                return None;
-            };
-            let main_id = main.clone();
-            let fork_id = fork.clone();
-            let find = |id: &RunId| {
-                ws.synced.runs.iter().find(|r| r.id == *id).cloned()
-            };
-            let code_state = ws
-                .synced
-                .branch_code
-                .get(&(main_id.clone(), fork_id.clone()))
-                .cloned();
-            Some((
-                main_id.clone(),
-                fork_id.clone(),
-                find(&main_id),
-                find(&fork_id),
-                code_state,
-                ws.can_go_back(),
-            ))
-        })?;
-
-    let both_active = main_id != fork_id
-        && main_view.as_ref().is_some_and(|r| r.ending.is_none())
-        && fork_view.as_ref().is_some_and(|r| r.ending.is_none());
-    let pending_confirm = (both_active
-        && state.compare_drop_confirm.as_ref()
-            == Some(&(main_id.clone(), fork_id.clone())))
-    .then(|| CompareConfirmPair {
-        main_id: main_id.0.to_string(),
-        fork_id: fork_id.0.to_string(),
-    });
-
-    let (main_diff, fork_diff, diff_state) = match code_state {
-        Some(CodeState::Ready(code)) => {
-            let between = code
-                .between
-                .iter()
-                .take(MAX_BETWEEN_FILES)
-                .map(|c| CompareBetweenFile {
-                    path: display(&c.stat.path, 240),
-                    kind: c.stat.kind.name(),
-                    added: c.stat.added,
-                    removed: c.stat.removed,
-                })
-                .collect();
-            (
-                branch_files_summary(&code.main),
-                branch_files_summary(&code.fork),
-                CompareDiffState::Ready { between },
-            )
-        }
-        Some(CodeState::Loading) => (
-            "Loading main branch diff...".to_owned(),
-            "Loading fork branch diff...".to_owned(),
-            CompareDiffState::Loading,
-        ),
-        Some(CodeState::Unavailable(reason)) => (
-            "Diff unavailable.".to_owned(),
-            "Diff unavailable.".to_owned(),
-            CompareDiffState::Unavailable {
-                reason: display(&reason, 240),
-            },
-        ),
-        None => (
-            "Main branch ready for comparison.".to_owned(),
-            "Fork branch ready for comparison.".to_owned(),
-            CompareDiffState::Idle,
-        ),
-    };
-
-    Some(CompareForksState {
-        main_id: main_id.0.to_string(),
-        fork_id: fork_id.0.to_string(),
-        main_card: build_branch_card(
-            "main",
-            &main_id,
-            main_view.as_ref(),
-            &main_diff,
-        ),
-        fork_card: build_branch_card(
-            "fork",
-            &fork_id,
-            fork_view.as_ref(),
-            &fork_diff,
-        ),
-        diff_state,
-        pending_confirm,
-        can_back,
-    })
 }
