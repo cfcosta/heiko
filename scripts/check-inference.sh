@@ -13,13 +13,31 @@ cargo nextest list "${selection[@]}" --message-format json |
   jq -erf scripts/inference-tests.jq
 cargo nextest run "${selection[@]}" --no-fail-fast --no-tests fail
 cargo test --locked --release --doc "${packages[@]}"
+RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" \
+  cargo doc --locked --no-deps -p heiko-ai
 cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
 
 # These are correctness checks on small workloads. Timing on a shared
 # runner has no pass threshold. Each executable validates its own output.
 export RUNS=3 TURNS=8 PAYLOAD=2048 DELTAS=12 THINK_MS=0
-export HISTORY=1 VERIFY=1 MODE=http1 JSON=1
-cargo bench --locked -p heiko-ai --bench input --bench transport --bench http
+export HISTORY=1 VERIFY=1 JSON=1
+cargo bench --locked -p heiko-ai --bench input --bench transport
+
+# Exercise all supported TLS modes. HTTP/1.1 checkout can race a second
+# dial. Assert reuse and leave the exact number of racing dials open.
+for mode in once http1 http2; do
+  MODE="$mode" cargo bench --locked -p heiko-ai --bench http |
+    jq -es --arg mode "$mode" --argjson runs "$RUNS" --argjson turns "$TURNS" '
+      length == 1 and (.[0] |
+        .mode == $mode and .requests == $runs * $turns and
+        .count == .requests and .first_turn.count == $runs and
+        .later_turns.count == ($turns - 1) * $runs and
+        (if $mode == "once" then .h2 == 0 and .handshakes == .requests
+         elif $mode == "http1" then .h2 == 0 and
+           .connections_used > 0 and .connections_used < .requests
+         else .h2 == 1 and .handshakes == 1 end))
+    '
+done
 
 # Check all three reuse modes. A zero deadline exercises the goodput
 # calculation without giving a shared runner a speed requirement.

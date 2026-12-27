@@ -397,7 +397,11 @@ list is a floor, not a ceiling.
 ### `heiko-ai`
 
 Use `scripts/check-inference.sh` for a local run of the pull request
-checks. Real TLS loopback tests count handshakes and verify request
+checks. Each run also builds the public library documentation with
+warnings denied and runs small workloads over fresh HTTP/1.1, pooled
+HTTP/1.1, HTTP/2 and three WebSocket reuse modes. The checks count
+requests and negotiated connections without setting timing thresholds
+on shared runners. Real TLS loopback tests count handshakes and verify request
 bodies, protocol negotiation, stream resets, idle reuse and origin
 isolation. Synthetic SSE exchanges also run through `heiko-agent` with
 tool spies and SQLite. Check the wire count, visible text, final status,
