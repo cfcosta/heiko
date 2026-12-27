@@ -174,7 +174,8 @@ fn tls_connector() -> TlsConnector {
 pub struct Request {
     pub method: &'static str,
     pub url: Url,
-    /// Additional headers. The client supplies framing and authority.
+    /// Additional headers. The client supplies Host, Connection,
+    /// Content-Length and Transfer-Encoding. Authorization is singular.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -271,14 +272,14 @@ impl Request {
     ) -> io::Result<http::Request<Full<Bytes>>> {
         let method = Method::from_bytes(self.method.as_bytes())
             .map_err(|e| invalid(&format!("invalid HTTP method: {e}")))?;
+        if !matches!(self.url.scheme(), "http" | "https")
+            || !self.url.has_host()
+            || !self.url.username().is_empty()
+            || self.url.password().is_some()
+        {
+            return Err(invalid("invalid HTTP origin"));
+        }
         let target = if pooled {
-            if !matches!(self.url.scheme(), "http" | "https")
-                || !self.url.has_host()
-                || !self.url.username().is_empty()
-                || self.url.password().is_some()
-            {
-                return Err(invalid("invalid HTTP origin"));
-            }
             &self.url[..url::Position::AfterQuery]
         } else {
             &self.url[url::Position::BeforePath..url::Position::AfterQuery]
@@ -312,15 +313,18 @@ impl Request {
                 .map_err(|e| invalid(&format!("invalid header name: {e}")))?;
             let mut header_value = HeaderValue::from_str(value)
                 .map_err(|e| invalid(&format!("invalid header value: {e}")))?;
-            if pooled
-                && matches!(
-                    header_name,
-                    HOST | CONNECTION
-                        | http::header::TRANSFER_ENCODING
-                        | http::header::CONTENT_LENGTH
-                )
-            {
+            if matches!(
+                header_name,
+                HOST | CONNECTION
+                    | http::header::TRANSFER_ENCODING
+                    | http::header::CONTENT_LENGTH
+            ) {
                 return Err(invalid("reserved HTTP framing header"));
+            }
+            if header_name == http::header::AUTHORIZATION
+                && headers.contains_key(&header_name)
+            {
+                return Err(invalid("multiple HTTP authorization headers"));
             }
             if matches!(
                 header_name.as_str(),
@@ -404,13 +408,10 @@ pub async fn open<D: Dialer>(
     dialer: &D,
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
-    open_once(
-        dialer.dial(&request.url),
-        request.to_hyper()?,
-        None,
-        Limits::default(),
-    )
-    .await
+    // A custom dialer may start work when constructing the future.
+    let prepared = request.to_hyper()?;
+    open_once(dialer.dial(&request.url), prepared, None, Limits::default())
+        .await
 }
 
 async fn open_once<S>(
@@ -1032,7 +1033,8 @@ mod tests {
     /// A request head serializes the request line, `Host`, `User-Agent`,
     /// every given header, `Content-Length` when there is a body or the
     /// method is not GET, and `Connection: close`. Any header containing
-    /// CR or LF in its name or value is refused before dialing.
+    /// CR or LF in its name or value, a reserved framing header or a
+    /// duplicate Authorization is refused before dialing.
     #[hegel::test(test_cases = 300)]
     fn a_request_head_has_exactly_the_lines_it_was_given(tc: hegel::TestCase) {
         use hegel::generators as gs;
@@ -1049,9 +1051,18 @@ mod tests {
             request = request.header(name, value);
         }
         let breaks = |text: &String| text.contains('\r') || text.contains('\n');
-        let broken = headers
+        let reserved =
+            ["host", "connection", "transfer-encoding", "content-length"];
+        let auths = headers
             .iter()
-            .any(|(name, value)| breaks(name) || breaks(value));
+            .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .count();
+        let broken = auths > 1
+            || headers.iter().any(|(name, value)| {
+                breaks(name)
+                    || breaks(value)
+                    || reserved.iter().any(|h| name.eq_ignore_ascii_case(h))
+            });
         let built = request.to_hyper();
         if broken {
             assert!(built.is_err(), "{built:?}");

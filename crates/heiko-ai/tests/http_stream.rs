@@ -1236,3 +1236,62 @@ fn one_hundred_simultaneous_refusals_share_a_retry_limit() {
         assert!(peers.try_recv().is_err());
     });
 }
+
+#[test]
+fn one_shot_and_pooled_requests_reject_ambiguous_headers_before_dial() {
+    // Count construction of the dial future itself. An eager adapter
+    // could already start work before its first poll.
+    #[derive(Clone, Default)]
+    struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Dialer for Probe {
+        type Stream = DuplexStream;
+        fn dial(
+            &self,
+            _: &Url,
+        ) -> impl Future<Output = io::Result<Self::Stream>> + Send {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(Err(io::ErrorKind::ConnectionRefused.into()))
+        }
+    }
+    block_on(async {
+        let probe = Probe::default();
+        let pooled = http::Client::new(probe.clone(), Default::default());
+        let once = http::Client::new(
+            probe.clone(),
+            http::Limits {
+                max_idle_per_host: 0,
+                ..Default::default()
+            },
+        );
+        for invalid in [
+            request().header("hOsT", "elsewhere.test"),
+            request().header("CONNECTION", "close"),
+            request().header("Content-Length", "0"),
+            request().header("transfer-encoding", "chunked"),
+            request()
+                .bearer("first")
+                .header("AUTHORIZATION", "Bearer second"),
+            Request::get(
+                Url::parse("https://user:secret@example.test/stream").unwrap(),
+            ),
+        ] {
+            for error in [
+                http::open(&probe, &invalid).await.unwrap_err(),
+                once.open(invalid.clone()).await.unwrap_err(),
+                pooled.open(invalid).await.unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert!(!error.to_string().contains("secret"));
+            }
+        }
+        assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        for error in [
+            http::open(&probe, &request()).await.unwrap_err(),
+            once.open(request()).await.unwrap_err(),
+            pooled.open(request()).await.unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
+        }
+        assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
+    });
+}
