@@ -432,3 +432,21 @@ async fn a_server_that_could_not_subscribe_is_tried_again_when_it_changes() {
     assert_eq!(f.trigger().await.unwrap().error, None);
     f.agents.close_watches().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_last_host_handle_releases_pending_subscriptions() {
+    let server = Server::new(true);
+    let f = Fixture::new(server.clone()).await;
+    f.watching().await;
+    let last = f.agents.clone();
+    drop(f.agents);
+    assert_eq!(server.watching.load(Ordering::SeqCst), 1);
+    drop(last);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while server.watching.load(Ordering::SeqCst) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("an unattended task kept its own host alive");
+}

@@ -35,7 +35,7 @@ use tokio::{
     sync::{Mutex, mpsc},
     task::JoinSet,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Act,
@@ -76,39 +76,18 @@ const USE_FOR: i64 = 30;
 /// How long reading a poll's items in its agent's Luau may take.
 const ITEMS_LIMIT: Duration = Duration::from_secs(2);
 
-/// Aborts tracked background tasks when the owning host drops.
-#[derive(Default)]
-struct BackgroundTasks(std::sync::OnceLock<[tokio::task::AbortHandle; 2]>);
-
-impl BackgroundTasks {
-    fn set(&self, handles: [tokio::task::AbortHandle; 2]) {
-        let _ = self.0.set(handles);
-    }
-}
-
-impl Drop for BackgroundTasks {
-    fn drop(&mut self) {
-        if let Some(handles) = self.0.get_mut() {
-            for handle in handles {
-                handle.abort();
-            }
-        }
-    }
-}
-
-/// heiko-agents on the host. Clones share it.
+/// Owning handles cancel all background work when the last one drops.
+/// Workers borrow the same state without keeping the host alive.
 #[derive(Clone)]
-pub struct Agents(Arc<Inner>);
+pub struct Agents(Arc<Inner>, Option<Arc<DropGuard>>);
 
-/// A weak handle to [`Agents`] for services and registries that must not
-/// outlive the host (keeping `HostEnv`'s `ScopedHostCx` and SQLite store alive in
-/// a reference cycle).
+/// Services do not own their host.
 #[derive(Clone)]
-pub struct WeakAgents(std::sync::Weak<Inner>);
+pub struct WeakAgents(std::sync::Weak<Inner>, std::sync::Weak<DropGuard>);
 
 impl WeakAgents {
     pub(crate) fn upgrade(&self) -> Option<Agents> {
-        self.0.upgrade().map(Agents)
+        Some(Agents(self.0.upgrade()?, Some(self.1.upgrade()?)))
     }
 }
 
@@ -141,8 +120,8 @@ struct Inner {
     streams: watchers::WatcherPool,
     /// The MCP resources watched, by agent and trigger.
     resources: watchers::WatcherPool,
-    /// Background watcher and ticker tasks aborted when `Agents` drops.
-    background: BackgroundTasks,
+    shutdown: CancellationToken,
+    ticking: Jobs<String>,
 }
 
 /// How long a stream's changes to what is kept of its agent may wait
@@ -168,22 +147,14 @@ impl PluginHost for Agents {
             unattended.offer(Arc::new(agents.downgrade()));
         }
         let watcher = agents.registry().clone();
-        let watcher_task =
-            cx.runtime.spawn(async move { watcher.watch().await });
-        let weak = Arc::downgrade(&agents.0);
-        let ticker_task = cx.runtime.spawn(async move {
-            loop {
-                let Some(inner) = weak.upgrade() else {
-                    break;
-                };
-                Agents(inner).tick().await;
-                tokio::time::sleep(TICK).await;
-            }
+        let cancel = agents.0.shutdown.clone();
+        cx.runtime.spawn(async move {
+            cancel.run_until_cancelled(watcher.watch()).await;
         });
-        agents
-            .0
-            .background
-            .set([watcher_task.abort_handle(), ticker_task.abort_handle()]);
+        let ticker = agents.worker();
+        cx.runtime.spawn(async move {
+            ticker.0.shutdown.run_until_cancelled(ticker.drive()).await;
+        });
         Ok(agents)
     }
 }
@@ -202,7 +173,14 @@ impl heiko_ui_plugin::UnattendedSource for WeakAgents {
 
 impl Agents {
     pub fn downgrade(&self) -> WeakAgents {
-        WeakAgents(Arc::downgrade(&self.0))
+        WeakAgents(
+            Arc::downgrade(&self.0),
+            self.1.as_ref().map(Arc::downgrade).unwrap_or_default(),
+        )
+    }
+
+    fn worker(&self) -> Self {
+        Self(self.0.clone(), None)
     }
 
     pub fn unattended_repo(
@@ -287,24 +265,29 @@ impl Agents {
                 let _ = tell.send((agent.to_owned(), event));
             },
         );
-        Self(Arc::new(Inner {
-            data,
-            root,
-            registry,
-            env,
-            clock,
-            store: Store::at(dir.join("agents")),
-            used: std::sync::Mutex::default(),
-            told: std::sync::Mutex::new(told),
-            polling: Jobs::default(),
-            polled: std::sync::Mutex::default(),
-            tasks: Mutex::default(),
-            homes: dir.join("homes"),
-            bwrap,
-            streams: watchers::WatcherPool::default(),
-            resources: watchers::WatcherPool::default(),
-            background: BackgroundTasks::default(),
-        }))
+        let shutdown = CancellationToken::new();
+        Self(
+            Arc::new(Inner {
+                data,
+                root,
+                registry,
+                env,
+                clock,
+                store: Store::at(dir.join("agents")),
+                used: std::sync::Mutex::default(),
+                told: std::sync::Mutex::new(told),
+                polling: Jobs::default(),
+                polled: std::sync::Mutex::default(),
+                tasks: Mutex::default(),
+                homes: dir.join("homes"),
+                bwrap,
+                streams: watchers::WatcherPool::default(),
+                resources: watchers::WatcherPool::default(),
+                shutdown: shutdown.clone(),
+                ticking: Jobs::default(),
+            }),
+            Some(Arc::new(shutdown.drop_guard())),
+        )
     }
 
     /// The same agents, their commands run in `bwrap`, or with no
@@ -349,9 +332,31 @@ impl Agents {
         &self.0.registry
     }
 
-    /// Fires what came due, and starts the turns whose events waited
-    /// long enough; redraws the agents when something changed.
+    async fn drive(&self) {
+        let mut ticks = JoinSet::new();
+        let mut interval = tokio::time::interval(TICK);
+        interval
+            .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            while let Some(done) = ticks.try_join_next() {
+                if let Err(error) = done {
+                    eprintln!("{NAME}: {error}");
+                }
+            }
+            self.dispatch(&mut ticks).await;
+        }
+    }
+
+    /// Run one pass to completion. The continuous clock can dispatch
+    /// another pass while a slow host call is still pending.
     pub async fn tick(&self) {
+        let mut ticks = JoinSet::new();
+        self.dispatch(&mut ticks).await;
+        ticks.join_all().await;
+    }
+
+    async fn dispatch(&self, ticks: &mut JoinSet<()>) {
         let now = self.0.clock.now();
         let mut changed = false;
         let told: Vec<(String, Event)> = {
@@ -379,10 +384,14 @@ impl Agents {
         for (name, read) in self.0.registry.agents().await {
             streams.push((name.clone(), streams::declared(&read)));
             watches.push((name.clone(), resources::declared(&read)));
-            match self.tick_agent(&name, &read, now).await {
-                Ok(result) => changed |= result,
-                Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
-            }
+            let agents = self.worker();
+            self.0.ticking.start(ticks, name, move |name| async move {
+                match agents.tick_agent(&name, &read, now).await {
+                    Ok(true) => agents.0.env.refresh(),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
+                }
+            });
         }
         changed |= self.keep_streams(streams).await;
         changed |= self.keep_watches(watches).await;
@@ -497,12 +506,18 @@ impl Agents {
             let mut tasks = self.0.tasks.lock().await;
             for (trigger, kind) in due {
                 let key = (agent.to_owned(), trigger);
-                let agents = self.clone();
+                let agents = self.worker();
                 self.0.polling.start(
                     &mut tasks,
                     key,
                     move |(agent, trigger)| async move {
-                        agents.run_poll(&agent, &trigger, &kind).await;
+                        agents
+                            .0
+                            .shutdown
+                            .run_until_cancelled(
+                                agents.run_poll(&agent, &trigger, &kind),
+                            )
+                            .await;
                     },
                 );
             }

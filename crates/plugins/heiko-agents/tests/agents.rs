@@ -95,7 +95,16 @@ impl TrackedCreation {
 }
 
 #[derive(Default)]
+struct Delay {
+    entered: tokio::sync::Notify,
+    peer_started: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+    attempts: AtomicUsize,
+}
+
+#[derive(Default)]
 struct Conversation {
+    delay: std::sync::OnceLock<Delay>,
     running: AtomicBool,
     refuse: AtomicBool,
     /// The agent's chat cannot be had, as when its repository is gone.
@@ -171,6 +180,18 @@ impl Conversations for Conversation {
     }
 
     fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
+        if let Some(delay) = self.delay.get() {
+            if turn.run == "chat-of-greet" {
+                return Box::pin(async move {
+                    delay.attempts.fetch_add(1, Ordering::SeqCst);
+                    delay.entered.notify_one();
+                    delay.resume.notified().await;
+                    self.turns.lock().unwrap().push(turn);
+                    Ok(())
+                });
+            }
+            delay.peer_started.notify_one();
+        }
         if turn.run.starts_with("created-chat-") {
             return Box::pin(async move {
                 self.creation.pause(3, CreationBoundary::Before).await;
@@ -2120,4 +2141,59 @@ fn pause_and_a_failed_commit_do_not_consume_a_one_shot_reminder() {
     assert_eq!(state.notices.len(), 1);
     assert_eq!(state.queued, 0);
     assert!(f.turns().is_empty());
+}
+
+#[test]
+fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
+    let source =
+        r#"return require("heiko").agent {triggers={hello={command="hello"}}}"#;
+    let f = Fixture::with(source);
+    common::init_agent_repo(f._home.path(), "zeta", source);
+    let delay = f.host.conversation.delay.get_or_init(Delay::default);
+    let hello = |agent: &str, who: &str| Act::Command {
+        agent: agent.to_owned(),
+        command: "hello".into(),
+        args: who.to_owned(),
+        from: None,
+    };
+    block_on_io(async {
+        f.agents.registry().scan().await;
+        f.agents.act(hello("greet", "a")).await.unwrap();
+        f.agents.act(hello("zeta", "b")).await.unwrap();
+        f.clock.advance(30);
+        let other = async {
+            delay.entered.notified().await;
+            delay.peer_started.notified().await;
+            // The host accepting a turn precedes the durable dequeue.
+            while f
+                .agents
+                .overview()
+                .await
+                .agents
+                .iter()
+                .any(|a| a.name == "zeta" && a.queued != 0)
+            {
+                tokio::task::yield_now().await;
+            }
+            f.agents.act(hello("zeta", "c")).await.unwrap();
+            f.clock.advance(30);
+            f.agents.tick().await;
+            assert_eq!(delay.attempts.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                f.turns()
+                    .iter()
+                    .map(|turn| turn.run.as_str())
+                    .collect::<Vec<_>>(),
+                ["chat-of-zeta", "chat-of-zeta"]
+            );
+            delay.resume.notify_one();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(f.agents.tick(), other);
+        })
+        .await
+        .expect("a stalled agent blocked peer delivery");
+        f.agents.tick().await;
+        assert_eq!(f.turns().len(), 3);
+    });
 }

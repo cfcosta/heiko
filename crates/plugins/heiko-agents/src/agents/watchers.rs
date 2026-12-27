@@ -136,7 +136,10 @@ impl Agents {
             }
         }
         changed |= pool.reconcile(ready, |(agent, trigger), kind, cancel| {
-            tokio::spawn(run(self.clone(), agent, trigger, kind, cancel));
+            let task = run(self.worker(), agent, trigger, kind, cancel);
+            tokio::spawn(
+                self.0.shutdown.clone().run_until_cancelled_owned(task),
+            );
         });
         changed
     }
