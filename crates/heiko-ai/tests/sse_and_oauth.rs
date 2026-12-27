@@ -2,6 +2,8 @@
 //! sans-IO SSE turn state machine (`heiko_ai::sse`) and OAuth sign-in state
 //! machine (`heiko_ai::oauth::SignInMachine`).
 
+mod framing;
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
