@@ -56,7 +56,6 @@ struct ModelRun {
     result: Option<String>,
     error: Option<String>,
     title: Option<String>,
-    megamerge_excluded: bool,
     /// What each plugin charged: input, output and cost.
     plugins: BTreeMap<&'static str, (i64, i64, f64)>,
     /// When it was made, and last written to, in the machine's clock.
@@ -502,7 +501,6 @@ impl StoreMachine {
                 result: None,
                 error: None,
                 title: None,
-                megamerge_excluded: false,
                 plugins: BTreeMap::new(),
                 created: self.now(),
                 updated: self.now(),
@@ -768,7 +766,6 @@ impl StoreMachine {
             assert_eq!(record.status, Status::Running);
             assert_eq!(record.result, None);
             assert_eq!(record.error, None);
-            assert_eq!(record.megamerge_excluded, m.megamerge_excluded);
             assert_eq!(record.model, on, "it goes on on the new model");
             m.status = Status::Running;
             m.updated = now;
@@ -844,28 +841,6 @@ impl StoreMachine {
             .block_on(self.store.set_title(&run, &title))
             .unwrap();
         self.model.runs.get_mut(&run).unwrap().title = Some(title);
-    }
-
-    /// Toggling a run's megamerge exclusion updates only that flag and
-    /// persists across reads and restarts; an unknown run fails.
-    #[rule]
-    fn set_megamerge_excluded(&mut self, tc: TestCase) {
-        let excluded = tc.draw(gs::booleans());
-        if tc.draw(gs::booleans()) {
-            let result = self.runtime.block_on(
-                self.store.set_megamerge_excluded("run_missing", excluded),
-            );
-            assert!(
-                matches!(result, Err(StoreError::UnknownRun(_))),
-                "{result:?}"
-            );
-            return;
-        }
-        let run = self.pick(&tc);
-        self.runtime
-            .block_on(self.store.set_megamerge_excluded(&run, excluded))
-            .unwrap();
-        self.model.runs.get_mut(&run).unwrap().megamerge_excluded = excluded;
     }
 
     /// History holds as many runs as asked, the newest first.
@@ -991,10 +966,6 @@ impl StoreMachine {
             assert_eq!(record.result, m.result, "result of {id}");
             assert_eq!(record.error, m.error, "error of {id}");
             assert_eq!(record.title, m.title, "title of {id}");
-            assert_eq!(
-                record.megamerge_excluded, m.megamerge_excluded,
-                "megamerge_excluded of {id}"
-            );
             assert_eq!(record.created_at, stamp(m.created), "made {id}");
             let subagents: Vec<String> = store
                 .subagents(id)

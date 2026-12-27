@@ -769,26 +769,6 @@ impl Backend for SqliteStore {
         Ok(())
     }
 
-    async fn set_megamerge_excluded(
-        &self,
-        run: &str,
-        excluded: bool,
-    ) -> Result<()> {
-        let excluded = i64::from(excluded);
-        let updated = sqlx::query!(
-            "UPDATE runs SET megamerge_excluded = ?2 WHERE id = ?1",
-            run,
-            excluded
-        )
-        .execute(&mut *self.writer().await?)
-        .await
-        .map_err(database)?;
-        if updated.rows_affected() == 0 {
-            return Err(StoreError::UnknownRun(run.to_owned()));
-        }
-        Ok(())
-    }
-
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {
         let now = (self.clock.0)();
         let mut connection = self.writer().await?;
@@ -801,7 +781,7 @@ impl Backend for SqliteStore {
                RETURNING id AS "id!: String", workflow_id, agent, kind,
                          parent_run_id, fork_seq, model, status,
                          input_tokens, output_tokens, cost_usd, turns, result,
-                         error, title, ending, megamerge_excluded, created_at"#,
+                         error, title, ending, created_at"#,
             run,
             model,
             now,
@@ -829,7 +809,7 @@ impl Backend for SqliteStore {
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, megamerge_excluded, created_at
+                      error, title, ending, created_at
                FROM runs WHERE kind = 'subagent' AND parent_run_id = ?1
                ORDER BY created_at, id"#,
             parent
@@ -848,7 +828,7 @@ impl Backend for SqliteStore {
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, megamerge_excluded, created_at
+                      error, title, ending, created_at
                FROM runs WHERE id = ?1"#,
             run
         )
@@ -865,7 +845,7 @@ impl Backend for SqliteStore {
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, megamerge_excluded, created_at
+                      error, title, ending, created_at
                FROM runs WHERE kind != 'subagent'
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
@@ -885,7 +865,7 @@ impl Backend for SqliteStore {
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, megamerge_excluded, created_at
+                      error, title, ending, created_at
                FROM runs ORDER BY id"#
         )
         .fetch_all(&self.reader)
@@ -993,7 +973,6 @@ struct RunRow {
     error: Option<String>,
     title: Option<String>,
     ending: Option<String>,
-    megamerge_excluded: i64,
     created_at: String,
 }
 
@@ -1023,7 +1002,6 @@ impl RunRow {
             error: self.error,
             title: self.title,
             ending: self.ending,
-            megamerge_excluded: self.megamerge_excluded != 0,
             created_at: self.created_at,
         })
     }

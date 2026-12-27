@@ -45,7 +45,6 @@ pub enum StoreOp {
     InterruptRunning,
     SetTitle,
     SetEnding,
-    SetMegamergeExcluded,
     ReopenRun,
     Subagents,
     Run,
@@ -325,15 +324,6 @@ impl Backend for FaultyStore {
     async fn set_ending(&self, run: &str, ending: &str) -> Result<()> {
         self.check(StoreOp::SetEnding)?;
         self.inner.set_ending(run, ending).await
-    }
-
-    async fn set_megamerge_excluded(
-        &self,
-        run: &str,
-        excluded: bool,
-    ) -> Result<()> {
-        self.check(StoreOp::SetMegamergeExcluded)?;
-        self.inner.set_megamerge_excluded(run, excluded).await
     }
 
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {

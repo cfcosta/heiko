@@ -15,7 +15,6 @@ CREATE TABLE runs (
   error         TEXT,
   title               TEXT,                       -- a model's short name for the run, once written
   ending              TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
-  megamerge_excluded  INTEGER NOT NULL DEFAULT 0, -- 1 when muted from the project's megamerge workspace (ADR 0078)
   created_at          TEXT NOT NULL,
   updated_at          TEXT NOT NULL
 ) STRICT;
