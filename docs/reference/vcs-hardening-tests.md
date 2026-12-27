@@ -1,18 +1,9 @@
-# VCS handoff and conflict properties
+# VCS conflict properties
 
-The tests use Hegel 0.48.1, scripted models, local fixture repositories,
-SQLite, and the production jj-lib workspace APIs. They make no provider
-requests. Run each Store on one enabled-I/O runtime.
+The tests use Hegel, local fixture repositories and the production
+jj-lib workspace APIs. They make no provider requests.
 
 ## Property Inventory
-
-### Finalization
-
-| Test                                                            | Oracle                                                   | Responsibility                                                                                                                                                          |
-| --------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `finalization_commits_exact_bytes_or_keeps_the_child_workspace` | Independent path-to-bytes map and handoff state          | A child either ends with every generated file committed in its workspace, ready to land, or ends retained with its workspace, bookmark, and durable finalization error. |
-| `oversized_untracked_child_files_are_not_discarded`             | Fixed native snapshot-size boundaries and original bytes | Files omitted by jj-lib's size limit also prevent handoff and remain recoverable.                                                                                       |
-| `landing_keeps_a_chat_whose_final_commit_failed`                | Fixed file bytes and unchanged trunk                     | Manual preview and landing cannot delete edits after an unusable final commit message.                                                                                  |
 
 ### Conflicts
 
@@ -26,20 +17,6 @@ requests. Run each Store on one enabled-I/O runtime.
 | Shared path/cancellation and immutable-working-copy checks                                            | Finite authorization boundaries                                                 | The new resolution tool retains the writing tools' path confinement, cancellation, immutable refusal, sequential scheduling, and read-only exclusion.                                                                                                                                                            |
 
 ## Generator Plan
-
-The finalization property generates zero to two prior commits, zero to
-three extra writes, bounded Unicode/newline contents, and either a normal
-stop or a turn limit. A mandatory pending write remains after shrinking.
-Every history exercises empty and whitespace descriptions, a fatal
-provider response, a successful description, and a real jj-lib commit
-refusal: a test-only plugin tags the snapshotted working copy before
-finalization. No commit result is mocked. File expectations come from
-the generated operations, not the VCS implementation.
-
-Shrinking removes prior commits and extra writes, then minimizes the
-pending suffix and stop mode. Permanent explicit cases retain the original
-empty-answer failure and a limited child with earlier committed work.
-Failure blobs are for short-lived replay, not permanent regressions.
 
 The pure native-term comparison has 200 cases: two independently drawn
 odd-length term sequences, cancelling-pair and addend-reordering partners,
@@ -69,7 +46,6 @@ updates.
 ## Rust Code
 
 The complete implementations are in
-[`sub_agent_finalization.rs`](../../crates/plugins/heiko-vcs/tests/sub_agent_finalization.rs),
 [`conflict_snapshots.rs`](../../crates/plugins/heiko-vcs/tests/conflict_snapshots.rs),
 [`runs_model.rs`](../../crates/plugins/heiko-vcs/tests/runs_model.rs), and
 [`diff.rs`](../../crates/plugins/heiko-vcs/src/diff.rs).
@@ -77,10 +53,6 @@ The independent history algebra is in
 [`common/merge.rs`](../../crates/plugins/heiko-vcs/tests/common/merge.rs).
 
 ### Native implementation boundary
-
-The production handoff reads jj-lib's native snapshot and oversized
-untracked-file statistics before landing. A failed commit is recorded;
-a normal or limited run outcome alone is not evidence of committed work.
 
 Snapshots, merge resolution, conflict materialization, tree construction,
 transactions, checkout, path matching, and undo remain jj-lib operations.
@@ -106,7 +78,6 @@ tests now check both paths and conflict state.
 
 ```sh
 nix develop -c cargo nextest run --release -p heiko-vcs --lib tree_values_match_the_signed_term_model
-nix develop -c cargo nextest run --release -p heiko-vcs sub_agent_finalization::
 nix develop -c cargo nextest run --release -p heiko-vcs conflict_snapshots:: runs_model::
 nix develop -c cargo nextest run --release -p heiko-ui host:: workspace::
 ```
@@ -118,22 +89,10 @@ an additional fixed-seed local run:
 
 ```sh
 HEGEL_DERANDOMIZE=true HEGEL_DATABASE=disabled \
-  nix develop -c cargo nextest run --release -p heiko-vcs sub_agent_finalization::
+  nix develop -c cargo nextest run --release -p heiko-vcs conflict_snapshots::
 ```
-
-The owned Agent/Store/jj property has 12 cases because each history runs
-five complete native handoffs; it is not a pure string property. The UI
-flags are finite and exhaustive, not claimed as a speed improvement.
 
 For disk-constrained Rust verification, use one shared target directory,
 run suites sequentially, and set `CARGO_INCREMENTAL=0`,
 `CARGO_PROFILE_DEV_DEBUG=0`, and `CARGO_PROFILE_TEST_DEBUG=0`. These build
 settings do not reduce property cases or change the shipped CI profiles.
-
-### Historical baseline (original hardening pass)
-
-When this hardening pass landed, the combined fixes passed 438 tests
-(139 VCS, 146 UI, and 153 Agent tests, with 7 opt-in tests ignored).
-Current test counts grow as new VCS and Workspace suites are added; run
-the commands above (plus `-p heiko-vcs megamerge_model::` and
-`-p heiko-ui megamerge::`) to verify the current tree.
