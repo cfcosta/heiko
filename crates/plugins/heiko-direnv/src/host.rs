@@ -62,10 +62,8 @@ struct Inner {
     cx: ScopedHostCx,
     /// What the person decided, by repository.
     allowed: Mutex<BTreeMap<String, bool>>,
-    /// Each repository's directories that hold its workspaces (per-run and
-    /// project megamerge workspace roots): what heiko's whitelist allows
-    /// when the repository is allowed.
-    roots: Mutex<BTreeMap<String, Vec<PathBuf>>>,
+    /// Only the change checkout prefix for each repository can be allowed.
+    roots: Mutex<BTreeMap<String, PathBuf>>,
     workspaces: Mutex<HashMap<PathBuf, Workspace>>,
     /// Records to store with runs, in order, on a thread of their own.
     records: tokio::sync::mpsc::UnboundedSender<(RunId, Record)>,
@@ -104,27 +102,6 @@ fn dir_prefix(path: &Path) -> PathBuf {
     } else {
         PathBuf::from(format!("{text}/"))
     }
-}
-
-/// The workspace roots whitelisted when `repo` is allowed: its per-run
-/// workspace root (`RepoCtx::workspaces`) and its project megamerge
-/// workspace root (`<shared>/projects/<project-id>/workspace/<repo-name>/`,
-/// ADR 0078 §1).
-fn repo_whitelist_roots(shared_dir: &Path, repo: &RepoCtx) -> Vec<PathBuf> {
-    let mut out = vec![dir_prefix(&repo.workspaces)];
-    if !repo.project.as_str().is_empty() {
-        let project_ws = dir_prefix(
-            &shared_dir
-                .join("projects")
-                .join(repo.project.as_str())
-                .join("workspace")
-                .join(&repo.name),
-        );
-        if !out.contains(&project_ws) {
-            out.push(project_ws);
-        }
-    }
-    out
 }
 
 impl PluginHost for Host {
@@ -175,7 +152,7 @@ impl Host {
                 cx.repos
                     .iter()
                     .map(|repo| {
-                        (repo.name.clone(), repo_whitelist_roots(&cx.dir, repo))
+                        (repo.name.clone(), dir_prefix(&repo.workspaces))
                     })
                     .collect(),
             ),
@@ -192,9 +169,7 @@ impl Host {
         self.0.direnv.is_some()
     }
 
-    /// Registers or refreshes `repo`'s workspace roots (per-run and project
-    /// megamerge workspace directories), rewriting `direnv.toml` if they
-    /// changed.
+    /// Refreshes the checkout prefix when the repository moves.
     pub async fn know(&self, repo: &RepoCtx) {
         self.0.know(repo).await;
     }
@@ -359,7 +334,7 @@ impl Inner {
             let mut roots = self.roots.lock().expect("not poisoned");
             let mut any = false;
             for repo in repos {
-                let next = repo_whitelist_roots(&self.cx.dir, repo);
+                let next = dir_prefix(&repo.workspaces);
                 if roots
                     .insert(repo.name.clone(), next.clone())
                     .is_none_or(|before| before != next)
@@ -375,18 +350,14 @@ impl Inner {
     }
 
     fn allowed_roots(&self) -> Vec<PathBuf> {
-        let allowed = self.allowed.lock().expect("not poisoned").clone();
-        let mut out = Vec::new();
-        for (name, paths) in self.roots.lock().expect("not poisoned").iter() {
-            if allowed.get(name) == Some(&true) {
-                for path in paths {
-                    if !out.contains(path) {
-                        out.push(path.clone());
-                    }
-                }
-            }
-        }
-        out
+        let allowed = self.allowed.lock().expect("not poisoned");
+        self.roots
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|(name, _)| allowed.get(*name) == Some(&true))
+            .map(|(_, path)| path.clone())
+            .collect()
     }
 
     /// Writes heiko's direnv configuration, allowing the repositories the

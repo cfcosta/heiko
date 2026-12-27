@@ -471,15 +471,10 @@ fn the_configuration_mirrors_the_persons_and_allows_the_repositories() {
 
     fixture.runtime.block_on(host.decide("repo", true)).unwrap();
     let prefixes = read()["whitelist"]["prefix"].clone();
-    let expected_project_ws = fixture
-        .dir
-        .path()
-        .join("heiko/projects/project/workspace/repo");
     assert_eq!(
         prefixes,
         toml::Value::Array(vec![
             format!("{}/", fixture.repo.workspaces.display()).into(),
-            format!("{}/", expected_project_ws.display()).into(),
         ])
     );
     fixture
@@ -733,14 +728,9 @@ fn direnv_workspaces_settle_where_the_model_says(tc: hegel::TestCase) {
         .run(tc);
 }
 
-/// Project megamerge workspaces (`<data>/projects/<project-id>/workspace/<repo>/`,
-/// ADR 0078) follow per-repository `allowed` scoping: allowing `app` whitelists
-/// `<workspace>/app/` and loads its `.envrc`, while a denied sibling repository
-/// in the same project (`<workspace>/app-admin/`, even sharing a name prefix)
-/// is neither whitelisted nor loaded.
+/// Granting a prefix must never allow a sibling with a longer name.
 #[test]
-fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
-{
+fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
     let fixture = Fixture::new();
     let shared = fixture.dir.path().join("heiko");
     let project_id = heiko_ui_plugin::ProjectId("proj-multi".into());
@@ -784,7 +774,7 @@ fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
         store,
         fixture.runtime.handle().clone(),
         Services::default().with(fixture.saved.clone()),
-        shared.clone(),
+        shared,
         vec![project],
         Arc::new(|_| {}),
     )
@@ -793,18 +783,13 @@ fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
         .runtime
         .block_on(Host::with_direnv(&cx, Some(direnv.clone())));
 
-    let app_megamerge_dir = shared.join("projects/proj-multi/workspace/app");
-    let admin_megamerge_dir =
-        shared.join("projects/proj-multi/workspace/app-admin");
-    std::fs::create_dir_all(&app_megamerge_dir).unwrap();
-    std::fs::create_dir_all(&admin_megamerge_dir).unwrap();
-    std::fs::write(app_megamerge_dir.join(".envrc"), "export APP_ENV=loaded\n")
+    let app_ws = fixture.dir.path().join("repos/app/runs/task");
+    let admin_ws = fixture.dir.path().join("repos/app-admin/runs/task");
+    std::fs::create_dir_all(&app_ws).unwrap();
+    std::fs::create_dir_all(&admin_ws).unwrap();
+    std::fs::write(app_ws.join(".envrc"), "export APP_ENV=loaded\n").unwrap();
+    std::fs::write(admin_ws.join(".envrc"), "export ADMIN_ENV=secret\n")
         .unwrap();
-    std::fs::write(
-        admin_megamerge_dir.join(".envrc"),
-        "export ADMIN_ENV=secret\n",
-    )
-    .unwrap();
 
     // Allow `app`, deny `app-admin`.
     fixture.runtime.block_on(host.decide("app", true)).unwrap();
@@ -817,22 +802,15 @@ fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
     let admin_launcher =
         fixture.runtime.block_on(host.launcher(&app_admin)).unwrap();
 
-    let app_launch = fixture.launch(&app_launcher, &app_megamerge_dir);
-    assert_eq!(host.status(&app_megamerge_dir), Status::Ready);
-    assert_eq!(
-        run(&app_launch, &app_megamerge_dir, "echo $APP_ENV"),
-        "loaded"
-    );
+    let app_launch = fixture.launch(&app_launcher, &app_ws);
+    assert_eq!(host.status(&app_ws), Status::Ready);
+    assert_eq!(run(&app_launch, &app_ws, "echo $APP_ENV"), "loaded");
 
-    let admin_launch = fixture.launch(&admin_launcher, &admin_megamerge_dir);
-    assert_eq!(host.status(&admin_megamerge_dir), Status::Off);
+    let admin_launch = fixture.launch(&admin_launcher, &admin_ws);
+    assert_eq!(host.status(&admin_ws), Status::Off);
     assert_eq!(admin_launch, Launch::default());
     assert_eq!(
-        run(
-            &admin_launch,
-            &admin_megamerge_dir,
-            "echo ${ADMIN_ENV:-blocked}"
-        ),
+        run(&admin_launch, &admin_ws, "echo ${ADMIN_ENV:-blocked}"),
         "blocked"
     );
 
@@ -840,21 +818,21 @@ fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
     // (not whitelisted even though `app` is a string prefix of `app-admin`).
     let status_out = std::process::Command::new(&direnv.program)
         .args(["status", "--json"])
-        .current_dir(&admin_megamerge_dir)
-        .envs(direnv.env(&admin_megamerge_dir))
+        .current_dir(&admin_ws)
+        .envs(direnv.env(&admin_ws))
         .output()
         .unwrap();
     let parsed: serde_json::Value =
         serde_json::from_slice(&status_out.stdout).unwrap();
     assert_eq!(parsed["state"]["foundRC"]["allowed"].as_u64(), Some(1));
 
-    // Revoking `app` removes its project workspace from the whitelist too.
+    // Revoking `app` removes its checkout from the whitelist too.
     fixture.runtime.block_on(host.decide("app", false)).unwrap();
-    assert_eq!(host.status(&app_megamerge_dir), Status::Off);
+    assert_eq!(host.status(&app_ws), Status::Off);
     let revoked_out = std::process::Command::new(&direnv.program)
         .args(["status", "--json"])
-        .current_dir(&app_megamerge_dir)
-        .envs(direnv.env(&app_megamerge_dir))
+        .current_dir(&app_ws)
+        .envs(direnv.env(&app_ws))
         .output()
         .unwrap();
     let revoked_parsed: serde_json::Value =
