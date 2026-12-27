@@ -1502,7 +1502,6 @@ fn named_icon(name: &str) -> Option<Icon> {
         "history" => Some(Icon::History),
         "phone" => Some(Icon::Phone),
         "question" | "ask" => Some(Icon::Question),
-        "land" => Some(Icon::Land),
         "failed" => Some(Icon::Failed),
         "check" => Some(Icon::Check),
         "spinner" => Some(Icon::Spinner),
@@ -1525,8 +1524,8 @@ static MARK_CHECK: rune::Icon = rune::Icon {
     body: r#"<path d="M3.2 7.3l2.4 2.4 5.2-5.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-static MARK_LAND: rune::Icon = rune::Icon {
-    name: "heiko-mark-land",
+static MARK_REVIEW: rune::Icon = rune::Icon {
+    name: "heiko-mark-review",
     view: 14.0,
     body: r#"<path d="M7 2.8v5.2M4.6 5.9L7 8.3l2.4-2.4M3.6 10.8h6.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
@@ -1591,7 +1590,7 @@ fn named_mark(name: &str, t: &Theme) -> Option<El> {
         "ask" | "asks" | "waiting" => State::Asks,
         "failed" | "error" => State::Failing,
         "done" | "met" | "finished" => State::Met,
-        "land" | "landed" | "ready" | "ready_to_land" => State::ReadyToLand,
+        "review" => State::Review,
         "stopped" | "idle" => State::Idle,
         "held" | "paused" => State::Held,
         "flagged" => State::Flagged,
@@ -1609,7 +1608,7 @@ fn named_mark(name: &str, t: &Theme) -> Option<El> {
             .child(pieces::working_spinner(10.0, t.green)),
         State::Met => filled_status_mark(t.green, &MARK_CHECK, t),
         State::Idle => filled_status_mark(t.dim, &MARK_CHECK, t),
-        State::ReadyToLand => filled_status_mark(t.green, &MARK_LAND, t),
+        State::Review => filled_status_mark(t.green, &MARK_REVIEW, t),
         State::Asks => filled_status_mark(t.accent_text, &MARK_ASK, t),
         State::Failing | State::Limit => {
             filled_status_mark(t.red, &MARK_FAILED, t)
@@ -2520,8 +2519,8 @@ mod tests {
         }
 
         for name in [
-            "working", "done", "ready", "land", "ask", "failed", "stopped",
-            "held", "flagged", "goal",
+            "working", "done", "review", "ask", "failed", "stopped", "held",
+            "flagged", "goal",
         ] {
             let mut runtime = Runtime::new(
                 name,

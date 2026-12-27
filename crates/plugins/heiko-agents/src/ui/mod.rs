@@ -462,7 +462,7 @@ impl UiPlugin for AgentsUi {
                     new_agent,
                 )
                 .args("<what it should do>")
-                .icon(Icon::SubAgent),
+                .icon(Icon::Agent),
             )
             .listed_commands(|overview, _| commands(overview), fire)
             .contribute(points::STATUS, |at: &AtRun, view| {
@@ -646,7 +646,7 @@ pub fn commands(overview: &Overview) -> Vec<ListedCommand> {
                 name: command.to_owned(),
                 hint: format!("Tell {}", agent.name),
                 args: hint.unwrap_or_default().to_owned(),
-                icon: Icon::SubAgent,
+                icon: Icon::Agent,
                 popover: false,
             })
         })

@@ -113,8 +113,8 @@ icon_static!(
     r#"<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 4-12 7"/>"#
 );
 icon_static!(
-    IC_SUB_AGENT,
-    "heiko-sub-agent",
+    IC_AGENT,
+    "heiko-agent",
     r#"<path d="M6 3v12a3 3 0 003 3h9M15 15l3 3-3 3"/>"#
 );
 icon_static!(
@@ -220,11 +220,6 @@ icon_static!(
     r#"<path d="M2 2l20 20M8.5 16.5a5 5 0 017 0M5 12.9a10 10 0 015.2-2.8M19 12.9a10 10 0 00-2.3-1.6M12 20h.01"/>"#
 );
 icon_static!(
-    IC_LAND,
-    "heiko-land",
-    r#"<path d="M12 20V8M7 12l5-5 5 5M5 4h14"/>"#
-);
-icon_static!(
     IC_PUSH,
     "heiko-push",
     r#"<path d="M12 19V5M6 11l6-6 6 6"/>"#
@@ -243,11 +238,6 @@ icon_static!(
     IC_QUESTION,
     "heiko-question",
     r#"<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 113.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>"#
-);
-icon_static!(
-    IC_LANDABLE,
-    "heiko-landable",
-    r#"<path d="M12 4v12M6 10l6 6 6-6M5 20h14"/>"#
 );
 icon_static!(
     IC_INTERRUPTED,
@@ -357,7 +347,7 @@ pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
         Icon::Plus => &IC_PLUS,
         Icon::Stop => &IC_STOP,
         Icon::Fork => &IC_FORK,
-        Icon::SubAgent => &IC_SUB_AGENT,
+        Icon::Agent => &IC_AGENT,
         Icon::Search => &IC_SEARCH,
         Icon::Settings => &IC_SETTINGS,
         Icon::Runs => &IC_RUNS,
@@ -382,10 +372,8 @@ pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
         Icon::Offline => &IC_OFFLINE,
         Icon::Phone => &IC_PHONE,
         Icon::External => &IC_EXTERNAL,
-        Icon::Land => &IC_LAND,
         Icon::Push => &IC_PUSH,
         Icon::Question => &IC_QUESTION,
-        Icon::Landable => &IC_LANDABLE,
         Icon::Interrupted => &IC_INTERRUPTED,
         Icon::Terminal => &IC_TERMINAL,
         Icon::Skill => &IC_SKILL,
@@ -430,7 +418,7 @@ pub enum State {
     Limit,
     Cap,
     Idle,
-    ReadyToLand,
+    Review,
     Flagged,
     Held,
     Goal,
@@ -487,8 +475,8 @@ state_static!(
     r#"<rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.2 7.2l1.9 1.9 3.7-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
 state_static!(
-    ST_LAND,
-    "heiko-state-land",
+    ST_REVIEW,
+    "heiko-state-review",
     r#"<rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
 state_static!(
@@ -516,7 +504,7 @@ impl State {
         Self::Limit,
         Self::Cap,
         Self::Idle,
-        Self::ReadyToLand,
+        Self::Review,
         Self::Flagged,
         Self::Held,
         Self::Goal,
@@ -529,7 +517,7 @@ impl State {
             Self::Asks => &ST_ASKS,
             Self::Failing | Self::Limit => &ST_STOPPED,
             Self::Met | Self::Idle => &ST_DONE,
-            Self::ReadyToLand => &ST_LAND,
+            Self::Review => &ST_REVIEW,
             Self::Flagged => &ST_FLAGGED,
             Self::Cap | Self::Held => &ST_HELD,
             Self::Goal => &ST_GOAL,

@@ -27,8 +27,8 @@ end
 local function column_mark(column: string): string
 	if column == "in_progress" then
 		return "working"
-	elseif column == "to_land" or column == "review" then
-		return "ready_to_land"
+	elseif column == "review" then
+		return "review"
 	elseif column == "done" then
 		return "done"
 	elseif column == "blocked" then

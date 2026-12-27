@@ -17,7 +17,7 @@ pub enum Icon {
     Plus,
     Stop,
     Fork,
-    SubAgent,
+    Agent,
     Search,
     Settings,
     Runs,
@@ -43,14 +43,10 @@ pub enum Icon {
     Phone,
     /// Opens a page outside heiko.
     External,
-    /// Lands a run: on its parent, or into main.
-    Land,
     /// Pushes main to GitHub.
     Push,
     /// A run asks the person a question.
     Question,
-    /// A run is ready to land: its changes come down onto its parent.
-    Landable,
     /// A run heiko's closing cut off.
     Interrupted,
     /// A shell: where agent commands run.
@@ -67,9 +63,9 @@ pub enum Icon {
     Branch,
     /// A run at work: a pull request still being written.
     Draft,
-    /// A run that landed: merged into its parent.
+    /// A merged pull request.
     Merge,
-    /// A run that was dropped: a pull request closed unmerged.
+    /// A pull request closed without merging.
     Closed,
     /// A run waiting its turn.
     Clock,
@@ -90,7 +86,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 57] = [
         Self::Check,
         Self::Spinner,
         Self::Blocked,
@@ -103,7 +99,7 @@ impl Icon {
         Self::Plus,
         Self::Stop,
         Self::Fork,
-        Self::SubAgent,
+        Self::Agent,
         Self::Search,
         Self::Settings,
         Self::Runs,
@@ -128,10 +124,8 @@ impl Icon {
         Self::Offline,
         Self::Phone,
         Self::External,
-        Self::Land,
         Self::Push,
         Self::Question,
-        Self::Landable,
         Self::Interrupted,
         Self::Terminal,
         Self::Skill,
@@ -166,7 +160,7 @@ impl Icon {
             Self::Plus => "icons/plus.svg",
             Self::Stop => "icons/stop.svg",
             Self::Fork => "icons/fork.svg",
-            Self::SubAgent => "icons/sub-agent.svg",
+            Self::Agent => "icons/agent.svg",
             Self::Search => "icons/search.svg",
             Self::Settings => "icons/settings.svg",
             Self::Runs => "icons/runs.svg",
@@ -191,10 +185,8 @@ impl Icon {
             Self::Offline => "icons/offline.svg",
             Self::Phone => "icons/phone.svg",
             Self::External => "icons/external.svg",
-            Self::Land => "icons/land.svg",
             Self::Push => "icons/push.svg",
             Self::Question => "icons/question.svg",
-            Self::Landable => "icons/landable.svg",
             Self::Interrupted => "icons/interrupted.svg",
             Self::Terminal => "icons/terminal.svg",
             Self::Skill => "icons/skill.svg",
@@ -216,8 +208,8 @@ impl Icon {
         }
     }
 
-    /// The icon a view tree names: its file's name, `sub-agent` for
-    /// `icons/sub-agent.svg`.
+    /// The icon a view tree names: its file's name, `agent` for
+    /// `icons/agent.svg`.
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|icon| icon.name() == name)
     }

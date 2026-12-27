@@ -337,7 +337,7 @@ pub fn attention_dot(t: &Theme) -> El {
 /// Semantic color for a [`State`] mark.
 pub fn status_color(state: State, t: &Theme) -> Color {
     match state {
-        State::Working | State::Met | State::ReadyToLand => t.green,
+        State::Working | State::Met | State::Review => t.green,
         State::Asks | State::Held | State::Cap => t.accent_text,
         State::Failing | State::Limit => t.red,
         State::Flagged => t.text_soft,
@@ -496,7 +496,7 @@ pub fn tool_icon(tool: &str, kind: Option<ToolKind>) -> Icon {
         "edit" | "write" => return Icon::Pencil,
         "exec_command" | "write_stdin" => return Icon::Terminal,
         "codemode" => return Icon::Braces,
-        "spawn" | "agent_send" | "wait" => return Icon::SubAgent,
+        "agent_send" => return Icon::Agent,
         "ask" => return Icon::Question,
         _ => {}
     }
