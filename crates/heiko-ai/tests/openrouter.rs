@@ -828,3 +828,137 @@ fn only_the_router_charge_counts_even_when_an_upstream_cost_is_present() {
     }
     assert_eq!(sum.cost.total, f64::MAX);
 }
+
+#[test]
+fn router_error_types_disambiguate_the_responses_code() {
+    for (status, kind, native, expected, recovery) in [
+        (
+            400,
+            "context_length_exceeded",
+            "invalid_prompt",
+            Class::ContextOverflow,
+            None,
+        ),
+        (
+            400,
+            "invalid_request",
+            "invalid_prompt",
+            Class::Fatal,
+            Some(Recovery::FixRequest),
+        ),
+        (
+            429,
+            "authentication",
+            "server_error",
+            Class::Fatal,
+            Some(Recovery::SignInAgain),
+        ),
+        (
+            429,
+            "payment_required",
+            "server_error",
+            Class::Fatal,
+            Some(Recovery::UsageLimit),
+        ),
+        (
+            503,
+            "permission_denied",
+            "server_error",
+            Class::Fatal,
+            Some(Recovery::Restricted),
+        ),
+        (
+            502,
+            "provider_unavailable",
+            "server_error",
+            Class::Fatal,
+            None,
+        ),
+        (408, "timeout", "server_error", Class::Fatal, None),
+        (
+            503,
+            "provider_overloaded",
+            "server_error",
+            Class::Retryable,
+            Some(Recovery::RetryLater),
+        ),
+        (
+            429,
+            "rate_limit_exceeded",
+            "rate_limit_exceeded",
+            Class::Retryable,
+            Some(Recovery::RetryLater),
+        ),
+    ] {
+        let body = serde_json::json!({"error_type":kind, "error":{"message":"failure","code":native}});
+        let (class, _, refusal) =
+            classify_http_error(status, &body.to_string());
+        assert_eq!(class, expected, "{kind}");
+        assert_eq!(refusal.as_ref().map(|r| r.recovery), recovery, "{kind}");
+        if let Some(r) = refusal {
+            assert_eq!(r.code.as_deref(), Some(kind));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_router_stream_can_explain_a_generic_error_without_replaying_accepted_work()
+ {
+    let cases = [
+        (
+            "authentication",
+            false,
+            Class::Fatal,
+            Some(Recovery::SignInAgain),
+        ),
+        ("provider_unavailable", false, Class::Fatal, None),
+        (
+            "provider_overloaded",
+            false,
+            Class::Retryable,
+            Some(Recovery::RetryLater),
+        ),
+        ("provider_overloaded", true, Class::Fatal, None),
+        (
+            "authentication",
+            true,
+            Class::Fatal,
+            Some(Recovery::SignInAgain),
+        ),
+        ("unknown_failure", false, Class::Fatal, None),
+    ];
+    let (port,received)=spawn_mock_server(cases.iter().map(|(kind,accepted,_,_)| {
+        let mut response=serde_json::json!({"error_type":kind,"error":{"message":"failure","code":"server_error"}});
+        if *accepted {
+            response["id"]="accepted".into();
+        }
+        let frame=serde_json::json!({"type":"response.failed","response":response});
+        let mut reply=MockReply::sse(format!("data: {frame}\n\n"));
+        reply.headers.push(("x-request-id".into(),"which".into()));
+        reply
+    }).collect()).await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    for (kind, accepted, expected, recovery) in cases {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> = session
+            .respond_with(&[user_msg("once", 1)], 2, &budget)
+            .collect()
+            .await;
+        assert!(
+            matches!(events.last(),Some(AssistantEvent::Error{class,..}) if *class==expected),
+            "{kind}: {events:?}"
+        );
+        let attempt = &budget.history()[0];
+        assert_eq!(attempt.delivery == Delivery::Accepted, accepted, "{kind}");
+        assert_eq!(attempt.code.as_deref(), Some(kind), "{kind}");
+        assert_eq!(attempt.request_id.as_deref(), Some("which"));
+        assert_eq!(attempt.recovery, recovery);
+        assert_eq!(
+            budget.retry(Class::Retryable, 0.).is_some(),
+            expected == Class::Retryable
+        );
+        assert_eq!(client.last_refusal().map(|r| r.recovery), recovery);
+    }
+    assert_eq!(received.lock().unwrap().len(), cases.len());
+}

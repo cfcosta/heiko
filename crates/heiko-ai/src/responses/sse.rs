@@ -46,6 +46,7 @@ pub struct SseResponsesParser {
     decoder: JsonEvents,
     provider: Provider,
     refusal: Option<Refusal>,
+    error_type: Option<String>,
 }
 
 impl SseResponsesParser {
@@ -65,6 +66,7 @@ impl SseResponsesParser {
         Self {
             provider,
             refusal: None,
+            error_type: None,
             processor: StreamProcessor::new(model, timestamp),
             decoder: JsonEvents::new(),
         }
@@ -79,22 +81,10 @@ impl SseResponsesParser {
                     if frame.get("type").is_some_and(Value::is_string) =>
                 {
                     out.extend(self.processor.push(&frame));
-                    if self.processor.is_finished() {
-                        if let Some(
-                            AssistantEvent::Done { usage, .. }
-                            | AssistantEvent::Error { usage, .. },
-                        ) = out.last_mut()
-                            && let Some(raw) =
-                                super::stream::frame_usage(&frame)
-                        {
-                            self.provider.charge(raw, usage);
-                        }
-                        if matches!(
-                            out.last(),
-                            Some(AssistantEvent::Error { .. })
-                        ) {
-                            self.refusal = Refusal::from_frame(&frame);
-                        }
+                    if self.processor.is_finished()
+                        && let Some(terminal) = out.last_mut()
+                    {
+                        self.terminal(&frame, terminal);
                     }
                 }
                 Ok(Some(_)) => out.extend(
@@ -105,6 +95,43 @@ impl SseResponsesParser {
             }
         }
         out
+    }
+
+    fn terminal(&mut self, frame: &Value, terminal: &mut AssistantEvent) {
+        let usage = match terminal {
+            AssistantEvent::Done { usage, .. } => usage,
+            AssistantEvent::Error {
+                class,
+                usage,
+                message,
+                ..
+            } => {
+                self.refusal = Refusal::from_frame(frame);
+                if matches!(self.provider, Provider::OpenRouter)
+                    && matches!(
+                        frame["type"].as_str(),
+                        Some("response.failed" | "error")
+                    )
+                    && let Some(error) =
+                        crate::openrouter::responses::failure::classify(
+                            frame,
+                            None,
+                            self.processor.accepted(),
+                            message,
+                            || frame.to_string(),
+                        )
+                {
+                    self.error_type = Some(error.kind.to_owned());
+                    *class = error.class;
+                    self.refusal = error.refusal;
+                }
+                usage
+            }
+            _ => return,
+        };
+        if let Some(raw) = super::stream::frame_usage(frame) {
+            self.provider.charge(raw, usage);
+        }
     }
 
     pub fn finish(&mut self) -> Vec<AssistantEvent> {
@@ -133,7 +160,9 @@ impl SseParser for SseResponsesParser {
     }
 
     fn error_code(&self) -> Option<&str> {
-        self.processor.error_code()
+        self.error_type
+            .as_deref()
+            .or_else(|| self.processor.error_code())
     }
 
     fn http_error_usage(&self, usage: &Value) -> Usage {

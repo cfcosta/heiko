@@ -6,6 +6,8 @@
 //! [`crate::responses::stream::StreamProcessor`] over OpenRouter's stateless
 //! OpenAI-compatible Responses SSE endpoint.
 
+pub(crate) mod failure;
+
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -150,10 +152,22 @@ pub fn classify_http_error(
     status: u16,
     body: &str,
 ) -> (Class, String, Option<Refusal>) {
-    let message = extract_error_message(body)
+    let parsed = crate::wire_json::parse(body).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(extract_error_message)
         .unwrap_or_else(|| format!("OpenRouter HTTP {status}"));
     let (class, refusal) =
         classify_common_http_error(status, body, &message, None);
+    if refusal.is_none()
+        && let Some(error) = parsed.as_ref().and_then(|raw| {
+            failure::classify(raw, Some(status), false, &message, || {
+                body.to_owned()
+            })
+        })
+    {
+        return (error.class, message, error.refusal);
+    }
     match status {
         402 if refusal.as_ref().is_none_or(|r| r.code.is_none()) => (
             Class::Fatal,
@@ -181,8 +195,7 @@ pub fn classify_http_error(
     }
 }
 
-fn extract_error_message(body: &str) -> Option<String> {
-    let parsed: Value = serde_json::from_str(body).ok()?;
+fn extract_error_message(parsed: &Value) -> Option<String> {
     let msg = parsed
         .get("error")
         .and_then(|e| {
