@@ -446,13 +446,11 @@ async fn transcript(store: &heiko_store::Store, id: &str) -> Value {
         .unwrap_or_default()
         .iter()
         .map(|entry| match entry {
-            heiko_store::Entry::Context {
-                plugin, body, stats, ..
-            } => json!({
+            heiko_store::Entry::Context {plugin, edit} => json!({
                 "kind": "context",
                 "plugin": plugin,
-                "body": serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
-                "trigger": stats.as_ref().map(|stats| stats.trigger.clone()),
+                "body": edit.details,
+                "trigger": edit.trigger,
             }),
             heiko_store::Entry::Plugin { plugin, body } => json!({
                 "kind": "plugin",
@@ -498,8 +496,8 @@ async fn stored(
         .unwrap_or_default()
         .iter()
         .filter_map(|entry| match entry {
-            heiko_store::Entry::Context { body, .. } => {
-                let body: Value = serde_json::from_str(body).ok()?;
+            heiko_store::Entry::Context { edit, .. } => {
+                let body=&edit.details;
                 Some(json!({ "plugin": body["plugin"], "details": body["details"] }))
             }
             _ => None,

@@ -1103,8 +1103,8 @@ fn messages(
     for entry in entries {
         match entry {
             Entry::Message(message) => messages.push(message),
-            Entry::Context { plugin, body, .. } => {
-                rewrite = Some((plugin, serde_json::from_str(&body)?));
+            Entry::Context { plugin, edit } => {
+                rewrite = Some((plugin, edit.details));
             }
             // `Store::transcript` leaves plugin records out.
             Entry::Plugin { .. } => {}

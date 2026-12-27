@@ -27,12 +27,14 @@ use hegel::{
 use heiko_store::{
     Backend as _,
     Completion,
+    ContextEdit,
     Entry,
     NewRun,
     PluginCost,
-    RewriteStats,
+    Slot,
     Store,
     StoreError,
+    Trigger,
     TurnUsage,
 };
 use heiko_store_sqlite::SqliteStore;
@@ -107,69 +109,41 @@ impl Model {
             .collect()
     }
 
-    /// The transcript, with the latest rewrite first, or `None` when a
-    /// rewrite keeps a message the transcript before it lacks. Each
-    /// rewrite's layout takes the messages it keeps from the transcript
-    /// before it, and the ones it made from the messages stored after it,
-    /// up to the next rewrite.
+    /// Reference model using random access and a separate order check.
     fn transcript(&self, run: &str) -> Option<Vec<Entry>> {
-        let entries: Vec<Entry> = self.runs[run]
-            .own
-            .iter()
-            .cloned()
-            .filter(|e| !matches!(e, Entry::Plugin { .. }))
-            .collect();
         let mut latest = None;
-        let mut current: Vec<Entry> = Vec::new();
-        let mut at = 0;
-        while at < entries.len() {
-            let entry = &entries[at];
-            at += 1;
-            let Entry::Context { layout, .. } = entry else {
-                current.push(entry.clone());
-                continue;
-            };
-            let wanted = layout.iter().filter(|slot| slot.is_none()).count();
-            let made: Vec<Entry> = entries[at..]
-                .iter()
-                .take_while(|e| matches!(e, Entry::Message(_)))
-                .take(wanted)
-                .cloned()
-                .collect();
-            at += made.len();
-            let mut made = made.into_iter();
-            let mut next = Vec::new();
-            for slot in layout {
-                match slot {
-                    Some(index) => next.push(current.get(*index)?.clone()),
-                    None => next.extend(made.next()),
+        let mut current = Vec::<Entry>::new();
+        for entry in &self.runs[run].own {
+            match entry {
+                Entry::Plugin { .. } => continue,
+                Entry::Message(_) => current.push(entry.clone()),
+                Entry::Context { edit, .. } => {
+                    let kept = edit
+                        .slots
+                        .iter()
+                        .filter_map(|slot| match slot {
+                            Slot::Keep(i) => Some(*i),
+                            Slot::Insert(_) => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if kept.windows(2).any(|w| w[0] >= w[1]) {
+                        return None;
+                    }
+                    let mut next = Vec::new();
+                    for slot in &edit.slots {
+                        next.push(match slot {
+                            Slot::Keep(i) => current.get(*i)?.clone(),
+                            Slot::Insert(message) => {
+                                Entry::Message((**message).clone())
+                            }
+                        });
+                    }
+                    current = next;
+                    latest = Some(entry.clone());
                 }
             }
-            current = next;
-            latest = Some(entry.clone());
         }
         Some(latest.into_iter().chain(current).collect())
-    }
-
-    /// Everything the session holds, with the records, less the messages
-    /// each rewrite made.
-    fn timeline(&self, run: &str) -> Vec<Entry> {
-        let mut made = 0;
-        let mut timeline = Vec::new();
-        for entry in self.runs[run].own.iter().cloned() {
-            match &entry {
-                Entry::Context { layout, .. } => {
-                    made = layout.iter().filter(|slot| slot.is_none()).count();
-                }
-                Entry::Message(_) if made > 0 => {
-                    made -= 1;
-                    continue;
-                }
-                _ => {}
-            }
-            timeline.push(entry);
-        }
-        timeline
     }
 
     fn records(&self, run: &str, plugin: &str) -> Vec<String> {
@@ -211,16 +185,38 @@ fn entry_unprinted(tc: &TestCase) -> Entry {
     match tc.draw(gs::integers::<u8>().max_value(6)) {
         0 => Entry::Context {
             plugin: plugin(),
-            body: json!({ "ledger": text }).to_string(),
-            layout: tc.draw(
-                gs::vecs(gs::optional(gs::integers::<usize>().max_value(5)))
-                    .max_size(5),
-            ),
-            stats: tc.draw(gs::booleans()).then(|| RewriteStats {
+            edit: ContextEdit {
+                details: json!({"ledger":text}),
+                slots: tc
+                    .draw(
+                        gs::vecs(gs::optional(
+                            gs::integers::<usize>().max_value(5),
+                        ))
+                        .max_size(5),
+                    )
+                    .into_iter()
+                    .map(|slot| match slot {
+                        Some(i) => Slot::Keep(i),
+                        None => Slot::insert(heiko_store::Message::User(
+                            heiko_store::UserMessage {
+                                content: heiko_messages::UserContent::Text(
+                                    text.clone(),
+                                ),
+                                timestamp: 55,
+                            },
+                        )),
+                    })
+                    .collect(),
                 tokens_before: tc.draw(gs::integers::<u64>()),
                 tokens_after: tc.draw(gs::integers::<u64>()),
-                trigger: text.clone(),
-            }),
+                trigger: [
+                    Trigger::Idle,
+                    Trigger::Start,
+                    Trigger::TurnEnd,
+                    Trigger::Overflow,
+                    Trigger::Model,
+                ][tc.draw(gs::integers::<usize>().max_value(4))],
+            },
         },
         1 => Entry::Plugin {
             plugin: plugin(),
@@ -843,7 +839,7 @@ impl StoreMachine {
             );
             assert_eq!(
                 store.timeline(id).await.unwrap(),
-                model.timeline(id),
+                m.own,
                 "timeline of {id}"
             );
             for plugin in ["memory", "prune"] {

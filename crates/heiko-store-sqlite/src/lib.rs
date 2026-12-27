@@ -30,8 +30,8 @@ use heiko_store::{
     PluginCost,
     Result,
     ResumePoint,
-    RewriteStats,
     RunRecord,
+    Slot,
     Store,
     StoreError,
     Table,
@@ -39,8 +39,6 @@ use heiko_store::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{NAME, SqliteHost, SqliteUi};
-use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use sqlx::{
     Column as _,
     Connection,
@@ -234,15 +232,10 @@ impl SqliteStore {
                     None,
                     Cow::Owned(serde_json::to_string(message)?),
                 ),
-                Entry::Context {
-                    plugin,
-                    body,
-                    layout,
-                    stats,
-                } => (
+                Entry::Context { plugin, edit } => (
                     "context",
                     Some(plugin.as_str()),
-                    Cow::Owned(context_row(body, layout, stats.as_ref())?),
+                    Cow::Owned(serde_json::to_string(edit)?),
                 ),
                 Entry::Plugin { plugin, body } => (
                     "plugin",
@@ -425,15 +418,10 @@ impl SqliteStore {
         let entries =
             rows.into_iter()
                 .map(|row| match (row.kind.as_str(), row.plugin) {
-                    ("context", Some(plugin)) => {
-                        let (body, layout, stats) = read_context(&row.body)?;
-                        Ok(Entry::Context {
-                            plugin,
-                            body,
-                            layout,
-                            stats,
-                        })
-                    }
+                    ("context", Some(plugin)) => Ok(Entry::Context {
+                        plugin,
+                        edit: serde_json::from_str(&row.body)?,
+                    }),
                     ("plugin", Some(plugin)) => Ok(Entry::Plugin {
                         plugin,
                         body: row.body,
@@ -448,7 +436,7 @@ impl SqliteStore {
                 });
         let entries = entries.collect::<Result<Vec<_>>>()?;
         if records {
-            Ok(happened(entries))
+            Ok(entries)
         } else {
             rewritten(entries)
         }
@@ -900,112 +888,33 @@ impl RunRow {
     }
 }
 
-/// A context row's body: the rewrite's details, the layout of the
-/// transcript it leaves, and what it did.
-#[derive(Serialize, Deserialize)]
-struct ContextRow<'a> {
-    #[serde(borrow, default)]
-    details: Option<&'a RawValue>,
-    #[serde(default)]
-    layout: Vec<Option<usize>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stats: Option<RewriteStats>,
-}
-
-/// The body of the row that stores a rewrite.
-fn context_row(
-    details: &str,
-    layout: &[Option<usize>],
-    stats: Option<&RewriteStats>,
-) -> Result<String> {
-    let details: &RawValue = serde_json::from_str(details)?;
-    Ok(serde_json::to_string(&ContextRow {
-        details: Some(details),
-        layout: layout.to_vec(),
-        stats: stats.cloned(),
-    })?)
-}
-
-/// A context row's details, layout and stats, from its body.
-fn read_context(
-    body: &str,
-) -> Result<(String, Vec<Option<usize>>, Option<RewriteStats>)> {
-    let row: ContextRow = serde_json::from_str(body)?;
-    let details = row.details.map_or("null", RawValue::get).to_owned();
-    Ok((details, row.layout, row.stats))
-}
-
-/// The transcript `entries` leave, with the latest rewrite first: each
-/// rewrite replaces the transcript before it with its layout, taking the
-/// messages it kept from that transcript and the ones it made from the
-/// messages stored after it.
+/// Apply each edit in a single forward pass. Advancing the source
+/// consumes a retained message so no edit can reuse or reorder it.
 fn rewritten(entries: Vec<Entry>) -> Result<Vec<Entry>> {
     let mut latest = None;
-    let mut transcript: Vec<Entry> = Vec::new();
-    // The latest rewrite's layout while messages stored after it still
-    // fill its open slots, and how many are open.
-    let mut filling: Vec<Option<Entry>> = Vec::new();
-    let mut open = 0;
+    let mut messages = Vec::new();
     for entry in entries {
         match entry {
-            Entry::Context { ref layout, .. } => {
-                transcript
-                    .extend(mem::take(&mut filling).into_iter().flatten());
-                let before = mem::take(&mut transcript);
-                filling = layout
-                    .iter()
-                    .map(|slot| match slot {
-                        Some(index) => {
-                            before.get(*index).cloned().map(Some).ok_or_else(
-                                || {
-                                    StoreError::CorruptHistory(format!(
-                                        "a rewrite keeps message {index} of {}",
-                                        before.len()
-                                    ))
-                                },
-                            )
+            Entry::Context { ref edit, .. } => {
+                let mut before = mem::take(&mut messages).into_iter();
+                let mut first = 0;
+                for slot in &edit.slots {
+                    messages.push(match slot {
+                        Slot::Keep(i) => {
+                            let entry = i.checked_sub(first)
+                                .and_then(|skip|before.nth(skip))
+                                .ok_or_else(||StoreError::CorruptHistory(format!("rewrite cannot keep message {i} starting at {first}")))?;
+                            first=*i+1;
+                            entry
                         }
-                        None => Ok(None),
-                    })
-                    .collect::<Result<_>>()?;
-                open = layout.iter().filter(|slot| slot.is_none()).count();
+                        Slot::Insert(message) => Entry::Message((**message).clone()),
+                    });
+                }
                 latest = Some(entry);
             }
-            message if open > 0 => {
-                let slot = filling
-                    .iter_mut()
-                    .find(|slot| slot.is_none())
-                    .expect("an open slot is left");
-                *slot = Some(message);
-                open -= 1;
-            }
-            message => {
-                transcript
-                    .extend(mem::take(&mut filling).into_iter().flatten());
-                transcript.push(message);
-            }
+            Entry::Message(_) => messages.push(entry),
+            Entry::Plugin { .. } => {}
         }
     }
-    transcript.extend(filling.into_iter().flatten());
-    Ok(latest.into_iter().chain(transcript).collect())
-}
-
-/// `entries` as they happened: each rewrite stays in place, and the
-/// messages it made, stored right after it, are left out.
-fn happened(entries: Vec<Entry>) -> Vec<Entry> {
-    let mut made = 0;
-    entries
-        .into_iter()
-        .filter(|entry| match entry {
-            Entry::Context { layout, .. } => {
-                made = layout.iter().filter(|slot| slot.is_none()).count();
-                true
-            }
-            Entry::Message(_) if made > 0 => {
-                made -= 1;
-                false
-            }
-            _ => true,
-        })
-        .collect()
+    Ok(latest.into_iter().chain(messages).collect())
 }

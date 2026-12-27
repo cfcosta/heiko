@@ -123,9 +123,8 @@ fn model_edit_syncs_via_context_rewritten_and_keeps_lossless_store() {
         );
         let entries = store.transcript(&outcome.run.0).await.unwrap();
         let has_model_context = entries.iter().any(|entry| match entry {
-            Entry::Context { plugin, stats, .. } => {
-                plugin == PLUGIN_NAME
-                    && stats.as_ref().is_some_and(|s| s.trigger == "model")
+            Entry::Context { plugin, edit } => {
+                plugin == PLUGIN_NAME && edit.trigger == Trigger::Model
             }
             _ => false,
         });
@@ -276,8 +275,8 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
         // Verify the Context rewrite details also record the archive handle.
         let entries = store.transcript(&outcome.run.0).await.unwrap();
         let has_handle_in_details = entries.iter().any(|entry| match entry {
-            Entry::Context { plugin, body, .. } if plugin == PLUGIN_NAME => {
-                body.contains(&handle.handle)
+            Entry::Context { plugin, edit } if plugin == PLUGIN_NAME => {
+                edit.details.to_string().contains(&handle.handle)
             }
             _ => false,
         });

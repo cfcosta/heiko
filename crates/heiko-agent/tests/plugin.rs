@@ -893,9 +893,7 @@ fn a_rewrite_replaces_the_transcript() {
         let entries = store.transcript(&outcome.run.0).await.unwrap();
         let heiko_store::Entry::Context {
             plugin,
-            body,
-            layout,
-            stats: Some(stats),
+            edit: stats,
         } = &entries[0]
         else {
             panic!("{entries:?}");
@@ -905,16 +903,16 @@ fn a_rewrite_replaces_the_transcript() {
             (
                 stats.tokens_before,
                 stats.tokens_after,
-                stats.trigger.as_str()
+                stats.trigger.name()
             ),
             (rewritten[0].1, rewritten[0].2, "turn_end")
         );
         assert_eq!(plugin, "pruner");
-        assert_eq!(body, &json!({"pruned_at": 4}).to_string());
+        assert_eq!(stats.details, json!({"pruned_at": 4}));
         assert_eq!(entries.len(), 3, "context, kept message, answer");
         // It keeps the steered message by reference, not by a copy: the
         // run stores it once.
-        assert_eq!(layout, &[Some(3)]);
+        assert_eq!(stats.slots, &[heiko_store::Slot::Keep(3)]);
         let timeline = store.timeline(&outcome.run.0).await.unwrap();
         let steered = timeline
             .iter()

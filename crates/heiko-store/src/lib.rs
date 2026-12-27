@@ -105,18 +105,11 @@ pub struct ResumePoint {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     Message(Message),
-    /// A context rewrite by `plugin`, with its details in `body`. The
-    /// transcript it leaves is `layout`, in order: `Some(i)` keeps the
-    /// message at index `i` of the transcript before it, by reference;
-    /// `None` takes the next message stored after the rewrite, one it
-    /// made or changed. Messages stored after those come after them.
+    /// An atomic rewrite. The log keeps the inserted messages inside
+    /// this row so replay cannot consume a subsequent user prompt.
     Context {
         plugin: String,
-        body: String,
-        layout: Vec<Option<usize>>,
-        /// What the rewrite did to the context. Every rewrite the loop
-        /// stores has it; `None` only for a row from before it was kept.
-        stats: Option<RewriteStats>,
+        edit: ContextEdit,
     },
     /// A record `plugin` keeps with the run. It is never part of the
     /// transcript; [`Backend::records`] reads it back, and
@@ -127,14 +120,68 @@ pub enum Entry {
     },
 }
 
-/// What a context rewrite did, for measuring it: the loop's token
-/// estimate of the context before and after, and what triggered it
-/// (`turn_end`, `start` or `overflow`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewriteStats {
+/// The origin of one message in a working transcript. A retained
+/// message refers to its position immediately before this edit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slot {
+    Keep(usize),
+    Insert(Box<Message>),
+}
+
+impl Slot {
+    pub fn insert(message: Message) -> Self {
+        Self::Insert(Box::new(message))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextEdit {
+    pub slots: Vec<Slot>,
+    pub details: serde_json::Value,
     pub tokens_before: u64,
     pub tokens_after: u64,
-    pub trigger: String,
+    pub trigger: Trigger,
+}
+
+/// Why the context is offered for a rewrite.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
+)]
+#[cbor(index_only)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// A turn ended, and the run goes on.
+    #[n(0)]
+    TurnEnd,
+    /// Before a resumed session's first request. Its history may need
+    /// to fit the window of a different model.
+    #[n(1)]
+    Start,
+    /// The last request failed because the context was too long.
+    #[n(2)]
+    Overflow,
+    /// Compact an idle session before its prompt cache expires.
+    #[n(3)]
+    Idle,
+    /// Explicit edit requested by the model.
+    #[n(4)]
+    Model,
+}
+
+impl Trigger {
+    /// The trigger's name, as a stored rewrite records it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TurnEnd => "turn_end",
+            Self::Start => "start",
+            Self::Overflow => "overflow",
+            Self::Idle => "idle",
+            Self::Model => "model",
+        }
+    }
 }
 
 /// Token and cost totals added by one turn.

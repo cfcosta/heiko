@@ -335,52 +335,7 @@ impl RequestPatch {
     }
 }
 
-/// Why the context is offered for a rewrite.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(rename_all = "snake_case")
-)]
-pub enum Trigger {
-    /// A turn ended, and the run goes on.
-    #[n(0)]
-    TurnEnd,
-    /// Before a resumed session's first request. Its history may need
-    /// to fit the window of a different model.
-    #[n(1)]
-    Start,
-    /// The last request failed because the context was too long.
-    #[n(2)]
-    Overflow,
-    /// The run is idle, and the prompt cache that holds its transcript
-    /// is about to lapse ([`crate::agent::Resumed::compact_idle`]): a
-    /// rewrite now reads the transcript from cache, and the next request
-    /// starts from the rewrite instead of resending it all uncached.
-    #[n(3)]
-    Idle,
-    /// The model directly edited the live context mirror (`.heiko/context.md`)
-    /// during the turn, and the validated diff was synced into the working
-    /// transcript.
-    #[n(4)]
-    Model,
-}
-
-impl Trigger {
-    /// The trigger's name, as a stored rewrite records it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::TurnEnd => "turn_end",
-            Self::Start => "start",
-            Self::Overflow => "overflow",
-            Self::Idle => "idle",
-            Self::Model => "model",
-        }
-    }
-}
+pub use heiko_store::Trigger;
 
 /// A new working transcript, from [`PluginRun::rewrite_context`].
 ///

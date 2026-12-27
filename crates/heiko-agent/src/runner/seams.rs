@@ -543,25 +543,29 @@ impl Runner {
             }
         }
         let tokens_after = tokens_after(tokens, transcript, &rewrite.messages);
-        let mut entries = vec![Entry::Context {
-            plugin: plugin.to_string(),
-            body: rewrite.details.to_string(),
-            layout: layout.clone(),
-            stats: Some(RewriteStats {
-                tokens_before: tokens,
-                tokens_after,
-                trigger: trigger.name().to_owned(),
-            }),
-        }];
-        entries.extend(
-            rewrite
-                .messages
-                .iter()
-                .zip(&layout)
-                .filter(|(_, slot)| slot.is_none())
-                .map(|(message, _)| Entry::Message(message.clone())),
-        );
-        self.persist_entries(entries, &Usage::default(), 0).await?;
+        let slots = layout
+            .into_iter()
+            .zip(&rewrite.messages)
+            .map(|(index, message)| match index {
+                Some(i) => Slot::Keep(i),
+                None => Slot::insert(message.clone()),
+            })
+            .collect();
+        self.persist_entries(
+            vec![Entry::Context {
+                plugin: plugin.to_string(),
+                edit: ContextEdit {
+                    details: rewrite.details.clone(),
+                    slots,
+                    tokens_before: tokens,
+                    tokens_after,
+                    trigger,
+                },
+            }],
+            &Usage::default(),
+            0,
+        )
+        .await?;
         // Every plugin sees what the rewrite dropped before it is gone.
         let mut failures = Vec::new();
         for other in &mut self.plugins {

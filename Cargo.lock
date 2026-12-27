@@ -4015,7 +4015,6 @@ dependencies = [
  "heiko-store",
  "heiko-testing",
  "heiko-ui-plugin",
- "serde",
  "serde_json",
  "sqlx",
  "tokio",

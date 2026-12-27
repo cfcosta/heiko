@@ -54,7 +54,7 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{AttemptBudget, Class, RetryPolicy},
 };
-use heiko_store::{Entry, RewriteStats, Store, StoreError, TurnUsage};
+use heiko_store::{ContextEdit, Entry, Slot, Store, StoreError, TurnUsage};
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},

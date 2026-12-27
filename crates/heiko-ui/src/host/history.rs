@@ -24,27 +24,14 @@ pub(super) async fn stored_view(
                     .map(|body| Stored::Record { plugin, body })
             }
             // A rewrite carries its plugin's details, and what it did.
-            Entry::Context {
+            Entry::Context { plugin, edit } => Some(Stored::Rewrite {
                 plugin,
-                body,
-                stats,
-                ..
-            } => serde_json::from_str(&body)
-                .ok()
-                .map(|body| Stored::Rewrite {
-                    plugin,
-                    body,
-                    idle: stats.as_ref().is_some_and(|stats| {
-                        stats.trigger
-                            == heiko_agent::plugin::Trigger::Idle.name()
-                    }),
-                    model_edited: stats.as_ref().is_some_and(|stats| {
-                        stats.trigger
-                            == heiko_agent::plugin::Trigger::Model.name()
-                    }),
-                    tokens: stats
-                        .map(|stats| (stats.tokens_before, stats.tokens_after)),
-                }),
+                body: edit.details,
+                idle: edit.trigger == heiko_agent::plugin::Trigger::Idle,
+                model_edited: edit.trigger
+                    == heiko_agent::plugin::Trigger::Model,
+                tokens: Some((edit.tokens_before, edit.tokens_after)),
+            }),
             _ => None,
         })
         .collect();
