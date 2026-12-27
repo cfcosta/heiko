@@ -125,8 +125,6 @@ const KEY_RUN_ORDER: &[u8] = b"run_order";
 const KEY_QUEUED: &[u8] = b"queued";
 const KEY_RESUMING: &[u8] = b"resuming";
 const KEY_CLOSED: &[u8] = b"closed";
-const KEY_KEPT_BRANCH: &[u8] = b"kept_branch";
-const KEY_PROPOSED: &[u8] = b"proposed";
 const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
@@ -231,9 +229,6 @@ impl ClassBMerkle {
         insert_cbor(&mut catalog, KEY_RESUMING, &resuming);
         let closed: BTreeSet<&RunId> = phone_synced.closed.iter().collect();
         insert_cbor(&mut catalog, KEY_CLOSED, &closed);
-        insert_cbor(&mut catalog, KEY_KEPT_BRANCH, &phone_synced.kept_branch);
-        let proposed: BTreeSet<&RunId> = phone_synced.proposed.iter().collect();
-        insert_cbor(&mut catalog, KEY_PROPOSED, &proposed);
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
             phone_synced.pull_requests.iter().collect();
         insert_cbor(&mut catalog, KEY_PULL_REQUESTS, &pull_requests);
@@ -273,10 +268,6 @@ impl ClassBMerkle {
             decode_or_default(&self.catalog, KEY_RESUMING)?;
         let closed: BTreeSet<RunId> =
             decode_or_default(&self.catalog, KEY_CLOSED)?;
-        let kept_branch: Option<RunId> =
-            decode_or_default(&self.catalog, KEY_KEPT_BRANCH)?;
-        let proposed: BTreeSet<RunId> =
-            decode_or_default(&self.catalog, KEY_PROPOSED)?;
         let pull_requests: BTreeMap<RunId, PullRequest> =
             decode_or_default(&self.catalog, KEY_PULL_REQUESTS)?;
         let query_result: Option<Result<heiko_store::Table, String>> =
@@ -360,8 +351,6 @@ impl ClassBMerkle {
             queued: queued.into_iter().collect::<HashMap<_, _>>(),
             resuming: resuming.into_iter().collect::<HashMap<_, _>>(),
             closed: closed.into_iter().collect::<HashSet<_>>(),
-            kept_branch,
-            proposed: proposed.into_iter().collect::<HashSet<_>>(),
             pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
             query_result,
             ui_state,
@@ -571,8 +560,6 @@ struct CachedCatalogFields {
     queued: BTreeMap<RunId, Vec<String>>,
     resuming: BTreeMap<RunId, RunStatus>,
     closed: BTreeSet<RunId>,
-    kept_branch: Option<RunId>,
-    proposed: BTreeSet<RunId>,
     pull_requests: BTreeMap<RunId, PullRequest>,
     query_result: Option<Result<heiko_store::Table, String>>,
     raw_ui_state: UiState,
@@ -653,8 +640,6 @@ impl ClassBMerkleIndex {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let closed: BTreeSet<RunId> = synced.closed.iter().cloned().collect();
-        let proposed: BTreeSet<RunId> =
-            synced.proposed.iter().cloned().collect();
         let pull_requests: BTreeMap<RunId, PullRequest> = synced
             .pull_requests
             .iter()
@@ -694,22 +679,6 @@ impl ClassBMerkleIndex {
                 prev.closed = closed;
                 changed = true;
             }
-            if prev.kept_branch != synced.kept_branch {
-                insert_cbor(
-                    &mut self.catalog,
-                    KEY_KEPT_BRANCH,
-                    &synced.kept_branch,
-                );
-                self.metrics.catalog_fields_encoded += 1;
-                prev.kept_branch = synced.kept_branch.clone();
-                changed = true;
-            }
-            if prev.proposed != proposed {
-                insert_cbor(&mut self.catalog, KEY_PROPOSED, &proposed);
-                self.metrics.catalog_fields_encoded += 1;
-                prev.proposed = proposed;
-                changed = true;
-            }
             if prev.pull_requests != pull_requests {
                 insert_cbor(
                     &mut self.catalog,
@@ -746,12 +715,6 @@ impl ClassBMerkleIndex {
             insert_cbor(&mut self.catalog, KEY_QUEUED, &queued);
             insert_cbor(&mut self.catalog, KEY_RESUMING, &resuming);
             insert_cbor(&mut self.catalog, KEY_CLOSED, &closed);
-            insert_cbor(
-                &mut self.catalog,
-                KEY_KEPT_BRANCH,
-                &synced.kept_branch,
-            );
-            insert_cbor(&mut self.catalog, KEY_PROPOSED, &proposed);
             insert_cbor(&mut self.catalog, KEY_PULL_REQUESTS, &pull_requests);
             insert_cbor(
                 &mut self.catalog,
@@ -768,8 +731,6 @@ impl ClassBMerkleIndex {
                 queued,
                 resuming,
                 closed,
-                kept_branch: synced.kept_branch.clone(),
-                proposed,
                 pull_requests,
                 query_result: synced.query_result.clone(),
                 raw_ui_state: synced.ui_state.clone(),
@@ -1259,7 +1220,6 @@ mod tests {
         synced.runs.push(sample_run("r2", "world"));
         synced.closed.insert(run_id("r2"));
         synced.closed.insert(run_id("r1"));
-        synced.proposed.insert(run_id("r1"));
         synced.ui_state.apply(&heiko_ui_plugin::UiEvent {
             plugin: "plugin-a".into(),
             key: "draft".into(),

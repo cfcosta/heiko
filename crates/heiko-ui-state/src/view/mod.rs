@@ -20,7 +20,6 @@ pub use heiko_ui_data::{
     format::{clock, grouped, tokens},
     theme::Tone,
 };
-use heiko_ui_plugin::vcs::LAND;
 pub use heiko_ui_plugin::{
     CallData,
     CallResult,
@@ -65,7 +64,6 @@ pub use types::{
 
 pub use self::folding::FoldEffect;
 use self::{
-    events::lists_landing,
     folding::Folding,
     types::{LOG_LIMIT, first_line, line_count},
 };
@@ -522,39 +520,6 @@ impl RunView {
             .iter()
             .find(|call| call.id == call_id)
             .map(|call| (call.tool.as_str(), &call.args))
-    }
-
-    /// Whether the call `call_id`, which just ended, proposed the run's
-    /// landing with `vcs_land` (ADR 0014):
-    ///
-    /// - a model's `vcs_land` call that succeeded;
-    /// - a `vcs_land` nested under a model's call, at any depth, that
-    ///   succeeded, while the model's call runs;
-    /// - a model's call whose result lists a `vcs_land` that succeeded
-    ///   among the calls it made (`details.calls`, as codemode's do).
-    ///   That is all a stored run has of its nested calls, and what a
-    ///   live card keeps of them once the call ended.
-    ///
-    /// A run that proposed may be told so more than once, by a nested
-    /// call and by the call that made it: the workspace keeps a set.
-    pub fn proposes_landing(&self, call_id: &str) -> bool {
-        let Some(card) = self.card_of(call_id) else {
-            return false;
-        };
-        if card.call_id != call_id {
-            return card.data.nested.iter().any(|call| {
-                call.id == call_id
-                    && call.tool == LAND
-                    && call.result.as_ref().is_some_and(|result| !result.error)
-            });
-        }
-        (card.tool == LAND && matches!(card.state, ToolState::Done { .. }))
-            || card
-                .data
-                .result
-                .as_ref()
-                .and_then(|result| result.details.as_ref())
-                .is_some_and(lists_landing)
     }
 
     /// Puts the `secs` the model reasoned (`HostUpdate::Reasoned`) on

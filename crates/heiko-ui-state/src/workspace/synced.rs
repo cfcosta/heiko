@@ -9,7 +9,6 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
-use heiko_ui_plugin::vcs::Landing;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -24,15 +23,12 @@ use crate::{
     class_a::ClassAState,
     models::ModelChoice,
     pull_request::{PrState, PullRequest},
-    queue::{MainConflicts, Waiting},
     update::HostUpdate,
     view::{
         ChildKind,
         ChildRun,
         Ending,
         Item,
-        LandedCard,
-        LandingRecord,
         Origin,
         Picture,
         RunStatus,
@@ -78,9 +74,6 @@ pub struct AppliedEvent {
     /// Causal `WorkspaceEvent::CloseRun` minted on [`ReplicaRole::Computer`]
     /// when a sub-agent fails or is cancelled.
     pub close_run: Option<WorkspaceEvent>,
-    /// Run whose `vcs_land` proposal stopped cleanly on [`ReplicaRole::Computer`]
-    /// and should open a landing preview card on desktop.
-    pub preview_landing: Option<RunId>,
     /// Whether `event` was a pure streaming delta (`TextDelta`, `ThinkingDelta`,
     /// `ToolCallDelta`).
     pub is_streaming_delta: bool,
@@ -111,10 +104,6 @@ pub struct Synced {
     pub resuming: HashMap<RunId, RunStatus>,
     #[n(4)]
     pub closed: HashSet<RunId>,
-    #[n(5)]
-    pub kept_branch: Option<RunId>,
-    #[n(6)]
-    pub proposed: HashSet<RunId>,
     #[n(7)]
     pub pull_requests: HashMap<RunId, PullRequest>,
     #[n(9)]
@@ -147,8 +136,6 @@ impl Synced {
             catalog: &mut self.catalog,
             flows,
             closed: &mut self.closed,
-            kept_branch: &mut self.kept_branch,
-            proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
@@ -181,8 +168,6 @@ impl Synced {
             catalog: &mut self.catalog,
             flows,
             closed: &mut self.closed,
-            kept_branch: &mut self.kept_branch,
-            proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
@@ -208,8 +193,6 @@ pub struct Replica<'a> {
     pub catalog: &'a mut Catalog,
     pub flows: &'a mut RunFlows,
     pub closed: &'a mut HashSet<RunId>,
-    pub kept_branch: &'a mut Option<RunId>,
-    pub proposed: &'a mut HashSet<RunId>,
     pub pull_requests: &'a mut HashMap<RunId, PullRequest>,
     pub query_result: &'a mut Option<Result<heiko_store::Table, String>>,
     pub ui_state: &'a mut heiko_ui_plugin::UiState,
@@ -236,21 +219,6 @@ impl Replica<'_> {
         WorkspaceEvent::CloseRun {
             run,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        }
-    }
-
-    fn close_ended_child(&mut self, run: &RunId) -> Option<WorkspaceEvent> {
-        match self.role {
-            ReplicaRole::Phone => {
-                if self.crdt.is_closed(run) != Some(false) {
-                    self.closed.insert(run.clone());
-                }
-                None
-            }
-            ReplicaRole::Computer => {
-                self.closed.insert(run.clone());
-                Some(self.stamp_close_run(run.clone()))
-            }
         }
     }
 
@@ -299,7 +267,6 @@ impl Replica<'_> {
         let live: HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();
         self.pull_requests.retain(|id, _| live.contains(id));
-        self.proposed.retain(|id| live.contains(id));
     }
 
     pub fn restore(&mut self, synced: Synced) {
@@ -309,8 +276,6 @@ impl Replica<'_> {
             queued,
             resuming,
             closed,
-            kept_branch,
-            proposed,
             pull_requests,
             query_result,
             ui_state,
@@ -325,8 +290,6 @@ impl Replica<'_> {
         self.catalog.settle_projects();
         *self.flows = RunFlows::from_synced_maps(queued, resuming);
         *self.closed = closed;
-        *self.kept_branch = kept_branch;
-        *self.proposed = proposed;
         *self.pull_requests = pull_requests;
         *self.query_result = query_result;
         *self.ui_state = ui_state;
@@ -489,150 +452,6 @@ impl Replica<'_> {
         }
     }
 
-    pub fn landed_err(&mut self, run: &RunId, error: String) -> bool {
-        let Some(home) = self
-            .runs
-            .iter()
-            .find(|view| &view.id == run && view.repos.len() > 1)
-            .and_then(|view| view.repos.first().cloned())
-        else {
-            return false;
-        };
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.settle_landings();
-            view.landing_in(&home).failed = Some(error);
-        }
-        true
-    }
-
-    pub fn landed_ok(
-        &mut self,
-        run: &RunId,
-        landing: Landing,
-    ) -> Option<(Option<RunId>, Option<WorkspaceEvent>)> {
-        let child = self.runs.iter().find(|r| &r.id == run)?;
-        let parent = child.origin.parent().cloned();
-        let card = LandedCard::from_record(LandingRecord {
-            from: run.0.to_string(),
-            title: child.title.clone(),
-            landing,
-            recovered: false,
-            kept: false,
-            repo: None,
-        });
-        let changes = card.changes.len();
-        if let Some(parent) = &parent
-            && let Some(view) =
-                self.runs.iter_mut().find(|view| &view.id == parent)
-        {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if fork == run),
-            );
-            view.items.push(Item::Landed(card));
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.landed_everywhere_now();
-            view.ending = Some(Ending::Landed {
-                on: parent.clone().unwrap_or_else(|| run.clone()),
-                changes,
-            });
-        }
-        let close_run = self.close_ended_child(run);
-        Some((parent, close_run))
-    }
-
-    pub fn landing_finished(
-        &mut self,
-        record: LandingRecord,
-    ) -> Option<WorkspaceEvent> {
-        let run = RunId(record.from.as_str().into());
-        let parent = self
-            .runs
-            .iter()
-            .find(|r| r.id == run)
-            .and_then(|child| child.origin.parent().cloned())?;
-        let changes = record.landing.changes.len();
-        if let Some(view) = self.runs.iter_mut().find(|view| view.id == parent)
-        {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if *fork == run),
-            );
-            let shown = view.items.iter().any(
-                |item| matches!(item, Item::Landed(card) if card.from == run),
-            );
-            if !shown {
-                view.items
-                    .push(Item::Landed(LandedCard::from_record(record)));
-            }
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| view.id == run) {
-            view.landed_everywhere_now();
-            view.ending = Some(Ending::Landed {
-                on: parent,
-                changes,
-            });
-        }
-        self.close_ended_child(&run)
-    }
-
-    pub fn landed_itself(&mut self, record: LandingRecord) {
-        let run = RunId(record.from.as_str().into());
-        let Some(parent) = self
-            .runs
-            .iter()
-            .find(|r| r.id == run)
-            .and_then(|child| child.origin.parent().cloned())
-        else {
-            return;
-        };
-        let card = LandedCard::from_record(record);
-        for view in self.runs.iter_mut() {
-            if view.id == parent {
-                view.items.retain(
-                    |item| !matches!(item, Item::ForkReady { fork } if *fork == run),
-                );
-            }
-            if view.id == parent || view.id == run {
-                view.items.push(Item::Landed(card.clone()));
-            }
-        }
-    }
-
-    pub fn dropped_ok(
-        &mut self,
-        run: &RunId,
-    ) -> (Option<RunId>, Option<WorkspaceEvent>) {
-        let parent = self
-            .runs
-            .iter()
-            .find(|r| &r.id == run)
-            .and_then(|child| child.origin.parent().cloned());
-        if let Some(view) = parent.as_ref().and_then(|parent| {
-            self.runs.iter_mut().find(|view| &view.id == parent)
-        }) {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if fork == run),
-            );
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.ending = Some(Ending::Dropped);
-        }
-        let close_run = self.close_ended_child(run);
-        (parent, close_run)
-    }
-
-    pub fn set_landing_queue(
-        &mut self,
-        main: &RunId,
-        queue: Vec<Waiting>,
-        conflicts: Option<MainConflicts>,
-    ) {
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == main) {
-            view.landing_queue = queue;
-            view.main_conflicts = conflicts;
-        }
-    }
-
     pub fn set_query_result(
         &mut self,
         result: Result<heiko_store::Table, String>,
@@ -690,70 +509,6 @@ impl Replica<'_> {
             }
             HostUpdate::PullRequestMerged { run, prs } => {
                 self.set_pull_request_merged(run, *prs);
-            }
-            HostUpdate::Forecast { run, forecast } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| &view.id == run)
-                {
-                    view.forecast = forecast.clone();
-                }
-            }
-            HostUpdate::Landed {
-                run,
-                landing: Ok(landing),
-            } => {
-                if let Some((_, close_run)) =
-                    self.landed_ok(run, landing.clone())
-                {
-                    out.close_run = close_run;
-                    out.runs_shape_changed = true;
-                }
-            }
-            HostUpdate::Landed {
-                run,
-                landing: Err(error),
-            } => {
-                self.landed_err(run, error.clone());
-            }
-            HostUpdate::RepoForecast {
-                run,
-                repo,
-                added,
-                removed,
-                forecast,
-            } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| &view.id == run)
-                {
-                    let landing = view.landing_in(repo);
-                    landing.added = *added;
-                    landing.removed = *removed;
-                    landing.forecast = forecast.clone();
-                }
-            }
-            HostUpdate::Dropped {
-                run,
-                result: Ok(()),
-            } => {
-                let (_, close_run) = self.dropped_ok(run);
-                out.close_run = close_run;
-                out.runs_shape_changed = true;
-            }
-            HostUpdate::LandingQueue {
-                main,
-                queue,
-                conflicts,
-            } => {
-                self.set_landing_queue(main, queue.clone(), conflicts.clone());
-            }
-            HostUpdate::LandingFinished(record) => {
-                if let Some(close_run) = self.landing_finished(record.clone()) {
-                    out.close_run = Some(close_run);
-                }
-                out.runs_shape_changed = true;
-            }
-            HostUpdate::LandedItself(record) => {
-                self.landed_itself(record.clone());
             }
             HostUpdate::HeikoTurn { run, prompt } => {
                 if self.heiko_starts(run, Some(prompt.clone())) {
@@ -854,9 +609,6 @@ impl Replica<'_> {
                 self.crdt.join((**delta).clone());
                 self.project_class_a();
             }
-            HostUpdate::BranchKept(run) => {
-                *self.kept_branch = Some(run.clone());
-            }
             HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
@@ -864,8 +616,6 @@ impl Replica<'_> {
             | HostUpdate::RepositoryFinished { .. }
             | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)
-            | HostUpdate::LandingPreview { .. }
-            | HostUpdate::Dropped { result: Err(_), .. }
             | HostUpdate::Picture { .. }
             | HostUpdate::Views { .. }
             | HostUpdate::Called { .. }
@@ -1035,30 +785,6 @@ impl Replica<'_> {
             }
             RunEvent::RunStart { run, .. } => {
                 self.flows.run_started(run);
-            }
-            // Top-level or nested, at any depth: a script's `vcs_land`
-            // proposes as the model's does. A set, so a nested call and
-            // the call that made it propose once.
-            RunEvent::ToolEnd { run, call_id, .. }
-                if self
-                    .runs
-                    .iter()
-                    .find(|r| &r.id == run)
-                    .is_some_and(|view| view.proposes_landing(call_id)) =>
-            {
-                self.proposed.insert(run.clone());
-            }
-            // A run that proposed its landing stopped: its landing card
-            // opens for the person to confirm (ADR 0014). Cancelled or
-            // failed, its proposal goes with it: resumed, it proposes
-            // again or lands nothing. The proposal is removed first, so
-            // it goes whichever way the run ended.
-            RunEvent::RunEnd { run, stop, .. }
-                if self.proposed.remove(run)
-                    && *stop == StopReason::Stop
-                    && self.role == ReplicaRole::Computer =>
-            {
-                out.preview_landing = Some(run.clone());
             }
             _ => {}
         }

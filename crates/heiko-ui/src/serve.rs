@@ -504,14 +504,11 @@ mod tests {
     use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
     use heiko_crdt::dot::DotContext;
-    use heiko_ui_plugin::{
-        vcs::Landing,
-        wire::{Built, ViewKey},
-    };
+    use heiko_ui_plugin::wire::{Built, ViewKey};
     use heiko_ui_state::{
         catalog::Catalog,
         class_b::ClassBMerkle,
-        view::{Origin, RunView},
+        view::RunView,
         workspace::headless::HeadlessWorkspace,
     };
 
@@ -1097,6 +1094,10 @@ mod tests {
             self.apply_update(label, HostUpdate::Run(Box::new(view)));
         }
 
+        fn is_closed(&self, id: &RunId) -> bool {
+            self.headless.synced().closed.contains(id)
+        }
+
         fn end_run(
             &mut self,
             label: &str,
@@ -1124,35 +1125,15 @@ mod tests {
                 .find(|r| &r.id == id)
                 .unwrap_or_else(|| panic!("missing run {}", id.0))
         }
-
-        fn is_closed(&self, id: &RunId) -> bool {
-            self.headless.synced().closed.contains(id)
-        }
-    }
-
-    fn sample_change(id: &str) -> heiko_ui_plugin::vcs::ChangeInfo {
-        heiko_ui_plugin::vcs::ChangeInfo {
-            change_id: format!("ch-{id}"),
-            commit_id: format!("cm-{id}"),
-            description: format!("commit {id}"),
-            empty: false,
-            conflict: false,
-            immutable: false,
-            working_copy: true,
-            divergent: false,
-            bookmarks: Vec::new(),
-        }
     }
 
     #[hegel::test(test_cases = 50)]
     fn headless_and_workspace_stay_identical_across_all_updates_and_events(
         tc: TestCase,
     ) {
-        use heiko_agent::{event::StopReason, tool::ToolOutput};
+        use heiko_agent::event::StopReason;
         use heiko_ai::message::Usage;
-        use heiko_ui_plugin::vcs::{LAND, LandingRecord, SPAWN};
         use heiko_ui_state::{
-            attention::Forecast,
             catalog::{Project, Repo},
             class_a::ClassAState,
             models::{Effort, ModelChoice},
@@ -1163,7 +1144,6 @@ mod tests {
                 RepoPullRequest,
                 Review,
             },
-            queue::{MainConflicts, Waiting},
             view::{Picture, RunUpdate},
         };
 
@@ -1228,39 +1208,34 @@ mod tests {
 
         let remote_rep = ReplicaId::from_bytes([9; 16]);
         let mut remote_hlc = HlcClock::new(remote_rep);
-        let mut forks: Vec<RunId> = Vec::new();
-        let mut sub_seq = 0usize;
+        let mut others: Vec<RunId> = Vec::new();
         let mut hist_seq = 0usize;
 
         let steps = tc.draw(gs::integers::<usize>().min_value(6).max_value(22));
         for step in 0..steps {
-            let op = tc.draw(gs::integers::<u8>().max_value(19));
+            let op = tc.draw(gs::integers::<u8>().max_value(13));
             match op {
-                // 0: Fork from main's completed turn (inherits parent items).
+                // Add an independent completed chat.
                 0 => {
-                    let fork_id = RunId(format!("fork-{step}").into());
-                    let mut fork = RunView::new(
-                        fork_id.clone(),
-                        format!("Fork {step}"),
+                    let other_id = RunId(format!("other-{step}").into());
+                    let mut other = RunView::new(
+                        other_id.clone(),
+                        format!("Other {step}"),
                         "coder",
                         "gpt-5.5",
                     )
-                    .in_repo("api")
-                    .with_origin(Origin::Fork {
-                        from: main_id.clone(),
-                        turn: 1,
-                    });
-                    fork.repos = vec![r0.id.clone(), r1.id.clone()];
-                    fork.update(RunUpdate::User(format!("try {step}")));
-                    h.add_run("fork run", fork);
+                    .in_repo("api");
+                    other.repos = vec![r0.id.clone(), r1.id.clone()];
+                    other.update(RunUpdate::User(format!("try {step}")));
+                    h.add_run("other run", other);
                     h.end_run(
-                        "fork end",
-                        &fork_id,
+                        "other end",
+                        &other_id,
                         None,
                         StopReason::Stop,
                         0.02,
                     );
-                    forks.push(fork_id);
+                    others.push(other_id);
                 }
                 // 1: History mixing live main + brand-new archived run.
                 1 => {
@@ -1282,9 +1257,9 @@ mod tests {
                         HostUpdate::History(vec![stale_main, old]),
                     );
                 }
-                // 2: Reasoned + Forecast + RepoForecast + Pictures on main/fork.
+                // Record reasoning and attach a picture to a different chat if present.
                 2 => {
-                    let target = forks
+                    let target = others
                         .last()
                         .cloned()
                         .unwrap_or_else(|| main_id.clone());
@@ -1294,33 +1269,6 @@ mod tests {
                             run: main_id.clone(),
                             secs: (step as u64) + 2,
                             answered: tc.draw(gs::booleans()),
-                        },
-                    );
-                    h.apply_update(
-                        "forecast",
-                        HostUpdate::Forecast {
-                            run: target.clone(),
-                            forecast: Some(Forecast {
-                                changes: 2,
-                                conflicts: if tc.draw(gs::booleans()) {
-                                    vec!["src/lib.rs".into()]
-                                } else {
-                                    Vec::new()
-                                },
-                            }),
-                        },
-                    );
-                    h.apply_update(
-                        "repo forecast",
-                        HostUpdate::RepoForecast {
-                            run: target.clone(),
-                            repo: r0.id.clone(),
-                            added: 12,
-                            removed: 3,
-                            forecast: Some(Forecast {
-                                changes: 1,
-                                conflicts: Vec::new(),
-                            }),
                         },
                     );
                     h.apply_update(
@@ -1441,108 +1389,8 @@ mod tests {
                         },
                     );
                 }
-                // 7: LandingQueue on main.
+                // 7: PullRequest + PullRequestState + PullRequestMerged.
                 7 => {
-                    h.apply_update(
-                        "landing queue",
-                        HostUpdate::LandingQueue {
-                            main: main_id.clone(),
-                            queue: vec![Waiting {
-                                run: "fork-q".into(),
-                                title: "Queued fork".into(),
-                                changes: 1,
-                                conflicts: vec!["a.rs".into()],
-                                confirmed: Vec::new(),
-                                sub_agent: None,
-                            }],
-                            conflicts: tc.draw(gs::booleans()).then(|| {
-                                MainConflicts {
-                                    files: vec!["a.rs".into()],
-                                    from: Some("fork-q".into()),
-                                    prompt: "Resolve a.rs".into(),
-                                    dismissed: false,
-                                }
-                            }),
-                        },
-                    );
-                }
-                // 8: Landed (Ok or multi-repo Err) on a fork.
-                8 if !forks.is_empty() => {
-                    if tc.draw(gs::booleans()) {
-                        let fork_id = forks.pop().unwrap();
-                        h.apply_update(
-                            "landed ok",
-                            HostUpdate::Landed {
-                                run: fork_id,
-                                landing: Ok(Landing {
-                                    changes: vec![sample_change("l")],
-                                    conflicts: Vec::new(),
-                                    head: "beef".into(),
-                                }),
-                            },
-                        );
-                    } else {
-                        let fork_id = forks.last().unwrap().clone();
-                        h.apply_update(
-                            "landed err",
-                            HostUpdate::Landed {
-                                run: fork_id,
-                                landing: Err("conflict on api".into()),
-                            },
-                        );
-                    }
-                }
-                // 9: LandingFinished or LandedItself on a fork.
-                9 if !forks.is_empty() => {
-                    if tc.draw(gs::booleans()) {
-                        let fork_id = forks.pop().unwrap();
-                        h.apply_update(
-                            "landing finished",
-                            HostUpdate::LandingFinished(LandingRecord {
-                                from: fork_id.0.to_string(),
-                                title: "Recovered".into(),
-                                landing: Landing {
-                                    changes: vec![sample_change("rf")],
-                                    conflicts: Vec::new(),
-                                    head: "cafe".into(),
-                                },
-                                recovered: true,
-                                kept: false,
-                                repo: None,
-                            }),
-                        );
-                    } else {
-                        let fork_id = forks.last().unwrap().clone();
-                        h.apply_update(
-                            "landed itself",
-                            HostUpdate::LandedItself(LandingRecord {
-                                from: fork_id.0.to_string(),
-                                title: "Self landed".into(),
-                                landing: Landing {
-                                    changes: vec![sample_change("si")],
-                                    conflicts: Vec::new(),
-                                    head: "babe".into(),
-                                },
-                                recovered: false,
-                                kept: true,
-                                repo: None,
-                            }),
-                        );
-                    }
-                }
-                // 10: Dropped on a fork.
-                10 if !forks.is_empty() => {
-                    let fork_id = forks.pop().unwrap();
-                    h.apply_update(
-                        "dropped ok",
-                        HostUpdate::Dropped {
-                            run: fork_id,
-                            result: Ok(()),
-                        },
-                    );
-                }
-                // 11: PullRequest + PullRequestState + PullRequestMerged.
-                11 => {
                     let pr = PullRequest {
                         repo: "cfcosta/api".into(),
                         repo_name: "api".into(),
@@ -1591,8 +1439,8 @@ mod tests {
                         );
                     }
                 }
-                // 12: Hide project via ClassADelta then re-list via Repo.
-                12 => {
+                // 8: Hide project via ClassADelta then re-list via Repo.
+                8 => {
                     let hide =
                         ClassAState::new().hide_project("proj", remote_rep);
                     h.apply_update(
@@ -1617,70 +1465,8 @@ mod tests {
                         },
                     );
                 }
-                // 13: Streamed SubAgent lifecycle (spawn + vcs_land + end).
-                13 => {
-                    sub_seq += 1;
-                    let call_id = format!("sp-{sub_seq}");
-                    let sub_id = RunId(format!("sub-{sub_seq}").into());
-                    h.apply_streamed(
-                        "spawn tool start",
-                        RunEvent::ToolStart {
-                            run: main_id.clone(),
-                            call_id: call_id.clone(),
-                            tool: SPAWN.into(),
-                            args: serde_json::json!({
-                                "task": format!("Investigate module {sub_seq}\nand report"),
-                            }),
-                            parent: None,
-                        },
-                    );
-                    h.apply_streamed(
-                        "sub start",
-                        RunEvent::RunStart {
-                            run: sub_id.clone(),
-                            parent: Some(main_id.clone()),
-                            agent: "explorer".into(),
-                            call: Some(call_id.into()),
-                        },
-                    );
-                    if tc.draw(gs::booleans()) {
-                        h.apply_streamed(
-                            "sub vcs_land start",
-                            RunEvent::ToolStart {
-                                run: sub_id.clone(),
-                                call_id: "land-1".into(),
-                                tool: LAND.into(),
-                                args: serde_json::json!({}),
-                                parent: None,
-                            },
-                        );
-                        h.apply_streamed(
-                            "sub vcs_land end",
-                            RunEvent::ToolEnd {
-                                run: sub_id.clone(),
-                                call_id: "land-1".into(),
-                                output: Arc::new(ToolOutput::text("proposed")),
-                                is_error: false,
-                                parent: None,
-                            },
-                        );
-                    }
-                    let stop = match tc.draw(gs::integers::<u8>().max_value(2))
-                    {
-                        0 => StopReason::Stop,
-                        1 => StopReason::Cancelled,
-                        _ => StopReason::Error("boom".into()),
-                    };
-                    h.end_run(
-                        "sub end",
-                        &sub_id,
-                        Some(main_id.clone()),
-                        stop,
-                        0.005,
-                    );
-                }
-                // 14: Streamed PluginReport (both HOST_RECORD issue & Luau UI view).
-                14 => {
+                // 9: Streamed PluginReport (both HOST_RECORD issue & Luau UI view).
+                9 => {
                     if tc.draw(gs::booleans()) {
                         h.apply_streamed(
                             "host issue report",
@@ -1712,9 +1498,9 @@ mod tests {
                         );
                     }
                 }
-                // 15: Titled (updates both run and parent.children).
-                15 => {
-                    let target = forks
+
+                10 => {
+                    let target = others
                         .last()
                         .cloned()
                         .unwrap_or_else(|| main_id.clone());
@@ -1726,17 +1512,15 @@ mod tests {
                         },
                     );
                 }
-                // 16: BranchKept + QueryResult.
-                16 => {
-                    let fork = RunId(format!("cmp-{}", step % 20).into());
-                    h.apply_update("branch kept", HostUpdate::BranchKept(fork));
+
+                11 => {
                     h.apply_update(
                         "query result",
                         HostUpdate::QueryResult(Err(format!("err-{step}"))),
                     );
                 }
-                // 17: ClassADelta setting closed / model defaults.
-                17 => {
+                // 12: ClassADelta setting closed / model defaults.
+                12 => {
                     let mut delta = ClassAState::new();
                     let stamp = remote_hlc.tick(50_000 + step as u64);
                     if tc.draw(gs::booleans()) {
@@ -1759,7 +1543,7 @@ mod tests {
                         HostUpdate::ClassADelta(Box::new(delta)),
                     );
                 }
-                // 18..=19: Snapshot round-trip.
+
                 _ => {
                     let snap = h.headless.synced().clone();
                     h.apply_update(
@@ -1771,24 +1555,13 @@ mod tests {
         }
     }
 
-    /// Pins Bug #1: `Reasoned`, `Forecast`, `Pictures`, `LandingQueue`,
-    /// `LandingFinished`, and `LandedItself` mutate `HeadlessState` identically
-    /// to `Workspace` instead of being silently dropped.
     #[test]
-    fn headless_applies_reasoned_forecast_pictures_and_landing_updates() {
-        use heiko_agent::event::StopReason;
+    fn headless_applies_reasoning_and_pictures() {
         use heiko_ai::message::Usage;
-        use heiko_ui_plugin::vcs::LandingRecord;
-        use heiko_ui_state::{
-            attention::Forecast,
-            queue::{MainConflicts, Waiting},
-            view::{Ending, Item, Origin, Picture},
-        };
+        use heiko_ui_state::view::{Item, Picture};
 
         let mut h = ParityHarness::new();
         let main = RunId("main".into());
-        let fork_a = RunId("fork-a".into());
-        let fork_b = RunId("fork-b".into());
 
         h.add_run(
             "main",
@@ -1828,28 +1601,6 @@ mod tests {
             },
         );
 
-        for id in [&fork_a, &fork_b] {
-            h.add_run(
-                "fork",
-                RunView::new(id.clone(), id.0.as_ref(), "coder", "gpt-5.5")
-                    .with_origin(Origin::Fork {
-                        from: main.clone(),
-                        turn: 1,
-                    }),
-            );
-            h.end_run("fork end", id, None, StopReason::Stop, 0.0);
-        }
-
-        h.apply_update(
-            "forecast",
-            HostUpdate::Forecast {
-                run: fork_a.clone(),
-                forecast: Some(Forecast {
-                    changes: 3,
-                    conflicts: vec!["src/serve.rs".into()],
-                }),
-            },
-        );
         let pic = Picture {
             key: Picture::key_for_bytes(b"png-bytes"),
             mime: "image/png".into(),
@@ -1861,89 +1612,14 @@ mod tests {
                 pictures: vec![pic.clone()],
             },
         );
-        h.apply_update(
-            "landing queue",
-            HostUpdate::LandingQueue {
-                main: main.clone(),
-                queue: vec![Waiting {
-                    run: fork_a.0.to_string(),
-                    title: "fork-a".into(),
-                    changes: 3,
-                    conflicts: Vec::new(),
-                    confirmed: Vec::new(),
-                    sub_agent: None,
-                }],
-                conflicts: Some(MainConflicts {
-                    files: vec!["src/serve.rs".into()],
-                    from: Some(fork_a.0.to_string()),
-                    prompt: "Resolve src/serve.rs".into(),
-                    dismissed: false,
-                }),
-            },
-        );
-
         let main_view = h.run(&main);
-        assert_eq!(main_view.landing_queue.len(), 1);
-        assert!(main_view.main_conflicts.is_some());
         assert!(main_view.items.contains(&Item::Pictures(vec![pic])));
-
-        h.apply_update(
-            "landing finished",
-            HostUpdate::LandingFinished(LandingRecord {
-                from: fork_a.0.to_string(),
-                title: "fork-a".into(),
-                landing: Landing {
-                    changes: vec![sample_change("a")],
-                    conflicts: Vec::new(),
-                    head: "1111".into(),
-                },
-                recovered: true,
-                kept: false,
-                repo: None,
-            }),
-        );
-        assert!(h.is_closed(&fork_a));
-        assert_eq!(
-            h.run(&fork_a).ending,
-            Some(Ending::Landed {
-                on: main.clone(),
-                changes: 1,
-            })
-        );
-
-        h.apply_update(
-            "landed itself",
-            HostUpdate::LandedItself(LandingRecord {
-                from: fork_b.0.to_string(),
-                title: "fork-b".into(),
-                landing: Landing {
-                    changes: vec![sample_change("b")],
-                    conflicts: Vec::new(),
-                    head: "2222".into(),
-                },
-                recovered: false,
-                kept: true,
-                repo: None,
-            }),
-        );
-        assert!(!h.is_closed(&fork_b));
-        assert!(
-            h.run(&fork_b)
-                .items
-                .iter()
-                .any(|item| matches!(item, Item::Landed(_)))
-        );
     }
 
-    /// Pins Bug #2 & Bug #3: `HostUpdate::Run` on an `Origin::Fork` splices
-    /// `inherited_items` from its parent up to `turn` (and `RunEnd` marks
-    /// `Item::ForkReady` on the parent), and `HostUpdate::History` appends
-    /// unseen runs without overwriting live in-memory runs.
     #[test]
-    fn headless_fork_inherits_parent_turns_and_history_preserves_live_runs() {
-        use heiko_agent::event::StopReason;
+    fn headless_history_preserves_live_runs() {
         use heiko_ai::message::Usage;
-        use heiko_ui_state::view::{Item, Origin, RunUpdate};
+        use heiko_ui_state::view::RunUpdate;
 
         let mut h = ParityHarness::new();
         let main = RunId("main".into());
@@ -1984,35 +1660,6 @@ mod tests {
         ] {
             h.apply_streamed("main turns", ev);
         }
-
-        let fork = RunId("fork-1".into());
-        let mut fork_view =
-            RunView::new(fork.clone(), "Fork at 1", "coder", "gpt-5.5")
-                .with_origin(Origin::Fork {
-                    from: main.clone(),
-                    turn: 1,
-                });
-        fork_view.update(RunUpdate::User("fork prompt".into()));
-        h.add_run("fork run", fork_view);
-
-        let stored_fork = h.run(&fork);
-        assert_eq!(stored_fork.turn, 1);
-        assert_eq!(
-            stored_fork.items,
-            vec![
-                Item::User("turn 1 prompt".into()),
-                Item::Text("turn 1 answer".into()),
-                Item::TurnEnd { turn: 1 },
-                Item::User("fork prompt".into()),
-            ]
-        );
-
-        h.end_run("fork end", &fork, None, StopReason::Stop, 0.0);
-        assert!(
-            h.run(&main)
-                .items
-                .contains(&Item::ForkReady { fork: fork.clone() })
-        );
 
         let stale_main =
             RunView::new(main.clone(), "Stale SQLite main", "coder", "old");
@@ -2150,17 +1797,8 @@ mod tests {
         assert_eq!(h.run(&r2).ending, Some(Ending::Merged { prs: 1 }));
     }
 
-    /// Pins Bug #7: `apply_streamed` creates `Origin::SubAgent` runs on
-    /// `RunStart`, updates `parent.children`, tracks `proposed` (`vcs_land`),
-    /// auto-closes failed/cancelled sub-agents (emitting `CloseRun`), and folds
-    /// `RunEvent::PluginReport` (emitting `HostUpdate::PluginFolded` to phones).
     #[test]
-    fn headless_streamed_subagent_lifecycle_proposed_landing_and_plugin_reports_match_workspace()
-     {
-        use heiko_agent::{event::StopReason, tool::ToolOutput};
-        use heiko_ui_plugin::vcs::{LAND, SPAWN};
-        use heiko_ui_state::view::{Ending, Origin};
-
+    fn headless_folds_streamed_plugin_reports() {
         let mut h = ParityHarness::new();
         let main = RunId("main".into());
         let mut main_view =
@@ -2168,104 +1806,6 @@ mod tests {
                 .in_repo("api");
         main_view.issue = Some("ISS-9".into());
         h.add_run("main", main_view);
-
-        // Sub-agent 1: proposes landing via `vcs_land` and stops cleanly.
-        let sub_ok = RunId("sub-ok".into());
-        h.apply_streamed(
-            "spawn 1",
-            RunEvent::ToolStart {
-                run: main.clone(),
-                call_id: "c-spawn-1".into(),
-                tool: SPAWN.into(),
-                args: serde_json::json!({
-                    "task": "Audit crate boundaries",
-                    "title": "Boundary audit"
-                }),
-                parent: None,
-            },
-        );
-        h.apply_streamed(
-            "sub_ok start",
-            RunEvent::RunStart {
-                run: sub_ok.clone(),
-                parent: Some(main.clone()),
-                agent: "explorer".into(),
-                call: Some("c-spawn-1".into()),
-            },
-        );
-        let created = h.run(&sub_ok);
-        assert_eq!(created.title, "Boundary audit");
-        assert_eq!(created.issue.as_deref(), Some("ISS-9"));
-        assert_eq!(
-            created.origin,
-            Origin::SubAgent {
-                parent: main.clone()
-            }
-        );
-        assert!(h.run(&main).children.iter().any(|c| c.id == sub_ok));
-
-        h.apply_streamed(
-            "vcs_land start",
-            RunEvent::ToolStart {
-                run: sub_ok.clone(),
-                call_id: "c-land".into(),
-                tool: LAND.into(),
-                args: serde_json::json!({}),
-                parent: None,
-            },
-        );
-        h.apply_streamed(
-            "vcs_land end",
-            RunEvent::ToolEnd {
-                run: sub_ok.clone(),
-                call_id: "c-land".into(),
-                output: Arc::new(ToolOutput::text("ready")),
-                is_error: false,
-                parent: None,
-            },
-        );
-        assert!(h.headless.synced().proposed.contains(&sub_ok));
-
-        h.end_run(
-            "sub_ok end",
-            &sub_ok,
-            Some(main.clone()),
-            StopReason::Stop,
-            0.01,
-        );
-        assert!(!h.headless.synced().proposed.contains(&sub_ok));
-        assert!(!h.is_closed(&sub_ok));
-
-        // Sub-agent 2: fails and auto-closes with Ending::Dropped + CloseRun.
-        let sub_err = RunId("sub-err".into());
-        h.apply_streamed(
-            "spawn 2",
-            RunEvent::ToolStart {
-                run: main.clone(),
-                call_id: "c-spawn-2".into(),
-                tool: SPAWN.into(),
-                args: serde_json::json!({ "task": "Run broken check" }),
-                parent: None,
-            },
-        );
-        h.apply_streamed(
-            "sub_err start",
-            RunEvent::RunStart {
-                run: sub_err.clone(),
-                parent: Some(main.clone()),
-                agent: "explorer".into(),
-                call: Some("c-spawn-2".into()),
-            },
-        );
-        h.end_run(
-            "sub_err end",
-            &sub_err,
-            Some(main.clone()),
-            StopReason::Error("failed".into()),
-            0.0,
-        );
-        assert!(h.is_closed(&sub_err));
-        assert_eq!(h.run(&sub_err).ending, Some(Ending::Dropped));
 
         // Streamed PluginReport folds plugin state and emits PluginFolded.
         h.apply_streamed(

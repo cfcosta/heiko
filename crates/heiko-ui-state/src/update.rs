@@ -7,7 +7,6 @@
 //! interfaces take one path.
 
 use heiko_agent::{event::RunEvent, tool::RunId};
-use heiko_ui_plugin::vcs::Landing;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -116,74 +115,6 @@ pub enum HostUpdate {
         #[n(1)]
         heads: std::collections::BTreeMap<String, String>,
     },
-    /// What landing a child run would do.
-    #[n(14)]
-    LandingPreview {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        preview: Result<Landing, String>,
-    },
-    /// What landing a finished fork would do, worked out in the
-    /// background; none when it cannot land now.
-    #[n(15)]
-    Forecast {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        forecast: Option<crate::attention::Forecast>,
-    },
-    /// What landing a child run did.
-    #[n(16)]
-    Landed {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        landing: Result<Landing, String>,
-    },
-    /// What landing a run that works in several repositories would do
-    /// in `repo`, one of them, and the lines its work there adds and
-    /// removes, worked out in the background.
-    #[n(17)]
-    RepoForecast {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        repo: heiko_ui_plugin::RepoId,
-        #[n(2)]
-        added: usize,
-        #[n(3)]
-        removed: usize,
-        #[n(4)]
-        forecast: Option<crate::attention::Forecast>,
-    },
-    #[n(18)]
-    Dropped {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        result: Result<(), String>,
-    },
-    /// A main chat's landing queue and the conflicts on its stack, as
-    /// the host has them now (ADR 0024): the chats waiting to land on
-    /// it, in order, and what a turn left in conflict.
-    #[n(19)]
-    LandingQueue {
-        #[n(0)]
-        main: RunId,
-        #[n(1)]
-        queue: Vec<crate::queue::Waiting>,
-        #[n(2)]
-        conflicts: Option<crate::queue::MainConflicts>,
-    },
-    /// A landing heiko closed in the middle of, which it finished as it
-    /// started: its card goes in the parent's chat, and the child closes.
-    #[n(20)]
-    LandingFinished(#[n(0)] crate::view::LandingRecord),
-    /// A chat landed by itself and went on (ADR 0034): its card goes in
-    /// its parent's chat and in its own.
-    #[n(21)]
-    LandedItself(#[n(0)] crate::view::LandingRecord),
     /// heiko started a run's next turn itself, with this message: resolving
     /// what a landing left in conflict (ADR 0014).
     #[n(22)]
@@ -413,9 +344,6 @@ pub enum HostUpdate {
     /// Onboarding or the in-app repository picker moved on.
     #[n(43)]
     Setup(#[n(0)] SetupUpdate),
-    /// A fork's branch was kept, and its siblings dropped.
-    #[n(44)]
-    BranchKept(#[n(0)] RunId),
     /// Everything an interface shows alike, for one that just connected:
     /// what the host's interface shows.
     #[n(45)]
@@ -512,14 +440,6 @@ impl HostUpdate {
             Self::PullRequestMerged { .. } => "pull request merged",
             Self::ShipFailed { .. } => "ship failed",
             Self::RunHeads { .. } => "run heads",
-            Self::LandingPreview { .. } => "landing preview",
-            Self::Forecast { .. } => "forecast",
-            Self::Landed { .. } => "landed",
-            Self::RepoForecast { .. } => "repo forecast",
-            Self::Dropped { .. } => "dropped",
-            Self::LandingQueue { .. } => "landing queue",
-            Self::LandingFinished(..) => "landing finished",
-            Self::LandedItself(..) => "landed itself",
             Self::HeikoTurn { .. } => "heiko turn",
             Self::CallEnded { .. } => "call ended",
             Self::Steered { .. } => "steered",
@@ -542,7 +462,6 @@ impl HostUpdate {
             Self::Repo { .. } => "repo",
             Self::RepositoryFinished { .. } => "repository operation finished",
             Self::Setup(..) => "setup",
-            Self::BranchKept(..) => "branch kept",
             Self::Snapshot(..) => "snapshot",
             Self::Ui(..) => "ui",
             Self::UiState(..) => "ui state",

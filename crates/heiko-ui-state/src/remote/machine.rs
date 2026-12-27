@@ -203,13 +203,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PullRequestState { .. }
         | HostUpdate::PullRequestMerged { .. }
         | HostUpdate::RunHeads { .. }
-        | HostUpdate::Forecast { .. }
-        | HostUpdate::Landed { .. }
-        | HostUpdate::RepoForecast { .. }
-        | HostUpdate::Dropped { result: Ok(()), .. }
-        | HostUpdate::LandingQueue { .. }
-        | HostUpdate::LandingFinished(_)
-        | HostUpdate::LandedItself(_)
         | HostUpdate::HeikoTurn { .. }
         | HostUpdate::CallEnded { .. }
         | HostUpdate::Steered { .. }
@@ -222,7 +215,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Views { .. }
         | HostUpdate::Titled { .. }
         | HostUpdate::Repo { .. }
-        | HostUpdate::BranchKept(_)
         | HostUpdate::Snapshot(_)
         | HostUpdate::Ui(_)
         | HostUpdate::UiState(_)
@@ -238,8 +230,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::RepositoryFinished { .. }
         | HostUpdate::SayFinished { .. }
         | HostUpdate::Stopped(_)
-        | HostUpdate::LandingPreview { .. }
-        | HostUpdate::Dropped { result: Err(_), .. }
         | HostUpdate::Picture { .. }
         | HostUpdate::PluginActionFinished { .. }
         | HostUpdate::PluginReply { .. }

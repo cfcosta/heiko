@@ -6,7 +6,6 @@ use heiko_agent::{
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::Usage;
-use heiko_ui_plugin::vcs::LAND;
 use serde_json::Value;
 
 use super::{
@@ -380,21 +379,6 @@ impl RunView {
 
 fn event_run(event: &RunEvent) -> &RunId {
     event.run()
-}
-
-/// Whether a result's `details.calls`, the calls a tool made through
-/// the loop as it lists them (`plugins.md`, "In heiko-ui"), hold a
-/// `vcs_land` that succeeded.
-pub(super) fn lists_landing(details: &Value) -> bool {
-    details
-        .get("calls")
-        .and_then(Value::as_array)
-        .is_some_and(|calls| {
-            calls.iter().any(|call| {
-                call.get("name").and_then(Value::as_str) == Some(LAND)
-                    && call.get("status").and_then(Value::as_str) == Some("ok")
-            })
-        })
 }
 
 pub(super) fn finish_tool(

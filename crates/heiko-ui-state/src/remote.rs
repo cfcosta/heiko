@@ -989,7 +989,10 @@ mod tests {
                     text: format!("steer-{i}"),
                     request: None,
                 },
-                5 => crate::update::HostUpdate::BranchKept(run_id.clone()),
+                5 => crate::update::HostUpdate::Titled {
+                    run: run_id.clone(),
+                    title: format!("chat-{i}"),
+                },
                 6 => crate::update::HostUpdate::Alert {
                     title: "info".into(),
                     message: "ephemeral".into(),
