@@ -417,7 +417,7 @@ impl TraceSession {
         if !own_complete {
             value = Value::Null;
             error = Some(format!(
-                "inference trace {} has incomplete attempt usage; use a new run or fork",
+                "inference trace {} has incomplete attempt usage; start a new session",
                 self.trace_id
             ));
         }
@@ -436,7 +436,7 @@ impl TraceSession {
         };
         if let Err(publish_error) = publish_inference(plugin, finished).await {
             let msg = format!(
-                "inference trace {} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork",
+                "inference trace {} has no stored terminal record: {publish_error}; incomplete budget, start a new session",
                 self.trace_id
             );
             return Err(Box::new(SingleOutcome::failed_with_usage(
@@ -1862,7 +1862,7 @@ impl AgentTool for InferTool {
                         trace_id: trace_id.clone(),
                         usage: Usage::default(),
                         error: Some(format!(
-                            "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
+                            "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, start a new session"
                         )),
                         warning: None,
                         artifact: None,

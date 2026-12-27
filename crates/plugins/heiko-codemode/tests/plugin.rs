@@ -197,8 +197,7 @@ async fn only_result(store: &Store, run: &str) -> ToolResultMessage {
     results.remove(0)
 }
 
-/// The last result in a run's transcript, a fork's inherited ones
-/// before it.
+/// The last result in a run's transcript.
 async fn last_result(store: &Store, run: &str) -> ToolResultMessage {
     results(store, run).await.pop().unwrap()
 }
@@ -451,53 +450,40 @@ fn decide_requests_reach_the_run_as_updates() {
     });
 }
 
-/// The store holds across runs along the fork chain: a fork sees what
-/// its ancestors wrote, not what a sibling wrote; a failed script
-/// writes nothing.
+/// A new session has an empty store even on the same agent. Returning to
+/// the original session recovers successful writes only.
 #[test]
-fn the_store_follows_forks() {
+fn the_store_is_private_to_a_session() {
     block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model(&[
             "store('a', 1)",
             "store('b', load('a') + 1)\nreturn load('b')",
-            "return { a = load('a'), b = load('b') or 'none' }",
+            "return { a = load('a') or 'none', b = load('b') or 'none' }",
             "store('c', 3)\nerror('boom')",
-            "return load('c') or 'none'",
+            "return { a = load('a'), b = load('b'), c = load('c') or 'none' }",
         ]))
         .plugin(Codemode::new(None));
-        let root = agent.run("root", &store).await.unwrap();
-        let fork = agent
-            .fork(&root.checkpoint())
-            .run("fork", &store)
-            .await
-            .unwrap();
-        let sibling = agent
-            .fork(&root.checkpoint())
-            .run("sibling", &store)
-            .await
-            .unwrap();
-        let failed = agent
-            .fork(&sibling.checkpoint())
-            .run("failed", &store)
-            .await
-            .unwrap();
-        let after = agent
-            .fork(&failed.checkpoint())
-            .run("after", &store)
-            .await
-            .unwrap();
+        let id = agent.run("one", &store).await.unwrap().run;
+        agent.resume(&id).run("two", &store).await.unwrap();
+        assert_eq!(items(&last_result(&store, &id.0).await), ["2"]);
 
-        assert_eq!(items(&last_result(&store, &fork.run.0).await), ["2"]);
+        let other = agent.run("other", &store).await.unwrap().run;
         let value: Value = serde_json::from_str(
-            &items(&last_result(&store, &sibling.run.0).await)[0],
+            &items(&last_result(&store, &other.0).await)[0],
         )
         .unwrap();
-        assert_eq!(value, json!({ "a": 1, "b": "none" }));
-        assert!(last_result(&store, &failed.run.0).await.is_error);
-        assert_eq!(items(&last_result(&store, &after.run.0).await), ["none"]);
-        let records = store.records(&after.run.0, PLUGIN).await.unwrap();
-        assert_eq!(records.len(), 1, "only the root's write: {records:?}");
+        assert_eq!(value, json!({ "a": "none", "b": "none" }));
+
+        agent.resume(&id).run("failed", &store).await.unwrap();
+        assert!(last_result(&store, &id.0).await.is_error);
+        agent.resume(&id).run("after", &store).await.unwrap();
+        let value: Value =
+            serde_json::from_str(&items(&last_result(&store, &id.0).await)[0])
+                .unwrap();
+        assert_eq!(value, json!({ "a": 1, "b": 2, "c": "none" }));
+        let records = store.records(&id.0, PLUGIN).await.unwrap();
+        assert_eq!(records.len(), 2, "only successful writes: {records:?}");
     });
 }
 
@@ -865,27 +851,23 @@ fn a_script_waits_for_the_servers_it_needs() {
     });
 }
 
-/// Resuming or forking a run with the same direct tools does not
+/// Resuming a session with the same direct tools does not
 /// re-inject the `codemode` signature catalog into `plan.context`.
 #[test]
-fn context_is_not_duplicated_on_resume_or_fork() {
+fn context_is_not_duplicated_on_repeated_resumes() {
     block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let scripted = ScriptedModel::new()
             .turn(|t| t.text("first"))
             .turn(|t| t.text("second"))
-            .turn(|t| t.text("forked"));
+            .turn(|t| t.text("third"));
         let agent = Agent::new(scripted.clone())
             .tool(Echo::new("echo"))
             .plugin(Codemode::new(None));
         let first = agent.run("one", &store).await.unwrap();
         let _resumed =
             agent.resume(&first.run).run("two", &store).await.unwrap();
-        let _forked = agent
-            .fork(&first.checkpoint())
-            .run("three", &store)
-            .await
-            .unwrap();
+        agent.resume(&first.run).run("three", &store).await.unwrap();
 
         let requests = scripted.requests();
         assert_eq!(requests.len(), 3);
@@ -901,7 +883,11 @@ fn context_is_not_duplicated_on_resume_or_fork() {
         };
         assert_eq!(heading_count(&requests[0]), 1, "first turn has catalog");
         assert_eq!(heading_count(&requests[1]), 1, "resume does not duplicate");
-        assert_eq!(heading_count(&requests[2]), 1, "fork does not duplicate");
+        assert_eq!(
+            heading_count(&requests[2]),
+            1,
+            "second resume does not duplicate"
+        );
     });
 }
 

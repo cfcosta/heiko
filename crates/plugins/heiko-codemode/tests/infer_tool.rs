@@ -496,7 +496,7 @@ fn invalid_answer_keeps_its_reported_cost_on_failed_row() {
 }
 
 #[test]
-fn resume_keeps_calls_spent_while_fork_gets_fresh_allowance() {
+fn resume_keeps_calls_spent_while_fresh_gets_fresh_allowance() {
     block_on(async {
         let script = "return tools.infer({ task = 'private', context = json.null }).value";
         let model = ScriptedModel::new()
@@ -506,7 +506,7 @@ fn resume_keeps_calls_spent_while_fork_gets_fresh_allowance() {
             .turn(outer_call(script))
             .turn(|turn| turn.text("done"))
             .turn(outer_call(script))
-            .turn(|turn| turn.text("fork answer").usage(4, 2))
+            .turn(|turn| turn.text("fresh answer").usage(4, 2))
             .turn(|turn| turn.text("done"));
         let store = heiko_store_sqlite::memory().await.unwrap();
         let events = Events::default();
@@ -528,13 +528,9 @@ fn resume_keeps_calls_spent_while_fork_gets_fresh_allowance() {
         assert_eq!(calls[1].0["ok"], false);
         assert_eq!(calls[1].0["value"], Value::Null);
         assert!(calls[1].0["error"].as_str().unwrap().contains("call limit"));
-        let fork = agent
-            .fork(&root.checkpoint())
-            .run("fork", &store)
-            .await
-            .unwrap();
-        let fork_result = results(&store, &fork.run.0).await;
-        assert_eq!(result_text(fork_result.last().unwrap()), "fork answer");
+        let fresh = agent.run("fresh", &store).await.unwrap();
+        let fresh_result = results(&store, &fresh.run.0).await;
+        assert_eq!(result_text(fresh_result.last().unwrap()), "fresh answer");
         assert_eq!(nested(&events)[2].0["ok"], true);
         assert_eq!(infer_requests(&model).len(), 2);
         model.assert_exhausted();
@@ -581,7 +577,7 @@ return { a.ok, b.ok }
             .map(|(body, _, _)| {
                 let error = body["error"].as_str().unwrap();
                 if error.ends_with(
-                    "has incomplete attempt usage; use a new run or fork",
+                    "has incomplete attempt usage; start a new session",
                 ) {
                     "incomplete attempt usage".to_owned()
                 } else {

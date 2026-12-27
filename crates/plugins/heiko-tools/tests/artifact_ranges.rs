@@ -340,7 +340,7 @@ fn last_read_result(fixture: &FixtureCodingTools) -> Value {
 }
 
 #[test]
-fn grants_follow_fork_cutoffs_but_not_other_conversations() {
+fn grants_survive_resume_and_restart_but_are_private_to_the_session() {
     block_on(async {
         let directory = tempfile::tempdir().unwrap();
         let bytes =
@@ -349,7 +349,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let fixture =
             FixtureCodingTools::new(Root::new(directory.path()), bytes.clone());
-        let parent = Agent::new(publish_model())
+        let original_session = Agent::new(publish_model())
             .plugin(fixture.clone())
             .run("publish", &store)
             .await
@@ -358,7 +358,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
         let request =
             json!({"id":first.id(),"encoding":"base64","offset":0,"limit":4});
 
-        Agent::new(read_model(request.clone()))
+        let other = Agent::new(read_model(request.clone()))
             .plugin(fixture.clone())
             .run("unrelated conversation", &store)
             .await
@@ -372,8 +372,8 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
 
         Agent::new(read_model(request.clone()))
             .plugin(fixture.clone())
-            .fork(&parent.checkpoint())
-            .run("child", &store)
+            .resume(&original_session.run)
+            .run("read own artifact", &store)
             .await
             .unwrap();
         let received = last_read_result(&fixture);
@@ -386,8 +386,8 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
 
         let later = Agent::new(publish_model())
             .plugin(fixture.clone())
-            .resume(&parent.run)
-            .run("later parent grant", &store)
+            .resume(&original_session.run)
+            .run("later grant", &store)
             .await
             .unwrap();
         let second = fixture.published_artifacts.lock().unwrap()[1].clone();
@@ -395,8 +395,8 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
         let guessed = json!({"id":second.id(),"digest":second.digest(),"size_bytes":second.size_bytes()});
         Agent::new(read_model(json!({"id":second.id()})))
             .plugin(fixture.clone())
-            .fork(&parent.checkpoint())
-            .run("old checkpoint", &store)
+            .resume(&other.run)
+            .run("another session still lacks access", &store)
             .await
             .unwrap();
         assert!(
@@ -419,7 +419,7 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
             FixtureCodingTools::new(Root::new(directory.path()), reopened);
         Agent::new(read_model(json!({"id":second.id()})))
             .plugin(restarted.clone())
-            .fork(&later.checkpoint())
+            .resume(&later.run)
             .run("after storage restart", &store)
             .await
             .unwrap();
@@ -430,14 +430,17 @@ fn grants_follow_fork_cutoffs_but_not_other_conversations() {
         assert_eq!(last_read_result(&restarted)["ok"]["complete"], true);
 
         let records: Vec<Value> = store
-            .records(&parent.run.0, heiko_tools::ui::NAME)
+            .records(&original_session.run.0, heiko_tools::ui::NAME)
             .await
             .unwrap()
             .into_iter()
             .map(|body| serde_json::from_str(&body).unwrap())
             .collect();
         let grants = fold_grants(&records).unwrap();
-        assert_eq!(grants[first.id()].owner_run_id, parent.run.0.as_ref());
+        assert_eq!(
+            grants[first.id()].owner_run_id,
+            original_session.run.0.as_ref()
+        );
         assert_eq!(grants[first.id()].source, "trusted fixture");
         assert_eq!(records[0]["kind"], "artifact_grant");
         let _: ArtifactRecord =
@@ -536,11 +539,12 @@ fn read_artifacts_recover_bytes_past_line_and_byte_display_limits() {
                 .call(json!({"path":name}), ToolCtx::detached())
                 .await
                 .unwrap();
-            let parent = Agent::new(file_model(json!({"path":name}), false))
-                .plugin(fixture.clone())
-                .run("read file", &store)
-                .await
-                .unwrap();
+            let original_session =
+                Agent::new(file_model(json!({"path":name}), false))
+                    .plugin(fixture.clone())
+                    .run("read file", &store)
+                    .await
+                    .unwrap();
             let captured =
                 fixture.file_results.lock().unwrap().last().unwrap().clone();
             assert_eq!(
@@ -558,19 +562,19 @@ fn read_artifacts_recover_bytes_past_line_and_byte_display_limits() {
             let request = json!({"id":result["artifact"]["id"],"offset":at,"limit":marker.len(),"encoding":"utf8"});
             Agent::new(read_model(request.clone()))
                 .plugin(fixture.clone())
-                .fork(&parent.checkpoint())
-                .run("authorized child", &store)
+                .resume(&original_session.run)
+                .run("authorized session", &store)
                 .await
                 .unwrap();
             assert_eq!(last_read_result(&fixture)["ok"]["data"], marker);
             Agent::new(read_model(json!({"id":result["artifact"]["id"],"offset":0,"limit":source.len(),"encoding":"utf8"})))
-                .plugin(fixture.clone()).fork(&parent.checkpoint())
+                .plugin(fixture.clone()).resume(&original_session.run)
                 .run("full source", &store).await.unwrap();
             assert_eq!(last_read_result(&fixture)["ok"]["data"], source);
             assert_eq!(last_read_result(&fixture)["ok"]["complete"], true);
             Agent::new(read_model(request))
                 .plugin(fixture.clone())
-                .run("unrelated child", &store)
+                .run("unrelated session", &store)
                 .await
                 .unwrap();
             assert!(
@@ -628,7 +632,7 @@ fn binary_read_artifact_preserves_original_bytes() {
         let fixture =
             FixtureCodingTools::new(Root::new(directory.path()), bytes);
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let parent =
+        let original_session =
             Agent::new(file_model(json!({"path":"binary.dat"}), false))
                 .plugin(fixture.clone())
                 .run("binary", &store)
@@ -639,7 +643,7 @@ fn binary_read_artifact_preserves_original_bytes() {
         let id = &captured["structured"]["artifact"]["id"];
         Agent::new(read_model(json!({"id":id,"encoding":"base64"})))
             .plugin(fixture.clone())
-            .fork(&parent.checkpoint())
+            .resume(&original_session.run)
             .run("binary artifact", &store)
             .await
             .unwrap();
@@ -667,11 +671,12 @@ fn image_read_keeps_direct_image_and_pages_original_file_bytes() {
         let fixture =
             FixtureCodingTools::new(Root::new(directory.path()), bytes);
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let parent = Agent::new(file_model(json!({"path":"image.bmp"}), false))
-            .plugin(fixture.clone())
-            .run("image", &store)
-            .await
-            .unwrap();
+        let original_session =
+            Agent::new(file_model(json!({"path":"image.bmp"}), false))
+                .plugin(fixture.clone())
+                .run("image", &store)
+                .await
+                .unwrap();
         let captured =
             fixture.file_results.lock().unwrap().last().unwrap().clone();
         assert_eq!(captured["structured"]["kind"], "image");
@@ -679,7 +684,7 @@ fn image_read_keeps_direct_image_and_pages_original_file_bytes() {
         let id = &captured["structured"]["artifact"]["id"];
         Agent::new(read_model(json!({"id":id,"encoding":"base64"})))
             .plugin(fixture.clone())
-            .fork(&parent.checkpoint())
+            .resume(&original_session.run)
             .run("original image", &store)
             .await
             .unwrap();

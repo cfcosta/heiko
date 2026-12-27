@@ -1,7 +1,7 @@
 //! Integration and property tests for unified `heiko-artifacts` support in
 //! `heiko-codemode-host`:
 //! - Artifact-backed truncation spills (no `$TMPDIR/heiko-codemode-*.txt`)
-//! - Artifact-backed `store`/`load` removing the 1 MiB cap + fork inheritance
+//! - Artifact-backed `store`/`load` removing the 1 MiB cap across session resumes
 //! - `artifacts.write`, `artifacts.read_range`, and `final_artifact` (`FINAL_VAR`)
 //! - Reading `heiko-agent` symbolic I/O handles from `codemode` scripts
 
@@ -101,27 +101,26 @@ async fn truncation_spills_to_artifact_handle_and_is_readable_in_next_script() {
     let agent2 =
         Agent::new(llm2).plugin(Codemode::new(None).with_artifacts(bytes));
 
-    let mut fork_run = agent2
-        .fork(&outcome.checkpoint())
-        .start("read spill", &store);
-    let fork_events: Vec<RunEvent> = fork_run.events().collect().await;
-    let fork_outcome = fork_run.outcome().await.unwrap();
-    assert_eq!(fork_outcome.text, "read back");
+    let mut resumed_run =
+        agent2.resume(&outcome.run).start("read spill", &store);
+    let resumed_events: Vec<RunEvent> = resumed_run.events().collect().await;
+    let resumed_outcome = resumed_run.outcome().await.unwrap();
+    assert_eq!(resumed_outcome.text, "read back");
 
-    let fork_outputs = tool_end_outputs(&fork_events);
-    assert_eq!(fork_outputs.len(), 1);
+    let resumed_outputs = tool_end_outputs(&resumed_events);
+    assert_eq!(resumed_outputs.len(), 1);
     assert!(
-        !fork_outputs[0].1,
+        !resumed_outputs[0].1,
         "script2 failed: {}",
-        fork_outputs[0].0.text_content()
+        resumed_outputs[0].0.text_content()
     );
-    let text2 = fork_outputs[0].0.text_content();
+    let text2 = resumed_outputs[0].0.text_content();
     assert!(text2.contains("\"has_first\":true"));
     assert!(text2.contains("\"has_last\":true"));
 }
 
 #[tokio::test]
-async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
+async fn store_and_load_spill_over_one_megabyte_and_survive_resume() {
     let dir = tempfile::tempdir().unwrap();
     let bytes = Bytes::new(dir.path(), Quotas::default()).unwrap();
 
@@ -183,11 +182,11 @@ async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
     // Fork from checkpoint and load("huge_data") in a fresh run!
     let script2 = r#"
         local loaded = load("huge_data")
-        assert(loaded ~= nil, "huge_data missing in fork")
-        assert(loaded.count == 1300, "fork count mismatch")
-        assert(#loaded.items == 1300, "fork len mismatch")
-        assert(string.sub(loaded.items[1300], -5) == "-1300", "fork tail mismatch")
-        return "fork_verified"
+        assert(loaded ~= nil, "huge_data missing after resume")
+        assert(loaded.count == 1300, "resumed count mismatch")
+        assert(#loaded.items == 1300, "resumed len mismatch")
+        assert(string.sub(loaded.items[1300], -5) == "-1300", "resumed tail mismatch")
+        return "resumed_verified"
     "#
     .to_owned();
     let llm2 = script_model(script2, "done2");
@@ -197,8 +196,8 @@ async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
             .with_store_inline_threshold(1024),
     );
     let mut run2 = agent2
-        .fork(&outcome1.checkpoint())
-        .start("load huge in fork", &store);
+        .resume(&outcome1.run)
+        .start("load huge after resume", &store);
     let events2: Vec<RunEvent> = run2.events().collect().await;
     let outcome2 = run2.outcome().await.unwrap();
     assert_eq!(outcome2.text, "done2");
@@ -208,7 +207,7 @@ async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
         "script2 failed: {}",
         outputs2[0].0.text_content()
     );
-    assert!(outputs2[0].0.text_content().contains("fork_verified"));
+    assert!(outputs2[0].0.text_content().contains("resumed_verified"));
 }
 
 #[tokio::test]
@@ -320,7 +319,7 @@ async fn codemode_reads_externalized_symbolic_user_input_handle() {
         )
         .plugin(Codemode::new(None).with_artifacts(bytes));
 
-    let mut run2 = agent2.fork(&outcome1.checkpoint()).start("inspect", &store);
+    let mut run2 = agent2.resume(&outcome1.run).start("inspect", &store);
     let events2: Vec<RunEvent> = run2.events().collect().await;
     let outcome2 = run2.outcome().await.unwrap();
     assert_eq!(outcome2.text, "verified");

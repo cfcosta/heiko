@@ -201,7 +201,7 @@ impl ArtifactBridge {
     }
 
     /// Publishes `data` to `heiko-artifacts`, records a durable grant on the
-    /// codemode plugin (so later scripts and forks inherit access), and caches
+    /// codemode plugin (so later scripts in the session have access), and caches
     /// the authorized metadata for the current script.
     pub async fn write_artifact(
         &self,
@@ -236,7 +236,7 @@ impl ArtifactBridge {
 
     /// Resolves `handle_or_id` (`art:<id>` or `<id>`) strictly against
     /// artifacts authorized for this run (local writes, codemode artifact
-    /// records along the fork chain, or `heiko-agent` symbolic I/O handles).
+    /// records of this session, or `heiko-agent` symbolic I/O handles).
     pub async fn resolve(
         &self,
         handle_or_id: &str,
