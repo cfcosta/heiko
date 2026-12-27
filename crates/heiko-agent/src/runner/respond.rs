@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use heiko_ai::llm::EventStream;
+use heiko_ai::{history::Transcript, llm::EventStream};
 
 use super::*;
 
@@ -214,7 +214,7 @@ impl Runner {
     /// and what the attempts before it used: they are paid for too.
     pub(super) async fn respond(
         &mut self,
-        transcript: &[Message],
+        transcript: &Transcript,
         turn: u32,
         started: Instant,
     ) -> (AssistantMessage, Ended, Usage) {
@@ -266,7 +266,7 @@ impl Runner {
     /// stream and ends the message as aborted.
     pub(super) async fn respond_once(
         &mut self,
-        transcript: &[Message],
+        transcript: &Transcript,
         budget: &AttemptBudget,
         deadline: Option<Instant>,
     ) -> (AssistantMessage, Ended) {
@@ -285,7 +285,8 @@ impl Runner {
         }
         let expired = expire(deadline);
         tokio::pin!(expired);
-        let stream = self.session.respond_with(transcript, timestamp, budget);
+        let stream =
+            self.session.respond_history(transcript, timestamp, budget);
         let model = self.session.settings().model.clone();
         let mut reading = Reading::new(stream);
         let mut call_id = String::new();

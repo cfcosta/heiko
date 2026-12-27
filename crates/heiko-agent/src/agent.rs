@@ -1282,7 +1282,7 @@ async fn run_task(
             .0
             .context_mirror_dir
             .as_deref()
-            .map(|dir| crate::context_mirror::ContextMirror::new(dir)),
+            .map(crate::context_mirror::ContextMirror::new),
         symbolic_io: agent.0.symbolic_io.clone(),
         context_blocks,
     };

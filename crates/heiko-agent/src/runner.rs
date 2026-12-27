@@ -108,6 +108,8 @@ use crate::{
 
 mod batch;
 pub mod driver;
+mod history;
+use history::History;
 pub(crate) mod respond;
 
 use respond::Ended;
@@ -219,10 +221,7 @@ pub struct Turns {
     started: Instant,
     started_at: Timestamp,
     own: Usage,
-    transcript: Vec<Message>,
-    /// Transcript sent on the previous turn's request, used to compute
-    /// prefix-cache invalidation across consecutive turns.
-    previous_request_transcript: Option<Vec<Message>>,
+    transcript: History,
     turn: u32,
     /// The turns of this start, for limits: a resumed run gets a fresh
     /// budget.
@@ -308,7 +307,7 @@ impl Runner {
         entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
         entries.extend(std::mem::take(&mut self.with_input));
         self.persist_entries(entries, &own, 0).await?;
-        let mut transcript = std::mem::take(&mut self.history);
+        let mut transcript = History::from(std::mem::take(&mut self.history));
         let inherited = !transcript.is_empty();
         transcript.push(first);
         if inherited {
@@ -328,7 +327,6 @@ impl Runner {
             started_at,
             own,
             transcript,
-            previous_request_transcript: None,
             turn: self.turns_before,
             taken: 0,
             continuations: 0,
@@ -349,7 +347,6 @@ impl Runner {
         let Turns {
             own,
             transcript,
-            previous_request_transcript,
             continuations,
             ..
         } = turns;
@@ -361,10 +358,7 @@ impl Runner {
 
         self.choose_effort(transcript, turn).await;
         self.mirror_context(transcript).await;
-        let mut prefix_invalidated = previous_request_transcript
-            .as_deref()
-            .map(|prev| prefix_invalidated_tokens(prev, transcript))
-            .filter(|&tokens| tokens > 0);
+        let mut prefix_invalidated = transcript.invalidated();
         let (mut message, mut ended, mut spent) =
             self.respond(transcript, turn, started).await;
         let can_repair = |ended: &Ended, message: &AssistantMessage| {
@@ -378,10 +372,7 @@ impl Runner {
             // lossy harness compaction.
             spent += &message.usage;
             self.mirror_context(transcript).await;
-            prefix_invalidated = previous_request_transcript
-                .as_deref()
-                .map(|prev| prefix_invalidated_tokens(prev, transcript))
-                .filter(|&tokens| tokens > 0);
+            prefix_invalidated = transcript.invalidated();
             let retried;
             (message, ended, retried) =
                 self.respond(transcript, turn, started).await;
@@ -399,10 +390,7 @@ impl Runner {
                     // The response that overflowed was paid for too.
                     spent += &message.usage;
                     self.mirror_context(transcript).await;
-                    prefix_invalidated = previous_request_transcript
-                        .as_deref()
-                        .map(|prev| prefix_invalidated_tokens(prev, transcript))
-                        .filter(|&tokens| tokens > 0);
+                    prefix_invalidated = transcript.invalidated();
                     let retried;
                     (message, ended, retried) =
                         self.respond(transcript, turn, started).await;
@@ -437,7 +425,7 @@ impl Runner {
             message.stop_reason = MessageStop::Aborted;
             message.error_message = Some(respond::TIMED_OUT.to_owned());
         }
-        *previous_request_transcript = Some(transcript.clone());
+        transcript.checkpoint();
         // What the turn paid: its response and every attempt before it.
         let base_len = transcript.len();
         let mut paid = spent;
@@ -609,7 +597,7 @@ impl Runner {
             charged: &self.charged,
             idle: self.idle,
         };
-        sink.finish_run(record, transcript, stop, &own, request)
+        sink.finish_run(record, transcript.into_messages(), stop, &own, request)
             .await
     }
 
@@ -619,7 +607,7 @@ impl Runner {
     pub(crate) async fn compact_idle(
         mut self,
     ) -> Result<Option<Compacted>, StoreError> {
-        let mut transcript = std::mem::take(&mut self.history);
+        let mut transcript = History::from(std::mem::take(&mut self.history));
         if transcript.is_empty() {
             return Ok(None);
         }

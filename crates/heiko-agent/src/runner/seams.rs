@@ -146,7 +146,7 @@ impl Runner {
     /// compactor can resolve the overflow.
     pub(super) async fn rewrite_context(
         &mut self,
-        transcript: &mut Vec<Message>,
+        transcript: &mut History,
         trigger: Trigger,
         turn: u32,
     ) -> Result<Result<Compacted, Failures>, StoreError> {
@@ -272,7 +272,7 @@ impl Runner {
     /// reported as a `PluginError`.
     pub(super) async fn sync_context_mirror(
         &mut self,
-        transcript: &mut Vec<Message>,
+        transcript: &mut History,
         base_len: usize,
     ) -> Result<(), StoreError> {
         let Some(mirror) = self.context_mirror.as_mut() else {
@@ -390,7 +390,7 @@ impl Runner {
     /// `Ok(false)` when CLM is inactive or the transcript cannot be rolled back.
     pub(super) async fn rollback_clm_overflow(
         &mut self,
-        transcript: &mut Vec<Message>,
+        transcript: &mut History,
     ) -> Result<bool, StoreError> {
         if self.context_mirror.is_none() {
             return Ok(false);
@@ -465,7 +465,7 @@ impl Runner {
 
     async fn apply_rewrite(
         &mut self,
-        transcript: &mut Vec<Message>,
+        transcript: &mut History,
         plugin: Arc<str>,
         mut rewrite: Rewrite,
         tokens: u64,
@@ -572,7 +572,7 @@ impl Runner {
             }
         }
         self.report_failures(&failures).await;
-        *transcript = rewrite.messages;
+        transcript.replace(rewrite.messages);
         self.emit(RunEvent::ContextRewritten {
             run: self.run.clone(),
             plugin,
