@@ -4,7 +4,10 @@
 //! reads as local time (ADR 0050, gap D); durations and times of day as
 //! they write them.
 
+mod cadence;
 use std::sync::atomic::{AtomicI64, Ordering};
+
+pub use cadence::{Interval, ScheduleCadence, Weekday};
 
 /// What time it is, and how far the host's local time is from UTC.
 pub trait Clock: Send + Sync {

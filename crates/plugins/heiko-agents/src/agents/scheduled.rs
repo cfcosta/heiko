@@ -136,7 +136,7 @@ impl PlanWhen {
                 Err("Pick a later time: a minute from now is the soonest"
                     .into())
             }
-            60..=crate::cadence::YEAR => Ok((When::Once, at)),
+            60..=crate::Interval::MAX_SECONDS => Ok((When::Once, at)),
             _ => Err("A year ahead is the furthest".into()),
         }
     }
@@ -181,7 +181,6 @@ impl Agents {
             note,
             when,
             next,
-            last: None,
         };
         let made = self
             .0
@@ -339,7 +338,6 @@ impl Agents {
                             match cadence.next(clock, due, now) {
                                 Ok(next) => {
                                     timer.next = next;
-                                    timer.last = Some(now);
                                     true
                                 }
                                 Err(e) => {

@@ -501,7 +501,7 @@ pub(super) fn agent_used_share(used_today: u64, cap_today: u64) -> f32 {
 
 pub(super) fn agent_trigger_kind_label(kind: &TriggerKindData) -> &'static str {
     match kind {
-        TriggerKindData::Schedule { .. } => "schedule",
+        TriggerKindData::Schedule(_) => "schedule",
         TriggerKindData::Command { .. } => "command",
         TriggerKindData::Poll { .. } => "poll",
         TriggerKindData::Stream { .. } => "stream",
@@ -512,18 +512,7 @@ pub(super) fn agent_trigger_kind_label(kind: &TriggerKindData) -> &'static str {
 
 pub(super) fn agent_trigger_label(kind: &TriggerKindData) -> String {
     match kind {
-        TriggerKindData::Schedule { every, at, days } => {
-            let when = match (every, at) {
-                (Some(every), _) => format!("every {every}"),
-                (None, Some(at)) => at.clone(),
-                (None, None) => "on a schedule".to_owned(),
-            };
-            if days.is_empty() {
-                when
-            } else {
-                format!("{when} {}", days.join(" "))
-            }
-        }
+        TriggerKindData::Schedule(cadence) => cadence.label(),
         TriggerKindData::Command { command, hint } => match hint {
             Some(hint) if !hint.is_empty() => format!("/{command} {hint}"),
             _ => format!("/{command}"),

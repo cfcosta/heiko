@@ -3,18 +3,55 @@
 
 use std::{fmt, str::FromStr};
 
-use heiko_clock::TimeOfDay;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
-use crate::Weekday;
+use crate::TimeOfDay;
 
-pub(crate) const YEAR: i64 = 366 * 86_400;
+/// A day of the week as schedules write it (`Mon` to `Sun`).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Weekday {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Mon => "Mon",
+            Self::Tue => "Tue",
+            Self::Wed => "Wed",
+            Self::Thu => "Thu",
+            Self::Fri => "Fri",
+            Self::Sat => "Sat",
+            Self::Sun => "Sun",
+        }
+    }
+}
+
+const YEAR: i64 = 366 * 86_400;
 
 /// An interval long enough to be used by an autonomous trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interval(i64);
 
 impl Interval {
+    pub const MAX_SECONDS: i64 = YEAR;
     pub fn seconds(self) -> i64 {
         self.0
     }
@@ -24,7 +61,7 @@ impl FromStr for Interval {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match heiko_clock::duration(text) {
+        match crate::duration(text) {
             None => Err(format!("`{text}` is not a duration, like \"15m\"")),
             Some(n) if n < 60 => Err(format!(
                 "`{text}` is shorter than a minute, the shortest a schedule may be"
@@ -32,6 +69,18 @@ impl FromStr for Interval {
             Some(n) if n > YEAR => Err("A year ahead is the furthest".into()),
             Some(n) => Ok(Self(n)),
         }
+    }
+}
+
+impl Serialize for Interval {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        display(self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Interval {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        parse(d)
     }
 }
 
@@ -46,13 +95,13 @@ impl fmt::Display for Interval {
     }
 }
 
-pub(super) fn parse<'de, T: FromStr<Err = String>, D: Deserializer<'de>>(
+fn parse<'de, T: FromStr<Err = String>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<T, D::Error> {
     String::deserialize(d)?.parse().map_err(D::Error::custom)
 }
 
-pub(super) fn display<S: Serializer>(
+fn display<S: Serializer>(
     value: &impl fmt::Display,
     s: S,
 ) -> Result<S::Ok, S::Error> {
@@ -63,7 +112,6 @@ pub(super) fn display<S: Serializer>(
 #[serde(tag = "cadence", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScheduleCadence {
     Every {
-        #[serde(deserialize_with = "parse", serialize_with = "display")]
         every: Interval,
     },
     DailyAt {
@@ -77,10 +125,9 @@ pub enum ScheduleCadence {
 impl ScheduleCadence {
     /// Advance from the scheduled instant, coalescing missed occurrences.
     /// A calendar or arithmetic failure leaves the timer eligible for retry.
-    #[cfg(any(feature = "host", test))]
-    pub(crate) fn next(
+    pub fn next(
         &self,
-        clock: &dyn heiko_clock::Clock,
+        clock: &dyn crate::Clock,
         anchor: i64,
         now: i64,
     ) -> Result<i64, &'static str> {
@@ -117,9 +164,9 @@ impl ScheduleCadence {
 #[cfg(test)]
 mod tests {
     use hegel::generators as gs;
-    use heiko_clock::FakeClock;
 
     use super::*;
+    use crate::FakeClock;
 
     #[hegel::test(test_cases = 180)]
     fn an_interval_keeps_its_anchor_across_missed_ticks(tc: hegel::TestCase) {
@@ -168,8 +215,8 @@ mod tests {
             ],
         };
         let due = c.next(&clock, now, now).unwrap();
-        assert_eq!(heiko_clock::weekday(&clock, due), day);
-        assert!(heiko_clock::local(&clock, due).ends_with("09:17"));
+        assert_eq!(crate::weekday(&clock, due), day);
+        assert!(crate::local(&clock, due).ends_with("09:17"));
         assert!(due > now && due <= now + 7 * 86400);
     }
 

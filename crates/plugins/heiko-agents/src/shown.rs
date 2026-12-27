@@ -1,7 +1,7 @@
 //! How every interface words an agent: its state, what wakes it, and
 //! when, said relative to now so no window needs the host's time zone.
 
-use crate::{Agent, Status, Trigger, TriggerKind, When, valid_name};
+use crate::{Agent, Status, Trigger, TriggerKind, valid_name};
 
 /// Now, in seconds since the epoch.
 pub fn now() -> i64 {
@@ -82,16 +82,6 @@ impl Agent {
                 }
                 _ => None,
             })
-    }
-}
-
-impl When {
-    /// How often, in a few words: `once`, `every 15m`, `09:00 Mon Fri`.
-    pub fn label(&self) -> String {
-        match self {
-            When::Once => "once".to_owned(),
-            When::Repeat(cadence) => cadence.label(),
-        }
     }
 }
 

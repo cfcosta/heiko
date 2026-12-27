@@ -41,8 +41,8 @@ end
 
 local function scheduled_entry(name, note, next_sec, repeating)
 	local when = if repeating
-		then { kind = "daily", at = "09:00", days = { "Mon", "Fri" } }
-		else { kind = "once", at = next_sec }
+		then { kind = "repeat", cadence = "daily_at", at = "09:00", days = { "Mon", "Fri" } }
+		else { kind = "once" }
 	return {
 		name = name,
 		note = note,

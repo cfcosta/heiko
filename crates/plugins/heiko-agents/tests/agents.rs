@@ -1229,6 +1229,36 @@ fn heard_data(turn: &Turn) -> Vec<(String, Value)> {
 }
 
 #[test]
+fn the_ui_reads_every_timer_from_the_live_agent_overview() {
+    use heiko_ui_plugin::wire_dto::agents::{OverviewData, TriggerKindData};
+    let f = Fixture::new();
+    f.tick();
+    for (name, timing) in [
+        ("ping", json!({"in":"2h"})),
+        ("repeat", json!({"every":"15m"})),
+        ("standup", json!({"at":"08:30","days":["Mon","Fri"]})),
+    ] {
+        block_on_io(f.agents.schedule("greet", plan(name, timing))).unwrap();
+    }
+    let actual = block_on_io(f.agents.overview());
+    let wire: OverviewData =
+        serde_json::from_value(serde_json::to_value(&actual).unwrap()).unwrap();
+    let agent = &wire.agents[0];
+    assert_eq!(agent.scheduled.len(), 3);
+    assert_eq!(agent.scheduled, actual.agents[0].scheduled);
+    let mut labels: Vec<_> = agent
+        .triggers
+        .iter()
+        .filter_map(|trigger| match &trigger.kind {
+            TriggerKindData::Schedule(c) => Some(c.label()),
+            _ => None,
+        })
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["09:00", "every 1h"]);
+}
+
+#[test]
 fn an_agent_schedules_itself_once_and_hears_its_note() {
     let f = Fixture::with(QUIET);
     let made = block_on_io(

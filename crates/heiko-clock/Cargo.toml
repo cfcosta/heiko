@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 # The host's time zone and civil calendar math.
 jiff.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+serde_json.workspace = true

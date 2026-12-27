@@ -3531,6 +3531,8 @@ version = "0.1.0"
 dependencies = [
  "hegeltest",
  "jiff",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4219,6 +4221,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-cbor-json",
+ "heiko-clock",
  "heiko-crdt",
  "heiko-store",
  "heiko-store-sqlite",

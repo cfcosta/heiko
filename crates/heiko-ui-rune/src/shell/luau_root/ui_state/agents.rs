@@ -719,16 +719,10 @@ fn trigger_connection(trigger: &TriggerData) -> Option<&'static str> {
 }
 
 pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
-    let repeating = scheduled
-        .when
-        .as_ref()
-        .filter(|w| !matches!(w, WhenData::Once { .. }))
-        .map(|w| match w {
-            WhenData::Once { .. } => "once".to_owned(),
-            WhenData::Every { every } => format!("every {every}"),
-            WhenData::Daily { at, days } if days.is_empty() => at.clone(),
-            WhenData::Daily { at, days } => format!("{at} {}", days.join(" ")),
-        });
+    let repeating = match &scheduled.when {
+        WhenData::Once => None,
+        WhenData::Repeat(cadence) => Some(cadence.label()),
+    };
     let text = match (repeating, scheduled.note.trim().is_empty()) {
         (Some(w), true) => w,
         (Some(w), false) => format!("{w} · {}", scheduled.note),
@@ -743,10 +737,7 @@ pub(crate) fn scheduled_row_revision(
     item: &ScheduledData,
     pending: bool,
 ) -> (bool, i64, Option<String>, String) {
-    let repeats = item
-        .when
-        .as_ref()
-        .is_some_and(|w| !matches!(w, WhenData::Once { .. }));
+    let repeats = matches!(item.when, WhenData::Repeat(_));
     let next_ms = secs_to_ms(item.next);
     let note = scheduled_note(item).map(|t| display(&t, 240));
     let rev =

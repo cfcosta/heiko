@@ -17,8 +17,8 @@ mod agents;
 pub mod alert;
 #[cfg(feature = "host")]
 pub mod artifacts;
-mod cadence;
-pub use cadence::{Interval, ScheduleCadence};
+pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
+pub use heiko_ui_plugin::agents::{Scheduled, When};
 #[cfg(feature = "host")]
 pub mod env;
 pub mod event;
@@ -174,43 +174,6 @@ pub struct Trigger {
     pub live: Option<bool>,
 }
 
-/// A day of the week as schedules write it (`Mon` to `Sun`).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-)]
-pub enum Weekday {
-    Mon,
-    Tue,
-    Wed,
-    Thu,
-    Fri,
-    Sat,
-    Sun,
-}
-
-impl Weekday {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Mon => "Mon",
-            Self::Tue => "Tue",
-            Self::Wed => "Wed",
-            Self::Thu => "Thu",
-            Self::Fri => "Fri",
-            Self::Sat => "Sat",
-            Self::Sun => "Sun",
-        }
-    }
-}
-
 /// What a poll trigger calls on each interval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -230,10 +193,6 @@ pub enum PollSource {
 #[serde(deny_unknown_fields)]
 pub struct Poll {
     pub source: String,
-    #[serde(
-        deserialize_with = "cadence::parse",
-        serialize_with = "cadence::display"
-    )]
     pub every: Interval,
     pub poll: PollSource,
 }
@@ -364,33 +323,6 @@ pub struct Agent {
     /// first.
     #[serde(default)]
     pub scheduled: Vec<Scheduled>,
-}
-
-/// A schedule an agent made itself with its `schedule` tool (ADR 0037),
-/// kept in heiko's state rather than its `src/agent.luau`: once, or again and
-/// again. It fires an event from the trigger `name`, of kind
-/// [`event::Kind::Scheduled`], with its note.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Scheduled {
-    /// Its own among the agent's schedules and triggers: what an event
-    /// from it, and cancelling it, name.
-    pub name: String,
-    /// What the agent left itself for then.
-    pub note: String,
-    pub when: When,
-    /// When it fires next, in seconds since the epoch.
-    pub next: i64,
-    /// When it last fired, for one that repeats.
-    #[serde(default)]
-    pub last: Option<i64>,
-}
-
-/// When a [`Scheduled`] fires.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum When {
-    Once,
-    Repeat(ScheduleCadence),
 }
 
 /// Something an agent left for the person (ADR 0037): a note
