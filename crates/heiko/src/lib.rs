@@ -34,6 +34,7 @@ pub fn plugins() -> Registry {
             heiko_luau_plugins::LuauPluginsUi,
             heiko_luau_plugins::LuauPluginsHost,
         )
+        .with_host(heiko_browser::BrowserUi, heiko_browser::BrowserHost)
         .with_host(heiko_codemode::CodemodeUi, heiko_codemode::CodemodeHost)
         .with_host(heiko_agents::AgentsUi, heiko_agents::AgentsHost)
 }
@@ -213,6 +214,7 @@ mod tests {
             .expect("heiko-codemode registered");
         for earlier in [
             "heiko-agents",
+            "heiko-browser",
             "heiko-luau-plugins",
             "heiko-mcp",
             "heiko-tools",

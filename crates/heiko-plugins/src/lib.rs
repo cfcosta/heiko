@@ -15,6 +15,7 @@ pub fn plugins() -> Registry {
         .with(heiko_claude_code::ClaudeCodeUi::default())
         .with(heiko_antigravity::AntigravityUi::default())
         .with(heiko_google::GoogleUi)
+        .with(heiko_browser::BrowserUi)
         .with(heiko_codemode::CodemodeUi)
         .with(heiko_direnv::DirenvUi)
         .with(heiko_decide::DecideUi)
