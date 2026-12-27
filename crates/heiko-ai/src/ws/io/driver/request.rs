@@ -9,7 +9,7 @@ use serde_json::Value;
 use statig::prelude::*;
 use tokio::time::Instant;
 
-use super::queue::Events;
+use super::{deadline::EXPIRED, queue::Events};
 use crate::{
     event::{Accumulator, AssistantEvent, ErrorReason},
     message::{Timestamp, Usage},
@@ -57,6 +57,8 @@ pub(super) enum Input<'a> {
     Failed(Option<SocketError>),
     /// The connection was refused before the request could be sent.
     Refused(&'a Refusal, Option<std::time::Duration>, Option<u64>),
+    /// Its absolute deadline elapsed while the caller could still be reading.
+    Expire,
     /// The caller cancelled it.
     Cancel,
 }
@@ -100,6 +102,10 @@ impl Request {
             start_sent: false,
             lite,
         }
+    }
+
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.budget.deadline()
     }
 
     /// Whether its caller dropped the response.
@@ -165,7 +171,10 @@ impl Request {
     ) -> Outcome<State> {
         self.budget.current(|record| {
             record.class = Some(Class::Fatal);
-            if record.delivery == Delivery::Dispatched {
+            if record.delivery == Delivery::Preparing {
+                record.delivery = Delivery::Rejected;
+                record.queued_for = self.submitted.elapsed();
+            } else if record.delivery == Delivery::Dispatched {
                 record.delivery = Delivery::Ambiguous;
             }
         });
@@ -237,8 +246,13 @@ impl Request {
 impl Request {
     /// Submitted, not sent yet.
     #[state]
-    fn waiting(&mut self, event: &Input<'_>) -> Outcome<State> {
+    fn waiting(
+        &mut self,
+        event: &Input<'_>,
+        context: &mut Effects,
+    ) -> Outcome<State> {
         match event {
+            Input::Expire => self.abort(context, EXPIRED, Usage::default()),
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
             Input::Frames(_) => Handled,
             Input::Refused(refusal, retry_after, generation) => {
@@ -312,7 +326,7 @@ impl Request {
                 Transition(State::over())
             }
             // Its terminal frame has not come, or it would not be here.
-            Input::Cancel => {
+            Input::Cancel | Input::Expire => {
                 context.cut = Some(Cut {
                     on: *on,
                     interrupt: attempt
@@ -321,7 +335,11 @@ impl Request {
                         .filter(|_| self.lite)
                         .map(str::to_owned),
                 });
-                Transition(State::over())
+                if matches!(event, Input::Expire) {
+                    self.abort(context, EXPIRED, Usage::default())
+                } else {
+                    Transition(State::over())
+                }
             }
         }
     }
@@ -353,7 +371,7 @@ impl Request {
                 }
             }
             Input::Frames(_) => Handled,
-            Input::Failed(_) => {
+            Input::Failed(_) | Input::Expire => {
                 self.send(error.clone());
                 Transition(State::over())
             }

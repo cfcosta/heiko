@@ -353,3 +353,62 @@ fn reserving_a_lane_defers_the_upgrade_until_the_attempt_can_record_it() {
         assert_eq!(server.read(&mut buf).await.unwrap(), 0);
     });
 }
+
+#[test]
+fn an_expired_queued_write_never_reaches_a_late_upgrade() {
+    block_on(async {
+        let (client, server) = duplex(1024);
+        let (tx, mut events) = mpsc::channel(4);
+        let handle = Sockets::new(limits()).spawn(1, local(Some(client)), tx);
+        let deadline = Instant::now() + Duration::from_millis(400);
+        assert!(handle.send_until(
+            Outgoing::Json(serde_json::json!({"type":"response.create"})),
+            Some(deadline)
+        ));
+        tokio::time::sleep_until(deadline).await;
+        let mut peer = accept_async(server).await.unwrap();
+        assert_eq!(
+            events.recv().await,
+            Some(ConnectionEvent::Opened { connection: 1 })
+        );
+        assert_eq!(closed(&mut events, 1).await, Some(SocketError::Deadline));
+        assert!(!matches!(peer.next().await, Some(Ok(Message::Text(_)))));
+    })
+}
+
+#[test]
+fn cancelled_writes_cannot_be_flushed_by_the_close_handshake() {
+    block_on(async {
+        for deadline in [true, false] {
+            let (tx, mut events) = mpsc::channel(4);
+            let (client, server) = duplex(1024);
+            let handle =
+                Sockets::new(limits()).spawn(1, local(Some(client)), tx);
+            let mut peer = accept_async(server).await.unwrap();
+            assert_eq!(
+                events.recv().await,
+                Some(ConnectionEvent::Opened { connection: 1 })
+            );
+            let start = Instant::now();
+            let at = start + Duration::from_millis(150);
+            assert!(handle.send_until(
+                Outgoing::Json(Value::String("x".repeat(8192))),
+                deadline.then_some(at)
+            ));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if deadline {
+                assert_eq!(
+                    closed(&mut events, 1).await,
+                    Some(SocketError::Deadline)
+                );
+                assert!(
+                    start.elapsed().abs_diff(Duration::from_millis(150))
+                        < Duration::from_millis(5)
+                );
+            } else {
+                drop(handle);
+            }
+            assert!(!matches!(peer.next().await, Some(Ok(Message::Text(_)))));
+        }
+    });
+}

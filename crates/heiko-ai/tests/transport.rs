@@ -1392,3 +1392,201 @@ fn heartbeat_frames_do_not_reset_the_progress_clock() {
     });
     simulation.run().unwrap();
 }
+
+fn deadline_request(
+    lane: &heiko_ai::ws::io::driver::LaneHandle,
+    budget: &heiko_ai::retry::AttemptBudget,
+) -> heiko_ai::ws::io::driver::Response {
+    lane.request_with(
+        body(&brief_settings(), to_input(&[user("hi")])),
+        "gpt-5.5".into(),
+        0,
+        budget,
+    )
+}
+
+fn assert_socket_deadline(events: &[AssistantEvent]) {
+    assert!(
+        matches!(events,[
+        AssistantEvent::Start {..},
+        AssistantEvent::Error {class:heiko_ai::retry::Class::Fatal, message,..}
+    ] if message.contains("deadline")),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn an_expired_socket_request_never_opens_or_sends() {
+    use heiko_ai::retry::{AttemptBudget, Delivery};
+    let (fake, ()) = run_transport(
+        vec![short_reply("only", "ok")],
+        limits(),
+        |transport| async move {
+            let lane =
+                transport.reserve_lane(Affinity::default()).await.unwrap();
+            let budget = AttemptBudget::default()
+                .with_deadline(tokio::time::Instant::now());
+            let events = drain(deadline_request(&lane, &budget)).await;
+            assert_socket_deadline(&events);
+            assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
+            assert_eq!(transport.stats().await.unwrap().connections_opened, 0);
+            assert_eq!(collect(ask(&lane)).await.text(), "ok");
+        },
+    );
+    assert_eq!(fake.received().len(), 1);
+}
+
+#[test]
+fn the_driver_expires_an_unread_turn_and_releases_its_lane() {
+    use std::time::Duration;
+
+    use heiko_ai::retry::{AttemptBudget, Class, Delivery};
+    use tokio::time::{Instant, sleep};
+
+    for after in [0, 1] {
+        let stall = Reply::StallAfter {
+            frames: one_message("r", "late", Some("message")),
+            after,
+        };
+        let (fake, ()) = run_transport(
+            vec![stall, short_reply("next", "ok")],
+            limits(),
+            move |transport| async move {
+                let lane =
+                    transport.open_lane(Affinity::default()).await.unwrap();
+                let budget = AttemptBudget::default()
+                    .with_deadline(Instant::now() + Duration::from_millis(400));
+                let unread = deadline_request(&lane, &budget);
+                sleep(Duration::from_millis(600)).await;
+                assert_eq!(collect(ask(&lane)).await.text(), "ok");
+                assert_socket_deadline(&drain(unread).await);
+                assert_eq!(
+                    budget.history()[0].delivery,
+                    if after == 0 {
+                        Delivery::Ambiguous
+                    } else {
+                        Delivery::Accepted
+                    }
+                );
+                assert_eq!(budget.retry(Class::Retryable, 0.), None);
+            },
+        );
+        assert_eq!(fake.received().len(), 2);
+        assert_eq!(fake.connections(), 2);
+        assert!(fake.violations().is_empty(), "{:?}", fake.violations());
+    }
+}
+
+#[test]
+fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
+    use std::time::Duration;
+
+    use heiko_ai::retry::{AttemptBudget, Delivery};
+    use tokio::time::Instant;
+    let frames = one_message("old", "late", Some("message"));
+    let (fake, ()) = run_transport(
+        vec![
+            Reply::StallAfter { frames, after: 1 },
+            short_reply("next", "ok"),
+        ],
+        Limits::default(),
+        |transport| async move {
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let settings = model_settings("gpt-6.1-sol");
+            let wire = heiko_ai::responses::request::Wire {
+                lite: true,
+                ..Default::default()
+            };
+            let mut old = lane.request(
+                heiko_ai::responses::request::body_on(
+                    &settings,
+                    &wire,
+                    to_input(&[user("first")]),
+                ),
+                settings.model.clone(),
+                0,
+            );
+            assert!(matches!(
+                old.next().await,
+                Some(AssistantEvent::Start {
+                    response_id: Some(_),
+                    ..
+                })
+            ));
+            drop(old);
+            let start = Instant::now();
+            let budget = AttemptBudget::default()
+                .with_deadline(start + Duration::from_millis(200));
+            assert_socket_deadline(
+                &drain(deadline_request(&lane, &budget)).await,
+            );
+            assert!(start.elapsed() < Duration::from_millis(300));
+            assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
+            assert!(
+                budget.history()[0].queued_for >= Duration::from_millis(200)
+            );
+            assert_eq!(collect(ask(&lane)).await.text(), "ok");
+        },
+    );
+    assert_eq!(fake.received().len(), 2);
+    assert!(fake.violations().is_empty(), "{:?}", fake.violations());
+}
+
+#[test]
+fn stale_deadlines_cannot_cut_a_successor_or_hide_a_siblings_timeout() {
+    use std::time::Duration;
+
+    use heiko_ai::retry::AttemptBudget;
+    use tokio::time::Instant;
+
+    let (fake, ()) = run_transport(
+        vec![
+            short_reply("first", "ok"),
+            Reply::StallAfter {
+                frames: one_message("second", "lost", Some("message")),
+                after: 1,
+            },
+            Reply::StallAfter {
+                frames: one_message("third", "other", Some("message")),
+                after: 1,
+            },
+            short_reply("last", "ok"),
+        ],
+        limits(),
+        |transport| async move {
+            let a = transport.open_lane(Affinity::default()).await.unwrap();
+            let start = Instant::now();
+            let at = |ms| {
+                AttemptBudget::default()
+                    .with_deadline(start + Duration::from_millis(ms))
+            };
+            assert_eq!(
+                collect(deadline_request(&a, &at(200))).await.text(),
+                "ok"
+            );
+            let mut later = deadline_request(&a, &at(800));
+            assert!(matches!(
+                later.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            let b = transport.open_lane(Affinity::default()).await.unwrap();
+            assert_socket_deadline(
+                &drain(deadline_request(&b, &at(450))).await,
+            );
+            assert!(
+                start.elapsed().abs_diff(Duration::from_millis(450))
+                    < Duration::from_millis(15)
+            );
+            assert!(
+                matches!(later.next().await,Some(AssistantEvent::Error{message,..}) if message.contains("deadline"))
+            );
+            assert!(
+                start.elapsed().abs_diff(Duration::from_millis(800))
+                    < Duration::from_millis(15)
+            );
+            assert_eq!(later.next().await, None);
+            assert_eq!(collect(ask(&a)).await.text(), "ok");
+        },
+    );
+    assert_eq!(fake.received().len(), 4);
+}

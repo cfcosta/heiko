@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{Semaphore, mpsc, oneshot},
-    time::timeout,
+    time::{Instant, timeout},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -79,6 +79,8 @@ pub enum SocketError {
     UnsupportedUpgrade { generation: u64 },
     #[error("WebSocket upgrade timed out")]
     UpgradeTimeout,
+    #[error("inference deadline exceeded")]
+    Deadline,
     #[error("WebSocket request write timed out")]
     WriteTimeout,
     #[error("WebSocket request exceeds its byte limit")]
@@ -143,7 +145,7 @@ impl Outgoing {
 /// connection.
 #[derive(Debug, Clone)]
 pub struct ConnectionHandle {
-    outgoing: mpsc::Sender<Outgoing>,
+    outgoing: mpsc::Sender<(Outgoing, Option<Instant>)>,
     _alive: Arc<oneshot::Sender<()>>,
     pub(super) opened: bool,
 }
@@ -153,7 +155,15 @@ impl ConnectionHandle {
     /// once it does, if the handle still lives. Returns false if the
     /// connection is already gone or its bounded queue is full.
     pub fn send(&self, frame: impl Into<Outgoing>) -> bool {
-        self.outgoing.try_send(frame.into()).is_ok()
+        self.send_until(frame.into(), None)
+    }
+
+    pub(super) fn send_until(
+        &self,
+        frame: Outgoing,
+        deadline: Option<Instant>,
+    ) -> bool {
+        self.outgoing.try_send((frame, deadline)).is_ok()
     }
 
     pub(super) fn full(&self) -> bool {
@@ -205,13 +215,18 @@ impl Sockets {
                 _ = events.closed() => return,
                 result = sockets.open(&*connector) => match result {
                     Ok(mut socket) => {
+                        let mut writing=false;
                         tokio::select! {
                             biased;
                             _ = cancelled => {
-                                let _ = timeout(sockets.limits.close_timeout, socket.close(None)).await;
+                                // Closing a sink also flushes its write buffer. Do
+                                // not finish a cancelled, partially written request.
+                                if !writing {
+                                    let _ = timeout(sockets.limits.close_timeout, socket.close(None)).await;
+                                }
                             }
                             _ = events.closed() => return,
-                            error = pump(&mut socket, connection, frames, &events, sockets.limits) => {
+                            error = pump(&mut socket, connection, frames, &events, sockets.limits,&mut writing) => {
                                 failure.error = error;
                             }
                         }
@@ -312,9 +327,10 @@ impl From<SocketError> for Failure {
 async fn pump<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     connection: ConnectionId,
-    mut frames: mpsc::Receiver<Outgoing>,
+    mut frames: mpsc::Receiver<(Outgoing, Option<Instant>)>,
     events: &mpsc::Sender<ConnectionEvent>,
     limits: SocketLimits,
+    writing: &mut bool,
 ) -> Option<SocketError> {
     events
         .send(ConnectionEvent::Opened { connection })
@@ -323,16 +339,25 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(
     loop {
         tokio::select! {
             outgoing = frames.recv() => {
-                let frame = outgoing?;
+                let (frame,deadline) = outgoing?;
                 if frames.is_closed() { return None; }
                 let text = frame.into_text();
                 if text.len() > limits.max_request_bytes {
                     return Some(SocketError::RequestTooLarge);
                 }
-                match timeout(limits.write_timeout, socket.send(Message::text(text))).await {
-                    Err(_) => return Some(SocketError::WriteTimeout),
+                // Serialization and dialing may consume the remaining time.
+                // Check before polling send, even if it would be ready.
+                if frames.is_closed(){return None;}
+                let (limit,why)=match deadline.map(|at|at.saturating_duration_since(Instant::now())) {
+                    Some(left) if left.is_zero()=>return Some(SocketError::Deadline),
+                    Some(left) if left<=limits.write_timeout => (left,SocketError::Deadline),
+                    _ => (limits.write_timeout,SocketError::WriteTimeout),
+                };
+                *writing=true;
+                match timeout(limit, socket.send(Message::text(text))).await {
+                    Err(_) => return Some(why),
                     Ok(Err(_)) => return None,
-                    Ok(Ok(())) => {}
+                    Ok(Ok(())) => *writing=false,
                 }
             },
             incoming = socket.next() => {

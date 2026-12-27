@@ -77,6 +77,7 @@ use crate::{
     },
 };
 
+mod deadline;
 mod queue;
 mod request;
 
@@ -212,6 +213,7 @@ impl Transport {
             sockets: Sockets::new(sockets),
             connection_events,
             lanes: HashMap::new(),
+            next_deadline: None,
             interrupting: HashMap::new(),
             origin: Instant::now(),
         };
@@ -408,6 +410,7 @@ struct Driver<C: Connector> {
     sockets: Sockets,
     /// The request in flight on each lane, until it is over.
     lanes: HashMap<LaneId, StateMachine<Request>>,
+    next_deadline: Option<Instant>,
     /// A socket draining one cancelled response stays busy in the pool.
     interrupting: HashMap<ConnectionId, Interrupt>,
     origin: Instant,
@@ -423,13 +426,21 @@ impl<C: Connector> Driver<C> {
         let mut tick = tokio::time::interval(TICK);
         loop {
             tokio::select! {
+                _ = deadline::wait(self.next_deadline), if self.next_deadline.is_some() => self.expire_due(),
                 command = commands.recv() => match command {
-                    Some(command) => self.command(command),
+                    Some(command) => {
+                        self.expire_due();
+                        self.command(command);
+                    },
                     // Every handle is gone: stop, closing all connections.
                     None => return,
                 },
-                Some(event) = connection_events.recv() => self.connection_event(event),
+                Some(event) = connection_events.recv() => {
+                    self.expire_due();
+                    self.connection_event(event);
+                },
                 _ = tick.tick() => {
+                    self.expire_due();
                     let expired: Vec<_> = self.interrupting.iter()
                         .filter_map(|(id, state)| (state.started.elapsed() >= INTERRUPT_GRACE).then_some(*id))
                         .collect();
@@ -444,9 +455,22 @@ impl<C: Connector> Driver<C> {
     }
 
     fn command(&mut self, command: Command) {
-        if let Command::Request { lane, events, .. } = &command {
+        if let Command::Request {
+            lane,
+            events,
+            budget,
+            ..
+        } = &command
+        {
             if events.is_closed() {
                 return;
+            }
+            if let Some(at) = budget.deadline() {
+                if at <= Instant::now() {
+                    command.reject(deadline::EXPIRED);
+                    return;
+                }
+                deadline::schedule(&mut self.next_deadline, at);
             }
             if let Some(state) = self
                 .pool
@@ -548,33 +572,7 @@ impl<C: Connector> Driver<C> {
                 {
                     return;
                 }
-                let Some(effects) = self.feed(lane, &Input::Cancel) else {
-                    return;
-                };
-                // A Lite response with an id is stopped on the server;
-                // any other goes with its connection.
-                if let Some(cut) = effects.cut
-                    && let Some(id) = cut.interrupt
-                    && let Some(handle) = self.connections.get(&cut.on)
-                    && handle.send(Outgoing::Json(serde_json::json!({
-                        "type": "response.interrupt",
-                        "response_id": id,
-                        "mode": "discard_partial_items",
-                    })))
-                {
-                    self.interrupting.insert(
-                        cut.on,
-                        Interrupt {
-                            id,
-                            started: Instant::now(),
-                            pending: None,
-                        },
-                    );
-                    return;
-                }
-                if let Ok(actions) = self.pool.cancel(lane) {
-                    self.apply(actions);
-                }
+                self.cut(lane, &Input::Cancel);
             }
             Command::Stats(reply) => {
                 let _ = reply.send(self.pool.stats());
@@ -588,6 +586,36 @@ impl<C: Connector> Driver<C> {
                     }
                 }));
             }
+        }
+    }
+
+    fn cut(&mut self, lane: LaneId, input: &Input<'_>) {
+        let Some(effects) = self.feed(lane, input) else {
+            return;
+        };
+        // A Lite response with an id is stopped on the server;
+        // any other goes with its connection.
+        if let Some(cut) = effects.cut
+            && let Some(id) = cut.interrupt
+            && let Some(handle) = self.connections.get(&cut.on)
+            && handle.send(Outgoing::Json(serde_json::json!({
+                "type": "response.interrupt",
+                "response_id": id,
+                "mode": "discard_partial_items",
+            })))
+        {
+            self.interrupting.insert(
+                cut.on,
+                Interrupt {
+                    id,
+                    started: Instant::now(),
+                    pending: None,
+                },
+            );
+            return;
+        }
+        if let Ok(actions) = self.pool.cancel(lane) {
+            self.apply(actions);
         }
     }
 
@@ -803,14 +831,14 @@ impl<C: Connector> Driver<C> {
                     if self.feed(lane, &Input::Sent(connection)).is_none() {
                         continue;
                     }
-                    if !self.lanes.contains_key(&lane) {
+                    let Some(request) = self.lanes.get(&lane) else {
                         // The budget was exhausted before a held resend.
                         if let Ok(actions) = self.pool.cancel(lane) {
                             self.apply(actions);
                         }
-                    } else if let Some(handle) =
-                        self.connections.get(&connection)
-                    {
+                        continue;
+                    };
+                    if let Some(handle) = self.connections.get(&connection) {
                         if handle.full() {
                             self.lose_connection(
                                 connection,
@@ -819,7 +847,9 @@ impl<C: Connector> Driver<C> {
                                 Some(SocketError::QueueFull),
                             );
                         } else {
-                            handle.send(Outgoing::Request(body));
+                            let deadline = request.inner().deadline();
+                            handle
+                                .send_until(Outgoing::Request(body), deadline);
                         }
                     }
                 }
@@ -842,10 +872,12 @@ impl Command {
             model,
             timestamp,
             budget,
+            submitted,
             ..
         } = self
         {
             budget.current(|attempt| {
+                attempt.queued_for = submitted.elapsed();
                 attempt.delivery = Delivery::Rejected;
                 attempt.class = Some(Class::Fatal);
             });
