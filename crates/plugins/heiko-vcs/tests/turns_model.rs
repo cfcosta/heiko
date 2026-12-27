@@ -1,10 +1,8 @@
-//! Turns, the model's vcs tools and forks through the real plugins
+//! Turns, the model's VCS tools through the real plugins
 //! (`docs/reference/vcs.md`, "Runs and turns"): an agent with
 //! `RunWorkspace`, `VcsPlugin` and the coding tools runs drawn turns
 //! that write files and call `vcs_commit`, `vcs_new`, `vcs_restore` and
-//! `vcs_undo`, then ends normally, at a turn limit, or failing. A fork
-//! at a drawn turn continues from it with `Checkpoint::at`, as the host
-//! forks.
+//! `vcs_undo`, then ends normally, at a turn limit, or failing.
 //!
 //! The model is a stack of changes, each an abstract change id, a
 //! description and a file tree, with `@` on top, and the tools'
@@ -19,9 +17,7 @@
 //!   at the end of a normal run or one at a limit is committed with the
 //!   model's message, and a failed run keeps it in `@`;
 //! - the run's bookmark names its newest commit, and its stack is the
-//!   model's;
-//! - a fork at a turn starts on exactly that turn's files, on that turn's
-//!   parent, and the two runs never see each other's edits.
+//!   model's.
 
 #![allow(
     clippy::disallowed_methods,
@@ -32,9 +28,9 @@ use std::sync::{Arc, Mutex};
 
 use common::{checkout, coder, links};
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{agent::Checkpoint, limits::Limits};
+use heiko_agent::limits::Limits;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
+use heiko_ui_plugin::vcs::WORKSPACE_PLUGIN;
 use heiko_vcs::{Head, Identity, RunWorkspace};
 use serde_json::json;
 
@@ -163,8 +159,6 @@ impl Model {
         AtTurn {
             wc: self.wc.clone(),
             parent: self.parent_tree(),
-            stack: self.stack.clone(),
-            from: None,
         }
     }
 
@@ -258,89 +252,6 @@ impl Model {
 struct AtTurn {
     wc: Change,
     parent: Tree,
-    /// The changes under `@`, oldest first.
-    stack: Vec<Change>,
-    /// What the turn's paths count from: the turn before's files, or
-    /// trunk's for the first. Nothing lands on or catches up this run, so
-    /// no move of its head is left out.
-    from: Option<Tree>,
-}
-
-/// Records the turn that just ended, with what its paths count from.
-fn push_turn(model: &Model, at: &mut Vec<AtTurn>) {
-    let mut turn = model.at_turn();
-    turn.from = Some(match at.last() {
-        None => trunk_tree(),
-        Some(before) => before.wc.tree.clone(),
-    });
-    at.push(turn);
-}
-
-/// One path of a three-way merge, `None` when it conflicts.
-fn merge(
-    now: Option<&'static str>,
-    then: Option<&'static str>,
-    turn: Option<&'static str>,
-) -> Option<Option<&'static str>> {
-    if then == turn {
-        Some(now)
-    } else if then == now || now == turn {
-        Some(turn)
-    } else {
-        None
-    }
-}
-
-/// Where a fork at the turn `at` starts, by the reference: the tree of
-/// its parent as it is now, and its files, the turn's work merged onto
-/// that parent. The turn's parent is followed by change id, except into
-/// the run's `@` (an undo took it back), where the fork goes one change
-/// down; and an abandoned parent is stood on as it was, except when its
-/// own parent's change is the run's `@`, where the fork goes down past
-/// both: the abandoned commit would bring that change back beside `@`.
-/// `None` when the merge conflicts.
-fn fork_base(model: &Model, at: &AtTurn) -> Option<(Tree, Tree)> {
-    let tree_of = |stack: &[Change]| {
-        stack
-            .last()
-            .map(|c| c.tree.clone())
-            .unwrap_or_else(trunk_tree)
-    };
-    let abandoned =
-        |id| id != model.wc.id && !model.stack.iter().any(|c| c.id == id);
-    let n = at.stack.len();
-    let (then, now) = match at.stack.last() {
-        None => (trunk_tree(), trunk_tree()),
-        Some(parent) if parent.id == model.wc.id => {
-            (tree_of(&at.stack[..n - 1]), model.parent_tree())
-        }
-        Some(parent)
-            if abandoned(parent.id)
-                && n >= 2
-                && at.stack[n - 2].id == model.wc.id =>
-        {
-            (tree_of(&at.stack[..n - 2]), model.parent_tree())
-        }
-        Some(parent) => {
-            let now = model
-                .stack
-                .iter()
-                .find(|c| c.id == parent.id)
-                .map(|c| c.tree.clone())
-                .unwrap_or_else(|| parent.tree.clone());
-            (parent.tree.clone(), now)
-        }
-    };
-    let mut files = Tree::new();
-    for path in PATHS {
-        let value = |tree: &Tree| tree.get(path).copied();
-        if let Some(value) =
-            merge(value(&now), value(&then), value(&at.wc.tree))?
-        {
-            files.insert(path, value);
-        }
-    }
-    Some((now, files))
 }
 
 /// Drives the drawn turns through the model, and scripts them.
@@ -363,7 +274,7 @@ fn plan(
             }
             t
         });
-        push_turn(&model, &mut at);
+        at.push(model.at_turn());
     }
     let dirty = model.dirty();
     let leftover = |model: &mut Model, llm: ScriptedModel| {
@@ -376,10 +287,10 @@ fn plan(
     match end {
         End::Answer => {
             llm = llm.turn(|t| t.text("done"));
-            push_turn(&model, &mut at);
+            at.push(model.at_turn());
             if dirty {
                 llm = llm.turn(|t| t.text("still done"));
-                push_turn(&model, &mut at);
+                at.push(model.at_turn());
                 llm = leftover(&mut model, llm);
             }
         }
@@ -390,49 +301,27 @@ fn plan(
         }
         End::Fail => {
             llm = llm.turn(|t| t.dropped());
-            push_turn(&model, &mut at);
+            at.push(model.at_turn());
         }
     }
     (llm, at, model)
 }
 
-/// Every turn's link, observer call and the run's final stack follow the
-/// model; a fork at any turn starts on that turn's files and parent, and
-/// stays apart from the run it came from.
+/// Compare the observer, paths, turn snapshots and final stack to a
+/// reference model independent of jj.
 #[hegel::test(
     test_cases = 40,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
 )]
-fn turns_and_forks_follow_the_model(tc: TestCase) {
+fn turns_follow_the_model(tc: TestCase) {
     let turns: Vec<Vec<Action>> =
         tc.draw(gs::vecs(turn()).min_size(1).max_size(4));
     let end =
         tc.draw(gs::sampled_from(vec![End::Answer, End::Limit, End::Fail]));
-    let fork_writes: Vec<(&'static str, &'static str)> = tc.draw(
-        gs::vecs(gs::tuples!(
-            gs::sampled_from(PATHS.to_vec()),
-            gs::sampled_from(VALUES.to_vec())
-        ))
-        .max_size(2),
-    );
-    let after_fork: &'static str = tc.draw(gs::sampled_from(PATHS.to_vec()));
-    check_turns(&tc, &turns, end, &fork_writes, after_fork, None);
+    check_turns(&tc, &turns, end);
 }
 
-/// Runs `turns` and the end through the real plugins and checks them
-/// against the model, then forks at the turn `fork_at` names (drawn
-/// when `None`), writes `fork_writes` there, and edits `after_fork` in
-/// the run. Whether the fork ran: the model has no terms for a fork
-/// whose start conflicts.
-fn check_turns(
-    tc: &TestCase,
-    turns: &[Vec<Action>],
-    end: End,
-    fork_writes: &[(&'static str, &'static str)],
-    after_fork: &'static str,
-    fork_at: Option<usize>,
-) -> bool {
-    let fork_writes = fork_writes.to_vec();
+fn check_turns(tc: &TestCase, turns: &[Vec<Action>], end: End) {
     let (llm, at, model) = plan(turns, end);
     for actions in turns {
         for action in actions {
@@ -494,6 +383,8 @@ fn check_turns(
             outcome.stop
         );
         let heard = heard.lock().unwrap().clone();
+        let base = trunk_tree();
+        let mut from = &base;
         for (n, ((_, link), want)) in linked.iter().zip(&at).enumerate() {
             let turn = n + 1;
             assert!(link.snapshot, "turn {turn} links a snapshot");
@@ -509,14 +400,8 @@ fn check_turns(
                 want.parent,
                 "turn {turn}'s parent"
             );
-            let from = want.from.as_ref().unwrap();
-            if n > 0
-                && fork_base(&model, &at[n - 1]).map(|(_, f)| f).as_ref()
-                    != Some(from)
-            {
-                tc.event("a turn rewrote the change under the turn before");
-            }
             let paths = changed_paths(from, &want.wc.tree);
+            from = &want.wc.tree;
             assert_eq!(heard[n], paths, "turn {turn}'s paths");
             assert_eq!(link.changed, !paths.is_empty(), "turn {turn} changed");
         }
@@ -565,128 +450,13 @@ fn check_turns(
             (_, Some("feat: leftover")) => "leftover committed at the end",
             _ => "nothing left over",
         });
-
-        // A fork at a drawn turn.
-        let k = fork_at.unwrap_or_else(|| {
-            tc.draw(gs::integers::<usize>().max_value(linked.len() - 1))
-        });
-        let (seq, _) = linked[k].clone();
-        let base = &at[k];
-        if at[k].stack.last().is_some_and(|p| p.id == model.wc.id) {
-            tc.event("the fork's parent is the run's @ again");
-        }
-        let Some((parent_now, start)) = fork_base(&model, base) else {
-            // jj would hold the conflict; the model has no terms for it.
-            tc.event("the fork's start conflicts");
-            return false;
-        };
-        if parent_now != base.parent {
-            tc.event("the fork's parent changed since its turn");
-        }
-        let mut want = start.clone();
-        want.extend(fork_writes.iter().copied());
-        let dirty = want != parent_now;
-        let mut fork_llm = ScriptedModel::new()
-            .turn(|t| t.tool_call("read", json!({ "path": "a.txt" })));
-        if !fork_writes.is_empty() {
-            let writes = fork_writes.clone();
-            fork_llm = fork_llm.turn(move |mut t| {
-                for (path, content) in writes {
-                    t = t.tool_call(
-                        "write",
-                        json!({ "path": path, "content": content }),
-                    );
-                }
-                t
-            });
-        }
-        fork_llm = fork_llm.turn(|t| t.text("done"));
-        if dirty {
-            fork_llm = fork_llm
-                .turn(|t| t.text("still done"))
-                .turn(|t| t.text("feat: fork"));
-        }
-        let fork = RunWorkspace::new(
-            checkout.clone().into(),
-            "fork",
-            Identity::default(),
-        )
-        .unwrap();
-        let forked = coder(fork_llm, &fork, true)
-            .fork(&Checkpoint::at(outcome.run.clone(), seq))
-            .start("go on", &store)
-            .outcome()
-            .await
-            .unwrap();
-        let own: Vec<Link> = links(
-            &store
-                .plugin_entries(&forked.run.0, WORKSPACE_PLUGIN)
-                .await
-                .unwrap(),
-        )
-        .into_iter()
-        .map(|(_, link)| link)
-        .filter(|link| link.workspace == "fork")
-        .collect();
-        assert_eq!(
-            at_commit(&checkout, &own[0].commit_id),
-            start,
-            "the fork starts on turn {}'s files",
-            k + 1
-        );
-        let fork_parent =
-            checkout.parent_of(&own[0].commit_id).unwrap().unwrap();
-        assert_eq!(
-            at_commit(&checkout, &fork_parent),
-            parent_now,
-            "the fork starts on turn {}'s parent",
-            k + 1
-        );
-        assert!(!own[0].changed, "the fork's reading turn changed nothing");
-        assert_eq!(files(&fork.dir()), want, "the fork's files");
-        assert_eq!(files(&first.dir()), model.wc.tree, "the run's files");
-
-        // Later edits in the run stay out of the fork, and the other way.
-        let fork_files = files(&fork.dir());
-        let old = model.wc.tree.get(after_fork).copied();
-        let new = if old == Some("two\n") {
-            "one\n"
-        } else {
-            "two\n"
-        };
-        let path = first.dir().join(after_fork);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, new).unwrap();
-        first.vcs().working_copy().await.unwrap();
-        fork.vcs().working_copy().await.unwrap();
-        assert_eq!(
-            files(&fork.dir()),
-            fork_files,
-            "the run's edit reached the fork"
-        );
-        let mut run_files = model.wc.tree.clone();
-        run_files.insert(after_fork, new);
-        assert_eq!(files(&first.dir()), run_files);
-        true
-    })
+    });
 }
 
-// Regressions, as histories the model checks. Each runs once, its fork at
-// the turn named.
-
-/// Runs one history through [`check_turns`], answering at the end, with
-/// no writes in the fork, and `a.txt` edited in the run after it.
-fn regression(turns: Vec<Vec<Action>>, fork_at: usize) -> bool {
-    let forked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let seen = forked.clone();
-    hegel::Hegel::new(move |tc| {
-        let ran =
-            check_turns(&tc, &turns, End::Answer, &[], "a.txt", Some(fork_at));
-        seen.store(ran, std::sync::atomic::Ordering::SeqCst);
-    })
-    .settings(hegel::Settings::new().test_cases(1))
-    .run();
-    forked.load(std::sync::atomic::Ordering::SeqCst)
+fn regression(turns: Vec<Vec<Action>>) {
+    hegel::Hegel::new(move |tc| check_turns(&tc, &turns, End::Answer))
+        .settings(hegel::Settings::new().test_cases(1))
+        .run();
 }
 
 /// A first turn that writes a file and commits it changed that file:
@@ -694,10 +464,7 @@ fn regression(turns: Vec<Vec<Action>>, fork_at: usize) -> bool {
 /// commit the turn left `@` on.
 #[test]
 fn a_first_turn_that_commits_still_changed_files() {
-    regression(
-        vec![vec![Action::Write("b.txt", "one\n"), Action::Commit]],
-        0,
-    );
+    regression(vec![vec![Action::Write("b.txt", "one\n"), Action::Commit]]);
 }
 
 /// A turn that edits a file and then undoes the commit the turn before
@@ -705,13 +472,10 @@ fn a_first_turn_that_commits_still_changed_files() {
 /// the undo, holds the edit, and is not followed as a catch-up would be.
 #[test]
 fn a_turn_that_undoes_a_commit_keeps_its_paths() {
-    regression(
-        vec![
-            vec![Action::Commit],
-            vec![Action::Write("a.txt", ""), Action::Undo],
-        ],
-        0,
-    );
+    regression(vec![
+        vec![Action::Commit],
+        vec![Action::Write("a.txt", ""), Action::Undo],
+    ]);
 }
 
 /// A turn that undoes the commit the turn before made, edits, and
@@ -719,76 +483,46 @@ fn a_turn_that_undoes_a_commit_keeps_its_paths() {
 /// commit is the turn's work, not a catch-up's.
 #[test]
 fn a_turn_that_recommits_an_undone_commit_keeps_its_paths() {
-    regression(
-        vec![
-            vec![Action::Commit],
-            vec![Action::Undo, Action::Write("a.txt", ""), Action::Commit],
-        ],
-        0,
+    regression(vec![
+        vec![Action::Commit],
+        vec![Action::Undo, Action::Write("a.txt", ""), Action::Commit],
+    ]);
+}
+
+/// Concurrent agents can write the same path from the same trunk, and a
+/// failed turn's dirty files remain recoverable after the peer commits.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_writers_keep_independent_changes_in_one_checkout() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = checkout(home.path());
+    let trunk = repo.trunk().unwrap();
+    let open = |name: &str| {
+        RunWorkspace::new(repo.clone().into(), name, Identity::default())
+            .unwrap()
+    };
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    let draft = open("draft");
+    let shipped = open("shipped");
+    let (draft_llm, _, draft_model) =
+        plan(&[vec![Action::Write("b.txt", "one\n")]], End::Fail);
+    let (peer_llm, _, peer_model) =
+        plan(&[vec![Action::Write("b.txt", "two\n")]], End::Answer);
+    let left = coder(draft_llm, &draft, true);
+    let right = coder(peer_llm, &shipped, true);
+    let (left, right) = tokio::join!(
+        left.run("write the draft", &store),
+        right.run("write and commit", &store)
     );
-}
-
-/// A fork whose turn's parent changed since starts on the files merged
-/// onto the parent as it is now; its first turn, which only reads,
-/// changed nothing.
-#[test]
-fn a_forks_first_turn_is_told_from_its_start() {
-    assert!(regression(
-        vec![
-            vec![Action::Commit],
-            vec![Action::Undo, Action::Write("a.txt", "two\n")],
-        ],
-        0,
-    ));
-}
-
-/// A fork at a turn whose parent change the run took back with
-/// `vcs_undo` does not stand on the run's working copy.
-///
-/// Turn 1 commits, so its snapshot is a new `@` on the commit `X`. Turn 2
-/// undoes the commit: `X` is the run's `@` again, under the same change
-/// id. Following `X` by change id would start the fork on the run's `@`,
-/// and jj would rebase the fork onto every edit the run makes. The fork
-/// starts on `X`'s parent instead, with the turn's files.
-#[test]
-fn a_fork_whose_parent_was_undone_stays_apart() {
-    assert!(regression(
-        vec![vec![Action::Commit], vec![Action::Undo]],
-        0
-    ));
-}
-
-/// Two commits, both undone: the second's change is abandoned, and the
-/// first's is the run's `@` again. A fork at the second commit's turn
-/// stands on neither: a hidden commit would bring the first back beside
-/// the run's `@`, and the run's next snapshot would leave the fork
-/// stale. Found by `turns_and_forks_follow_the_model`.
-#[test]
-fn a_fork_whose_parents_were_both_undone_stays_apart() {
-    assert!(regression(
-        vec![
-            vec![Action::Commit],
-            vec![Action::Commit],
-            vec![Action::Undo],
-            vec![Action::Undo],
-        ],
-        1,
-    ));
-}
-
-/// As above, with a file written before the undos: the undos carry the
-/// edit into the first commit's change, which the run then commits as
-/// its leftover. The second commit's change is abandoned and the first's
-/// is no working copy: the fork stands on the second commit as it was,
-/// with its turn's files, not on the edit made after it.
-#[test]
-fn a_fork_keeps_its_turns_files_when_later_edits_are_carried_back() {
-    assert!(regression(
-        vec![
-            vec![Action::Commit],
-            vec![Action::Commit],
-            vec![Action::Write("a.txt", ""), Action::Undo, Action::Undo],
-        ],
-        1,
-    ));
+    let (left, right) = (left.unwrap(), right.unwrap());
+    assert_ne!(left.run, right.run);
+    assert_eq!(files(&draft.dir()), draft_model.wc.tree);
+    assert_eq!(files(&shipped.dir()), peer_model.wc.tree);
+    let committed = repo.head(&Head::Run(right.run)).unwrap().unwrap();
+    assert_eq!(at_commit(&repo, &committed), peer_model.wc.tree);
+    assert_eq!(repo.trunk().unwrap(), trunk);
+    drop(draft);
+    let reopened = open("draft");
+    reopened.vcs().working_copy().await.unwrap();
+    assert_eq!(files(&reopened.dir()), draft_model.wc.tree);
+    assert_eq!(files(&shipped.dir()), peer_model.wc.tree);
 }

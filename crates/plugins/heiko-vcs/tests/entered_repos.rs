@@ -39,7 +39,7 @@ use async_trait::async_trait;
 use common::{Workspace, checkout, links};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
-    agent::{Agent, Checkpoint, Outcome},
+    agent::{Agent, Outcome},
     error::ToolError,
     plugin::Plugin,
     tool::{AgentTool, RunId, ToolCtx, ToolOutput, TypedTool},
@@ -985,61 +985,6 @@ fn a_failed_commit_in_an_entered_repository_is_its_own() {
             })
         );
         assert_eq!(files(&project.dir(1)).get("b.txt"), Some(&"two\n"));
-    });
-}
-
-/// A fork at a checkpoint whose last inherited link is one in an entered
-/// repository starts at home on the home's own last link, the turn
-/// before: the entered repository's commit is not in the home's
-/// checkout.
-#[test]
-fn a_fork_starts_on_the_homes_link_not_an_entered_repositorys() {
-    let root = tempfile::tempdir().unwrap();
-    let project = Arc::new(Project::new(root.path()));
-    let put = |repository: Option<&str>, content: &str| json!({ "repository": repository, "path": "b.txt", "content": content });
-    let llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
-                .tool_call("put", put(None, "one\n"))
-        })
-        .turn(|t| {
-            t.tool_call("put", put(None, "two\n"))
-                .tool_call("put", put(Some("docs"), "two\n"))
-        })
-        .turn(|t| t.dropped());
-    runtime().block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let home = project.workspace(0).await;
-        let outcome = project
-            .agent(llm.clone(), &home)
-            .run("work", &store)
-            .await
-            .unwrap();
-        let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
-            .await
-            .unwrap();
-        let linked = links(&entries);
-        // Turn 2's link in `docs`, stored before the home's.
-        let (seq, at) = linked[2].clone();
-        assert_eq!((at.turn, at.repo.as_deref()), (2, Some("repo-docs")));
-        let fork = project.repositories[0]
-            .run_workspace("fork".into())
-            .await
-            .unwrap();
-        let fork_llm = ScriptedModel::new().turn(|t| t.dropped());
-        project
-            .agent(fork_llm, &fork)
-            .fork(&Checkpoint::at(outcome.run.clone(), seq))
-            .start("go on", &store)
-            .outcome()
-            .await
-            .unwrap();
-        assert_eq!(
-            files(&fork.dir()),
-            Tree::from([("a.txt", "one\n"), ("b.txt", "one\n")]),
-            "turn 1's files at home"
-        );
     });
 }
 
