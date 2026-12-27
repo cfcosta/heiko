@@ -3,7 +3,7 @@
 //!
 //! Start on trunk, or recover this session's own last turn from a
 //! persisted snapshot. The model commits with `vcs_commit`. Each turn
-//! records a [`Link`] to the exact commit and reports changed paths
+//! records a [`Checkpoint`] to the exact commit and reports changed paths
 //! through [`RunWorkspace::on_turn`]. Before a normal stop the model
 //! gets one chance to commit. If there is still work, request a final
 //! description and keep any failure with the session.
@@ -15,8 +15,7 @@
 //! reach them by name.
 //!
 //! [`JjRunWorkspace`] is a run's workspace as the kernel asks it
-//! ([`kernel::RunWorkspace`]): the plugin, the tools beside it, and what
-//! becomes of a sub-agent's work as it ends.
+//! ([`kernel::RunWorkspace`]): the plugin and its tools.
 
 use std::{
     fmt,
@@ -46,7 +45,7 @@ use heiko_ui_plugin::{
     TurnCommit,
     TurnHooks,
     registry::HostFuture,
-    vcs::{self as kernel, Link, WORKSPACE_PLUGIN},
+    vcs::{self as kernel, VCS},
 };
 
 use crate::{
@@ -58,6 +57,58 @@ use crate::{
     plugin::VcsPlugin,
     vcs::{Identity, Vcs},
 };
+
+/// A snapshot of `@` at a fixed commit. Its change id moves on the next edit.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Checkpoint {
+    pub turn: u32,
+    pub commit_id: String,
+    pub repo: Option<String>,
+}
+
+/// The only records written by the workspace plugin.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub enum WorkspaceEntry {
+    Snapshot(Checkpoint),
+    SnapshotFailed {
+        turn: u32,
+        repo: Option<String>,
+        error: String,
+    },
+    CommitFailed {
+        repo: Option<String>,
+        error: String,
+    },
+}
+
+impl WorkspaceEntry {
+    async fn save(self, ctx: &PluginCtx) {
+        if let Err(error) = ctx.record(&self).await {
+            eprintln!(
+                "heiko-vcs: could not record workspace state for {}: {error}",
+                ctx.run
+            );
+        }
+    }
+}
+
+fn saved_snapshot(
+    records: &[serde_json::Value],
+) -> Result<Option<String>, PluginError> {
+    use serde::Deserialize as _;
+    for record in records.iter().rev() {
+        if let WorkspaceEntry::Snapshot(Checkpoint {
+            commit_id,
+            repo: None,
+            ..
+        }) =
+            WorkspaceEntry::deserialize(record).map_err(PluginError::other)?
+        {
+            return Ok(Some(commit_id));
+        }
+    }
+    Ok(None)
+}
 
 /// Hears of each turn's snapshot.
 pub type TurnObserver = Arc<dyn Fn(&TurnSnapshot) + Send + Sync>;
@@ -316,7 +367,7 @@ impl RunWorkspace {
 #[async_trait]
 impl Plugin for RunWorkspace {
     fn name(&self) -> &str {
-        WORKSPACE_PLUGIN
+        VCS.name()
     }
 
     async fn start(
@@ -325,14 +376,7 @@ impl Plugin for RunWorkspace {
         ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         *self.run.lock().expect("not poisoned") = Some(ctx.run.clone());
-        // Only a home snapshot can restore this workspace. Entries
-        // about other repositories or failed snapshots have no base.
-        let saved = plan.records().iter().rev().find_map(|record| {
-            serde_json::from_value::<Link>(record.clone())
-                .ok()
-                .filter(|link| link.repo.is_none())
-                .map(|link| link.commit_id)
-        });
+        let saved = saved_snapshot(plan.records())?;
         let name = self.name.clone();
         let run_id = ctx.run.clone();
         let since =
@@ -358,7 +402,6 @@ impl Plugin for RunWorkspace {
         }
         Ok(Box::new(Turns {
             vcs: self.vcs.clone(),
-            name: self.name.clone(),
             observers: self.observers.clone(),
             commit_observers: self.commit_observers.clone(),
             model: plan.model().to_owned(),
@@ -373,7 +416,6 @@ impl Plugin for RunWorkspace {
 
 struct Turns {
     vcs: Vcs,
-    name: String,
     observers: Vec<TurnObserver>,
     commit_observers: Vec<CommitObserver>,
     /// The run's model, which describes work left uncommitted.
@@ -457,57 +499,46 @@ impl Turns {
         repo: Option<&str>,
         ctx: &PluginCtx,
     ) -> Option<TurnSnapshot> {
-        let (snapshot, record) = match vcs.end_turn(head, since).await {
+        let repo = repo.map(str::to_owned);
+        match vcs.end_turn(head, since).await {
             Ok(snapshot) => {
-                let value = serde_json::to_value(Link {
+                WorkspaceEntry::Snapshot(Checkpoint {
                     turn,
-                    workspace: self.name.clone(),
                     commit_id: snapshot.commit_id.clone(),
-                    change_id: snapshot.change_id.clone(),
-                    changed: !snapshot.paths.is_empty(),
-                    from: None,
-                    snapshot: true,
-                    repo: repo.map(str::to_owned),
+                    repo,
                 })
-                .unwrap_or_default();
-                (Some(snapshot), value)
+                .save(ctx)
+                .await;
+                Some(snapshot)
             }
-            // Record the failure without fabricating a snapshot.
             Err(error) => {
-                let mut obj = serde_json::json!({
-                    "turn": turn,
-                    "error": error.to_string(),
-                });
-                if let Some(repo) = repo {
-                    obj["repo"] = serde_json::Value::String(repo.to_owned());
+                WorkspaceEntry::SnapshotFailed {
+                    turn,
+                    repo,
+                    error: error.to_string(),
                 }
-                (None, obj)
+                .save(ctx)
+                .await;
+                None
             }
-        };
-        let _ = ctx.record(&record).await;
-        snapshot
+        }
     }
 
     async fn commit_or_record_failure(
         &self,
         vcs: &Vcs,
         head: Head,
-        entered_meta: Option<(&str, &str)>,
+        repo: Option<&str>,
         ctx: &PluginCtx,
     ) {
-        let Err(error) = self.commit_pending(vcs, head, ctx).await else {
-            return;
-        };
-        let error = error.to_string();
-        let mut obj = serde_json::json!({
-            "workspace": self.name,
-            "finalization_error": error,
-        });
-        if let Some((repo, name)) = entered_meta {
-            obj["repo"] = serde_json::Value::String(repo.to_owned());
-            obj["repository"] = serde_json::Value::String(name.to_owned());
+        if let Err(error) = self.commit_pending(vcs, head, ctx).await {
+            WorkspaceEntry::CommitFailed {
+                repo: repo.map(str::to_owned),
+                error: error.to_string(),
+            }
+            .save(ctx)
+            .await;
         }
-        let _ = ctx.record(&obj).await;
     }
 }
 
@@ -611,7 +642,7 @@ impl PluginRun for Turns {
             self.commit_or_record_failure(
                 entered.vcs(),
                 Head::Run(ctx.run.clone()),
-                Some((&entered.repo, &entered.name)),
+                Some(&entered.repo),
                 ctx,
             )
             .await;
@@ -726,5 +757,34 @@ impl kernel::RunWorkspace for JjRunWorkspace {
 
     fn tree_source(&self) -> Option<Arc<dyn kernel::RepoTreeSource>> {
         Some(Arc::new(self.workspace.vcs.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::saved_snapshot;
+
+    #[test]
+    fn restore_uses_the_last_completed_snapshot() {
+        let records = [
+            json!({"Snapshot":{"turn":1,"commit_id":"a1"}}),
+            json!({"Snapshot":{"turn":2,"commit_id":"b2"}}),
+            json!({"SnapshotFailed":{"turn":3,"error":"snapshot interrupted"}}),
+            json!({"CommitFailed":{"error":"cannot commit"}}),
+        ];
+        assert_eq!(saved_snapshot(&records).unwrap().as_deref(), Some("b2"));
+        assert_eq!(saved_snapshot(&records[2..]).unwrap(), None);
+        assert_eq!(saved_snapshot(&[]).unwrap(), None);
+    }
+
+    #[test]
+    fn corrupt_snapshots_cannot_silently_move_a_session_backwards() {
+        let records = [
+            json!({"Snapshot":{"turn":1,"commit_id":"a1"}}),
+            json!({"Snapshot":{"turn":2}}),
+        ];
+        assert!(saved_snapshot(&records).is_err());
     }
 }

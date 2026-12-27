@@ -33,7 +33,7 @@ use heiko_testing::{
     scripted::ScriptedModel,
 };
 use heiko_tools::{path::Root, plugin::CodingTools};
-use heiko_ui_plugin::vcs::{self, Link};
+use heiko_ui_plugin::vcs;
 use heiko_vcs::{
     CheckoutRepo,
     Head,
@@ -42,6 +42,7 @@ use heiko_vcs::{
     RunWorkspace,
     Vcs,
     VcsPlugin,
+    run_workspace::{Checkpoint, WorkspaceEntry},
 };
 use serde_json::{Value, json};
 
@@ -190,10 +191,17 @@ pub fn coder_in(
 }
 
 /// The turn links among a run's records, with their sequence numbers.
-pub fn links(entries: &[(i64, String)]) -> Vec<(i64, Link)> {
+pub fn links(entries: &[(i64, String)]) -> Vec<(i64, Checkpoint)> {
     entries
         .iter()
-        .filter_map(|(seq, body)| Link::parse(body).map(|link| (*seq, link)))
+        .filter_map(|(seq, body)| {
+            match serde_json::from_str(body).expect("workspace record") {
+                WorkspaceEntry::Snapshot(checkpoint) => {
+                    Some((*seq, checkpoint))
+                }
+                _ => None,
+            }
+        })
         .collect()
 }
 

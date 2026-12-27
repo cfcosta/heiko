@@ -202,61 +202,6 @@ impl Updated {
     }
 }
 
-/// The record namespace under which the active `heiko.vcs` slot filler
-/// stores a run's [`Link`] records: the slot's own name, independent of
-/// which plugin fills `heiko.vcs`.
-pub const WORKSPACE_PLUGIN: &str = "heiko.vcs";
-
-/// A turn, and the commit that holds the files it left. Stored as the
-/// plugin's record after each turn, and for each change a landing
-/// brought.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Link {
-    #[n(0)]
-    pub turn: u32,
-    #[n(1)]
-    pub workspace: String,
-    #[n(2)]
-    pub commit_id: String,
-    #[n(3)]
-    pub change_id: String,
-    /// The turn changed files.
-    #[n(4)]
-    pub changed: bool,
-    /// The child run whose landing put this change on the run's stack
-    /// (ADR 0009); none for the run's own turns. A landing stores one
-    /// link per change it brought, all with the run's latest turn.
-    #[n(5)]
-    pub from: Option<String>,
-    /// The commit is a snapshot of `@` at the end of the turn, found by
-    /// its commit id: `@` moves on under the same change id (ADR 0014).
-    /// Otherwise it is a change, found by its change id.
-    #[n(6)]
-    #[serde(default)]
-    pub snapshot: bool,
-    /// The repository the commit is in, by id, when it is not the run's
-    /// home: one the run was allowed into (ADR 0075).
-    #[n(7)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-}
-
-impl Link {
-    /// Reads a link back from a stored record body.
-    pub fn parse(body: &str) -> Option<Self> {
-        serde_json::from_str(body).ok()
-    }
-}
-
 /// The slot of the plugin that keeps the repositories' code.
 pub const VCS: Slot<dyn Vcs> = Slot::new("heiko.vcs");
 

@@ -30,7 +30,7 @@ use common::{checkout, coder, links};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::limits::Limits;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::vcs::WORKSPACE_PLUGIN;
+use heiko_ui_plugin::vcs::VCS;
 use heiko_vcs::{Head, Identity, RunWorkspace};
 use serde_json::json;
 
@@ -372,7 +372,7 @@ fn check_turns(tc: &TestCase, turns: &[Vec<Action>], end: End) {
 
         // One link a turn, each a snapshot of `@` as the model has it.
         let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
+            .plugin_entries(&outcome.run.0, VCS.name())
             .await
             .unwrap();
         let linked = links(&entries);
@@ -387,7 +387,6 @@ fn check_turns(tc: &TestCase, turns: &[Vec<Action>], end: End) {
         let mut from = &base;
         for (n, ((_, link), want)) in linked.iter().zip(&at).enumerate() {
             let turn = n + 1;
-            assert!(link.snapshot, "turn {turn} links a snapshot");
             assert_eq!(link.turn as usize, turn);
             assert_eq!(
                 at_commit(&checkout, &link.commit_id),
@@ -403,14 +402,17 @@ fn check_turns(tc: &TestCase, turns: &[Vec<Action>], end: End) {
             let paths = changed_paths(from, &want.wc.tree);
             from = &want.wc.tree;
             assert_eq!(heard[n], paths, "turn {turn}'s paths");
-            assert_eq!(link.changed, !paths.is_empty(), "turn {turn} changed");
         }
         // Links share a change id exactly when the model's `@` was one
         // change.
-        for (i, (_, a)) in linked.iter().enumerate() {
-            for (j, (_, b)) in linked.iter().enumerate() {
+        let changes: Vec<_> = linked
+            .iter()
+            .map(|(_, entry)| checkout.change_id_of(&entry.commit_id).unwrap())
+            .collect();
+        for (i, a) in changes.iter().enumerate() {
+            for (j, b) in changes.iter().enumerate() {
                 assert_eq!(
-                    a.change_id == b.change_id,
+                    a == b,
                     at[i].wc.id == at[j].wc.id,
                     "turns {} and {} share a change",
                     i + 1,

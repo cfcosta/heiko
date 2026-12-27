@@ -47,20 +47,14 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools::{path::Root, plugin::CodingTools};
-use heiko_ui_plugin::vcs::{
-    Link,
-    Newest,
-    Repository as _,
-    ShipVcs as _,
-    WORKSPACE_PLUGIN,
-};
+use heiko_ui_plugin::vcs::{Newest, Repository as _, ShipVcs as _, VCS};
 use heiko_vcs::{
     COMMIT_THERE,
     CheckoutRepo,
     Head,
     Identity,
     JjRepository,
-    run_workspace::COMMIT_FIRST,
+    run_workspace::{COMMIT_FIRST, Checkpoint},
     tools::tool,
 };
 use schemars::JsonSchema;
@@ -601,7 +595,7 @@ struct Ran {
     project: Arc<Project>,
     run: RunId,
     stop: heiko_agent::event::StopReason,
-    links: Vec<Link>,
+    links: Vec<Checkpoint>,
     /// The paths the home's turn observers heard, a turn each.
     heard: Vec<Vec<String>>,
     /// Trunk in each checkout, before the run.
@@ -664,10 +658,10 @@ fn run(
                 .unwrap();
         }
         let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
+            .plugin_entries(&outcome.run.0, VCS.name())
             .await
             .unwrap();
-        let links: Vec<Link> =
+        let links: Vec<Checkpoint> =
             links(&entries).into_iter().map(|(_, link)| link).collect();
         assert_eq!(
             links.len(),
@@ -711,8 +705,6 @@ fn compare(ran: &Ran, model: &Model, end: End) {
             let id = want.repo.map(|other| OTHERS[other].1.to_owned());
             assert_eq!(link.repo, id, "turn {n}'s link is in its repository");
             assert_eq!(link.turn, number, "turn {n}'s links share its number");
-            assert_eq!(link.workspace, RUN);
-            assert!(link.snapshot && link.from.is_none());
             let checkout =
                 &project.checkouts[want.repo.map_or(0, |other| other + 1)];
             assert_eq!(
@@ -725,11 +717,6 @@ fn compare(ran: &Ran, model: &Model, end: End) {
                 at_commit(checkout, &parent),
                 want.parent,
                 "turn {n}'s parent in {id:?}"
-            );
-            assert_eq!(
-                link.changed,
-                !want.changed.is_empty(),
-                "turn {n} changed {id:?}"
             );
         }
         assert_eq!(
@@ -855,7 +842,7 @@ fn entering_twice_is_entering_once() {
             .unwrap();
         assert_eq!(outcome.text, "done");
         let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
+            .plugin_entries(&outcome.run.0, VCS.name())
             .await
             .unwrap();
         let repos: Vec<Option<String>> = links(&entries)
@@ -909,13 +896,17 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
             "{:#?}",
             read_by(&llm)
         );
-        let records = store.plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN).await.unwrap();
-        let failures: Vec<_> = records.iter().map(|(_, json)| serde_json::from_str::<serde_json::Value>(json).unwrap())
-            .filter(|value| value.get("finalization_error").is_some()).collect();
-        assert_eq!(failures, [json!({
-            "workspace": RUN,
-            "finalization_error": heiko_vcs::VcsError::EmptyDescription.to_string(),
-        })]);
+        let records = store
+            .plugin_entries(&outcome.run.0, VCS.name())
+            .await
+            .unwrap();
+        let (_, body) = records.last().unwrap();
+        let record: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            record,
+            json!({"CommitFailed":{"repo":null,
+            "error":heiko_vcs::VcsError::EmptyDescription.to_string()}})
+        );
         let head = Head::Run(outcome.run.clone());
         let newest = project.checkouts[1].head(&head).unwrap().unwrap();
         let stack = project.checkouts[1].stack(&newest).unwrap();
@@ -967,22 +958,30 @@ fn a_failed_commit_in_an_entered_repository_is_its_own() {
             .await
             .unwrap();
         assert_eq!(llm.remaining(), 0, "{:?}", outcome.stop);
-        assert!(matches!(project.repositories[0].newest(&outcome.run, RUN).await.unwrap(), Newest::Commit(_)));
-        assert_eq!(project.repositories[1].newest(&outcome.run, RUN).await.unwrap(), Newest::Uncommitted);
+        assert!(matches!(
+            project.repositories[0]
+                .newest(&outcome.run, RUN)
+                .await
+                .unwrap(),
+            Newest::Commit(_)
+        ));
+        assert_eq!(
+            project.repositories[1]
+                .newest(&outcome.run, RUN)
+                .await
+                .unwrap(),
+            Newest::Uncommitted
+        );
         let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
+            .plugin_entries(&outcome.run.0, VCS.name())
             .await
             .unwrap();
         let (_, last) = entries.last().unwrap();
         let record: serde_json::Value = serde_json::from_str(last).unwrap();
         assert_eq!(
             record,
-            json!({
-                "workspace": RUN,
-                "repo": "repo-docs",
-                "repository": "docs",
-                "finalization_error": heiko_vcs::VcsError::EmptyDescription.to_string(),
-            })
+            json!({"CommitFailed":{"repo":"repo-docs",
+            "error":heiko_vcs::VcsError::EmptyDescription.to_string()}})
         );
         assert_eq!(files(&project.dir(1)).get("b.txt"), Some(&"two\n"));
     });
