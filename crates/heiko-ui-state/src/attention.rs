@@ -1,6 +1,6 @@
 //! Whether a chat needs the person, as its row in the sidebar and on a
 //! phone says it: working, asking, conflicts on main, queued to land,
-//! ready to land, would conflict, interrupted, landed, dropped.
+//! ready to land, would conflict, interrupted, merged.
 //!
 //! [`Attention::of`] is the one place that decides it, from a run's
 //! [`Facts`]: the run's status and turn, what a plugin holds it for, the
@@ -56,7 +56,7 @@ pub struct Facts {
     /// What landing it on its parent would do, when the host worked it
     /// out.
     pub forecast: Option<Forecast>,
-    /// How it ended for good: landed on its parent, or dropped.
+    /// Whether publication closed the run.
     pub ending: Option<Ending>,
     /// Where it waits in its main chat's landing queue.
     pub queued: Option<Queued>,
@@ -98,8 +98,6 @@ pub enum Attention {
     Failed,
     /// It landed on its parent and closed.
     Landed,
-    /// It was dropped: its changes abandoned, and it closed.
-    Dropped,
     /// Nothing: it waits for the person's next message, at their pace.
     Idle,
 }
@@ -107,7 +105,7 @@ pub enum Attention {
 impl Attention {
     /// The one place a run's attention is decided. In order:
     ///
-    /// 1. A run that landed or was dropped says so, whatever else it
+    /// 1. A merged run says so, whatever else it
     ///    says: it takes no more messages.
     /// 2. A live run asks, when a plugin holds it for an answer, and
     ///    otherwise works.
@@ -119,12 +117,8 @@ impl Attention {
     /// 6. A stopped fork says what landing it would do: conflict, or
     ///    land its changes. With nothing to land it is idle.
     pub fn of(facts: &Facts) -> Self {
-        match facts.ending {
-            Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
-                return Self::Landed;
-            }
-            Some(Ending::Dropped) => return Self::Dropped,
-            None => {}
+        if facts.ending.is_some() {
+            return Self::Landed;
         }
         if facts.status == Status::Live {
             return match &facts.asks {

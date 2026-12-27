@@ -32,7 +32,7 @@ pub enum RunDisplay {
     /// It stopped with an error.
     Failed,
     /// It did not finish: cancelled, at a limit, interrupted when heiko
-    /// closed, or dropped.
+    /// closed.
     Stopped,
     /// It landed on its parent and closed.
     Landed,
@@ -71,7 +71,7 @@ impl RunDisplay {
             | Attention::ConflictsOnMain { .. } => Self::Flagged,
             Attention::Queued(_) => Self::Held,
             Attention::Failed => Self::Failed,
-            Attention::Interrupted | Attention::Dropped => Self::Stopped,
+            Attention::Interrupted => Self::Stopped,
             Attention::Landed => Self::Landed,
             Attention::Idle => match status {
                 RunStatus::Planning | RunStatus::Running => Self::Working,
@@ -207,17 +207,6 @@ mod tests {
         }
     }
 
-    /// A dropped run is stopped: its changes were abandoned. The
-    /// sidebar read its status and drew one the model had finished as
-    /// done.
-    #[test]
-    fn a_dropped_run_is_stopped_not_done() {
-        assert_eq!(
-            RunDisplay::from_attention(&Attention::Dropped, &stopped()),
-            RunDisplay::Stopped
-        );
-    }
-
     /// A chat queued to land is held, and one whose landing would
     /// conflict is flagged: the issues board drew both as asking.
     #[test]
@@ -269,15 +258,7 @@ mod tests {
         };
         let statuses = statuses();
         let status = statuses[index(statuses.len())].clone();
-        let endings = [
-            None,
-            Some(Ending::Landed {
-                on: heiko_agent::tool::RunId("main".into()),
-                changes: 2,
-            }),
-            Some(Ending::Merged { prs: 1 }),
-            Some(Ending::Dropped),
-        ];
+        let endings = [None, Some(Ending::Merged { prs: 1 })];
         let ending = endings[index(endings.len())].clone();
         let asks = tc.draw(gs::booleans()).then(|| "Which one?".to_owned());
         let main_conflicts =
@@ -307,7 +288,6 @@ mod tests {
         let display = RunDisplay::from_attention(&attention, &status);
 
         let expected = match (&ending, &status) {
-            (Some(Ending::Dropped), _) => RunDisplay::Stopped,
             (Some(_), _) => RunDisplay::Landed,
             (None, RunStatus::Planning | RunStatus::Running) => {
                 if asks.is_some() {

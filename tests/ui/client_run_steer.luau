@@ -95,13 +95,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Cancel active turn once; Cancelling state disables repeat cancel.
 			app:take_events()
-			click_button(app, "Cancel the run", min_x)
+			local cancel = if mode == "phone" then "Cancel" else "Cancel the run"
+			click_button(app, cancel, min_x)
 			local cancel_events = app:take_events()
 			t.equal(#cancel_events, 1, "cancel emits one Cancel event")
 			assert(cancel_events[1].Cancel ~= nil, "expected Cancel event")
 			t.equal(cancel_events[1].Cancel.run, "run-live")
 			t.equal(has_text(app, "Cancelling…", min_x), true, "cancelling state is displayed")
-			assert(find_button(app, "Cancel the run", min_x) == nil, "cancel button disappears while cancelling")
+			assert(find_button(app, cancel, min_x) == nil, "cancel button disappears while cancelling")
 			app:assert_layout_clean()
 		end
 	)
@@ -151,20 +152,20 @@ t.screen(
 		t.equal(has_text(app, "Queued · waiting for agent", 244), true)
 		t.equal(has_text(app, "alpha denied", 244), false, "prior run failure must not appear on run-b")
 
-		-- Landed ended bar navigates to parent run; New run navigates to NewRun.
+		-- A merged session stays readable and can start a new session.
 		app:seed_run({
-			id = "run-landed",
-			title = "Landed child",
+			id = "run-merged",
+			title = "Merged change",
 			project = "proj-a",
-			ending = { Landed = { on = "run-a", changes = 1 } },
+			ending = { Merged = { prs = 1 } },
 			inbox_status = "waiting",
-			prompt = "Child work",
+			prompt = "Finished work",
 		})
 		click_button(app, "Alpha")
-		click_button(app, "Landed child")
-		t.equal(has_text(app, "Landed on its parent. This run takes no more messages.", 244), true)
-		click_button(app, "Open parent run", 244)
-		app:assert_route('Run(RunId("run-a"))')
+		click_button(app, "Merged change")
+		t.equal(has_text(app, "Merged. This run takes no more messages.", 244), true)
+		click_button(app, "New run", 244)
+		app:assert_route("NewRun")
 		app:assert_layout_clean()
 	end
 )

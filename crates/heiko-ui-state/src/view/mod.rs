@@ -38,7 +38,6 @@ pub use types::{
     ChildRun,
     ContextParts,
     ContextWindow,
-    DROPPED_RECORD,
     Ending,
     HEIKO_MESSAGE_RECORD,
     Item,
@@ -147,9 +146,7 @@ pub struct RunView {
     #[n(22)]
     #[serde(default)]
     pending_rewrites: std::collections::BTreeMap<String, String>,
-    /// How a chat under main ended for good, once it landed or was
-    /// dropped: it takes no more messages, and its screen is read-only.
-    /// `None` for a run that can go on.
+    /// A published run is read-only. A stopped session can resume until then.
     #[n(23)]
     #[serde(default)]
     pub ending: Option<Ending>,

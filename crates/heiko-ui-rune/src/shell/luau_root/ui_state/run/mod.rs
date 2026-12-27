@@ -23,7 +23,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     models::{Effort, ModelChoice},
     plugins::registry,
-    view::{Ending, Item, RunView},
+    view::{Item, RunView},
     workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Map, Value};
@@ -112,25 +112,6 @@ pub(crate) fn is_permitted_url(url: &str) -> bool {
                 && !rest.chars().any(char::is_whitespace)
         }
         _ => false,
-    }
-}
-
-pub(crate) fn ended_bar_for(
-    ending: &Ending,
-    parent: Option<&RunId>,
-) -> (&'static str, Option<String>) {
-    match ending {
-        Ending::Merged { .. } => {
-            ("Merged. This run takes no more messages.", None)
-        }
-        Ending::Landed { on, .. } => (
-            "Landed on its parent. This run takes no more messages.",
-            Some(on.0.to_string()),
-        ),
-        Ending::Dropped => (
-            "Dropped. This run takes no more messages.",
-            parent.map(|id| id.0.to_string()),
-        ),
     }
 }
 

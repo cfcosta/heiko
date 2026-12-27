@@ -47,23 +47,20 @@ mod cbor_cow_str {
     minicbor::Decode,
 )]
 pub enum Ending {
-    /// Its changes landed on `on`, its parent: `changes` of them.
-    #[n(0)]
-    Landed {
-        #[n(0)]
-        on: RunId,
-        #[n(1)]
-        changes: usize,
-    },
     /// Its pull requests merged (or local bookmarks shipped) cleanly (ADR 0077).
     #[n(1)]
     Merged {
         #[n(0)]
         prs: usize,
     },
-    /// It was dropped: its own changes were abandoned.
-    #[n(2)]
-    Dropped,
+}
+
+impl Ending {
+    pub fn headline(&self) -> &'static str {
+        match self {
+            Self::Merged { .. } => "Merged. This run takes no more messages.",
+        }
+    }
 }
 
 pub use heiko_ui_plugin::{LandedCard, RepoLanding, ToolCard, ToolState};
@@ -342,10 +339,6 @@ pub enum Item {
 
 /// The plugin name a landing's record is stored under.
 pub const LANDING_RECORD: &str = "landing";
-
-/// The plugin name of the record a dropped chat keeps: it was dropped,
-/// and takes no more messages.
-pub const DROPPED_RECORD: &str = "dropped";
 
 /// The plugin name of the record stored as heiko starts a turn with a
 /// message of its own (a report, an agent's events): `{ "prompt": … }`.

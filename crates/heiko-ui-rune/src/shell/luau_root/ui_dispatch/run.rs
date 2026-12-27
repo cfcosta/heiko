@@ -127,11 +127,6 @@ pub(super) fn apply(
         RunAction::RunSteerDismiss { run, steer_id } => {
             apply_steer_recovery(state, &run, steer_id, false);
         }
-        RunAction::RunSteerOpenParent { run } => {
-            if !run.is_empty() {
-                state.navigate_workspace(Route::Run(RunId(run.into())));
-            }
-        }
         RunAction::RunSteerStartNewRun => {
             state.navigate_workspace(Route::NewRun);
         }

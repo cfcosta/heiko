@@ -61,7 +61,6 @@ pub fn attention_summary(attention: &Attention, unread: usize) -> String {
             }
         }
         Attention::Landed => "Landed.".to_owned(),
-        Attention::Dropped => "Dropped.".to_owned(),
         Attention::Idle => {
             if unread > 0 {
                 format!(

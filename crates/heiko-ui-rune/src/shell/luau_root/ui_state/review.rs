@@ -20,7 +20,7 @@ use heiko_ui_client::bridge::state::review::{
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    view::{Ending, Origin, RunView},
+    view::{Ending, RunView},
     workspace::headless::HeadlessWorkspace,
 };
 use serde::Serialize;
@@ -375,19 +375,15 @@ fn summarize_review(
     }
 }
 
-/// Whether `run` has a Review & ship screen to offer: a top-level run that is
-/// not live and did not end, or one with a pull request set.
+/// Keep published reviews reachable. Only a stopped checkout can start a review.
 pub(in crate::shell::luau_root) fn offers_review(
     run: &RunView,
     pr: Option<&PullRequest>,
 ) -> bool {
     pr.is_some()
-        || (matches!(run.origin, Origin::Root)
+        || (!run.repos.is_empty()
             && !run.status.is_live()
-            && !matches!(
-                run.ending,
-                Some(Ending::Landed { .. } | Ending::Dropped)
-            ))
+            && run.ending.is_none())
 }
 
 /// Compact `{ stage, unpushed }` summary for `run_chrome.review`.

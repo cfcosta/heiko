@@ -75,13 +75,6 @@ pub struct RunChromeState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunEndedView {
-    pub headline: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_run: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SteerDeliveryView {
     Sending,
@@ -110,7 +103,7 @@ pub struct RunSteerState {
     pub cancelling: bool,
     pub pending: Vec<PendingSteerRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended: Option<RunEndedView>,
+    pub ended: Option<&'static str>,
 }
 
 // ---------------------------------------------------------------------------

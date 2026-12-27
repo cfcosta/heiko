@@ -52,49 +52,14 @@ fn composer_model_name(s: &RuneShellState) -> String {
     })
 }
 
-fn render_ended_run_bar(
-    ending: &Ending,
-    parent: Option<&heiko_agent::tool::RunId>,
-    is_phone: bool,
-    t: &Theme,
-) -> El {
-    let (headline, parent_target) = match ending {
-        Ending::Merged { .. } => {
-            ("Merged. This run takes no more messages.", None)
-        }
-        Ending::Landed { on, .. } => (
-            "Landed on its parent. This run takes no more messages.",
-            Some(on.clone()),
-        ),
-        Ending::Dropped => {
-            ("Dropped. This run takes no more messages.", parent.cloned())
-        }
-    };
+fn render_ended_run_bar(ending: &Ending, is_phone: bool, t: &Theme) -> El {
+    let actions = pieces::btn("New run", BtnKind::Primary, BtnSize::Small, t)
+        .key("run-ended-new-run-btn")
+        .on_press(|state: &mut RuneShellState| {
+            state.navigate_workspace(Route::NewRun);
+        });
 
-    let mut actions = row().center_y().flex_wrap().gap(sp(2.0));
-    if let Some(parent_id) = parent_target {
-        actions = actions.child(
-            pieces::btn(
-                "Open parent run",
-                BtnKind::Secondary,
-                BtnSize::Small,
-                t,
-            )
-            .key("run-ended-open-parent-btn")
-            .on_press(move |state: &mut RuneShellState| {
-                state.navigate_workspace(Route::Run(parent_id.clone()));
-            }),
-        );
-    }
-    actions = actions.child(
-        pieces::btn("New run", BtnKind::Primary, BtnSize::Small, t)
-            .key("run-ended-new-run-btn")
-            .on_press(|state: &mut RuneShellState| {
-                state.navigate_workspace(Route::NewRun);
-            }),
-    );
-
-    let msg = text(headline)
+    let msg = text(ending.headline())
         .font(text_style(Type::CONTROL))
         .color(t.text_soft)
         .wrap_anywhere()
@@ -962,7 +927,7 @@ fn workspace_run_footer_for(
             .map(|(_, ans)| ans.placeholder);
     let replaced = drawn_point(s, points::COMPOSER, &at_run, thread_w);
     let composer_inner = if let Some(ending) = &run.ending {
-        render_ended_run_bar(ending, run.origin.parent(), is_phone, t)
+        render_ended_run_bar(ending, is_phone, t)
     } else if !replaced.is_empty() {
         col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
     } else {

@@ -408,9 +408,6 @@ pub enum RunCommand {
         run: String,
         steer_id: u64,
     },
-    RunSteerOpenParent {
-        run: String,
-    },
     RunSteerStartNewRun,
     TranscriptSelect {
         item: String,

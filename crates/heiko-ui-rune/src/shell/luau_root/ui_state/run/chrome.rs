@@ -10,7 +10,6 @@ use heiko_ui_client::bridge::state::run::{
     PendingSteerRow,
     RunAlertView,
     RunChromeState,
-    RunEndedView,
     RunSteerState,
     SteerDeliveryView,
 };
@@ -21,7 +20,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Map, Value};
 
-use super::{super::insert_opt, ended_bar_for};
+use super::super::insert_opt;
 use crate::{
     RuneShellState,
     shell::luau_root::{
@@ -247,14 +246,7 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
             active_project.clone()
         };
         let offline = state.remote_connection() == Some(false);
-        let ended = run.ending.as_ref().map(|ending| {
-            let (headline, parent_run) =
-                ended_bar_for(ending, run.origin.parent());
-            RunEndedView {
-                headline,
-                parent_run,
-            }
-        });
+        let ended = run.ending.as_ref().map(|ending| ending.headline());
         let is_live = ended.is_none() && run.status.is_live();
         let cancelling =
             is_live && state.cancelling_runs.contains(run.id.0.as_ref());

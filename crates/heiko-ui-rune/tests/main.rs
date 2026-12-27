@@ -241,7 +241,7 @@ fn shell_state_machine_invariants(tc: TestCase) {
 }
 
 #[test]
-fn terminal_endings_property_refuse_submit_without_clearing_draft() {
+fn merged_sessions_refuse_submit_without_clearing_draft() {
     use heiko_agent::tool::RunId as AgentRunId;
     use heiko_ui_state::view::{Ending, RunStatus as ViewRunStatus};
 
@@ -255,19 +255,10 @@ fn terminal_endings_property_refuse_submit_without_clearing_draft() {
         if draft.trim().is_empty() {
             return;
         }
-        let ending = match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => Ending::Merged { prs: 1 },
-            1 => Ending::Landed {
-                on: AgentRunId("parent-1".into()),
-                changes: 2,
-            },
-            _ => Ending::Dropped,
-        };
-
         let run_id = AgentRunId("run-ended-prop".into());
         let mut run = RunView::new(run_id, "Ended", "coder", "gpt-5.4");
         run.status = ViewRunStatus::Finished(StopReason::Stop);
-        run.ending = Some(ending);
+        run.ending = Some(Ending::Merged { prs: 1 });
 
         let mut state = make_run_state(DESKTOP.0, run);
         state.set_composer_text(draft.clone());

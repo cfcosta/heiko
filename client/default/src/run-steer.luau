@@ -117,35 +117,9 @@ local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 		return nil
 	end
 
-	local actions: { heiko.Piece } = {}
-	if type(ended.parent_run) == "string" and #ended.parent_run > 0 then
-		table.insert(
-			actions,
-			ui.style(
-				ui.button(
-					"Open parent run",
-					{
-						kind = "run_steer_open_parent",
-						run = ended.parent_run,
-					},
-					"run-ended-open-parent-btn"
-				),
-				{ variant = "secondary" }
-			)
-		)
-	end
-	table.insert(
-		actions,
-		ui.style(
-			ui.button(
-				"New run",
-				{
-					kind = "run_steer_start_new_run",
-				},
-				"run-ended-new-run-btn"
-			),
-			{ variant = "primary", selected = true }
-		)
+	local start = ui.style(
+		ui.button("New run", { kind = "run_steer_start_new_run" }, "run-ended-new-run-btn"),
+		{ variant = "primary", selected = true }
 	)
 
 	return ui.style(
@@ -153,8 +127,8 @@ local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 			piece = "stack",
 			key = "run-ended-bar",
 			children = {
-				kit.body(ended.headline),
-				kit.row(actions, "small"),
+				kit.body(ended),
+				start,
 			},
 		},
 		{ spacing = "small" }
