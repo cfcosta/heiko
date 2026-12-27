@@ -256,8 +256,6 @@ pub enum WireOut {
     Node(#[n(0)] Box<crate::tree::Node>),
     #[n(1)]
     NavEntry(#[n(0)] crate::NavEntry),
-    #[n(2)]
-    RepoKind(#[n(0)] crate::RepoKind),
     #[n(3)]
     Waiting(#[n(0)] crate::Waiting),
     #[n(4)]
@@ -349,7 +347,6 @@ wired!(boxed
 
 wired!(
     NavEntry => crate::NavEntry,
-    RepoKind => crate::RepoKind,
     Waiting => crate::Waiting,
     PluginStatus => crate::PluginStatus,
     PlanField => crate::PlanField,

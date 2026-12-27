@@ -7,7 +7,6 @@ use std::{collections::BTreeMap, sync::Arc};
 use heiko_ui_plugin::{
     ErasedPlugin,
     PluginValue,
-    RepoCtx,
     Services,
     UnscopedHostCx,
     registry::HostState,
@@ -51,19 +50,11 @@ pub fn fills(hosted: &[Hosted]) -> Fills {
     fills
 }
 
-/// The kinds of heiko's own repository the plugins keep, each with the
-/// plugin that keeps it (`UiPlugin::repo_kinds`).
-pub fn repo_kinds() -> Vec<(&'static str, heiko_ui_plugin::kinds::KindHost)> {
+/// Only plugins that own a repository participate in initialization.
+pub fn managed_repos() -> impl Iterator<Item = heiko_ui_plugin::ManagedRepo> {
     registry()
         .plugins()
-        .flat_map(|plugin| {
-            let name = plugin.name();
-            plugin
-                .repo_kinds()
-                .into_iter()
-                .map(move |kind| (name, kind))
-        })
-        .collect()
+        .filter_map(|plugin| plugin.managed_repo())
 }
 
 /// What each plugin can fill of the slots needed before any host state
@@ -182,22 +173,6 @@ pub async fn run_landed(
             .run_landed(&hosted.state, project, landed, cx)
             .await;
     }
-}
-
-/// The model and effort `repo`'s conversations go to by default, as the
-/// first plugin that sets them says.
-pub async fn conversation_model(
-    hosted: &[Hosted],
-    repo: &RepoCtx,
-) -> Option<heiko_ui_plugin::ModelPick> {
-    for hosted in hosted {
-        if let Some(pick) =
-            hosted.plugin.conversation_model(&hosted.state, repo).await
-        {
-            return Some(pick);
-        }
-    }
-    None
 }
 
 /// Carries out what `plugin`'s UI asked; its answer, if any, goes back

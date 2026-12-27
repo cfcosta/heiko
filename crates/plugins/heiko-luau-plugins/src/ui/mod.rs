@@ -10,11 +10,8 @@ use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Handle,
-    KindPlace,
-    Link,
     Manifest,
     Page,
-    RepoKind,
     SlashCommand,
     UiPlugin,
     ViewCx,
@@ -38,7 +35,6 @@ use crate::{
     ActionDone,
     Declaration,
     EntryState,
-    KIND,
     LuauSettings,
     NAME,
     Overview,
@@ -359,13 +355,13 @@ impl UiPlugin for LuauPluginsUi {
 
     /// The plugins repository (ADR 0027): one, made the first time heiko
     /// starts.
-    fn repo_kinds(&self) -> Vec<heiko_ui_plugin::kinds::KindHost> {
-        vec![heiko_ui_plugin::kinds::KindHost {
+    fn managed_repo(&self) -> Option<heiko_ui_plugin::ManagedRepo> {
+        Some(heiko_ui_plugin::ManagedRepo {
             kind: crate::KIND,
+            name: crate::REPO,
             root: crate::repository::ROOT,
-            list: heiko_ui_plugin::kinds::KindList::One { name: crate::REPO },
             first_files: crate::repository::first_files,
-        }]
+        })
     }
 
     fn manifest(&self) -> Manifest<Self> {
@@ -414,18 +410,6 @@ impl UiPlugin for LuauPluginsUi {
             .listed_commands(|overview, _| commands(overview), run_command)
             .listed_popover(command_popover)
             .status(State::status)
-            // The plugins repository, whose chats the sidebar lists under
-            // Plugins (ADR 0027).
-            .contribute(points::REPO_KIND, |_: &AtApp, _| {
-                Some(RepoKind {
-                    kind: KIND.into(),
-                    title: "Plugins".into(),
-                    page: Link::page(PAGE),
-                    new: None,
-                    empty: String::new(),
-                    place: KindPlace::Plugins,
-                })
-            })
             // What each plugin's `view` draws at the run's places.
             .contribute(points::PANE, |_: &AtRun, view| pane(view.state?))
             .contribute(points::RUN_BANNER, |_: &AtRun, view| {
@@ -617,10 +601,6 @@ impl UiPlugin for LuauPluginsUi {
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
-            })
-            // App-backed repository kind sections (`app.repo_kind`, ADR 0071).
-            .contribute_many(points::REPO_KIND, |_: &AtApp, view| {
-                chrome::app_repo_kinds(view.data).collect()
             })
             // App-backed run status badges (`app.run_status[project]`,
             // ADR 0071).

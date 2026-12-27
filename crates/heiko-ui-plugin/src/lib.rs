@@ -36,7 +36,6 @@ pub mod forge;
 pub mod gate;
 pub mod host;
 pub mod jobs;
-pub mod kinds;
 pub mod loop_;
 pub mod luau;
 pub mod manifest;
@@ -81,7 +80,6 @@ pub use host::{
     HostRecord,
     Interrupted,
     IssueLink,
-    ModelPick,
     OutsideResources,
     OutsideTools,
     ProjectCtx,
@@ -149,16 +147,23 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 pub use services::{Provide, Services};
 pub use ui_state::{UiEvent, UiState};
+/// A repository the plugin initializes in its own data directory.
+#[derive(Clone, Copy, Debug)]
+pub struct ManagedRepo {
+    pub name: &'static str,
+    pub root: &'static str,
+    pub kind: &'static str,
+    pub first_files: fn() -> Vec<(String, String)>,
+}
+
 pub use value::PluginValue;
 pub use view::{
     ENTRY,
     Handle,
-    KindPlace,
     Link,
     NavEntry,
     PlanField,
     PluginStatus,
-    RepoKind,
     Request,
     RowNote,
     RowWaits,
@@ -583,11 +588,9 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
     /// fillers it names.
     fn declaration(&self) -> Declaration;
 
-    /// The kinds of heiko's own repository the plugin keeps: where they
-    /// live, what they start with and how their runs go. None by
-    /// default.
-    fn repo_kinds(&self) -> Vec<kinds::KindHost> {
-        Vec::new()
+    /// An optional repository initialized with this plugin's files.
+    fn managed_repo(&self) -> Option<ManagedRepo> {
+        None
     }
 
     fn manifest(&self) -> Manifest<Self>;
@@ -680,17 +683,6 @@ pub trait HostHalf: Send + Sync + 'static {
     ) -> impl Future<
         Output = Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>,
     > + Send {
-        std::future::ready(None)
-    }
-
-    /// The model and effort the person's messages in `repo` go to unless
-    /// they pick others, when the plugin sets them: an agent's own (ADR
-    /// 0037). The first plugin that answers sets them.
-    fn conversation_model(
-        &self,
-        _host: &Self::Host,
-        _repo: &RepoCtx,
-    ) -> impl Future<Output = Option<ModelPick>> + Send {
         std::future::ready(None)
     }
 

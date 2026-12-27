@@ -1221,7 +1221,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let graph = json!({ "piece": "graph", "height": 10.0, "edges": [], "nodes": [
         { "id": "a", "x": 0.5, "y": 0.5, "to": { "plugin": null, "page": "notes", "params": { "note": "b" } } },
     ] });
-    let opens = |node: &Node| -> Vec<Link> {
+    let opens = |node: &Node| -> Vec<heiko_ui_plugin::Link> {
         node.plan_parts()
             .map(|(_, bindings, _)| {
                 bindings
@@ -1567,11 +1567,7 @@ fn built_in_override_and_disable_ui_actions() {
     );
 }
 
-/// Pin (ADR 0071): `ui.ago`, `app.repo_kind`, `app.kind_rows`, `app.waiting`,
-/// and app-backed `app.run_status` project cleanly through `heiko-luau-plugins`.
-/// `app.kind_rows` and `app.run_status` are keyed by a project's id (ADR
-/// 0075): each of heiko's own repositories of a kind is a project of one,
-/// and its name keys nothing.
+/// Project time labels, outstanding questions and session status.
 #[test]
 fn adr_0071_app_points_and_ago_node_project_cleanly() {
     let ago = embed(
@@ -1589,20 +1585,6 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                 declaration: Box::new(Declaration::named("demo-agents")),
                 app: Some(Box::new(crate::AppView {
                     value: json!({
-                        "repo_kind": {
-                            "kind": "agent",
-                            "title": "Agents",
-                            "page": "overview",
-                            "new": "new",
-                            "empty": "None yet.",
-                            "place": "section",
-                        },
-                        "kind_rows": {
-                            "p-triage": {
-                                "end": { "piece": "due", "id": "next", "at": 900_000 },
-                                "line": { "piece": "ago", "id": "last", "at": 500_000 },
-                            }
-                        },
                         "waiting": {
                             "groups": [{
                                 "name": "triage",
@@ -1626,12 +1608,6 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
         }],
         ..Overview::default()
     };
-
-    let kinds: Vec<_> = chrome::app_repo_kinds(&overview).collect();
-    assert_eq!(kinds.len(), 1);
-    assert_eq!(kinds[0].kind, "agent");
-    assert_eq!(kinds[0].title, "Agents");
-    assert!(kinds[0].new.is_some());
 
     let waiting = chrome::app_waiting(&overview).expect("waiting groups");
     assert_eq!(waiting.groups.len(), 1);

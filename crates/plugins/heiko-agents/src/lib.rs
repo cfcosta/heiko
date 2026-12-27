@@ -88,9 +88,6 @@ pub fn package(name: &str, source: &str) -> Vec<(String, String)> {
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";
 
-/// The kind of heiko's own repository an agent's is (`RepoKind::kind`).
-pub const KIND: &str = "agent";
-
 /// The skill heiko ships for an agent writing itself.
 pub const SKILL: &str = "heiko-agents";
 

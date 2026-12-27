@@ -56,27 +56,19 @@ impl HostConfig {
         Credentials::default_dir().dir.join("interface.json")
     }
 
-    /// The directory of a kind of heiko's own repository whose root is
-    /// `root` (`KindHost::root`): beside the clones', in heiko's data
-    /// directory.
-    pub fn kind_dir(&self, root: &str) -> PathBuf {
-        self.repos.parent().unwrap_or(&self.repos).join(root)
+    pub(super) fn managed_dir(
+        &self,
+        repo: heiko_ui_plugin::ManagedRepo,
+    ) -> PathBuf {
+        self.repos.parent().unwrap_or(&self.repos).join(repo.root)
     }
 
-    /// The kind of heiko's own repository at `path`, of those the plugins
-    /// keep (`UiPlugin::repo_kinds`), with the plugin that keeps it.
-    pub fn kind_of(
+    pub(super) fn managed_repo(
         &self,
         path: &Path,
-    ) -> Option<(&'static str, heiko_ui_plugin::kinds::KindHost)> {
-        use heiko_ui_plugin::kinds::KindList;
-        crate::hosted::repo_kinds().into_iter().find(|(_, kind)| {
-            let dir = self.kind_dir(kind.root);
-            match kind.list {
-                KindList::One { .. } => path == dir,
-                KindList::Each { .. } => path.parent() == Some(dir.as_path()),
-            }
-        })
+    ) -> Option<heiko_ui_plugin::ManagedRepo> {
+        crate::hosted::managed_repos()
+            .find(|repo| self.managed_dir(*repo) == path)
     }
 
     /// Where clones from the forge `id` (`Forge::id`) live, each a
@@ -110,7 +102,7 @@ impl HostConfig {
     /// checkout.
     pub fn checkout_dir_of(&self, path: &Path) -> PathBuf {
         // heiko's own repositories are checkouts where they are.
-        if self.kind_of(path).is_some()
+        if self.managed_repo(path).is_some()
             || path.starts_with(&self.repos)
             || path.starts_with(canonical(&self.repos))
         {
@@ -127,7 +119,7 @@ impl HostConfig {
     /// Async counterpart to [`Self::checkout_dir_of`], resolving symlinks
     /// via `tokio::fs::canonicalize` without blocking a Tokio worker.
     pub async fn checkout_dir_of_async(&self, path: &Path) -> PathBuf {
-        if self.kind_of(path).is_some() || path.starts_with(&self.repos) {
+        if self.managed_repo(path).is_some() || path.starts_with(&self.repos) {
             return path.to_owned();
         }
         let repos_canonical = tokio::fs::canonicalize(&self.repos)
@@ -199,9 +191,7 @@ pub(super) struct Listed {
     /// fetch from there.
     #[serde(default)]
     pub(super) forge: Option<String>,
-    /// A repository of heiko's own, the plugins repository (ADR 0027) or an
-    /// agent's (ADR 0037): made here, not cloned, and listed though it is
-    /// not from the forge.
+    /// Label for a repository managed by a plugin.
     #[serde(default)]
     pub(super) kind: Option<String>,
     /// A local repository, worked in the person's folder (ADR 0043), at
@@ -466,17 +456,6 @@ impl ProjectList {
     /// says, or lists it again where it was if it was removed, and
     /// returns its name: the directory's, made unique.
     pub(super) fn list(&mut self, path: &Path, into: &AddTo) -> String {
-        self.list_as(path, None, into)
-    }
-
-    /// Lists the repository at `path` as [`Self::list`] does, as one of
-    /// heiko's own when `kind` says which.
-    pub(super) fn list_as(
-        &mut self,
-        path: &Path,
-        kind: Option<String>,
-        into: &AddTo,
-    ) -> String {
         let path = path.to_owned();
         if let Some((id, name)) = self
             .repos
@@ -487,9 +466,6 @@ impl ProjectList {
             let was_shown = self.shows(&name);
             if let Some(listed) = self.repo_mut(&name) {
                 listed.hidden = false;
-                if kind.is_some() {
-                    listed.kind = kind;
-                }
             }
             self.relist_into(&id, &name, was_shown, into);
             return name;
@@ -502,7 +478,7 @@ impl ProjectList {
             path,
             hidden: false,
             forge: None,
-            kind,
+            kind: None,
             local: None,
         });
         self.put_into(id, &name, into);

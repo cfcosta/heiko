@@ -270,18 +270,6 @@ impl Catalog {
         }
     }
 
-    /// The repositories of the kind `kind` (`RepoKind`), such as the
-    /// agents' (ADR 0037), by name.
-    pub fn of_kind(&self, kind: &str) -> impl Iterator<Item = &Repo> {
-        let mut agents: Vec<&Repo> = self
-            .repos
-            .iter()
-            .filter(|repo| repo.kind.as_deref() == Some(kind))
-            .collect();
-        agents.sort_by(|a, b| a.name.cmp(&b.name));
-        agents.into_iter()
-    }
-
     /// The plugins heiko has built in: every one but the person's own.
     pub fn built_in(&self) -> impl Iterator<Item = &PluginInfo> {
         self.plugins
@@ -385,15 +373,8 @@ pub struct Repo {
     #[n(8)]
     #[serde(default)]
     pub kind: Option<String>,
-    /// The model and effort its conversations go to unless the person
-    /// picks others, when a plugin sets them: an agent's own (ADR 0037).
-    #[n(9)]
-    #[serde(default)]
-    pub model: Option<crate::models::ModelChoice>,
 }
 
-/// The kinds of heiko's own repositories, as plugins name them
-/// (`RepoKind::kind`).
 impl Repo {
     /// The repository `name` at `path`, with its name for an id, in a
     /// project of the same id until [`Self::in_project`] says another.

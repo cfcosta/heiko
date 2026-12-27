@@ -12,13 +12,11 @@ use heiko_agent::tool::RunId;
 use heiko_ui_data::{assets::Icon, theme::Tone};
 use heiko_ui_plugin::{
     Handle,
-    KindPlace,
     Link,
     ListedCommand,
     Manifest,
     NavEntry,
     PluginStatus,
-    RepoKind,
     SlashCommand,
     UiPlugin,
     ViewCx,
@@ -28,7 +26,7 @@ use heiko_ui_plugin::{
 };
 use serde_json::{Value, json};
 
-use crate::{Act, Agent, COMMAND, KIND, NAME, Overview, Settings, Status};
+use crate::{Act, Agent, COMMAND, NAME, Overview, Settings, Status};
 
 /// The Agents page.
 pub const OVERVIEW: &str = "agents";
@@ -475,19 +473,6 @@ impl UiPlugin for AgentsUi {
                     tone: tone(&agent.status),
                 })
             })
-            .contribute(points::REPO_KIND, |_: &AtApp, _| {
-                Some(RepoKind {
-                    kind: KIND.into(),
-                    title: "Agents".into(),
-                    page: Link::page(OVERVIEW),
-                    new: Some(Link::page(NEW)),
-                    empty: "None yet. /agent and what it should do makes one."
-                        .into(),
-                    place: KindPlace::Section,
-                })
-            })
-            // In an agent's tree, and wherever its project's entries
-            // are listed: what wakes it, and the keys it needs.
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
                 let project = at.project.as_str();
                 Some(wakes_entry(agent_of(project, view)?))

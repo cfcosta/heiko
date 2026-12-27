@@ -436,43 +436,6 @@ fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
     }
 }
 
-/// Sidebar repository-kind sections declared by active plugins' `app.repo_kind`
-/// (ADR 0071): `{ kind, title, page, new?, empty?, place? }`.
-pub(super) fn app_repo_kinds<'a>(
-    overview: &'a Overview,
-) -> impl Iterator<Item = heiko_ui_plugin::RepoKind> + 'a {
-    overview.plugins.iter().filter_map(|entry| {
-        let EntryState::Active { app: Some(app), .. } = &entry.state else {
-            return None;
-        };
-        let rk = app.value.get("repo_kind")?;
-        let kind = rk.get("kind")?.as_str()?.to_owned();
-        let title = rk.get("title")?.as_str()?.to_owned();
-        let page = rk.get("page")?.as_str()?;
-        let new = rk
-            .get("new")
-            .and_then(Value::as_str)
-            .map(|p| app_page_link(&entry.name, p));
-        let empty = rk
-            .get("empty")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let place = match rk.get("place").and_then(Value::as_str) {
-            Some("plugins") => heiko_ui_plugin::KindPlace::Plugins,
-            _ => heiko_ui_plugin::KindPlace::Section,
-        };
-        Some(heiko_ui_plugin::RepoKind {
-            kind,
-            title,
-            page: app_page_link(&entry.name, page),
-            new,
-            empty,
-            place,
-        })
-    })
-}
-
 /// Waiting notification groups from active plugins' `app.waiting` (`WAITING`).
 pub(super) fn app_waiting(
     overview: &Overview,

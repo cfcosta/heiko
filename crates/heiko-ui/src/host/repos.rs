@@ -330,8 +330,8 @@ impl Host {
         // what it starts with; a clone is a checkout from the start.
         let first_files = self
             .config
-            .kind_of(&slot.path)
-            .map(|(_, kind)| (kind.first_files)());
+            .managed_repo(&slot.path)
+            .map(|repo| (repo.first_files)());
         let how = if let Some(local) = &slot.local {
             Open::Local {
                 folder: local.folder.clone(),
@@ -1085,74 +1085,32 @@ impl Host {
         Ok(updated)
     }
 
-    /// Lists heiko's own repositories of each kind the plugins keep
-    /// (`UiPlugin::repo_kinds`), as heiko starts: a kind with one, the
-    /// first time (it is made when it is opened); a kind with one per
-    /// folder, each folder not listed yet, and those whose folder is
-    /// gone forgotten.
-    pub(super) async fn list_kinds(&self) {
-        use heiko_ui_plugin::kinds::KindList;
-        for (_, kind) in crate::hosted::repo_kinds() {
-            let dir = self.config.kind_dir(kind.root);
-            match kind.list {
-                KindList::One { name } => {
-                    let mut cat = self.catalog_state();
-                    let list = &mut cat.list;
-                    let listed = list.repos.iter().any(|listed| {
-                        listed.kind.as_deref() == Some(kind.kind)
-                            && listed.path == dir
-                    });
-                    if !listed {
-                        list.repos.push(Listed {
-                            id: new_id(),
-                            name: name.to_owned(),
-                            path: dir,
-                            hidden: false,
-                            forge: None,
-                            kind: Some(kind.kind.to_owned()),
-                            local: None,
-                        });
-                    }
+    /// Register each plugin's managed repository once at startup.
+    pub(super) async fn list_managed_repos(&self) {
+        {
+            let mut catalog = self.catalog_state();
+            let list = &mut catalog.list;
+            let before = list.repos.len();
+            for repo in crate::hosted::managed_repos() {
+                let path = self.config.managed_dir(repo);
+                if list.repos.iter().any(|listed| listed.path == path) {
+                    continue;
                 }
-                KindList::Each { valid } => {
-                    let mut found = Vec::new();
-                    if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-                        while let Ok(Some(entry)) = entries.next_entry().await {
-                            let is_dir = entry
-                                .file_type()
-                                .await
-                                .is_ok_and(|file| file.is_dir());
-                            let name = entry
-                                .file_name()
-                                .to_string_lossy()
-                                .into_owned();
-                            if is_dir && valid(&name) {
-                                found.push(entry.path());
-                            }
-                        }
-                    }
-                    found.sort();
-                    let mut cat = self.catalog_state();
-                    let list = &mut cat.list;
-                    list.repos.retain(|listed| {
-                        listed.kind.as_deref() != Some(kind.kind)
-                            || found.contains(&listed.path)
-                    });
-                    for path in &found {
-                        if !list.repos.iter().any(|listed| listed.path == *path)
-                        {
-                            list.list_as(
-                                path,
-                                Some(kind.kind.to_owned()),
-                                &AddTo::Own,
-                            );
-                        }
-                    }
-                }
+                list.repos.push(Listed {
+                    id: new_id(),
+                    name: repo.name.to_owned(),
+                    path,
+                    hidden: false,
+                    forge: None,
+                    kind: Some(repo.kind.to_owned()),
+                    local: None,
+                });
             }
+            if list.repos.len() == before {
+                return;
+            }
+            list.settle();
         }
-        // Each of heiko's own repositories is a project of one.
-        self.catalog_state().list.settle();
         if let Err(error) = self.save_list().await {
             eprintln!(
                 "heiko-ui: cannot list heiko's own repositories: {error:#}"

@@ -94,8 +94,7 @@ pub const NAME: &str = "heiko-luau-plugins";
 /// The name the host lists the plugins repository by.
 pub const REPO: &str = "heiko-plugins";
 
-/// The kind of heiko's own repository the plugins repository is
-/// (`RepoKind::kind`).
+/// Label for the plugin authoring repository.
 pub const KIND: &str = "plugins";
 
 /// The skill heiko ships for writing plugins.

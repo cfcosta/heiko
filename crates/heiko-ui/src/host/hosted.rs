@@ -511,22 +511,6 @@ impl Host {
         hosted::project_data(&self.hosted, project, &self.host_cx()).await
     }
 
-    /// The model and effort the person's messages in the repository in
-    /// `slot` go to unless they pick others, when a plugin sets them.
-    pub(super) async fn conversation_model(
-        &self,
-        slot: &RepoSlot,
-    ) -> Option<ModelChoice> {
-        hosted::conversation_model(&self.hosted, &self.repo_ctx(slot))
-            .await
-            .map(|pick| {
-                self.models().fit(ModelChoice::new(
-                    pick.model,
-                    Effort::parse(&pick.effort).unwrap_or(Effort::Medium),
-                ))
-            })
-    }
-
     /// Tells every plugin that first-run setup ended with `repos` picked.
     pub async fn setup_finished(
         &self,

@@ -8,7 +8,7 @@ use crate::{
     host::{ProjectId, RepoId},
     manifest::{Point, PointCx},
     tree::Node,
-    view::{NavEntry, PluginStatus, RepoKind, RunInfo, Waiting},
+    view::{NavEntry, PluginStatus, RunInfo, Waiting},
     wire::AtKey,
 };
 
@@ -916,9 +916,6 @@ pub const CARD_BODY: Point<AtCard> = Point::new("heiko.run.card.body");
 /// output.
 pub const CARD_STAT: Point<AtCard, PluginStatus> =
     Point::new("heiko.run.card.stat");
-/// A kind of repository the plugin makes, with a section of the sidebar
-/// and of the phone's list for them.
-pub const REPO_KIND: Point<AtApp, RepoKind> = Point::new("heiko.sidebar.kind");
 /// What waits on the person among the plugin's things: each new one is
 /// a notice while they are away, on the computer and on the phone.
 pub const WAITING: Point<AtApp, Waiting> = Point::new("heiko.app.waiting");
@@ -990,10 +987,9 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 24] = [
     CARD.name,
     CARD_STAT.name,
-    REPO_KIND.name,
     WAITING.name,
     TRANSCRIPT.name,
     CONTEXT.name,

@@ -716,13 +716,6 @@ Plain tables, drawn by heiko on the computer and on the phone:
 
 App-level views returned from `app()` may also populate:
 
-- `app.repo_kind`: `{ kind, title, page, new?, empty?, place? }`, a sidebar
-  section for a repository kind.
-- `app.kind_rows`: `{ [project] = { end?, line? } }`, trailing status node
-  and sub-line for a repository in its kind's sidebar section, by the id
-  of the project it is: each of heiko's own repositories of a kind is a
-  project of one repository, whose id is given, never its name
-  (`cmd.files.repositories()` says each repository's `project`).
 - `app.waiting`: `{ groups = { { name, run?, items = { ... }, away? } } }`,
   pending items waiting on the person for desktop/phone notifications.
 - `app.run_status`: `{ [project] = { name?, state, tone? } }`, app-backed

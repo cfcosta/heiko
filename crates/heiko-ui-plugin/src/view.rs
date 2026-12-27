@@ -214,65 +214,6 @@ pub struct RowWaits {
     pub answer: Option<crate::points::InboxAction>,
 }
 
-/// A kind of repository the plugin makes, with a section of the sidebar
-/// for them, and of the phone's list (ADR 0045's repository kinds): an
-/// agent's.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RepoKind {
-    /// The kind, as the catalog's repositories carry it: `agent`.
-    #[n(0)]
-    pub kind: String,
-    /// The section's heading: `Agents`.
-    #[n(1)]
-    pub title: String,
-    /// The page its heading opens; the plugin's own when it names none.
-    #[n(2)]
-    pub page: Link,
-    /// The page its `+` opens, to make one.
-    #[n(3)]
-    pub new: Option<Link>,
-    /// What the section says while there are none.
-    #[n(4)]
-    pub empty: String,
-    /// Where the sidebar lists them.
-    #[n(5)]
-    #[serde(default)]
-    pub place: KindPlace,
-}
-
-/// Where the sidebar lists a kind's repositories.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(index_only)]
-pub enum KindPlace {
-    /// A section of their own, with a row each: the agents'.
-    #[default]
-    #[n(0)]
-    Section,
-    /// Their chats under Plugins: the plugins repository's (ADR 0027).
-    #[n(1)]
-    Plugins,
-}
-
 /// What waits on the person among the plugin's things, as the interface
 /// tells them while they are away: an agent's notes, its questions, its
 /// spent day (ADR 0037). Each new one is a notice, once.

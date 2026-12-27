@@ -183,11 +183,6 @@ pub trait ErasedPlugin: Send + Sync {
         landed: &'a crate::RunLanded,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
-    fn conversation_model<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-    ) -> HostFuture<'a, Option<crate::ModelPick>>;
     fn act<'a>(
         &'a self,
         host: &'a HostState,
@@ -211,8 +206,8 @@ pub trait ErasedPlugin: Send + Sync {
     fn fill(&self, host: &HostState, fills: &mut crate::slots::Fills);
     /// Fills the slots needed before any host state is made.
     fn fill_early(&self, fills: &mut crate::slots::Fills);
-    /// The kinds of heiko's own repository it keeps.
-    fn repo_kinds(&self) -> Vec<crate::kinds::KindHost>;
+    /// The repository initialized by this plugin.
+    fn managed_repo(&self) -> Option<crate::ManagedRepo>;
     /// `services` and those it provides now ([`HostHalf::provide`]).
     fn provide(
         &self,
@@ -600,14 +595,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         })
     }
 
-    fn conversation_model<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-    ) -> HostFuture<'a, Option<crate::ModelPick>> {
-        Box::pin(self.half.conversation_model(self.host_of(host), repo))
-    }
-
     fn act<'a>(
         &'a self,
         host: &'a HostState,
@@ -650,8 +637,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         self.half.fill(self.host_of(host), fills);
     }
 
-    fn repo_kinds(&self) -> Vec<crate::kinds::KindHost> {
-        self.plugin.repo_kinds()
+    fn managed_repo(&self) -> Option<crate::ManagedRepo> {
+        self.plugin.managed_repo()
     }
 
     fn fill_early(&self, fills: &mut crate::slots::Fills) {

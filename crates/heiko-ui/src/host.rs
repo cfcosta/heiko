@@ -434,7 +434,7 @@ impl Host {
         host.slots = slots;
         host.given_llm = false;
         host.host_plugins();
-        host.runtime.block_on(host.list_kinds());
+        host.runtime.block_on(host.list_managed_repos());
         let host = host.with_listed_repos()?;
         Ok((host, events))
     }
@@ -1022,7 +1022,6 @@ impl Host {
                     repo.trunk = repository.trunk_name().await.ok();
                 }
                 repo.open_prs = self.open_pr_count(&listed.name);
-                repo.model = self.conversation_model(slot).await;
             }
             repos.push(repo);
         }
@@ -2341,11 +2340,7 @@ mod tests {
                 ),
                 _ => AddTo::Project(ProjectId("nowhere".into())),
             };
-            let name = if tc.draw(gs::booleans()) {
-                self.list.list(&path, &into)
-            } else {
-                self.list.list_as(&path, Some("agent".into()), &into)
-            };
+            let name = self.list.list(&path, &into);
             assert!(self.list.shows(&name), "{name} was just listed");
         }
 
