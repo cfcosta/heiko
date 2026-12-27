@@ -962,3 +962,54 @@ async fn a_router_stream_can_explain_a_generic_error_without_replaying_accepted_
     }
     assert_eq!(received.lock().unwrap().len(), cases.len());
 }
+
+#[tokio::test]
+async fn a_redirect_cannot_forward_credentials_or_turn_a_post_into_a_get() {
+    let (other, trap) = spawn_mock_server(vec![MockReply::sse(
+        String::from_utf8(sample_sse_payload()).unwrap(),
+    )])
+    .await;
+    let statuses = [301, 302, 303, 307, 308, 407];
+    let (port, requests) = spawn_mock_server(
+        statuses
+            .into_iter()
+            .map(|status| {
+                MockReply::json_with_headers(
+                    status,
+                    vec![(
+                        "Location".into(),
+                        format!("http://127.0.0.1:{other}/unexpected"),
+                    )],
+                    "{}",
+                )
+            })
+            .collect(),
+    )
+    .await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    for status in statuses {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> = session
+            .respond_with(&[user_msg("private", 1)], 2, &budget)
+            .collect()
+            .await;
+        assert!(
+            matches!(
+                events.last(),
+                Some(AssistantEvent::Error {
+                    class: Class::Fatal,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+        assert_eq!(budget.history()[0].status, Some(status));
+        assert!(budget.retry(Class::Retryable, 0.).is_none());
+        assert!(trap.lock().unwrap().is_empty());
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), statuses.len());
+    assert!(requests.iter().all(|r| r.method == "POST"
+        && r.headers["authorization"] == "Bearer sk-or-v1-test"));
+}

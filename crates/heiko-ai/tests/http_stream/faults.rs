@@ -257,3 +257,53 @@ fn silent_close_after_a_reused_http1_post_does_not_open_a_replacement() {
         assert!(peers.try_recv().is_err());
     });
 }
+
+#[test]
+fn production_tls_rejects_an_untrusted_loopback_certificate_before_dispatch() {
+    use heiko_ai::http::Tls;
+
+    use crate::common::https::Peer;
+
+    heiko_testing::block_on_io(async {
+        let peer = Peer::start(true, 4, "{}".into(), "ok".into()).await;
+        let request =
+            || Request::post_json(peer.url.clone(), &serde_json::json!({}));
+        for (idle, h2) in [(0, false), (2, false), (2, true)] {
+            let client = Client::new(
+                Tls,
+                Limits {
+                    max_idle_per_host: idle,
+                    prefer_http2: h2,
+                    ..Default::default()
+                },
+            );
+            let err = client.open(request()).await.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err:?}");
+            let budget = AttemptBudget::default();
+            let req = request().bearer("test-only");
+            let events = drive_sse_with_client(
+                client,
+                Default::default(),
+                deadline_turn(&budget),
+                "test",
+                || async move { Ok(req) },
+            )
+            .collect::<Vec<_>>()
+            .await;
+            failed(&budget, &events, Delivery::Rejected);
+            assert_eq!(budget.history()[0].status, None);
+            assert_eq!(peer.counts(), (0, 0, 0));
+        }
+        // Positive control on the same server, using its explicit test root.
+        let trusted = Client::new(
+            peer.tls.clone(),
+            Limits {
+                prefer_http2: true,
+                ..Default::default()
+            },
+        );
+        let mut response = trusted.open(request()).await.unwrap();
+        assert_eq!(response.bytes().await.unwrap().unwrap(), "ok");
+        assert_eq!(peer.counts(), (1, 1, 1));
+    });
+}
