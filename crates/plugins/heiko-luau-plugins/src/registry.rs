@@ -41,6 +41,7 @@ pub use crate::{
 };
 
 mod title_policy;
+mod tracker;
 
 pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 
@@ -1465,6 +1466,19 @@ impl Registry {
         hook: &crate::runtime::Hook,
         input: serde_json::Value,
     ) -> Option<serde_json::Value> {
+        self.call_project_hook(active, project, hook, input)
+            .await
+            .map_err(|e| eprintln!("{e:#}"))
+            .ok()
+    }
+
+    async fn call_project_hook(
+        &self,
+        active: &Active,
+        project: &str,
+        hook: &crate::runtime::Hook,
+        input: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
         let context = self.project_context(active, project).await;
         let outcome = active
             .loaded
@@ -1477,15 +1491,12 @@ impl Registry {
             )
             .await;
         match outcome.error {
-            None => Some(outcome.value),
-            Some(error) => {
-                let name = &active.loaded.declaration.name;
-                eprintln!(
-                    "{name}'s {} in {project}: {error}",
-                    hook.path().join(".")
-                );
-                None
-            }
+            None => Ok(outcome.value),
+            Some(error) => anyhow::bail!(
+                "{}'s {} in {project}: {error}",
+                active.loaded.declaration.name,
+                hook.path().join(".")
+            ),
         }
     }
 

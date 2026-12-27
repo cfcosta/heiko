@@ -469,6 +469,10 @@ impl HostHalf for LuauPluginsHost {
             std::sync::Arc::new(LuauPackageRuntime)
                 as std::sync::Arc<dyn heiko_ui_plugin::luau::LuauPackages>,
         );
+        services.offer(
+            heiko_ui_plugin::services::names::ISSUE_TRACKER,
+            host.tracker(),
+        );
         let weak = host.downgrade();
         services.offer(
             heiko_ui_plugin::services::names::INFER_PLUGINS,

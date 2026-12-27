@@ -1083,6 +1083,25 @@ return heiko.plugin({
 	turn_end = function(_, model, env)
 		refresh(model, env)
 	end,
+	-- Only the host calls this hook. Record the receipt in the transaction
+	-- that creates the issue, before returning its id to the sender.
+	receive_work = atomic(function(input, _, env, store)
+		local key = "handoff/" .. input.request.sender .. "/" .. input.request.key
+		local receipt = store.get(key)
+		if receipt ~= nil then
+			if not heiko.values.same(receipt.brief, input.brief) then
+				error("handoff key already used for different work", 0)
+			end
+			return receipt.issue
+		end
+		local issue = issues.create(store, heiko.now(env), input.brief, {
+			maker = "agent",
+			request = input.request,
+		})
+		store.put(key, { issue = issue.id, brief = input.brief })
+		store.bump()
+		return issue.id
+	end),
 	-- A committed assignment can be replayed during resume.
 	run_started = refreshing(function(input, model, env, store)
 		local had = issues.of_run(store, input.run)

@@ -1256,6 +1256,9 @@ function test.run(spec)
 		local listed = need(plugin.listed, "listed commands")
 		return call_in({ app = true }, function(input) return listed.list(input) end, app)
 	end
+	function run:receive_work(input)
+		return call(need(plugin.receive_work, "receive_work"), input)
+	end
 	function run:started(input)
 		local given = table.clone(input or {})
 		given.repo = given.repo or (run_repos[1] and run_repos[1].name)

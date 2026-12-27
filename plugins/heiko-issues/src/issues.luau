@@ -287,6 +287,7 @@ function issues.create(store, now, args, born)
 		column = born.column or "ready",
 		maker = born.maker or "person",
 		made_in = born.made_in,
+		request = born.request,
 		runs = array({}),
 		labels = strings(args.labels, "labels") or array({}),
 		comments = array({}),

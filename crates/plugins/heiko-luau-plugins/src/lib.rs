@@ -406,6 +406,9 @@ pub struct Hooks {
     /// started.
     #[serde(default)]
     pub recover: bool,
+    /// Accept a peer request into this agent's local issue tracker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub receive_work: bool,
     /// `run_started`: the issue it gives a run of a project that started
     /// (ADR 0075), on its store there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1781,6 +1784,7 @@ mod tests {
             pr_draft: true,
             project_data: true,
             recover: true,
+            receive_work: true,
             run_started: true,
             run_landed: true,
             run_end: true,

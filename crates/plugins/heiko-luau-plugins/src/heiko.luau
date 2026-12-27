@@ -1318,6 +1318,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			pr_draft = plugin.pr_draft ~= nil,
 			project_data = plugin.project_data ~= nil,
 			recover = plugin.recover ~= nil,
+			receive_work = plugin.receive_work ~= nil,
 			run_started = plugin.run_started ~= nil,
 			run_landed = plugin.run_landed ~= nil,
 			run_end = plugin.run_end ~= nil,

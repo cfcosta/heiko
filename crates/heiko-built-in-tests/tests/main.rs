@@ -11,6 +11,7 @@
 
 mod binaries;
 mod github;
+mod handoff;
 mod package;
 mod schedule;
 mod skills;

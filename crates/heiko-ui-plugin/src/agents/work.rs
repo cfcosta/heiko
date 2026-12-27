@@ -1,0 +1,122 @@
+//! The sender owns a request key. The recipient's tracker owns the receipt.
+
+use serde::{Deserialize, Serialize};
+
+use super::AgentId;
+use crate::registry::HostFuture;
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(try_from = "String")]
+pub struct RequestKey(String);
+
+impl TryFrom<String> for RequestKey {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if (1..=96).contains(&value.len())
+            && value.bytes().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+            })
+        {
+            Ok(Self(value))
+        } else {
+            Err(
+                "Use 1 to 96 letters, digits, dots, dashes or underscores for the request key",
+            )
+        }
+    }
+}
+
+impl RequestKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Only explicitly shared text crosses into the other agent's tracker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Input")]
+pub struct Brief {
+    title: String,
+    description: String,
+    criteria: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    criteria: Vec<String>,
+}
+
+impl TryFrom<Input> for Brief {
+    type Error = &'static str;
+    fn try_from(input: Input) -> Result<Self, Self::Error> {
+        let Input {
+            title,
+            description,
+            criteria,
+        } = input;
+        if title.trim().is_empty()
+            || criteria.iter().any(|c| c.trim().is_empty())
+        {
+            return Err("A title and each acceptance criterion need text");
+        }
+        Ok(Self {
+            title,
+            description,
+            criteria,
+        })
+    }
+}
+
+impl Brief {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub sender: AgentId,
+    pub key: RequestKey,
+}
+
+/// The recipient must return a local id before the host can acknowledge work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct IssueId(String);
+
+impl TryFrom<String> for IssueId {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.trim().is_empty() || value.trim() != value {
+            return Err("Tracker did not return an issue id");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl IssueId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// File or return an existing issue. Reusing a key for a different brief
+/// must fail. Only the host can acquire this service.
+pub trait Tracker: Send + Sync {
+    fn file<'a>(
+        &'a self,
+        recipient: AgentId,
+        request: &'a Request,
+        brief: &'a Brief,
+    ) -> HostFuture<'a, anyhow::Result<IssueId>>;
+}

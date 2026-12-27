@@ -59,6 +59,8 @@ pub mod names {
     pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
     /// Private client reads and durable commands ([`crate::client_services::Port`]).
     pub const CLIENT_SERVICES: &str = "heiko.client-services";
+    /// The recipient's local tracker ([`crate::agents::work::Tracker`]).
+    pub const ISSUE_TRACKER: &str = "heiko.issue-tracker";
     /// Local agent directory for dispatch (`Arc<dyn crate::agents::Directory>`).
     pub const AGENT_DIRECTORY: &str = "heiko.agent-directory";
     /// Autonomous agent runtime control bridge
@@ -73,7 +75,7 @@ pub mod names {
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 24] = [
+    pub const ALL: [&str; 25] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -94,6 +96,7 @@ pub mod names {
         LUAU_PACKAGES,
         CLIENT_SERVICES,
         AGENTS,
+        ISSUE_TRACKER,
         AGENT_DIRECTORY,
         ARTIFACTS,
         REPO_TREE,

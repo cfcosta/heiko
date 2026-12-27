@@ -641,6 +641,8 @@ pub enum Hook {
     /// A run of the project started (ADR 0075), with `{ run, issue?,
     /// parent?, text, repo }`: it answers the id of the run's issue.
     RunStarted,
+    /// A host-addressed request for the local tracker.
+    ReceiveWork,
     /// A run of the project landed, with `{ run, repos }`.
     RunLanded,
     RunEnd,
@@ -687,6 +689,7 @@ impl Hook {
             Self::AppSetup => &["setup"],
             Self::AppModels => &["models"],
             Self::Recover => &["recover"],
+            Self::ReceiveWork => &["receive_work"],
             Self::RunStarted => &["run_started"],
             Self::RunLanded => &["run_landed"],
             Self::RunEnd => &["run_end"],
@@ -731,6 +734,7 @@ impl Hook {
             | Self::RunEnd
             | Self::RewriteContext
             | Self::Recover
+            | Self::ReceiveWork
             | Self::RunStarted
             | Self::RunLanded
             | Self::Notify => 10_000,
@@ -799,6 +803,7 @@ impl Hook {
             Self::AppModels => declaration.hooks.models,
             Self::ListCommands => declaration.listed_commands,
             Self::Recover => declaration.hooks.recover,
+            Self::ReceiveWork => declaration.hooks.receive_work,
             Self::RunStarted => declaration.hooks.run_started,
             Self::RunLanded => declaration.hooks.run_landed,
             Self::Page(name) => declaration.pages.contains(name),

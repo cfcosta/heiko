@@ -1,6 +1,8 @@
 //! Commands available to a plugin with `uses.agents` in a named agent's turn.
 //! The caller comes from the host. An agent can address a peer only via `Send`.
 
+pub mod work;
+
 use heiko_clock::ScheduleCadence;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
