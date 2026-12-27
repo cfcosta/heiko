@@ -373,33 +373,6 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
     })
 }
 
-pub(in crate::shell::luau_root) fn project_run_tree<'a>(
-    workspace: &'a HeadlessWorkspace,
-    project: &str,
-) -> (Vec<&'a RunView>, BTreeMap<&'a str, Vec<&'a RunView>>) {
-    let scoped: Vec<&RunView> = workspace
-        .synced
-        .runs
-        .iter()
-        .filter(|r| workspace.project_of(r).0 == project)
-        .collect();
-    let present: HashSet<&str> =
-        scoped.iter().map(|r| r.id.0.as_ref()).collect();
-    let mut children: BTreeMap<&str, Vec<&RunView>> = BTreeMap::new();
-    let mut roots = Vec::new();
-    for run in scoped {
-        if let Some(parent) = run.origin.parent().map(|p| p.0.as_ref())
-            && parent != run.id.0.as_ref()
-            && present.contains(parent)
-        {
-            children.entry(parent).or_default().push(run);
-        } else {
-            roots.push(run);
-        }
-    }
-    (roots, children)
-}
-
 #[derive(Default)]
 struct SidebarBuilder {
     rows: Vec<SidebarRow>,
@@ -455,28 +428,26 @@ impl SidebarBuilder {
         );
     }
 
-    fn run(
-        &mut self,
-        route: &Route,
-        run: &RunView,
-        label: &str,
-        child: bool,
-        collapsed: Option<bool>,
-    ) {
-        let run_id = run.id.0.as_ref();
-        let id = address_id("nav-run", run_id);
-        let row = SidebarRow {
-            id: id.clone(),
-            label: label.to_owned(),
-            detail: None,
-            selected: matches!(route, Route::Run(active) if active.0.as_ref() == run_id),
-            kind: SidebarRowKind::Run {
-                status: RunDisplay::of(run).word(),
-                child,
-                collapsed,
-            },
-        };
-        self.push(false, id, row);
+    fn runs(&mut self, ws: &HeadlessWorkspace, project: &str) {
+        for run in ws
+            .synced
+            .runs
+            .iter()
+            .filter(|run| ws.project_of(run).0 == project)
+        {
+            let run_id = run.id.0.as_ref();
+            let id = address_id("nav-run", run_id);
+            let row = SidebarRow {
+                id: id.clone(),
+                label: display(&run.title, 120),
+                detail: None,
+                selected: matches!(ws.route(), Route::Run(active) if active == &run.id),
+                kind: SidebarRowKind::Run {
+                    status: RunDisplay::of(run).word(),
+                },
+            };
+            self.push(false, id, row);
+        }
     }
 
     fn into_page(
@@ -587,23 +558,7 @@ fn capture_sidebar(
     sb.heading("heading-runs", "Runs");
 
     if let Some(project) = project {
-        state.with_workspace(|ws| {
-            let (roots, children) = project_run_tree(ws, project);
-            for run in roots {
-                let run_id = run.id.0.as_ref();
-                let grouped = children.get(run_id);
-                let collapsed =
-                    grouped.map(|_| state.collapsed_run_trees.contains(run_id));
-                sb.run(&route, run, &run.title, false, collapsed);
-                if let Some(group) =
-                    grouped.filter(|_| collapsed == Some(false))
-                {
-                    for child in group {
-                        sb.run(&route, child, &child.title, true, None);
-                    }
-                }
-            }
-        });
+        state.with_workspace(|ws| sb.runs(ws, project));
         sb.heading("heading-project", "Project");
         sb.link(
             false,
@@ -1565,17 +1520,9 @@ fn capture_phone_list(
     };
     let mut sb = SidebarBuilder::default();
     if kind == "runs" {
-        state.with_workspace(|ws| {
-            for run in ws
-                .synced
-                .runs
-                .iter()
-                .filter(|r| project == Some(ws.project_of(r).0.as_str()))
-            {
-                let title = display(&run.title, 120);
-                sb.run(ws.route(), run, &title, false, None);
-            }
-        });
+        if let Some(project) = project {
+            state.with_workspace(|ws| sb.runs(ws, project));
+        }
     } else {
         let route = state.with_workspace(|ws| ws.route().clone());
         for (id, label, target) in [

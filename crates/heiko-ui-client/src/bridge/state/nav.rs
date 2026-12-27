@@ -62,12 +62,7 @@ pub struct HistoryState {
 pub enum SidebarRowKind {
     Heading,
     Link,
-    Run {
-        status: &'static str,
-        child: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        collapsed: Option<bool>,
-    },
+    Run { status: &'static str },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

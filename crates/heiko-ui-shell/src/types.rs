@@ -314,7 +314,6 @@ pub enum ShellAction {
     RemoveComposerImage(usize),
     ApplySlashCommand(String),
     StopActiveRun,
-    ToggleRunTree(RunId),
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),
     SetSpeed(Speed),

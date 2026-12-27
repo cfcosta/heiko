@@ -100,10 +100,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 state.apply(ShellAction::Navigate(Route::run_id(run)));
             }
         }
-        NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row, false),
-        NavDispatch::SidebarToggleGroup { row } => {
-            apply_sidebar(state, &row, true);
-        }
+        NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
         NavDispatch::PhoneNav { action } => apply_phone_nav(state, &action),
         NavDispatch::PhoneTab { tab } => {
             let target = match tab.as_str() {
@@ -332,12 +329,11 @@ pub(crate) fn validate_history_open(
 
 enum SidebarTarget {
     Route(Route),
-    Run { id: String, grouped: bool },
     Search,
     Project(String),
 }
 
-fn apply_sidebar(state: &mut RuneShellState, row_id: &str, toggle: bool) {
+fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
     let compact = phone_layout(state);
     let project = state.with_workspace(|ws| ws.active_project_id());
     let Some(target) = resolve_sidebar_target(
@@ -348,18 +344,9 @@ fn apply_sidebar(state: &mut RuneShellState, row_id: &str, toggle: bool) {
     ) else {
         return;
     };
-    if toggle && !matches!(target, SidebarTarget::Run { grouped: true, .. }) {
-        return;
-    }
     match target {
         SidebarTarget::Route(route) => {
             state.apply(ShellAction::Navigate(route));
-        }
-        SidebarTarget::Run { id, .. } if toggle => {
-            state.apply(ShellAction::ToggleRunTree(id));
-        }
-        SidebarTarget::Run { id, .. } => {
-            state.apply(ShellAction::Navigate(Route::run_id(id)));
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
         SidebarTarget::Project(id) => {
@@ -449,15 +436,7 @@ fn resolve_sidebar_target(
                 ws.project_of(r).0 == project
                     && address_id("nav-run", r.id.0.as_ref()) == row_id
             })?;
-            let grouped = ws.synced.runs.iter().any(|c| {
-                c.id != run.id
-                    && c.origin.parent() == Some(&run.id)
-                    && ws.project_of(c).0 == project
-            });
-            Some(SidebarTarget::Run {
-                id: run.id.0.to_string(),
-                grouped,
-            })
+            Some(SidebarTarget::Route(Route::Run(run.id.clone())))
         }) {
             return Some(target);
         }

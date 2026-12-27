@@ -328,9 +328,6 @@ pub enum NavCommand {
     SidebarOpen {
         row: String,
     },
-    SidebarToggleGroup {
-        row: String,
-    },
     PhoneNav {
         action: String,
     },

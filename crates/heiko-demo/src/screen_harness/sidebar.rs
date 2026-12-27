@@ -1,10 +1,5 @@
-use heiko_agent::tool::RunId;
 use heiko_ui_rune::{RuneShellState, ShellAction};
-use heiko_ui_state::{
-    route::Route,
-    update::HostUpdate,
-    view::{Item, Origin},
-};
+use heiko_ui_state::{route::Route, update::HostUpdate, view::Item};
 
 use super::demo_run_view;
 
@@ -27,24 +22,14 @@ impl Scenario {
             state.apply(ShellAction::GoBack);
             return;
         }
-        for (id, label, parent) in [
-            ("sidebar-topic-a", "Duplicate sidebar title", None),
-            ("sidebar-topic-b", "Duplicate sidebar title", None),
-            (
-                "sidebar-child",
-                "Nested sidebar run",
-                Some("sidebar-topic-b"),
-            ),
+        for (id, label) in [
+            ("sidebar-topic-a", "Duplicate sidebar title"),
+            ("sidebar-topic-b", "Duplicate sidebar title"),
         ] {
             let mut run = demo_run_view(id, label, "heiko-agent");
             run.items.push(Item::Text(
                 "sidebar-fixture-private-transcript-92635".into(),
             ));
-            if let Some(parent) = parent {
-                run.origin = Origin::SubAgent {
-                    parent: RunId(parent.into()),
-                };
-            }
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
         }
         state.select_workspace_project(&"heiko-agent".into());

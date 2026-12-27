@@ -5,18 +5,7 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local registry = require("./ui-registry")
 
-local function sidebar_dispatch(compact: boolean): (heiko.SidebarAction) -> heiko.Action
-	return function(act: heiko.SidebarAction): heiko.Action
-		local kind = if act.kind == "toggle_group" then "sidebar_toggle_group" else "sidebar_open"
-		return ({
-			kind = kind,
-			row = act.row,
-			compact = compact,
-		} :: any)
-	end
-end
-
-local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) -> heiko.Action, key_prefix: string?): heiko.Piece
+local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
 		return kit.heading(entry.label)
@@ -48,40 +37,27 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 		trailing_detail = nil
 	end
 	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
-	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), open_key), style)
+	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
 	local pieces: {heiko.Piece} = {open}
-	if kind.kind == "run" then
-		if kind.child then
-			table.insert(pieces, 1, kit.caption("    "))
-		end
-		if kind.collapsed ~= nil then
-			local verb = if kind.collapsed then "Expand" else "Collapse"
-			local glyph = if kind.collapsed then "▸" else "▾"
-			local toggle_key = if key_prefix then key_prefix .. "-toggle-" .. entry.id else "toggle"
-			table.insert(pieces, ui.style(ui.button(glyph, bind({kind = "toggle_group", row = entry.id}), toggle_key), {
-				accessible_name = verb .. " runs under " .. entry.label,
-				variant = "ghost",
-			}))
-		end
-	elseif trailing_detail then
+	if trailing_detail then
 		table.insert(pieces, kit.caption(trailing_detail))
 	end
 	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end
 
-local function footer_piece(sidebar: heiko.Sidebar, bind: (heiko.SidebarAction) -> heiko.Action): heiko.Piece?
+local function footer_piece(sidebar: heiko.Sidebar): heiko.Piece?
 	local footer_rows = sidebar.footer_rows
 	if not footer_rows or #footer_rows == 0 then
 		return nil
 	end
 	local items: {heiko.Piece} = {}
 	for _, entry in footer_rows do
-		table.insert(items, row_piece(entry, bind, "footer"))
+		table.insert(items, row_piece(entry, "footer"))
 	end
 	return kit.stack(items, "none")
 end
 
-local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
+local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
 	local source: heiko.VirtualSource = {
 		key = key,
 		count = sidebar.count,
@@ -100,7 +76,7 @@ local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewp
 			for index = start, start + length - 1 do
 				local entry = sidebar.rows[index - sidebar.start + 1]
 				if entry ~= nil then
-					table.insert(rows, {id = entry.id, content = row_piece(entry, bind)})
+					table.insert(rows, {id = entry.id, content = row_piece(entry)})
 				end
 			end
 			return {revision = sidebar.revision, rows = rows}
@@ -109,9 +85,9 @@ local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewp
 	return ui.virtual_list(source, viewport)
 end
 
-local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
-	local list = virtual_rows(sidebar, viewport, bind, key, row_height)
-	local footer = footer_piece(sidebar, bind)
+local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
+	local list = virtual_rows(sidebar, viewport, key, row_height)
+	local footer = footer_piece(sidebar)
 	if footer then
 		return ui.with_footer(list, footer)
 	end
@@ -164,7 +140,6 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 end
 
 local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, window: heiko.Window?): heiko.Piece
-	local bind = sidebar_dispatch(false)
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then
@@ -174,7 +149,7 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if project_picker then
 		table.insert(pieces, project_picker)
 	end
-	table.insert(pieces, virtual_rows(sidebar, viewport, bind, "desktop-sidebar"))
+	table.insert(pieces, virtual_rows(sidebar, viewport, "desktop-sidebar"))
 	if window ~= nil then
 		for _, item in registry.nav_items(window) do
 			table.insert(pieces, nav_item_piece(item, window, navigation))
@@ -184,11 +159,11 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 			table.insert(pieces, entry)
 		end
 	end
-	local footer = footer_piece(sidebar, bind)
+	local footer = footer_piece(sidebar)
 	if footer then
 		table.insert(pieces, footer)
 	end
 	return kit.stack(pieces, "none")
 end
 
-return table.freeze({render = render, rows = rows, dispatch = sidebar_dispatch})
+return table.freeze({render = render, rows = rows})

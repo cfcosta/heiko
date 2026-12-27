@@ -169,8 +169,6 @@ pub struct RuneShellState {
         Option<heiko_ui_state::pairing::Computer>,
     )>,
     pub(crate) pair_revision: u64,
-    /// Collapsed root branches in the sidebar, shared with the phone drawer.
-    pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
     pub cancelling_runs: HashSet<RunId>,
     /// Unified keyed store for workspace-synced and local text edit buffers.
@@ -309,7 +307,6 @@ impl RuneShellState {
             setup_revision: 0,
             pair_scope: None,
             pair_revision: 0,
-            collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             edit_buffers: EditBuffers::default(),
             local_plugin_ui: HashMap::new(),
@@ -1886,11 +1883,6 @@ impl RuneShellState {
                             request: None,
                         },
                     );
-                }
-            }
-            ShellAction::ToggleRunTree(id) => {
-                if !self.collapsed_run_trees.remove(&id) {
-                    self.collapsed_run_trees.insert(id);
                 }
             }
             ShellAction::ToggleInspectorEvents => {
