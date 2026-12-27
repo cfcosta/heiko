@@ -1156,6 +1156,8 @@ struct Machine {
     first_start: usize,
     /// Whether the run's current start is a resumed one.
     resumed: bool,
+    /// A rejected resume must leave the last stored run intact.
+    preserved: Option<(RunRecord, Vec<Entry>)>,
     /// Requests the model had when the person cancelled.
     cancelled_at: Option<usize>,
     seen: Seen,
@@ -1241,6 +1243,7 @@ impl Machine {
             ended: None,
             first_start: 0,
             resumed: false,
+            preserved: None,
             cancelled_at: None,
             seen: Seen::Ended,
             model,
@@ -1338,8 +1341,46 @@ impl Machine {
         self.model.armed = Some(after);
     }
 
+    /// The input is the first write. Only a committed input may replace
+    /// the previous completion or announce a new session.
+    fn start_again(&mut self, resume: bool) {
+        self.preserved = (resume && self.model.armed == Some(0)).then(|| {
+            let record = self
+                .rt
+                .block_on(self.store.inner.run(&self.run.0))
+                .unwrap()
+                .expect("previous completion");
+            assert!(record.completion.is_some());
+            let timeline = self
+                .rt
+                .block_on(self.store.inner.timeline(&self.run.0))
+                .unwrap();
+            (record, timeline)
+        });
+        self.inputs += 1;
+        if !resume {
+            self.first_start = self.world.lock().unwrap().starts.len();
+        }
+        let (run, control, outcome) = Self::launch(
+            &self.rt,
+            &self.agent,
+            &self.store,
+            resume.then_some(&self.run),
+            self.inputs,
+        );
+        self.run = run;
+        self.control = control;
+        self.outcome = Some(outcome);
+        self.ended = None;
+        self.resumed = resume;
+        self.cancelled_at = None;
+        self.model.start(resume);
+        self.settle();
+    }
+
     /// Every invariant, for a regression that drives the machine by hand.
     fn check(&self, tc: &TestCase) {
+        self.an_ended_run_is_not_running(tc.clone());
         self.the_run_is_where_the_model_says(tc.clone());
         self.every_steer_is_read_once_or_left_unread(tc.clone());
         self.every_request_is_valid_for_the_provider(tc.clone());
@@ -1716,25 +1757,7 @@ impl Machine {
             tc.reject();
         };
         let resume = end != End::Store && tc.draw(gs::booleans());
-        self.inputs += 1;
-        if !resume {
-            self.first_start = self.world.lock().unwrap().starts.len();
-        }
-        let (run, control, outcome) = Self::launch(
-            &self.rt,
-            &self.agent,
-            &self.store,
-            resume.then_some(&self.run),
-            self.inputs,
-        );
-        self.run = run;
-        self.control = control;
-        self.outcome = Some(outcome);
-        self.ended = None;
-        self.resumed = resume;
-        self.cancelled_at = None;
-        self.model.start(resume);
-        self.settle();
+        self.start_again(resume);
     }
 
     /// The person writes again once the run ended, but its model cannot
@@ -1815,9 +1838,8 @@ impl Machine {
         );
     }
 
-    /// A run that ended is not `running` in the store, however it ended:
-    /// one a store write failed is `failed`, so it can be resumed and
-    /// compacted, not only after the next start of the app.
+    /// A store failure ends a committed run as failed. A resume rejected
+    /// on its initial write must preserve the preceding run in full.
     #[invariant(always_run)]
     fn an_ended_run_is_not_running(&self, _tc: TestCase) {
         let Phase::Ended(end) = self.model.phase else {
@@ -1828,6 +1850,25 @@ impl Machine {
             .block_on(self.store.inner.run(&self.run.0))
             .unwrap()
             .expect("the run is stored");
+        if let Some((before, timeline)) = &self.preserved {
+            assert_eq!(end, End::Store);
+            assert_eq!(
+                &record, before,
+                "uncommitted resume replaced a stored completion"
+            );
+            assert_eq!(
+                &self
+                    .rt
+                    .block_on(self.store.inner.timeline(&self.run.0))
+                    .unwrap(),
+                timeline
+            );
+            assert!(
+                self.events().is_empty(),
+                "uncommitted resume leaked events"
+            );
+            return;
+        }
         assert!(
             matches!(
                 (end, &record.completion),
@@ -2072,6 +2113,16 @@ pub fn regressions(
     driver: Arc<dyn Loop>,
     make_store: impl Fn() -> Store + Send + Sync,
 ) {
+    // Cancel the stream, then fail the first write on resume. The old
+    // completion still belongs to the saved timeline. No new inference
+    // may escape the failing start.
+    regression(&driver, &make_store, 1, |machine, tc| {
+        machine.the_person_cancels(tc.clone());
+        machine.check(tc);
+        machine.arm(0);
+        machine.start_again(true);
+        machine.check(tc);
+    });
     // A steer cuts a response short, and its write fails: the run had
     // announced that it read the steer (`Steered`) before storing it, so
     // the host took it off the unread messages it hands on, and the
