@@ -250,6 +250,36 @@ impl FakeOpenAi {
         });
     }
 
+    /// Drive a loopback client alongside its server. Dropping this future
+    /// releases the listener and every in-flight connection, even on panic.
+    pub async fn with_local<F, T>(&self, run: F) -> T::Output
+    where
+        F: FnOnce(LocalConnector) -> T,
+        T: std::future::Future,
+    {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind loopback");
+        let client = run(LocalConnector(listener.local_addr().unwrap()));
+        tokio::pin!(client);
+        let mut peers = futures_util::stream::FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                output = &mut client => return output,
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted.expect("accept loopback client");
+                    let connection = {
+                        let mut state = self.state();
+                        state.connections += 1;
+                        state.connections
+                    };
+                    peers.push(self.clone().accept(connection, stream));
+                }
+                _ = peers.next(), if !peers.is_empty() => {}
+            }
+        }
+    }
+
     /// Serves on a local TCP port, on a thread of its own, for tests that
     /// run heiko on a real runtime. Returns the address; connect to it with
     /// [`LocalConnector`].

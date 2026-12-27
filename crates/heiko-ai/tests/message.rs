@@ -123,3 +123,28 @@ fn pi_user_and_tool_result_shapes() {
         assert_eq!(serde_json::to_value(&message).unwrap(), pi);
     }
 }
+
+#[test]
+fn combined_usage_preserves_only_complete_reasoning_counts() {
+    use heiko_ai::message::Usage;
+    let output = |count, reasoning| Usage {
+        output: count,
+        reasoning,
+        total_tokens: count,
+        ..Usage::default()
+    };
+    let mut total = Usage::default();
+    total += &output(0, None);
+    assert_eq!(total.reasoning, None);
+    total += &output(1, Some(0));
+    assert_eq!(total.reasoning, Some(0));
+    total += &output(7, Some(3));
+    total += &output(0, None);
+    total += &output(2, Some(1));
+    assert_eq!(total, output(10, Some(4)));
+    total += &output(2, None);
+    total += &output(1, Some(1));
+    assert_eq!(total, output(13, None));
+    total += &output(u64::MAX, Some(1));
+    assert_eq!(total, output(u64::MAX, None));
+}

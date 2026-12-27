@@ -379,15 +379,23 @@ pub struct Usage {
     pub cost: UsageCost,
 }
 
-/// Adds another usage, field by field, cost included. `reasoning`, a
-/// subset of `output` some responses report, is left alone.
+/// Sum optional reasoning only when every response with output reported
+/// it. Empty usage (including the initial accumulator) is neutral.
+/// Reasoning is already part of output and never increases the bill.
 impl std::ops::AddAssign<&Usage> for Usage {
     fn add_assign(&mut self, other: &Usage) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
-        self.total_tokens += other.total_tokens;
+        self.reasoning = match (self.reasoning, other.reasoning) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            (None, known) if self.output == 0 => known,
+            (known, None) if other.output == 0 => known,
+            _ => None,
+        };
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.total_tokens =
+            self.total_tokens.saturating_add(other.total_tokens);
         self.cost.input += other.cost.input;
         self.cost.output += other.cost.output;
         self.cost.cache_read += other.cost.cache_read;
