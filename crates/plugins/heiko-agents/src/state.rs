@@ -27,6 +27,8 @@ use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
+    /// Selection and a rejected candidate's notification commit together.
+    pub(crate) definition: crate::registry::Selection,
     /// Events waiting for a turn, oldest first.
     pub queue: Vec<Event>,
     /// Each schedule's next due time, by trigger.

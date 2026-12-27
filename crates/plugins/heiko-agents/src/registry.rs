@@ -99,23 +99,36 @@ pub struct Read {
     pub purpose: String,
 }
 
-/// What the registry keeps of each agent across restarts: its live
-/// version, and the last failing version it told it about.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Kept {
-    live: Option<String>,
-    told: Option<String>,
+/// The last attempt and, after rejection, the revision still in use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Selection {
+    #[default]
+    Empty,
+    Live(String),
+    Rejected {
+        candidate: String,
+        live: Option<String>,
+    },
 }
 
-/// The agents' versions. Clones share them.
+impl Selection {
+    fn live(&self) -> Option<&str> {
+        match self {
+            Self::Live(commit) => Some(commit),
+            Self::Rejected { live, .. } => live.as_deref(),
+            Self::Empty => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Registry(Arc<Shared>);
 
 struct Shared {
     /// Where the agents' repositories are: one directory each.
     root: PathBuf,
-    /// Where [`Kept`] is kept.
-    kept_path: PathBuf,
+    store: Arc<crate::state::Store>,
     /// Repository operations provided via `heiko.vcs` (ADR 0069).
     vcs: std::sync::OnceLock<Arc<dyn Vcs>>,
     /// Luau package compilation/evaluation provided via `heiko.luau-packages`
@@ -126,27 +139,17 @@ struct Shared {
     repos: std::sync::Mutex<BTreeMap<String, Arc<dyn Repository>>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
-    /// Tells an agent a version of it failed: an event for its queue.
-    failed: Tell,
 }
 
-/// What hands an agent, by name, an event to hear.
-type Tell = Box<dyn Fn(&str, Event) + Send + Sync>;
-
 impl Registry {
-    /// A registry of the agents under `root`, opened through `vcs` and
-    /// compiled through `luau`, keeping what it must across restarts at
-    /// `kept`. `refresh` redraws the catalog; `failed` takes the event
-    /// an agent hears when a version of it fails. Empty until it reads
-    /// the agents' trunks.
+    /// Load candidate definitions and record activation in each inbox.
     pub fn at(
         root: PathBuf,
-        kept: PathBuf,
+        store: Arc<crate::state::Store>,
         vcs: Option<Arc<dyn Vcs>>,
         luau: Option<Arc<dyn LuauPackages>>,
         clock: Arc<dyn Clock>,
         refresh: impl Fn() + Send + Sync + 'static,
-        failed: impl Fn(&str, Event) + Send + Sync + 'static,
     ) -> Self {
         let cell = std::sync::OnceLock::new();
         if let Some(vcs) = vcs {
@@ -158,14 +161,13 @@ impl Registry {
         }
         Self(Arc::new(Shared {
             root,
-            kept_path: kept,
+            store,
             vcs: cell,
             luau: luau_cell,
             clock,
             agents: std::sync::RwLock::default(),
             repos: std::sync::Mutex::default(),
             refresh: Box::new(refresh),
-            failed: Box::new(failed),
         }))
     }
 
@@ -277,8 +279,6 @@ impl Registry {
     /// tells the agent if it does not, and redraws the catalog.
     pub async fn reload(&self, name: &str, repo: &dyn Repository, trunk: &str) {
         let tried = try_commit(name, repo, trunk, self.0.luau.get()).await;
-        let mut kept = read_kept(&self.0.kept_path).await;
-        let mut agent_kept = kept.get(name).cloned().unwrap_or_default();
         let mut read = self
             .0
             .agents
@@ -287,67 +287,82 @@ impl Registry {
             .get(name)
             .cloned()
             .unwrap_or_default();
-        read.trunk = Some(trunk.to_owned());
-        read.purpose = tried.purpose.clone();
-        let Some(version) = tried.version else {
-            // No `src/agent.luau` yet: nothing wakes it, and nothing is wrong.
-            read.live = None;
-            read.error = None;
-            self.0
-                .agents
-                .write()
-                .expect("not poisoned")
-                .insert(name.to_owned(), read);
-            (self.0.refresh)();
-            return;
-        };
-        match tried.live {
-            Some(live) => {
-                if !live.declared.description.is_empty() {
-                    read.purpose = live.declared.description.clone();
-                }
-                agent_kept.live = Some(live.commit.clone());
-                read.live = Some(live);
-                read.error = None;
-            }
-            None => {
-                // The version before stays; after a restart, it is read
-                // from the commit kept.
-                if read.live.is_none()
-                    && let Some(commit) = agent_kept.live.clone()
-                    && commit != trunk
-                {
-                    let earlier =
-                        try_commit(name, repo, &commit, self.0.luau.get())
-                            .await;
-                    if let (Some(version), Some(live)) =
-                        (earlier.version, earlier.live)
-                    {
-                        add_version(&mut read.versions, version);
-                        read.live = Some(live);
+        let selection = self
+            .0
+            .store
+            .update(name, |kept| {
+                match (&tried.version, &tried.live) {
+                    (None, _) => kept.definition = Selection::Empty,
+                    (_, Some(live)) => {
+                        kept.definition = Selection::Live(live.commit.clone())
+                    }
+                    (Some(version), None) => {
+                        let rejected = Selection::Rejected {
+                            candidate: version.commit.clone(),
+                            live: kept.definition.live().map(str::to_owned),
+                        };
+                        if kept.definition != rejected {
+                            kept.enqueue(failure_event(
+                                version,
+                                self.0.clock.now(),
+                            ));
+                            kept.definition = rejected;
+                        }
                     }
                 }
-                read.error = read
-                    .live
-                    .is_none()
-                    .then(|| version.error.clone())
-                    .flatten();
-                if agent_kept.told.as_deref() != Some(trunk) {
-                    agent_kept.told = Some(trunk.to_owned());
-                    (self.0.failed)(
-                        name,
-                        failure_event(&version, self.0.clock.now()),
-                    );
-                }
+                kept.definition.clone()
+            })
+            .await;
+        let selection = match selection {
+            Ok(selection) => selection,
+            Err(error) => {
+                // Leave the trunk unseen. The next scan retries this candidate.
+                read.trunk = None;
+                read.error = Some(format!("cannot save definition: {error:#}"));
+                self.show(name, read);
+                return;
             }
+        };
+        read.trunk = Some(trunk.to_owned());
+        read.purpose = tried.purpose;
+        read.live = match selection.live() {
+            None => None,
+            Some(commit) if commit == trunk => tried.live,
+            Some(commit)
+                if read.live.as_ref().is_some_and(|v| v.commit == commit) =>
+            {
+                read.live
+            }
+            Some(commit) => {
+                let earlier =
+                    try_commit(name, repo, commit, self.0.luau.get()).await;
+                if let Some(v) = earlier.version {
+                    add_version(&mut read.versions, v);
+                }
+                earlier.live
+            }
+        };
+        read.error = None;
+        if let Some(live) = &read.live {
+            if !live.declared.description.is_empty() {
+                read.purpose = live.declared.description.clone();
+            }
+        } else if let Some(version) = &tried.version {
+            read.error = version.error.clone();
         }
-        add_version(&mut read.versions, version);
-        let live = read.live.as_ref().map(|live| live.commit.clone());
+        if let Some(version) = tried.version {
+            add_version(&mut read.versions, version);
+        }
         for version in &mut read.versions {
-            version.live = live.as_deref() == Some(version.commit.as_str());
+            version.live = read
+                .live
+                .as_ref()
+                .is_some_and(|live| live.commit == version.commit);
         }
-        kept.insert(name.to_owned(), agent_kept);
-        write_kept(&self.0.kept_path, &kept).await;
+        self.show(name, read);
+    }
+
+    fn show(&self, name: &str, read: Read) {
         self.0
             .agents
             .write()
@@ -499,7 +514,7 @@ fn failure_event(version: &Version, at: i64) -> Event {
     Event {
         trigger: VERSION_TRIGGER.to_owned(),
         kind: Kind::Version,
-        id: format!("version:{}", short(&version.commit)),
+        id: format!("version:{}", version.commit),
         at,
         data: json!({
             "commit": version.commit,
@@ -509,11 +524,6 @@ fn failure_event(version: &Version, at: i64) -> Event {
             "live": "the version before stays live until this is fixed",
         }),
     }
-}
-
-/// A commit id as a person reads it.
-fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
 }
 
 /// `version` as the newest of `versions`, in place of the same commit
@@ -547,21 +557,6 @@ fn agent_dirs(root: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-async fn read_kept(path: &Path) -> BTreeMap<String, Kept> {
-    tokio::fs::read_to_string(path)
-        .await
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-async fn write_kept(path: &Path, kept: &BTreeMap<String, Kept>) {
-    let text = serde_json::to_string_pretty(kept).unwrap_or_default();
-    if let Err(error) = crate::write_atomic(path, &text).await {
-        eprintln!("{}: cannot keep the agents' versions: {error}", crate::NAME);
-    }
 }
 
 #[cfg(test)]

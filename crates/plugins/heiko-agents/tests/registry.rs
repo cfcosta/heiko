@@ -7,10 +7,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{path::Path, sync::Arc};
 
 use heiko_agents::{
     TriggerKind,
@@ -77,27 +74,23 @@ fn checkout(
     )
 }
 
-/// What a registry told agents, by agent.
-type Told = Arc<Mutex<Vec<(String, Event)>>>;
-
-/// A registry over `home`, and what it told agents.
-fn open(home: &Path) -> (Registry, Told) {
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let sink = told.clone();
+fn open(home: &Path) -> (Registry, Arc<heiko_agents::state::Store>) {
+    let store = Arc::new(heiko_agents::state::Store::at(home.join("state")));
     let registry = Registry::at(
         home.join("agents"),
-        home.join("versions.json"),
+        store.clone(),
         Some(Arc::new(JjVcs {
             identity: Identity::default(),
         })),
         Some(Arc::new(heiko_luau_plugins::LuauPackageRuntime)),
         Arc::new(FakeClock::new(1_000, 0)),
         || {},
-        move |agent, event| {
-            sink.lock().unwrap().push((agent.to_owned(), event));
-        },
     );
-    (registry, told)
+    (registry, store)
+}
+
+fn pending(store: &heiko_agents::state::Store) -> Vec<Event> {
+    block_on_io(store.read("greet", |kept| kept.queue.clone())).unwrap()
 }
 
 fn live_triggers(registry: &Registry) -> Vec<String> {
@@ -135,7 +128,7 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
             hint: None
         }
     );
-    assert!(told.lock().unwrap().is_empty());
+    assert!(pending(&told).is_empty());
 
     // Its tests fail: the version before stays live, and it hears why.
     let (v2, trunk2) = checkout(home.path(), 2, Some(HOURLY), Some(FAILING));
@@ -147,10 +140,9 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
     assert!(!read.versions[0].live);
     assert_eq!(read.versions[0].error.as_deref(), Some("1 test fails"));
     assert!(read.versions[1].live);
-    let events = told.lock().unwrap().clone();
+    let events = pending(&told);
     assert_eq!(events.len(), 1);
-    let (agent, event) = &events[0];
-    assert_eq!(agent, "greet");
+    let event = &events[0];
     assert_eq!(event.kind, Kind::Version);
     assert_eq!(event.trigger, VERSION_TRIGGER);
     assert_eq!(event.at, 1_000);
@@ -158,7 +150,7 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
 
     // Read again, it is not told again.
     block_on_io(registry.reload("greet", &v2, &trunk2));
-    assert_eq!(told.lock().unwrap().len(), 1);
+    assert_eq!(pending(&told).len(), 1);
 
     // A passing version takes over.
     let (v3, trunk3) = checkout(home.path(), 3, Some(HOURLY), Some(PASSING));
@@ -177,7 +169,7 @@ fn a_version_that_does_not_load_says_why() {
     let read = block_on_io(registry.agents())["greet"].clone();
     assert!(read.live.is_none());
     assert!(read.error.is_some(), "{read:?}");
-    assert_eq!(told.lock().unwrap().len(), 1);
+    assert_eq!(pending(&told).len(), 1);
 
     // Its name must be its repository's.
     let other = CheckoutRepo::init(
@@ -198,7 +190,7 @@ fn a_version_that_does_not_load_says_why() {
     // A restart does not tell it again about a version it heard of.
     let (restarted, told_again) = open(home.path());
     block_on_io(restarted.reload("greet", &v2, &trunk));
-    assert!(told_again.lock().unwrap().is_empty());
+    assert_eq!(pending(&told_again), pending(&told));
 }
 
 #[test]
@@ -212,7 +204,7 @@ fn an_agent_with_no_agent_luau_yet_is_waiting() {
     assert_eq!(read.error, None);
     assert!(read.versions.is_empty());
     assert_eq!(read.purpose, "Greets people.");
-    assert!(told.lock().unwrap().is_empty());
+    assert!(pending(&told).is_empty());
 }
 
 #[test]
@@ -244,4 +236,40 @@ fn a_scan_reads_every_agent_in_its_directory() {
     std::fs::remove_dir_all(agents.join("greet")).unwrap();
     block_on_io(registry.scan());
     assert!(block_on_io(registry.agents()).is_empty());
+}
+
+#[test]
+fn only_a_committed_selection_can_change_the_live_definition() {
+    let home = tempfile::tempdir().unwrap();
+    let (registry, store) = open(home.path());
+    let (original, initial) =
+        checkout(home.path(), 1, Some(EVENING), Some(PASSING));
+    block_on_io(registry.reload("greet", &original, &initial));
+    assert_eq!(live_triggers(&registry), ["evening", "hello"]);
+    let (update, candidate) =
+        checkout(home.path(), 2, Some(HOURLY), Some(PASSING));
+    let (bad, rejected) = checkout(home.path(), 3, Some(HOURLY), Some(FAILING));
+
+    let inbox = home.path().join("state/greet.json");
+    let saved = inbox.with_extension("backup");
+    std::fs::rename(&inbox, &saved).unwrap();
+    std::fs::create_dir(&inbox).unwrap();
+    block_on_io(registry.reload("greet", &update, &candidate));
+    assert_eq!(live_triggers(&registry), ["evening", "hello"]);
+    block_on_io(registry.reload("greet", &bad, &rejected));
+    assert!(pending(&store).is_empty());
+    std::fs::remove_dir(&inbox).unwrap();
+    std::fs::rename(&saved, &inbox).unwrap();
+
+    block_on_io(registry.reload("greet", &bad, &rejected));
+    assert_eq!(pending(&store).len(), 1);
+    block_on_io(store.update("greet", |kept| kept.queue.clear())).unwrap();
+    let (restarted, inboxes) = open(home.path());
+    block_on_io(restarted.reload("greet", &bad, &rejected));
+    assert!(
+        pending(&inboxes).is_empty(),
+        "a consumed report was sent twice"
+    );
+    block_on_io(restarted.reload("greet", &update, &candidate));
+    assert_eq!(live_triggers(&restarted), ["hourly"]);
 }

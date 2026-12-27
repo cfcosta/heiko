@@ -748,6 +748,12 @@ fn a_version_that_fails_is_heard_as_an_event() {
         Identity::default(),
     );
     block_on_io(f.agents.registry().reload("greet", &repo, &trunk));
+    // A restart here must see the failure, even before any clock tick.
+    let reopened = heiko_agents::state::Store::at(home.join("state/agents"));
+    let pending =
+        block_on_io(reopened.read("greet", |kept| kept.queue.clone())).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].data["commit"], trunk);
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting, "the version before is live");

@@ -424,6 +424,7 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
 fn an_agent_sees_what_still_waits_for_the_person() {
     let f = Fixture::new();
     assert!(block_on_io(f.agents.waiting("triage")).unwrap().is_empty());
+    let writes = f.agents.kept_writes();
     let (left, right) = block_on_io(async {
         tokio::join!(
             f.agents.ask("triage", "Quarantine it?", vec![]),
@@ -432,7 +433,7 @@ fn an_agent_sees_what_still_waits_for_the_person() {
     });
     let question = left.unwrap();
     assert_eq!(right.unwrap(), question);
-    assert_eq!(f.agents.kept_writes(), 1);
+    assert_eq!(f.agents.kept_writes() - writes, 1);
     block_on_io(f.agents.notify("triage", "Quarantine it?")).unwrap();
     let waiting = block_on_io(f.agents.waiting("triage")).unwrap();
     assert_eq!(waiting.len(), 2);
@@ -491,11 +492,19 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
 
 #[test]
 fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let path = f.home.path().join("state/agents/triage.json");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // The registry now opens an inbox when it selects the live definition.
+    // Corrupt the file while the host is closed.
+    f.agents = Agents::at(
+        f.home.path().to_owned(),
+        f.home.path().join("state"),
+        f.host.clone(),
+        f.clock.clone(),
+    );
     for broken in ["{", r#"{"other":"foreign data"}"#] {
         std::fs::write(&path, broken).unwrap();
+        block_on_io(f.agents.registry().scan());
         assert!(
             block_on_io(f.agents.notify("triage", "Do not lose the inbox"))
                 .is_err()

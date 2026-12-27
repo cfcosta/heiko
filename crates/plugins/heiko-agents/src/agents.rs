@@ -31,10 +31,7 @@ use heiko_ui_plugin::{
     luau::long_string,
 };
 use serde_json::{Value, json};
-use tokio::{
-    sync::{Mutex, mpsc},
-    task::JoinSet,
-};
+use tokio::{sync::Mutex, task::JoinSet};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
@@ -99,11 +96,9 @@ struct Inner {
     registry: Registry,
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
-    store: Store,
+    store: Arc<Store>,
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
-    /// What the registry tells agents: their versions that failed.
-    told: std::sync::Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
     /// The polls going now, by agent and trigger.
     polling: Jobs<(String, String)>,
     /// The polls' tasks.
@@ -249,18 +244,15 @@ impl Agents {
         bwrap: Result<PathBuf, String>,
     ) -> Self {
         let root = data.join(ROOT);
-        let (tell, told) = mpsc::unbounded_channel();
+        let store = Arc::new(Store::at(dir.join("agents")));
         let refresher = env.clone();
         let registry = Registry::at(
             root.clone(),
-            dir.join("versions.json"),
+            store.clone(),
             env.vcs(),
             env.luau_packages(),
             clock.clone(),
             move || refresher.refresh(),
-            move |agent, event| {
-                let _ = tell.send((agent.to_owned(), event));
-            },
         );
         let shutdown = CancellationToken::new();
         Self(
@@ -270,9 +262,8 @@ impl Agents {
                 registry,
                 env,
                 clock,
-                store: Store::at(dir.join("agents")),
+                store,
                 used: std::sync::Mutex::default(),
-                told: std::sync::Mutex::new(told),
                 polling: Jobs::default(),
                 tasks: Mutex::default(),
                 homes: dir.join("homes"),
@@ -354,23 +345,6 @@ impl Agents {
 
     async fn dispatch(&self, ticks: &mut JoinSet<()>) {
         let now = self.0.clock.now();
-        let mut changed = false;
-        let told: Vec<(String, Event)> = {
-            let mut told = self.0.told.lock().expect("not poisoned");
-            std::iter::from_fn(|| told.try_recv().ok()).collect()
-        };
-        for (agent, event) in told {
-            if let Err(e) = self
-                .0
-                .store
-                .update(&agent, |kept| kept.enqueue(event))
-                .await
-            {
-                eprintln!("{NAME}: {e:#}");
-            } else {
-                changed = true;
-            }
-        }
         // Let go of the polls that ended.
         {
             let mut tasks = self.0.tasks.lock().await;
@@ -388,9 +362,6 @@ impl Agents {
                     Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
                 }
             });
-        }
-        if changed {
-            self.0.env.refresh();
         }
     }
 
