@@ -1184,7 +1184,7 @@ mod tests {
                         "resumed",
                         HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            model: ModelChoice::new("gpt-6", Effort::High),
+                            model: ModelChoice::new("gpt-6", Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High)),
                             input: Input::Person {
                                 prompt: format!("follow-up {step}"),
                                 pictures: vec![Picture {
@@ -1401,7 +1401,7 @@ mod tests {
                     } else {
                         delta.set_model_default(
                             "coder",
-                            ModelChoice::new("gpt-6-mini", Effort::Medium),
+                            ModelChoice::new("gpt-6-mini", Effort::default()),
                             remote_rep,
                             stamp,
                         );
@@ -1586,7 +1586,12 @@ mod tests {
             "resume r1",
             HostUpdate::Resumed(Box::new(Resumption {
                 run: r1.clone(),
-                model: ModelChoice::new("gpt-6", Effort::High),
+                model: ModelChoice::new(
+                    "gpt-6",
+                    Effort::Exact(
+                        heiko_ai::responses::request::ReasoningEffort::High,
+                    ),
+                ),
                 input: Input::Person {
                     prompt: "next turn".into(),
                     pictures: Vec::new(),

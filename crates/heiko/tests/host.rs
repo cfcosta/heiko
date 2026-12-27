@@ -666,7 +666,13 @@ fn models_follow_the_sign_in_and_settings_persist() {
     // No settings yet: coder runs on the model the host was given.
     assert_eq!(models.default_for("coder").model, "gpt-6-luna");
     let mut settings = models.settings.clone();
-    settings.set_default("coder", ModelChoice::new("gpt-6-astra", Effort::Low));
+    settings.set_default(
+        "coder",
+        ModelChoice::new(
+            "gpt-6-astra",
+            Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
+        ),
+    );
     settings.set_hidden("gpt-5.6-terra", true);
     host.block_on(host.save_settings(settings.clone())).unwrap();
     drop(host);
@@ -896,7 +902,10 @@ fn an_effort_the_model_does_not_take_runs_at_auto() {
     let host = host
         .with_provider(std::sync::Arc::new(Offers(vec![offered("gpt-5.5")])));
     // gpt-5.5 stops at xhigh; the API would reject max.
-    let max = ModelChoice::new("gpt-5.5", Effort::Max);
+    let max = ModelChoice::new(
+        "gpt-5.5",
+        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Max),
+    );
     let run = host
         .block_on(host.start("rename a variable", &max, REPO))
         .unwrap();
@@ -2187,7 +2196,10 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     let before = host.block_on(store.run(&id.0)).unwrap().unwrap();
     let choice = host.choice_of(&id);
-    let retry = ModelChoice::new("different-model", Effort::High);
+    let retry = ModelChoice::new(
+        "different-model",
+        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High),
+    );
     let result = host.block_on(host.resume(&id, "try once", &retry));
     assert!(result.is_err());
     assert_eq!(faulty.injected_faults(), 1);

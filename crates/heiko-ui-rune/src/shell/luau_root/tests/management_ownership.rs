@@ -22,7 +22,7 @@ fn management_catalog(digest: &str) -> Catalog {
         "coder",
         ModelChoice::new(
             "model-to-keep",
-            heiko_ui_state::models::Effort::Medium,
+            heiko_ui_state::models::Effort::default(),
         ),
     );
     catalog.plugin_data.insert(

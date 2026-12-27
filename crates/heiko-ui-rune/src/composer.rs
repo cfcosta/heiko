@@ -470,12 +470,13 @@ fn draw_composer(
 
     if s.composer_popover.is(ComposerPopover::Effort) {
         let mut picker = popover_box("effort-picker-popover", None, t);
-        let efforts = [
-            heiko_ui_state::models::Effort::Low,
-            heiko_ui_state::models::Effort::Medium,
-            heiko_ui_state::models::Effort::High,
-            heiko_ui_state::models::Effort::Max,
-        ];
+        let efforts = s.with_workspace(|ws| {
+            let catalog = &ws.synced.catalog;
+            let choice = catalog
+                .models
+                .default_for(crate::state::default_agent(catalog));
+            catalog.models.efforts(&choice.model)
+        });
         for effort in efforts {
             let active = s.selected_effort == effort;
             let label = effort.label();

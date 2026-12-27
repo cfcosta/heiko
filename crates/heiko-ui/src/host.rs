@@ -1800,7 +1800,7 @@ impl Host {
     /// The model `run` last ran on.
     pub fn choice_of(&self, run: &RunId) -> ModelChoice {
         self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::Medium)
+            ModelChoice::new(self.default_model(), Effort::default())
         })
     }
 

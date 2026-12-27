@@ -31,7 +31,6 @@ use super::{
     collect_plugin_commands,
     compute_draft_version,
     ime_or_menu_owns_enter,
-    offered_efforts,
 };
 use crate::{
     RuneShellState,
@@ -408,7 +407,7 @@ fn capture_composer_media(
 }
 
 fn capture_composer_model(state: &RuneShellState) -> ComposerModelState {
-    let (models, model_label) = state.with_workspace(|ws| {
+    let (models, model_label, offered) = state.with_workspace(|ws| {
         let catalog = &ws.synced.catalog;
         let active_model = catalog
             .models
@@ -440,21 +439,21 @@ fn capture_composer_model(state: &RuneShellState) -> ComposerModelState {
             .or_else(|| catalog.models.options.first())
             .map(|option| option.id.clone())
             .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned());
-        (models, model_label)
+        let offered = catalog.models.efforts(&model_label);
+        (models, model_label, offered)
     });
 
-    let efforts: Vec<ComposerEffortOption> =
-        offered_efforts(state, &model_label)
-            .into_iter()
-            .map(|effort| {
-                let label = effort.label();
-                ComposerEffortOption {
-                    id: label,
-                    label,
-                    active: state.selected_effort == effort,
-                }
-            })
-            .collect();
+    let efforts: Vec<ComposerEffortOption> = offered
+        .into_iter()
+        .map(|effort| {
+            let label = effort.label();
+            ComposerEffortOption {
+                id: label,
+                label,
+                active: state.selected_effort == effort,
+            }
+        })
+        .collect();
     let effort_label = state.selected_effort.label().to_owned();
 
     let speeds: Vec<ComposerSpeedOption> = state

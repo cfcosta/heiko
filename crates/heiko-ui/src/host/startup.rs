@@ -23,7 +23,7 @@ impl Host {
             anyhow::bail!("{} was not cut off by heiko closing", run.0);
         }
         let choice = self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(record.model.clone(), Effort::Medium)
+            ModelChoice::new(record.model.clone(), Effort::default())
         });
         self.resume_by_heiko(run, CUT_OFF, &choice).await
     }

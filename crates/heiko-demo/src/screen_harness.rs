@@ -1383,7 +1383,7 @@ fn build_seeded_catalog(
                 &agent,
                 heiko_ui_state::models::ModelChoice::new(
                     default_id,
-                    heiko_ui_state::models::Effort::Medium,
+                    heiko_ui_state::models::Effort::default(),
                 ),
             );
         }

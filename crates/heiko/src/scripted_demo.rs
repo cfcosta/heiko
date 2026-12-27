@@ -316,7 +316,7 @@ fn catalog_from_spec(spec: &Value) -> Catalog {
             let agent = catalog.agent.clone();
             catalog.models.settings.set_default(
                 &agent,
-                ModelChoice::new(default_id, Effort::Medium),
+                ModelChoice::new(default_id, Effort::default()),
             );
         }
     }

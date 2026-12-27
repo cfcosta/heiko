@@ -52,15 +52,7 @@ t.screen("slash commands popover opens on slash and applies /models and /goal", 
 	app:assert_layout_clean()
 end)
 
-t.screen("composer effort picker defaults to medium, omits auto, and carries selection into NewRun", function(app)
-	local function assert_absent(id)
-		for _, el in ipairs(app:elements()) do
-			if el.id == id then
-				error("expected element " .. id .. " to be absent")
-			end
-		end
-	end
-
+t.screen("composer offers automatic and explicit reasoning and carries the selection into NewRun", function(app)
 	app:desktop()
 	app:open("new-run")
 	app:take_events()
@@ -69,7 +61,7 @@ t.screen("composer effort picker defaults to medium, omits auto, and carries sel
 	app:assert_text("medium")
 	app:click("composer-effort-picker")
 	app:assert_visible("effort-picker-popover")
-	assert_absent("pick-effort-auto")
+	app:assert_visible("pick-effort-auto")
 	app:assert_visible("pick-effort-low")
 	app:assert_visible("pick-effort-medium")
 	app:assert_visible("pick-effort-high")

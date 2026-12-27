@@ -1516,10 +1516,10 @@ mod tests {
             projects: vec![Project::new("project", "Project", [])],
             ..Catalog::default()
         };
-        catalog
-            .models
-            .settings
-            .set_default("coder", ModelChoice::new("before", Effort::Medium));
+        catalog.models.settings.set_default(
+            "coder",
+            ModelChoice::new("before", Effort::default()),
+        );
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
         install_default_root(&mut state);
         for id in ["a", "b"] {

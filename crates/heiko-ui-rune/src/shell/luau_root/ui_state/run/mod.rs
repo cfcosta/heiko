@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
     wire::{Built, Layout, View as WireView, ViewKey},
 };
 use heiko_ui_state::{
-    models::{Effort, ModelChoice},
+    models::ModelChoice,
     plugins::registry,
     view::{Item, RunView},
     workspace::headless::HeadlessWorkspace,
@@ -39,9 +39,6 @@ pub(crate) const TRANSCRIPT_LIST_KEY: &str = "run-transcript";
 pub(crate) const COMPOSER_INPUT_KEY: &str = "composer-input";
 pub(crate) const DETAILS_SECTION: &str = "details";
 pub(crate) const MAX_INSPECTOR_PANELS: usize = 8;
-
-const COMPOSER_EFFORTS: [Effort; 4] =
-    [Effort::Low, Effort::Medium, Effort::High, Effort::Max];
 
 /// Populates all Run, Transcript, Inspector, and Composer keys on
 /// `window.state`.
@@ -129,33 +126,6 @@ pub(crate) fn ime_or_menu_owns_enter(state: &RuneShellState) -> bool {
     state.composer.is_composing()
         || state.composer_popover.is_open()
         || !state.slash_suggestions().is_empty()
-}
-
-pub(crate) fn offered_efforts(
-    state: &RuneShellState,
-    model_id: &str,
-) -> Vec<Effort> {
-    let declared = state.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .models
-            .find(model_id)
-            .map(|option| option.efforts.clone())
-            .unwrap_or_default()
-    });
-    if declared.is_empty() {
-        return COMPOSER_EFFORTS.to_vec();
-    }
-    let allowed: Vec<Effort> = declared.into_iter().map(Effort::of).collect();
-    let filtered: Vec<Effort> = COMPOSER_EFFORTS
-        .into_iter()
-        .filter(|effort| allowed.contains(effort))
-        .collect();
-    if filtered.is_empty() {
-        COMPOSER_EFFORTS.to_vec()
-    } else {
-        filtered
-    }
 }
 
 pub(crate) fn canonical_command_name(raw: &str) -> String {

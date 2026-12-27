@@ -33,7 +33,7 @@ pub(crate) use heiko_ui_shell::{
     inbox_plugin_resolution_id,
 };
 use heiko_ui_state::{
-    models::{Effort, ModelChoice, Speed},
+    models::{ModelChoice, Speed},
     route::Route,
     run_display::RunDisplay,
     update::HostUpdate,
@@ -277,7 +277,7 @@ impl RuneShellState {
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             slash_suggestions_dismissed: false,
-            selected_effort: heiko_ui_state::models::Effort::Medium,
+            selected_effort: heiko_ui_state::models::Effort::default(),
             selected_speed: Speed::Standard,
             inspector_events_open: false,
             transcript_selected: None,
@@ -916,10 +916,7 @@ impl RuneShellState {
             .catalog
             .models
             .default_for(default_agent(&ws.synced.catalog));
-        self.selected_effort = match default_choice.effort {
-            Effort::Auto => Effort::Medium,
-            effort => effort,
-        };
+        self.selected_effort = default_choice.effort;
         self.selected_speed = default_choice.speed;
         self.cancelling_runs.retain(|run_id| {
             ws.synced

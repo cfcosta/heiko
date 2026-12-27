@@ -843,7 +843,7 @@ fn default_model_for_ws(
                 .first()
                 .map(|o| o.id.clone())
                 .unwrap_or_default(),
-            Effort::Medium,
+            Effort::default(),
         )
     } else {
         choice

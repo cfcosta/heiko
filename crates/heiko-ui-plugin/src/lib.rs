@@ -29,6 +29,7 @@
 
 pub mod agents;
 pub mod app;
+pub mod choice;
 pub mod client_surface;
 pub mod declare;
 pub mod forge;

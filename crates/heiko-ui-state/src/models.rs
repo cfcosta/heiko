@@ -8,180 +8,13 @@
 //! takes it from there.
 
 use heiko_ai::responses::request::ReasoningEffort;
-pub use heiko_ai::responses::request::Speed;
-use serde::{Deserialize, Serialize};
-
-/// The reasoning effort a run asks for.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    /// The model's default, or what a reasoning plugin picks.
-    #[n(0)]
-    Auto,
-    #[n(1)]
-    None,
-    #[n(2)]
-    Minimal,
-    #[n(3)]
-    Low,
-    #[default]
-    #[n(4)]
-    Medium,
-    #[n(5)]
-    High,
-    #[n(6)]
-    Xhigh,
-    #[n(7)]
-    Max,
-}
-
-impl Effort {
-    pub fn label(self) -> &'static str {
-        match self.reasoning() {
-            Some(effort) => effort.as_str(),
-            None => "auto",
-        }
-    }
-
-    /// The effort to send, or `None` to leave it to the model.
-    pub fn reasoning(self) -> Option<ReasoningEffort> {
-        match self {
-            Self::Auto => None,
-            Self::None => Some(ReasoningEffort::None),
-            Self::Minimal => Some(ReasoningEffort::Minimal),
-            Self::Low => Some(ReasoningEffort::Low),
-            Self::Medium => Some(ReasoningEffort::Medium),
-            Self::High => Some(ReasoningEffort::High),
-            Self::Xhigh => Some(ReasoningEffort::Xhigh),
-            Self::Max => Some(ReasoningEffort::Max),
-        }
-    }
-
-    pub fn of(effort: ReasoningEffort) -> Self {
-        match effort {
-            ReasoningEffort::None => Self::None,
-            ReasoningEffort::Minimal => Self::Minimal,
-            ReasoningEffort::Low => Self::Low,
-            ReasoningEffort::Medium => Self::Medium,
-            ReasoningEffort::High => Self::High,
-            ReasoningEffort::Xhigh => Self::Xhigh,
-            ReasoningEffort::Max => Self::Max,
-        }
-    }
-
-    /// What a model that takes `efforts` can run at: auto, then those,
-    /// lowest first. Only auto when it takes none.
-    pub fn offered(efforts: &[ReasoningEffort]) -> Vec<Self> {
-        std::iter::once(Self::Auto)
-            .chain(efforts.iter().copied().map(Self::of))
-            .collect()
-    }
-
-    /// The effort named `label`, as [`Self::label`] spells it.
-    pub fn parse(label: &str) -> Option<Self> {
-        match label {
-            "auto" => Some(Self::Auto),
-            _ => ReasoningEffort::parse(label).map(Self::of),
-        }
-    }
-}
-
-/// Backwards-compatible deserializer for [`ModelChoice::effort`]: treats
-/// missing, `null`, or legacy `"auto"` values as [`Effort::Medium`].
-fn deserialize_effort_compat<'de, D>(
-    deserializer: D,
-) -> Result<Effort, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    match Option::<Effort>::deserialize(deserializer)? {
-        None | Some(Effort::Auto) => Ok(Effort::Medium),
-        Some(effort) => Ok(effort),
-    }
-}
-
-/// A model, reasoning effort, and generation speed.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct ModelChoice {
-    #[n(0)]
-    pub model: String,
-    #[n(1)]
-    #[serde(default, deserialize_with = "deserialize_effort_compat")]
-    pub effort: Effort,
-    #[n(2)]
-    #[serde(default, skip_serializing_if = "Speed::is_standard")]
-    pub speed: Speed,
-}
-
-impl ModelChoice {
-    pub fn new(model: impl Into<String>, effort: Effort) -> Self {
-        Self {
-            model: model.into(),
-            effort,
-            speed: Speed::Standard,
-        }
-    }
-
-    pub fn with_speed(mut self, speed: Speed) -> Self {
-        self.speed = speed;
-        self
-    }
-
-    /// The same choice, at auto when the model, which takes `efforts`,
-    /// does not take its effort: a switch of model, or a saved default,
-    /// can leave one the API would reject.
-    pub fn fitted(self, efforts: &[ReasoningEffort]) -> Self {
-        if Effort::offered(efforts).contains(&self.effort) {
-            self
-        } else {
-            Self {
-                effort: Effort::Auto,
-                ..self
-            }
-        }
-    }
-
-    /// `gpt-6.1-sol · auto`.
-    pub fn label(&self) -> String {
-        format!("{} · {}", self.model, self.effort.label())
-    }
-}
-
-/// No model named, at medium effort: the provider's first model, once
-/// [`Models::fit`] reads it.
-impl Default for ModelChoice {
-    fn default() -> Self {
-        Self::new(String::new(), Effort::Medium)
-    }
-}
-
+pub use heiko_ui_plugin::choice::{Effort, ModelChoice, Speed};
 /// One model the picker can offer: the provider's (ADR 0045).
 pub use heiko_ui_plugin::{
     model::{InferPlugin, PluginModelPolicy},
     provider::ModelOption,
 };
+use serde::{Deserialize, Serialize};
 
 /// App-level model used by background tasks and plugins that declare
 /// `uses.infer = true` (when not overridden per plugin).
@@ -855,7 +688,7 @@ mod tests {
         let efforts = || {
             gs::sampled_from(
                 std::iter::once(Effort::Auto)
-                    .chain(ReasoningEffort::ALL.into_iter().map(Effort::of))
+                    .chain(ReasoningEffort::ALL.into_iter().map(Effort::Exact))
                     .collect::<Vec<_>>(),
             )
             .print_as_debug()
@@ -1007,9 +840,15 @@ mod tests {
             }],
             ..Models::default()
         };
-        models
-            .settings
-            .set_default("coder", ModelChoice::new("cli/one", Effort::Low));
+        models.settings.set_default(
+            "coder",
+            ModelChoice::new(
+                "cli/one",
+                Effort::Exact(
+                    heiko_ai::responses::request::ReasoningEffort::Low,
+                ),
+            ),
+        );
         assert!(!models.admits_default("cli", "cli/one"));
         assert_eq!(models.find("cli/one"), None);
         assert_eq!(models.default_for("coder").model, "pro");
@@ -1043,8 +882,11 @@ mod tests {
 
     #[test]
     fn saved_speed_round_trips_and_is_only_effective_when_advertised() {
-        let choice =
-            ModelChoice::new("sol", Effort::Low).with_speed(Speed::Ultrafast);
+        let choice = ModelChoice::new(
+            "sol",
+            Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
+        )
+        .with_speed(Speed::Ultrafast);
         let mut settings = ModelSettings::default();
         settings.set_default("coder", choice.clone());
         let saved = serde_json::to_string(&settings).unwrap();
@@ -1070,43 +912,6 @@ mod tests {
         let legacy: ModelChoice =
             serde_json::from_str(r#"{"model":"sol","effort":"low"}"#).unwrap();
         assert_eq!(legacy.speed, Speed::Standard);
-    }
-
-    #[test]
-    fn effort_defaults_to_medium_and_migrates_legacy_auto_or_null() {
-        assert_eq!(Effort::default(), Effort::Medium);
-        assert_eq!(ModelChoice::default().effort, Effort::Medium);
-
-        let from_auto: ModelChoice =
-            serde_json::from_str(r#"{"model":"gpt-5.5","effort":"auto"}"#)
-                .unwrap();
-        assert_eq!(from_auto, ModelChoice::new("gpt-5.5", Effort::Medium));
-
-        let from_null: ModelChoice =
-            serde_json::from_str(r#"{"model":"gpt-5.5","effort":null}"#)
-                .unwrap();
-        assert_eq!(from_null, ModelChoice::new("gpt-5.5", Effort::Medium));
-
-        let from_missing: ModelChoice =
-            serde_json::from_str(r#"{"model":"gpt-5.5"}"#).unwrap();
-        assert_eq!(from_missing, ModelChoice::new("gpt-5.5", Effort::Medium));
-
-        let from_high: ModelChoice =
-            serde_json::from_str(r#"{"model":"gpt-5.5","effort":"high"}"#)
-                .unwrap();
-        assert_eq!(from_high, ModelChoice::new("gpt-5.5", Effort::High));
-
-        let legacy_settings: ModelSettings = serde_json::from_str(
-            r#"{"defaults":[["coder",{"model":"gpt-5.5","effort":"auto"}]]}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            legacy_settings.defaults,
-            vec![(
-                "coder".to_owned(),
-                ModelChoice::new("gpt-5.5", Effort::Medium)
-            )]
-        );
     }
 
     #[test]

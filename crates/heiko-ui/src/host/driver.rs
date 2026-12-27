@@ -617,8 +617,10 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host,
                 out,
                 async move |host| {
-                    let choice =
-                        ModelChoice::new(turn.model, Effort::of(turn.effort));
+                    let choice = ModelChoice::new(
+                        turn.model,
+                        Effort::Exact(turn.effort),
+                    );
                     host.resume_as(
                         &RunId(turn.run.into()),
                         Prompt::new(turn.text),
@@ -1606,7 +1608,7 @@ mod tests {
                 agent: "coder".into(),
                 choice: heiko_ui_state::models::ModelChoice::new(
                     "retired-model",
-                    heiko_ui_state::models::Effort::Medium,
+                    heiko_ui_state::models::Effort::default(),
                 ),
                 catalog_provider: Some("disconnected-provider".into()),
                 class_a: None,
