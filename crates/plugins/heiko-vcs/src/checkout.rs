@@ -33,9 +33,9 @@ use std::{
     sync::Arc,
 };
 
-use heiko_ui_plugin::vcs::{FileDiff, Link, StackChange, Updated};
+use heiko_ui_plugin::vcs::{FileDiff, StackChange, Updated};
 use jj_lib::{
-    backend::{ChangeId, CommitId},
+    backend::CommitId,
     commit::Commit,
     git::{GitImportOptions, import_refs},
     matchers::{EverythingMatcher, FilesMatcher},
@@ -1460,14 +1460,9 @@ impl CheckoutRepo {
             let turn = graph::commit(repo.as_ref(), snapshot)?;
             let then = turn.parent_ids().first().ok_or(VcsError::NoParent)?;
             let mut then = repo.store().get_commit(then)?;
-            // An undo can take the parent's change back into a run's `@`, or
-            // abandon it. The fork must not stand on another workspace's
-            // working copy, so it starts on the nearest ancestor that is not
-            // one, with the turn's files: an undone commit's description is
-            // not the fork's. An abandoned parent is stood on as it was,
-            // unless its own parent's change is a working copy: the hidden
-            // commit would bring that change back beside the working copy,
-            // and the next snapshot would leave the fork stale.
+            // Undo can make a saved parent another workspace's working
+            // copy. Restore the files on a stable ancestor so the next
+            // edit in that workspace cannot drag this checkout with it.
             let working_copies: Vec<&CommitId> =
                 repo.view().wc_commit_ids().values().collect();
             let is_wc = |commit: &Commit| -> Result<bool, VcsError> {
@@ -1520,44 +1515,6 @@ impl CheckoutRepo {
             block_on(tx.repo_mut().edit(WorkspaceNameBuf::from(name), &wc))?;
             Ok(wc)
         })
-    }
-
-    /// `links` with each `commit_id` moved to where its change is now.
-    /// A change keeps its id when it is rewritten (a restack, a
-    /// describe), so the stored commit may be hidden while its change
-    /// lives on. A change no longer visible anywhere (abandoned) keeps
-    /// its last known commit; a divergent one is an error, since its
-    /// change id names more than one commit.
-    pub fn current(
-        &self,
-        links: impl IntoIterator<Item = Link>,
-    ) -> Result<Vec<Link>, VcsError> {
-        let repo = self.load()?;
-        links
-            .into_iter()
-            .map(|mut link| {
-                // A turn's snapshot is that very commit: `@` has moved on
-                // under the same change id.
-                if link.snapshot {
-                    return Ok(link);
-                }
-                let change = ChangeId::try_from_reverse_hex(&link.change_id)
-                    .ok_or_else(|| {
-                        VcsError::NotChangeId(link.change_id.clone())
-                    })?;
-                match graph::resolve_change(repo.as_ref(), &change)? {
-                    ChangeResolution::Missing | ChangeResolution::Hidden => {}
-                    ChangeResolution::Single(id) => link.commit_id = id.hex(),
-                    ChangeResolution::Divergent(_) => {
-                        return Err(VcsError::DivergentTurn {
-                            change: link.change_id.clone(),
-                            turn: link.turn,
-                        });
-                    }
-                }
-                Ok(link)
-            })
-            .collect()
     }
 
     /// The commit the local bookmark `name` points at, as a full commit
@@ -1856,8 +1813,20 @@ impl CheckoutRepo {
             // since the caller read it, and checking out the old commit would
             // bring it back beside the new one, a divergent change.
             let base = graph::commit(repo.as_ref(), base)?;
-            let base = graph::unique_visible_commit(repo.as_ref(), &base)?
-                .unwrap_or(base);
+            let base =
+                match graph::resolve_change(repo.as_ref(), base.change_id())? {
+                    ChangeResolution::Single(id) => {
+                        repo.store().get_commit(&id)?
+                    }
+                    ChangeResolution::Divergent(_) => {
+                        return Err(VcsError::DivergentBase(
+                            base.change_id().reverse_hex(),
+                        ));
+                    }
+                    ChangeResolution::Missing | ChangeResolution::Hidden => {
+                        base
+                    }
+                };
             let trunk_id = self.trunk_commit_id(repo);
             if base.id() != repo.store().root_commit_id()
                 && block_on(repo.index().is_ancestor(base.id(), &trunk_id))?
@@ -2245,13 +2214,8 @@ fn take_upstream(
     }
 }
 
-/// Whether a fork must not stand on the hidden `commit`. A commit made
-/// visible brings its hidden ancestors with it, up to the first visible
-/// one, and a fork there would:
-/// - give a working copy (an undo's restored `@`) a divergent twin, when
-///   one of those hidden commits is an older version of it;
-/// - stand on another workspace's working copy, when that first visible
-///   ancestor is one: its next snapshot would rebase the fork with it.
+/// Restoring a hidden commit also makes its hidden ancestors visible.
+/// Avoid duplicating a working copy or depending on a mutable parent.
 fn unsafe_to_stand(
     repo: &ReadonlyRepo,
     commit: &Commit,

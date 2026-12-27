@@ -11,7 +11,6 @@ use std::path::Path;
 
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
-use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{CheckoutRepo, Identity, UpdateFrom};
 
 use crate::common::{self, run_head};
@@ -393,10 +392,10 @@ fn repo_at(root: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
     common::load_jj_repo(&root.join("main"))
 }
 
-/// A link follows its change when the commit is rewritten, and refuses
-/// a divergent one.
+/// A checkout based on an old revision follows its rewrite only if
+/// that rewrite is unique.
 #[test]
-fn links_follow_their_change() {
+fn a_new_workspace_tracks_a_rewritten_base_and_refuses_divergence() {
     use jj_lib::{
         backend::CommitId,
         object_id::ObjectId as _,
@@ -421,18 +420,6 @@ fn links_follow_their_change() {
         .unwrap()
         .block_on(vcs.commit_all("turn 1", run_head("r1")))
         .unwrap();
-    let link = Link {
-        turn: 1,
-        workspace: "w".into(),
-        commit_id: turn.commit_id.clone(),
-        change_id: turn.change_id.clone(),
-        changed: true,
-        from: None,
-        snapshot: false,
-        repo: None,
-    };
-    assert_eq!(checkout.current([link.clone()]).unwrap()[0], link);
-
     // Rewrite the turn's commit: the change stays, the commit moves.
     let repo = repo_at(&root);
     let old = repo
@@ -449,9 +436,9 @@ fn links_follow_their_change() {
     .unwrap();
     pollster::block_on(tx.repo_mut().rebase_descendants()).unwrap();
     let repo = pollster::block_on(tx.commit("rewrite turn 1")).unwrap();
-    let moved = checkout.current([link.clone()]).unwrap().remove(0);
-    assert_eq!(moved.commit_id, new.id().hex());
-    assert_eq!(moved.change_id, link.change_id);
+    checkout.add_workspace("moved", &turn.commit_id).unwrap();
+    let wc = checkout.workspace_head("moved").unwrap().unwrap();
+    assert_eq!(checkout.parent_of(&wc).unwrap(), Some(new.id().hex()));
 
     // A second visible commit with the same change id: divergent.
     let mut tx = repo.start_transaction();
@@ -463,7 +450,10 @@ fn links_follow_their_change() {
     )
     .unwrap();
     pollster::block_on(tx.commit("diverge")).unwrap();
-    let err = checkout.current([link]).unwrap_err().to_string();
+    let err = checkout
+        .add_workspace("divergent", &turn.commit_id)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("divergent"), "{err}");
 }
 

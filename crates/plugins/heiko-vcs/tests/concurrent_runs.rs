@@ -18,7 +18,6 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
-use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{CheckoutRepo, Identity, MAIN_WORKSPACE, UpdateFrom, Vcs};
 
 use crate::common::{self, run_head};
@@ -49,19 +48,6 @@ fn read(dir: &Path, path: &str) -> Option<String> {
 
 fn chat_file(chat: usize) -> String {
     format!("chat{chat}.txt")
-}
-
-fn change_link(change_id: &str, commit_id: &str) -> Link {
-    Link {
-        turn: 0,
-        workspace: String::new(),
-        commit_id: commit_id.to_owned(),
-        change_id: change_id.to_owned(),
-        changed: true,
-        from: None,
-        snapshot: false,
-        repo: None,
-    }
 }
 
 /// A checkout imported from a one-commit clone, and its main chat's
@@ -171,11 +157,8 @@ hegel::pretty_print_as_debug!(ChatAct);
 enum Latest {
     /// No turn yet: a new chat starts on trunk.
     Trunk,
-    /// A committed change: found by its change id.
-    Change {
-        change_id: String,
-        commit_id: String,
-    },
+    /// A committed change follows the unique rewrite of its base.
+    Change(String),
     /// A turn's snapshot: that very commit.
     Snapshot(String),
 }
@@ -188,7 +171,7 @@ struct Chat {
     /// The base recorded at fork, before any turn claims the workspace.
     base: Option<String>,
     /// The changes it committed, as `(change id, commit id)`.
-    changes: Vec<(String, String)>,
+    changes: Vec<String>,
     state: State,
 }
 
@@ -203,7 +186,7 @@ struct Model {
     /// `main.txt` in the main chat's workspace.
     main_wc: Val,
     /// The main chat's own commits, as `(change id, commit id)`.
-    main_changes: Vec<(String, String)>,
+    main_changes: Vec<String>,
     latest: Latest,
     /// The main chat's newest change link, for when `latest` is a
     /// snapshot a new chat cannot fork at.
@@ -357,15 +340,8 @@ impl Model {
                                 checkout.trunk().map_err(|e| e.to_string())?;
                             checkout.add_workspace(&name, &trunk)
                         }
-                        Latest::Change {
-                            change_id,
-                            commit_id,
-                        } => {
-                            let now = checkout
-                                .current([change_link(&change_id, &commit_id)])
-                                .map_err(|e| format!("current: {e}"))?
-                                .remove(0);
-                            checkout.add_workspace(&name, &now.commit_id)
+                        Latest::Change(commit_id) => {
+                            checkout.add_workspace(&name, &commit_id)
                         }
                         Latest::Snapshot(commit_id) => checkout
                             .add_workspace_from_snapshot(&name, &commit_id),
@@ -447,13 +423,10 @@ impl Model {
                 match results.remove("main").unwrap() {
                     Outcome::Committed(c) => {
                         self.main_committed = value;
-                        self.latest = Latest::Change {
-                            change_id: c.change_id.clone(),
-                            commit_id: c.commit_id.clone(),
-                        };
+                        self.latest = Latest::Change(c.commit_id);
                         self.last_change = self.latest.clone();
                         if c.changed {
-                            self.main_changes.push((c.change_id, c.commit_id));
+                            self.main_changes.push(c.change_id);
                         }
                     }
                     // A chat forked at a snapshot that holds uncommitted
@@ -514,7 +487,7 @@ impl Model {
                         unreachable!()
                     };
                     if c.changed {
-                        chat.changes.push((c.change_id, c.commit_id));
+                        chat.changes.push(c.change_id);
                     }
                 }
             }
@@ -571,35 +544,26 @@ impl Model {
                 State::Dropped => {}
             }
         }
-        let now = checkout
-            .current(
-                self.main_changes.iter().map(|(ch, co)| change_link(ch, co)),
-            )
-            .expect("every committed change is one commit");
-        if !self.behind {
-            for link in &now {
+        let current = common::visible(checkout);
+        for change in &self.main_changes {
+            let id = current(change).expect("missing main change");
+            if !self.behind {
                 assert!(
-                    checkout.is_ancestor(&link.commit_id, &trunk).unwrap(),
-                    "trunk lacks {}",
-                    link.change_id
+                    checkout.is_ancestor(&id, &trunk).unwrap(),
+                    "trunk lacks {change}"
                 );
             }
         }
         let mut refs = BTreeMap::new();
         for chat in open {
-            let now = checkout
-                .current(
-                    chat.changes.iter().map(|(ch, co)| change_link(ch, co)),
-                )
-                .expect("every committed change is one commit");
             let head = checkout.head(&run_head(&chat.name)).unwrap();
-            if let Some(last) = now.last() {
-                assert_eq!(
-                    head.as_ref(),
-                    Some(&last.commit_id),
-                    "{}'s head",
-                    chat.name
-                );
+            let mut latest = None;
+            for change in &chat.changes {
+                latest =
+                    Some(current(change).expect("missing workspace change"));
+            }
+            if latest.is_some() {
+                assert_eq!(head, latest, "{}'s head", chat.name);
             }
             if let Some(head) = head {
                 refs.insert(run_head(&chat.name).to_string(), head);
@@ -1194,14 +1158,11 @@ fn a_chat_started_on_a_rewritten_commit_starts_where_it_is_now() {
         .unwrap();
     catch_up(&repo.checkout).unwrap();
     repo.checkout.add_workspace("c0", &main.commit_id).unwrap();
-    let now = repo
-        .checkout
-        .current([change_link(&main.change_id, &main.commit_id)])
-        .expect("the main chat's change is one commit")
-        .remove(0);
-    assert_ne!(now.commit_id, main.commit_id, "the catch-up rewrote it");
+    let now = common::visible(&repo.checkout)(&main.change_id)
+        .expect("rewritten main change");
+    assert_ne!(now, main.commit_id, "the catch-up rewrote it");
     let wc = repo.checkout.workspace_head("c0").unwrap().unwrap();
-    assert_eq!(repo.checkout.parent_of(&wc).unwrap(), Some(now.commit_id));
+    assert_eq!(repo.checkout.parent_of(&wc).unwrap(), Some(now));
 }
 
 /// A chat whose `@` another program rewrote at the same time as the

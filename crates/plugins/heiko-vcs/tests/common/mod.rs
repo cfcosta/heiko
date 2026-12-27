@@ -338,6 +338,29 @@ pub fn load_jj_repo(dir: &Path) -> Arc<jj_lib::repo::ReadonlyRepo> {
     load_jj_repo_as(dir, "host", "host@localhost")
 }
 
+/// Look up each model change directly in jj. More than one current
+/// commit for a change means that the workspace became divergent.
+pub fn visible(
+    checkout: &CheckoutRepo,
+) -> impl Fn(&str) -> Option<String> + use<> {
+    use jj_lib::{
+        backend::ChangeId,
+        object_id::ObjectId as _,
+        repo::Repo as _,
+    };
+    let repo = load_jj_repo(checkout.main_dir());
+    move |change| {
+        let id =
+            ChangeId::try_from_reverse_hex(change).expect("model change id");
+        let targets =
+            pollster::block_on(repo.resolve_change_id(&id)).unwrap()?;
+        let mut visible = targets.visible_with_offsets();
+        let (_, id) = visible.next()?;
+        assert!(visible.next().is_none(), "divergent change {change}");
+        Some(id.hex())
+    }
+}
+
 /// Calls tool `name` in `tools` with `args`, returning `(text, details)`
 /// or the error's text.
 pub fn call_tool(

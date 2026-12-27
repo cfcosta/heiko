@@ -28,10 +28,9 @@ use std::{
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
-use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{CheckoutRepo, Head, Identity, UpdateFrom, Vcs};
 
-use crate::common::run_head;
+use crate::common::{self, run_head};
 
 const BRANCHES: [&str; 5] = ["main", "master", "trunk", "feature", "feat/x"];
 const TAGS: [&str; 2] = ["v1", "v2"];
@@ -409,19 +408,7 @@ impl Machine {
 
     /// Where the change `change_id` is now: one visible commit.
     fn now(&self, change_id: &str) -> String {
-        let link = Link {
-            turn: 0,
-            workspace: String::new(),
-            commit_id: String::new(),
-            change_id: change_id.to_owned(),
-            changed: false,
-            from: None,
-            snapshot: false,
-            repo: None,
-        };
-        let now = self.checkout.current([link]).unwrap().remove(0);
-        assert!(!now.commit_id.is_empty(), "change {change_id} is gone");
-        now.commit_id
+        common::visible(&self.checkout)(change_id).expect("change is gone")
     }
 
     /// Whether `ancestor` is an ancestor of `of`, as `git` says in the
@@ -685,20 +672,12 @@ impl Machine {
             self.base = trunk.clone();
         }
         // jj moves bookmarks with the commits they name.
+        let current = common::visible(&self.checkout);
         for id in self.local.values_mut() {
-            if let Some(change) = old.get(id) {
-                let link = Link {
-                    turn: 0,
-                    workspace: String::new(),
-                    commit_id: id.clone(),
-                    change_id: change.clone(),
-                    changed: false,
-                    from: None,
-                    snapshot: false,
-                    repo: None,
-                };
-                *id =
-                    self.checkout.current([link]).unwrap().remove(0).commit_id;
+            if let Some(change) = old.get(id)
+                && let Some(now) = current(change)
+            {
+                *id = now;
             }
         }
         let head = moved.head.clone();

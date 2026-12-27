@@ -67,6 +67,10 @@ pub enum VcsError {
     UntrackedLarge(String),
     #[error("The working copy is a merge")]
     WorkingCopyMerge,
+    #[error(
+        "Change {0} has divergent versions. Choose a unique base before opening a workspace."
+    )]
+    DivergentBase(String),
     #[error("The changes to rebase do not form one stack")]
     NotOneStack,
     #[error("The workspace has no working-copy commit")]
@@ -119,10 +123,6 @@ pub enum VcsError {
         root: PathBuf,
         source: WorkspaceLoadError,
     },
-    #[error("`{0}` is not a change id")]
-    NotChangeId(String),
-    #[error("Change {change} of turn {turn} is divergent")]
-    DivergentTurn { change: String, turn: u32 },
     #[error(
         "{} is not a Git repository. Only local repositories can be imported \
          for now",

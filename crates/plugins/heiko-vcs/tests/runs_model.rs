@@ -21,7 +21,6 @@ use common::merge::*;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
-use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{
     CheckoutRepo,
     Head,
@@ -58,7 +57,8 @@ enum State {
 /// commit `@` stood on, with that commit's tree and `@`'s then.
 #[derive(Debug, Clone)]
 struct Linked {
-    link: Link,
+    turn: u32,
+    revision: String,
     at: usize,
     snapshot: Option<(Tree, Tree)>,
 }
@@ -261,25 +261,12 @@ impl Machine {
 
     /// Learns where each of `moved` is now, through its change id.
     fn learn(&mut self, moved: &[usize]) {
-        let links: Vec<Link> =
-            moved.iter().map(|&at| self.link_to(at)).collect();
-        let now = self.checkout.current(links).unwrap();
-        for (&at, link) in moved.iter().zip(now) {
-            self.commits[at].commit_id = link.commit_id;
-        }
-    }
-
-    fn link_to(&self, at: usize) -> Link {
-        let commit = &self.commits[at];
-        Link {
-            turn: 0,
-            workspace: String::new(),
-            commit_id: commit.commit_id.clone(),
-            change_id: commit.change_id.clone().expect("a known change"),
-            changed: true,
-            from: None,
-            snapshot: false,
-            repo: None,
+        let current = common::visible(&self.checkout);
+        for &at in moved {
+            let commit = &mut self.commits[at];
+            let change = commit.change_id.as_deref().expect("known change");
+            commit.commit_id =
+                current(change).expect("missing rewritten commit");
         }
     }
 
@@ -581,16 +568,8 @@ impl Machine {
         }
         let r = &mut self.runs[run];
         r.links.push(Linked {
-            link: Link {
-                turn: r.turns,
-                workspace: r.name.clone(),
-                commit_id: turn.commit_id,
-                change_id: turn.change_id,
-                changed: turn.changed,
-                from: None,
-                snapshot: false,
-                repo: None,
-            },
+            turn: r.turns,
+            revision: turn.commit_id,
             at,
             snapshot: None,
         });
@@ -645,16 +624,8 @@ impl Machine {
         r.moves.clear();
         r.since = Some((snapshot.commit_id.clone(), tree.clone()));
         r.links.push(Linked {
-            link: Link {
-                turn: r.turns,
-                workspace: r.name.clone(),
-                commit_id: snapshot.commit_id,
-                change_id: snapshot.change_id,
-                changed: !snapshot.paths.is_empty(),
-                from: None,
-                snapshot: true,
-                repo: None,
-            },
+            turn: r.turns,
+            revision: snapshot.commit_id,
             at: head,
             snapshot: Some((head_tree, tree)),
         });
@@ -681,28 +652,18 @@ impl Machine {
             "a fork at an earlier link"
         });
         let linked = self.runs[parent].links[k].clone();
-        let link = linked.link.clone();
-        // A change's link follows its change, which a move onto trunk
-        // may have rewritten; a snapshot's is that very commit.
-        let now = self.checkout.current([link.clone()]).unwrap().remove(0);
-        let want = if link.snapshot {
-            link.commit_id.clone()
-        } else {
-            self.commits[linked.at].commit_id.clone()
-        };
-        assert_eq!(now.commit_id, want, "the link to fork at");
         let name = format!("r{}", self.runs.len());
-        let vcs = if link.snapshot {
-            if self.commits[linked.at].tree
-                != linked.snapshot.as_ref().unwrap().0
-            {
+        let vcs = if let Some((base, _)) = &linked.snapshot {
+            if self.commits[linked.at].tree != *base {
                 tc.event("a fork at a snapshot whose parent's files moved");
             }
             self.checkout
-                .add_workspace_from_snapshot(&name, &link.commit_id)
+                .add_workspace_from_snapshot(&name, &linked.revision)
                 .unwrap()
         } else {
-            self.checkout.add_workspace(&name, &now.commit_id).unwrap()
+            self.checkout
+                .add_workspace(&name, &linked.revision)
+                .unwrap()
         };
         let links = self.runs[parent].links[..=k].to_vec();
         let name_of_fork = name.clone();
@@ -725,7 +686,7 @@ impl Machine {
                     .unwrap(),
                 self.fork_tree(&linked),
             )),
-            turns: link.turn,
+            turns: linked.turn,
             state: State::Open,
             headed: false,
             vcs,
@@ -1130,24 +1091,18 @@ impl Machine {
         );
         common::assert_no_run_branches(&self.checkout);
 
-        // Every link, of every run, is where its change is now; one to
-        // an abandoned change stays where it was, and a snapshot is that
-        // very commit.
-        let links: Vec<&Linked> =
-            self.runs.iter().flat_map(|run| &run.links).collect();
-        let now = self
-            .checkout
-            .current(links.iter().map(|linked| linked.link.clone()))
-            .unwrap();
-        for (Linked { link, at, .. }, now) in links.into_iter().zip(now) {
-            let commit = &self.commits[*at];
-            let want = if commit.abandoned || link.snapshot {
-                link.commit_id.clone()
-            } else {
-                commit.commit_id.clone()
-            };
-            assert_eq!(now.commit_id, want, "link {link:?}");
-            assert_eq!(now.change_id, link.change_id);
+        // Verify the active commits against jj after every operation.
+        let current = common::visible(&self.checkout);
+        for commit in &self.commits {
+            if let Some(id) = &commit.change_id
+                && !commit.abandoned
+            {
+                assert_eq!(
+                    current(id).as_deref(),
+                    Some(commit.commit_id.as_str()),
+                    "change {id}"
+                );
+            }
         }
     }
 }
@@ -1251,7 +1206,7 @@ fn chats_follow_an_update_like_the_model(tc: TestCase) {
         // At a snapshot, when there is one: its parent may be a commit the
         // catch-up rewrote.
         let snapshots: Vec<usize> = (0..m.runs[MAIN].links.len())
-            .filter(|&k| m.runs[MAIN].links[k].link.snapshot)
+            .filter(|&k| m.runs[MAIN].links[k].snapshot.is_some())
             .collect();
         let k = if snapshots.is_empty() {
             let count = m.runs[MAIN].links.len();
