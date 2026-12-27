@@ -699,32 +699,28 @@ async fn ws_connect(
         "\n=== WebSocket: connecting to {}",
         chatgpt.config().websocket_url
     );
-    let stream = connector.connect().await?;
-    let (socket, handshake) = match tokio_tungstenite::client_async(
-        connector.request(),
-        stream,
-    )
-    .await
-    {
-        Ok(done) => done,
-        Err(tungstenite::Error::Http(response)) => {
-            println!("upgrade refused: HTTP {}", response.status());
-            let id = response
-                .headers()
-                .get("x-request-id")
-                .and_then(|v| v.to_str().ok());
-            println!("request id: {}", id.unwrap_or("-"));
-            let body = response.body().as_deref().unwrap_or_default();
-            let error = ApiError::new(
-                response.status().as_u16(),
-                id.map(str::to_owned),
-                body,
-            );
-            print_api_error(&error);
-            return Err("the WebSocket upgrade was refused".into());
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let (stream, request) = connector.connect().await?;
+    let (socket, handshake) =
+        match tokio_tungstenite::client_async(request, stream).await {
+            Ok(done) => done,
+            Err(tungstenite::Error::Http(response)) => {
+                println!("upgrade refused: HTTP {}", response.status());
+                let id = response
+                    .headers()
+                    .get("x-request-id")
+                    .and_then(|v| v.to_str().ok());
+                println!("request id: {}", id.unwrap_or("-"));
+                let body = response.body().as_deref().unwrap_or_default();
+                let error = ApiError::new(
+                    response.status().as_u16(),
+                    id.map(str::to_owned),
+                    body,
+                );
+                print_api_error(&error);
+                return Err("the WebSocket upgrade was refused".into());
+            }
+            Err(error) => return Err(error.into()),
+        };
     println!("upgrade: HTTP {}", handshake.status());
     let id = handshake
         .headers()

@@ -15,7 +15,10 @@ use crate::{
     refusal::Refusal,
     responses::{input::response_items, stream::StreamProcessor},
     retry::{AttemptBudget, AttemptReason, Class, Delivery, TransportKind},
-    ws::proto::{lane, pool::ConnectionId},
+    ws::{
+        io::connection::SocketError,
+        proto::{lane, pool::ConnectionId},
+    },
 };
 
 /// What a request keeps across its attempts.
@@ -48,7 +51,7 @@ pub(super) enum Input<'a> {
     /// A frame of its response arrived.
     Frame(&'a Value),
     /// The lane gave up after dispatch or rejected a recovery.
-    Failed,
+    Failed(Option<SocketError>),
     /// The connection was refused before the request could be sent.
     Refused(&'a Refusal, Option<std::time::Duration>),
     /// The caller cancelled it.
@@ -151,7 +154,7 @@ impl Request {
     }
 
     /// Ends the request as `attempt`'s stream stands.
-    fn close(&mut self, attempt: &mut Attempt) {
+    fn close(&mut self, attempt: &mut Attempt, error: Option<SocketError>) {
         self.budget.current(|record| {
             record.delivery = if attempt.output_reported {
                 Delivery::Accepted
@@ -160,7 +163,11 @@ impl Request {
             };
             record.class = Some(Class::Fatal);
         });
-        for event in attempt.processor.close() {
+        let events = match error {
+            Some(error) => attempt.processor.fail(error.to_string()),
+            None => attempt.processor.close(),
+        };
+        for event in events {
             self.forward(attempt, event);
         }
     }
@@ -178,9 +185,9 @@ impl Request {
                 self.refuse(refusal, *retry_after);
                 Transition(State::over())
             }
-            Input::Failed => {
+            Input::Failed(error) => {
                 let mut attempt = self.attempt();
-                self.close(&mut attempt);
+                self.close(&mut attempt, *error);
                 Transition(State::over())
             }
             Input::Cancel => Transition(State::over()),
@@ -205,8 +212,8 @@ impl Request {
                 self.refuse(refusal, *retry_after);
                 Transition(State::over())
             }
-            Input::Failed => {
-                self.close(attempt);
+            Input::Failed(error) => {
+                self.close(attempt, *error);
                 Transition(State::over())
             }
             // Its terminal frame has not come, or it would not be here.
@@ -251,7 +258,7 @@ impl Request {
                 }
             }
             Input::Frame(_) => Handled,
-            Input::Failed => {
+            Input::Failed(_) => {
                 self.send(error.clone());
                 Transition(State::over())
             }

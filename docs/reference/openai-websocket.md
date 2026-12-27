@@ -79,8 +79,28 @@ run of the connection it came on. Errors look like this:
 | ---------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | In-flight responses per connection | 16, across all lanes                               | One response in flight per connection. A run's lane takes a connection by conversation affinity (see "Connection pool"). |
 | Named `stream_id`s per connection  | 32 (the default lane doesn't count)                | Not reached: heiko sends no `stream_id`, so `websocket_stream_limit_reached` never comes and has no handling.            |
-| Ordering                           | FIFO within one `stream_id`; lanes run in parallel | One run = one lane, on one connection at a time. Parallel runs never queue behind each other.                            |
+| Ordering                           | FIFO within one `stream_id`; lanes run in parallel | One run uses one lane on one connection at a time. New dials share a FIFO admission limit.                               |
 | Connection age                     | 60 min                                             | The pool rotates at 55 min. The error is `websocket_connection_limit_reached`.                                           |
+
+## Socket limits
+
+Each transport admits 16 handshakes at once by default. The 30-second
+connect limit includes waiting for admission, credentials, TCP and TLS.
+Allow 15 seconds for upgrade, 30 seconds per write and one second for
+graceful shutdown. A dropped connection handle cancels an outstanding
+dial, upgrade, blocked write or blocked delivery. Customize the limits
+with `Transport::start_with_sockets` and `SocketLimits`.
+
+Incoming text messages are limited to 16 MiB, including fragmented
+messages. Reject binary data, invalid JSON and missing event types.
+Unknown well-formed events can still be ignored. Outgoing requests have
+a 64 MiB limit. Each socket queues at most eight writes and the driver
+queues at most 32 incoming events.
+
+Low-level connectors return the stream and its authenticated upgrade
+request together from `Connector::connect`. Build the request from the
+credentials of that specific dial. The ChatGPT connector shares a
+session ID across sockets while each upgrade owns its bearer header.
 
 ## Connection pool
 

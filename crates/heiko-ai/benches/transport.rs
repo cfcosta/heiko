@@ -74,14 +74,10 @@ struct DuplexConnector {
 impl Connector for DuplexConnector {
     type Stream = DuplexStream;
 
-    async fn connect(&self) -> io::Result<DuplexStream> {
+    async fn connect(&self) -> io::Result<(DuplexStream, http::Request<()>)> {
         let (client, server) = tokio::io::duplex(1 << 20);
         tokio::spawn(serve(server, self.config, self.counters.clone()));
-        Ok(client)
-    }
-
-    fn request(&self) -> http::Request<()> {
-        http::Request::builder()
+        let request = http::Request::builder()
             .uri("ws://bench/v1/responses")
             .header("Host", "bench")
             .header("Connection", "Upgrade")
@@ -92,7 +88,8 @@ impl Connector for DuplexConnector {
                 tungstenite::handshake::client::generate_key(),
             )
             .body(())
-            .unwrap()
+            .unwrap();
+        Ok((client, request))
     }
 }
 

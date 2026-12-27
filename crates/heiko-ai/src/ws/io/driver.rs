@@ -49,11 +49,13 @@ use tokio::{
 
 use self::request::{Effects, Input, Request};
 use super::connection::{
-    self,
     ConnectionEvent,
     ConnectionHandle,
     Connector,
     Outgoing,
+    SocketError,
+    SocketLimits,
+    Sockets,
 };
 use crate::{
     event::{AssistantEvent, ErrorReason},
@@ -153,15 +155,24 @@ pub struct CacheLapse {
 impl Transport {
     /// Starts a transport on the current tokio runtime.
     pub fn start<C: Connector>(connector: C, limits: Limits) -> Self {
+        Self::start_with_sockets(connector, limits, SocketLimits::default())
+    }
+
+    /// Like [`Self::start`] with explicit socket deadlines and capacity.
+    pub fn start_with_sockets<C: Connector>(
+        connector: C,
+        limits: Limits,
+        sockets: SocketLimits,
+    ) -> Self {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let (connection_events, connection_receiver) =
-            mpsc::unbounded_channel();
+        let (connection_events, connection_receiver) = mpsc::channel(32);
         let refusal = Arc::new(Mutex::new(None));
         let driver = Driver {
             refusal: refusal.clone(),
             connector: Arc::new(connector),
             pool: Pool::new(limits),
             connections: HashMap::new(),
+            sockets: Sockets::new(sockets),
             connection_events,
             lanes: HashMap::new(),
             interrupting: HashMap::new(),
@@ -298,7 +309,8 @@ struct Driver<C: Connector> {
     connector: Arc<C>,
     pool: Pool,
     connections: HashMap<ConnectionId, ConnectionHandle>,
-    connection_events: mpsc::UnboundedSender<ConnectionEvent>,
+    connection_events: mpsc::Sender<ConnectionEvent>,
+    sockets: Sockets,
     /// The request in flight on each lane, until it is over.
     lanes: HashMap<LaneId, StateMachine<Request>>,
     /// A socket draining one cancelled response stays busy in the pool.
@@ -311,7 +323,7 @@ impl<C: Connector> Driver<C> {
     async fn run(
         mut self,
         mut commands: mpsc::UnboundedReceiver<Command>,
-        mut connection_events: mpsc::UnboundedReceiver<ConnectionEvent>,
+        mut connection_events: mpsc::Receiver<ConnectionEvent>,
     ) {
         let mut tick = tokio::time::interval(TICK);
         loop {
@@ -368,7 +380,7 @@ impl<C: Connector> Driver<C> {
                 }
             }
             Command::CloseLane(lane) => {
-                self.feed(lane, &Input::Failed);
+                self.feed(lane, &Input::Failed(None));
                 if let Some(state) = self
                     .pool
                     .connection_of(lane)
@@ -403,7 +415,7 @@ impl<C: Connector> Driver<C> {
                 match self.pool.submit(lane, body) {
                     Ok(actions) => self.apply(actions),
                     Err(_) => {
-                        self.feed(lane, &Input::Failed);
+                        self.feed(lane, &Input::Failed(None));
                     }
                 }
             }
@@ -471,6 +483,7 @@ impl<C: Connector> Driver<C> {
                 connection,
                 refusal,
                 retry_after,
+                error,
             } => {
                 let Some(handle) = self.connections.get(&connection) else {
                     return;
@@ -488,13 +501,21 @@ impl<C: Connector> Driver<C> {
                             None,
                             None,
                             String::new(),
-                            "WebSocket connection failed before upgrade",
+                            error.map_or_else(
+                                || {
+                                    "WebSocket connection failed before upgrade"
+                                        .to_owned()
+                                },
+                                |error| error.to_string(),
+                            ),
                         )
                     })
                 });
-                self.lose_connection(connection, refusal, retry_after);
+                self.lose_connection(connection, refusal, retry_after, error);
             }
-            ConnectionEvent::Frame { connection, frame } => {
+            ConnectionEvent::Frame {
+                connection, frame, ..
+            } => {
                 // Frames still queued from a connection the pool closed
                 // (a stalled one) belong to requests resent elsewhere.
                 if self.connections.contains_key(&connection) {
@@ -601,6 +622,7 @@ impl<C: Connector> Driver<C> {
         connection: ConnectionId,
         refusal: Option<Refusal>,
         retry_after: Option<Duration>,
+        error: Option<SocketError>,
     ) {
         let interrupt = self.interrupting.remove(&connection);
         if self.connections.remove(&connection).is_some() {
@@ -608,6 +630,10 @@ impl<C: Connector> Driver<C> {
                 && let Some(lane) = self.pool.lane_on(connection)
             {
                 self.feed(lane, &Input::Refused(&refusal, retry_after));
+            } else if let Some(error) = error
+                && let Some(lane) = self.pool.lane_on(connection)
+            {
+                self.feed(lane, &Input::Failed(Some(error)));
             }
             let actions = self.pool.connection_lost(connection);
             self.apply(actions);
@@ -622,7 +648,7 @@ impl<C: Connector> Driver<C> {
         for action in actions {
             match action {
                 PoolAction::Open(connection) => {
-                    let handle = connection::spawn(
+                    let handle = self.sockets.spawn(
                         connection,
                         self.connector.clone(),
                         self.connection_events.clone(),
@@ -653,11 +679,20 @@ impl<C: Connector> Driver<C> {
                     } else if let Some(handle) =
                         self.connections.get(&connection)
                     {
-                        handle.send(Outgoing::Request(body));
+                        if handle.full() {
+                            self.lose_connection(
+                                connection,
+                                None,
+                                None,
+                                Some(SocketError::QueueFull),
+                            );
+                        } else {
+                            handle.send(Outgoing::Request(body));
+                        }
                     }
                 }
                 PoolAction::Fail { lane, .. } => {
-                    self.feed(lane, &Input::Failed);
+                    self.feed(lane, &Input::Failed(None));
                 }
             }
         }

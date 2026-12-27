@@ -4,11 +4,7 @@
 //! [`ChatGpt`] share one refresh at a time, and its lock file makes other
 //! processes wait their turn too.
 
-use std::{
-    fmt,
-    io,
-    sync::{Arc, RwLock},
-};
+use std::{fmt, io};
 
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest,
@@ -62,8 +58,6 @@ pub struct ChatGptConnector<D: Dialer = Tls> {
     /// Shared across every socket this connector opens so rotations,
     /// reconnects, and parallel lanes hit the same prompt-cache shard.
     session_id: String,
-    /// The token the next upgrade request sends.
-    access: Arc<RwLock<String>>,
 }
 
 impl<D: Dialer> fmt::Debug for ChatGptConnector<D> {
@@ -81,7 +75,6 @@ impl<D: Dialer> ChatGptConnector<D> {
             chatgpt,
             account,
             session_id: Uuid::new_v4().to_string(),
-            access: Arc::new(RwLock::new(String::new())),
         }
     }
 }
@@ -89,20 +82,22 @@ impl<D: Dialer> ChatGptConnector<D> {
 impl<D: Dialer> Connector for ChatGptConnector<D> {
     type Stream = D::Stream;
 
-    async fn connect(&self) -> io::Result<Self::Stream> {
+    async fn connect(&self) -> io::Result<(Self::Stream, http::Request<()>)> {
         let token = self.chatgpt.inference_token(&self.account).await?;
-        *self.access.write().expect("not poisoned") = token;
         let url = Url::parse(&self.chatgpt.config().websocket_url).map_err(
             |error| io::Error::new(io::ErrorKind::InvalidInput, error),
         )?;
-        self.chatgpt.dialer().dial(&url).await
+        let request = self.request(&token);
+        let stream = self.chatgpt.dialer().dial(&url).await?;
+        Ok((stream, request))
     }
+}
 
-    fn request(&self) -> http::Request<()> {
-        let access = self.access.read().expect("not poisoned").clone();
+impl<D: Dialer> ChatGptConnector<D> {
+    fn request(&self, access: &str) -> http::Request<()> {
         websocket_request(
             &self.chatgpt.config().websocket_url,
-            &access,
+            access,
             &self.session_id,
         )
     }
@@ -139,8 +134,10 @@ mod tests {
         assert_eq!(parsed.get_version_num(), 4);
         assert_ne!(first.session_id, second.session_id);
 
-        let req_a = first.request();
-        let req_b = first.request();
+        let req_a = first.request("before-refresh");
+        let req_b = first.request("after-refresh");
+        assert_eq!(req_a.headers()["authorization"], "Bearer before-refresh");
+        assert_eq!(req_b.headers()["authorization"], "Bearer after-refresh");
         assert_eq!(req_a.headers()["session_id"], first.session_id);
         assert_eq!(req_b.headers()["session_id"], first.session_id);
     }

@@ -111,10 +111,9 @@ struct Probe {
 
 impl Probe {
     async fn connect(&self) -> Result<Socket, Error> {
-        let stream = self.connector.connect().await?;
+        let (stream, request) = self.connector.connect().await?;
         let (socket, _) =
-            tokio_tungstenite::client_async(self.connector.request(), stream)
-                .await?;
+            tokio_tungstenite::client_async(request, stream).await?;
         Ok(socket)
     }
 

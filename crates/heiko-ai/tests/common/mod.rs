@@ -83,14 +83,13 @@ impl SimConnector {
 impl Connector for SimConnector {
     type Stream = turmoil::net::TcpStream;
 
-    async fn connect(&self) -> io::Result<Self::Stream> {
-        turmoil::net::TcpStream::connect((self.host, self.port)).await
-    }
-
-    fn request(&self) -> http::Request<()> {
-        format!("ws://{}/v1/responses", self.host)
+    async fn connect(&self) -> io::Result<(Self::Stream, http::Request<()>)> {
+        let stream =
+            turmoil::net::TcpStream::connect((self.host, self.port)).await?;
+        let request = format!("ws://{}/v1/responses", self.host)
             .into_client_request()
-            .unwrap()
+            .unwrap();
+        Ok((stream, request))
     }
 }
 

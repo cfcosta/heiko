@@ -149,14 +149,12 @@ pub struct LocalConnector(pub SocketAddr);
 impl Connector for LocalConnector {
     type Stream = tokio::net::TcpStream;
 
-    async fn connect(&self) -> io::Result<Self::Stream> {
-        tokio::net::TcpStream::connect(self.0).await
-    }
-
-    fn request(&self) -> http::Request<()> {
-        format!("ws://{}/v1/responses", self.0)
+    async fn connect(&self) -> io::Result<(Self::Stream, http::Request<()>)> {
+        let stream = tokio::net::TcpStream::connect(self.0).await?;
+        let request = format!("ws://{}/v1/responses", self.0)
             .into_client_request()
-            .expect("a valid URL")
+            .expect("a valid URL");
+        Ok((stream, request))
     }
 }
 

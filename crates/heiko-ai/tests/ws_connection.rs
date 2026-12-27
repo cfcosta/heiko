@@ -23,9 +23,6 @@ struct Script {
     upstream: Vec<Value>,
     /// Frames the server sends back after reading all of `upstream`.
     downstream: Vec<Value>,
-    /// Whether the server then sends a garbage (non-JSON) text frame,
-    /// which the client must drop.
-    garbage: bool,
 }
 
 #[hegel::composite]
@@ -40,7 +37,6 @@ fn frames_flow_in_order(tc: TestCase) {
     let script = Script {
         upstream: tc.draw(gs::vecs(frame()).max_size(6)),
         downstream: tc.draw(gs::vecs(frame()).max_size(6)),
-        garbage: tc.draw(gs::booleans()),
     };
     let seed = tc.draw(gs::integers::<u64>());
     let received: Rc<RefCell<Vec<Value>>> = Rc::default();
@@ -68,9 +64,6 @@ fn frames_flow_in_order(tc: TestCase) {
                         ),
                     }
                 }
-                if script.garbage {
-                    socket.send(Message::text("not json")).await?;
-                }
                 for frame in &script.downstream {
                     socket.send(Message::text(frame.to_string())).await?;
                 }
@@ -84,7 +77,7 @@ fn frames_flow_in_order(tc: TestCase) {
         let upstream = script.upstream.clone();
         let events = events.clone();
         sim.client("client", async move {
-            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (tx, mut rx) = mpsc::channel(8);
             let handle = connection::spawn(7, server_connector(), tx);
             // Queued before the connection opens; sent once it does.
             for frame in upstream {
@@ -108,11 +101,13 @@ fn frames_flow_in_order(tc: TestCase) {
         ConnectionEvent::Frame {
             connection: 7,
             frame: frame.clone(),
+            bytes: frame.to_string().len(),
         }
     }));
     expected.push(ConnectionEvent::Closed {
         connection: 7,
         retry_after: None,
+        error: None,
         refusal: None,
     });
     assert_eq!(*events.borrow(), expected);
@@ -131,7 +126,7 @@ fn failed_connect_reports_closed_only() {
             Ok(())
         });
         sim.client("client", async move {
-            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (tx, mut rx) = mpsc::channel(8);
             let _handle = connection::spawn(3, server_connector(), tx);
             if let Some(event) = rx.recv().await {
                 events.borrow_mut().push(event);
@@ -145,6 +140,7 @@ fn failed_connect_reports_closed_only() {
         vec![ConnectionEvent::Closed {
             connection: 3,
             retry_after: None,
+            error: None,
             refusal: None
         }]
     );
@@ -175,7 +171,7 @@ fn dropping_the_handle_closes_the_socket() {
             }
         });
         sim.client("client", async move {
-            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (tx, mut rx) = mpsc::channel(8);
             let handle = connection::spawn(1, server_connector(), tx);
             assert_eq!(
                 rx.recv().await,
@@ -187,6 +183,7 @@ fn dropping_the_handle_closes_the_socket() {
                 Some(ConnectionEvent::Closed {
                     connection: 1,
                     retry_after: None,
+                    error: None,
                     refusal: None
                 })
             );
@@ -230,7 +227,7 @@ fn frames_queued_before_a_dropped_handle_are_never_sent() {
             }
         });
         sim.client("client", async move {
-            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (tx, mut rx) = mpsc::channel(8);
             let handle = connection::spawn(5, server_connector(), tx);
             assert!(handle.send(json!({"type": "response.create"})));
             drop(handle);
