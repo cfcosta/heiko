@@ -128,18 +128,7 @@ impl TimeOfDay {
             .filter(|day| allows((day + 3).rem_euclid(7) as usize))
             .find_map(|day| {
                 let wall = day.checked_mul(DAY)?.checked_add(self.0)?;
-                // Try the offsets on both sides of a local transition. Only
-                // instants that round-trip to the requested time can fire.
-                [wall.saturating_sub(DAY), wall, wall.saturating_add(DAY)]
-                    .into_iter()
-                    .filter_map(|probe| {
-                        wall.checked_sub(i64::from(clock.offset(probe)))
-                    })
-                    .filter(|&t| {
-                        t.checked_add(i64::from(clock.offset(t))) == Some(wall)
-                    })
-                    .min()
-                    .filter(|&t| t > now)
+                LocalMinute(wall).resolve(clock).filter(|&t| t > now)
             })
     }
 }
@@ -236,30 +225,58 @@ pub fn local(clock: &dyn Clock, at: i64) -> String {
     )
 }
 
-/// `YYYY-MM-DD HH:MM`, the host's local time, in seconds since the
-/// epoch: exactly as [`local`] writes it, so a field with a sign or
-/// another width (which `str::parse` would take) is none, and so is a
-/// year past 9999.
-pub fn parse_local(clock: &dyn Clock, text: &str) -> Option<i64> {
-    let text = text.trim();
-    let shape = text.len() == 16
-        && text.bytes().enumerate().all(|(i, byte)| match i {
-            4 | 7 => byte == b'-',
-            10 => byte == b' ',
-            13 => byte == b':',
-            _ => byte.is_ascii_digit(),
-        });
-    if !shape {
-        return None;
+/// A calendar date and minute in local time, before choosing a time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalMinute(i64);
+
+impl std::str::FromStr for LocalMinute {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let text = text.trim();
+        let invalid = || {
+            format!("`{text}` is not a local date and time (YYYY-MM-DD HH:MM)")
+        };
+        if text.len() != 16
+            || !text.bytes().enumerate().all(|(i, byte)| match i {
+                4 | 7 => byte == b'-',
+                10 => byte == b' ',
+                13 => byte == b':',
+                _ => byte.is_ascii_digit(),
+            })
+        {
+            return Err(invalid());
+        }
+        let field = |range: std::ops::Range<usize>| {
+            text[range].parse::<u32>().map_err(|_| invalid())
+        };
+        let year = i64::from(field(0..4)?);
+        let days = days_from_civil(year, field(5..7)?, field(8..10)?)
+            .ok_or_else(invalid)?;
+        Ok(Self(days * DAY + text[11..].parse::<TimeOfDay>()?.0))
     }
-    let field = |range: std::ops::Range<usize>| text[range].parse::<u32>().ok();
-    let year = i64::from(field(0..4)?);
-    let days = days_from_civil(year, field(5..7)?, field(8..10)?)?;
-    let wall = days * DAY + text[11..].parse::<TimeOfDay>().ok()?.0;
-    // The offset is the one at that time, not now's: across a change
-    // of the clocks, the first guess is an hour out.
-    let guess = wall - i64::from(clock.offset(wall));
-    Some(wall - i64::from(clock.offset(guess)))
+}
+
+impl LocalMinute {
+    /// Reject nonexistent times. For ambiguous times use the first instant,
+    /// just as a recurring timer at that time would.
+    pub fn resolve(self, clock: &dyn Clock) -> Option<i64> {
+        let wall = self.0;
+        [wall.saturating_sub(DAY), wall, wall.saturating_add(DAY)]
+            .into_iter()
+            .filter_map(|probe| {
+                wall.checked_sub(i64::from(clock.offset(probe)))
+            })
+            .filter(|&t| {
+                t.checked_add(i64::from(clock.offset(t))) == Some(wall)
+            })
+            .min()
+    }
+}
+
+/// Read a local calendar minute as seconds since the epoch.
+pub fn parse_local(clock: &dyn Clock, text: &str) -> Option<i64> {
+    text.parse::<LocalMinute>().ok()?.resolve(clock)
 }
 
 /// `at` as UTC RFC 3339 (`2026-10-11T00:00:00Z`).
@@ -624,6 +641,8 @@ mod tests {
             before: 3600,
             after: 0,
         };
+        assert_eq!(parse_local(&spring, "1970-01-01 02:30"), None);
+        assert_eq!(parse_local(&fall, "1970-01-01 02:30"), Some(5400));
         // Day zero is Thursday. In spring there is no 02:30.
         assert_eq!(time.next_after(&spring, 0, |_| true), Some(DAY + 5400));
         assert_eq!(
