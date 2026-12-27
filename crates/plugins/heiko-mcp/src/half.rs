@@ -61,6 +61,7 @@ use heiko_ui_plugin::{
     RepoCtx,
     RunCtx,
     ScopedHostCx,
+    agents::{AgentId, ServerAccess},
 };
 use serde_json::Value;
 
@@ -231,6 +232,7 @@ struct Scopes {
     /// the user's that run per repository. Under no repository: the
     /// user's scope's own.
     pools: BTreeMap<Option<PathBuf>, Pool>,
+    agents: BTreeMap<AgentId, Pool>,
 }
 
 /// How long the page waits after a connection changes before it asks
@@ -242,7 +244,14 @@ pub const REFRESH_COALESCE: std::time::Duration =
 /// project for the user's servers, one pool per repository for the
 /// rest, and one [`McpPlugin`] per scope over them, built when first
 /// needed and shared by every run in it.
+#[derive(Clone)]
 pub struct Host {
+    state: Arc<State>,
+    refresh: Option<Refresh>,
+}
+
+/// One lifetime for personal connections and all private agent pools.
+struct State {
     runtime: tokio::runtime::Handle,
     /// `~/.config/heiko`, whose `mcp.json` is the user's file.
     user_dir: Option<PathBuf>,
@@ -255,13 +264,8 @@ pub struct Host {
     /// The sign-ins waiting for the browser, by grant: a new one for the
     /// same grant ends the old.
     signing_in: Mutex<BTreeMap<GrantKey, tokio::task::AbortHandle>>,
-    /// Asks the interface to draw the page again.
-    refresh: Option<Refresh>,
     /// The connections whose changes reach `refresh` already.
     watched: Mutex<Vec<std::sync::Weak<Connection>>>,
-    /// The repositories no person attends: theirs connect without
-    /// approval, and start only in their sandbox.
-    unattended: Option<heiko_ui_plugin::Unattended>,
 }
 
 /// Asks the interface to draw the catalog again.
@@ -275,38 +279,18 @@ impl Host {
     ) -> Self {
         let auth = user_dir.as_deref().map(TokenStore::in_dir);
         Self {
-            runtime,
-            user_dir,
-            servers: Mutex::default(),
-            shared: Pool::new(Environment::process(None).with_auth(auth)),
-            scopes: Mutex::default(),
-            settings_save: tokio::sync::Mutex::default(),
-            signing_in: Mutex::default(),
+            state: Arc::new(State {
+                runtime,
+                user_dir,
+                servers: Mutex::default(),
+                shared: Pool::new(Environment::process(None).with_auth(auth)),
+                scopes: Mutex::default(),
+                settings_save: tokio::sync::Mutex::default(),
+                signing_in: Mutex::default(),
+                watched: Mutex::default(),
+            }),
             refresh: None,
-            watched: Mutex::default(),
-            unattended: None,
         }
-    }
-
-    /// The same host, knowing from `unattended` which repositories no
-    /// person attends (ADR 0037): their servers connect without the
-    /// person's approval, and their stdio servers start in the sandbox
-    /// it gives, or not at all.
-    pub fn with_unattended(
-        mut self,
-        unattended: heiko_ui_plugin::Unattended,
-    ) -> Self {
-        self.unattended = Some(unattended);
-        self
-    }
-
-    /// What is kept of the repository at `checkout` when no person
-    /// attends it.
-    fn unattended(
-        &self,
-        checkout: Option<&Path>,
-    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
-        self.unattended.as_ref()?.of(checkout?)
     }
 
     /// The same host, asking the interface to draw the page again
@@ -324,7 +308,7 @@ impl Host {
         let Some(refresh) = self.refresh.clone() else {
             return;
         };
-        let mut watched = self.watched.lock().expect("not poisoned");
+        let mut watched = self.state.watched.lock().expect("not poisoned");
         watched.retain(|weak| weak.strong_count() > 0);
         if watched
             .iter()
@@ -335,7 +319,7 @@ impl Host {
         watched.push(Arc::downgrade(connection));
         drop(watched);
         let mut changes = connection.watch();
-        self.runtime.spawn(async move {
+        self.state.runtime.spawn(async move {
             while changes.changed().await.is_ok() {
                 // Changes come in bursts (connected, then the lists):
                 // one redraw for each.
@@ -349,18 +333,18 @@ impl Host {
     /// `~/.config/heiko/mcp-auth.json`, where sign-ins are kept; none
     /// without a configuration directory.
     pub fn token_store(&self) -> Option<TokenStore> {
-        self.user_dir.as_deref().map(TokenStore::in_dir)
+        self.state.user_dir.as_deref().map(TokenStore::in_dir)
     }
 
     /// Servers every scope gets after the files and the settings, as the
     /// settings', replacing the ones set before: an in-process server's,
     /// through [`Transport::Stream`], which no file can name.
     pub fn set_servers(&self, servers: Vec<ServerConfig>) {
-        *self.servers.lock().expect("not poisoned") = servers;
+        *self.state.servers.lock().expect("not poisoned") = servers;
     }
 
     async fn load(&self, place: Option<&Place>, settings: &Settings) -> Loaded {
-        let user = match self.user_dir.as_deref() {
+        let user = match self.state.user_dir.as_deref() {
             Some(dir) => {
                 read_file_async(&dir.join(USER_FILE), Origin::User).await
             }
@@ -381,7 +365,7 @@ impl Host {
         user: Read,
         repos: Vec<Read>,
     ) -> Loaded {
-        let added = self.servers.lock().expect("not poisoned").clone();
+        let added = self.state.servers.lock().expect("not poisoned").clone();
         let with_added = |mut sources: Sources, project: Option<&str>| {
             for server in &added {
                 sources.add(server.clone());
@@ -391,7 +375,7 @@ impl Host {
         };
         let shared =
             with_added(Sources::from_reads(&user, settings, None, &[]), None);
-        let mut sources = match place {
+        let sources = match place {
             None => shared.clone(),
             Some(place) => {
                 let project = Some(place.project.as_str());
@@ -401,12 +385,6 @@ impl Host {
                 )
             }
         };
-        if self
-            .unattended(place.and_then(|place| place.home.as_deref()))
-            .is_some()
-        {
-            sources.trust_repo();
-        }
         Loaded {
             place: place.cloned(),
             shared: shared
@@ -421,7 +399,8 @@ impl Host {
     /// Snapshots the shared pool's connections once so callers inspecting
     /// multiple servers do not re-lock the shared pool per server.
     fn shared_snapshot(&self) -> HashMap<String, Arc<Connection>> {
-        self.shared
+        self.state
+            .shared
             .connections()
             .into_iter()
             .map(|connection| (connection.name().to_owned(), connection))
@@ -446,10 +425,49 @@ impl Host {
     /// The names the user's file gives servers, valid entries or not:
     /// the page refuses them for a server of its own.
     pub async fn user_names(&self) -> BTreeSet<String> {
-        match self.user_dir.as_deref() {
+        match self.state.user_dir.as_deref() {
             Some(dir) => user_file_names(dir).await,
             None => BTreeSet::new(),
         }
+    }
+
+    /// An agent uses only granted user servers. Repository files, the
+    /// shared pool and personal launchers cannot enter this path.
+    pub async fn for_agent(
+        &self,
+        access: &ServerAccess,
+        settings: &Settings,
+    ) -> McpPlugin {
+        let servers = if access.servers.is_empty() {
+            Vec::new()
+        } else {
+            self.load(None, settings)
+                .await
+                .sources
+                .servers
+                .into_iter()
+                .filter(|(_, s)| s.enabled && access.servers.contains(&s.name))
+                .collect()
+        };
+        let _runtime = self.state.runtime.enter();
+        let connections = {
+            let mut scopes = self.state.scopes.lock().expect("not poisoned");
+            let pool = scopes.agents.entry(access.agent).or_insert_with(|| {
+                let dir = access.sandbox.as_ref().ok().map(|s| s.dir.clone());
+                let mut env =
+                    Environment::process(dir).with_auth(self.token_store());
+                env.stdio =
+                    crate::connection::Stdio::Agent(access.sandbox.clone());
+                Pool::new(env)
+            });
+            pool.update(servers);
+            pool.connections()
+        };
+        for connection in &connections {
+            self.watch(connection);
+            connection.start();
+        }
+        McpPlugin::from_connections(connections, Vec::new())
     }
 
     /// The plugin of `place` (or of the user's servers alone), built
@@ -492,13 +510,7 @@ impl Host {
         origin: Origin,
         server: &ServerConfig,
     ) -> Option<Arc<Connection>> {
-        let home = loaded
-            .place
-            .as_ref()
-            .and_then(|place| place.home.as_deref());
-        if self.unattended(home).is_none()
-            && Self::shares_in(shared, origin, server)
-        {
+        if Self::shares_in(shared, origin, server) {
             return shared.get(&server.name).cloned();
         }
         scopes
@@ -520,11 +532,11 @@ impl Host {
     ) -> Option<McpPlugin> {
         // Connections start, and the ones let go close once their last
         // run lets go of them, on the host's runtime.
-        let _runtime = self.runtime.enter();
-        self.shared.update(loaded.shared.clone());
+        let _runtime = self.state.runtime.enter();
+        self.state.shared.update(loaded.shared.clone());
         let scope = Scope::of(loaded.place.as_ref());
         let print = print(loaded);
-        let mut scopes = self.scopes.lock().expect("not poisoned");
+        let mut scopes = self.state.scopes.lock().expect("not poisoned");
         match scopes.built.get(&scope) {
             Some(built) if built.print == print => {
                 return Some(built.plugin.clone());
@@ -559,9 +571,7 @@ impl Host {
             // each repository starts in none.
             let shares = Self::shares_in(&shared_connections, *origin, server);
             for (dir, servers) in &mut own {
-                let isolated = self.unattended(dir.as_deref()).is_some();
-                if (shares && !isolated) || (dir.is_none() && server.per_repo())
-                {
+                if shares || (dir.is_none() && server.per_repo()) {
                     continue;
                 }
                 servers.push((*origin, server.clone()));
@@ -574,19 +584,9 @@ impl Host {
                         .with_auth(self.token_store()),
                 )
             });
-            // A repository no person attends starts its stdio servers
-            // in its sandbox whoever asks, a run or not, and none
-            // without one — never sharing the unsandboxed user-level
-            // pool.
-            let unattended = self.unattended(dir.as_deref());
-            match unattended.map(|unattended| unattended.sandbox) {
-                Some(Ok(sandbox)) => pool.environment().set_launcher(sandbox),
-                Some(Err(why)) => pool.environment().refuse_stdio(why),
-                None => {
-                    if let Some(launcher) = launcher.filter(|_| dir == home) {
-                        pool.environment().set_launcher(launcher.clone());
-                    }
-                }
+            // Personal sessions can supply a launcher for their checkout.
+            if let Some(launcher) = launcher.filter(|_| dir == home) {
+                pool.environment().set_launcher(launcher.clone());
             }
             pool.update(servers);
         }
@@ -633,7 +633,7 @@ impl Host {
     ) -> Servers {
         let loaded = self.load(place, settings).await;
         let user_names = self.user_names().await;
-        let grants = match self.user_dir.as_deref() {
+        let grants = match self.state.user_dir.as_deref() {
             Some(dir) => {
                 Some(TokenStore::in_dir(dir).grants().await.unwrap_or_default())
             }
@@ -664,7 +664,7 @@ impl Host {
         // Before the scope is built, the connections it would use that
         // started for another.
         let plugin = built.unwrap_or_else(|| {
-            let scopes = self.scopes.lock().expect("not poisoned");
+            let scopes = self.state.scopes.lock().expect("not poisoned");
             McpPlugin::from_connections(
                 sources
                     .servers
@@ -691,23 +691,28 @@ impl Host {
             settings,
             user_names,
             grants,
-            self.user_dir.as_deref(),
+            self.state.user_dir.as_deref(),
         )
     }
+}
 
-    /// Every connection across the shared pool and all repository pools.
+impl State {
+    /// Every connection across all personal and agent pools.
     fn all_connections(&self, scopes: &Scopes) -> Vec<Arc<Connection>> {
         let mut conns = self.shared.connections();
-        for pool in scopes.pools.values() {
+        for pool in scopes.pools.values().chain(scopes.agents.values()) {
             conns.extend(pool.connections());
         }
         conns
     }
+}
 
+impl Host {
     /// Every connection signing in with `key`, in every pool.
     fn signed_with(&self, key: &GrantKey) -> Vec<Arc<Connection>> {
-        let scopes = self.scopes.lock().expect("not poisoned");
-        self.all_connections(&scopes)
+        let scopes = self.state.scopes.lock().expect("not poisoned");
+        self.state
+            .all_connections(&scopes)
             .into_iter()
             .filter(|c| c.oauth().is_some_and(|(_, k)| k == *key))
             .collect()
@@ -762,7 +767,7 @@ impl Host {
         if !connections.iter().any(|c| Arc::ptr_eq(c, &connection)) {
             connections.push(connection);
         }
-        let task = self.runtime.spawn(async move {
+        let task = self.state.runtime.spawn(async move {
             let finished =
                 tokio::time::timeout(SIGN_IN_TIMEOUT, sign_in.finish())
                     .await
@@ -780,6 +785,7 @@ impl Host {
             done(finished);
         });
         if let Some(old) = self
+            .state
             .signing_in
             .lock()
             .expect("not poisoned")
@@ -806,7 +812,7 @@ impl Host {
         let was = store.sign_out(&key).await.map_err(|error| {
             format!("cannot save {}: {error}", store.path().display())
         })?;
-        let _runtime = self.runtime.enter();
+        let _runtime = self.state.runtime.enter();
         for connection in self.signed_with(&key) {
             connection.restart();
         }
@@ -818,7 +824,7 @@ impl Host {
 pub const SIGN_IN_WAIT: std::time::Duration =
     std::time::Duration::from_secs(60);
 
-impl Drop for Host {
+impl Drop for State {
     /// Closes every connection, runs going on included: the host is
     /// going away.
     fn drop(&mut self) {
@@ -1252,15 +1258,11 @@ impl Plugin for RunServers {
 impl PluginHost for Host {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let refresher = cx.refresher();
-        // Polls' tools and `mcp` triggers' resources share a host of
-        // their own.
-        let unattended = cx.unattended().cloned().unwrap_or_default();
+        let host =
+            Host::new(cx.runtime.clone(), cx.config_dir().map(Path::to_owned))
+                .with_refresh(refresher);
         let outside = Arc::new(Outside {
-            host: Host::new(
-                cx.runtime.clone(),
-                cx.config_dir().map(Path::to_owned),
-            )
-            .with_unattended(unattended.clone()),
+            host: host.clone(),
             saved: cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned(),
         });
         if let Some(tools) = cx.outside_tools() {
@@ -1269,17 +1271,12 @@ impl PluginHost for Host {
         if let Some(resources) = cx.outside_resources() {
             resources.offer(outside);
         }
-        Ok(
-            Host::new(cx.runtime.clone(), cx.config_dir().map(Path::to_owned))
-                .with_refresh(refresher)
-                .with_unattended(unattended),
-        )
+        Ok(host)
     }
 }
 
-/// The servers' tools and resources outside any run, for an agent's
-/// polls and `mcp` triggers (ADR 0037): a host of their own, whose
-/// connections are not the runs'.
+/// Background polls, watches and sessions share only the connections
+/// their owner has explicitly been granted.
 struct Outside {
     host: Host,
     /// The plugins' saved settings, not a [`ScopedHostCx`]: what it offers is
@@ -1289,10 +1286,6 @@ struct Outside {
 }
 
 impl Outside {
-    fn place(checkout: &Path) -> Place {
-        Place::alone(ProjectId::default(), checkout)
-    }
-
     fn settings(&self) -> Settings {
         self.saved
             .as_ref()
@@ -1303,12 +1296,12 @@ impl Outside {
 
     async fn connection(
         &self,
-        checkout: &Path,
+        access: &ServerAccess,
         server: &str,
     ) -> Option<Arc<Connection>> {
         let settings = self.settings();
         self.host
-            .plugin(Some(&Self::place(checkout)), &settings)
+            .for_agent(access, &settings)
             .await
             .connections()
             .iter()
@@ -1320,7 +1313,7 @@ impl Outside {
 impl heiko_ui_plugin::ToolSource for Outside {
     fn call<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         name: &'a str,
         args: Value,
     ) -> Option<heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>>>
@@ -1330,17 +1323,14 @@ impl heiko_ui_plugin::ToolSource for Outside {
         }
         Some(Box::pin(async move {
             let settings = self.settings();
-            let plugin = self
-                .host
-                .plugin(Some(&Self::place(checkout)), &settings)
-                .await;
+            let plugin = self.host.for_agent(access, &settings).await;
             let cancel = tokio_util::sync::CancellationToken::new();
             let settling = join_all(
                 plugin.connections().iter().map(|c| c.settled(&cancel)),
             );
             let _ = tokio::time::timeout(crate::STARTUP_WAIT, settling).await;
             let tool = plugin.tool(name).ok_or_else(|| {
-                format!("no MCP server offers `{name}` to this repository")
+                format!("no MCP server offers `{name}` to this agent")
             })?;
             tool.call_outside(args, &cancel).await
         }))
@@ -1350,13 +1340,13 @@ impl heiko_ui_plugin::ToolSource for Outside {
 impl heiko_ui_plugin::ResourceSource for Outside {
     fn read<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Option<Result<Value, String>>>
     {
         Box::pin(async move {
-            let connection = self.connection(checkout, server).await?;
+            let connection = self.connection(access, server).await?;
             let cancel = tokio_util::sync::CancellationToken::new();
             Some(connection.read_resource(uri, &cancel).await)
         })
@@ -1364,7 +1354,7 @@ impl heiko_ui_plugin::ResourceSource for Outside {
 
     fn watch<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> heiko_ui_plugin::registry::HostFuture<
@@ -1374,7 +1364,7 @@ impl heiko_ui_plugin::ResourceSource for Outside {
         >,
     > {
         Box::pin(async move {
-            let connection = self.connection(checkout, server).await?;
+            let connection = self.connection(access, server).await?;
             let cancel = tokio_util::sync::CancellationToken::new();
             Some(connection.watch_resource(uri, &cancel).await)
         })
@@ -1384,12 +1374,11 @@ impl heiko_ui_plugin::ResourceSource for Outside {
     /// dropped meanwhile never changes again.
     fn changed<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, bool> {
         Box::pin(async move {
-            let Some(connection) = self.connection(checkout, server).await
-            else {
+            let Some(connection) = self.connection(access, server).await else {
                 return false;
             };
             let mut changes = connection.watch();
@@ -1418,21 +1407,29 @@ impl HostHalf for McpHost {
         if run.is_external_agent() {
             return Ok(Vec::new());
         }
-        let Some(place) = Place::of_run(run) else {
-            return Ok(Vec::new());
+        let plugin = if let Some(access) = run.services.get::<ServerAccess>() {
+            let plugin = host.for_agent(access, settings).await;
+            if plugin.connections().is_empty() {
+                return Ok(Vec::new());
+            }
+            Some(plugin)
+        } else {
+            let Some(place) = Place::of_run(run) else {
+                return Ok(Vec::new());
+            };
+            let loaded = host.load(Some(&place), settings).await;
+            if !loaded.sources.servers.iter().any(|(_, s)| s.enabled) {
+                return Ok(Vec::new());
+            }
+            host.fresh(
+                &loaded,
+                true,
+                run.services.get::<heiko_ui_plugin::RepoLauncher>(),
+            )
         };
-        let loaded = host.load(Some(&place), settings).await;
-        if !loaded.sources.servers.iter().any(|(_, s)| s.enabled) {
-            return Ok(Vec::new());
-        }
-        let plugin = host.fresh(
-            &loaded,
-            true,
-            run.services.get::<heiko_ui_plugin::RepoLauncher>(),
-        );
         Ok(vec![Box::new(RunServers {
             plugin,
-            runtime: host.runtime.clone(),
+            runtime: host.state.runtime.clone(),
         })])
     }
 
@@ -1556,7 +1553,7 @@ impl HostHalf for McpHost {
             Act::Reconnect { project, server } => {
                 let place = place(cx, project.as_deref())?;
                 let plugin = host.plugin(place.as_ref(), &settings).await;
-                let _runtime = host.runtime.enter();
+                let _runtime = host.state.runtime.enter();
                 match server {
                     Some(server) => plugin.reconnect(server),
                     None => {
@@ -1567,7 +1564,7 @@ impl HostHalf for McpHost {
                 }
             }
             act => {
-                let _save = host.settings_save.lock().await;
+                let _save = host.state.settings_save.lock().await;
                 let settings: Settings = cx.settings(NAME);
                 let place = match act {
                     Act::Approve { project, .. }

@@ -36,7 +36,18 @@ pub enum Command {
     },
 }
 
+/// Authority for one agent's MCP connections, issued by the host. It
+/// cannot be decoded from a plugin request, a path or a saved session.
+#[derive(Clone)]
+pub struct ServerAccess {
+    pub agent: AgentId,
+    pub servers: std::collections::BTreeSet<String>,
+    pub sandbox: Result<crate::RepoLauncher, String>,
+}
+
 pub trait AgentsControl: Send + Sync {
+    fn server_access(&self, actor: AgentId) -> Option<ServerAccess>;
+
     fn call<'a>(
         &'a self,
         actor: AgentId,

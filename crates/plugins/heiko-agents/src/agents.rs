@@ -49,7 +49,6 @@ use crate::{
     Last,
     NAME,
     Overview,
-    ROOT,
     SecretState,
     Settings,
     Status,
@@ -106,8 +105,6 @@ struct Usage {
 struct Inner {
     /// Application data shared by the host and its plugins.
     data: PathBuf,
-    /// Where agent definitions are stored.
-    root: PathBuf,
     roster: Roster,
     registry: Registry,
     env: Arc<dyn Env>,
@@ -140,34 +137,14 @@ impl PluginHost for Agents {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         // Probe `bwrap` availability asynchronously via `tokio::process::Command`.
         let bwrap = crate::sandbox::usable_bwrap_async().await;
-        let agents = Self::at_with_bwrap(
+        Self::at_with_bwrap(
             cx.dir.clone(),
             cx.plugin_dir(NAME),
             Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
             bwrap,
         )
-        .await?;
-        // Its repositories' MCP servers connect without the person and
-        // start only in its sandbox (ADR 0037). Offered weakly so
-        // `ScopedHostCx::unattended` does not form a reference cycle with
-        // `HostEnv`'s `ScopedHostCx`.
-        if let Some(unattended) = cx.unattended() {
-            unattended.offer(Arc::new(agents.downgrade()));
-        }
-        Ok(agents)
-    }
-}
-
-/// An agent's repository is one no person attends: its MCP servers
-/// connect without the person's approval, and its stdio servers start
-/// only in its sandbox, or not at all without one (ADR 0037).
-impl heiko_ui_plugin::UnattendedSource for WeakAgents {
-    fn unattended(
-        &self,
-        checkout: &std::path::Path,
-    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
-        self.upgrade()?.unattended_repo(checkout)
+        .await
     }
 }
 
@@ -183,21 +160,25 @@ impl Agents {
         Self(self.0.clone(), None)
     }
 
-    pub fn unattended_repo(
+    /// Resolve grants by identity each time an agent opens a session
+    /// or begins a background request. A path never grants access.
+    pub fn server_access(
         &self,
-        checkout: &std::path::Path,
-    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
-        let agent = self.agent_at(checkout)?;
-        let sandbox = match self.sandbox(agent) {
-            Some(sandbox) => Ok(heiko_ui_plugin::RepoLauncher {
-                launcher: Arc::new(sandbox),
-                dir: checkout.to_owned(),
-            }),
-            None => Err(self.sandbox_problem().unwrap_or_else(|| {
-                "this agent has no sandbox to start its servers in".to_owned()
-            })),
-        };
-        Some(heiko_ui_plugin::UnattendedRepo { sandbox })
+        agent: AgentId,
+    ) -> Option<heiko_ui_plugin::agents::ServerAccess> {
+        let profile = self.0.roster.lookup(agent)?;
+        let sandbox = self.0.bwrap.clone().map(|bwrap| {
+            let home = self.0.homes.join(agent.to_string());
+            heiko_ui_plugin::RepoLauncher {
+                dir: home.clone(),
+                launcher: Arc::new(crate::sandbox::Sandbox { bwrap, home }),
+            }
+        });
+        Some(heiko_ui_plugin::agents::ServerAccess {
+            agent,
+            servers: profile.servers,
+            sandbox,
+        })
     }
 
     /// Binds services provided by other plugins once `HostHalf::provide`
@@ -228,9 +209,8 @@ impl Agents {
             "no active plugin fills heiko.agent-policy".to_owned()
         })
     }
-    /// The agents under `data/agents`, keeping what it must in `dir`, reaching
-    /// the host through `env`. Nothing runs until [`Self::tick`] and
-    /// the registry's scans are called.
+    /// Restore the roster and tested packages from the plugin directory.
+    /// Ticks and subscriptions start separately.
     pub async fn at(
         data: PathBuf,
         dir: PathBuf,
@@ -256,7 +236,6 @@ impl Agents {
         clock: Arc<dyn Clock>,
         bwrap: Result<PathBuf, String>,
     ) -> anyhow::Result<Self> {
-        let root = data.join(ROOT);
         let roster = Roster::open(dir.join("roster.json")).await?;
         let store = Arc::new(Store::at(dir.join("agents")));
         let refresher = env.clone();
@@ -273,7 +252,6 @@ impl Agents {
             Arc::new(Inner {
                 roster,
                 data,
-                root,
                 registry,
                 env,
                 clock,
@@ -302,24 +280,13 @@ impl Agents {
         self
     }
 
-    /// What the commands of the repository at `checkout` run in, when it
-    /// is an agent's: its sandbox, or nothing when there is no `bwrap`
-    /// that can make one (its runs then have no `exec_command`).
-    pub fn sandbox(&self, agent: AgentId) -> Option<crate::sandbox::Sandbox> {
-        Some(crate::sandbox::Sandbox {
-            bwrap: self.0.bwrap.clone().ok()?,
-            home: self.0.homes.join(agent.to_string()),
-        })
-    }
-
-    /// Why an agent's commands cannot run, if they cannot.
+    /// Why stdio servers cannot be started on this host.
     pub fn sandbox_problem(&self) -> Option<String> {
-        self.0.bwrap.as_ref().err().map(|why| {
-            format!(
-                "commands are off: {why}, and an agent's commands never run \
-                 outside it"
-            )
-        })
+        self.0
+            .bwrap
+            .as_ref()
+            .err()
+            .map(|why| format!("Local MCP servers are disabled because {why}"))
     }
 
     /// Each agent's versions.
@@ -536,8 +503,10 @@ impl Agents {
         let result = match &kind.poll {
             crate::PollSource::Tool { name: tool, args } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
-                let checkout = self.0.root.join(agent.to_string());
-                self.0.env.call_tool(&checkout, tool, args).await
+                let Some(access) = self.server_access(agent) else {
+                    return;
+                };
+                self.0.env.call_tool(&access, tool, args).await
             }
             crate::PollSource::Http(spec) => {
                 self.0.env.fetch(&agent.to_string(), spec.clone()).await

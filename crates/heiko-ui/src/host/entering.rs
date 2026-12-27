@@ -57,7 +57,17 @@ impl Target {
                 .offer(names::RUN_COMMANDS, heiko_ui_plugin::RunCommands::Off);
             let services = match self {
                 Self::Agent(profile) => {
-                    services.offer(names::ACTOR, profile.clone())
+                    let access = host
+                        .provided(Services::default())
+                        .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>(
+                        )
+                        .and_then(|control| control.server_access(profile.id))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Unknown agent {}", profile.id)
+                        })?;
+                    services
+                        .offer(names::ACTOR, profile.clone())
+                        .offer(names::AGENT_SERVERS, access)
                 }
                 _ => services,
             };

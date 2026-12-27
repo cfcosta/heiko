@@ -156,8 +156,7 @@ pub fn environment() -> heiko_mcp::connection::Environment {
         home: None,
         repo: None,
         auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
+        stdio: Default::default(),
         sse_retry_base: None,
     }
 }

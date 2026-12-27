@@ -202,7 +202,6 @@ impl Host {
             .clone()
             .offer(names::OUTSIDE_TOOLS, self.outside_tools.clone())
             .offer(names::OUTSIDE_RESOURCES, self.outside_resources.clone())
-            .offer(names::UNATTENDED, self.unattended.clone())
             .with(saved)
             .with(ConfigDir(self.config.credentials.dir.clone()))
             .with(heiko_ui_plugin::Interrupted(self.interrupted.clone()))

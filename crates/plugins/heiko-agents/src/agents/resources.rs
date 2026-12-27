@@ -6,9 +6,7 @@
 //! change missed in between still fires. What it keeps is
 //! `crate::resource`'s.
 
-use std::path::Path;
-
-use heiko_ui_plugin::WatchError;
+use heiko_ui_plugin::{WatchError, agents::ServerAccess};
 
 use super::*;
 use crate::{Resource, resource, stream};
@@ -40,12 +38,15 @@ impl Agents {
         kind: Resource,
         status: watchers::Status,
     ) {
+        let Some(access) = self.server_access(agent) else {
+            return;
+        };
         let (trigger, kind) = (trigger.as_str(), &kind);
         let (first, longest) = self.0.resources.waits;
         let mut failures = 0;
         loop {
             let watched = self
-                .watch_once(agent, trigger, kind, &status, &mut failures)
+                .watch_once(&access, trigger, kind, &status, &mut failures)
                 .await;
             status.set(false);
             // A server that cannot subscribe will not soon learn to: it
@@ -76,10 +77,9 @@ impl Agents {
             let wait = wait.unwrap_or_else(|| {
                 stream::backoff(failures, first, longest, None)
             });
-            let checkout = self.0.root.join(agent.to_string());
             let changed = async {
                 if unsupported {
-                    self.0.env.server_changed(&checkout, &kind.server).await;
+                    self.0.env.server_changed(&access, &kind.server).await;
                 } else {
                     std::future::pending::<()>().await;
                 }
@@ -96,17 +96,17 @@ impl Agents {
     /// watches, `failures` starts over.
     async fn watch_once(
         &self,
-        agent: AgentId,
+        access: &ServerAccess,
         trigger: &str,
         kind: &Resource,
         status: &watchers::Status,
         failures: &mut u32,
     ) -> Result<(), WatchError> {
-        let checkout = self.0.root.join(agent.to_string());
+        let agent = access.agent;
         let mut watch = self
             .0
             .env
-            .watch_resource(&checkout, &kind.server, &kind.uri)
+            .watch_resource(access, &kind.server, &kind.uri)
             .await?;
         *failures = 0;
         status.set(true);
@@ -123,9 +123,9 @@ impl Agents {
             .map_err(|e| WatchError::Failed(format!("{e:#}")))?;
         self.0.env.refresh();
         // What changed while it did not watch fires now.
-        self.read_watched(agent, trigger, kind, &checkout).await?;
+        self.read_watched(access, trigger, kind).await?;
         while watch.changed().await {
-            self.read_watched(agent, trigger, kind, &checkout).await?;
+            self.read_watched(access, trigger, kind).await?;
         }
         Ok(())
     }
@@ -136,15 +136,15 @@ impl Agents {
     /// on.
     async fn read_watched(
         &self,
-        agent: AgentId,
+        access: &ServerAccess,
         trigger: &str,
         kind: &Resource,
-        checkout: &Path,
     ) -> Result<(), WatchError> {
+        let agent = access.agent;
         let read = self
             .0
             .env
-            .read_resource(checkout, &kind.server, &kind.uri)
+            .read_resource(access, &kind.server, &kind.uri)
             .await;
         let now = self.0.clock.now();
         self.0

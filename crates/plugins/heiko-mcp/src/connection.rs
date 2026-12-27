@@ -214,6 +214,31 @@ impl fmt::Display for CallFailure {
 
 impl std::error::Error for CallFailure {}
 
+/// Only personal connections can adopt a launcher after a run starts.
+/// A named agent's stdio mode is fixed when its own pool is first opened.
+#[derive(Clone)]
+pub enum Stdio {
+    Local(Arc<Mutex<Option<RepoLauncher>>>),
+    Agent(Result<RepoLauncher, String>),
+}
+
+impl Default for Stdio {
+    fn default() -> Self {
+        Self::Local(Arc::default())
+    }
+}
+
+impl Stdio {
+    fn launcher(&self) -> Result<Option<RepoLauncher>, String> {
+        match self {
+            Self::Local(current) => {
+                Ok(current.lock().expect("launcher lock").clone())
+            }
+            Self::Agent(sandbox) => sandbox.clone().map(Some),
+        }
+    }
+}
+
 /// What resolving a server's entry needs: heiko's environment for
 /// `${VAR}`, the home directory for `~/`, and the repository, which
 /// relative `cwd`s start from and which servers get as their root.
@@ -225,13 +250,7 @@ pub struct Environment {
     /// Where sign-ins are kept; without it, OAuth does not apply and a
     /// 401 fails the server.
     pub auth: Option<TokenStore>,
-    /// What stdio servers start through: the repository's launcher, once
-    /// a run gave it. Shared by the clones, so a pool's connections
-    /// take it when it comes.
-    pub launcher: Arc<Mutex<Option<RepoLauncher>>>,
-    /// Why stdio servers may not start here, when they may not: a
-    /// repository whose servers start only in a sandbox it lacks.
-    pub refused: Arc<Mutex<Option<String>>>,
+    pub stdio: Stdio,
     /// Optional override for `rmcp`'s HTTP SSE reconnect backoff base duration
     /// (`None` uses `rmcp`'s 1s default; tests inject a short base to avoid
     /// multi-second wall-clock waits across simulated server restarts).
@@ -246,20 +265,16 @@ impl Environment {
             home: std::env::var_os("HOME").map(PathBuf::from),
             repo,
             auth: None,
-            launcher: Arc::default(),
-            refused: Arc::default(),
+            stdio: Stdio::default(),
             sse_retry_base: None,
         }
     }
 
-    /// Starts stdio servers through `launcher` from now on.
+    /// Apply a repository launcher only to a personal connection.
     pub fn set_launcher(&self, launcher: RepoLauncher) {
-        *self.launcher.lock().expect("launcher lock") = Some(launcher);
-    }
-
-    /// Starts no stdio server from now on, each failing with `why`.
-    pub fn refuse_stdio(&self, why: String) {
-        *self.refused.lock().expect("refused lock") = Some(why);
+        if let Stdio::Local(current) = &self.stdio {
+            *current.lock().expect("launcher lock") = Some(launcher);
+        }
     }
 
     /// The same, keeping sign-ins in `store`.
@@ -285,12 +300,6 @@ impl Environment {
                 .collect::<Result<Vec<_>, String>>()
         };
         let home = self.home.as_deref();
-        if let Transport::Stdio(_) = &config.transport
-            && let Some(why) =
-                self.refused.lock().expect("refused lock").clone()
-        {
-            return Err(why);
-        }
         Ok(match &config.transport {
             Transport::Stdio(stdio) => Endpoint::Stdio {
                 program: expand_home(&stdio.command, home),
@@ -300,7 +309,7 @@ impl Environment {
                     .map(|arg| expand_home(arg, home))
                     .collect(),
                 env: expand(&stdio.env)?,
-                launcher: self.launcher.lock().expect("launcher lock").clone(),
+                launcher: self.stdio.launcher()?,
                 cwd: stdio.cwd.as_ref().map(|cwd| {
                     let cwd = PathBuf::from(expand_home(cwd, home));
                     match &self.repo {

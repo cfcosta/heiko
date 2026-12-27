@@ -906,20 +906,16 @@ pub trait Conversations: Send + Sync {
 /// call (ADR 0037). A plugin whose tools need no run offers them in the
 /// host's [`OutsideTools`].
 pub trait ToolSource: Send + Sync {
-    /// Calls `name` with `args` for the repository checked out at
-    /// `checkout`, when `name` is one of this source's tools; `None`
-    /// when it is not. The answer is what a script would get: the
-    /// tool's structured value, else its text.
     fn call<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a crate::agents::ServerAccess,
         name: &'a str,
         args: Value,
     ) -> Option<crate::registry::HostFuture<'a, Result<Value, String>>>;
 }
 
 /// Shared thread-safe registry of host-side plugin sources (`OutsideTools`,
-/// `Unattended`, `OutsideResources`).
+/// `OutsideResources`).
 struct SourceRegistry<S: ?Sized>(Arc<std::sync::Mutex<Vec<Arc<S>>>>);
 
 impl<S: ?Sized> Clone for SourceRegistry<S> {
@@ -960,64 +956,18 @@ impl OutsideTools {
         self.0.offer(source);
     }
 
-    /// Calls `name` with `args` for the repository at `checkout`,
-    /// through the first source that has it.
     pub async fn call(
         &self,
-        checkout: &Path,
+        access: &crate::agents::ServerAccess,
         name: &str,
         args: Value,
     ) -> Result<Value, String> {
         for source in &self.0.snapshot() {
-            if let Some(call) = source.call(checkout, name, args.clone()) {
+            if let Some(call) = source.call(access, name, args.clone()) {
                 return call.await;
             }
         }
         Err(format!("no tool `{name}` can be called outside a run here"))
-    }
-}
-
-/// A repository no person attends: an agent's (ADR 0037). Its MCP
-/// servers connect without the person's approval, and its stdio servers
-/// start only through its sandbox.
-#[derive(Clone)]
-pub struct UnattendedRepo {
-    /// What its stdio servers start through, or why none can: they never
-    /// start outside it.
-    pub sandbox: Result<RepoLauncher, String>,
-}
-
-/// What says which repositories no person attends: a plugin that keeps
-/// them offers one to the host's [`Unattended`].
-pub trait UnattendedSource: Send + Sync {
-    /// What it keeps of the repository checked out at `checkout`, when
-    /// it is one of its own.
-    fn unattended(&self, checkout: &Path) -> Option<UnattendedRepo>;
-}
-
-/// The repositories no person attends, from the plugins that keep them.
-/// The host puts one in [`ScopedHostCx::services`]; clones share it.
-#[derive(Clone, Default)]
-pub struct Unattended(SourceRegistry<dyn UnattendedSource>);
-
-impl Unattended {
-    /// Adds `source`'s repositories.
-    pub fn offer(&self, source: Arc<dyn UnattendedSource>) {
-        self.0.offer(source);
-    }
-
-    /// The repository checked out at `checkout`, when a source keeps it.
-    pub fn of(&self, checkout: &Path) -> Option<UnattendedRepo> {
-        self.0
-            .snapshot()
-            .iter()
-            .find_map(|source| source.unattended(checkout))
-    }
-}
-
-impl std::fmt::Debug for Unattended {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Unattended({} sources)", self.0.len())
     }
 }
 
@@ -1042,8 +992,6 @@ impl ResourceWatch {
         }
     }
 
-    /// Waits until the resource changes: `false` once the watch ended,
-    /// as its connection did. Watching again connects again.
     pub async fn changed(&mut self) -> bool {
         self.updates.recv().await.is_some()
     }
@@ -1076,21 +1024,16 @@ impl std::fmt::Display for WatchError {
 /// One plugin's MCP resources outside any run: what an agent's `mcp`
 /// triggers watch and read (ADR 0037).
 pub trait ResourceSource: Send + Sync {
-    /// Reads `uri` of the server `server` for the repository checked out
-    /// at `checkout`: its `ReadResourceResult` as JSON. `None` when
-    /// `server` is not one of this source's there.
     fn read<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a crate::agents::ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> crate::registry::HostFuture<'a, Option<Result<Value, String>>>;
 
-    /// Watches `uri` of `server` for the repository at `checkout`.
-    /// `None` when `server` is not one of this source's there.
     fn watch<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a crate::agents::ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> crate::registry::HostFuture<
@@ -1098,13 +1041,9 @@ pub trait ResourceSource: Send + Sync {
         Option<Result<ResourceWatch, WatchError>>,
     >;
 
-    /// Waits until `server`'s connection for the repository at
-    /// `checkout` changes: it connects again, or what it offers changes,
-    /// so a watch it could not take may be tried again. Returns `false`
-    /// when `server` is not one of this source's there.
     fn changed<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a crate::agents::ServerAccess,
         _server: &'a str,
     ) -> crate::registry::HostFuture<'a, bool> {
         Box::pin(std::future::ready(false))
@@ -1127,44 +1066,41 @@ impl OutsideResources {
         self.0.snapshot()
     }
 
-    /// Reads `uri` of `server` for the repository at `checkout`, through
-    /// the first source that has the server.
     pub async fn read(
         &self,
-        checkout: &Path,
+        access: &crate::agents::ServerAccess,
         server: &str,
         uri: &str,
     ) -> Result<Value, String> {
         for source in &self.sources() {
-            if let Some(result) = source.read(checkout, server, uri).await {
+            if let Some(result) = source.read(access, server, uri).await {
                 return result;
             }
         }
         Err(no_server(server))
     }
 
-    /// Watches `uri` of `server` for the repository at `checkout`,
-    /// through the first source that has the server.
     pub async fn watch(
         &self,
-        checkout: &Path,
+        access: &crate::agents::ServerAccess,
         server: &str,
         uri: &str,
     ) -> Result<ResourceWatch, WatchError> {
         for source in &self.sources() {
-            if let Some(result) = source.watch(checkout, server, uri).await {
+            if let Some(result) = source.watch(access, server, uri).await {
                 return result;
             }
         }
         Err(WatchError::Failed(no_server(server)))
     }
 
-    /// Waits until `server`'s connection for the repository at
-    /// `checkout` changes, through the first source that has the
-    /// server; with none, it never does.
-    pub async fn changed(&self, checkout: &Path, server: &str) {
+    pub async fn changed(
+        &self,
+        access: &crate::agents::ServerAccess,
+        server: &str,
+    ) {
         for source in &self.sources() {
-            if source.changed(checkout, server).await {
+            if source.changed(access, server).await {
                 return;
             }
         }
@@ -1173,7 +1109,7 @@ impl OutsideResources {
 }
 
 fn no_server(server: &str) -> String {
-    format!("no MCP server `{server}` is set up for this repository")
+    format!("no MCP server `{server}` is available to this agent")
 }
 
 impl std::fmt::Debug for OutsideResources {
@@ -1487,11 +1423,6 @@ impl ScopedHostCx {
     /// when the host keeps them.
     pub fn outside_resources(&self) -> Option<&OutsideResources> {
         self.services.get::<OutsideResources>()
-    }
-
-    /// The repositories no person attends, when the host keeps them.
-    pub fn unattended(&self) -> Option<&Unattended> {
-        self.services.get::<Unattended>()
     }
 
     /// The person's model as `plugin` asks it outside any run (ADR

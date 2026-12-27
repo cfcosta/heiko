@@ -2,10 +2,7 @@
 //! the tokens its runs used, and its conversation. [`HostEnv`] is the host's;
 //! tests give their own.
 
-use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 use heiko_net::secrets::SecretStore;
 use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
@@ -15,7 +12,7 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     WatchError,
     agent_policy::AgentPolicy,
-    agents::AgentId,
+    agents::{AgentId, ServerAccess},
     luau::LuauPackages,
     registry::HostFuture,
 };
@@ -46,11 +43,9 @@ pub trait Env: Send + Sync {
     /// `agent`'s own secret store, which its requests name keys from.
     fn secrets(&self, agent: &str) -> SecretStore;
 
-    /// Calls the tool `name` with `args` outside any run, for the agent
-    /// checked out at `checkout`: what its poll reads.
     fn call_tool<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         name: &'a str,
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>>;
@@ -63,11 +58,9 @@ pub trait Env: Send + Sync {
         spec: Value,
     ) -> HostFuture<'a, Result<Value, String>>;
 
-    /// Watches the MCP resource `uri` of `server` for the agent checked
-    /// out at `checkout`: what its `mcp` trigger follows.
     fn watch_resource<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a ServerAccess,
         _server: &'a str,
         _uri: &'a str,
     ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
@@ -78,12 +71,9 @@ pub trait Env: Send + Sync {
         })
     }
 
-    /// Waits until the MCP server `server`'s connection for the agent
-    /// checked out at `checkout` changes, so a watch it could not take is
-    /// tried again. It never does by default.
     fn server_changed<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a ServerAccess,
         _server: &'a str,
     ) -> HostFuture<'a, ()> {
         Box::pin(std::future::pending())
@@ -104,11 +94,9 @@ pub trait Env: Send + Sync {
     /// states have been constructed (`HostHalf::resume`).
     fn bind(&self, _cx: &ScopedHostCx) {}
 
-    /// Reads the MCP resource `uri` of `server` for the agent checked
-    /// out at `checkout`: its `ReadResourceResult` as JSON.
     fn read_resource<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a ServerAccess,
         _server: &'a str,
         _uri: &'a str,
     ) -> HostFuture<'a, Result<Value, String>> {
@@ -230,13 +218,13 @@ impl Env for HostEnv {
 
     fn call_tool<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         name: &'a str,
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
             match self.cx.outside_tools() {
-                Some(tools) => tools.call(checkout, name, args).await,
+                Some(tools) => tools.call(access, name, args).await,
                 None => Err("this host calls no tools outside a run".into()),
             }
         })
@@ -254,12 +242,12 @@ impl Env for HostEnv {
 
     fn server_changed<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
     ) -> HostFuture<'a, ()> {
         Box::pin(async move {
             match self.cx.outside_resources() {
-                Some(resources) => resources.changed(checkout, server).await,
+                Some(resources) => resources.changed(access, server).await,
                 None => std::future::pending().await,
             }
         })
@@ -297,13 +285,13 @@ impl Env for HostEnv {
 
     fn watch_resource<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
         Box::pin(async move {
             match self.cx.outside_resources() {
-                Some(resources) => resources.watch(checkout, server, uri).await,
+                Some(resources) => resources.watch(access, server, uri).await,
                 None => Err(WatchError::Failed(
                     "this host watches no MCP resources".into(),
                 )),
@@ -313,13 +301,13 @@ impl Env for HostEnv {
 
     fn read_resource<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
             match self.cx.outside_resources() {
-                Some(resources) => resources.read(checkout, server, uri).await,
+                Some(resources) => resources.read(access, server, uri).await,
                 None => Err("this host reads no MCP resources".into()),
             }
         })

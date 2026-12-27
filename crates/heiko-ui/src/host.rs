@@ -150,8 +150,6 @@ pub struct Host {
     /// The MCP resources plugins offer outside any run: an agent's
     /// `mcp` triggers watch them (ADR 0037).
     outside_resources: heiko_ui_plugin::OutsideResources,
-    /// The repositories no person attends, which plugins say.
-    unattended: heiko_ui_plugin::Unattended,
     store: Store,
     config: HostConfig,
     /// Repository slots, project list, and in-flight update status under
@@ -598,7 +596,6 @@ impl Host {
             given: Services::default(),
             outside_tools: heiko_ui_plugin::OutsideTools::default(),
             outside_resources: heiko_ui_plugin::OutsideResources::default(),
-            unattended: heiko_ui_plugin::Unattended::default(),
             store,
             settings: Arc::new(Mutex::new(settings)),
             config,

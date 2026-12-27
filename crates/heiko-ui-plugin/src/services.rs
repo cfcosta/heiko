@@ -43,8 +43,8 @@ pub mod names {
     pub const OUTSIDE_TOOLS: &str = "heiko.outside-tools";
     /// MCP resources outside any run ([`crate::OutsideResources`]).
     pub const OUTSIDE_RESOURCES: &str = "heiko.outside-resources";
-    /// Repositories no person attends ([`crate::Unattended`]).
-    pub const UNATTENDED: &str = "heiko.unattended";
+    /// The agent's explicit MCP grants and stdio policy for this session.
+    pub const AGENT_SERVERS: &str = "heiko.agent-servers";
     /// The person's model, outside any run ([`crate::Model`]).
     pub const MODEL: &str = "heiko.model";
     /// Who the person is, for the commits made for them.
@@ -89,7 +89,7 @@ pub mod names {
         CONVERSATIONS,
         OUTSIDE_TOOLS,
         OUTSIDE_RESOURCES,
-        UNATTENDED,
+        AGENT_SERVERS,
         MODEL,
         IDENTITY,
         APP,

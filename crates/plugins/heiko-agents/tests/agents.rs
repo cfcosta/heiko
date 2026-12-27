@@ -10,7 +10,7 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         Mutex,
@@ -136,7 +136,7 @@ struct Host {
     /// What each tool answers next, in turn; none is a failure.
     answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
     /// The tools called outside a run: where, which, with what.
-    called: Mutex<Vec<(PathBuf, String, Value)>>,
+    called: Mutex<Vec<(heiko_agents::AgentId, String, Value)>>,
     /// The artifact grants stored, by run.
     grants: Mutex<Vec<(String, Value)>>,
     /// Whether requests go out; else they fail, offline.
@@ -224,15 +224,14 @@ impl Env for Host {
 
     fn call_tool<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a heiko_ui_plugin::agents::ServerAccess,
         name: &'a str,
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
-        self.called.lock().unwrap().push((
-            checkout.to_owned(),
-            name.to_owned(),
-            args,
-        ));
+        self.called
+            .lock()
+            .unwrap()
+            .push((access.agent, name.to_owned(), args));
         let answer = self
             .answers
             .lock()
@@ -579,12 +578,20 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
         model: None,
         daily_cap: Some(2_500_000),
         window_secs: None,
-        servers: vec!["github".into()],
+        servers: vec!["actions".into()],
     }))
     .unwrap();
     let profile = f.agents.identity("pr-triage").unwrap();
     assert_eq!(answer, Some(json!({"agent":"pr-triage","id":profile.id})));
-    assert!(profile.servers.contains("github"));
+    let access = f.agents.server_access(profile.id).unwrap();
+    assert_eq!(
+        access.servers,
+        std::collections::BTreeSet::from(["actions".to_owned()])
+    );
+    assert_eq!(
+        f.agents.server_access(f.id()).unwrap().servers,
+        std::collections::BTreeSet::from(["github".to_owned()])
+    );
     let settings = f.agents.roster().settings(profile.id).unwrap();
     assert_eq!(settings.daily_cap, 2_500_000);
     assert_eq!(settings.window_secs, 15);
@@ -728,15 +735,11 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     // One transaction installs all four timed triggers. One more
     // transaction per poll records its first result.
     assert_eq!(f.agents.kept_writes() - initial, 3);
-    // The first poll ran at once, with its args, in the agent's checkout;
+    // The first poll ran at once, with its args, under the agent's identity.
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();
     assert_eq!(called.len(), 1);
-    assert!(
-        called[0].0.ends_with(format!("agents/{}", f.id())),
-        "{:?}",
-        called[0].0
-    );
+    assert_eq!(called[0].0, f.id());
     assert_eq!(called[0].1, tool);
     assert_eq!(called[0].2, json!({ "state": "open" }));
     assert_eq!(f.agent().queued, 0);
@@ -982,33 +985,36 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
     assert!(!error.contains("tok-value-1234"), "{error}");
 }
 
-/// An agent's commands run in its sandbox, with its home under heiko's
-/// data; a repository that is not an agent's gets none. Without a
-/// `bwrap` that can make one, an agent has no sandbox, so no command
-/// tools, and its page says why.
 #[test]
-fn an_agents_commands_run_in_its_sandbox() {
+fn the_launcher_is_issued_only_for_a_registered_agent() {
     let f = Fixture::new();
-    let checkout = f._home.path().join("agents").join(f.id().to_string());
     let agents = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Ok("/bin/bwrap".into()));
-    let sandbox = agents.sandbox(f.id()).unwrap();
-    assert_eq!(sandbox.bwrap, Path::new("/bin/bwrap"));
-    assert_eq!(
-        sandbox.home,
-        f._home.path().join("state/homes").join(f.id().to_string())
-    );
-    assert_eq!(agents.agent_at(&checkout), Some(f.id()));
+    let access = agents.server_access(f.id()).unwrap();
+    assert_eq!(access.agent, f.id());
+    let sandbox = access.sandbox.unwrap();
+    let home = f._home.path().join("state/homes").join(f.id().to_string());
+    assert_eq!(sandbox.dir, home);
+    let launch = block_on_io(sandbox.launcher.launch(&sandbox.dir));
+    assert_eq!(launch.prefix.first().unwrap(), "/bin/bwrap");
+    assert!(home.exists());
     assert!(
         agents
-            .agent_at(&f._home.path().join("agents/greet"))
+            .server_access(heiko_agents::AgentId::allocate())
             .is_none()
     );
     assert_eq!(block_on_io(agents.overview()).agents[0].sandbox, None);
 
     let without = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Err("bwrap cannot make a sandbox here".into()));
-    assert!(without.sandbox(f.id()).is_none());
+    assert!(
+        without
+            .server_access(f.id())
+            .unwrap()
+            .sandbox
+            .unwrap_err()
+            .contains("bwrap")
+    );
     let problem = block_on_io(without.overview()).agents[0].sandbox.clone();
     let problem = problem.unwrap();
     assert!(
@@ -1033,31 +1039,6 @@ fn turns_use_the_owning_agents_model_and_effort() {
     let turns = f.turns();
     assert_eq!(turns[0].model, "gpt-6-sol");
     assert_eq!(turns[0].effort, "high");
-}
-
-/// An agent's repository is one no person attends: its MCP servers start
-/// in its sandbox, or, without `bwrap`, not at all, saying why. Another
-/// repository is none of its.
-#[test]
-fn an_agent_s_servers_start_in_its_sandbox_or_not_at_all() {
-    let f = Fixture::new();
-    let checkout = f._home.path().join("agents").join(f.id().to_string());
-    let with = open(f._home.path(), &f.clock, &f.host)
-        .with_bwrap(Ok("/bin/bwrap".into()));
-    let sandbox = with.unattended_repo(&checkout).unwrap().sandbox.unwrap();
-    assert_eq!(sandbox.dir, checkout);
-    assert!(
-        with.unattended_repo(Path::new("/src/heiko-agent"))
-            .is_none()
-    );
-    let without = open(f._home.path(), &f.clock, &f.host)
-        .with_bwrap(Err("bwrap cannot make a sandbox here".into()));
-    let why = without
-        .unattended_repo(&checkout)
-        .unwrap()
-        .sandbox
-        .unwrap_err();
-    assert!(why.contains("bwrap"), "{why}");
 }
 
 /// An event's data too large for its message is kept whole as an

@@ -513,7 +513,7 @@ fn merged_in(
 fn a_projects_servers_are_the_union_of_its_repositories_files(tc: TestCase) {
     let repos = tc.draw(repo_files().print_as_debug());
     let expected = union(&repos);
-    let mut sources = merged_in(&Settings::default(), "p", &repos);
+    let sources = merged_in(&Settings::default(), "p", &repos);
     assert!(sources.errors.is_empty(), "{:?}", sources.errors);
     assert!(sources.servers.is_empty());
     let waiting: BTreeMap<String, ServerConfig> = sources
@@ -533,7 +533,11 @@ fn a_projects_servers_are_the_union_of_its_repositories_files(tc: TestCase) {
         .collect();
     assert_eq!(sources.defined_in, places);
 
-    sources.trust_repo();
+    let mut settings = Settings::default();
+    for server in entries.values() {
+        settings.approve("p", &server.approval_hash());
+    }
+    let sources = merged_in(&settings, "p", &repos);
     let running: BTreeMap<String, ServerConfig> = sources
         .servers
         .iter()
@@ -598,10 +602,13 @@ fn one_projects_approvals_and_switches_are_not_anothers(tc: TestCase) {
 
     // In B, with the same files: nothing is approved, and once B trusts
     // them all, nothing A turned off is off.
-    let mut theirs = merged_in(&settings, "b", &repos);
+    let theirs = merged_in(&settings, "b", &repos);
     assert!(theirs.servers.is_empty());
     assert_eq!(theirs.pending.len(), names.len());
-    theirs.trust_repo();
+    for (_, server) in all.values() {
+        settings.approve("b", &server.approval_hash());
+    }
+    let mut theirs = merged_in(&settings, "b", &repos);
     theirs.disable(&settings, Some("b"));
     for (_, server) in &theirs.servers {
         assert_eq!(server.enabled, all[&server.name].1.enabled);

@@ -11,7 +11,7 @@
 )]
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         Mutex,
@@ -46,7 +46,7 @@ struct Server {
     /// Watches held now.
     watching: Arc<AtomicUsize>,
     /// Where it was asked from, each watch.
-    asked: Mutex<Vec<(PathBuf, String, String)>>,
+    asked: Mutex<Vec<(heiko_agents::AgentId, String, String)>>,
 }
 
 impl Server {
@@ -125,7 +125,7 @@ impl Env for Host {
 
     fn call_tool<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a heiko_ui_plugin::agents::ServerAccess,
         _name: &'a str,
         _args: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
@@ -142,13 +142,13 @@ impl Env for Host {
 
     fn watch_resource<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a heiko_ui_plugin::agents::ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
         Box::pin(async move {
             self.server.asked.lock().unwrap().push((
-                checkout.to_owned(),
+                access.agent,
                 server.to_owned(),
                 uri.to_owned(),
             ));
@@ -171,7 +171,7 @@ impl Env for Host {
 
     fn server_changed<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a heiko_ui_plugin::agents::ServerAccess,
         _server: &'a str,
     ) -> HostFuture<'a, ()> {
         Box::pin(self.server.reconnected.notified())
@@ -179,7 +179,7 @@ impl Env for Host {
 
     fn read_resource<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a heiko_ui_plugin::agents::ServerAccess,
         _server: &'a str,
         uri: &'a str,
     ) -> HostFuture<'a, Result<Value, String>> {
@@ -294,16 +294,9 @@ async fn a_change_fires_once_with_what_it_read() {
     let server = Server::new(true);
     let f = Fixture::new(server.clone()).await;
     f.watching().await;
-    // It watches the agent's server and resource, from its checkout.
+    // It watches the agent's server and resource, under its stable identity.
     let asked = server.asked.lock().unwrap()[0].clone();
-    assert!(
-        asked.0.ends_with(format!(
-            "agents/{}",
-            f.agents.identity("watch").unwrap().id
-        )),
-        "{:?}",
-        asked.0
-    );
+    assert_eq!(asked.0, f.agents.identity("watch").unwrap().id);
     assert_eq!((asked.1.as_str(), asked.2.as_str()), ("ci", URI));
     // The first read only records.
     f.settle().await;

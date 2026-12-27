@@ -8,11 +8,17 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
+use heiko_ui_plugin::agents::{AgentId, ServerAccess};
+
+fn grants() -> ServerAccess {
+    ServerAccess {
+        agent: AgentId::allocate(),
+        servers: Default::default(),
+        sandbox: Err("disabled".to_owned()),
+    }
+}
 use heiko_ui_plugin::{
     OutsideResources,
     ResourceSource,
@@ -54,14 +60,14 @@ impl Server {
 impl ResourceSource for Server {
     fn read<'a>(
         &'a self,
-        checkout: &'a Path,
+        access: &'a ServerAccess,
         server: &'a str,
         uri: &'a str,
     ) -> HostFuture<'a, Option<Result<Value, String>>> {
         let matched = (server == self.server).then(|| {
             Ok(json!({
                 "server": server,
-                "checkout": checkout.display().to_string(),
+                "agent": access.agent,
                 "uri": uri,
             }))
         });
@@ -70,7 +76,7 @@ impl ResourceSource for Server {
 
     fn watch<'a>(
         &'a self,
-        _checkout: &'a Path,
+        _access: &'a ServerAccess,
         server: &'a str,
         _uri: &'a str,
     ) -> HostFuture<'a, Option<Result<ResourceWatch, WatchError>>> {
@@ -96,14 +102,11 @@ fn a_read_goes_to_the_source_that_has_its_server() {
     resources.offer(Server::new("ci"));
     // A clone is the same set of sources.
     resources.clone().offer(Server::new("github"));
-    let answer = block_on(resources.read(
-        Path::new("/agents/a"),
-        "github",
-        "repo://heiko",
-    ))
-    .unwrap();
+    let access = grants();
+    let answer =
+        block_on(resources.read(&access, "github", "repo://heiko")).unwrap();
     assert_eq!(answer["server"], "github");
-    assert_eq!(answer["checkout"], "/agents/a");
+    assert_eq!(answer["agent"], json!(access.agent));
     assert_eq!(answer["uri"], "repo://heiko");
 }
 
@@ -113,10 +116,8 @@ fn a_watch_hears_its_source_until_it_lets_go() {
     let ci = Server::new("ci");
     resources.offer(ci.clone());
     block_on(async {
-        let mut watch = resources
-            .watch(Path::new("/a"), "ci", "ci://main")
-            .await
-            .unwrap();
+        let mut watch =
+            resources.watch(&grants(), "ci", "ci://main").await.unwrap();
         ci.change();
         assert!(watch.changed().await);
         ci.end();
@@ -128,10 +129,9 @@ fn a_watch_hears_its_source_until_it_lets_go() {
 fn a_server_no_source_has_says_so() {
     let resources = OutsideResources::default();
     resources.offer(Server::new("ci"));
-    let error =
-        block_on(resources.read(Path::new("/a"), "jira", "x")).unwrap_err();
+    let error = block_on(resources.read(&grants(), "jira", "x")).unwrap_err();
     assert!(error.contains("`jira`"), "{error}");
-    let error = block_on(resources.watch(Path::new("/a"), "jira", "x"))
+    let error = block_on(resources.watch(&grants(), "jira", "x"))
         .expect_err("no source has jira");
     assert!(
         matches!(&error, WatchError::Failed(why) if why.contains("`jira`")),

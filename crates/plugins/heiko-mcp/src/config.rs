@@ -1200,12 +1200,6 @@ impl Sources {
         }
     }
 
-    pub fn trust_repo(&mut self) {
-        for p in std::mem::take(&mut self.pending) {
-            self.servers.push((Origin::Repo, p.server));
-        }
-    }
-
     pub fn disable(&mut self, settings: &Settings, project: Option<&str>) {
         self.off.clear();
         for (origin, server) in &mut self.servers {

@@ -436,6 +436,8 @@ impl Fixture {
             store,
             runtime.handle().clone(),
             Services::default()
+                .with(heiko_ui_plugin::OutsideTools::default())
+                .with(heiko_ui_plugin::OutsideResources::default())
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(user_dir.path().to_owned())),
             user_dir.path().join("data"),
@@ -733,6 +735,47 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .unwrap();
     assert_eq!(plugins.len(), 1);
     assert_eq!(plugins[0].name(), NAME);
+}
+
+#[test]
+fn an_agent_session_needs_only_its_grants_to_discover_servers() {
+    use heiko_ui_plugin::agents::{AgentId, ServerAccess};
+    let fixture = Fixture::new(
+        Some(json!({"mcpServers":{"granted":{"command":MISSING}}})),
+        None,
+    );
+    let agent = AgentId::allocate();
+    let run = |servers| heiko_ui_plugin::RunCtx {
+        project: heiko_ui_plugin::ProjectCtx {
+            id: agent.scope(),
+            name: "agent".to_owned(),
+            repos: vec![],
+        },
+        repos: vec![],
+        model: "m".into(),
+        tier: None,
+        effort: None,
+        services: Services::default().offer(
+            heiko_ui_plugin::services::names::AGENT_SERVERS,
+            ServerAccess {
+                agent,
+                servers,
+                sandbox: Err("no sandbox".to_owned()),
+            },
+        ),
+    };
+    let settings = Settings::default();
+    for (names, expected) in
+        [(vec!["other"], 0), (vec!["granted"], 1), (vec![], 0)]
+    {
+        let run = run(names.into_iter().map(str::to_owned).collect());
+        let result = fixture
+            .cx
+            .runtime
+            .block_on(McpHost.agent_plugins(fixture.host(), &run, &settings))
+            .unwrap();
+        assert_eq!(result.len(), expected);
+    }
 }
 
 /// Connect on the page starts the servers of a repository no run has
@@ -1699,4 +1742,51 @@ fn not_now_leaves_a_server_for_later() {
             })
             .is_err()
     );
+}
+
+#[test]
+fn background_tools_and_resources_obey_the_same_grants_as_an_agent_session() {
+    use heiko_ui_plugin::agents::{AgentId, ServerAccess};
+
+    let fixture = Fixture::new(None, None);
+    let server = common::State::with_features(false);
+    fixture
+        .host()
+        .set_servers(vec![common::stream("srv", &server)]);
+    let tools = fixture.cx.outside_tools().unwrap();
+    let resources = fixture.cx.outside_resources().unwrap();
+    let granted = ServerAccess {
+        agent: AgentId::allocate(),
+        servers: ["srv".to_owned()].into_iter().collect(),
+        sandbox: Err("no sandbox".into()),
+    };
+    let peer = ServerAccess {
+        agent: AgentId::allocate(),
+        servers: Default::default(),
+        ..granted.clone()
+    };
+    fixture.cx.runtime.block_on(async {
+        let plugin = fixture
+            .host()
+            .for_agent(&granted, &Settings::default())
+            .await;
+        common::settle_connected(plugin.connections()).await;
+        const URI: &str = "file:///notes.txt";
+        let echo = "mcp__srv__echo";
+        assert_eq!(
+            tools
+                .call(&granted, echo, json!({"text":"hello"}))
+                .await
+                .unwrap(),
+            json!({"echo":"hello"})
+        );
+        let notes = resources.read(&granted, "srv", URI).await.unwrap();
+        assert_eq!(notes["contents"][0]["text"], "Remember the milk.");
+        assert!(tools.call(&peer, echo, json!({"text":"no"})).await.is_err());
+        assert!(resources.read(&peer, "srv", URI).await.is_err());
+        assert!(resources.watch(&peer, "srv", URI).await.is_err());
+        assert_eq!(server.calls("echo"), 1);
+        assert_eq!(server.reads(URI), 1);
+        assert_eq!(server.dials(), 1);
+    });
 }

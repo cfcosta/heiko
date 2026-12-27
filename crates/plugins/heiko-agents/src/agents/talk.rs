@@ -2,8 +2,6 @@
 //! notes and questions, the person's answers, which it hears as events,
 //! and its messages to other agents.
 
-use std::path::Path;
-
 use heiko_ui_plugin::{agent_policy::HopCheck, agents::Directory};
 use serde_json::{Value, json};
 
@@ -76,17 +74,6 @@ impl crate::state::Kept {
 }
 
 impl Agents {
-    /// The agent whose repository is checked out at `checkout`, if it is
-    /// one's.
-    pub fn agent_at(&self, checkout: &Path) -> Option<AgentId> {
-        if checkout.parent() != Some(self.0.root.as_path()) {
-            return None;
-        }
-        let id = AgentId::try_from(checkout.file_name()?.to_str()?.to_owned())
-            .ok()?;
-        self.0.roster.lookup(id).map(|i| i.id)
-    }
-
     /// Leaves the person `agent`'s note `text`. Its id.
     pub async fn notify(
         &self,

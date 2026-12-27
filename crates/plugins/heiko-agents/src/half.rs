@@ -92,6 +92,12 @@ impl HostHalf for AgentsHost {
 }
 
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
+    fn server_access(
+        &self,
+        actor: crate::AgentId,
+    ) -> Option<heiko_ui_plugin::agents::ServerAccess> {
+        self.upgrade()?.server_access(actor)
+    }
     fn call<'a>(
         &'a self,
         actor: crate::AgentId,

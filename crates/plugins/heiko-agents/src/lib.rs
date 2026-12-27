@@ -56,9 +56,6 @@ pub use half::AgentsHost;
 pub use heiko_clock as clock;
 /// One case of an agent's tests, as a Luau plugin's come out.
 pub use heiko_luau_plugins::TestResult;
-/// Private working directories for unattended MCP connections.
-#[cfg(feature = "host")]
-pub(crate) const ROOT: &str = "agents";
 use serde::{Deserialize, Serialize};
 pub use ui::AgentsUi;
 
@@ -312,8 +309,7 @@ pub struct Agent {
     /// secret store holds each: its page asks the person for the rest.
     #[serde(default)]
     pub secrets: Vec<SecretState>,
-    /// Why its commands cannot run, when they cannot: its command tools
-    /// are off without a sandbox to run in.
+    /// Why MCP servers using stdio cannot run on this machine.
     #[serde(default)]
     pub sandbox: Option<String>,
     /// What it left for the person and they have not dealt with yet:

@@ -200,7 +200,7 @@ mod host {
 
         fn call_tool<'a>(
             &'a self,
-            _checkout: &'a Path,
+            _access: &'a heiko_ui_plugin::agents::ServerAccess,
             name: &'a str,
             _args: Value,
         ) -> HostFuture<'a, Result<Value, String>> {
