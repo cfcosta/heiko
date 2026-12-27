@@ -102,9 +102,9 @@ request. Callers still read individual events in order.
 
 ### Backpressure
 
-`QueueLimits` defaults to 256 open lanes per transport and a 30-second
-FIFO admission wait. Dropping a pending admission or a lane returns
-capacity. The bounded command channel reserves cancellation and
+`QueueLimits` defaults to 256 open lanes per transport, 256 waiters and
+a 30-second FIFO admission wait. Further calls fail with `AdmissionFull`.
+Dropping a pending admission or a lane returns capacity. The bounded command channel reserves cancellation and
 lane-close slots in advance. A second active request on a lane gets
 a start and a terminal error. Use `Transport::start_with_limits` or
 `OpenAi::with_limits` to set all three groups of limits.
@@ -276,14 +276,14 @@ for an explicitly unsupported handshake. The ChatGPT plugin retains the
 default. Once a turn is acknowledged or its delivery becomes ambiguous,
 neither route may replay it. Every recovery uses the same turn budget.
 
-| Condition                                   | Action                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_response_not_found`               | Clear the lane's continuation, then resend in full on the same connection.                                                                                                                                                                                                                                          |
-| `websocket_connection_limit_reached`        | Reconnect, then resend in full.                                                                                                                                                                                                                                                                                     |
-| Failed dial or upgrade before dispatch      | Return the refusal to the runner. A transient failure can retry with backoff.                                                                                                                                                                                                                                       |
-| Connection lost or stalled after dispatch   | Fail without automatic replay. The call may have been accepted even if no frames arrived.                                                                                                                                                                                                                           |
-| Cancel, Lite, response id known             | Send `response.interrupt`; the server stops the response within milliseconds (`response.incomplete`, reason `interrupted`). Hold the next request until the matching terminal event. Reuse the connection and cache on success. Close the socket after five seconds without a terminal event. See "Responses Lite". |
-| Cancel, otherwise, or the interrupt refused | Close the connection, which stops the response there: the server answers a connection's requests in order, so the next one would wait for its tail. The lane takes another connection when it next sends, in full.                                                                                                  |
+| Condition                                   | Action                                                                                                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_response_not_found`               | Clear the lane's continuation, then resend in full on the same connection.                                                                                                 |
+| `websocket_connection_limit_reached`        | Reconnect, then resend in full.                                                                                                                                            |
+| Failed dial or upgrade before dispatch      | Return the refusal to the runner. A transient failure can retry with backoff.                                                                                              |
+| Connection lost or stalled after dispatch   | Fail without automatic replay. The call may have been accepted even if no frames arrived.                                                                                  |
+| Cancel, Lite, response id known             | Send `response.interrupt` and wait for the matching terminal. Reuse the connection on success. Close it after five seconds without a terminal event. See “Responses Lite”. |
+| Cancel, otherwise, or the interrupt refused | Close the connection. The lane takes another connection for the next full request. Remote work can continue after a disconnect.                                            |
 
 ## Responses Lite
 
@@ -348,23 +348,30 @@ after the cut on the same connection; on gpt-5.6-sol and gpt-5.5 it
 began 2.1 to 2.5 s after, on a second connection. Before, it waited for
 the cut answer to finish, about 14 s for a long one.
 
-## Retries are invisible to the caller
+## Observe retries and cancellation
 
-A recovery that resends on the same lane or a new connection does not
-start a new stream for the caller. The caller sees exactly one `start`
-event and no `error` event for the turn. An `error` event appears only
-when recovery gives up. The recovery counts toward the same attempt
-limit as delayed retries. Pass an `AttemptBudget` to `respond_with` and
-read its `history()` for per-attempt details. When a side request has an
-admission observer, each send requires a new permit, so transparent
-protocol recovery is disabled.
+A protocol recovery keeps the same event stream. The caller sees one
+`start` and one terminal. The transport consumes the intermediate refusal
+and records the attempt. A delayed retry by the runner starts a new stream.
+
+Pass an `AttemptBudget` to `respond_with` or `respond_history`. Inspect
+`history()` for the delivery phase, queue wait, time to first output,
+request ID, route and recovery reason when available. A reserved attempt
+can end before dispatch. The default limit is three attempts per input.
+Sessions sharing a client also share a retry bucket with 16 reservations
+and a refill rate of four per second. With `observed()` each additional
+send needs separate admission, so the transport returns the refusal.
+
+Drop a stream to cancel it, then await `budget.wait_for_idle()` for local
+cleanup. This includes a pending Lite interrupt. A pooled socket may
+remain open.
 
 ## Usage on abort
 
-OpenAI reports usage only in the terminal event. A turn that is
-cancelled before its terminal event therefore records zero usage. Limits
-and cost undercount such turns. This is accepted, and it is documented
-in `Outcome::usage`.
+The agent charges reported usage, including on failed generations. When
+cancellation cuts a response before the server sends its usage, recorded
+tokens and cost can undercount work. Local cancellation cannot confirm
+that the provider stopped charging.
 
 ## Pool statistics
 

@@ -1,145 +1,173 @@
 # heiko-ai
 
-The model layer of heiko: OpenAI's Responses API over its WebSocket mode,
-paid by the user's ChatGPT plan through Sign in with ChatGPT. It holds the
-transcript and event types, the connection pool, the delta rule that
-continues a conversation on the same connection, retry classification,
-the model table and cost. There are no API keys and no HTTP transport for
-inference.
+Use one client per account and one session per run. Clones share the
+client's pool and retry allowance. A session owns the settings and input
+cache for one conversation. The agent uses the same `Llm` and `LlmSession`
+traits as a standalone caller.
 
-Much of it is ported from pi (`packages/ai`); the module docs cite the pi
-file and line each part comes from.
+| Client                   | Route                                            | What carries across turns                                                                            |
+| ------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `client::OpenAi`         | ChatGPT plan, Responses over WebSocket           | The server can retain a previous response on the connection. Eligible turns send only the new input. |
+| `google::Google`         | Google AI plan, Interactions over HTTPS with SSE | Reuse the HTTP pool and locally converted steps. Send the full conversation.                         |
+| `openrouter::OpenRouter` | OpenRouter Responses over HTTPS with SSE         | Reuse the HTTP pool and locally converted Responses items. Send the full input.                      |
 
-## What it provides
+For OpenAI, `OpenAi::chatgpt` uses WebSockets. The separate
+[`OpenAi::chatgpt_with_http_fallback` constructor](../../docs/decisions/0090-chatgpt-http-fallback.md)
+allows a full POST on the same account and model after an explicit,
+unsupported upgrade. A successful fallback selects HTTP for 30 seconds
+before one caller probes WebSockets again. Use `HttpFallback::StandardOnly`
+to preserve Lite interruption. `AllowLocalCancellation` explicitly accepts
+losing that feature over HTTP. The fallback constructor rejects sessions
+that require an output token ceiling the plan cannot enforce.
 
-| Module         | What it holds                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `client`       | `OpenAi`, the client; `Session`, one run's conversation; `SessionResponse`, its events    |
-| `llm`          | The `Llm` and `LlmSession` traits the agent loop runs against                             |
-| `chatgpt`      | Sign in with ChatGPT: `ChatGpt`, its `Store` of accounts, `Loopback`, token refresh       |
-| `message`      | Transcript types: `Message`, `UserMessage`, `AssistantMessage`, `ToolCall`, `Usage`       |
-| `event`        | `AssistantEvent`, the streamed events of one response, and the `Accumulator`              |
-| `responses`    | Transcript to Responses `input`, the `response.create` body and `Settings`, frame parsing |
-| `ws`           | The transport: `proto` (pool and lane state machines, no I/O) and `io` (the driver)       |
-| `retry`        | `classify`, `RetryPolicy` and `Recovery`: what to retry, and how long to wait             |
-| `refusal`      | `Refusal`: why OpenAI or the sign-in refused, kept as it came                             |
-| `model`        | The OpenAI model table: `find`, `models`, `plan_models`, prices and limits                |
-| `cost`         | `cost` and `apply`: a usage's price, with cache reads and the long-context tier           |
-| `partial_json` | `PartialJson`, which parses streamed tool-call arguments as they arrive                   |
-| `http`         | Just enough HTTP/1.1 for OAuth and a few JSON endpoints, over a `Dialer`                  |
-| `files`        | Writes files only their owner may read: credentials and keys                              |
-| `time`         | RFC 3339 times in UTC, without a date library                                             |
+## Run a turn
 
-`OpenAi` starts one WebSocket transport, and its clones share it, so
-create one client and clone it. It must be created inside a tokio runtime.
-Each `Session` gets a lane: a connection that already serves its
-conversation, or its parent's for a fork, so the prompt cache follows it.
-When a request only adds to the last one, the lane sends a delta with
-`previous_response_id`; anything else is a full resend. Dropped
-continuations and connection-limit errors are recovered inside the
-transport, and the caller never sees them.
+The following function runs inside Tokio and uses a saved
+[ChatGPT sign-in](../../docs/reference/chatgpt-sign-in.md). Keep the client
+and session across turns. The [`AttemptBudget` example](src/retry/attempt.rs)
+also shows the provider-neutral interface.
 
-The model table is built from models.dev's catalog in
-`data/models-dev-openai.json` plus the corrections in
-`data/openai-overrides.json`. `scripts/update-openai-models.sh` refreshes
-the catalog.
-
-## How it fits
-
-`heiko-ai` depends on no other heiko crate. `heiko-agent` runs its loop against
-`Llm`, and `OpenAi` is the implementation it gets in production;
-`heiko_testing::ScriptedModel` is the one it gets in tests. `heiko-ui`,
-`heiko-ui-plugin`, `heiko-ui-state`, `heiko-remote`, the evals and most plugin
-crates use its message and model types.
-
-## Usage
-
-Most programs reach the model through `heiko_agent::agent::Agent`. To talk
-to it directly:
-
-```rust
+```rust,no_run
+use std::time::Duration;
 use heiko_ai::{
-    chatgpt::{self, ChatGpt},
+    chatgpt::{ChatGpt, Store},
     client::OpenAi,
-    event::AssistantEvent,
-    message::{Message, UserContent, UserMessage},
-    responses::request::Settings,
+    event::Accumulator,
+    history::Transcript,
+    llm::Settings,
+    message::{Message, StopReason, UserContent, UserMessage},
+    retry::AttemptBudget,
 };
+use tokio::time::Instant;
 
-// A saved Sign in with ChatGPT, with plan usage enabled.
-let chatgpt = ChatGpt::new(chatgpt::Store::open_default()?);
-let account = chatgpt.active()?.ok_or("sign in with ChatGPT first")?;
-let llm = OpenAi::chatgpt(chatgpt, account);
-
-let mut session = llm
-    .session(Settings {
-        model: "gpt-5.5".into(),
-        instructions: Some("Answer in one sentence.".into()),
-        ..Default::default()
-    })
-    .await?;
-let transcript = [Message::User(UserMessage {
-    content: UserContent::Text("Why is the sky blue?".into()),
-    timestamp: 0,
-})];
-let mut response = session.respond(&transcript, 0);
-while let Some(event) = response.next().await {
-    match event {
-        AssistantEvent::TextDelta { delta, .. } => print!("{delta}"),
-        AssistantEvent::Done { usage, .. } => {
-            println!("\n${:.4}", usage.cost.total);
-        }
-        _ => {}
+async fn ask(model: String) -> Result<(), Box<dyn std::error::Error>> {
+    let auth = ChatGpt::new(Store::open_default()?);
+    let account = auth.active()?.ok_or("sign in with ChatGPT first")?;
+    let client = OpenAi::chatgpt(auth, account);
+    let mut session = client.session(Settings { model, ..Default::default() }).await?;
+    let mut history = Transcript::default();
+    history.push(Message::User(UserMessage {
+        content: UserContent::Text("Why is the sky blue?".into()),
+        timestamp: 0,
+    }));
+    let budget = AttemptBudget::default()
+        .with_deadline(Instant::now() + Duration::from_secs(90));
+    let mut stream = session.respond_history(&history, 0, &budget);
+    let mut answer = Accumulator::new();
+    while let Some(event) = stream.next().await {
+        answer.push(event)?;
     }
+    drop(stream);
+    budget.wait_for_idle().await;
+    let message = answer.finish()?;
+    eprintln!("attempts = {}", budget.number());
+    if message.stop_reason != StopReason::Stop {
+        return Err(format!("unexpected terminal {:?}", message.stop_reason).into());
+    }
+    println!("{}", message.text());
+    history.push(Message::Assistant(message));
+    Ok(())
 }
 ```
 
-`chatgpt::Store::open_default` reads the sign-ins in
-`$XDG_CONFIG_HOME/heiko/chatgpt`. Signing in is `ChatGpt::start_sign_in`,
-then `ChatGpt::finish_sign_in` with the callback a `Loopback` listener
-receives.
+A response has one start, ordered content and one terminal. Check the
+terminal and any tool argument error before dispatch. A valid stream can
+report a provider error. An unfinished SSE record, a dropped connection or
+an incomplete tool call cannot complete a successful response.
 
-## Testing
+`respond` accepts a message slice. `respond_with` also takes a budget.
+`respond_history` uses the revision of an owned `history::Transcript` to
+skip rescanning its prefix. Append new messages with `push` or `extend`.
+Truncating, replacing or cloning the history invalidates prefix identity.
+The lane still checks the complete continuation conditions. A changed
+setting or a late tool result can force a full request.
+
+## Retries, cancellation and accounting
+
+- Give each logical input a fresh `AttemptBudget`. Configure it before
+  cloning. Its default three attempts include the initial request, protocol
+  recovery, a fallback and any delayed retry, in total. The agent manages
+  backoff. Standalone callers can reserve a retry with `budget.retry` and
+  must wait for the returned duration. Use `observed()` to require separate
+  admission for each send.
+- A transient pre-dispatch failure or explicit refusal can qualify.
+  A lost reply after possible delivery, an acknowledgement, usage or
+  output prevents automatic repetition. A transient error class alone
+  cannot authorize a resend. Hints longer than the local cap end retries.
+  The shared client allows 16 extra reservations in a burst and replenishes
+  four per second. Initial requests are free. Set `retry_rate` to `None`
+  to disable the shared limit.
+- Drop the stream to cancel. Call `wait_for_idle().await` **after** dropping
+  it for local cleanup, including a bounded HTTP tail or Lite interrupt.
+  Pooled connections may remain open and a remote service may still charge
+  for work. An absolute deadline includes caller pauses. The SSE progress
+  timer runs only while waiting for more input.
+- `budget.history()` records delivery, route, HTTP status and version,
+  request ID, wait time, first output, wire bytes and recovery when
+  available. A reserved attempt can be unsent. Use per-attempt evidence
+  for attribution across concurrent sessions. Treat provider IDs and
+  diagnostics as sensitive. Request and response debug output omits
+  credentials and bodies.
+- `heiko_messages::Usage` also travels on failures. Plan costs use
+  model-table estimates when available. A reported OpenRouter dollar
+  charge can contribute to the total without a component breakdown.
+
+## Tune limits
+
+| Boundary           | Defaults                                                                                           | Configuration                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| HTTP               | 128 active calls, 256 waiters, 16 dials, 8 idle sockets per origin for 60 s                        | `http::Limits`                                 |
+| SSE                | 120 s to first event and between progress events, 16 MiB per inference event, 64 MiB per turn      | `sse::SseLimits` for the timers and turn bytes |
+| WebSocket I/O      | 16 dials, 30 s to connect, 15 s to upgrade, 30 s to write, 1 s to close, 16 MiB incoming message   | `ws::io::connection::SocketLimits`             |
+| WebSocket queues   | 256 lanes, 256 waiters, 1,024 content events or 16 MiB per reader, 128 MiB shared, 64 MiB per turn | `ws::io::driver::QueueLimits`                  |
+| WebSocket affinity | 5 s wait, 5 min stall and idle timeouts, 55 min rotation                                           | `ws::proto::pool::Limits`                      |
+
+Both transports default to a 30 s admission timeout and a 64 MiB
+encoded request limit. Set `max_waiting = 0` to reject overflow immediately.
+A slow WebSocket reader can lose its own turn with an explicit error.
+Queue payload limits exclude allocator overhead, transcript history,
+application-held values and socket buffers.
+
+Use `OpenAi::with_limits` with a connector, or call `with_limits` on
+`Google` or `OpenRouter` before cloning. HTTPS defaults to pooled HTTP/1.1.
+Set `prefer_http2` to offer HTTP/2 by ALPN. Set `max_idle_per_host = 0`
+for one-shot HTTP/1.1. Keep separate clients for different accounts,
+origins with different trust requirements and different dialers.
+
+## Adapter migration
+
+Existing `LlmSession` implementations can keep accepting slices. The default
+`respond_with` delegates to `respond` and supplies no transport tracking.
+Adapters using the SSE driver can attach the budget with
+`SseTurn::with_budget` and share a cloneable `http::Client` with
+`drive_sse_with_client`. Use `Request::post_json_limited` with
+`client.max_request_bytes()` to stop encoding oversized JSON early.
+
+Low-level WebSocket users need to update these interfaces.
+
+- `Connector::connect` returns the byte stream and its authenticated
+  `http::Request<()>` together. Remove the separate `request` method.
+- Pass a bounded Tokio sender to `ws::io::connection::spawn`.
+  `ConnectionHandle::send` returns `false` when full or closed.
+- Match `ConnectionEvent::Frames` and consume each frame and length in
+  order. `Closed` includes a retry hint and typed socket error.
+  `Stopped` distinguishes closed, overloaded, timed-out and unsupported
+  sessions.
+- `Body::input` uses `responses::input::InputItems`. `Body::new` still
+  accepts a vector. Prefer `iter()` for reading and `Body::with_items`
+  when sharing pages. `as_slice()` materializes a contiguous view lazily.
+
+## Verify locally
+
+From the workspace root, run the inference checks and optional extended
+properties without contacting a provider.
 
 ```sh
-cargo nextest run --release -p heiko-ai
+scripts/check-inference.sh
+cargo nextest run --locked --release -p heiko-ai -p heiko-agent --run-ignored only
 ```
 
-The tests run offline. Transport and sign-in tests run the real client in
-a turmoil simulation against `FakeOpenAi` and `FakeChatGpt` from
-`heiko-testing`. Hegel properties cover the delta rule, the pool and lane
-state machines, the stream processor, the partial JSON parser, retry and
-cost. Deeper runs of the pool, lane, continuation and transport properties
-are ignored by default:
-
-```sh
-cargo nextest run --release -p heiko-ai --run-ignored only
-```
-
-Two benchmarks measure the transport and input building, sized by
-environment variables (`RUNS`, `TURNS`, `PAYLOAD`, `DELTAS`, `THINK_MS`):
-
-```sh
-cargo bench -p heiko-ai --bench transport
-cargo bench -p heiko-ai --bench input
-```
-
-Two examples are live probes, run by hand against `api.openai.com`. They
-need a ChatGPT sign-in, which `chatgpt_probe -- sign-in` saves:
-
-```sh
-cargo run -p heiko-ai --example chatgpt_probe -- accounts
-cargo run -p heiko-ai --example cache_probe -- --cases
-```
-
-## Further reading
-
-- [OpenAI WebSocket](../../docs/reference/openai-websocket.md)
-- [Sign in with ChatGPT](../../docs/reference/chatgpt-sign-in.md)
-- [Testing](../../docs/reference/testing.md)
-- [pi audit](../../docs/reference/pi-audit.md)
-- [Architecture](../../docs/architecture.md), "I/O boundary"
-- [Decision 0002: OpenAI only, Responses over WebSocket](../../docs/decisions/0002-openai-websocket-only.md)
-- [Decision 0011: Sign in with ChatGPT](../../docs/decisions/0011-sign-in-with-chatgpt.md)
-- [Decision 0012: Sign in with ChatGPT only](../../docs/decisions/0012-chatgpt-sign-in-only.md)
-- [Decision 0022: The prompt cache follows the connection](../../docs/decisions/0022-the-prompt-cache-follows-the-connection.md)
+See the [benchmark guide](../../docs/reference/testing.md#benchmarks),
+[WebSocket protocol](../../docs/reference/openai-websocket.md) and
+[agent retry policy](../../docs/reference/agent-loop.md).
+The `chatgpt_probe` and `cache_probe` examples make live requests.

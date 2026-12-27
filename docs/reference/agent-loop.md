@@ -180,8 +180,15 @@ already running tools retain their cooperative cancellation semantics.
   WebSocket recovery. Exponential backoff uses full jitter, a two-second
   base and a 60-second cap. Configure it with `Agent::retry(RetryPolicy)`.
   Honor the longest valid `Retry-After` or `retry-after-ms` delay. If it
-  exceeds the cap, return the failure. A context rewrite changes the
-  input and starts a fresh budget.
+  exceeds the cap, return the failure. The wait starts on receipt of
+  the hint. A context rewrite changes the input and starts a fresh
+  per-input budget.
+- All runs using clones of the same built-in client share an additional
+  limit on retries, reconnects and fallback. The default bucket holds 16
+  reservations and refills at four per second. First attempts remain
+  available. When the bucket is empty, the current failure is returned
+  and the attempt records `retry_limited`. A reserved retry spends its
+  token even if the caller cancels the subsequent wait.
 - The provider assigns the error class where the delivery phase and
   provider code are known. The reader also stops after any content, even
   if an adapter labels the error retryable. Context repair can only

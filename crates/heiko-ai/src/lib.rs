@@ -29,3 +29,8 @@ pub mod sse;
 pub mod time;
 mod wire_json;
 pub mod ws;
+
+// Compile the standalone example without duplicating it in the API docs.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

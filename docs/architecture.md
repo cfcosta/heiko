@@ -7,7 +7,7 @@ heiko/
 ├── crates/
 │   ├── heiko/               # the desktop app: composition root wiring heiko-ui with
 │   │                        # every plugin's host half, including Luau (ADR 0030, 0069)
-│   ├── heiko-ai/            # types, events, Responses conversion, WebSocket pool, retry, cost
+│   ├── heiko-ai/            # inference, HTTP and WebSocket pools, SSE, retry, cost
 │   ├── heiko-agent/         # Agent, Run, loop, AgentTool + Plugin, typed results,
 │   │                        # limits, sub-agents, forks, context estimate
 │   ├── heiko-artifacts/     # content-addressed artifact store and byte-range pagination
@@ -179,13 +179,15 @@ Agent::start(input, &store)
 
 ## Concurrency model
 
-- **One `OpenAi` client per process.** It reaches OpenAI through a
-  ChatGPT sign-in, the only way in
-  ([0012](decisions/0012-chatgpt-sign-in-only.md)), and owns a pool of
-  WebSocket connections.
-  - Each run gets a lane on a connection of its own, with one response
-    in flight. heiko sends no `stream_id`, which the plan route may not
-    take. Requests on a lane are FIFO; different lanes run concurrently.
+- **Share a provider client across runs for one account.** Clones share
+  admission limits, a connection pool and a retry allowance. Google
+  Interactions and OpenRouter stream SSE on pooled HTTPS connections.
+  ChatGPT uses a [plan sign-in](decisions/0012-chatgpt-sign-in-only.md)
+  and WebSockets by default. [Decision 0090](decisions/0090-chatgpt-http-fallback.md)
+  describes the opt-in fallback.
+  - A ChatGPT run has one lane. Only one response can be in flight per
+    connection. A second simultaneous request on a lane receives a local
+    error. Different lanes run concurrently.
   - The prompt cache lives on the connection, so a lane takes one that
     already serves its conversation, or for a fork's first request its
     parent's, before any other free one or a new one
@@ -232,19 +234,25 @@ machines that take events and return actions:
   input.
 - **`responses`** turns transcripts into input items, and `response.*`
   frames into `AssistantEvent`s. It is pure too.
-- **`ws::io`** is a thin driver. One tokio task per connection owns that
-  connection's state and runs the loop: read a frame or a command, feed
-  it to `ws::proto`, carry out the actions. Runs talk to it over
-  channels, so no lock is shared between lanes.
-- **`Connector`** is the trait the driver uses to open a socket. The
-  product one, `ChatGptConnector`, gets the plan's token and opens TLS
-  to `wss://api.openai.com`. Tests pass a connector
-  that opens a stream on a simulated network.
+- **`ws::io`** runs a driver for the pool and one I/O task per socket.
+  Bounded channels carry commands, batches of ready frames and output.
+  Each response reserves space for its terminal event. A slow reader
+  cannot make the driver wait for that run.
+- **`Connector`** opens a stream and returns the authenticated upgrade
+  request for that dial. Simulations can supply their own stream.
+- **`http::Client`** owns admission, TLS via a `Dialer`, and an HTTP pool.
+  It defaults to HTTP/1.1 and can negotiate HTTP/2. OAuth and metadata
+  use separate one-shot connections. **`sse::SseTurn`** maps provider
+  events to the same response grammar and stops at a validated terminal.
+- **`retry::AttemptBudget`** follows one input across transports. Both
+  the runner and the transport must have evidence that repeating a
+  request is safe. A changed input after compaction starts a new budget.
+- **`history::Transcript`** keeps a stable prefix identity while a run
+  appends messages. The provider can reuse conversion work even when
+  it has to send the full conversation.
 
-This split is what makes the WebSocket layer testable: the rules that
-are hard to get right are checked without a network, and the part that
-touches a network is small enough to test in simulation. See
-[`reference/testing.md`](reference/testing.md).
+See the [transport guide](../crates/heiko-ai/README.md) for defaults and
+[testing](reference/testing.md) for the simulated and real loopback peers.
 
 ## Why the WebSocket shapes the design
 

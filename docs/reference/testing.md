@@ -46,19 +46,19 @@ every test must meet. It covers:
 
 ## Tools
 
-| Tool                           | Use                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------- |
-| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests         |
-| `cargo nextest`                | Test runner, locally and in CI                                            |
-| `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue              |
-| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`          |
-| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation        |
-| `turmoil`                      | Deterministic simulated network and clock for the transport tests         |
-| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                                |
-| `cargo mutants`                | Test strength on the core modules                                         |
-| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                       |
-| `trybuild`                     | Compile-fail tests for the public API                                     |
-| `cargo bench`                  | Benchmarks: `heiko-ai` `transport` and `input`, `heiko-tools-host` `grep` |
+| Tool                           | Use                                                                   |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests     |
+| `cargo nextest`                | Test runner, locally and in CI                                        |
+| `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
+| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
+| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation    |
+| `turmoil`                      | Deterministic simulated network and clock for the transport tests     |
+| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                            |
+| `cargo mutants`                | Test strength on the core modules                                     |
+| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                   |
+| `trybuild`                     | Compile-fail tests for the public API                                 |
+| `cargo bench`                  | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
 
 All of these are in the dev shell, except the crates, which come
 through Cargo. `hegeltest` is declared once in
@@ -73,22 +73,54 @@ stateful model testing built in.
 
 ## Benchmarks
 
-Three benchmarks measure throughput and cost. Each is a plain `main` (no
-harness) that takes its sizes from the environment and prints its
-results:
+The three inference benchmarks use synthetic inputs and loopback peers.
+The inference workflow checks small workloads for correctness. Use
+repeated, alternating release runs on the same machine to compare
+performance. Pin the commit, worker count, sizes and protocol.
 
-- `cargo bench -p heiko-ai --bench transport`: many concurrent sessions
-  against an in-process server on in-memory streams, each growing its
-  transcript turn by turn. It reports turns per second, turn latency
-  percentiles, and the server's count of full and delta requests.
-  `RUNS`, `TURNS`, `PAYLOAD`, `DELTAS` and `THINK_MS` set the load.
-- `cargo bench -p heiko-ai --bench input`: what building a request's
-  input costs as one run's transcript grows, sized by `TURNS` and
-  `PAYLOAD`.
-- `cargo bench -p heiko-tools-host --bench grep`: the `grep` tool on a
-  generated tree, sized by `FILES` and `FILE_KB`.
+```sh
+# Concurrent WebSocket sessions with a growing history and simulated model delay
+HISTORY=1 JSON=1 RUNS=16 TURNS=40 THINK_MS=20 DELTAS=80 PAYLOAD=8192 \
+  cargo bench --locked -p heiko-ai --bench transport
 
-None runs in CI; run them before and after a change on the hot path.
+# Separate connection reuse from sending only the incremental input
+for mode in cold full delta; do
+  WS_CONTROL="$mode" RUNS=1 TURNS=20 THINK_MS=0 DELTAS=40 PAYLOAD=8192 \
+    cargo bench --locked -p heiko-ai --bench transport
+done
+
+# Compare fresh, pooled and multiplexed connections to a local TLS server
+for mode in once http1 http2; do
+  MODE="$mode" RUNS=16 TURNS=60 PAYLOAD=8192 DELTAS=32 SLO_US=2000 \
+    cargo bench --locked -p heiko-ai --bench http
+done
+
+# Check append-only input against full conversion before measuring it
+HISTORY=1 VERIFY=1 TURNS=100 cargo bench --locked -p heiko-ai --bench input
+HISTORY=1 TURNS=800 PAYLOAD=16384 cargo bench --locked -p heiko-ai --bench input
+```
+
+`transport` uses in-memory streams and a real WebSocket codec. The three
+serial controls send full input on a fresh connection, full input on a
+reused connection and incremental input on a reused connection. The
+server checks the input and turn sequence. `http` includes TLS,
+serialization, a response streamed as SSE and validation of the decoded
+result. Count successful handshakes separately from POSTs. An extra idle
+dial can complete without carrying an HTTP/1.1 request.
+
+For HTTP, serial controls and `JSON=1` WebSocket runs, compare the first
+turn and later turns separately. `ttft_us` measures time to first text.
+`turn_us` measures completion. Each distribution reports p50, p95, p99
+and maximum in microseconds. `SLO_US` adds the count and rate of valid
+turns meeting a latency target. A wrong result fails the run. A timing
+miss affects the rate. Shared CI has no speed threshold.
+
+For `input` and the regular `transport` run, compare the same load with
+`HISTORY=0` (slice) and `HISTORY=1` (owned transcript). Keep the extra
+reference work in `VERIFY=1` out of timing comparisons.
+
+The separate `cargo bench -p heiko-tools-host --bench grep` benchmark
+generates a tree sized by `FILES` and `FILE_KB`.
 
 ## Layers
 
@@ -363,6 +395,18 @@ Implement a property in the same milestone as the code it covers. The
 list is a floor, not a ceiling.
 
 ### `heiko-ai`
+
+Use `scripts/check-inference.sh` for a local run of the pull request
+checks. Real TLS loopback tests count handshakes and verify request
+bodies, protocol negotiation, stream resets, idle reuse and origin
+isolation. Synthetic SSE exchanges also run through `heiko-agent` with
+tool spies and SQLite. Check the wire count, visible text, final status,
+tool effects and saved usage together. Event grammar alone cannot detect
+a missing delta or a second accepted generation.
+
+Use `cargo nextest run --locked --release -p heiko-ai -p heiko-agent
+--run-ignored only` for the extended fragmentation, continuation, pool,
+transport and loop properties. They run without provider credentials.
 
 | Property                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Oracle       |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
@@ -849,41 +893,28 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 
 ## CI tiers
 
-| Tier    | When       | Runs                                                                                                                                                                                                  |
-| ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check   | every push | `nix fmt` check, `cargo clippy --all-targets -D warnings`, `cargo nextest run --cargo-profile release-tests --profile ci` (all but the model tests), `cargo sqlx prepare --check`, `cargo deny check` |
-| Nightly | once a day | `cargo nextest run --cargo-profile release-tests --profile models` (the model tests), then the same with `--run-ignored only` (nightly properties)                                                    |
+| Workflow                                           | Runs on                                                          | Coverage                                                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [CI](../../.github/workflows/ci.yml)               | Pull requests, pushes to main and manual runs                    | Nix formatting, flake check and app build                                                          |
+| [Inference](../../.github/workflows/inference.yml) | Pull requests touching the paths in the workflow and manual runs | Test selection, release tests, doctests, strict Clippy and small benchmark workloads for inference |
+| [Nightly](../../.github/workflows/nightly.yml)     | Daily and manual runs                                            | Workspace tests, then ignored extended properties with the live decider cases excluded             |
 
-The model tests are the tests in `*_model` modules, in heiko-vcs's
-`model`, and heiko-vcs's tests that check parity with the jj or git
-CLI (the ones that compare with `jj_cli::matching_jj` or with what `git`
-reports): `.config/nextest.toml` names them in the `ci` and `models`
-profiles. A new model test goes in a module so named, a `tests/*_model.rs`
-file, or both filters gain it; so does a new parity test. Locally, a plain
-`cargo nextest run --release` still runs everything.
+The inference job runs [`scripts/check-inference.sh`](../../scripts/check-inference.sh).
+The [selection check](../../scripts/inference-tests.jq) fails if a required
+group has no linked, enabled, matching test. When moving one of these
+modules, update its selector too. Keep expensive properties in the
+nightly tier with a smaller version active by default.
 
-Tests run optimized in CI, as they do locally: the debug test binaries,
-each linking Rune or jj-lib, come to over 40 GB, more than a hosted
-runner's disk holds. CI builds them with the `release-tests` profile
-(`Cargo.toml`): release with heiko's own crates at opt-level 1, which
-halves their compile time on a 4-core runner while the tests run as
-fast as in release; the dependencies, at opt-level 3, come from the
-build cache. Its key follows the lockfiles and the dev shell's Rust
-version, not `flake.lock`, so a flake update keeps the cache.
-`.github/actions/free-disk` also clears the runner's unused toolchains
-first.
-
-The Check tier's tests should stay under five minutes of running. If they
-grow past that, move cases to nightly variants rather than lowering the
-default counts. Compiling the release test binaries takes longer than
-running them, which is why each crate builds its tests as one binary
+Nightly builds optimized tests with the `release-tests` profile. The
+inference job uses `--release` and selects its packages explicitly.
+Each crate consolidates integration tests to reduce linking work
 ([One binary per crate](#one-binary-per-crate)).
 
 ### Local CI sign-off
 
-`scripts/signoff.sh` runs the exact CI Check tier locally inside the dev
-shell, reports per-step timings, and posts a `local-signoff` GitHub
-commit status for the verified `HEAD` SHA:
+`scripts/signoff.sh` runs a separate set of local checks in the dev
+shell. It reports per-step timings and can post a `local-signoff` GitHub
+commit status for the verified `HEAD` SHA. It runs the following checks.
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`, the
@@ -906,10 +937,8 @@ When posting, the script verifies both before and after the run that the
 `jj` (or `git`) working tree is clean and unchanged so a dirty tree is
 never signed off. The commit must already be pushed to GitHub before
 posting; if `gh` is unavailable or unauthenticated, the local checks still
-run and the status post is skipped with a warning. CI
-(`.github/workflows/ci.yml`) still runs `lint`, `test`, and `dependencies`
-in full as the authoritative safety net and surfaces any `local-signoff`
-status in its workflow summary.
+run and the status post is skipped with a warning. The workflows above
+run independently of this status.
 
 ## Anti-patterns
 
