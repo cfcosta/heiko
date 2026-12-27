@@ -365,15 +365,13 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
     });
 }
 
-/// Injecting a store fault at any call index during `resume` or `fork`
-/// surfaces `AgentError::Store`, never mutates a fork's parent transcript
-/// or totals, and on resume preserves the entire prior transcript prefix
-/// with whole-turn boundaries.
+/// Failure to start a separate session must leave the original intact.
+/// Resuming can add only whole turns after the original prefix.
 #[hegel::test(test_cases = 40)]
-fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
+fn store_fault_during_resume_or_fresh_preserves_prior_history(tc: TestCase) {
     let parent_turns = tc.draw(gs::integers::<usize>().max_value(2));
     let follow_turns = tc.draw(gs::integers::<usize>().max_value(2));
-    let is_fork = tc.draw(gs::booleans());
+    let is_fresh = tc.draw(gs::booleans());
     let fault_at = tc.draw(gs::integers::<usize>().max_value(follow_turns + 4));
     let sticky = tc.draw(gs::booleans());
 
@@ -411,11 +409,8 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
         let store = faulty.as_store();
         let follow_agent = Agent::new(follow_llm).tool(echo_args_tool());
 
-        let outcome = if is_fork {
-            follow_agent
-                .fork(&parent.checkpoint())
-                .run("fork go", &store)
-                .await
+        let outcome = if is_fresh {
+            follow_agent.run("fresh go", &store).await
         } else {
             follow_agent
                 .resume(&parent.run)
@@ -426,7 +421,7 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
         if faulty.injected_faults() > 0 {
             assert!(
                 matches!(outcome, Err(AgentError::Store(_))),
-                "injected fault (fork={is_fork}, at={fault_at}, sticky={sticky}, calls={:?}) must surface as AgentError::Store, got {outcome:?}",
+                "injected fault (fresh={is_fresh}, at={fault_at}, sticky={sticky}, calls={:?}) must surface as AgentError::Store, got {outcome:?}",
                 faulty.calls()
             );
         } else {
@@ -438,7 +433,7 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
         let parent_record_after =
             inner.run(&parent.run.0).await.unwrap().unwrap();
 
-        if is_fork {
+        if is_fresh {
             assert_eq!(parent_entries_after, parent_entries_before);
             assert_eq!(parent_record_after, parent_record_before);
         } else {

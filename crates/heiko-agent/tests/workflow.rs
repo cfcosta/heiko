@@ -1,5 +1,5 @@
 //! Workflow primitives (`docs/reference/api.md`): workflow grouping,
-//! typed results and forks, driven through `Agent` with
+//! typed results and resumes, driven through `Agent` with
 //! `ScriptedModel`, `heiko_store_sqlite::memory()` and paused time.
 
 use std::time::Duration;
@@ -17,9 +17,9 @@ use heiko_agent::{
     event::{RunEvent, StopReason},
     limits::Limits,
     schema::to_strict,
-    tool::{RunId, ToolCtx, ToolOutput, TypedTool, typed},
+    tool::{ToolCtx, ToolOutput, TypedTool, typed},
 };
-use heiko_ai::message::{AssistantBlock, Message, UserContent};
+use heiko_ai::message::{Message, UserContent};
 use heiko_store::{RunKind, Status};
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use schemars::JsonSchema;
@@ -246,11 +246,6 @@ fn a_non_object_output_type_is_rejected_up_front() {
     });
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Page<T> {
-    items: Vec<T>,
-}
-
 /// Echoes its `text` argument back.
 struct Echo;
 
@@ -271,165 +266,6 @@ impl TypedTool for Echo {
     ) -> Result<ToolOutput, ToolError> {
         Ok(ToolOutput::text(args.text))
     }
-}
-
-/// A message reduced to its role and what it says, so the model below
-/// can be written without timestamps, ids or usage.
-fn project(message: &Message) -> (String, String) {
-    let text = match message {
-        Message::User(user) => match &user.content {
-            UserContent::Text(text) => text.clone(),
-            UserContent::Blocks(_) => panic!("text only"),
-        },
-        Message::Assistant(assistant) => assistant
-            .content
-            .iter()
-            .map(|block| match block {
-                AssistantBlock::Text(text) => text.text.clone(),
-                AssistantBlock::ToolCall(call) => {
-                    format!("call {}", call.arguments["text"])
-                }
-                AssistantBlock::Thinking(_) => String::new(),
-            })
-            .collect(),
-        Message::ToolResult(result) => format!("{:?}", result.content),
-    };
-    (message.role().to_owned(), text)
-}
-
-/// Fork trees, against a model. A root run, then forks, each from the
-/// end of a drawn earlier run (the root or a fork, so forks of forks
-/// too); each run makes a drawn number of tool calls before answering.
-/// The model says a run's transcript is the transcript of the run it
-/// forked from followed by its own messages. The store, the requests the
-/// model received, and the fork records agree with it, and no run's
-/// transcript changes when it is forked.
-#[hegel::test(test_cases = 40)]
-fn forks_continue_from_their_checkpoint(tc: TestCase) {
-    let driver = crate::testing::filler(&tc);
-    let plan: Vec<(usize, u8)> = {
-        let root_calls = tc.draw(gs::integers::<u8>().max_value(2));
-        let forks = tc.draw(gs::integers::<usize>().max_value(4));
-        let mut plan = vec![(0, root_calls)];
-        for i in 0..forks {
-            let from = tc.draw(gs::integers::<usize>().max_value(i));
-            plan.push((from, tc.draw(gs::integers::<u8>().max_value(2))));
-        }
-        plan
-    };
-    let mut llm = ScriptedModel::new();
-    for (i, &(_, calls)) in plan.iter().enumerate() {
-        for c in 0..calls {
-            llm = llm.turn(|t| {
-                t.tool_call("echo", json!({"text": format!("{i}.{c}")}))
-            });
-        }
-        llm = llm.turn(|t| t.text(format!("answer {i}")));
-    }
-    block_on(async {
-        let store = memory_store().await;
-        let agent = Agent::new(llm.clone())
-            .with_loop(driver.clone())
-            .tool(typed(Echo));
-        // Per run: its outcome and the model's transcript for it.
-        let mut runs: Vec<(
-            heiko_agent::agent::Outcome,
-            Vec<(String, String)>,
-        )> = Vec::new();
-        for (i, &(from, calls)) in plan.iter().enumerate() {
-            let input = format!("input {i}");
-            let before = llm.requests().len();
-            let (outcome, mut expected) = if i == 0 {
-                (agent.run(input.clone(), &store).await.unwrap(), Vec::new())
-            } else {
-                let (parent, parent_transcript) = &runs[from];
-                let outcome = agent
-                    .fork(&parent.checkpoint())
-                    .run(input.clone(), &store)
-                    .await
-                    .unwrap();
-                (outcome, parent_transcript.clone())
-            };
-            let inherited = expected.len();
-            expected.push(("user".to_owned(), input));
-            for c in 0..calls {
-                let text = format!("{i}.{c}");
-                expected
-                    .push(("assistant".to_owned(), format!("call \"{text}\"")));
-                expected.push((
-                    "toolResult".to_owned(),
-                    format!("{:?}", ToolOutput::text(text).content),
-                ));
-            }
-            expected.push(("assistant".to_owned(), format!("answer {i}")));
-
-            let transcript = stored(&store, &outcome.run.0).await;
-            let projected: Vec<_> = transcript.iter().map(project).collect();
-            assert_eq!(projected, expected, "run {i}");
-            // The model saw everything but the answer, in its first
-            // request the inherited transcript and the input.
-            let first = &llm.requests()[before].transcript;
-            assert_eq!(first[..], transcript[..inherited + 1], "run {i}");
-
-            let own = (expected.len() - inherited) as i64;
-            assert_eq!(outcome.checkpoint().seq(), own - 1);
-            assert_eq!(outcome.checkpoint().run(), &outcome.run);
-            let record = store.run(&outcome.run.0).await.unwrap().unwrap();
-            if i > 0 {
-                let parent = runs[from].0.checkpoint();
-                assert_eq!(
-                    record.kind,
-                    RunKind::Fork {
-                        parent: parent.run().0.to_string(),
-                        fork_seq: parent.seq(),
-                    }
-                );
-            }
-            runs.push((outcome, expected));
-        }
-        for (i, (outcome, expected)) in runs.iter().enumerate() {
-            let transcript = stored(&store, &outcome.run.0).await;
-            let projected: Vec<_> = transcript.iter().map(project).collect();
-            assert_eq!(&projected, expected, "run {i} after forking");
-        }
-        llm.assert_exhausted();
-    });
-}
-
-/// A fork joins the workflow of the run it forks from, unless its input
-/// names one; a typed fork parses its final message like any typed run.
-#[test]
-fn forks_join_their_parents_workflow() {
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("base"))
-        .turn(|t| t.text("same"))
-        .turn(|t| t.text(r#"{"items":[1]}"#));
-    block_on(async {
-        let store = memory_store().await;
-        let agent = Agent::new(llm);
-        let base = agent
-            .run(Input::new("go").workflow("w1"), &store)
-            .await
-            .unwrap();
-        let same = agent
-            .fork(&base.checkpoint())
-            .run("on", &store)
-            .await
-            .unwrap();
-        let other = agent
-            .fork(&base.checkpoint())
-            .run_typed::<Page<u8>>(Input::new("on").workflow("w2"), &store)
-            .await
-            .unwrap();
-        assert_eq!(other.value.items, vec![1]);
-        let workflow = |run: &str| {
-            let store = store.clone();
-            let run = run.to_owned();
-            async move { store.run(&run).await.unwrap().unwrap().workflow_id }
-        };
-        assert_eq!(workflow(&same.run.0).await.as_deref(), Some("w1"));
-        assert_eq!(workflow(&other.outcome.run.0).await.as_deref(), Some("w2"));
-    });
 }
 
 #[hegel::test(test_cases = 60)]
@@ -483,12 +319,12 @@ fn limits_end_the_run_at_the_first_turn_that_reaches_one(tc: TestCase) {
             .tool(typed(Echo))
             .limits(limits);
         let mut run = lead.start("go", &store);
-        let lead_id = run.id();
+        let id = run.id();
         run.events().for_each(|_| async {}).await;
         let outcome = run.outcome().await.unwrap();
 
         let lead_turns: Vec<heiko_ai::message::AssistantMessage> =
-            stored(&store, &lead_id.0)
+            stored(&store, &id.0)
                 .await
                 .into_iter()
                 .filter_map(|m| match m {
@@ -538,7 +374,7 @@ fn limits_end_the_run_at_the_first_turn_that_reaches_one(tc: TestCase) {
             }
         }
         assert_eq!(outcome.usage.cost.total, total.cost.total);
-        let record = store.run(&lead_id.0).await.unwrap().unwrap();
+        let record = store.run(&id.0).await.unwrap().unwrap();
         assert_eq!(record.status, status);
     });
 }
@@ -666,87 +502,59 @@ fn a_running_run_does_not_resume() {
     });
 }
 
-/// A fork told where it forks counts its turns on from there, and so
-/// does the store: resuming the fork later keeps counting.
 #[test]
-fn a_fork_counts_turns_from_its_fork_point() {
+fn turn_numbers_continue_across_resumes() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("one"))
-        .turn(|t| t.text("fork"))
-        .turn(|t| t.text("more"));
+        .turn(|t| t.text("two"))
+        .turn(|t| t.text("three"));
     block_on(async {
         let store = memory_store().await;
         let agent = Agent::new(llm);
-        let base = agent.run("start", &store).await.unwrap();
-        let mut fork = agent
-            .fork(&base.checkpoint())
-            .after_turn(1)
-            .start("instead", &store);
-        let mut turns = Vec::new();
-        while let Some(event) = fork.events().next().await {
-            if let RunEvent::TurnStart { turn, .. } = event {
-                turns.push(turn);
+        let id = agent.run("start", &store).await.unwrap().run;
+        for expected in [2_u32, 3] {
+            let mut run = agent.resume(&id).start("more", &store);
+            let mut turns = Vec::new();
+            while let Some(event) = run.events().next().await {
+                if let RunEvent::TurnStart { turn, .. } = event {
+                    turns.push(turn);
+                }
             }
+            assert_eq!(run.outcome().await.unwrap().run, id);
+            assert_eq!(turns, [expected]);
+            assert_eq!(
+                store.run(&id.0).await.unwrap().unwrap().turns,
+                i64::from(expected)
+            );
         }
-        let fork = fork.outcome().await.unwrap();
-        assert_eq!(turns, [2]);
-        let record = store.run(&fork.run.0).await.unwrap().unwrap();
-        assert_eq!(record.turns, 2, "inherited and own");
-
-        let mut more = agent.resume(&fork.run).start("more", &store);
-        let mut turns = Vec::new();
-        while let Some(event) = more.events().next().await {
-            if let RunEvent::TurnStart { turn, .. } = event {
-                turns.push(turn);
-            }
-        }
-        more.outcome().await.unwrap();
-        assert_eq!(turns, [3]);
     });
-}
-
-/// The lineage a request was sent with: its path, and the path it forked
-/// from.
-fn lineage_of(
-    request: &heiko_testing::scripted::Request,
-) -> (String, Option<String>) {
-    let lineage = request.settings.lineage.clone().expect("a lineage");
-    (lineage.path, lineage.parent)
 }
 
 /// Every run's requests carry its own id as their path.
 #[test]
-fn runs_name_their_path_and_what_they_fork() {
+fn requests_stay_on_their_own_session_path() {
     let llm = ScriptedModel::new()
-        .turn(|t| t.text("root"))
-        .turn(|t| t.text("fork"))
-        .turn(|t| t.text("fork again"))
-        .turn(|t| t.text("elsewhere"));
+        .turn(|t| t.text("first"))
+        .turn(|t| t.text("elsewhere"))
+        .turn(|t| t.text("first again"));
     block_on(async {
         let store = memory_store().await;
         let agent = Agent::new(llm.clone());
-        let root = agent.run("start", &store).await.unwrap();
-        let fork = agent
-            .fork(&root.checkpoint())
-            .run("go", &store)
-            .await
-            .unwrap();
-        agent.resume(&fork.run).run("again", &store).await.unwrap();
+        let first = agent.run("start", &store).await.unwrap().run;
         let other = agent
             .clone()
             .model("gpt-other")
-            .fork(&root.checkpoint())
             .run("elsewhere", &store)
             .await
-            .unwrap();
+            .unwrap()
+            .run;
+        agent.resume(&first).run("again", &store).await.unwrap();
         let requests = llm.requests();
-        let id = |run: &RunId| run.0.to_string();
-        assert_eq!(lineage_of(&requests[0]), (id(&root.run), None));
-        assert_eq!(
-            lineage_of(&requests[1]),
-            (id(&fork.run), Some(id(&root.run)))
-        );
-        assert_eq!(lineage_of(&requests[2]), (id(&fork.run), None));
-        assert_eq!(lineage_of(&requests[3]), (id(&other.run), None));
+        assert_eq!(requests.len(), 3);
+        for (req, id) in requests.iter().zip([&first, &other, &first]) {
+            let lineage = req.settings.lineage.as_ref().expect("a lineage");
+            assert_eq!(lineage.path, id.0.as_ref());
+            assert!(lineage.parent.is_none());
+        }
     });
 }

@@ -654,11 +654,10 @@ fn published_bodies_are_reported_and_recorded(tc: hegel::TestCase) {
     });
 }
 
-/// Records a plugin stores go with the run: a fork's `start` gets its
-/// ancestors' records, in order, and a root run gets none. The model
-/// never sees them.
+/// Resuming restores private plugin records in order, without sending
+/// them to the model.
 #[test]
-fn records_reach_forks() {
+fn records_reach_later_turns() {
     block_on(async {
         let model = ScriptedModel::new()
             .turn(|t| t.text("one"))
@@ -671,16 +670,8 @@ fn records_reach_forks() {
         let agent = Agent::new(model.clone()).plugin(probe.clone());
         let store = memory_store().await;
         let root = agent.run("first", &store).await.unwrap();
-        let fork = agent
-            .fork(&root.checkpoint())
-            .run("second", &store)
-            .await
-            .unwrap();
-        agent
-            .fork(&fork.checkpoint())
-            .run("third", &store)
-            .await
-            .unwrap();
+        agent.resume(&root.run).run("second", &store).await.unwrap();
+        agent.resume(&root.run).run("third", &store).await.unwrap();
 
         let seen = probe.records_seen.lock().unwrap().clone();
         assert_eq!(
@@ -855,7 +846,7 @@ async fn run_to_end(
 /// A rewrite between turns replaces the working transcript: the next
 /// request sends it, every plugin is handed what it replaced, the store
 /// keeps a context entry naming the plugin and pointing at the messages
-/// it kept, an event reports it, and a fork starts from it, with the
+/// it kept, an event reports it, and a resumed session starts from it, with the
 /// plugin's details handed back.
 #[test]
 fn a_rewrite_replaces_the_transcript() {
@@ -863,8 +854,8 @@ fn a_rewrite_replaces_the_transcript() {
         let model = ScriptedModel::new()
             .turn(|t| t.tool_call("echo", json!({"text": "x"})))
             .turn(|t| t.text("done"))
-            .turn(|t| t.text("forked"));
-        // Only at turn ends: the fork below keeps what it inherited.
+            .turn(|t| t.text("resumed"));
+        // Only at turn ends: resume from the last rewrite.
         let pruner = Pruner {
             on: Some(heiko_agent::plugin::Trigger::TurnEnd),
             ..Pruner::new(Prune::KeepLastUser)
@@ -937,12 +928,12 @@ fn a_rewrite_replaces_the_transcript() {
             .count();
         assert_eq!(steered, 1, "{timeline:?}");
 
-        let fork = agent
-            .fork(&outcome.checkpoint())
+        let resumed = agent
+            .resume(&outcome.run)
             .run("and now", &store)
             .await
             .unwrap();
-        assert_eq!(fork.text, "forked");
+        assert_eq!(resumed.text, "resumed");
         assert_eq!(model.requests()[2].transcript.len(), 3);
         assert_eq!(
             pruner.resumed.lock().unwrap().clone(),
@@ -1060,12 +1051,12 @@ fn the_first_rewrite_takes_an_overflow() {
 /// before its first request, so it can fit the run's model; a run that
 /// starts fresh has nothing to offer.
 #[test]
-fn a_fork_is_offered_its_context_before_it_asks() {
+fn a_resumed_session_is_offered_its_context_before_it_asks() {
     use heiko_agent::plugin::Trigger;
     block_on(async {
         let model = ScriptedModel::new()
             .turn(|t| t.text("done"))
-            .turn(|t| t.text("forked"));
+            .turn(|t| t.text("resumed"));
         let pruner = Pruner {
             on: Some(Trigger::Start),
             ..Pruner::new(Prune::KeepLastUser)
@@ -1075,12 +1066,12 @@ fn a_fork_is_offered_its_context_before_it_asks() {
         let (_, outcome) = run_to_end(&agent, &store, "go", None).await;
         assert_eq!(pruner.offered.lock().unwrap().clone(), []);
 
-        let fork = agent
-            .fork(&outcome.checkpoint())
+        let resumed = agent
+            .resume(&outcome.run)
             .run("and now", &store)
             .await
             .unwrap();
-        assert_eq!(fork.text, "forked");
+        assert_eq!(resumed.text, "resumed");
         // The inherited "go" and "done", then "and now": offered at
         // the start, and cut to the last user message before it asked.
         assert_eq!(
@@ -1649,22 +1640,19 @@ impl Plugin for Inherits {
     }
 }
 
-/// A run that starts blank inherits nothing; a resumed run and a fork
-/// of the same run inherit the same transcript, and its size, by the
-/// context estimate, before their input.
+/// Only a resumed session has history to count before the new input.
 #[test]
 fn plugins_see_what_a_run_inherits() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("a long answer ".repeat(50)))
         .turn(|t| t.text("resumed"))
-        .turn(|t| t.text("forked"));
+        .turn(|t| t.text("resumed"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     block_on(async {
         let store = memory_store().await;
         let agent = Agent::new(llm).plugin(Inherits(seen.clone()));
         let first = agent.run("start", &store).await.unwrap();
-        let checkpoint = first.checkpoint();
-        agent.fork(&checkpoint).run("fork", &store).await.unwrap();
+        agent.run("elsewhere", &store).await.unwrap();
         agent.resume(&first.run).run("again", &store).await.unwrap();
         let transcript = store.transcript(&first.run.0).await.unwrap();
         let messages: Vec<heiko_ai::message::Message> = transcript
@@ -1676,12 +1664,12 @@ fn plugins_see_what_a_run_inherits() {
                 _ => None,
             })
             .collect();
-        // What the fork and the resumed run inherited: the first run's
+        // What the resumed run inherited: the first run's
         // two messages, before the resumed run added its own.
         let expected =
             heiko_agent::context::estimate_context_tokens(&messages[..2]);
         assert!(expected > 0);
-        assert_eq!(*seen.lock().unwrap(), vec![0, expected, expected]);
+        assert_eq!(*seen.lock().unwrap(), vec![0, 0, expected]);
     });
 }
 

@@ -1,15 +1,6 @@
-//! Agent transcript wire-validity and fork isolation laws (Law #4):
-//!
-//! 1. **Wire-validity of every outbound LLM request:** across arbitrary
-//!    sequences of multi-turn tool calls (succeeding & failing, 1..=3 calls
-//!    per turn), resumes, and forks, every outbound `Request` sent to the
-//!    model starts with a `User` message, pairs every `ToolCall` with its
-//!    exact `ToolResult` immediately after, and never emits orphaned or
-//!    duplicate tool results.
-//! 2. **Fork isolation:** forking 1..=3 child runs from a parent checkpoint
-//!    and running arbitrary turns, tool calls, and resumes on the forks
-//!    never mutates the parent's persisted transcript in SQLite, while each
-//!    fork's transcript preserves the exact parent prefix before diverging.
+//! Every outbound request and stored transcript pairs tool calls with
+//! their results. Histories remain private across fresh
+//! sessions, resumes, compaction and cancellation.
 
 use std::{
     collections::BTreeSet,
@@ -150,17 +141,14 @@ fn every_outbound_request_has_valid_tool_call_pairing() {
                 .tool(simple_tool("ok_tool", false))
                 .tool(simple_tool("fail_tool", true));
 
-            let first = agent.run("start", &store).await.unwrap();
-            let mut active = first.run.clone();
+            let mut active = agent.run("start", &store).await.unwrap().run;
             for p in 1..phases {
-                let do_fork = tc.draw(gs::booleans());
-                if do_fork {
-                    let forked = agent
-                        .fork(&first.checkpoint())
-                        .run(&format!("fork-{p}"), &store)
+                if tc.draw(gs::booleans()) {
+                    active = agent
+                        .run(&format!("new-{p}"), &store)
                         .await
-                        .unwrap();
-                    active = forked.run;
+                        .unwrap()
+                        .run;
                 } else {
                     agent
                         .resume(&active)
@@ -180,42 +168,44 @@ fn every_outbound_request_has_valid_tool_call_pairing() {
 }
 
 #[test]
-fn fork_and_mutate_never_alters_parent_transcript() {
+fn independent_sessions_keep_their_own_transcripts() {
     hegel::hegel(|tc| {
-        let parent_tool_turns =
+        let initial_tool_turns =
             tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
-        let fork_count =
+        let session_count =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
 
         let mut llm = ScriptedModel::new();
         let mut seq: usize = 0;
 
         // Parent turns.
-        for _ in 0..parent_tool_turns {
+        for _ in 0..initial_tool_turns {
             seq += 1;
             llm = llm.turn(move |t| {
-                t.text("parent step").tool_call("echo", json!({ "n": seq }))
+                t.text("initial step")
+                    .tool_call("echo", json!({ "n": seq }))
             });
         }
-        llm = llm.turn(|t| t.text("parent done"));
+        llm = llm.turn(|t| t.text("initial done"));
 
-        // Fork turns (each fork runs 0..=2 tool turns + final answer + optional resume).
-        let mut fork_resumes = Vec::with_capacity(fork_count);
-        for f in 0..fork_count {
+        // Session turns (each session runs 0..=2 tool turns + final answer + optional resume).
+        let mut session_resumes = Vec::with_capacity(session_count);
+        for f in 0..session_count {
             let turns =
                 tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
             for _ in 0..turns {
                 seq += 1;
                 llm = llm.turn(move |t| {
-                    t.text("fork step").tool_call("echo", json!({ "n": seq }))
+                    t.text("session step")
+                        .tool_call("echo", json!({ "n": seq }))
                 });
             }
-            llm = llm.turn(move |t| t.text(format!("fork {f} done")));
+            llm = llm.turn(move |t| t.text(format!("session {f} done")));
 
             let resume = tc.draw(gs::booleans());
-            fork_resumes.push(resume);
+            session_resumes.push(resume);
             if resume {
-                llm = llm.turn(move |t| t.text(format!("fork {f} resumed")));
+                llm = llm.turn(move |t| t.text(format!("session {f} resumed")));
             }
         }
 
@@ -224,45 +214,47 @@ fn fork_and_mutate_never_alters_parent_transcript() {
             let agent =
                 Agent::new(llm.clone()).tool(simple_tool("echo", false));
 
-            let parent = agent.run("parent prompt", &store).await.unwrap();
-            let parent_entries_before =
-                store.transcript(&parent.run.0).await.unwrap();
-            let parent_msgs_before = stored(&store, &parent.run.0).await;
-            assert!(!parent_msgs_before.is_empty());
+            let initial = agent.run("initial prompt", &store).await.unwrap();
+            let initial_entries_before =
+                store.transcript(&initial.run.0).await.unwrap();
+            let initial_msgs_before = stored(&store, &initial.run.0).await;
+            assert!(!initial_msgs_before.is_empty());
 
-            let mut fork_runs = Vec::with_capacity(fork_count);
-            for (f, resume) in fork_resumes.into_iter().enumerate() {
-                let forked = agent
-                    .fork(&parent.checkpoint())
-                    .run(&format!("fork prompt {f}"), &store)
+            let mut other_ids = Vec::with_capacity(session_count);
+            for (f, resume) in session_resumes.into_iter().enumerate() {
+                let other = agent
+                    .run(&format!("session prompt {f}"), &store)
                     .await
                     .unwrap();
                 if resume {
                     agent
-                        .resume(&forked.run)
-                        .run(&format!("resume fork {f}"), &store)
+                        .resume(&other.run)
+                        .run(&format!("resume session {f}"), &store)
                         .await
                         .unwrap();
                 }
-                fork_runs.push(forked.run);
+                other_ids.push(other.run);
             }
 
-            // Parent transcript must be completely unchanged.
-            let parent_entries_after =
-                store.transcript(&parent.run.0).await.unwrap();
-            assert_eq!(parent_entries_before, parent_entries_after);
+            // Initial transcript must be completely unchanged.
+            let initial_entries_after =
+                store.transcript(&initial.run.0).await.unwrap();
+            assert_eq!(initial_entries_before, initial_entries_after);
 
-            // Every fork must start with the parent's persisted message prefix.
-            for fork_run in fork_runs {
-                let fork_msgs = stored(&store, &fork_run.0).await;
-                assert!(
-                    fork_msgs.len() > parent_msgs_before.len(),
-                    "fork should extend parent transcript"
-                );
-                assert_eq!(
-                    &fork_msgs[..parent_msgs_before.len()],
-                    &parent_msgs_before[..]
-                );
+            for (n, id) in other_ids.iter().enumerate() {
+                let messages = stored(&store, &id.0).await;
+                assert_wire_valid(&messages);
+                let first = |messages: &[Message]| match &messages[0] {
+                    Message::User(user) => match &user.content {
+                        UserContent::Text(text) => text.clone(),
+                        _ => panic!("expected a plain prompt"),
+                    },
+                    _ => {
+                        panic!("a session must start with its own user message")
+                    }
+                };
+                assert_eq!(first(&messages), format!("session prompt {n}"));
+                assert!(!messages.contains(&initial_msgs_before[0]));
             }
         });
     });
@@ -455,14 +447,10 @@ impl PluginRun for RecordingCompactor {
     }
 }
 
-/// Invariant 2: Across a 3-level fork tree (`A -> B -> C`) with
-/// `Entry::Context` rewrites and `Entry::Plugin` records interleaved on
-/// parents and children (including compacting `A` *after* `B` and `C`
-/// forked), every run's `transcript()` stays wire-valid, `A`'s post-fork
-/// mutations never leak into `B` or `C`, `records()` inherit strictly
-/// along the fork chain, and `retention_entries()` stays intact.
+/// Plugin records, retention and context rewrites in one session must
+/// remain independent of operations on another.
 #[test]
-fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
+fn context_rewrites_preserve_isolation_and_records() {
     hegel::hegel(|tc| {
         let compact_a_before = tc.draw(gs::booleans());
         let compact_b = tc.draw(gs::booleans());
@@ -495,23 +483,17 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
                     )
                 };
 
-            // Level 1: Run A.
             let (agent_a, llm_a) = make_agent("A", compact_a_before, 1);
             let run_a = agent_a.run("prompt A", &store).await.unwrap();
             for req in llm_a.requests() {
                 assert_wire_valid(&req.transcript);
             }
-            let records_a_at_fork =
+            let records_a_before =
                 store.records(&run_a.run.0, "rec-compactor").await.unwrap();
-            assert!(!records_a_at_fork.is_empty());
+            assert!(!records_a_before.is_empty());
 
-            // Level 2: Fork B from A.
             let (agent_b, llm_b) = make_agent("B", compact_b, 1);
-            let run_b = agent_b
-                .fork(&run_a.checkpoint())
-                .run("prompt B", &store)
-                .await
-                .unwrap();
+            let run_b = agent_b.run("prompt B", &store).await.unwrap();
             for req in llm_b.requests() {
                 assert_wire_valid(&req.transcript);
             }
@@ -521,13 +503,8 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
             let b_records_before =
                 store.records(&run_b.run.0, "rec-compactor").await.unwrap();
 
-            // Level 3: Fork C from B.
             let (agent_c, llm_c) = make_agent("C", compact_c, 1);
-            let run_c = agent_c
-                .fork(&run_b.checkpoint())
-                .run("prompt C", &store)
-                .await
-                .unwrap();
+            let run_c = agent_c.run("prompt C", &store).await.unwrap();
             for req in llm_c.requests() {
                 assert_wire_valid(&req.transcript);
             }
@@ -548,7 +525,7 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
                 assert_wire_valid(&req.transcript);
             }
 
-            // B and C must be completely untouched by A's post-fork turns
+            // B and C must be completely untouched by A's later turns
             // and compaction.
             assert_eq!(
                 store.transcript(&run_b.run.0).await.unwrap(),
@@ -575,23 +552,23 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
                 c_records_before
             );
 
-            // Inheritance: B starts with A's pre-fork records; C starts with
-            // B's records; neither contains A2's post-fork records.
-            assert_eq!(
-                &b_records_before[..records_a_at_fork.len()],
-                &records_a_at_fork[..]
-            );
-            assert_eq!(
-                &c_records_before[..b_records_before.len()],
-                &b_records_before[..]
-            );
+            for (records, tag) in
+                [(&b_records_before, "B"), (&c_records_before, "C")]
+            {
+                assert!(!records.is_empty());
+                for record in records {
+                    let record: serde_json::Value =
+                        serde_json::from_str(record).unwrap();
+                    assert_eq!(record["tag"], tag);
+                }
+            }
+            let records =
+                store.records(&run_a.run.0, "rec-compactor").await.unwrap();
+            assert!(records.starts_with(&records_a_before));
             assert!(
-                !b_records_before.iter().any(|r| r.contains("\"A2\"")),
-                "post-fork A2 record leaked into B"
-            );
-            assert!(
-                !c_records_before.iter().any(|r| r.contains("\"A2\"")),
-                "post-fork A2 record leaked into C"
+                records[records_a_before.len()..]
+                    .iter()
+                    .any(|r| r.contains("\"A2\""))
             );
 
             // Every run's stored transcript is wire-valid and retention

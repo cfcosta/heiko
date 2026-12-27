@@ -1,6 +1,6 @@
 //! End-to-end integration tests for `heiko_agent::symbolic_io`:
 //! automatic externalization of oversized user inputs and top-level tool
-//! outputs into `heiko-artifacts`, plus fork inheritance of authorized handles.
+//! outputs into `heiko-artifacts`, plus access to authorized handles across resumes.
 
 #![allow(
     clippy::disallowed_methods,
@@ -21,8 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::common::{FnTool, memory_store, run_to_end};
 
 #[tokio::test]
-async fn oversized_user_input_and_tool_output_externalize_and_inherit_on_fork()
-{
+async fn oversized_user_input_and_tool_output_externalize_and_survive_resume() {
     let dir = tempfile::tempdir().unwrap();
     let artifacts = Bytes::new(dir.path(), Quotas::default()).unwrap();
     let config = SymbolicIoConfig::new(artifacts.clone())
@@ -51,7 +50,7 @@ async fn oversized_user_input_and_tool_output_externalize_and_inherit_on_fork()
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("big_read", json!({})))
         .turn(|t| t.text("acknowledged"))
-        .turn(|t| t.text("fork acknowledged"));
+        .turn(|t| t.text("resumed acknowledged"));
 
     let agent = Agent::new(llm.clone()).tool(big_tool).symbolic_io(config);
     let store = memory_store().await;
@@ -118,18 +117,18 @@ async fn oversized_user_input_and_tool_output_externalize_and_inherit_on_fork()
     .unwrap();
     assert_eq!(restored_tool, huge_tool_output);
 
-    // Forking inherits both symbolic artifact records automatically.
-    let fork_outcome = agent
-        .fork(&outcome.checkpoint())
+    // Resuming should preserve both grants exactly once.
+    let resumed_outcome = agent
+        .resume(&outcome.run)
         .run("short follow-up", &store)
         .await
         .unwrap();
-    assert_eq!(fork_outcome.text, "fork acknowledged");
-    let fork_records = store
-        .records(&fork_outcome.run.0, RECORD_PLUGIN)
+    assert_eq!(resumed_outcome.text, "resumed acknowledged");
+    let resumed_records = store
+        .records(&resumed_outcome.run.0, RECORD_PLUGIN)
         .await
         .unwrap();
-    assert_eq!(fork_records.len(), 2);
+    assert_eq!(resumed_records.len(), 2);
 }
 
 #[tokio::test]

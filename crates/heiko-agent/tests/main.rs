@@ -18,6 +18,6 @@ mod schema;
 mod store_failure;
 mod symbolic_io;
 mod tool;
-mod transcript_fork_laws;
+mod transcript_laws;
 mod validation;
 mod workflow;
