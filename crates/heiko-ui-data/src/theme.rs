@@ -203,12 +203,11 @@ impl ToolKind {
             | "scheduled" => Self::Look,
             "grep" | "find" => Self::Search,
             "edit" | "write" | "vcs_commit" | "vcs_describe" | "vcs_new"
-            | "vcs_restore" | "vcs_undo" | "vcs_resolve" | "vcs_land"
-            | "artifact_grant" | "artifact_prune" | "schedule"
-            | "unschedule" => Self::Change,
+            | "vcs_restore" | "vcs_undo" | "vcs_resolve" | "artifact_grant"
+            | "artifact_prune" | "schedule" | "unschedule" => Self::Change,
             "exec_command" | "write_stdin" | "codemode" => Self::Run,
             "http" | "notify" => Self::Reach,
-            "ask" | "agent_send" | "spawn" | "wait" => Self::People,
+            "ask" | "agent_send" => Self::People,
             _ if tool.starts_with("mcp__") => Self::Reach,
             _ => return None,
         })
@@ -456,7 +455,7 @@ pub fn mark_slot(name: &str, marks: usize) -> usize {
 pub struct RoleColors<C> {
     /// A running run, and a call in flight.
     pub live: C,
-    /// A run waiting to land or for a person.
+    /// An item waiting for a person.
     pub waiting: C,
     /// An agent's name.
     pub agent: C,

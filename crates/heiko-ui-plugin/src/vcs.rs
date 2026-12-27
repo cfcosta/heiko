@@ -1,8 +1,5 @@
-//! What the kernel knows of version control (ADR 0045): a run lands on
-//! its parent (ADR 0009), and the VCS slot's plugin (heiko-vcs, on jj)
-//! says how. These are the shapes a landing has, the tools a run
-//! proposes its landing and starts a sub-agent with, and the [`VCS`]
-//! slot the host reaches a repository's code through.
+//! The version-control slot and the contracts shared by checkout,
+//! publication, and the session's model-facing tools.
 
 use std::{
     ops::ControlFlow,
@@ -13,19 +10,7 @@ use std::{
 use heiko_agent::{plugin::Plugin, tool::RunId};
 use serde::{Deserialize, Serialize};
 
-use crate::{CallData, TurnHooks, registry::HostFuture, slots::Slot};
-
-/// The tool a run proposes its landing with (ADR 0014).
-pub const LAND: &str = "vcs_land";
-/// The tool the model starts a sub-agent with.
-pub const SPAWN: &str = "spawn";
-
-/// The sub-agent a `spawn` call started.
-pub fn spawned(data: &CallData) -> Option<RunId> {
-    let result = data.result.as_ref().filter(|result| !result.error)?;
-    let run = result.details.as_ref()?.get("run")?.as_str()?;
-    Some(RunId(run.into()))
-}
+use crate::{TurnHooks, registry::HostFuture, slots::Slot};
 
 /// One change, as the tools describe it in `details`.
 #[derive(

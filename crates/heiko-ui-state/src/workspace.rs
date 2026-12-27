@@ -3,7 +3,6 @@
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::dot::Hlc;
-use heiko_ui_plugin::vcs::Landing;
 
 use crate::{
     class_a::ClassAState,
@@ -580,62 +579,6 @@ pub enum AddTo {
 pub enum SetupGoal {
     /// Clone repositories from where they are hosted.
     Repos,
-}
-
-/// A dialog over the app.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dialog {
-    pub title: String,
-    pub message: String,
-}
-
-/// Where a model picker's choice goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PickerTarget {
-    /// The next run the composer starts.
-    Next,
-    /// The fork being written.
-    Fork,
-    /// An open conversation's next message.
-    Run(RunId),
-    /// An agent's default.
-    Default(String),
-}
-
-/// How far the system's bars reach into the window, in pixels: a
-/// phone's status bar from the top, its navigation bar from the bottom.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct SystemBars {
-    pub top: f32,
-    pub bottom: f32,
-}
-
-/// Where landing a child run stands.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum LandingState {
-    /// Waiting for the host's preview.
-    #[n(0)]
-    Previewing,
-    /// What landing would do, or why it cannot.
-    #[n(1)]
-    Preview(#[n(0)] Result<Landing, String>),
-    /// Landing now.
-    #[n(2)]
-    Landing,
-    /// Asking before dropping the child.
-    #[n(3)]
-    ConfirmDrop,
-    /// Dropping now.
-    #[n(4)]
-    Dropping,
 }
 
 /// The repository and ownership checked when a window requested an operation.

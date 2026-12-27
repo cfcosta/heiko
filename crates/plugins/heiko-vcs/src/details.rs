@@ -2,13 +2,7 @@
 //! run does: the shapes the cards read, with or without the host half.
 
 pub use heiko_ui_data::format::byte_size;
-pub use heiko_ui_plugin::vcs::{
-    ChangeInfo,
-    ChangeKind,
-    ChangedPath,
-    Landing,
-    SPAWN,
-};
+pub use heiko_ui_plugin::vcs::{ChangeInfo, ChangeKind, ChangedPath, Landing};
 use serde::{Deserialize, Serialize};
 
 /// The names the model calls the reading tools by.

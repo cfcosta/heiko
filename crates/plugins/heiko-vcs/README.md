@@ -15,7 +15,6 @@ half, so a phone can draw the cards without it.
 | `ChangeInfo`, `ChangeKind`, `ChangedPath`                 | One change, and one file's change, as the tools describe them         |
 | `Landing`, `TooLarge`                                     | What landing a child did; a new file a snapshot left out for its size |
 | `details::STATUS`, `DIFF`, `LOG`, `SHOW`, `COMMIT`        | The tool names the cards match on                                     |
-| `details::SPAWN`                                          | The sub-agent tool name                                               |
 | `ui::change_status`                                       | `ChangeStatus`: the parsed `vcs_status` details                       |
 | `ui::change_diff`                                         | `ChangeDiff`: a parsed `vcs_diff` or `vcs_show`, with files and hunks |
 | `ui::change_log`                                          | `ChangeLog`: the parsed `vcs_log`, the run's stack and trunk          |

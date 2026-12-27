@@ -19,7 +19,6 @@ use heiko_ui_plugin::{
         NativeSlot,
         ToolCard,
         array_field,
-        bool_field,
         display_capped as display,
         first_line_or_fallback as first_line_or,
         hash_digest,
@@ -29,7 +28,7 @@ use heiko_ui_plugin::{
         unique_tool_cards,
     },
     tree::open_key,
-    vcs::{ChangeInfo, LAND, SPAWN, spawned},
+    vcs::ChangeInfo,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -89,7 +88,6 @@ enum VcsCardKind {
     Log,
     Commit,
     Confirm,
-    Spawn,
     #[default]
     Fallback,
 }
@@ -185,8 +183,6 @@ fn is_vcs_tool(tool: &str) -> bool {
             | "vcs_restore"
             | "vcs_resolve"
             | "vcs_undo"
-            | LAND
-            | SPAWN
     )
 }
 
@@ -374,18 +370,6 @@ fn project_card(
     ui_state: &BTreeMap<String, Value>,
     slots: &mut Vec<MountedNativeSlot>,
 ) -> Option<VcsCard> {
-    if card.tool == SPAWN {
-        spawned(&card.data)?;
-        let task = str_field(&card.data.args, "title")
-            .or_else(|| str_field(&card.data.args, "task"))
-            .unwrap_or("");
-        return Some(base_card(
-            card,
-            VcsCardKind::Spawn,
-            display(task, MAX_LABEL_BYTES),
-        ));
-    }
-
     let result = card.data.result.as_ref()?;
     if result.error {
         let msg = trim_non_empty(&result.text).map_or_else(
@@ -620,11 +604,6 @@ fn project_card(
                 vec![format!("undid: {}", display(u, MAX_LABEL_BYTES))],
             ),
             None => malformed(card),
-        }),
-        LAND => Some(if bool_field(details, "proposed") {
-            confirm_card(card, vec!["proposed".into()])
-        } else {
-            malformed(card)
         }),
         _ => None,
     }
