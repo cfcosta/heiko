@@ -1381,7 +1381,8 @@ fn conversations_go_back_to_their_connections() {
 
     let main = top_level(&host, "hi");
     finish_run(&host, &mut events, &main);
-    host.block_on(host.resume(&main, "and again", &ModelChoice::default()))
+    const PRIVATE: &str = "main-thread-only-c2e38546";
+    host.block_on(host.resume(&main, PRIVATE, &ModelChoice::default()))
         .unwrap();
     finish_run(&host, &mut events, &main);
     let chat = host
@@ -1409,7 +1410,10 @@ fn conversations_go_back_to_their_connections() {
     assert!(received[1].cached_tokens >= received[0].input_tokens);
     assert_eq!(received[3].connection, received[0].connection);
     assert!(received[2].body.get("previous_response_id").is_none());
-    assert!(!received[2].body["input"].to_string().contains("and again"));
+    // Check the actual payload was sent before testing its absence.
+    assert!(received[1].body["input"].to_string().contains(PRIVATE));
+    assert!(received[2].body["input"].to_string().contains("a chat"));
+    assert!(!received[2].body["input"].to_string().contains(PRIVATE));
     assert!(received[3].cached_tokens >= received[1].input_tokens);
 }
 
