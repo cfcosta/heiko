@@ -1,4 +1,4 @@
 name = "heiko-agents-policy"
 version = "0.1.0"
-description = "Enforces guardrails for autonomous agents, including event batching, daily token caps, and loop limits."
+description = "Batches agent events, chooses retry delays and formats inbox messages."
 entry = "src/plugin.luau"

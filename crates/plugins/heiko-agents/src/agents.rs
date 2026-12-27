@@ -29,7 +29,13 @@ use heiko_ui_plugin::{
     PluginHost,
     ScopedHostCx,
     Turn,
-    agent_policy::{AgentPolicy, BatchEvent, BatchInput, DeliveryInput},
+    agent_policy::{
+        AgentPolicy,
+        BatchEvent,
+        BatchInput,
+        DeliveryDecision,
+        DeliveryInput,
+    },
     agents::{AgentId, Directory, Identity},
     luau::long_string,
 };
@@ -55,7 +61,7 @@ use crate::{
     poll::{self, Polled},
     registry::{Read, Registry},
     roster::Roster,
-    state::{Kept, Store},
+    state::{Delivery, Kept, Store},
 };
 
 pub(crate) mod scheduled;
@@ -688,6 +694,21 @@ impl Agents {
         Ok(run)
     }
 
+    async fn record_delivery(
+        &self,
+        id: AgentId,
+        outcome: Delivery,
+    ) -> anyhow::Result<bool> {
+        self.0
+            .store
+            .commit(id, |kept| {
+                kept.record(outcome);
+                Ok(())
+            })
+            .await
+            .map(|(_, changed)| changed)
+    }
+
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
     async fn deliver(
@@ -696,86 +717,72 @@ impl Agents {
         now: i64,
         used: u64,
     ) -> anyhow::Result<bool> {
-        let queued = self
-            .0
-            .store
-            .read(agent, |kept| {
-                (!kept.queue.is_empty()).then(|| {
-                    (
-                        kept.paused,
-                        kept.retry_at,
-                        kept.queue.iter().map(|event| event.at).min(),
-                        kept.queue.len(),
-                        kept.chat.clone(),
-                    )
-                })
-            })
-            .await?;
-        let Some((paused, retry_at, queue_oldest, queue_len, chat)) = queued
-        else {
-            return Ok(false);
-        };
         let Some(conversations) = self.0.env.conversations() else {
             return Ok(false);
         };
-        let running = chat
-            .as_deref()
-            .is_some_and(|chat| conversations.running(chat));
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
+        let input = self
+            .0
+            .store
+            .read(agent, |kept| {
+                let running = kept
+                    .chat
+                    .as_deref()
+                    .is_some_and(|run| conversations.running(run));
+                let cap = kept.cap(&day, settings.daily_cap);
+                if kept.status(running, used, cap) != Status::Waiting
+                    || matches!(kept.delivery, Delivery::RetryAt(at) if now < at)
+                {
+                    return None;
+                }
+                Some(DeliveryInput {
+                    now,
+                    oldest: kept.queue.iter().map(|event| event.at).min()?,
+                    window_secs: settings.window_secs,
+                })
+            })
+            .await?;
+        let Some(input) = input else { return Ok(false) };
         let policy = match self.policy() {
             Ok(policy) => policy,
             Err(error) => {
-                eprintln!("{NAME}: {agent}: cannot deliver: {error}");
-                return Ok(false);
+                return self
+                    .record_delivery(agent, Delivery::PolicyFailed(error))
+                    .await;
             }
         };
-        let decision = match policy
-            .decide_delivery(DeliveryInput {
-                now,
-                day,
-                paused,
-                running,
-                retry_at,
-                queue_oldest,
-                queue_len,
-                used_today: used,
-                daily_cap: settings.daily_cap,
-                extra_today: settings.extra_today,
-                extra_day: settings.extra_day.clone(),
-                window_secs: settings.window_secs,
-            })
-            .await
-        {
-            Ok(decision) => decision,
+        let retry_at = match policy.decide_delivery(input).await {
+            Ok(DeliveryDecision::Wait {}) => {
+                return self.record_delivery(agent, Delivery::Open).await;
+            }
+            Ok(DeliveryDecision::Send { retry_secs }) => {
+                now.saturating_add(i64::from(retry_secs.get()))
+            }
             Err(error) => {
-                eprintln!(
-                    "{NAME}: {agent}: agent_policy.decide_delivery: {error}"
-                );
-                return Ok(false);
+                return self
+                    .record_delivery(agent, Delivery::PolicyFailed(error))
+                    .await;
             }
         };
-        if !decision.deliver {
-            return Ok(false);
-        }
-        let batch = self.0.store.read(agent, |kept| kept.queue.clone()).await?;
-        // The chat it talks in, made for its first turn: the artifacts
-        // of the batch are kept for it.
+        let batch = self
+            .0
+            .store
+            .read(agent, |kept| (!kept.paused()).then(|| kept.queue.clone()))
+            .await?;
+        let Some(batch) = batch else { return Ok(false) };
+        let count = batch.len();
         let chat = match self.chat(agent).await {
             Ok(chat) => chat,
             Err(error) => {
                 eprintln!("{NAME}: {agent}'s chat is not there: {error:#}");
-                self.0
-                    .store
-                    .update(agent, |kept| {
-                        kept.retry_at = Some(now + decision.retry_secs);
-                    })
-                    .await?;
-                return Ok(true);
+                return self
+                    .record_delivery(agent, Delivery::RetryAt(retry_at))
+                    .await;
             }
         };
-        let events = self.keep_large(agent, &chat, batch.clone()).await;
+        let events = self.keep_large(agent, &chat, batch).await;
         let formatted = match policy
             .format_batch(BatchInput {
                 events: events
@@ -794,12 +801,14 @@ impl Agents {
         {
             Ok(formatted) => formatted,
             Err(error) => {
-                eprintln!(
-                    "{NAME}: {agent}: agent_policy.format_batch: {error}"
-                );
-                return Ok(false);
+                return self
+                    .record_delivery(agent, Delivery::PolicyFailed(error))
+                    .await;
             }
         };
+        if self.0.store.read(agent, Kept::paused).await? {
+            return Ok(false);
+        }
         let live_models = self.live_models();
         let started = conversations
             .turn(Turn {
@@ -814,13 +823,10 @@ impl Agents {
             .store
             .update(agent, |kept| match started {
                 Ok(()) => {
-                    kept.queue.retain(|event| {
-                        !batch.iter().any(|heard| {
-                            heard.trigger == event.trigger
-                                && heard.id == event.id
-                        })
-                    });
-                    kept.retry_at = None;
+                    // A tick is the only consumer. Concurrent senders can
+                    // only append, so acknowledge the exact prefix offered.
+                    kept.queue.drain(..count);
+                    kept.record(Delivery::Open);
                     kept.last = Some(Last {
                         at: now,
                         line: formatted.heard,
@@ -830,7 +836,7 @@ impl Agents {
                     eprintln!(
                         "{NAME}: {agent}'s turn did not start: {error:#}"
                     );
-                    kept.retry_at = Some(now + decision.retry_secs);
+                    kept.record(Delivery::RetryAt(retry_at));
                 }
             })
             .await?;
@@ -895,59 +901,19 @@ impl Agents {
                     .as_deref()
                     .is_some_and(|chat| conversations.running(chat))
             });
-            let policy_decision = match (&policy, inbox_error.or(usage_error)) {
-                (_, Some(error)) => Err(error),
-                (Ok(policy), None) => {
-                    policy
-                        .decide_delivery(DeliveryInput {
-                            now,
-                            day: day.clone(),
-                            paused: kept.paused,
-                            running,
-                            retry_at: kept.retry_at,
-                            queue_oldest: kept
-                                .queue
-                                .iter()
-                                .map(|event| event.at)
-                                .min(),
-                            queue_len: kept.queue.len(),
-                            used_today: used,
-                            daily_cap: settings.daily_cap,
-                            extra_today: settings.extra_today,
-                            extra_day: settings.extra_day.clone(),
-                            window_secs: settings.window_secs,
-                        })
-                        .await
-                }
-                (Err(error), None) => Err(error.clone()),
+            let cap = kept.cap(&day, settings.daily_cap);
+            let error = inbox_error
+                .or(usage_error)
+                .or_else(|| read.error().map(str::to_owned))
+                .or_else(|| policy.as_ref().err().cloned())
+                .or_else(|| match &kept.delivery {
+                    Delivery::PolicyFailed(error) => Some(error.clone()),
+                    _ => None,
+                });
+            let status = match error {
+                Some(error) => Status::Broken { error },
+                None => kept.status(running, used, cap),
             };
-            let (cap, status) =
-                match (read.live(), read.error(), policy_decision) {
-                    (None, Some(error), Ok(decision)) => (
-                        decision.cap_today,
-                        Status::Broken {
-                            error: error.to_owned(),
-                        },
-                    ),
-                    (None, Some(error), Err(_)) => (
-                        settings.cap_on(&day),
-                        Status::Broken {
-                            error: error.to_owned(),
-                        },
-                    ),
-                    (_, _, Err(error)) => {
-                        (settings.cap_on(&day), Status::Broken { error })
-                    }
-                    (_, _, Ok(decision)) => {
-                        let status = match decision.status.as_str() {
-                            "paused" => Status::Paused,
-                            "working" => Status::Working,
-                            "at_cap" => Status::AtCap,
-                            _ => Status::Waiting,
-                        };
-                        (decision.cap_today, status)
-                    }
-                };
             let triggers = read
                 .live()
                 .into_iter()
@@ -1077,17 +1043,12 @@ impl Agents {
             }
             Act::AllowMore { agent } => {
                 let day = clock::day(self.0.clock.as_ref(), now);
+                let settings =
+                    self.0.roster.settings(agent).context("unknown agent")?;
                 self.0
-                    .roster
-                    .update_settings(agent, move |settings| {
-                        let more = settings.daily_cap;
-                        if settings.extra_day.as_deref() == Some(day.as_str()) {
-                            settings.extra_today =
-                                settings.extra_today.saturating_add(more);
-                        } else {
-                            settings.extra_day = Some(day);
-                            settings.extra_today = more;
-                        }
+                    .store
+                    .update(agent, |kept| {
+                        kept.allow_more(day, settings.daily_cap)
                     })
                     .await?;
             }
@@ -1122,17 +1083,14 @@ impl Agents {
             Act::Pause { agent } => {
                 self.0
                     .store
-                    .update(agent, |kept| kept.paused = true)
-                    .await?;
+                    .update(agent, |kept| kept.delivery = Delivery::Paused)
+                    .await?
             }
             Act::Resume { agent } => {
                 self.0
                     .store
-                    .update(agent, |kept| {
-                        kept.paused = false;
-                        kept.retry_at = None;
-                    })
-                    .await?;
+                    .update(agent, |kept| kept.delivery = Delivery::Open)
+                    .await?
             }
             Act::Command {
                 agent,

@@ -1679,6 +1679,10 @@ fn an_agent_with_events_waiting_is_counted_on_every_tick() {
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
     f.host.charges.lock().unwrap().push((MONDAY_EIGHT, 1_000));
+    // Even a broken policy cannot affect a capped agent.
+    *f.host.policy_override.lock().unwrap() =
+        Some(Some(Arc::new(FailingPolicy)));
+    f.clock.advance(60);
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::AtCap);
@@ -1779,6 +1783,7 @@ impl AgentsLifecycleMachine {
             }))
             .unwrap();
             self.paused = false;
+            self.retry_at = None;
         }
     }
 
@@ -2038,6 +2043,8 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
             {
                 tokio::task::yield_now().await;
             }
+            f.agents.act(hello("greet", "pending")).await.unwrap();
+            f.agents.act(Act::Pause { agent: f.id() }).await.unwrap();
             f.agents.act(hello("zeta", "c")).await.unwrap();
             f.clock.advance(30);
             f.agents.tick().await;
@@ -2058,6 +2065,17 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
         .expect("a stalled agent blocked peer delivery");
         f.agents.tick().await;
         assert_eq!(f.turns().len(), 3);
+        let overview = f.agents.overview().await;
+        let greet = overview
+            .agents
+            .iter()
+            .find(|agent| agent.id == f.id())
+            .unwrap();
+        assert_eq!(greet.status, Status::Paused);
+        assert_eq!(
+            greet.queued, 1,
+            "an acknowledgement can only consume the delivered prefix"
+        );
     });
 }
 

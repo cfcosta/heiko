@@ -418,12 +418,6 @@ pub struct Settings {
     pub daily_cap: u64,
     /// How long an event waits for others to come with it, in seconds.
     pub window_secs: u64,
-    /// The tokens the person allowed on top of the cap, for
-    /// [`Self::extra_day`] only.
-    pub extra_today: u64,
-    /// The day, `YYYY-MM-DD` in the host's local time, that
-    /// [`Self::extra_today`] is for.
-    pub extra_day: Option<String>,
 }
 
 impl Default for Settings {
@@ -433,8 +427,6 @@ impl Default for Settings {
             effort: None,
             daily_cap: 1_000_000,
             window_secs: 30,
-            extra_today: 0,
-            extra_day: None,
         }
     }
 }
@@ -459,17 +451,6 @@ impl Settings {
     /// The effort it runs at.
     pub fn effort(&self) -> &str {
         self.effort.as_deref().unwrap_or(DEFAULT_EFFORT)
-    }
-
-    /// The tokens it may use on `day` (`YYYY-MM-DD`): its cap, and what
-    /// the person allowed on top for that day.
-    pub fn cap_on(&self, day: &str) -> u64 {
-        let extra = if self.extra_day.as_deref() == Some(day) {
-            self.extra_today
-        } else {
-            0
-        };
-        self.daily_cap.saturating_add(extra)
     }
 }
 

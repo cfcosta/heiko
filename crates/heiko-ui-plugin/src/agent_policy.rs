@@ -1,5 +1,5 @@
 //! The `heiko.agent-policy` slot and service (ADR 0070): pure orchestration
-//! policy for coalescing, retries, daily caps,
+//! policy for coalescing, retries,
 //! event batch formatting, and agent-to-agent ping-pong hop guards.
 //!
 //! Enforced fail-closed: if no active plugin fills `heiko.agent-policy` or a
@@ -14,154 +14,57 @@ use crate::{registry::HostFuture, slots::Slot};
 /// The slot.
 pub const AGENT_POLICY: Slot<dyn AgentPolicy> = Slot::new("heiko.agent-policy");
 
-/// Inputs to `agent_policy.decide_delivery`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// A nonempty queue whose owner has not paused, exceeded the budget or
+/// started another turn. No credentials or counters cross this boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryInput {
-    #[n(0)]
     pub now: i64,
-    #[n(1)]
-    pub day: String,
-    #[n(2)]
-    pub paused: bool,
-    #[n(3)]
-    pub running: bool,
-    #[n(4)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_at: Option<i64>,
-    #[n(5)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue_oldest: Option<i64>,
-    #[n(6)]
-    pub queue_len: usize,
-    #[n(7)]
-    pub used_today: u64,
-    #[n(8)]
-    pub daily_cap: u64,
-    #[n(9)]
-    pub extra_today: u64,
-    #[n(10)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub extra_day: Option<String>,
-    #[n(11)]
+    pub oldest: i64,
     pub window_secs: u64,
 }
 
-/// Output of `agent_policy.decide_delivery`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct DeliveryDecision {
-    /// Whether queued events should be delivered to a turn right now.
-    #[n(0)]
-    pub deliver: bool,
-    /// One of `"waiting"`, `"working"`, `"paused"`, `"at_cap"`.
-    #[n(1)]
-    pub status: String,
-    /// Effective daily token cap for `day`.
-    #[n(2)]
-    pub cap_today: u64,
-    /// Seconds to wait before retrying after a failed turn start.
-    #[n(3)]
-    pub retry_secs: i64,
+/// Only an attempted send can need a retry delay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeliveryDecision {
+    Wait {},
+    Send { retry_secs: std::num::NonZeroU32 },
 }
 
 /// One event passed to `agent_policy.format_batch`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatchEvent {
-    #[n(0)]
     pub trigger: String,
-    #[n(1)]
     pub kind: String,
-    #[n(2)]
     pub id: String,
-    #[n(3)]
     pub at: i64,
-    #[cbor(n(4), with = "heiko_cbor_json")]
     pub data: Value,
 }
 
 /// Inputs to `agent_policy.format_batch`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatchInput {
-    #[n(0)]
     pub events: Vec<BatchEvent>,
-    #[n(1)]
     pub utc_offset: i32,
 }
 
 /// Output of `agent_policy.format_batch`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormattedBatch {
-    #[n(0)]
     pub message: String,
-    #[n(1)]
     pub heard: String,
 }
 
 /// Output of `agent_policy.hops_of`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HopCheck {
-    #[n(0)]
     pub next_hops: u64,
-    #[n(1)]
     pub max_hops: u64,
 }
 
 /// Pure orchestration policy for autonomous agents (`heiko.agent-policy`).
 pub trait AgentPolicy: Send + Sync {
-    /// Decides whether an agent's queued events may start a turn right now,
-    /// enforcing coalescing window, retry backoff, pause, active run, and
-    /// daily token cap.
+    /// Choose whether an eligible batch has waited long enough.
     fn decide_delivery<'a>(
         &'a self,
         input: DeliveryInput,
@@ -180,4 +83,26 @@ pub trait AgentPolicy: Send + Sync {
         &'a self,
         input: &'a str,
     ) -> HostFuture<'a, Result<HopCheck, String>>;
+}
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_value, json};
+
+    use super::DeliveryDecision;
+
+    #[test]
+    fn only_a_send_defines_a_positive_retry_delay() {
+        for bad in [
+            json!({"kind":"wait","retry_secs":30}),
+            json!({"kind":"send"}),
+            json!({"kind":"send","retry_secs":0}),
+            json!({"kind":"send","retry_secs":-1}),
+            json!({"kind":"send","retry_secs":30,"paused":false}),
+        ] {
+            assert!(
+                from_value::<DeliveryDecision>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
 }

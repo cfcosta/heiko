@@ -35,11 +35,9 @@ pub struct Kept {
     pub schedules: BTreeMap<String, Due>,
     /// When each trigger last fired, by trigger.
     pub fired: BTreeMap<String, i64>,
-    /// The person paused it: events queue, and no turn starts.
-    pub paused: bool,
+    pub(crate) delivery: Delivery,
+    pub(crate) allowance: Option<Allowance>,
     pub last: Option<Last>,
-    /// When to try again a turn that did not start.
-    pub retry_at: Option<i64>,
     /// Each poll's keys and when it polls next, by trigger.
     pub polls: BTreeMap<String, crate::poll::Polled>,
     /// Its notes and questions the person has not dealt with yet,
@@ -60,6 +58,68 @@ pub struct Kept {
     /// The id of the chat it talks in, once its first turn made it: each
     /// turn after goes there while it takes messages.
     pub chat: Option<String>,
+}
+
+/// Day and grant are written as one fact and never come from preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Allowance {
+    day: String,
+    tokens: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Delivery {
+    #[default]
+    Open,
+    Paused,
+    RetryAt(i64),
+    PolicyFailed(String),
+}
+
+impl Kept {
+    pub(crate) fn paused(&self) -> bool {
+        matches!(self.delivery, Delivery::Paused)
+    }
+
+    /// A late outcome cannot unpause an agent.
+    pub(crate) fn record(&mut self, next: Delivery) {
+        if !self.paused() {
+            self.delivery = next;
+        }
+    }
+
+    fn extra(&self, day: &str) -> u64 {
+        self.allowance
+            .as_ref()
+            .filter(|grant| grant.day == day)
+            .map_or(0, |grant| grant.tokens)
+    }
+    pub(crate) fn cap(&self, day: &str, base: u64) -> u64 {
+        base.saturating_add(self.extra(day))
+    }
+    pub(crate) fn allow_more(&mut self, day: String, amount: u64) {
+        self.allowance = Some(Allowance {
+            tokens: self.extra(&day).saturating_add(amount),
+            day,
+        });
+    }
+    pub(crate) fn status(
+        &self,
+        running: bool,
+        used: u64,
+        cap: u64,
+    ) -> crate::Status {
+        if self.paused() {
+            crate::Status::Paused
+        } else if running {
+            crate::Status::Working
+        } else if used >= cap {
+            crate::Status::AtCap
+        } else {
+            crate::Status::Waiting
+        }
+    }
 }
 
 /// When a schedule is due next, and what it was when that was worked
@@ -318,11 +378,11 @@ mod tests {
             .await;
         tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            store.update(second, |s| s.paused = true),
+            store.update(second, |s| s.delivery = Delivery::Paused),
         )
         .await
         .expect("waiting for an unrelated agent")
         .unwrap();
-        assert!(store.read(second, |s| s.paused).await.unwrap());
+        assert!(store.read(second, Kept::paused).await.unwrap());
     }
 }

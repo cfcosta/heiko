@@ -303,10 +303,10 @@ impl crate::state::Kept {
             }
         }
         let mut notes = Vec::new();
+        let paused = self.paused();
         self.scheduled.retain(|name, timer| {
             let due = timer.next;
-            if due > now || (self.paused && timer.action == TimerAction::Notify)
-            {
+            if due > now || (paused && timer.action == TimerAction::Notify) {
                 return true;
             }
             let repeats = match &timer.when {
