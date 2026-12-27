@@ -241,21 +241,18 @@ t.loop("a rejected summary is tried again after a wait", spec({
 	t.equal(#run.requests, 7, "requests")
 end)
 
--- A fork of a compacted run starts from the summary: the store drops
--- everything before the record, and the fork's first request is the
--- summary, the kept messages, and the fork's input.
-t.loop("a fork of a compacted run starts from the summary", spec({
+t.loop("resuming a compacted session starts from the summary", spec({
 	read("a.rs", true),
 	{ text = "summary" },
 	{ text = "done" },
-	{ text = "forked" },
-}, { steer = "then this", ["then"] = { { prompt = "and now" } } }), function(run)
-	t.equal(run.forks[1].outcome.text, "forked")
+	{ text = "resumed" },
+}, { steer = "then this", steps = { { kind = "resume", prompt = "and now" } } }), function(run)
+	t.equal(run.steps[1].outcome.text, "resumed")
 	local seen = run.requests[4].messages
 	local before = run.requests[3].messages
 	t.equal({ seen[1], seen[2] }, { before[1], before[2] })
 	t.equal(text(seen[4]), "and now")
-	t.equal(#seen, 4, "fork messages")
+	t.equal(#seen, 4, "resumed messages")
 end)
 
 -- An overflow is recognized by its wording too, when the failure has no
@@ -317,9 +314,9 @@ t.loop("an idle run is summarized in its own conversation", spec({
 }, {
 	settings = { keep_recent_tokens = 1 },
 	steer = "and then this",
-	["then"] = { { idle = true }, { resume = true, prompt = "next" }, { idle = true } },
+	steps = { { kind = "compact" }, { kind = "resume", prompt = "next" }, { kind = "compact" } },
 }), function(run)
-	local idle = run.forks[1]
+	local idle = run.steps[1]
 	t.equal(idle.compacted.plugin, "heiko-luau-plugins")
 	local summary = run.requests[3]
 	t.equal(summary.settings, run.outcome.request)
@@ -343,7 +340,7 @@ t.loop("an idle run is summarized in its own conversation", spec({
 
 	-- It goes on from the summary, and the next idle compaction updates it.
 	t.contains(text(run.requests[4].messages[1]), "idle summary")
-	t.equal(type(run.forks[3].compacted), "table", "compacted again")
+	t.equal(type(run.steps[3].compacted), "table", "compacted again")
 	local update = run.requests[5].messages
 	t.contains(text(update[1]), "idle summary")
 	local last = text(update[#update])
@@ -359,9 +356,9 @@ t.loop("idle compaction off leaves the run", spec({
 	settings = { keep_recent_tokens = 1, idle = false },
 	steer = "and then this",
 	tools = nil,
-	["then"] = { { idle = true } },
+	steps = { { kind = "compact" } },
 }), function(run)
-	local idle = run.forks[1]
+	local idle = run.steps[1]
 	t.equal(idle.compacted, json.null)
 	t.equal(#run.requests, 2, "requests")
 	for at, kind in ipairs(kinds(idle)) do

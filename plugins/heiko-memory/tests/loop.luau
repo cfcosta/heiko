@@ -73,21 +73,21 @@ t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed tur
 			},
 		},
 		{ text = "saved both" },
-		-- Run 2 (`fresh = true`, separate conversation on the same SQLite stores) wakes on Turn 1!
+		-- Run 2 (`kind = "fresh"`, separate conversation on the same SQLite stores) wakes on Turn 1!
 		{ text = "woke cleanly" },
-		-- Run 2 resumed (`resume = true`): no new memories -> wake is NOT duplicated; writes #2!
+		-- Run 2 resumed (`kind = "resume"`): no new memories -> wake is NOT duplicated; writes #2!
 		{
 			tool = "memory_note",
 			args = { text = "Cap applies to server hints as well as backoff" },
 		},
 		{ text = "added second rule" },
-		-- Run 2 resumed again (`resume = true`): receives ONLY delta #2!
+		-- Run 2 resumed again (`kind = "resume"`): receives ONLY delta #2!
 		{ text = "all set" },
 	},
-	["then"] = {
-		{ fresh = true, prompt = "implement retry-after" },
-		{ resume = true, prompt = "what about max_delay" },
-		{ resume = true, prompt = "wrap up" },
+	steps = {
+		{ kind = "fresh", prompt = "implement retry-after" },
+		{ kind = "resume", prompt = "what about max_delay" },
+		{ kind = "resume", prompt = "wrap up" },
 	},
 }, function(run)
 	t.equal(#run.requests, 7, "requests")
@@ -139,8 +139,8 @@ t.loop("compaction flushes durable findings before dropping turns and re-wakes o
 		-- Resumed message after compaction gets the fresh `<memory>` wake block!
 		{ text = "done after resume" },
 	},
-	["then"] = {
-		{ resume = true, prompt = "check rotation tests" },
+	steps = {
+		{ kind = "resume", prompt = "check rotation tests" },
 	},
 }, function(run)
 	t.equal(#run.requests, 5, "turn 1, compaction summary, memory flush, turn 2, resumed turn")
@@ -181,7 +181,6 @@ end)
 t.loop("edits and turn commits mark earlier memories about touched files stale in SQLite", {
 	settings = NO_PASS,
 	tools = { edit = "edited {path}" },
-	commits = { { turn = 2, change = "kxqvzmnwlroptsuy", paths = { "src/committed.rs" } } },
 	prompt = "record two facts",
 	model = {
 		-- Run 1 records memories about `src/edited.rs`, `src/committed.rs`, and `src/untouched.rs`.
@@ -189,7 +188,7 @@ t.loop("edits and turn commits mark earlier memories about touched files stale i
 		{ tool = "memory_note", args = { text = "Committed file invariant", files = { "src/committed.rs" } } },
 		{ tool = "memory_note", args = { text = "Untouched file invariant", files = { "src/untouched.rs" } } },
 		{ text = "recorded" },
-		-- Run 2 (`fresh = true`): Turn 1 edits `src/edited.rs`; Turn 2 writes a new memory on `src/committed.rs` AND leaves a commit on `src/committed.rs`!
+		-- Run 2 (`kind = "fresh"`): Turn 1 edits `src/edited.rs`; Turn 2 writes a new memory on `src/committed.rs` AND leaves a commit on `src/committed.rs`!
 		{ tool = "edit", args = { path = "src/edited.rs" } },
 		{
 			{ delay = 5 },
@@ -197,9 +196,9 @@ t.loop("edits and turn commits mark earlier memories about touched files stale i
 		},
 		{ text = "all updated" },
 	},
-	["then"] = {
+	steps = {
 		{
-			fresh = true,
+			kind = "fresh",
 			prompt = "update the files",
 			commits = { { turn = 2, change = "kxqvzmnwlroptsuy", paths = { "src/committed.rs" } } },
 		},
@@ -224,11 +223,11 @@ t.loop("run_end consolidation recalls first, then notes inferred findings from o
 				detail = "Fixes flaky lane continuation race.",
 			},
 		},
-		-- Second run in the sequence: its post-run pass sees only the second run's messages!
+		-- The resumed turn shares a transcript but consolidates only the new exchange.
 		{ text = "checked jitter too" },
 		{ text = "nothing new" },
 	},
-	["then"] = { { prompt = "remember to check jitter" } },
+	steps = { { kind = "resume", prompt = "remember to check jitter" } },
 }, function(run)
 	t.equal(#run.requests, 5)
 	t.equal(run.requests[2].instructions, render.CONSOLIDATE_PROMPT)

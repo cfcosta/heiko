@@ -15,7 +15,7 @@
 //!   `{ failure = { message, class } }` (`retryable`, `context_overflow`
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
-//! - `settings`: over the plugin's defaults; `kind` and `project` of the
+//! - `settings`: over the plugin's defaults; `project` of the
 //!   run (its project's id, `test` unless given; it works in the one
 //!   repository `test`, whose path is the workspace); `reasoning`
 //!   (`"high"` …), `clock` (the time every message is stamped with) and
@@ -39,11 +39,10 @@
 //!   and `repository`), written as `files` is; `commits`: the commit a
 //!   turn leaves, `{ turn, change, paths }` each, which `turn_end` is
 //!   given (ADR 0050, gap L).
-//! - `then`: steps after the run, each with its own `settings` and `decide`:
-//!   a fork from where the run before it ended, with its `prompt` and
-//!   `steer`; `{ resume = true, prompt }`, the same run going on; or
-//!   `{ idle = true }`, the finished run compacted as it waits, from its
-//!   last request.
+//! - `steps`: operations after the first run. `{kind = "fresh", prompt}`
+//!   starts another session in the same stores. `{kind = "resume", prompt}`
+//!   continues the last session. Both can include `steer` and `commits`.
+//!   `{kind = "compact"}` compacts the finished session at idle.
 //!
 //! What a run came to: `results` (each call's `text` and `error`),
 //! `outcome` (`run`, `text`, `stop`, `usage`, `request`: the last
@@ -55,7 +54,7 @@
 //! or a `plugin` record) and `archive` (each archived file's `text` and
 //! `mode`). An idle step gives `compacted` (`plugin`, `tokens_before`,
 //! `tokens_after`), `before` and `record`, `transcript`, `rewrites`,
-//! `state` and `logs`. The first run's also has `forks` (each step's),
+//! `state` and `logs`. The first run's also has `steps` (each step's),
 //! `requests` (each request's `settings`, its fields, and its
 //! `messages`), `most_at_once` (the most responses going on at once),
 //! `decide` (what the decider was asked), `workspace` and `blobs`, and `data` and
@@ -66,7 +65,7 @@ use std::{
     collections::BTreeMap,
     io::Cursor,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -74,7 +73,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use futures_util::StreamExt;
 use heiko_agent::{
-    agent::Agent,
+    agent::{Agent, Outcome},
     error::ToolError,
     event::RunEvent,
     tool::{AgentTool, ToolCtx, ToolOutput},
@@ -89,22 +88,24 @@ use crate::{
     runtime::{Files, load},
 };
 
+mod spec;
+use spec::{Commit, Script, Step};
+
 /// The most a loop runs: real time, model turns and every hook.
 pub const LOOP_LIMIT: Duration = Duration::from_secs(60);
 
 /// Runs `spec` with the package `files`, loaded anew: what the run came to,
 /// for the test's check.
 pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
+    let mut spec = <Script as serde::Deserialize>::deserialize(spec)
+        .map_err(|error| format!("invalid loop script: {error}"))?;
     let name = files.manifest.name.clone();
     let loaded = load(&name, files.clone())
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
     let mut others = Vec::new();
-    for other in spec["plugins"].as_array().into_iter().flatten() {
-        let other_name = other["name"]
-            .as_str()
-            .ok_or("a plugin of `plugins` names one of heiko's own")?
-            .to_owned();
+    for other in std::mem::take(&mut spec.plugins) {
+        let other_name = other.name;
         let name_for_load = other_name.clone();
         let files = tokio::task::spawn_blocking(move || {
             crate::built_in::files(&name_for_load)
@@ -114,12 +115,12 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         let loaded = load(&other_name, files)
             .await
             .map_err(|error| format!("{other_name} does not load: {error}"))?;
-        others.push((loaded, other["settings"].clone()));
+        others.push((loaded, other.settings));
     }
-    let spec_files = spec["files"].clone();
-    let spec_skills = spec["skills"].clone();
-    let spec_data = spec["data"].clone();
-    let spec_repository = spec["repository"].clone();
+    let spec_files = std::mem::take(&mut spec.files);
+    let spec_skills = spec.skills.clone();
+    let spec_data = std::mem::take(&mut spec.data);
+    let spec_repository = std::mem::take(&mut spec.repository);
     let (dir, written) = tokio::task::spawn_blocking(move || {
         let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
         let written = workspace(&dir.path().join("work"), &spec_files)?;
@@ -132,10 +133,10 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     })
     .await
     .map_err(|error| error.to_string())??;
-    let llm = model(&spec["model"])?;
+    let llm = model(&spec.model)?;
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
-    let project = spec["project"].as_str().unwrap_or("test").to_owned();
+    let project = spec.project.take().unwrap_or_else(|| "test".into());
     let looped = Looped {
         name: name.clone(),
         loaded,
@@ -145,9 +146,9 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         searches,
         counted: Counted::new(llm.clone()),
         llm,
-        decide: spec.get("decide").map(Rules::new).transpose()?,
+        decide: spec.decide.as_ref().map(Rules::new).transpose()?,
         project,
-        spec: spec.clone(),
+        spec,
     };
     let ran = tokio::spawn(async move {
         let store = heiko_store_sqlite::memory()
@@ -219,93 +220,46 @@ struct Looped {
     decide: Option<Rules>,
     /// The id of the run's project.
     project: String,
-    spec: Value,
-}
-
-/// Where the last run stands, for the step after it.
-struct Last {
-    run: Option<heiko_agent::tool::RunId>,
-    checkpoint: Option<heiko_agent::agent::Checkpoint>,
-    request: Option<heiko_ai::responses::request::Settings>,
+    spec: Script,
 }
 
 impl Looped {
-    /// The run, then each step of `then`: a fork from where the one before
-    /// it ended (`fork`, the default), the same run going on (`resume`),
-    /// or the finished run compacted as it waits (`idle`). The first's
-    /// account, with the steps' under `forks`, and what the model and the decider
-    /// were asked over all of them.
     async fn all(self, store: &heiko_store::Store) -> Result<Value, String> {
-        let agent = self.agent(&self.spec["settings"]);
-        let run = agent.start(self.prompt(&self.spec), store);
-        steer(&run, &self.spec["steer"]);
+        let agent = self.agent(&self.spec.commits);
+        let run =
+            agent.start(self.spec.prompt.as_deref().unwrap_or("Go."), store);
+        self.spec.steer.apply(&run);
         let (mut came, mut last) = self.account(run, store).await;
-        let mut forks = Vec::new();
-        for step in self.spec["then"].as_array().into_iter().flatten() {
-            if let (Some(decide), Some(rules)) =
-                (&self.decide, step.get("decide"))
-            {
-                decide.replace(rules)?;
-            }
-            let settings = if step["settings"].is_object() {
-                &step["settings"]
-            } else {
-                &self.spec["settings"]
+        let mut steps = Vec::new();
+        for step in &self.spec.steps {
+            let (run, input) = match step {
+                Step::Fresh(input) => (
+                    self.agent(&input.commits)
+                        .start(input.prompt.as_str(), store),
+                    input,
+                ),
+                Step::Resume(input) => {
+                    let prior =
+                        last.as_ref().ok_or("cannot resume a failed run")?;
+                    let run = self
+                        .agent(&input.commits)
+                        .resume(&prior.run)
+                        .start(input.prompt.as_str(), store);
+                    (run, input)
+                }
+                Step::Compact {} => {
+                    let prior =
+                        last.as_ref().ok_or("cannot compact a failed run")?;
+                    steps.push(self.compact(prior, store).await);
+                    continue;
+                }
             };
-            let agent = self.agent(settings);
-            let Some(id) = last.run.clone() else {
-                return Err("a step follows a run that did not finish".into());
-            };
-            if step["idle"] == true {
-                let request = last
-                    .request
-                    .clone()
-                    .ok_or("an idle step follows a run that did not finish")?;
-                let before = record(store, &id.0).await;
-                let compacted = agent
-                    .resume(&id)
-                    .compact_idle(
-                        request,
-                        store,
-                        None,
-                        tokio_util::sync::CancellationToken::new(),
-                    )
-                    .await;
-                let mut idle = json!({
-                    "compacted": match &compacted {
-                        Ok(Some(done)) => json!({
-                            "plugin": &*done.plugin,
-                            "tokens_before": done.tokens_before,
-                            "tokens_after": done.tokens_after,
-                        }),
-                        _ => Value::Null,
-                    },
-                    "error": compacted.err().map(|error| error.to_string()),
-                    "before": before,
-                    "record": record(store, &id.0).await,
-                    "transcript": transcript(store, &id.0).await,
-                });
-                stored(&mut idle, &self.name, store, &id.0).await;
-                forks.push(idle);
-                continue;
-            }
-            let run = if step["fresh"] == true {
-                agent.start(self.prompt(step), store)
-            } else if step["resume"] == true {
-                agent.resume(&id).start(self.prompt(step), store)
-            } else {
-                let from = last
-                    .checkpoint
-                    .clone()
-                    .ok_or("a fork follows a run that did not finish")?;
-                agent.fork(&from).start(self.prompt(step), store)
-            };
-            steer(&run, &step["steer"]);
-            let (fork, next) = self.account(run, store).await;
-            forks.push(fork);
+            input.steer.apply(&run);
+            let (result, next) = self.account(run, store).await;
+            steps.push(result);
             last = next;
         }
-        came["forks"] = Value::Array(forks);
+        came["steps"] = Value::Array(steps);
         came["requests"] = requests(&self.llm);
         came["most_at_once"] = json!(self.counted.most());
         came["decide"] = self.decide.as_ref().map_or(json!([]), Rules::asked);
@@ -313,14 +267,45 @@ impl Looped {
         Ok(came)
     }
 
-    fn prompt(&self, spec: &Value) -> String {
-        spec["prompt"].as_str().unwrap_or("Go.").to_owned()
+    async fn compact(
+        &self,
+        last: &Outcome,
+        store: &heiko_store::Store,
+    ) -> Value {
+        let id = &last.run;
+        let before = record(store, &id.0).await;
+        let compacted = self
+            .agent(&[])
+            .resume(id)
+            .compact_idle(
+                last.request.clone(),
+                store,
+                None,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await;
+        let mut idle = json!({
+            "compacted": match &compacted {
+                Ok(Some(done)) => json!({
+                    "plugin": &*done.plugin,
+                    "tokens_before": done.tokens_before,
+                    "tokens_after": done.tokens_after,
+                }),
+                _ => Value::Null,
+            },
+            "error": compacted.err().map(|error| error.to_string()),
+            "before": before,
+            "record": record(store, &id.0).await,
+            "transcript": transcript(store, &id.0).await,
+        });
+        stored(&mut idle, &self.name, store, &id.0).await;
+        idle
     }
 
     /// The agent: the plugin with `settings` over its defaults, and the
     /// other plugins after it; the fake tools, Decider, the spec's reasoning,
     /// clock and retries, each a millisecond apart.
-    fn agent(&self, given: &Value) -> Agent {
+    fn agent(&self, commits: &[Commit]) -> Agent {
         let over = |loaded: &crate::runtime::Loaded, given: &Value| {
             let mut settings = loaded.declaration.default_settings();
             for (key, value) in given.as_object().into_iter().flatten() {
@@ -331,7 +316,7 @@ impl Looped {
                 settings,
             }
         };
-        let mut active = vec![over(&self.loaded, given)];
+        let mut active = vec![over(&self.loaded, &self.spec.settings)];
         active.extend(
             self.others
                 .iter()
@@ -347,7 +332,7 @@ impl Looped {
                 "name": "test",
                 "path": self.dir.join("work").display().to_string(),
             }],
-            "model": self.spec["name"].as_str().unwrap_or("m"),
+            "model": self.spec.name.as_deref().unwrap_or("m"),
         });
         let plugins = LuauPlugins::new(
             active,
@@ -360,7 +345,8 @@ impl Looped {
         .with_searches(self.searches.clone())
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))
         .with_skills(
-            self.spec["skills"]
+            self.spec
+                .skills
                 .is_object()
                 .then(|| self.dir.join("skills")),
         )
@@ -368,34 +354,29 @@ impl Looped {
             Some(self.dir.join("repository")),
             Some(self.dir.join("data")),
         );
-        let retry = &self.spec["retry"];
         // The turns' commits, told before the plugins hear a turn end, as
         // the run's workspace tells them.
         let commits = Commits {
             plugins: plugins.clone(),
-            commits: self.spec["commits"].clone(),
+            commits: commits.to_vec(),
         };
         let agent = Agent::new(self.counted.clone()).plugin(commits);
         let mut agent =
             agent.plugin(plugins).retry(heiko_ai::retry::RetryPolicy {
                 base: Duration::from_millis(1),
-                max_attempts: retry["max_attempts"].as_u64().map_or(
+                max_attempts: self.spec.retry.as_ref().map_or(
                     heiko_ai::retry::RetryPolicy::default().max_attempts,
-                    |n| n as u32,
+                    |retry| retry.max_attempts,
                 ),
                 ..heiko_ai::retry::RetryPolicy::default()
             });
-        if let Ok(effort) =
-            serde_json::from_value(self.spec["reasoning"].clone())
-        {
+        if let Some(effort) = self.spec.reasoning {
             agent = agent.reasoning(effort);
         }
-        if let Some(at) = self.spec["clock"].as_u64() {
+        if let Some(at) = self.spec.clock {
             agent = agent.clock(Arc::new(move || at));
         }
-        for (tool, answers) in
-            self.spec["tools"].as_object().into_iter().flatten()
-        {
+        for (tool, answers) in &self.spec.tools {
             agent = agent.tool(Fake::new(tool, answers));
         }
         agent
@@ -407,55 +388,31 @@ impl Looped {
         &self,
         mut run: heiko_agent::agent::Run,
         store: &heiko_store::Store,
-    ) -> (Value, Last) {
+    ) -> (Value, Option<Outcome>) {
         let events: Vec<RunEvent> = run.events().collect().await;
-        let (outcome, last) = match run.outcome().await {
-            Ok(outcome) => (
-                json!({
-                    "run": outcome.run.0.to_string(),
+        let mut came = came_to(&self.name, &events);
+        match run.outcome().await {
+            Ok(outcome) => {
+                let id = &outcome.run.0;
+                stored(&mut came, &self.name, store, id).await;
+                came["record"] = record(store, id).await;
+                came["transcript"] = transcript(store, id).await;
+                came["error"] = Value::Null;
+                came["outcome"] = json!({
+                    "run": id.to_string(),
                     "text": outcome.text,
                     "stop": outcome.stop,
                     "usage": outcome.usage,
                     "request": settings(&outcome.request),
-                }),
-                Last {
-                    run: Some(outcome.run.clone()),
-                    checkpoint: Some(outcome.checkpoint()),
-                    request: Some(outcome.request.clone()),
-                },
-            ),
-            Err(error) => (
-                json!({ "error": error.to_string() }),
-                Last {
-                    run: None,
-                    checkpoint: None,
-                    request: None,
-                },
-            ),
-        };
-        let mut came = came_to(&self.name, &events);
-        if let Some(id) = outcome["run"].as_str() {
-            stored(&mut came, &self.name, store, id).await;
-            came["record"] = record(store, id).await;
-            came["transcript"] = transcript(store, id).await;
-        }
-        came["error"] = outcome.get("error").cloned().unwrap_or(Value::Null);
-        came["outcome"] = outcome;
-        // Keep `came["archive"]` omitted; `cmd.archive` was removed.
-        (came, last)
-    }
-}
-
-/// Steers `steer` into `run`: a message, or each of a list in order.
-fn steer(run: &heiko_agent::agent::Run, steer: &Value) {
-    match steer {
-        Value::String(text) => run.steer(text.as_str()),
-        Value::Array(texts) => {
-            for text in texts.iter().filter_map(Value::as_str) {
-                run.steer(text);
+                });
+                (came, Some(outcome))
+            }
+            Err(error) => {
+                came["error"] = json!(error.to_string());
+                came["outcome"] = json!({ "error": came["error"] });
+                (came, None)
             }
         }
-        _ => {}
     }
 }
 
@@ -689,7 +646,7 @@ fn tree(dir: &Path) -> Value {
 /// spec's `commits`.
 struct Commits {
     plugins: LuauPlugins,
-    commits: Value,
+    commits: Vec<Commit>,
 }
 
 #[async_trait]
@@ -723,21 +680,12 @@ impl heiko_agent::plugin::PluginRun for Commits {
         let RunEvent::TurnEnd { turn, .. } = event else {
             return;
         };
-        let commit = self
-            .commits
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|commit| commit["turn"].as_u64() == Some(u64::from(*turn)));
-        if let Some(commit) = commit {
+        if let Some(commit) =
+            self.commits.iter().find(|commit| commit.turn == *turn)
+        {
             self.plugins.heard(&heiko_ui_plugin::TurnCommit {
-                change_id: commit["change"].as_str().unwrap_or_default().into(),
-                paths: commit["paths"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|path| path.as_str().map(str::to_owned))
-                    .collect(),
+                change_id: commit.change.clone(),
+                paths: commit.paths.clone(),
             });
         }
     }
@@ -792,9 +740,9 @@ fn png(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 /// The scripted model `turns` gives.
-fn model(turns: &Value) -> Result<ScriptedModel, String> {
+fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
     let mut llm = ScriptedModel::new();
-    for (at, turn) in turns.as_array().into_iter().flatten().enumerate() {
+    for (at, turn) in turns.iter().enumerate() {
         let parts: Vec<Value> = match turn {
             Value::Array(parts) => parts.clone(),
             part => vec![part.clone()],
@@ -872,20 +820,23 @@ fn model(turns: &Value) -> Result<ScriptedModel, String> {
     Ok(llm)
 }
 
-/// The fake decider a loop's `decide` gives: its rules, which a step may
-/// replace, and every request it was asked.
+/// A single set of rules and a record of requests across sessions.
 struct Rules {
     fake: FakeDecider,
-    state: Arc<Mutex<(Option<u16>, Vec<Value>)>>,
 }
 
 impl Rules {
     fn new(spec: &Value) -> Result<Self, String> {
-        let state: Arc<Mutex<(Option<u16>, Vec<Value>)>> = Arc::default();
-        let answering = state.clone();
+        let status = spec["error"]
+            .as_u64()
+            .map(u16::try_from)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        let rules = match spec {
+            Value::Array(rules) => rules.clone(),
+            _ => spec["rules"].as_array().cloned().unwrap_or_default(),
+        };
         let fake = FakeDecider::new(move |request| {
-            let (status, rules) =
-                answering.lock().expect("not poisoned").clone();
             if let Some(status) = status {
                 return Err(DecideError::Status(status));
             }
@@ -907,24 +858,7 @@ impl Rules {
             }
             Ok(heiko_decide::fake::response(answers, request))
         });
-        let made = Self { fake, state };
-        made.replace(spec)?;
-        Ok(made)
-    }
-
-    /// Answers from `spec` from now on: `{ error = 503 }`, or rules.
-    fn replace(&self, spec: &Value) -> Result<(), String> {
-        let status = spec["error"]
-            .as_u64()
-            .map(u16::try_from)
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        let rules = match spec {
-            Value::Array(rules) => rules.clone(),
-            _ => spec["rules"].as_array().cloned().unwrap_or_default(),
-        };
-        *self.state.lock().expect("not poisoned") = (status, rules);
-        Ok(())
+        Ok(Self { fake })
     }
 
     /// Each request asked: its question ids and its state.
