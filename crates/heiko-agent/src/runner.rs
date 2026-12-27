@@ -72,7 +72,7 @@ use crate::{
         is_context_overflow,
     },
     error::describe,
-    event::{RunEvent, StopReason},
+    event::{LimitKind, RunEvent, StopReason},
     limits::Limits,
     plugin::{
         AskError,
@@ -284,13 +284,15 @@ impl Runner {
         })
         .await;
         let mut own = Usage::default();
-        if self.warmup {
+        let deadline = self.limits.deadline(started);
+        if self.warmup && !deadline.is_some_and(|at| at <= Instant::now()) {
             // A failed warm-up costs only its request: the first turn
             // then goes in full.
             let warm_up = self.session.warm_up((self.clock)());
             tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => {}
+                _ = respond::expire(deadline) => {}
                 result = warm_up => {
                     if let Ok(usage) = result {
                         own += &usage;
@@ -379,7 +381,7 @@ impl Runner {
             .map(|prev| prefix_invalidated_tokens(prev, transcript))
             .filter(|&tokens| tokens > 0);
         let (mut message, mut ended, mut spent) =
-            self.respond(transcript, turn).await;
+            self.respond(transcript, turn, started).await;
         let can_repair = |ended: &Ended, message: &AssistantMessage| {
             message.content.is_empty()
                 && ended.class() == Class::ContextOverflow
@@ -396,7 +398,8 @@ impl Runner {
                 .map(|prev| prefix_invalidated_tokens(prev, transcript))
                 .filter(|&tokens| tokens > 0);
             let retried;
-            (message, ended, retried) = self.respond(transcript, turn).await;
+            (message, ended, retried) =
+                self.respond(transcript, turn, started).await;
             spent += &retried;
             overflow = can_repair(&ended, &message);
         }
@@ -417,7 +420,7 @@ impl Runner {
                         .filter(|&tokens| tokens > 0);
                     let retried;
                     (message, ended, retried) =
-                        self.respond(transcript, turn).await;
+                        self.respond(transcript, turn, started).await;
                     spent += &retried;
                 }
                 Err(failures) => {
@@ -437,6 +440,17 @@ impl Runner {
                     }
                 }
             }
+        }
+        let timed_out = matches!(ended, Ended::Timeout)
+            || (self
+                .limits
+                .deadline(started)
+                .is_some_and(|at| at <= Instant::now())
+                && message.tool_calls().next().is_some()
+                && !self.cancel.is_cancelled());
+        if timed_out {
+            message.stop_reason = MessageStop::Aborted;
+            message.error_message = Some(respond::TIMED_OUT.to_owned());
         }
         *previous_request_transcript = Some(transcript.clone());
         // What the turn paid: its response and every attempt before it.
@@ -462,7 +476,7 @@ impl Runner {
         // one the run reads.
         let preempted = match ended {
             Ended::Cut(steer) => Some(steer),
-            Ended::Done(_) => None,
+            Ended::Done(_) | Ended::Timeout => None,
         };
         // A response cut short before anything in it finished leaves
         // nothing to keep.
@@ -493,7 +507,9 @@ impl Runner {
         }
         transcript.extend(new);
 
-        let verdict = if failed {
+        let verdict = if timed_out {
+            Some(StopReason::Limit(LimitKind::Time))
+        } else if failed {
             Some(StopReason::from_message(
                 message.stop_reason,
                 message.error_message.as_deref(),

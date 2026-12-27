@@ -179,8 +179,11 @@ Limits::default()
     .timeout(Duration::from_secs(900))
 ```
 
-Limits are checked after every turn against actual usage. Child runs
-started through `as_tool` count toward their parent's limits.
+Token and turn limits are checked after every turn against actual usage.
+Child runs started through `as_tool` count toward their parent's limits.
+The timeout also interrupts model warm-up, streaming and retry waits.
+Already running tools finish cooperatively, and persistence and plugin
+cleanup can extend past the limit.
 
 ## Typed results
 

@@ -1,5 +1,5 @@
-//! Per-run limits (`docs/reference/api.md`, "Limits"), checked after
-//! every turn against actual usage.
+//! Per-run limits (`docs/reference/api.md`, "Limits"). The absolute time
+//! limit also bounds in-flight inference.
 
 use std::time::Duration;
 
@@ -54,6 +54,13 @@ impl Limits {
     pub fn max_continuations(mut self, continuations: u32) -> Self {
         self.max_continuations = continuations;
         self
+    }
+
+    pub(crate) fn deadline(
+        &self,
+        started: tokio::time::Instant,
+    ) -> Option<tokio::time::Instant> {
+        started.checked_add(self.timeout?)
     }
 
     /// The first limit reached after `turns` turns with `usage` in

@@ -283,3 +283,76 @@ fn a_retryable_error_after_output_is_an_interruption() {
         assert_eq!(live, "partial");
     });
 }
+
+#[test]
+fn an_expired_run_sends_nothing() {
+    use heiko_agent::{event::LimitKind, limits::Limits};
+    block_on(async {
+        let store = memory_store().await;
+        let llm = ScriptedModel::new().turn(|t| t.text("too late"));
+        let outcome = Agent::new(llm.clone())
+            .warmup(true)
+            .limits(Limits::default().timeout(Duration::ZERO))
+            .run("go", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.stop, StopReason::Limit(LimitKind::Time));
+        assert!(llm.requests().is_empty());
+        assert!(llm.warm_ups().is_empty());
+    });
+}
+
+#[test]
+fn the_run_deadline_interrupts_silence_text_and_uncommitted_tools() {
+    use heiko_agent::{event::LimitKind, limits::Limits};
+    let stall = Duration::from_secs(3600);
+    for step in 0..3 {
+        let llm = ScriptedModel::new().turn(move |t| match step {
+            0 => t.text("too late").delay(stall),
+            1 => t.text("partial text").stall(stall),
+            _ => t
+                .tool_call("write", serde_json::json!({}))
+                .text("partial")
+                .stall(stall),
+        });
+        block_on(async {
+            let store = memory_store().await;
+            let run = Agent::new(llm.clone())
+                .limits(Limits::default().timeout(Duration::from_secs(30)))
+                .start("go", &store);
+            // Keep Tokio from jumping to SQLite's maintenance timers while
+            // the store's worker thread prepares the run.
+            let clock = async {
+                while llm.requests().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::advance(Duration::from_secs(31)).await;
+                std::future::pending::<()>().await
+            };
+            let (events, outcome) = tokio::select! {
+                result = drain_run(run) => result,
+                _ = clock => unreachable!(),
+            };
+            assert_eq!(outcome.stop, StopReason::Limit(LimitKind::Time));
+            assert_eq!(llm.requests().len(), 1);
+            assert!(!events.iter().any(|e| matches!(
+                e,
+                RunEvent::Retry { .. } | RunEvent::ToolStart { .. }
+            )));
+            let visible: String = events
+                .iter()
+                .filter_map(|event| match event {
+                    RunEvent::TextDelta { delta, .. } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(visible.is_empty(), step == 0);
+            let transcript = stored(&store, &outcome.run.0).await;
+            let Some(Message::Assistant(partial)) = transcript.last() else {
+                panic!("the interrupted response was lost");
+            };
+            assert_eq!(partial.stop_reason, MessageStop::Aborted);
+            assert_eq!(partial.text(), visible);
+        });
+    }
+}

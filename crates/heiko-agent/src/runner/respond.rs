@@ -111,12 +111,31 @@ impl Reading {
     }
 }
 
+pub(super) const TIMED_OUT: &str = "the run reached its time limit";
+
+/// One absolute cutoff across warming up, retries and streaming.
+pub(super) async fn expire(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Waits `delay` before a retry. False when `cancel` fires first.
 pub(crate) async fn wait(cancel: &CancellationToken, delay: Duration) -> bool {
+    backoff(cancel, delay, None).await.is_none()
+}
+
+async fn backoff(
+    cancel: &CancellationToken,
+    delay: Duration,
+    deadline: Option<Instant>,
+) -> Option<(&'static str, Ended)> {
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => false,
-        _ = tokio::time::sleep(delay) => true,
+        _ = cancel.cancelled() => Some((CANCELLED, Ended::Done(Class::Fatal))),
+        _ = expire(deadline) => Some((TIMED_OUT, Ended::Timeout)),
+        _ = tokio::time::sleep(delay) => None,
     }
 }
 
@@ -175,6 +194,8 @@ pub(super) enum Ended {
     Done(Class),
     /// A steering message cut it short: the next one the run reads.
     Cut(crate::agent::Prompt),
+    /// The run's time budget ran out during inference.
+    Timeout,
 }
 
 impl Ended {
@@ -182,7 +203,7 @@ impl Ended {
     pub(super) fn class(&self) -> Class {
         match self {
             Self::Done(class) => *class,
-            Self::Cut(_) => Class::Fatal,
+            Self::Cut(_) | Self::Timeout => Class::Fatal,
         }
     }
 }
@@ -195,12 +216,14 @@ impl Runner {
         &mut self,
         transcript: &[Message],
         turn: u32,
+        started: Instant,
     ) -> (AssistantMessage, Ended, Usage) {
+        let deadline = self.limits.deadline(started);
         let budget = AttemptBudget::new(self.retry);
         let mut spent = Usage::default();
         loop {
             let (message, mut ended) =
-                self.respond_once(transcript, &budget).await;
+                self.respond_once(transcript, &budget, deadline).await;
             let Some(delay) =
                 budget.retry(ended.class(), heiko_ai::retry::jitter())
             else {
@@ -224,16 +247,17 @@ impl Runner {
                 error: message.error_message.clone().unwrap_or_default(),
             })
             .await;
-            if !wait(&self.cancel, delay).await {
+            let retry = backoff(&self.cancel, delay, deadline).await;
+            if let Some((reason, ended)) = retry {
                 let model = self.session.settings().model.clone();
                 let aborted = finish(
                     Accumulator::new(),
                     &model,
                     (self.clock)(),
                     ErrorReason::Aborted,
-                    CANCELLED,
+                    reason,
                 );
-                return (aborted, Ended::Done(Class::Fatal), spent);
+                return (aborted, ended, spent);
             }
         }
     }
@@ -244,18 +268,37 @@ impl Runner {
         &mut self,
         transcript: &[Message],
         budget: &AttemptBudget,
+        deadline: Option<Instant>,
     ) -> (AssistantMessage, Ended) {
         let timestamp = (self.clock)();
+        if deadline.is_some_and(|at| at <= Instant::now()) {
+            return (
+                finish(
+                    Accumulator::new(),
+                    &self.session.settings().model,
+                    timestamp,
+                    ErrorReason::Aborted,
+                    TIMED_OUT,
+                ),
+                Ended::Timeout,
+            );
+        }
+        let expired = expire(deadline);
+        tokio::pin!(expired);
         let stream = self.session.respond_with(transcript, timestamp, budget);
         let model = self.session.settings().model.clone();
         let mut reading = Reading::new(stream);
         let mut call_id = String::new();
-        loop {
+        while !reading.accumulator.is_finished() {
             // A steering message cuts the response short: the person
             // should not wait for the rest of an answer they moved on
             // from (Codex's instant interrupt).
             let event = tokio::select! {
                 biased;
+                _ = &mut expired, if !self.cancel.is_cancelled() => {
+                    let message = finish(reading.accumulator, &model, timestamp, ErrorReason::Aborted, TIMED_OUT);
+                    return (message, Ended::Timeout);
+                }
                 event = reading.next(&self.cancel) => event,
                 Some(text) = self.steering.recv() => {
                     return (cut(reading, &model, timestamp), Ended::Cut(text));
@@ -343,6 +386,26 @@ mod tests {
     use heiko_ai::event::DoneReason;
 
     use super::*;
+
+    #[test]
+    fn backoff_stops_at_the_original_deadline_even_when_a_retry_is_due() {
+        heiko_testing::block_on(async {
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(5);
+            let cancel = CancellationToken::new();
+            assert!(
+                backoff(&cancel, Duration::from_secs(2), Some(deadline))
+                    .await
+                    .is_none()
+            );
+            let left = deadline - Instant::now();
+            assert!(matches!(
+                backoff(&cancel, left, Some(deadline)).await,
+                Some((TIMED_OUT, Ended::Timeout))
+            ));
+            assert!(start.elapsed() <= Duration::from_millis(5001));
+        });
+    }
 
     /// A stream that stays open after its terminal event is read up to
     /// that event: a cancel or a steer that comes later finds a finished

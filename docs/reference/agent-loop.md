@@ -162,6 +162,14 @@ response is the provider's: see `openai-websocket.md`, "Cancel".
   leaves those calls without results (`agent-loop.ts:572`) and repairs
   them later.
 
+## Inference deadline
+
+A run with a timeout shares one absolute deadline across warm-up, model
+requests, context repairs and backoff. The runner stops reading a timed-out
+response, stores the partial message as aborted, skips its tools and ends
+with `Limit(Time)`. Usage already reported is still charged. Hooks and
+already running tools retain their cooperative cancellation semantics.
+
 ## Retries
 
 - A transient refusal before acceptance or a failed connection before
