@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use heiko_ai::message::{InputBlock, TextContent, UserContent};
-use heiko_artifacts::{Artifact, Bytes};
+use heiko_artifacts::{Artifact, Bytes, PublicationLease};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -150,32 +150,44 @@ pub fn publish_text(
     text: &str,
     cancel: &CancellationToken,
 ) -> heiko_artifacts::Result<ExternalizedHandle> {
-    let artifact = config.store.publish_bytes(text.as_bytes(), cancel)?;
-    let handle = artifact.handle();
-    Ok(ExternalizedHandle {
-        handle,
-        artifact,
-        lines: line_count(text),
-        source: source.to_owned(),
-        head: preview_head(text, config.head_preview_bytes).to_owned(),
-        tail: preview_tail(text, config.tail_preview_bytes).to_owned(),
-    })
+    let (handle, _lease) = publish_leased(config, source, text, cancel)?;
+    Ok(handle)
 }
 
-/// Async counterpart to [`publish_text`], offloading artifact publication onto
-/// a blocking thread so Tokio workers are never stalled.
-pub async fn publish_text_async(
+fn publish_leased(
     config: &SymbolicIoConfig,
     source: &str,
     text: &str,
     cancel: &CancellationToken,
-) -> heiko_artifacts::Result<ExternalizedHandle> {
+) -> heiko_artifacts::Result<(ExternalizedHandle, PublicationLease)> {
+    let (artifact, lease) = config
+        .store
+        .publish_leased_reader(text.as_bytes(), cancel)?;
+    let handle = artifact.handle();
+    Ok((
+        ExternalizedHandle {
+            handle,
+            artifact,
+            lines: line_count(text),
+            source: source.to_owned(),
+            head: preview_head(text, config.head_preview_bytes).to_owned(),
+            tail: preview_tail(text, config.tail_preview_bytes).to_owned(),
+        },
+        lease,
+    ))
+}
+
+/// Hold the publication lock until the caller has committed the edit and
+/// its grant together. A failed append leaves an unreferenced object.
+pub(crate) async fn publish_archive(
+    config: &SymbolicIoConfig,
+    text: String,
+    cancel: &CancellationToken,
+) -> heiko_artifacts::Result<(ExternalizedHandle, PublicationLease)> {
     let config = config.clone();
-    let source = source.to_owned();
-    let text = text.to_owned();
     let cancel = cancel.clone();
     tokio::task::spawn_blocking(move || {
-        publish_text(&config, &source, &text, &cancel)
+        publish_leased(&config, "context_archive", &text, &cancel)
     })
     .await
     .map_err(|error| heiko_artifacts::Error::Io(std::io::Error::other(error)))?

@@ -113,9 +113,6 @@ pub struct MirrorDiff {
 pub struct MirrorSync {
     pub rewrite: Rewrite,
     pub diff: MirrorDiff,
-    /// Indices into `base_transcript` for turns that were removed or modified
-    /// by this edit (sorted ascending), used for zero-loss archival.
-    pub archived_indices: Vec<usize>,
 }
 
 /// Outcome of checking `.heiko/context.md` at the end of a turn.
@@ -398,21 +395,6 @@ pub fn render_transcript(messages: &[Message]) -> String {
     let mut out = String::new();
     for (index, message) in messages.iter().enumerate() {
         write_turn(&mut out, index, message);
-    }
-    out
-}
-
-/// Renders a subset of pre-edit turns with their original turn indices in the
-/// deterministic CLM format, for zero-loss archival into `heiko-artifacts`.
-pub fn render_archived_turns(
-    base_transcript: &[Message],
-    indices: &[usize],
-) -> String {
-    let mut out = String::new();
-    for &index in indices {
-        if let Some(message) = base_transcript.get(index) {
-            write_turn(&mut out, index, message);
-        }
     }
     out
 }
@@ -973,7 +955,6 @@ pub fn apply_mirror_edit(
 ) -> Result<Option<MirrorSync>, MirrorError> {
     let parsed_turns = parse_turns(edited_markdown)?;
     let mut kept_indices: HashSet<usize> = HashSet::new();
-    let mut modified_indices: HashSet<usize> = HashSet::new();
     let mut edited_prefix: Vec<Message> =
         Vec::with_capacity(parsed_turns.len());
     let mut turns_modified = 0usize;
@@ -989,7 +970,6 @@ pub fn apply_mirror_edit(
         if let Some(index) = matched_base {
             kept_indices.insert(index);
             if modified {
-                modified_indices.insert(index);
                 turns_modified += 1;
             }
         } else {
@@ -1013,10 +993,6 @@ pub fn apply_mirror_edit(
     if new_messages == full_before {
         return Ok(None);
     }
-
-    let archived_indices: Vec<usize> = (0..base_transcript.len())
-        .filter(|i| !kept_indices.contains(i) || modified_indices.contains(i))
-        .collect();
 
     let turns_removed =
         base_transcript.len().saturating_sub(kept_indices.len());
@@ -1050,7 +1026,6 @@ pub fn apply_mirror_edit(
             details,
         },
         diff,
-        archived_indices,
     }))
 }
 
@@ -1706,27 +1681,6 @@ mod tests {
     }
 
     #[test]
-    fn archived_indices_and_render_capture_dropped_and_modified_turns() {
-        let base = vec![
-            user("turn zero", 1),
-            assistant_text("turn one original", 2),
-            user("turn two dropped", 3),
-        ];
-        let edited = "[[CTX_TURN 0 role=user]]\nturn zero\n\
-             [[CTX_TURN 1 role=assistant]]\nturn one condensed\n";
-        let sync = apply_mirror_edit(&base, edited, &[])
-            .unwrap()
-            .expect("rewrite expected");
-        assert_eq!(sync.archived_indices, vec![1, 2]);
-        let archived = render_archived_turns(&base, &sync.archived_indices);
-        assert!(archived.contains("[[CTX_TURN 1 role=assistant]]"));
-        assert!(archived.contains("turn one original"));
-        assert!(archived.contains("[[CTX_TURN 2 role=user]]"));
-        assert!(archived.contains("turn two dropped"));
-        assert!(!archived.contains("turn zero"));
-    }
-
-    #[test]
     fn role_notes_round_trips_and_fast_paths_unchanged_ledger() {
         let base = vec![
             user("task", 1),
@@ -1802,7 +1756,6 @@ mod tests {
                 ),
                 "{header}"
             );
-            assert_eq!(sync.archived_indices, vec![1], "{header}");
         }
     }
 
@@ -1858,6 +1811,5 @@ mod tests {
             notes_body(note),
             Some(format!("[{kind}]\n{body}").as_str())
         );
-        assert!(sync.archived_indices.is_empty());
     }
 }

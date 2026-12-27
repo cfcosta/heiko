@@ -24,6 +24,8 @@ pub use transcript::{
 pub enum StoreError {
     #[error("database error: {0}")]
     Database(Box<dyn Error + Send + Sync>),
+    #[error("context archive failed: {0}")]
+    Archive(#[source] Box<dyn Error + Send + Sync>),
     #[error("stored JSON is invalid: {0}")]
     Json(#[from] serde_json::Error),
     #[error("unknown run {0}")]

@@ -257,7 +257,7 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
             "expected one archived handle: {handles:?}"
         );
         let handle = handles.values().next().unwrap();
-        assert_eq!(handle.source, "context_mirror_archive");
+        assert_eq!(handle.source, "context_archive");
         assert!(handle.handle.starts_with("art:"));
 
         // Verify the archived artifact holds the exact pre-edit raw turn.
@@ -266,7 +266,12 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
             .read_bytes(&handle.artifact, handle.artifact.size_bytes(), &cancel)
             .unwrap();
         let raw_text = String::from_utf8(raw).unwrap();
-        assert!(raw_text.contains("[[CTX_TURN 0 role=user]]"), "{raw_text}");
+        let row: serde_json::Value = serde_json::from_str(&raw_text).unwrap();
+        assert_eq!(row["id"], 1);
+        assert_eq!(
+            row["message"],
+            serde_json::to_value(&llm.requests()[0].transcript[0]).unwrap()
+        );
         assert!(raw_text.contains("ALPHA_99"), "{raw_text}");
 
         // Verify the Context rewrite details also record the archive handle.
@@ -383,7 +388,7 @@ fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
         let agent = Agent::new(llm.clone())
             .context_mirror_dir(dir.path())
             .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
-                artifacts,
+                artifacts.clone(),
             ))
             .tool(big_tool);
 
@@ -406,10 +411,7 @@ fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(
-            retry_text.contains("Context overflow: rolled back"),
-            "{retry_text}"
-        );
+        assert!(retry_text.contains("Context overflow"), "{retry_text}");
         assert!(retry_text.contains("art:"), "{retry_text}");
 
         // The rolled-back turns were archived to `heiko-symbolic-io`.
@@ -417,11 +419,31 @@ fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
             .records(&outcome.run.0, heiko_agent::symbolic_io::RECORD_PLUGIN)
             .await
             .unwrap();
-        assert!(
-            records
-                .iter()
-                .any(|r| r.contains("context_overflow_rollback")),
-            "{records:?}"
+        assert_eq!(records.len(), 1);
+        let handle: heiko_agent::symbolic_io::ExternalizedHandle =
+            serde_json::from_str(&records[0]).unwrap();
+        assert_eq!(handle.source, "context_archive");
+        let data = artifacts
+            .read_bytes(
+                &handle.artifact,
+                handle.artifact.size_bytes(),
+                &Default::default(),
+            )
+            .unwrap();
+        #[derive(serde::Deserialize)]
+        struct Archived {
+            id: usize,
+            message: Message,
+        }
+        let rows = std::str::from_utf8(&data)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Archived>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            rows.into_iter().map(|row| row.message).collect::<Vec<_>>(),
+            calls[1].transcript[1..]
         );
     });
 }
@@ -530,7 +552,7 @@ fn context_rewind_preserves_prefix_and_archives_dropped_turns_losslessly() {
         let notes_text = user_text(&turn3[1]);
         assert!(notes_text.contains("verified_fact_99"), "{notes_text}");
         assert!(
-            notes_text.contains("[Evicted turns archived losslessly: art:"),
+            notes_text.contains("[Archived messages: art:"),
             "{notes_text}"
         );
         assert!(
@@ -538,5 +560,62 @@ fn context_rewind_preserves_prefix_and_archives_dropped_turns_losslessly() {
             "dead-end turn must be evicted from live transcript"
         );
         llm.assert_exhausted();
+    });
+}
+
+#[test]
+fn a_refused_archive_keeps_the_pre_edit_history() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+        let artifacts = heiko_artifacts::Bytes::new(
+            dir.path(),
+            heiko_artifacts::Quotas {
+                max_artifact_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let tool = FnTool::sync(
+            "produce",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            |_, _| Ok(ToolOutput::text("preserve me")),
+        );
+        let llm = ScriptedModel::new()
+            .turn(|t| t.tool_call("produce", json!({})))
+            .turn(|t| {
+                t.error(
+                    "context_length_exceeded",
+                    "prompt exceeds context window",
+                )
+            });
+        let run = Agent::new(llm.clone())
+            .context_mirror_dir(dir.path())
+            .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
+                artifacts,
+            ))
+            .tool(tool)
+            .start("original task", &store);
+        let id = run.id();
+        let outcome = run.outcome().await;
+        assert!(
+            matches!(
+                outcome,
+                Err(heiko_agent::agent::AgentError::Store(
+                    heiko_store::StoreError::Archive(_)
+                ))
+            ),
+            "{outcome:?}"
+        );
+        let view = store.transcript(&id.0).await.unwrap();
+        assert!(view.latest().is_none());
+        assert_eq!(&view[..], llm.requests()[1].transcript);
+        assert!(
+            store
+                .records(&id.0, heiko_agent::symbolic_io::RECORD_PLUGIN)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     });
 }

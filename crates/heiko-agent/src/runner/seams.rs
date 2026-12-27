@@ -66,6 +66,34 @@ pub(super) fn layout(
         .collect()
 }
 
+/// Store the original message wire shape, including images, usage,
+/// timestamps, tool details and references to other artifacts.
+fn archive_rows(
+    transcript: &History,
+    layout: &[Option<usize>],
+) -> Result<String, StoreError> {
+    #[derive(serde::Serialize)]
+    struct Row<'a> {
+        id: heiko_store::MessageId,
+        message: &'a Message,
+    }
+    let mut archived = String::new();
+    let mut kept = layout.iter().flatten().copied().peekable();
+    for (index, (&id, message)) in transcript
+        .positions
+        .ids()
+        .iter()
+        .zip(transcript.iter())
+        .enumerate()
+    {
+        if kept.next_if_eq(&index).is_none() {
+            archived.push_str(&serde_json::to_string(&Row { id, message })?);
+            archived.push('\n');
+        }
+    }
+    Ok(archived)
+}
+
 impl Runner {
     /// Asks each plugin, in order, for the effort of the turn's request,
     /// until one picks it, and sets it on the session.
@@ -248,79 +276,7 @@ impl Runner {
             .await;
         match outcome {
             crate::context_mirror::SyncOutcome::Unchanged => Ok(()),
-            crate::context_mirror::SyncOutcome::Rewritten(mut sync) => {
-                if let Some(config) = self.symbolic_io.clone()
-                    && !sync.archived_indices.is_empty()
-                {
-                    let archived_text =
-                        crate::context_mirror::render_archived_turns(
-                            &transcript[..split],
-                            &sync.archived_indices,
-                        );
-                    if !archived_text.is_empty() {
-                        match crate::symbolic_io::publish_text_async(
-                            &config,
-                            "context_mirror_archive",
-                            &archived_text,
-                            &self.cancel,
-                        )
-                        .await
-                        {
-                            Ok(handle) => {
-                                // Before the turn that made the edit, so
-                                // what the person said last stays last.
-                                let at = sync.rewrite.messages.len()
-                                    - (transcript.len() - split);
-                                let notice = self.user(format!(
-                                    "[Context edited: what you dropped or \
-                                     changed is archived as {}]",
-                                    handle.handle,
-                                ));
-                                sync.rewrite.messages.insert(at, notice);
-                                if let Some(obj) =
-                                    sync.rewrite.details.as_object_mut()
-                                {
-                                    obj.insert(
-                                        "archive_handle".to_owned(),
-                                        serde_json::json!(handle.handle),
-                                    );
-                                    obj.insert(
-                                        "archive_id".to_owned(),
-                                        serde_json::json!(handle.artifact.id()),
-                                    );
-                                    obj.insert(
-                                        "archive_size_bytes".to_owned(),
-                                        serde_json::json!(
-                                            handle.artifact.size_bytes()
-                                        ),
-                                    );
-                                    obj.insert(
-                                        "archive_lines".to_owned(),
-                                        serde_json::json!(handle.lines),
-                                    );
-                                }
-                                self.persist_entries(
-                                    vec![super::symbolic_handle_entry(&handle)],
-                                    &heiko_ai::message::Usage::default(),
-                                    0,
-                                )
-                                .await?;
-                            }
-                            Err(err) => {
-                                self.emit(RunEvent::PluginError {
-                                    run: self.run.clone(),
-                                    plugin: Arc::from(
-                                        crate::context_mirror::PLUGIN_NAME,
-                                    ),
-                                    message: format!(
-                                        "failed to archive edited context turns: {err}"
-                                    ),
-                                })
-                                .await;
-                            }
-                        }
-                    }
-                }
+            crate::context_mirror::SyncOutcome::Rewritten(sync) => {
                 let tokens = estimate_context_tokens(transcript);
                 self.apply_rewrite(
                     transcript,
@@ -364,50 +320,12 @@ impl Runner {
         else {
             return Ok(false);
         };
-        let mut details = serde_json::json!({
+        let details = serde_json::json!({
             "source": crate::context_mirror::PLUGIN_NAME,
             "reason": "overflow_rollback",
             "turns_removed": removed_indices.len(),
         });
-        let mut archive_note = String::new();
-        if let Some(config) = self.symbolic_io.clone() {
-            let archived_text = crate::context_mirror::render_archived_turns(
-                transcript,
-                &removed_indices,
-            );
-            if !archived_text.is_empty()
-                && let Ok(handle) = crate::symbolic_io::publish_text_async(
-                    &config,
-                    "context_overflow_rollback",
-                    &archived_text,
-                    &self.cancel,
-                )
-                .await
-            {
-                archive_note = format!(" (archived as {})", handle.handle);
-                if let Some(obj) = details.as_object_mut() {
-                    obj.insert(
-                        "archive_handle".to_owned(),
-                        serde_json::json!(handle.handle),
-                    );
-                    obj.insert(
-                        "archive_id".to_owned(),
-                        serde_json::json!(handle.artifact.id()),
-                    );
-                }
-                self.persist_entries(
-                    vec![super::symbolic_handle_entry(&handle)],
-                    &heiko_ai::message::Usage::default(),
-                    0,
-                )
-                .await?;
-            }
-        }
-        let notice = format!(
-            "[Context overflow: rolled back your last tool calls and their \
-             results{archive_note}. Edit .heiko/context.md to free space \
-             before continuing.]"
-        );
+        let notice = "[Context overflow. The last tool exchange was removed from this view. Free space before continuing.]".to_owned();
         // In the place of what it rolled back: a steer after it stays last.
         rolled.insert(removed_indices[0], self.user(notice));
         let tokens = estimate_context_tokens(transcript);
@@ -427,6 +345,30 @@ impl Runner {
         Ok(true)
     }
 
+    async fn archive(
+        &mut self,
+        transcript: &History,
+        layout: &[Option<usize>],
+    ) -> Result<
+        Option<(
+            crate::symbolic_io::ExternalizedHandle,
+            heiko_artifacts::PublicationLease,
+        )>,
+        StoreError,
+    > {
+        let Some(config) = &self.symbolic_io else {
+            return Ok(None);
+        };
+        let text = archive_rows(transcript, layout)?;
+        if text.is_empty() {
+            return Ok(None);
+        }
+        crate::symbolic_io::publish_archive(config, text, &self.cancel)
+            .await
+            .map(Some)
+            .map_err(|error| StoreError::Archive(Box::new(error)))
+    }
+
     async fn apply_rewrite(
         &mut self,
         transcript: &mut History,
@@ -437,73 +379,47 @@ impl Runner {
     ) -> Result<u64, StoreError> {
         // The messages it kept are stored once already: the rewrite
         // points at them, and stores only the ones it made or changed.
-        let layout = layout(transcript, &rewrite.messages);
-        // Automatically archive evicted turns losslessly into `heiko-artifacts`
-        // (making them BM25-searchable via `artifacts.search` and random-access
-        // via `artifacts.read_range`) for compaction and context_rewind.
-        if let Some(config) = self.symbolic_io.clone()
-            && plugin.as_ref() != crate::context_mirror::PLUGIN_NAME
-        {
-            let kept: std::collections::HashSet<usize> =
-                layout.iter().flatten().copied().collect();
-            let dropped: Vec<usize> = (0..transcript.len())
-                .filter(|idx| !kept.contains(idx))
-                .collect();
-            if !dropped.is_empty() {
-                let archived_text =
-                    crate::context_mirror::render_archived_turns(
-                        transcript, &dropped,
-                    );
-                if !archived_text.is_empty()
-                    && let Ok(handle) = crate::symbolic_io::publish_text_async(
-                        &config,
-                        "compacted_turns",
-                        &archived_text,
-                        &self.cancel,
-                    )
-                    .await
-                {
-                    let _ = self
-                        .persist_entries(
-                            vec![super::symbolic_handle_entry(&handle)],
-                            &Usage::default(),
-                            0,
-                        )
-                        .await;
-                    let note = format!(
-                        "\n\n[Evicted turns archived losslessly: {} ({} turns, {} bytes) — search with artifacts.search(query, {{ handles = {{ {:?} }} }}) or read with artifacts.read_range.]",
-                        handle.handle,
-                        dropped.len(),
-                        handle.artifact.size_bytes(),
-                        handle.handle,
-                    );
-                    if let Some((msg, _)) = rewrite
-                        .messages
-                        .iter_mut()
-                        .zip(&layout)
-                        .find(|(msg, slot)| {
-                            slot.is_none()
-                                && matches!(
-                                    msg,
-                                    Message::User(
-                                        heiko_ai::message::UserMessage {
-                                            content:
-                                                heiko_ai::message::UserContent::Text(
-                                                    _
-                                                ),
-                                            ..
-                                        }
-                                    )
-                                )
-                        })
-                        && let Message::User(heiko_ai::message::UserMessage {
+        let mut layout = layout(transcript, &rewrite.messages);
+        let mut entries = Vec::new();
+        let archive = self.archive(transcript, &layout).await?;
+        if let Some((handle, _)) = &archive {
+            entries.push(super::symbolic_handle_entry(handle));
+            if plugin.as_ref() == crate::context_mirror::PLUGIN_NAME
+                && let Some(details) = rewrite.details.as_object_mut()
+            {
+                details.insert(
+                    "archive_handle".into(),
+                    serde_json::json!(&handle.handle),
+                );
+            }
+            let notice = format!(
+                "[Archived messages: {}. Use artifacts.search or artifacts.read_range.]",
+                handle.handle
+            );
+            if trigger == Trigger::Model {
+                if let Some(at) = rewrite.messages.iter().rposition(|message| {
+                    matches!(message, Message::Assistant(_))
+                }) {
+                    rewrite.messages.insert(at, self.user(notice));
+                    layout.insert(at, None);
+                }
+            } else if let Some(text) = rewrite
+                .messages
+                .iter_mut()
+                .zip(&layout)
+                .find_map(|(message, slot)| match (message, slot) {
+                    (
+                        Message::User(heiko_ai::message::UserMessage {
                             content: heiko_ai::message::UserContent::Text(text),
                             ..
-                        }) = msg
-                    {
-                        text.push_str(&note);
-                    }
-                }
+                        }),
+                        None,
+                    ) => Some(text),
+                    _ => None,
+                })
+            {
+                text.push_str("\n\n");
+                text.push_str(&notice);
             }
         }
         let tokens_after = tokens_after(tokens, transcript, &rewrite.messages);
@@ -516,22 +432,19 @@ impl Runner {
             })
             .collect();
         let positions = transcript.positions.revised(&slots)?;
-        self.persist_entries(
-            vec![Entry::Context {
-                plugin: plugin.to_string(),
-                edit: ContextEdit {
-                    base: transcript.positions.revision(),
-                    details: rewrite.details.clone(),
-                    slots,
-                    tokens_before: tokens,
-                    tokens_after,
-                    trigger,
-                },
-            }],
-            &Usage::default(),
-            0,
-        )
-        .await?;
+        entries.push(Entry::Context {
+            plugin: plugin.to_string(),
+            edit: ContextEdit {
+                base: transcript.positions.revision(),
+                details: rewrite.details.clone(),
+                slots,
+                tokens_before: tokens,
+                tokens_after,
+                trigger,
+            },
+        });
+        self.persist_entries(entries, &Usage::default(), 0).await?;
+        drop(archive);
         // Every plugin sees what the rewrite dropped before it is gone.
         let mut failures = Vec::new();
         for other in &mut self.plugins {
