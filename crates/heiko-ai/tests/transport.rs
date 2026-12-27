@@ -1405,6 +1405,29 @@ fn heartbeat_frames_do_not_reset_the_progress_clock() {
     simulation.run().unwrap();
 }
 
+/// Deadline scenarios need the specified exchanges to be in flight
+/// before their timers fire. Keep randomized network delays in the
+/// separate transport properties.
+fn timed_transport(
+    latency_ms: u64,
+    replies: Vec<Reply>,
+    run: impl AsyncFnOnce(Transport) + 'static,
+) -> FakeOpenAi {
+    let latency = std::time::Duration::from_millis(latency_ms);
+    let mut sim = turmoil::Builder::new()
+        .min_message_latency(latency)
+        .max_message_latency(latency)
+        .build();
+    let fake = FakeOpenAi::new(replies);
+    fake.install(&mut sim, "api");
+    sim.client("client", async move {
+        run(Transport::start(SimConnector::api(), limits())).await;
+        Ok(())
+    });
+    sim.run().unwrap();
+    fake
+}
+
 fn deadline_request(
     lane: &heiko_ai::ws::io::driver::LaneHandle,
     budget: &heiko_ai::retry::AttemptBudget,
@@ -1460,10 +1483,10 @@ fn the_driver_expires_an_unread_turn_and_releases_its_lane() {
             frames: one_message("r", "late", Some("message")),
             after,
         };
-        let (fake, ()) = run_transport(
+        let fake = timed_transport(
+            5,
             vec![stall, short_reply("next", "ok")],
-            limits(),
-            move |transport| async move {
+            async move |transport| {
                 let lane =
                     transport.open_lane(Affinity::default()).await.unwrap();
                 let budget = AttemptBudget::default()
@@ -1605,59 +1628,75 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
 fn stale_deadlines_cannot_cut_a_successor_or_hide_a_siblings_timeout() {
     use std::time::Duration;
 
-    use heiko_ai::retry::AttemptBudget;
+    use heiko_ai::retry::{AttemptBudget, Delivery};
     use tokio::time::Instant;
 
-    let (fake, ()) = run_transport(
-        vec![
-            short_reply("first", "ok"),
-            Reply::StallAfter {
-                frames: one_message("second", "lost", Some("message")),
-                after: 1,
+    for latency in [0, 5, 12] {
+        let fake = timed_transport(
+            latency,
+            vec![
+                short_reply("first", "ok"),
+                Reply::StallAfter {
+                    frames: one_message("second", "lost", Some("message")),
+                    after: 1,
+                },
+                Reply::StallAfter {
+                    frames: one_message("third", "other", Some("message")),
+                    after: 1,
+                },
+                short_reply("last", "ok"),
+            ],
+            async move |transport| {
+                let a = transport.open_lane(Affinity::default()).await.unwrap();
+                let start = Instant::now();
+                let at = |ms| {
+                    AttemptBudget::default()
+                        .with_deadline(start + Duration::from_millis(ms))
+                };
+                let first = collect(deadline_request(&a, &at(200))).await;
+                assert_eq!(first.stop_reason, StopReason::Stop, "{first:?}");
+                assert_eq!(first.text(), "ok");
+                assert_eq!(first.response_id.as_deref(), Some("first"));
+
+                let mut later = deadline_request(&a, &at(800));
+                assert!(matches!(
+                    later.next().await,
+                    Some(AssistantEvent::Start {response_id: Some(id), ..}) if id == "second"
+                ));
+                let b = transport.open_lane(Affinity::default()).await.unwrap();
+                let sibling = at(450);
+                let mut other = deadline_request(&b, &sibling);
+                let ack = other.next().await.unwrap();
+                assert!(matches!(&ack,
+                    AssistantEvent::Start {response_id: Some(id), ..} if id == "third"
+                ));
+                // Both turns must be live before the first timer wakes up.
+                assert!(start.elapsed() < Duration::from_millis(200));
+                let mut events = vec![ack];
+                events.extend(drain(other).await);
+                assert_socket_deadline(&events);
+                assert_eq!(sibling.history()[0].delivery, Delivery::Accepted);
+                assert!(
+                    (Duration::from_millis(450)..Duration::from_millis(465))
+                        .contains(&start.elapsed())
+                );
+                assert!(
+                    matches!(later.next().await,Some(AssistantEvent::Error{message,..}) if message.contains("deadline"))
+                );
+                assert!(
+                    (Duration::from_millis(800)..Duration::from_millis(815))
+                        .contains(&start.elapsed())
+                );
+                assert_eq!(later.next().await, None);
+                let last = collect(ask(&a)).await;
+                assert_eq!(last.stop_reason, StopReason::Stop, "{last:?}");
+                assert_eq!(last.text(), "ok");
+                assert_eq!(last.response_id.as_deref(), Some("last"));
             },
-            Reply::StallAfter {
-                frames: one_message("third", "other", Some("message")),
-                after: 1,
-            },
-            short_reply("last", "ok"),
-        ],
-        limits(),
-        |transport| async move {
-            let a = transport.open_lane(Affinity::default()).await.unwrap();
-            let start = Instant::now();
-            let at = |ms| {
-                AttemptBudget::default()
-                    .with_deadline(start + Duration::from_millis(ms))
-            };
-            assert_eq!(
-                collect(deadline_request(&a, &at(200))).await.text(),
-                "ok"
-            );
-            let mut later = deadline_request(&a, &at(800));
-            assert!(matches!(
-                later.next().await,
-                Some(AssistantEvent::Start { .. })
-            ));
-            let b = transport.open_lane(Affinity::default()).await.unwrap();
-            assert_socket_deadline(
-                &drain(deadline_request(&b, &at(450))).await,
-            );
-            assert!(
-                start.elapsed().abs_diff(Duration::from_millis(450))
-                    < Duration::from_millis(15)
-            );
-            assert!(
-                matches!(later.next().await,Some(AssistantEvent::Error{message,..}) if message.contains("deadline"))
-            );
-            assert!(
-                start.elapsed().abs_diff(Duration::from_millis(800))
-                    < Duration::from_millis(15)
-            );
-            assert_eq!(later.next().await, None);
-            assert_eq!(collect(ask(&a)).await.text(), "ok");
-        },
-    );
-    assert_eq!(fake.received().len(), 4);
+        );
+        assert_eq!(fake.received().len(), 4);
+        assert!(fake.violations().is_empty(), "{:?}", fake.violations());
+    }
 }
 
 #[test]
