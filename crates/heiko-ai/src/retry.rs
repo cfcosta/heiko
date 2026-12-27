@@ -1,4 +1,4 @@
-//! Retry classification and backoff for the OpenAI Responses API.
+//! Retry policy and inference delivery across providers.
 //!
 //! Classification and delay calculation are pure. Callers supply jitter
 //! and can inject the wall clock for dated retry hints. Optional deadlines
@@ -61,10 +61,13 @@
 //! | 409           | Fatal     | OpenAI's retry guidance covers 429 and 5xx only; a conflict here is treated like any other 4xx. |
 //! | none of these | Fatal     | Nothing tells us it is safe to retry.                                |
 //!
-//! A [`Failure::Transport`] before the first event was emitted is
-//! [`Class::Retryable`]; one that happens after the first event is
-//! [`Class::Fatal`], because the stream already started and the agent
-//! will see a proper `error` event carrying an [`Failure::Api`] instead.
+//! Classification alone cannot authorize a second generation. For example,
+//! a lost response after dispatch is ambiguous even if the transport has
+//! emitted no events. The HTTP adapters check for explicit refusals and
+//! evidence of generation before setting delivery. [`AttemptBudget::retry`]
+//! also checks the recorded result, deadline, policy, server hints and
+//! the client's shared retry rate. A generic 5xx classification alone
+//! never makes an ambiguous POST safe to repeat.
 
 use std::time::Duration;
 
@@ -323,7 +326,7 @@ impl RetryPolicy {
     ///
     /// Uses "full jitter" (the AWS Architecture Blog's term): the delay
     /// is drawn uniformly from `[0, cap]`, where `cap` is
-    /// [`Self::cap_for_attempt`]. `jitter` is that uniform sample,
+    /// `Self::cap_for_attempt`. `jitter` is that uniform sample,
     /// already scaled to `[0, 1)`; the caller supplies it so this
     /// function stays deterministic. `jitter` is clamped to `[0, 1]`
     /// defensively, so a caller-supplied `1.0` or a value outside range

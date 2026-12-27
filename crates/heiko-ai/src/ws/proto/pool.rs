@@ -67,7 +67,7 @@
 //!   keeps failing to open is tried again when a run asks for
 //!   something, never in a loop behind an idle lane.
 //!
-//! Like [`lane`](super::lane), the pool does no I/O: it returns
+//! Like [`lane`], the pool does no I/O: it returns
 //! [`PoolAction`]s for the driver to carry out, in order. A connection
 //! is opened as soon as the pool makes it, and the driver may queue a
 //! `Send` for a connection it is still opening. Time comes in through

@@ -15,7 +15,7 @@
 //! pass (around line 2803):
 //!
 //! 1. Keep only models with `tool_call == true` (generate-models.ts:1792).
-//! 2. Drop [`excluded ids`](Overrides) (generate-models.ts:1794).
+//! 2. Drop the excluded IDs from `Overrides` (generate-models.ts:1794).
 //! 3. Map `cost.{input,output,cache_read,cache_write}` (USD per million
 //!    tokens) and `limit.{context,output}` directly, defaulting a zero
 //!    `limit.context` or `limit.output` to 4096 (generate-models.ts:1799-1811).

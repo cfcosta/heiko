@@ -126,6 +126,41 @@ impl Attempt {
 /// Give each independent request its own budget. Pass clones to the
 /// transport and retain the original to inspect the whole attempt history.
 /// The first attempt counts even when retries are disabled.
+///
+/// Collect one logical input with a total deadline. The built-in providers
+/// track each attempt, including a reconnect or an HTTP fallback. Inspect
+/// the final message's stop reason before using any tool calls. A valid
+/// event sequence can also report an error.
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use futures_util::StreamExt;
+/// use heiko_ai::{
+///     event::{Accumulator, GrammarError},
+///     history::Transcript,
+///     llm::LlmSession,
+///     message::{AssistantMessage, Timestamp},
+///     retry::{Attempt, AttemptBudget},
+/// };
+/// use tokio::time::Instant;
+///
+/// async fn turn(
+///     session: &mut dyn LlmSession,
+///     input: &Transcript,
+///     timestamp: Timestamp,
+/// ) -> Result<(AssistantMessage, Vec<Attempt>), GrammarError> {
+///     let budget = AttemptBudget::default()
+///         .with_deadline(Instant::now() + Duration::from_secs(90));
+///     let mut events = session.respond_history(input, timestamp, &budget);
+///     let mut answer = Accumulator::new();
+///     while let Some(event) = events.next().await {
+///         answer.push(event)?;
+///     }
+///     drop(events);
+///     budget.wait_for_idle().await;
+///     Ok((answer.finish()?, budget.history()))
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct AttemptBudget {
     policy: RetryPolicy,

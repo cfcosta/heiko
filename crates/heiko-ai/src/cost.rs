@@ -14,10 +14,10 @@
 //! `packages/ai/src/models.ts:1188`), but each is billed at its own
 //! rate:
 //!
-//! - `input` (new tokens) at [`Pricing::input`];
-//! - `cache_read` at [`Pricing::cache_read`];
-//! - `cache_write` at [`Pricing::cache_write`];
-//! - `output` at [`Pricing::output`].
+//! - `input` (new tokens) at [`crate::model::Pricing::input`];
+//! - `cache_read` at [`crate::model::Pricing::cache_read`];
+//! - `cache_write` at [`crate::model::Pricing::cache_write`];
+//! - `output` at [`crate::model::Pricing::output`].
 //!
 //! `output` is unrelated to caching: it is billed in full at the output
 //! rate, and [`Usage::reasoning`] is already a subset of it (see
@@ -25,9 +25,9 @@
 //!
 //! ## The long-context tier
 //!
-//! Some models' [`Pricing::long_context`] tier replaces every rate above
+//! Some models' [`crate::model::Pricing::long_context`] tier replaces every rate above
 //! once the request's total input tokens (as summed above) exceed
-//! [`PricingTier::input_tokens_above`]. The comparison is **strictly
+//! [`crate::model::PricingTier::input_tokens_above`]. The comparison is **strictly
 //! greater than**, matching pi's `inputTokens > tier.inputTokensAbove`
 //! (`packages/ai/src/models.ts:1192`): a request with exactly the
 //! threshold's worth of input tokens still bills at the base rate; one

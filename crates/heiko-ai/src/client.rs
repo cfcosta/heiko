@@ -1,14 +1,9 @@
-//! The OpenAI client: one WebSocket transport per process, and one
-//! session per run.
-//!
-//! Every client spends a ChatGPT plan ([`OpenAi::chatgpt`]): heiko reaches
-//! OpenAI only through Sign in with ChatGPT
-//! (`docs/decisions/0012-chatgpt-sign-in-only.md`). A [`Session`] holds a
-//! run's fixed [`Settings`] and its lane. Each call to
-//! [`Session::respond`] builds the full request from the transcript; the
-//! lane decides whether it goes out as a delta. When a response
-//! completes, its usage gets its cost from the model table: the plan's
-//! equivalent at API prices.
+//! Create a client for one signed-in account. Clones share its transport.
+//! A [`Session`] owns the settings, input cache and lane for a run.
+//! With [`OpenAi::chatgpt`] the lane sends a full request or an eligible
+//! delta over WebSocket. [`OpenAi::chatgpt_with_http_fallback`] also
+//! permits HTTPS after an explicit upgrade refusal under the same plan.
+//! Plan costs estimate equivalent API usage at model-table prices.
 
 mod fallback;
 

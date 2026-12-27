@@ -1,4 +1,11 @@
 //! Streaming inference, pooled HTTP and WebSocket connections, retry and cost.
+//!
+//! Create an account client and share it across runs. Each run opens its
+//! own [session](llm::LlmSession). Choose [ChatGPT](client::OpenAi),
+//! [Google](google::Google) or [OpenRouter](openrouter::OpenRouter).
+//! For a complete turn with a deadline and attempt diagnostics, see
+//! [`retry::AttemptBudget`]. Append messages to a [`history::Transcript`]
+//! to reuse previous input conversions.
 
 mod admission;
 pub mod chatgpt;

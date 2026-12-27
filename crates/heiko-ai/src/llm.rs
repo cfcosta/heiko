@@ -1,14 +1,14 @@
 //! The model interface the agent loop runs against.
 //!
 //! [`Llm`] opens one [`LlmSession`] per run, fixed to that run's
-//! [`Settings`], save the reasoning effort, which
-//! [`LlmSession::set_reasoning`] may change between requests. A session answers a transcript with a stream of
-//! [`AssistantEvent`]s that follows the grammar in
-//! [`event`](crate::event). Dropping the stream before its terminal
-//! event cancels the request.
+//! [`Settings`]. [`LlmSession::set_reasoning`] can change the reasoning
+//! effort between turns. A response follows the [event grammar](crate::event).
+//! Dropping the stream cancels local work. A remote service can continue
+//! generating after a disconnect.
 //!
-//! [`OpenAi`](crate::client::OpenAi) implements it over the WebSocket
-//! transport; `heiko_testing::ScriptedModel` implements it from a script.
+//! [`OpenAi`] uses WebSockets by default.
+//! [`Google`](crate::google::Google) and [`OpenRouter`](crate::openrouter::OpenRouter)
+//! stream SSE over HTTP. `heiko_testing::ScriptedModel` uses a script.
 
 use futures_util::{
     FutureExt,
@@ -85,7 +85,9 @@ pub trait LlmSession: Send + 'static {
     ) -> EventStream;
 
     /// Like [`Self::respond`] with a shared retry budget and diagnostics.
-    /// Adapters without internal retries can use the default.
+    /// The default delegates to [`Self::respond`]. It supplies no transport
+    /// diagnostics and does not enforce the budget. Override this method
+    /// to participate in per-attempt tracking and deadline enforcement.
     fn respond_with(
         &mut self,
         transcript: &[Message],

@@ -98,7 +98,7 @@
 //!   guaranteed valid UTF-8 and cannot hold an unpaired surrogate, so
 //!   there is nothing to sanitize.
 //! - The fallback text-message id, used when a text block has no
-//!   signature, is `msg_pi_{hash}` where `hash` is [`short_hash`] of the
+//!   signature, is `msg_pi_{hash}` where `hash` is `short_hash` of the
 //!   message's `response_id`, the text block's position in the message,
 //!   and the text itself. pi instead counts emitted messages
 //!   (`msg_pi_{msgIndex}`, `openai-responses-shared.ts:272`) — a position

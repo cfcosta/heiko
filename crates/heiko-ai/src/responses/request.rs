@@ -13,15 +13,15 @@
 //!   continuation would drop the reasoning.
 //! - `prompt_cache_key` is the run's path ([`Lineage::path`]), cut to 64
 //!   characters, OpenAI's limit.
-//! - A Lite request ([`Settings::lite`]) carries what the server needs to
+//! - A Lite request ([`Wire::lite`]) carries what the server needs to
 //!   take it as Responses Lite, as Codex sends it: the marker in
 //!   `client_metadata`, `reasoning.context: "all_turns"` and
 //!   `parallel_tool_calls: false` (`codex-rs/core/src/client.rs`,
 //!   `build_responses_request`). It keeps `instructions` and top-level
 //!   `tools`, which the server takes as they are.
 //!
-//! Every field except `input` depends only on [`Settings`], so two turns
-//! of one run differ only in `input`. The delta rule depends on that.
+//! [`Settings`] and the provider's [`Wire`] options determine the fixed
+//! fields. A change to those fields can invalidate a continuation.
 
 use std::sync::Arc;
 

@@ -1,6 +1,6 @@
 //! Responses collapses several unrelated failures into server_error.
 //! The specific kind is on the response object, outside its error.
-//! https://openrouter.ai/docs/api/reference/errors-and-debugging
+//! <https://openrouter.ai/docs/api/reference/errors-and-debugging>
 
 use serde_json::Value;
 

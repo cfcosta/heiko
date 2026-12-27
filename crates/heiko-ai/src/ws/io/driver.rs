@@ -10,25 +10,15 @@
 //! decides if and when to try again, including for temporary refusals.
 //! The account's latest refusal stays on the transport until success.
 //!
-//! A cancelled request that was already sent keeps streaming on the
-//! server, and the server answers a connection's requests in order, so
-//! the next request there would wait for its tail. A Responses Lite
-//! request whose response id is known is stopped on the server instead:
-//! the driver sends `response.interrupt` (Codex's instant interrupt), the
-//! tail ends within milliseconds, and the lane keeps its connection and
-//! the cache it holds. If the server refuses
-//! (`response.interrupt.failed`: a model that does not support it), or
-//! the request was not Lite or had no id yet, the connection closes,
-//! which stops the response. Keep the lane busy until its old response
-//! ends or the socket closes. This way no request sent behind the
-//! interrupt needs to be replayed on a refusal.
+//! Cancellation leaves the lane busy until the old response ends or
+//! the socket closes. For a Lite response with a known id, try
+//! `response.interrupt` and allow a bounded interval for the terminal.
+//! A refusal or timeout closes the connection. Other cancellations
+//! close it directly. A remote service may keep generating.
 //!
-//! Recoveries are invisible to the caller
-//! (`docs/reference/openai-websocket.md`, "Retries are invisible to the
-//! caller"): when a lane resends a request, the error that caused it is
-//! not forwarded, and the resent attempt's `Start` is dropped, so the
-//! caller sees exactly one `Start` and no `Error`. An `Error` reaches the
-//! caller only when the lane gives up.
+//! Protocol recovery preserves the caller's single event stream. The
+//! caller can inspect each attempt in [`crate::retry::AttemptBudget`]
+//! or require explicit admission with [`crate::retry::AttemptBudget::observed`].
 //!
 //! Each response queue bounds pending events and payload bytes. A slow
 //! consumer gets a terminal error without blocking the other lanes.
