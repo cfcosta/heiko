@@ -25,8 +25,7 @@ use crate::{
     },
     retry::{Class, Recovery},
     sse::{
-        SseDecoder,
-        SseEvent,
+        JsonEvents,
         SseLlmSession,
         SseParser,
         SseTurn,
@@ -139,25 +138,36 @@ fn build_request_body_with_cache(
 }
 
 /// Incremental SSE parser for OpenRouter's OpenAI-compatible Responses API
-/// stream, delegating byte framing to [`SseDecoder`] and frame-to-
+/// stream, delegating byte framing to the shared decoder and frame-to-
 /// [`AssistantEvent`] grammar to [`StreamProcessor`].
 pub struct SseResponsesParser {
     processor: StreamProcessor,
-    decoder: SseDecoder,
+    decoder: JsonEvents,
 }
 
 impl SseResponsesParser {
     pub fn new(model: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {
             processor: StreamProcessor::new(model.into(), timestamp),
-            decoder: SseDecoder::new(),
+            decoder: JsonEvents::new(),
         }
     }
 
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
+    pub fn push(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
-        for ev in self.decoder.push(bytes) {
-            self.process_event(&ev, &mut out);
+        while !self.processor.is_finished() {
+            match self.decoder.next(&mut bytes) {
+                Ok(Some(frame))
+                    if frame.get("type").is_some_and(Value::is_string) =>
+                {
+                    out.extend(self.processor.push(&frame));
+                }
+                Ok(Some(_)) => out.extend(
+                    self.processor.fail("Missing Responses event type"),
+                ),
+                Ok(None) => break,
+                Err(reason) => out.extend(self.processor.fail(reason)),
+            }
         }
         out
     }
@@ -170,37 +180,14 @@ impl SseResponsesParser {
         &mut self,
         transport_error: Option<&str>,
     ) -> Vec<AssistantEvent> {
-        let mut out = Vec::new();
-        if let Some(ev) = self.decoder.finish() {
-            self.process_event(&ev, &mut out);
+        match transport_error {
+            Some(err) => self
+                .processor
+                .fail(format!("OpenRouter stream error: {err}")),
+            None => self
+                .processor
+                .fail("OpenRouter stream closed before response.completed"),
         }
-        for mut ev in self.processor.close() {
-            if let AssistantEvent::Error {
-                ref mut message, ..
-            } = ev
-            {
-                *message = match transport_error {
-                    Some(err) => format!("OpenRouter stream error: {err}"),
-                    None => {
-                        "OpenRouter stream closed before response.completed"
-                            .to_owned()
-                    }
-                };
-            }
-            out.push(ev);
-        }
-        out
-    }
-
-    fn process_event(&mut self, ev: &SseEvent, out: &mut Vec<AssistantEvent>) {
-        let trimmed = ev.data.trim();
-        if trimmed.is_empty() || trimmed == "[DONE]" {
-            return;
-        }
-        let Ok(frame) = serde_json::from_str::<Value>(trimmed) else {
-            return;
-        };
-        out.extend(self.processor.push(&frame));
     }
 }
 

@@ -1092,3 +1092,39 @@ fn final_tool_arguments_distinguish_valid_empty_from_malformed_under_any_deltas(
         );
     }
 }
+
+#[test]
+fn incomplete_or_conflicting_terminal_never_authorizes_a_tool() {
+    for (kind, status) in [
+        ("response.incomplete", None),
+        ("response.incomplete", Some("completed")),
+        ("response.completed", None),
+        ("response.completed", Some("incomplete")),
+    ] {
+        let mut terminal = json!({"type":kind,"response":{"id":"r"}});
+        if let Some(status) = status {
+            terminal["response"]["status"] = json!(status);
+        }
+        let msg=run("m",0,&[json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"optional","call_id":"a","arguments":"{}"}}),terminal]).finish().unwrap();
+        assert_eq!(msg.stop_reason, StopReason::Error);
+    }
+}
+
+#[test]
+fn failed_response_preserves_billed_usage() {
+    let msg = run(
+        "m",
+        0,
+        &[json!({"type":"response.failed","response":{
+            "usage":{"input_tokens":16,"output_tokens":3,"total_tokens":19},
+            "error":{"code":"server_error"}
+        }})],
+    )
+    .finish()
+    .unwrap();
+    assert_eq!(msg.stop_reason, StopReason::Error);
+    assert_eq!(
+        (msg.usage.input, msg.usage.output, msg.usage.total_tokens),
+        (16, 3, 19)
+    );
+}

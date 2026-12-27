@@ -491,3 +491,65 @@ fn google_classify_http_error_recognizes_shared_context_overflow_patterns() {
     );
     assert_eq!(class, Class::Fatal);
 }
+
+/// An optional-argument tool would accept an empty object. No corrupt field,
+/// unclosed call or unknown terminal may authorize that call.
+#[hegel::test(test_cases = 120)]
+fn google_only_authorizes_complete_well_typed_calls(tc: TestCase) {
+    let (initial, valid_initial) = tc.draw(gs::sampled_from(vec![
+        (Some(json!([])), false),
+        (Some(json!("{}")), false),
+        (Some(Value::Null), false),
+        (Some(json!({})), true),
+        (None, true),
+    ]));
+    let (fragment, valid_fragment) = tc.draw(gs::sampled_from(vec![
+        (Some(json!({})), false),
+        (Some(Value::Null), false),
+        (Some(json!("  ")), false),
+        (Some(json!("")), false),
+        (Some(json!("{}")), true),
+        (None, true),
+    ]));
+    let closed = tc.draw(gs::booleans());
+    let (status, valid_status) = tc.draw(gs::sampled_from(vec![
+        ("completed", true),
+        ("requires_action", true),
+        ("cancelled", false),
+        ("unknown", false),
+    ]));
+    let mut step =
+        json!({"type":"function_call","name":"optional","id":"call"});
+    if let Some(args) = initial {
+        step["arguments"] = args;
+    }
+    let mut raw = sse_frame(&json!({"event_type":"step.start","step":step}));
+    if let Some(fragment) = fragment {
+        raw += &sse_frame(
+            &json!({"event_type":"step.delta","delta":{"type":"arguments","arguments":fragment}}),
+        );
+    }
+    if closed {
+        raw += &sse_frame(&json!({"event_type":"step.stop"}));
+    }
+    raw += &sse_frame(
+        &json!({"event_type":"interaction.completed","interaction":{"status":status}}),
+    );
+    let mut parser = InteractionsParser::new("m", 0);
+    let mut acc = Accumulator::new();
+    for ev in parser
+        .feed(raw.as_bytes())
+        .into_iter()
+        .chain(parser.finish())
+    {
+        acc.push(ev).unwrap();
+    }
+    let msg = acc.finish().unwrap();
+    let can_run = msg.stop_reason == StopReason::ToolUse
+        && msg.tool_calls().any(|c| c.arguments_error.is_none());
+    assert_eq!(
+        can_run,
+        closed && valid_status && valid_initial && valid_fragment,
+        "{raw}"
+    );
+}

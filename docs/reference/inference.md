@@ -1,0 +1,27 @@
+# Inference transport
+
+These rules apply to `heiko-ai` and the runner that consumes its events.
+Keep the transport tests offline. Use the real decoders, the accumulator
+and the runner to check the same contract from bytes to tool dispatch.
+
+## Event boundaries
+
+A Google Interactions or Responses SSE event ends at a blank line.
+Accept LF, CRLF and CR, split anywhere in a byte stream. Strip one leading
+UTF-8 BOM. EOF and read failure never supply missing delimiters. A complete
+terminal event ends the turn even if the server later resets the body.
+Ignore comments and unknown, well-formed event types. Fail the turn on
+invalid UTF-8, malformed JSON, a malformed known payload or a frame over the
+limit. The default inference line and accumulated data limit is 16 MiB.
+The general-purpose SSE decoder still offers an explicit lenient EOF flush
+for callers that need it.
+
+## Tool safety
+
+A truncated turn cannot authorize tools. A Responses incomplete event must
+carry the matching status and a known reason. Accept the historical missing
+status on a completed text response only. Preserve usage even on an error.
+A successful Google function call needs a name and a closed step. The service
+can omit arguments for a call with no inputs. Explicit initial arguments
+must be an object and streamed argument fragments must be strings encoding
+an object. Malformed fields must never become a valid empty call.

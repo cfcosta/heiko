@@ -58,7 +58,7 @@
 //! | `incomplete`                | `max_output_tokens`            | `Done(Length)`                                                                                       |
 //! | `incomplete`                | `interrupted`                  | `Done(Stop)`: `response.interrupt` stopped it, and what it kept is whole                             |
 //! | `incomplete`                | anything else, or absent       | `Error("Response incomplete: {reason}")` / `Error("Response incomplete without a provider reason")` |
-//! | absent                       | —                              | `Done(Stop)` (pi: `if (!status) return { stopReason: "stop" }`)                                     |
+//! | absent | — | `Done(Stop)` only on a completed, non-tool response |
 //! | any other status string      | —                              | `Error("Unexpected response status: {status}")` — not a status these two frames can actually carry  |
 //!
 //! `Done(Stop)` is upgraded to `Done(ToolUse)` whenever any
@@ -104,15 +104,9 @@
 //! The raw JSON text is accumulated verbatim as it streams (matching
 //! pi's `partialJson` scratch field), but that scratch text is never
 //! exposed as the authoritative arguments: at `response.output_item.done`
-//! the *complete* text — the `done` item's own `arguments` field if
-//! present, else everything accumulated — is parsed fresh with
-//! [`crate::partial_json::PartialJson`], which applies the same escape
-//! and control-character leniency as pi's `repairJson`. If even that
-//! fails to produce an object, the arguments are `{}`, matching pi's
-//! `parseStreamingJson`'s ultimate fallback
-//! (`packages/ai/src/utils/json-parse.ts:119`). This guarantees the
-//! known case from `openai-responses-partial-json-cleanup.test.ts`: the
-//! scratch buffer itself is never what gets persisted or emitted.
+//! the *complete* text is parsed. A malformed or absent argument value
+//! is marked with `arguments_error` so even optional-argument tools can
+//! distinguish it from a valid empty object.
 //!
 //! ## Deviations from pi
 //!
@@ -320,6 +314,23 @@ impl StreamProcessor {
             class,
             &mut events,
         );
+        events
+    }
+
+    /// Fail a corrupt or interrupted stream without authorizing replay.
+    pub(crate) fn fail(
+        &mut self,
+        reason: impl Into<String>,
+    ) -> Vec<AssistantEvent> {
+        let mut events = Vec::new();
+        if !self.phase.is_finished() {
+            self.emit_error(
+                reason,
+                Usage::default(),
+                Class::Fatal,
+                &mut events,
+            );
+        }
         events
     }
 
@@ -701,27 +712,41 @@ impl StreamProcessor {
             .and_then(|r| r.get("incomplete_details"))
             .and_then(|d| d.get("reason"))
             .and_then(Value::as_str);
+        let incomplete = frame["type"] == "response.incomplete";
+        let tool_call = self.phase.tool_call();
         let outcome = match status {
             // A block the stream opened and never closed would leave the
             // message unfinished: the response cannot be `Done`.
             _ if !self.slots.is_empty() => TerminalOutcome::Error(
                 "The response ended with an output item still open".to_owned(),
             ),
+            _ if incomplete != (status == Some("incomplete")) => {
+                TerminalOutcome::Error(
+                    "Response event and status disagree".to_owned(),
+                )
+            }
             Some("completed") => TerminalOutcome::Done(DoneReason::Stop),
+            Some("incomplete")
+                if tool_call && incomplete_reason == Some("interrupted") =>
+            {
+                TerminalOutcome::Error("Interrupted function call".to_owned())
+            }
             Some("incomplete") => map_incomplete(incomplete_reason),
-            // Absent status defensively maps to `stop`, matching pi's
-            // `if (!status) return { stopReason: "stop" }`
-            // (`openai-responses-shared.ts:767`). Any other status string
-            // is not one `response.completed`/`response.incomplete` can
-            // actually carry (pi's own switch is exhaustive over the enum
-            // and would fail to compile if a new one appeared), so it is
-            // treated as a protocol error rather than silently a success.
-            None => TerminalOutcome::Done(DoneReason::Stop),
+            // Older providers omit status on a completed text response.
+            None if !tool_call
+                && response.is_some_and(|r| {
+                    r.is_object() && r.get("status").is_none()
+                }) =>
+            {
+                TerminalOutcome::Done(DoneReason::Stop)
+            }
+            None => {
+                TerminalOutcome::Error("Missing response status".to_owned())
+            }
             Some(other) => TerminalOutcome::Error(format!(
                 "Unexpected response status: {other}"
             )),
         };
-        let tool_call = self.phase.tool_call();
         match outcome {
             TerminalOutcome::Done(reason) => {
                 self.step(Step::Terminal, events);
@@ -781,7 +806,11 @@ impl StreamProcessor {
             kind: error.and_then(|e| e.get("type")).and_then(Value::as_str),
             status: None,
         });
-        self.emit_error(message, Usage::default(), class, events);
+        let usage = response
+            .and_then(|r| r.get("usage"))
+            .map(parse_usage)
+            .unwrap_or_default();
+        self.emit_error(message, usage, class, events);
     }
 
     fn handle_error(

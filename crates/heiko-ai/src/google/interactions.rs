@@ -28,8 +28,7 @@ use crate::{
     responses::request::{ReasoningEffort, Settings},
     retry::Class,
     sse::{
-        SseDecoder,
-        SseEvent,
+        JsonEvents,
         SseLlmSession,
         SseParser,
         SseTurn,
@@ -347,7 +346,7 @@ enum ActiveBlock {
         id: String,
         name: String,
         initial_args: Option<Map<String, Value>>,
-        partial_json: String,
+        partial_json: Option<String>,
     },
 }
 
@@ -364,7 +363,7 @@ pub struct InteractionsParser {
     active: Option<ActiveBlock>,
     pending_signature: Option<String>,
     latest_usage: Usage,
-    decoder: SseDecoder,
+    decoder: JsonEvents,
 }
 
 impl InteractionsParser {
@@ -380,27 +379,24 @@ impl InteractionsParser {
             active: None,
             pending_signature: None,
             latest_usage: Usage::default(),
-            decoder: SseDecoder::new(),
+            decoder: JsonEvents::new(),
         }
     }
 
     /// Feeds raw HTTP response bytes and returns all resulting events.
-    pub fn feed(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
-        if self.finished {
-            return Vec::new();
-        }
+    pub fn feed(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
-        for ev in self.decoder.push(bytes) {
-            self.handle_event(&ev, &mut out);
-            if self.finished {
-                break;
+        while !self.finished {
+            match self.decoder.next(&mut bytes) {
+                Ok(Some(event)) => self.handle_event(&event, &mut out),
+                Ok(None) => break,
+                Err(reason) => self.emit_error(reason, &mut out),
             }
         }
         out
     }
 
-    /// Flushes any trailing frame at EOF and guarantees a terminal event
-    /// (`Done` or `Error`) if the stream ended prematurely.
+    /// EOF cannot complete an unterminated SSE event.
     pub fn finish(&mut self) -> Vec<AssistantEvent> {
         self.finish_with_reason(
             "Google Interactions stream ended before completion",
@@ -408,13 +404,7 @@ impl InteractionsParser {
     }
 
     fn finish_with_reason(&mut self, reason: &str) -> Vec<AssistantEvent> {
-        if self.finished {
-            return Vec::new();
-        }
         let mut out = Vec::new();
-        if let Some(ev) = self.decoder.finish() {
-            self.handle_event(&ev, &mut out);
-        }
         if !self.finished {
             self.emit_error(reason, &mut out);
         }
@@ -433,7 +423,7 @@ impl InteractionsParser {
             reason: ErrorReason::Error,
             message: message.into(),
             usage: self.latest_usage.clone(),
-            class: Class::Retryable,
+            class: Class::Fatal,
         });
     }
 
@@ -507,23 +497,23 @@ impl InteractionsParser {
                 partial_json,
             } => {
                 let (arguments, arguments_error) =
-                    if !partial_json.trim().is_empty() {
+                    if let Some(partial_json) = partial_json {
                         match serde_json::from_str::<Value>(&partial_json) {
-                            Ok(Value::Object(map)) => (map, None),
-                            Ok(_) => (
-                                Map::new(),
-                                Some(
-                                    "Tool call arguments must be a JSON object."
-                                        .to_owned(),
-                                ),
+                        Ok(Value::Object(map)) => (map, None),
+                        Ok(_) => (
+                            Map::new(),
+                            Some(
+                                "Tool call arguments must be a JSON object."
+                                    .to_owned(),
                             ),
-                            Err(error) => (
-                                Map::new(),
-                                Some(format!(
-                                    "Invalid tool call arguments JSON: {error}"
-                                )),
-                            ),
-                        }
+                        ),
+                        Err(error) => (
+                            Map::new(),
+                            Some(format!(
+                                "Invalid tool call arguments JSON: {error}"
+                            )),
+                        ),
+                    }
                     } else {
                         (initial_args.unwrap_or_default(), None)
                     };
@@ -581,14 +571,13 @@ impl InteractionsParser {
     fn start_tool_call(
         &mut self,
         id: Option<String>,
-        name: Option<String>,
+        name: String,
         args: Option<Map<String, Value>>,
         out: &mut Vec<AssistantEvent>,
     ) {
         let index = self.alloc_index(out);
         self.tool_counter += 1;
         self.saw_tool_call = true;
-        let name = name.unwrap_or_else(|| "tool".to_owned());
         let id = id.unwrap_or_else(|| {
             format!("{name}_{}_{}", self.timestamp, self.tool_counter)
         });
@@ -602,28 +591,18 @@ impl InteractionsParser {
             id,
             name,
             initial_args: args,
-            partial_json: String::new(),
+            partial_json: None,
         });
     }
 
-    fn handle_event(&mut self, ev: &SseEvent, out: &mut Vec<AssistantEvent>) {
-        let data = ev.data.trim();
-        if data.is_empty() || data == "[DONE]" {
-            return;
-        }
-        let Ok(event) = serde_json::from_str::<Value>(data) else {
-            self.emit_error(
-                "malformed JSON in Google Interactions SSE frame",
-                out,
-            );
-            return;
-        };
-
-        let event_type = event
+    fn handle_event(&mut self, event: &Value, out: &mut Vec<AssistantEvent>) {
+        let Some(event_type) = event
             .get("event_type")
             .or_else(|| event.get("type"))
             .and_then(Value::as_str)
-            .unwrap_or("");
+        else {
+            return self.emit_error("Missing Interactions event type", out);
+        };
         let response_id = event
             .get("interaction")
             .and_then(|i| i.get("id"))
@@ -632,6 +611,13 @@ impl InteractionsParser {
             .map(ToOwned::to_owned);
         self.ensure_started(response_id.clone(), out);
 
+        // A new step cannot implicitly close a tool call. Incomplete
+        // interactions still report Length so the runner can diagnose it.
+        let open_call =
+            matches!(self.active, Some(ActiveBlock::ToolCall { .. }));
+        if event_type == "step.start" && open_call {
+            return self.emit_error("Unfinished Google function call", out);
+        }
         match event_type {
             "error" => {
                 let msg = event
@@ -644,7 +630,7 @@ impl InteractionsParser {
             "step.start" => {
                 let Some(step) = event.get("step").and_then(Value::as_object)
                 else {
-                    return;
+                    return self.emit_error("Malformed Interactions step", out);
                 };
                 match step.get("type").and_then(Value::as_str) {
                     Some("thought") => {
@@ -662,13 +648,25 @@ impl InteractionsParser {
                         self.start_text(&initial, out);
                     }
                     Some("function_call") => {
-                        let args = step
-                            .get("arguments")
-                            .and_then(Value::as_object)
-                            .cloned();
+                        let Some(name) =
+                            map_str(step, "name").filter(|s| !s.is_empty())
+                        else {
+                            return self.emit_error(
+                                "Missing Google function name",
+                                out,
+                            );
+                        };
+                        let args = match step.get("arguments") {
+                            None => None,
+                            Some(Value::Object(map)) => Some(map.clone()),
+                            Some(_) => return self.emit_error(
+                                "Google function arguments must be an object",
+                                out,
+                            ),
+                        };
                         self.start_tool_call(
                             map_str(step, "id"),
-                            map_str(step, "name"),
+                            name,
                             args,
                             out,
                         );
@@ -679,16 +677,30 @@ impl InteractionsParser {
             "step.delta" => {
                 let Some(delta) = event.get("delta").and_then(Value::as_object)
                 else {
-                    return;
+                    return self
+                        .emit_error("Malformed Interactions delta", out);
                 };
                 let delta_type =
                     delta.get("type").and_then(Value::as_str).unwrap_or("");
+                if open_call
+                    && matches!(
+                        delta_type,
+                        "text" | "thought" | "thought_summary" | "raw_thought"
+                    )
+                {
+                    return self
+                        .emit_error("Unfinished Google function call", out);
+                }
                 match delta_type {
                     "text" => {
-                        let text = delta
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
+                        let Some(text) =
+                            delta.get("text").and_then(Value::as_str)
+                        else {
+                            return self.emit_error(
+                                "Malformed Google text delta",
+                                out,
+                            );
+                        };
                         if text.is_empty() {
                             return;
                         }
@@ -734,30 +746,29 @@ impl InteractionsParser {
                         }
                     }
                     "arguments" | "arguments_delta" => {
-                        let frag = delta
+                        let Some(frag) = delta
                             .get("arguments")
                             .or_else(|| delta.get("text"))
                             .and_then(Value::as_str)
-                            .unwrap_or("");
-                        if !matches!(
-                            self.active,
-                            Some(ActiveBlock::ToolCall { .. })
-                        ) {
-                            self.start_tool_call(
-                                map_str(delta, "id"),
-                                map_str(delta, "name"),
-                                None,
+                        else {
+                            return self.emit_error(
+                                "Google argument delta must be a string",
                                 out,
                             );
-                        }
-                        if let Some(ActiveBlock::ToolCall {
+                        };
+                        let Some(ActiveBlock::ToolCall {
                             index,
                             partial_json,
                             ..
                         }) = &mut self.active
-                            && !frag.is_empty()
-                        {
-                            partial_json.push_str(frag);
+                        else {
+                            return self.emit_error(
+                                "Google argument delta without a function call",
+                                out,
+                            );
+                        };
+                        partial_json.get_or_insert_default().push_str(frag);
+                        if !frag.is_empty() {
                             out.push(AssistantEvent::ToolCallDelta {
                                 index: *index,
                                 delta: frag.to_owned(),
@@ -786,7 +797,7 @@ impl InteractionsParser {
             }
             "interaction.completed" | "interaction.complete" => {
                 self.close_active(out);
-                let interaction = event.get("interaction").unwrap_or(&event);
+                let interaction = event.get("interaction").unwrap_or(event);
                 if let Some(usage) =
                     interaction.get("usage").and_then(Value::as_object)
                 {
@@ -796,12 +807,23 @@ impl InteractionsParser {
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if status.eq_ignore_ascii_case("failed") {
-                    self.emit_error(
-                        "interaction completed with status: failed",
-                        out,
-                    );
-                    return;
+                if !status.eq_ignore_ascii_case("incomplete") {
+                    if open_call {
+                        return self.emit_error(
+                            "Unfinished Google function call",
+                            out,
+                        );
+                    }
+                    if !(status.eq_ignore_ascii_case("completed")
+                        || (status.eq_ignore_ascii_case("requires_action")
+                            && self.saw_tool_call))
+                    {
+                        self.emit_error(
+                            "Unexpected Google interaction status",
+                            out,
+                        );
+                        return;
+                    }
                 }
                 // A cut-off reply stays `Length` even with a tool call
                 // in it, so the runner refuses its half-written arguments

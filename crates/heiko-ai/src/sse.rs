@@ -14,6 +14,7 @@ use futures_util::{
     future::BoxFuture,
     stream::{self, BoxStream},
 };
+use serde_json::Value;
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
@@ -59,6 +60,7 @@ pub struct SseDecoder {
     retry: Option<Duration>,
     max_frame: Option<usize>,
     after_cr: bool,
+    saw_line: bool,
     line: Vec<u8>,
     skipping: bool,
     data: String,
@@ -103,60 +105,87 @@ impl SseDecoder {
             .collect()
     }
 
-    /// Feeds raw bytes and returns every [`SseFrame`] (both decoded events and
-    /// [`SseFrame::TooLarge`] markers when `max_frame` is exceeded).
-    pub fn push_frames(&mut self, bytes: &[u8]) -> Vec<SseFrame> {
-        let mut out = Vec::new();
-        for &byte in bytes {
-            let after_cr = std::mem::take(&mut self.after_cr);
-            if byte == b'\n' && after_cr {
+    /// Feeds raw bytes, reporting an overflow once at the end of its block.
+    pub fn push_frames(&mut self, mut bytes: &[u8]) -> Vec<SseFrame> {
+        let mut frames = Vec::new();
+        while let Ok(Some(frame)) = self.next_frame(&mut bytes, false) {
+            frames.push(frame);
+        }
+        frames
+    }
+
+    /// Legacy opt-in flush for feeds without a trailing blank line.
+    /// Inference never calls this, even on a clean EOF.
+    pub fn finish(&mut self) -> Option<SseEvent> {
+        if std::mem::take(&mut self.skipping) {
+            self.too_large = true;
+        } else if !self.line.is_empty() {
+            let line = std::mem::take(&mut self.line);
+            self.process_line(&String::from_utf8_lossy(&line));
+        }
+        match self.dispatch()? {
+            SseFrame::Event(event) => Some(event),
+            SseFrame::TooLarge => None,
+        }
+    }
+
+    // One event at a time so a terminal can stop parsing a large HTTP chunk.
+    // Feed readers recover at a blank line. Inference fails immediately,
+    // including when the peer never sends another line ending.
+    fn next_frame(
+        &mut self,
+        bytes: &mut &[u8],
+        strict: bool,
+    ) -> Result<Option<SseFrame>, &'static str> {
+        while let Some((&byte, rest)) = bytes.split_first() {
+            *bytes = rest;
+            if std::mem::take(&mut self.after_cr) && byte == b'\n' {
                 continue;
             }
             if byte == b'\n' || byte == b'\r' {
                 self.after_cr = byte == b'\r';
-                let line = std::mem::take(&mut self.line);
                 if std::mem::take(&mut self.skipping) {
                     self.too_large = true;
+                    self.saw_line = true;
+                } else if self.line.is_empty() {
+                    self.saw_line = true;
+                    if let Some(frame) = self.dispatch() {
+                        return Ok(Some(frame));
+                    }
                 } else {
-                    self.process_line(
-                        &String::from_utf8_lossy(&line),
-                        &mut out,
-                    );
+                    let mut line = std::mem::take(&mut self.line);
+                    if strict {
+                        self.process_line(
+                            std::str::from_utf8(&line)
+                                .map_err(|_| "Invalid UTF-8 in SSE stream")?,
+                        );
+                    } else {
+                        self.process_line(&String::from_utf8_lossy(&line));
+                    }
+                    line.clear();
+                    self.line = line;
                 }
             } else if !self.skipping {
-                self.line.push(byte);
-                if self.max_frame.is_some_and(|max| self.line.len() > max) {
+                if self.max_frame.is_some_and(|max| self.line.len() >= max) {
                     self.line.clear();
                     self.skipping = true;
+                } else {
+                    self.line.push(byte);
                 }
             }
-        }
-        out
-    }
-
-    /// Flushes any trailing unterminated block at EOF.
-    pub fn finish(&mut self) -> Option<SseEvent> {
-        let mut out = Vec::new();
-        if !self.line.is_empty() {
-            let line = std::mem::take(&mut self.line);
-            if std::mem::take(&mut self.skipping) {
-                self.too_large = true;
-            } else {
-                self.process_line(&String::from_utf8_lossy(&line), &mut out);
+            if strict && (self.skipping || self.too_large) {
+                return Err("SSE event exceeded the byte limit");
             }
         }
-        self.dispatch(&mut out);
-        out.into_iter().find_map(|frame| match frame {
-            SseFrame::Event(ev) => Some(ev),
-            SseFrame::TooLarge => None,
-        })
+        Ok(None)
     }
 
-    fn process_line(&mut self, line: &str, out: &mut Vec<SseFrame>) {
-        if line.is_empty() {
-            self.dispatch(out);
-            return;
-        }
+    fn process_line(&mut self, line: &str) {
+        let line = if std::mem::replace(&mut self.saw_line, true) {
+            line
+        } else {
+            line.strip_prefix('\u{feff}').unwrap_or(line)
+        };
         if line.starts_with(':') {
             return;
         }
@@ -194,22 +223,50 @@ impl SseDecoder {
         }
     }
 
-    fn dispatch(&mut self, out: &mut Vec<SseFrame>) {
+    fn dispatch(&mut self) -> Option<SseFrame> {
         let mut data = std::mem::take(&mut self.data);
         let event = std::mem::take(&mut self.event);
         if std::mem::take(&mut self.too_large) {
-            out.push(SseFrame::TooLarge);
-            return;
+            return Some(SseFrame::TooLarge);
         }
-        if data.is_empty() {
-            return;
-        }
-        data.pop();
-        out.push(SseFrame::Event(SseEvent {
+        data.pop()?;
+        Some(SseFrame::Event(SseEvent {
             event: (!event.is_empty()).then_some(event),
             data,
             id: self.last_id.clone(),
-        }));
+        }))
+    }
+}
+
+/// Inference records must be delimited, bounded JSON objects. Keep this
+/// separate from long-lived feeds, where a dropped event can be resumed.
+pub(crate) struct JsonEvents(SseDecoder);
+
+impl JsonEvents {
+    pub(crate) fn new() -> Self {
+        Self(SseDecoder::with_limit(None, 16 * 1024 * 1024))
+    }
+
+    pub(crate) fn next(
+        &mut self,
+        bytes: &mut &[u8],
+    ) -> Result<Option<Value>, &'static str> {
+        while let Some(frame) = self.0.next_frame(bytes, true)? {
+            let SseFrame::Event(event) = frame else {
+                return Err("SSE event exceeded the byte limit");
+            };
+            let data = event.data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let frame: Value = serde_json::from_str(data)
+                .map_err(|_| "Malformed JSON in SSE event")?;
+            if !frame.is_object() {
+                return Err("Expected an SSE event object");
+            }
+            return Ok(Some(frame));
+        }
+        Ok(None)
     }
 }
 
@@ -575,5 +632,22 @@ pub fn classify_common_http_error(
         }
         429 | 500..=599 => (Class::Retryable, None),
         _ => (Class::Fatal, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inference_fails_on_excess_bytes_even_before_a_delimiter() {
+        for raw in [
+            b"data: 1234567".as_slice(),
+            b"data: 1234\ndata: 5678\ndata: 90\n",
+        ] {
+            let mut events = JsonEvents(SseDecoder::with_limit(None, 12));
+            assert!(events.next(&mut &raw[..raw.len() - 1]).unwrap().is_none());
+            assert!(events.next(&mut &raw[raw.len() - 1..]).is_err());
+        }
     }
 }

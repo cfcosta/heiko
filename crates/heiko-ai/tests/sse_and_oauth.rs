@@ -15,7 +15,7 @@ use heiko_ai::{
     openrouter::{SseResponsesParser, classify_http_error},
     refusal::Refusal,
     retry::Class,
-    sse::{SseDecoder, SseEvent, SseTurn},
+    sse::{SseDecoder, SseEvent, SseFrame, SseParser, SseTurn},
 };
 use serde_json::json;
 
@@ -34,7 +34,7 @@ fn sample_google_sse() -> Vec<u8> {
         format!(
             "data: {}\r\n\r\n",
             json!({
-                "event_type": "content.delta",
+                "event_type": "step.delta",
                 "delta": { "type": "text", "text": "hi" }
             })
         ),
@@ -91,6 +91,25 @@ fn sse_turn_upholds_event_grammar_across_all_paths(tc: TestCase) {
     let mut acc = Accumulator::new();
     for ev in &events {
         acc.push(ev.clone()).expect("SseTurn must uphold grammar");
+    }
+    if matches!(mode, 2 | 5) {
+        let live = events
+            .iter()
+            .filter_map(|e| match e {
+                AssistantEvent::TextDelta { delta, .. } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        let (text, id) = if use_google {
+            ("hi", "i1")
+        } else {
+            ("hello", "resp_1")
+        };
+        let message = acc.finish().unwrap();
+        assert_eq!(live, text);
+        assert_eq!(message.text(), text);
+        assert_eq!(message.response_id.as_deref(), Some(id));
+        assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
     }
     assert!(matches!(
         events.last(),
@@ -389,4 +408,105 @@ async fn openrouter_loopback_renders_unescaped_html_and_rejects_duplicate_code()
         !html.contains("&lt;!doctype"),
         "HTML wrapper must not be double-escaped: {html}"
     );
+}
+
+/// The same finishing rule must hold for both providers on EOF and reset.
+/// A complete JSON value by itself is not a delivered event.
+#[test]
+fn inference_commits_only_delimited_terminals() {
+    for (google, terminal) in [
+        (
+            true,
+            json!({"event_type":"interaction.completed","interaction":{"status":"completed"}}),
+        ),
+        (
+            false,
+            json!({"type":"response.completed","response":{"status":"completed"}}),
+        ),
+    ] {
+        for line_end in ["\n", "\r", "\r\n"] {
+            for prefix in ["", "\u{feff}"] {
+                let raw =
+                    format!("{prefix}data: {terminal}{line_end}{line_end}");
+                // The last LF of CRLF is optional after an already-dispatched CR.
+                let end = raw.len() - usize::from(line_end == "\r\n");
+                for cut in 0..=raw.len() {
+                    for reset in [false, true] {
+                        let mut parser: Box<dyn SseParser> = if google {
+                            Box::new(InteractionsParser::new("m", 0))
+                        } else {
+                            Box::new(SseResponsesParser::new("m", 0))
+                        };
+                        let mut events = Vec::new();
+                        for byte in raw.as_bytes()[..cut].chunks(1) {
+                            events.extend(parser.push(byte));
+                        }
+                        events.extend(if reset {
+                            parser.finish_with_error("reset")
+                        } else {
+                            parser.finish()
+                        });
+                        assert!(matches!(
+                            &events[..],
+                            [
+                                AssistantEvent::Start { .. },
+                                AssistantEvent::Done { .. }
+                                    | AssistantEvent::Error { .. }
+                            ]
+                        ));
+                        assert_eq!(
+                            matches!(events[1], AssistantEvent::Done { .. }),
+                            cut >= end,
+                            "google={google} cut={cut} reset={reset} line end={line_end:?}"
+                        );
+                        assert!(parser.finish().is_empty());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn corrupt_sse_data_cannot_be_hidden_by_a_later_success() {
+    for corrupt in [
+        b"data: {bad}\n\n".as_slice(),
+        b"data: {\"type\":\"\xff\"}\n\n",
+        b"data: null\n\n",
+    ] {
+        for (mut parser, success) in [
+            (
+                Box::new(InteractionsParser::new("m", 0)) as Box<dyn SseParser>,
+                sample_google_sse(),
+            ),
+            (
+                Box::new(SseResponsesParser::new("m", 0)),
+                sample_openrouter_sse(),
+            ),
+        ] {
+            let events = parser.push(&[corrupt, &success].concat());
+            assert!(matches!(
+                &events[..],
+                [
+                    AssistantEvent::Start { .. },
+                    AssistantEvent::Error {
+                        class: Class::Fatal,
+                        ..
+                    }
+                ]
+            ));
+        }
+    }
+}
+
+#[test]
+fn oversized_lines_never_publish_a_partial_event() {
+    let mut decoder = SseDecoder::with_limit(None, 8);
+    let mut frames =
+        decoder.push_frames(b"data: x\ndata: far too long\n\ndata: y\n\n");
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames.remove(0), SseFrame::TooLarge);
+    assert!(matches!(&frames[0], SseFrame::Event(ev) if ev.data=="y"));
+    decoder.push_frames(b"data: x\ndata: much longer");
+    assert_eq!(decoder.finish(), None);
 }
