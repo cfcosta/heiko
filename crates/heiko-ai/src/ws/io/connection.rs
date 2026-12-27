@@ -303,7 +303,30 @@ impl Sockets {
                         SocketError::UnsupportedUpgrade { generation }
                     }),
             }),
-            Ok(Err(_)) => Err(Failure::default()),
+            Ok(Err(tungstenite::Error::Io(error))) => Err(Failure {
+                refusal: connect_refusal(&error).map(Box::new),
+                ..Failure::default()
+            }),
+            Ok(Err(
+                tungstenite::Error::ConnectionClosed
+                | tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::HandshakeIncomplete,
+                ),
+            )) => Err(Failure::default()),
+            // A dropped connection may be transient. Invalid upgrade
+            // headers or a protocol mismatch require intervention. Do not
+            // repeat the handshake or expose its contents to the caller.
+            Ok(Err(_)) => Err(Failure {
+                refusal: Some(Box::new(Refusal::new(
+                    crate::retry::Recovery::FixClient,
+                    None,
+                    None,
+                    None,
+                    String::new(),
+                    "invalid WebSocket upgrade",
+                ))),
+                ..Failure::default()
+            }),
         }
     }
 }

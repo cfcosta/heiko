@@ -217,7 +217,14 @@ impl Request {
     fn close(&mut self, attempt: &mut Attempt, error: Option<SocketError>) {
         self.activity.finish(|record| {
             if record.delivery != Delivery::Accepted {
-                record.delivery = Delivery::Ambiguous;
+                // These two local checks precede the first write, even
+                // on an already-open socket. A write timeout does not.
+                record.delivery = match error {
+                    Some(
+                        SocketError::RequestTooLarge | SocketError::QueueFull,
+                    ) => Delivery::Rejected,
+                    _ => Delivery::Ambiguous,
+                };
             }
             record.class = Some(Class::Fatal);
         });

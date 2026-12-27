@@ -461,3 +461,109 @@ fn the_request_limit_applies_to_escaped_frames_before_the_first_write() {
         }
     });
 }
+
+#[test]
+fn attempts_distinguish_invalid_upgrades_from_dropped_handshakes() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use crate::{
+        event::AssistantEvent,
+        retry::{AttemptBudget, Class, Delivery, Recovery},
+        ws::io::driver::Transport,
+    };
+
+    block_on(async {
+        for (reply, expected) in [
+            (None, Recovery::RetryLater),
+            (Some(""), Recovery::RetryLater),
+            (
+                Some(
+                    "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: invalid-secret\r\n\r\n",
+                ),
+                Recovery::FixClient,
+            ),
+        ] {
+            let (client, mut server) = duplex(2048);
+            let transport = Transport::start_with_sockets(
+                Local(Mutex::new(Some(client))),
+                Default::default(),
+                limits(),
+            );
+            let lane =
+                transport.reserve_lane(Default::default()).await.unwrap();
+            let budget = AttemptBudget::default();
+            let mut response =
+                lane.request_with(Body::default(), "m".into(), 1, &budget);
+            let mut buf = [0; 1024];
+            let n = server.read(&mut buf).await.unwrap();
+            assert!(buf[..n].starts_with(b"GET "));
+            assert!(buf[..n].ends_with(b"\r\n\r\n"));
+            if let Some(s) = reply {
+                server.write_all(s.as_bytes()).await.unwrap();
+                server.shutdown().await.unwrap();
+            }
+            assert!(matches!(
+                response.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            let Some(AssistantEvent::Error { class, message, .. }) =
+                response.next().await
+            else {
+                panic!("missing refusal")
+            };
+            assert_eq!(class, expected.class());
+            assert!(!message.contains("invalid-secret"));
+            assert!(response.next().await.is_none());
+            assert_eq!(server.read(&mut buf).await.unwrap(), 0);
+            let attempts = budget.history();
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts[0].delivery, Delivery::Rejected);
+            assert_eq!(attempts[0].recovery, Some(expected));
+            assert_eq!(attempts[0].upgrade_generation, None);
+            assert_eq!(
+                budget.retry(Class::Retryable, 0.).is_some(),
+                expected == Recovery::RetryLater
+            );
+        }
+    });
+}
+
+#[test]
+fn attempts_reject_local_encoding_failures_before_dispatch() {
+    use crate::{
+        event::AssistantEvent,
+        retry::{AttemptBudget, Class, Delivery},
+        ws::io::driver::Transport,
+    };
+    block_on(async {
+        let (client, server) = duplex(2048);
+        let transport = Transport::start_with_sockets(
+            Local(Mutex::new(Some(client))),
+            Default::default(),
+            SocketLimits {
+                max_request_bytes: 1,
+                ..limits()
+            },
+        );
+        let lane = transport.reserve_lane(Default::default()).await.unwrap();
+        let budget = AttemptBudget::default();
+        let mut response =
+            lane.request_with(Body::default(), "m".into(), 1, &budget);
+        let mut peer = accept_async(server).await.unwrap();
+        assert!(matches!(
+            response.next().await,
+            Some(AssistantEvent::Start { .. })
+        ));
+        assert!(matches!(
+            response.next().await,
+            Some(AssistantEvent::Error {
+                class: Class::Fatal,
+                ..
+            })
+        ));
+        assert!(response.next().await.is_none());
+        assert!(!matches!(peer.next().await, Some(Ok(Message::Text(_)))));
+        assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
+        assert!(budget.retry(Class::Retryable, 0.).is_none());
+    });
+}
