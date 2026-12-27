@@ -1,7 +1,7 @@
 //! The version-control tools (`docs/reference/vcs.md`, "Tools"). Each
-//! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time.
+//! is a [`TypedTool`] on one [`Vcs`], run one call at a time.
 
-use std::{fmt, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -16,7 +16,7 @@ use heiko_agent::{
         typed,
     },
 };
-use heiko_ui_plugin::TurnCommit;
+use heiko_ui_plugin::TurnHooks;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,111 +26,9 @@ use crate::{
     error::VcsError,
     heads::Head,
     ops::{self, DEFAULT_LOG_LIMIT, Report},
-    run_workspace::EnteredRepos,
     types::{ChangeRef, NonEmptyVec, RepoPath},
     vcs::{Vcs, Worker},
 };
-
-pub(crate) type CommitCallback = Arc<dyn Fn(&TurnCommit) + Send + Sync>;
-
-/// The workspaces a run's tools act on: the one in the repository it
-/// started in, and those in the repositories it entered since (ADR
-/// 0075), by the names they are listed under.
-#[derive(Clone)]
-pub struct Workspaces {
-    home: Vcs,
-    entered: EnteredRepos,
-    claims_run: bool,
-    on_commit: Option<CommitCallback>,
-}
-
-impl fmt::Debug for Workspaces {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Workspaces")
-            .field("home", &self.home)
-            .field("entered", &self.entered)
-            .field("claims_run", &self.claims_run)
-            .field("has_commit_hook", &self.on_commit.is_some())
-            .finish()
-    }
-}
-
-impl From<Vcs> for Workspaces {
-    fn from(home: Vcs) -> Self {
-        Self {
-            home,
-            entered: EnteredRepos::default(),
-            claims_run: false,
-            on_commit: None,
-        }
-    }
-}
-
-impl Workspaces {
-    /// `home`, and the workspaces of the repositories in `entered`.
-    pub fn new(home: Vcs, entered: EnteredRepos) -> Self {
-        Self {
-            home,
-            entered,
-            claims_run: false,
-            on_commit: None,
-        }
-    }
-
-    /// Configures commit-time run-head claiming and notification for
-    /// [`Commit`] tool calls across `home` and `entered` repositories.
-    pub(crate) fn with_commit_hook(
-        mut self,
-        claims_run: bool,
-        on_commit: Option<CommitCallback>,
-    ) -> Self {
-        self.claims_run = claims_run;
-        self.on_commit = on_commit;
-        self
-    }
-
-    /// The workspace in the repository the run started in.
-    pub fn home(&self) -> &Vcs {
-        &self.home
-    }
-
-    /// The workspace a call acts on: the home's (when omitted or named
-    /// explicitly), or another mounted repository of the project.
-    fn of(&self, repository: Option<&str>) -> Result<Vcs, ToolError> {
-        let Some(name) = repository else {
-            return Ok(self.home.clone());
-        };
-        let name = name.trim_end_matches('/');
-        if self.entered.is_home(name) {
-            return Ok(self.home.clone());
-        }
-        match self.entered.named(name) {
-            Some(entered) => Ok(entered.vcs().clone()),
-            None => Err(not_entered(name).into()),
-        }
-    }
-}
-
-/// What a tool answers when its `repository` names one the run does not
-/// have mounted.
-pub fn not_entered(name: &str) -> String {
-    format!(
-        "This run does not have a repository named `{name}` mounted in its \
-         project."
-    )
-}
-
-/// Checks cancellation and resolves the workspace a tool call acts on.
-fn resolve_workspace(
-    workspaces: &Workspaces,
-    repository: Option<&str>,
-    ctx: &ToolCtx,
-) -> Result<Vcs, ToolError> {
-    if ctx.cancel.is_cancelled() {
-        return Err(ABORTED.into());
-    }
-    workspaces.of(repository)
-}
 
 /// Runs `op` on `vcs`'s worker thread and turns its report into tool output.
 async fn run_on(
@@ -141,18 +39,6 @@ async fn run_on(
     let mut output = ToolOutput::text(report.text);
     output.details = Some(report.details);
     Ok(output)
-}
-
-/// Runs `op` on the thread of the workspace `repository` names and turns
-/// its report into the output.
-async fn run(
-    workspaces: &Workspaces,
-    repository: Option<String>,
-    ctx: &ToolCtx,
-    op: impl FnOnce(&mut Worker) -> Result<Report, VcsError> + Send + 'static,
-) -> Result<ToolOutput, ToolError> {
-    let vcs = resolve_workspace(workspaces, repository.as_deref(), ctx)?;
-    run_on(&vcs, op).await
 }
 
 /// Parses a required non-empty list of repository-relative paths at the tool
@@ -186,14 +72,11 @@ fn parse_optional_paths(
 
 /// `vcs_status`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct StatusArgs {
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
-}
+#[serde(deny_unknown_fields)]
+pub struct StatusArgs {}
 
 /// Shows the working copy's changes against its parent, and conflicts.
-pub struct Status(pub Workspaces);
+pub struct Status(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Status {
@@ -203,15 +86,16 @@ impl TypedTool for Status {
 
     async fn call(
         &self,
-        args: StatusArgs,
-        ctx: ToolCtx,
+        _args: StatusArgs,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, ops::status).await
+        run_on(&self.0, ops::status).await
     }
 }
 
 /// `vcs_diff`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DiffArgs {
     /// Change id or commit id (or a unique prefix) to diff against its
     /// parent (default: the working copy)
@@ -226,13 +110,10 @@ pub struct DiffArgs {
     /// Maximum bytes of diff text to return in this page (default: 50KB,
     /// clamped to 1..=51200).
     pub limit: Option<usize>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Shows a change's diff against its parent, as unified diff text.
-pub struct Diff(pub Workspaces);
+pub struct Diff(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Diff {
@@ -243,13 +124,13 @@ impl TypedTool for Diff {
     async fn call(
         &self,
         args: DiffArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let vcs = &self.0;
         let change =
             args.change.as_deref().map(ChangeRef::parse).transpose()?;
         let paths = parse_optional_paths(vcs.root(), args.paths)?;
-        run_on(&vcs, move |worker| {
+        run_on(vcs, move |worker| {
             ops::diff(worker, change, paths, args.offset, args.limit)
         })
         .await
@@ -258,16 +139,14 @@ impl TypedTool for Diff {
 
 /// `vcs_log`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LogArgs {
     /// Maximum number of changes to show (default: 10, at most 100)
     pub limit: Option<u32>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Lists the working copy and its ancestors, newest first.
-pub struct Log(pub Workspaces);
+pub struct Log(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Log {
@@ -278,28 +157,23 @@ impl TypedTool for Log {
     async fn call(
         &self,
         args: LogArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let limit = args.limit.unwrap_or(DEFAULT_LOG_LIMIT);
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::log(worker, limit)
-        })
-        .await
+        run_on(&self.0, move |worker| ops::log(worker, limit)).await
     }
 }
 
 /// `vcs_show`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ShowArgs {
     /// Change id or commit id (or a unique prefix) to show
     pub change: String,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Shows one change: its ids, author, parents, description and diff.
-pub struct Show(pub Workspaces);
+pub struct Show(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Show {
@@ -310,26 +184,24 @@ impl TypedTool for Show {
     async fn call(
         &self,
         args: ShowArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let vcs = &self.0;
         let change = ChangeRef::parse(&args.change)?;
-        run_on(&vcs, move |worker| ops::show(worker, change)).await
+        run_on(vcs, move |worker| ops::show(worker, change)).await
     }
 }
 
 /// `vcs_describe`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DescribeArgs {
     /// The new description; replaces the old one
     pub message: String,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Sets the working-copy change's description.
-pub struct Describe(pub Workspaces);
+pub struct Describe(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Describe {
@@ -340,17 +212,15 @@ impl TypedTool for Describe {
     async fn call(
         &self,
         args: DescribeArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::describe(worker, args.message)
-        })
-        .await
+        run_on(&self.0, move |worker| ops::describe(worker, args.message)).await
     }
 }
 
 /// `vcs_commit`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CommitArgs {
     /// The description of the finished change
     pub message: String,
@@ -359,13 +229,10 @@ pub struct CommitArgs {
     /// in the new working-copy change.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Describes the working-copy change and starts a new one on top.
-pub struct Commit(pub Workspaces);
+pub struct Commit(pub Vcs, pub(crate) Option<TurnHooks>);
 
 #[async_trait]
 impl TypedTool for Commit {
@@ -378,17 +245,17 @@ impl TypedTool for Commit {
         args: CommitArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let vcs = &self.0;
         let paths = match args.paths {
             None => None,
             Some(raw) => Some(parse_non_empty_paths(vcs.root(), raw)?),
         };
-        let head = self.0.claims_run.then(|| Head::Run(ctx.run.clone()));
+        let head = self.1.as_ref().map(|_| Head::Run(ctx.run));
         let (report, committed) = vcs
             .call(move |worker| ops::commit(worker, args.message, paths, head))
             .await?;
-        if let (Some(hook), Some(commit)) = (&self.0.on_commit, &committed) {
-            hook(commit);
+        if let (Some(hooks), Some(commit)) = (&self.1, &committed) {
+            hooks.committed(commit);
         }
         let mut output = ToolOutput::text(report.text);
         output.details = Some(report.details);
@@ -398,16 +265,14 @@ impl TypedTool for Commit {
 
 /// `vcs_new`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NewArgs {
     /// Description for the new change (default: none)
     pub message: Option<String>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Starts a new empty change on top of the working copy.
-pub struct New(pub Workspaces);
+pub struct New(pub Vcs);
 
 #[async_trait]
 impl TypedTool for New {
@@ -418,17 +283,15 @@ impl TypedTool for New {
     async fn call(
         &self,
         args: NewArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::new(worker, args.message)
-        })
-        .await
+        run_on(&self.0, move |worker| ops::new(worker, args.message)).await
     }
 }
 
 /// `vcs_restore`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RestoreArgs {
     /// Files or directories to restore, relative to the repository root
     /// ("." for everything)
@@ -436,13 +299,10 @@ pub struct RestoreArgs {
     /// Change id or commit id (or a unique prefix) to take the files from
     /// (default: the working copy's parent)
     pub from: Option<String>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Restores paths in the working copy from another change.
-pub struct Restore(pub Workspaces);
+pub struct Restore(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Restore {
@@ -453,26 +313,24 @@ impl TypedTool for Restore {
     async fn call(
         &self,
         args: RestoreArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let vcs = &self.0;
         let paths = parse_non_empty_paths(vcs.root(), args.paths)?;
         let from = args.from.as_deref().map(ChangeRef::parse).transpose()?;
-        run_on(&vcs, move |worker| ops::restore(worker, paths, from)).await
+        run_on(vcs, move |worker| ops::restore(worker, paths, from)).await
     }
 }
 
 /// `vcs_resolve`'s arguments: explicitly selected files or directories.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ResolveArgs {
     pub paths: Vec<String>,
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
 }
 
 /// Accepts the current clean materialization of markerless file conflicts.
-pub struct Resolve(pub Workspaces);
+pub struct Resolve(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Resolve {
@@ -483,24 +341,21 @@ impl TypedTool for Resolve {
     async fn call(
         &self,
         args: ResolveArgs,
-        ctx: ToolCtx,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let vcs = &self.0;
         let paths = parse_non_empty_paths(vcs.root(), args.paths)?;
-        run_on(&vcs, move |worker| ops::resolve_conflicts(worker, paths)).await
+        run_on(vcs, move |worker| ops::resolve_conflicts(worker, paths)).await
     }
 }
 
 /// `vcs_undo`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct UndoArgs {
-    /// Repository of the project to act in, by name (default: the
-    /// project's first repository)
-    pub repository: Option<String>,
-}
+#[serde(deny_unknown_fields)]
+pub struct UndoArgs {}
 
 /// Undoes the last operation these tools made in this workspace.
-pub struct Undo(pub Workspaces);
+pub struct Undo(pub Vcs);
 
 #[async_trait]
 impl TypedTool for Undo {
@@ -510,22 +365,16 @@ impl TypedTool for Undo {
 
     async fn call(
         &self,
-        args: UndoArgs,
-        ctx: ToolCtx,
+        _args: UndoArgs,
+        _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, ops::undo).await
+        run_on(&self.0, ops::undo).await
     }
 }
 
 /// A [`TypedTool`] whose batch runs one call at a time, so that, for
 /// example, `vcs_commit` then `vcs_log` see each other's effects.
-pub struct Sequential<T: TypedTool>(TypedAdapter<T>);
-
-impl<T: TypedTool> Sequential<T> {
-    pub fn new(tool: T) -> Self {
-        Self(typed(tool))
-    }
-}
+struct Sequential<T: TypedTool>(TypedAdapter<T>);
 
 #[async_trait]
 impl<T: TypedTool> AgentTool for Sequential<T> {
@@ -550,11 +399,14 @@ impl<T: TypedTool> AgentTool for Sequential<T> {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
+        if ctx.cancel.is_cancelled() {
+            return Err(ABORTED.into());
+        }
         self.0.call(args, ctx).await
     }
 }
 
 /// Wraps `tool` for `Agent::tool`.
 pub fn tool<T: TypedTool>(tool: T) -> Arc<dyn AgentTool> {
-    Arc::new(Sequential::new(tool))
+    Arc::new(Sequential(typed(tool)))
 }

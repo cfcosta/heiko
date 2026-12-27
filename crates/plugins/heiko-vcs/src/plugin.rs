@@ -3,9 +3,7 @@
 //!
 //! The plugin adds the tools, and marks what `@` changes in each `ls`
 //! listing (`docs/reference/vcs.md`, "ls"). It keeps no state per run.
-//! Every run of the agent works in the one workspace the [`Vcs`] opened,
-//! and in those of the repositories it was allowed into since
-//! ([`VcsPlugin::reaching`]), when a call names one.
+//! Every tool is bound to the checkout it was given.
 
 use std::{fmt, path::Path, sync::Arc};
 
@@ -22,16 +20,14 @@ use heiko_agent::{
     tool::{AgentTool, ToolOutput},
 };
 use heiko_ui_plugin::{
-    TurnCommit,
+    TurnHooks,
     vcs::{ChangeKind, ChangedPath},
 };
 use serde_json::Value;
 
 use crate::{
-    run_workspace::EnteredRepos,
     tools::{
         Commit,
-        CommitCallback,
         Describe,
         Diff,
         Log,
@@ -41,7 +37,6 @@ use crate::{
         Show,
         Status,
         Undo,
-        Workspaces,
         tool,
     },
     vcs::Vcs,
@@ -51,77 +46,33 @@ use crate::{
 /// marks.
 const LS: &str = "ls";
 
-/// The version-control tools on one workspace, as a plugin. All ten by
-/// default; [`read_only`](Self::read_only) keeps the four that change
-/// nothing but snapshots.
+/// Version control for a single checkout. Session commits advance the
+/// session head and notify observers. Standalone calls do neither.
 #[derive(Clone)]
 pub struct VcsPlugin {
     vcs: Vcs,
-    /// The other repositories the run works in, which the tools reach
-    /// by name.
-    entered: EnteredRepos,
-    write: bool,
-    claims_run: bool,
-    on_commit: Option<CommitCallback>,
+    session: Option<TurnHooks>,
 }
 
 impl fmt::Debug for VcsPlugin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VcsPlugin")
             .field("vcs", &self.vcs)
-            .field("entered", &self.entered)
-            .field("write", &self.write)
-            .field("claims_run", &self.claims_run)
-            .field("has_commit_hook", &self.on_commit.is_some())
+            .field("session", &self.session.is_some())
             .finish()
     }
 }
 
 impl VcsPlugin {
     pub fn new(vcs: Vcs) -> Self {
+        Self { vcs, session: None }
+    }
+
+    pub(crate) fn session(vcs: Vcs, hooks: TurnHooks) -> Self {
         Self {
             vcs,
-            entered: EnteredRepos::default(),
-            write: true,
-            claims_run: false,
-            on_commit: None,
+            session: Some(hooks),
         }
-    }
-
-    /// Lets the tools act in the repositories of `entered` too, when a
-    /// call names one (`repository`): those a run was allowed into
-    /// beside the one it started in (ADR 0075).
-    pub fn reaching(mut self, entered: EnteredRepos) -> Self {
-        self.entered = entered;
-        self
-    }
-
-    /// Points [`crate::Head::Run`] for the executing run whenever
-    /// `vcs_commit` commits changes, so listeners observing mid-turn
-    /// commits on a run's first turn immediately see the run's new head.
-    pub fn claiming_run(mut self) -> Self {
-        self.claims_run = true;
-        self
-    }
-
-    /// Calls `hook` whenever `vcs_commit` commits changes in the home
-    /// workspace or any entered repository.
-    pub fn on_commit(
-        mut self,
-        hook: impl Fn(&TurnCommit) + Send + Sync + 'static,
-    ) -> Self {
-        self.on_commit = Some(Arc::new(hook));
-        self
-    }
-
-    /// Keeps only `vcs_status`, `vcs_diff`, `vcs_log` and `vcs_show`.
-    pub fn read_only(mut self) -> Self {
-        self.write = false;
-        self
-    }
-
-    pub fn vcs(&self) -> &Vcs {
-        &self.vcs
     }
 }
 
@@ -132,25 +83,19 @@ impl Plugin for VcsPlugin {
     }
 
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
-        let all = Workspaces::new(self.vcs.clone(), self.entered.clone())
-            .with_commit_hook(self.claims_run, self.on_commit.clone());
-        let mut tools = vec![
-            tool(Status(all.clone())),
-            tool(Diff(all.clone())),
-            tool(Log(all.clone())),
-            tool(Show(all.clone())),
-        ];
-        if self.write {
-            tools.extend([
-                tool(Describe(all.clone())),
-                tool(Commit(all.clone())),
-                tool(New(all.clone())),
-                tool(Restore(all.clone())),
-                tool(Resolve(all.clone())),
-                tool(Undo(all)),
-            ]);
-        }
-        tools
+        let vcs = || self.vcs.clone();
+        vec![
+            tool(Status(vcs())),
+            tool(Diff(vcs())),
+            tool(Log(vcs())),
+            tool(Show(vcs())),
+            tool(Describe(vcs())),
+            tool(Commit(vcs(), self.session.clone())),
+            tool(New(vcs())),
+            tool(Restore(vcs())),
+            tool(Resolve(vcs())),
+            tool(Undo(vcs())),
+        ]
     }
 
     async fn start(

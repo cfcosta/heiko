@@ -85,8 +85,8 @@ impl Target {
             });
         };
         let mut services = Services::default();
-        let workspace = repo.repository().await?.run_workspace(name).await?;
-        host.attach_keep_push_commit_hook(run.clone(), workspace.as_ref());
+        let workspace = repo.repository().await?.run_workspace(name)?;
+        host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
         let commands = match host.launcher_of(repo).await {
             Some(launcher) => {
                 if let Some(repo_launcher) =
@@ -100,16 +100,14 @@ impl Target {
             None => heiko_ui_plugin::RunCommands::Direct,
         };
         services = services
-            .offer(names::TURN_HOOKS, workspace.turns())
-            .offer(names::RUN_COMMANDS, commands);
-        if let Some(source) = workspace.tree_source() {
-            services = services.offer(names::REPO_TREE, source);
-        }
+            .offer(names::TURN_HOOKS, workspace.turns)
+            .offer(names::RUN_COMMANDS, commands)
+            .offer(names::REPO_TREE, workspace.tree);
 
         Ok(Resources {
-            dir: workspace.dir(),
+            dir: workspace.dir,
             services,
-            plugins: workspace.agent_plugins(),
+            plugins: workspace.plugins,
         })
     }
 }

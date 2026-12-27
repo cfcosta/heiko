@@ -53,7 +53,7 @@ use heiko_ui_plugin::{
         Remote,
         Replayed,
         Repository,
-        RunWorkspace,
+        SessionCheckout,
         ShipVcs,
         StackChange,
         Updated,
@@ -473,10 +473,7 @@ impl Repository for FusedRepository {
     // A run's own workspace and what it does in it go straight to the
     // checkout, as before the slot: the fuse stands only between the
     // kernel and the checkout.
-    fn run_workspace(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, anyhow::Result<Arc<dyn RunWorkspace>>> {
+    fn run_workspace(&self, name: String) -> anyhow::Result<SessionCheckout> {
         self.inner.run_workspace(name)
     }
 

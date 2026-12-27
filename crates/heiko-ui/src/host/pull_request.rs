@@ -267,11 +267,11 @@ impl Host {
     pub(super) fn attach_keep_push_commit_hook(
         &self,
         run: RunId,
-        workspace: &dyn RunWorkspace,
+        turns: &heiko_ui_plugin::TurnHooks,
     ) {
         let dirty = self.keep_push_dirty.clone();
         let wanted = self.keep_push_wanted.clone();
-        workspace.turns().on_commit(move |_| {
+        turns.on_commit(move |_| {
             dirty.lock().expect("not poisoned").insert(run.clone());
             wanted.notify_one();
         });

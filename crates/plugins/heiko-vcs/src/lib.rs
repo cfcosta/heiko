@@ -103,12 +103,7 @@ pub use rebase::Rebase;
 #[cfg(feature = "host")]
 pub use repository::{JjRepository, JjVcs};
 #[cfg(feature = "host")]
-pub use run_workspace::{
-    COMMIT_THERE,
-    EnteredRepos,
-    JjRunWorkspace,
-    RunWorkspace,
-};
+pub use run_workspace::RunWorkspace;
 #[cfg(feature = "host")]
 pub use session::MAX_NEW_FILE_SIZE;
 #[cfg(feature = "host")]

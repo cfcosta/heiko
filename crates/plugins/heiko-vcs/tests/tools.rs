@@ -116,20 +116,45 @@ fn every_tool_cancelled_before_starting_does_nothing() {
     let repo = Repo::new();
     repo.write("a.txt", "a\n");
     let (_, before) = repo.ok("vcs_log", json!({}));
-    let args = |name: &str| match name {
+    assert_eq!(repo.tools.len(), 10);
+    for tool in &repo.tools {
+        let ctx = ToolCtx::detached();
+        ctx.cancel.cancel();
+        let err =
+            block_on(tool.call(valid_args(tool.name()), ctx)).unwrap_err();
+        assert_eq!(err.to_string(), heiko_vcs::ABORTED, "{}", tool.name());
+    }
+    assert_eq!(repo.ok("vcs_log", json!({})).1, before);
+    assert_eq!(repo.read("a.txt").as_deref(), Some("a\n"));
+}
+
+#[test]
+fn no_tool_can_silently_accept_a_different_destination() {
+    let repo = Repo::new();
+    repo.write("a.txt", "keep this");
+    let (_, before) = repo.ok("vcs_log", json!({}));
+    assert_eq!(repo.tools.len(), 10);
+    for tool in &repo.tools {
+        let mut args = valid_args(tool.name());
+        assert!(tool.parameters()["properties"].get("repository").is_none());
+        args["repository"] = json!("other");
+        let err = block_on(tool.call(args, ToolCtx::detached())).unwrap_err();
+        assert!(
+            err.to_string().contains("repository"),
+            "{}: {err}",
+            tool.name()
+        );
+    }
+    assert_eq!(repo.ok("vcs_log", json!({})).1, before);
+    assert_eq!(repo.read("a.txt").as_deref(), Some("keep this"));
+}
+
+fn valid_args(name: &str) -> serde_json::Value {
+    match name {
         "vcs_show" => json!({"change": "zzzzzzzz"}),
         "vcs_describe" | "vcs_commit" => json!({"message": "m"}),
         "vcs_restore" => json!({"paths": ["a.txt"]}),
         "vcs_resolve" => json!({"paths": ["."]}),
         _ => json!({}),
-    };
-    assert_eq!(repo.tools.len(), 10);
-    for tool in &repo.tools {
-        let ctx = ToolCtx::detached();
-        ctx.cancel.cancel();
-        let err = block_on(tool.call(args(tool.name()), ctx)).unwrap_err();
-        assert_eq!(err.to_string(), heiko_vcs::ABORTED, "{}", tool.name());
     }
-    assert_eq!(repo.ok("vcs_log", json!({})).1, before);
-    assert_eq!(repo.read("a.txt").as_deref(), Some("a\n"));
 }

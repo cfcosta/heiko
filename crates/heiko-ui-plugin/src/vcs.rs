@@ -311,51 +311,13 @@ pub trait Vcs: Send + Sync {
     }
 }
 
-/// A run's own workspace in a repository: where its files are, the
-/// VCS's parts of its agent, and what becomes of its work as it ends.
-pub trait RunWorkspace: Send + Sync {
-    /// The workspace's name.
-    fn name(&self) -> &str;
-
-    /// Where the run's files are, once it has started.
-    fn dir(&self) -> PathBuf;
-
-    /// The run's turn hooks, which hear each turn's commit: the same the
-    /// run's services hold.
-    fn turns(&self) -> TurnHooks;
-
-    /// The tools and the plugin that maintains the run's workspace.
-    fn agent_plugins(&self) -> Vec<Box<dyn Plugin>>;
-
-    /// Records the listed repository name of this workspace so VCS tools
-    /// can address it by name (ADR 0076), not only by omitting
-    /// `repository`.
-    fn set_home_name(&self, _name: &str) {}
-
-    /// Takes `other`, the run's workspace in the repository `repo` (its
-    /// id) of the same VCS, which the run may work in beside this one,
-    /// its home (ADR 0075): `other` is made now when the run is going,
-    /// else as it starts. From then on the run's turns snapshot it and
-    /// link to it too, its end commits what is left there, and the
-    /// VCS's tools reach it by `name`, as the repository is listed.
-    fn enter<'a>(
-        &'a self,
-        repo: &'a str,
-        name: &'a str,
-        other: Arc<dyn RunWorkspace>,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    /// This workspace, for the VCS that made it to know its own
-    /// ([`RunWorkspace::enter`]).
-    fn as_any(&self) -> &dyn std::any::Any;
-
-    /// The paths the workspace's working copy holds in conflict.
-    fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
-
-    /// Snapshot capability offered to recursive inference by a repository.
-    fn tree_source(&self) -> Option<Arc<dyn RepoTreeSource>> {
-        None
-    }
+/// A repository grants the host exactly one checkout. The file root,
+/// snapshot source, hooks and plugins travel together.
+pub struct SessionCheckout {
+    pub dir: PathBuf,
+    pub turns: TurnHooks,
+    pub tree: Arc<dyn RepoTreeSource>,
+    pub plugins: Vec<Box<dyn Plugin>>,
 }
 
 /// Result of listing tracked repository files at a revision.
@@ -614,11 +576,8 @@ pub trait Repository: ShipVcs {
         workspace: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 
-    /// A new run's workspace, ready for its agent.
-    fn run_workspace(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, anyhow::Result<Arc<dyn RunWorkspace>>>;
+    /// Bind the session to a single checkout.
+    fn run_workspace(&self, name: String) -> anyhow::Result<SessionCheckout>;
 
     /// The paths `workspace`'s working copy holds in conflict.
     fn conflicts<'a>(

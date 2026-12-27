@@ -9,7 +9,7 @@
 //! Repositories are cloned from the forge (`heiko.forge`'s plugin), or
 //! added from the person's folders: the VCS (`heiko.vcs`'s plugin) makes
 //! each a checkout under `$XDG_DATA_HOME/heiko/v2/repos`, and
-//! each run gets a workspace there from the VCS ([`RunWorkspace`]) with
+//! each run gets a workspace there from the VCS ([`heiko_ui_plugin::vcs::SessionCheckout`]) with
 //! a commit per turn. The
 //! repositories heiko lists, and which the sidebar shows open, are kept in
 //! `projects.json`; each run records its repository ([`RunTag`]), so past
@@ -40,7 +40,7 @@ use heiko_ui_plugin::{
     RepoId,
     Services,
     services::names,
-    vcs::{LocalFolder, Open, Remote, Repository, RunWorkspace, Updated},
+    vcs::{LocalFolder, Open, Remote, Repository, Updated},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{runtime::Runtime, sync::mpsc};

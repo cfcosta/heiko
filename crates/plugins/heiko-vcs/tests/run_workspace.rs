@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use common::checkout_with;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::vcs::Repository as _;
+use heiko_ui_plugin::vcs::{Repository as _, ShipVcs as _};
 use heiko_vcs::{Head, Identity, JjRepository};
 use serde_json::json;
 
@@ -24,11 +24,11 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
     let before = checkout.trunk().unwrap();
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let workspace = repository.run_workspace("run".into()).await.unwrap();
+        let workspace = repository.run_workspace("run".into()).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         {
             let heard = heard.clone();
-            workspace.turns().on_turn(move |turn| {
+            workspace.turns.on_turn(move |turn| {
                 heard.lock().unwrap().extend(turn.paths.clone());
             });
         }
@@ -43,7 +43,7 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
                 t.tool_call("vcs_commit", json!({ "message": "feat: new" }))
             })
             .turn(|t| t.text("done"));
-        let agent = coder(llm.clone(), workspace.as_ref());
+        let agent = coder(llm.clone(), workspace);
         let outcome = agent.run("write new.txt", &store).await.unwrap();
         assert_eq!(outcome.text, "done");
         assert!(
@@ -69,62 +69,54 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
             .map(|file| file.path)
             .collect();
         assert_eq!(changed, ["new.txt"]);
+        let run = &outcome.run;
+        assert!(repository.has_run_commits(run).await.unwrap());
+        let replayed = repository.replay_run(run, None).await.unwrap();
+        assert_eq!(replayed.commits.len(), 1);
+        assert!(repository.keep_local_bookmark(run, "main").await.is_err());
+        let saved = repository
+            .keep_local_bookmark(run, "ship/feature")
+            .await
+            .unwrap();
+        assert!(saved.is_some());
+        repository
+            .forget_workspaces(vec!["run".to_owned()])
+            .await
+            .unwrap();
+        repository.forget_run(run).await.unwrap();
+        assert_eq!(checkout.trunk().unwrap(), before);
+        assert_eq!(checkout.bookmark("ship/feature").unwrap(), saved);
     });
 }
 
-/// `TurnHooks::on_commit` fires when `vcs_commit` commits changes (in the
-/// home repository or an entered repository, with `Head::Run` already
-/// updated inside the callback even on Turn 1 before `TurnEnd`) and when
-/// end-of-run `commit_pending` commits leftover work, while never firing
-/// on uncommitted `TurnEnd` snapshots or clean run finishes.
+/// The session head must advance before the host hears of a commit.
 #[test]
 fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
 {
     let home = tempfile::tempdir().unwrap();
     let home_root = home.path().join("home");
-    let docs_root = home.path().join("docs");
     let checkout = checkout_with(&home_root, &[("README.md", "hello\n")]);
-    let docs_checkout = checkout_with(&docs_root, &[("GUIDE.md", "guide\n")]);
     let repository =
         JjRepository::new(checkout.clone().into(), Identity::default());
-    let docs_repository =
-        JjRepository::new(docs_checkout.clone().into(), Identity::default());
-
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let workspace = repository.run_workspace("run".into()).await.unwrap();
-        let docs_workspace =
-            docs_repository.run_workspace("run".into()).await.unwrap();
-        workspace.set_home_name("home");
-        workspace
-            .enter("repo-docs", "docs", docs_workspace.clone())
-            .await
-            .unwrap();
-
-        // 1. First verify a turn1 mid-turn `vcs_commit` immediately updates
-        // `run_heads` / `Head::Run` before `TurnEnd` runs, and clean finish
-        // does not fire `on_commit` a second time.
+        let workspace = repository.run_workspace("run".into()).unwrap();
         let turn1_heads_during_commit = Arc::new(Mutex::new(Vec::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
-        let docs_dir = docs_workspace.dir();
         {
             let events = events.clone();
-            let docs_dir = docs_dir.clone();
-            workspace.turns().on_turn(move |turn| {
+            workspace.turns.on_turn(move |turn| {
                 events
                     .lock()
                     .unwrap()
                     .push(format!("turn:{}", turn.paths.join(",")));
-                if turn.paths == ["second.txt"] {
-                    std::fs::write(docs_dir.join("doc.txt"), "doc\n").unwrap();
-                }
             });
         }
         {
             let events = events.clone();
             let checkout_for_hook = checkout.clone();
             let heads_seen = turn1_heads_during_commit.clone();
-            workspace.turns().on_commit(move |commit| {
+            workspace.turns.on_commit(move |commit| {
                 heads_seen
                     .lock()
                     .unwrap()
@@ -155,18 +147,10 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
                     json!({ "path": "second.txt", "content": "second\n" }),
                 )
             })
-            // Turn 3: commit `second.txt` in home AND commit `doc.txt` in entered `docs`.
             .turn(|t| {
                 t.tool_call(
                     "vcs_commit",
                     json!({ "message": "feat: add second" }),
-                )
-                .tool_call(
-                    "vcs_commit",
-                    json!({
-                        "message": "docs: add doc",
-                        "repository": "docs",
-                    }),
                 )
             })
             // Turn 4: write `pending.txt` and try to stop uncommitted (`before_stop` holds once).
@@ -186,7 +170,7 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
                 )
             });
 
-        let outcome = coder(llm, workspace.as_ref())
+        let outcome = coder(llm, workspace)
             .run("exercise commit hooks", &store)
             .await
             .unwrap();
@@ -209,9 +193,7 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
                 "turn:first.txt",
                 // Turn 2: uncommitted write fires ONLY `turn:`, zero `commit:`.
                 "turn:second.txt",
-                // Turn 3: mid-turn commits in `home` and entered `docs`, then TurnEnd.
                 "commit:second.txt",
-                "commit:doc.txt",
                 "turn:",
                 // Turn 4: uncommitted write of `pending.txt` fires ONLY `turn:`.
                 "turn:pending.txt",
@@ -226,11 +208,11 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
         // 2. Also verify a run whose workspace is already clean at finish
         // does NOT fire a duplicate `on_commit` during `Turns::finish`.
         let clean_workspace =
-            repository.run_workspace("clean-run".into()).await.unwrap();
+            repository.run_workspace("clean-run".into()).unwrap();
         let clean_commits = Arc::new(Mutex::new(Vec::new()));
         {
             let clean_commits = clean_commits.clone();
-            clean_workspace.turns().on_commit(move |commit| {
+            clean_workspace.turns.on_commit(move |commit| {
                 clean_commits.lock().unwrap().push(commit.paths.clone());
             });
         }
@@ -243,7 +225,7 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
                 .tool_call("vcs_commit", json!({ "message": "feat: clean" }))
             })
             .turn(|t| t.text("done cleanly"));
-        let clean_outcome = coder(clean_llm, clean_workspace.as_ref())
+        let clean_outcome = coder(clean_llm, clean_workspace)
             .run("clean run", &store)
             .await
             .unwrap();
@@ -252,5 +234,52 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
             *clean_commits.lock().unwrap(),
             vec![vec!["clean.txt".to_owned()]]
         );
+    });
+}
+
+#[test]
+fn a_misdirected_commit_cannot_land_in_the_session_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = checkout_with(dir.path(), &[("README.md", "hello\n")]);
+    let repository =
+        JjRepository::new(checkout.clone().into(), Identity::default());
+    runtime().block_on(async {
+        let workspace=repository.run_workspace("change".into()).unwrap();
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let model = ScriptedModel::new()
+            .turn(|t|t.tool_call("write",json!({"path":"pending.txt","content":"keep"})))
+            .turn(|t|t.tool_call("vcs_commit",json!({"repository":"peer","message":"wrong destination"})))
+            .turn(|t|t.tool_call("vcs_commit",json!({"message":"correct destination"})))
+            .turn(|t|t.text("done"));
+        let result = coder(model.clone(),workspace).run("work",&store).await.unwrap();
+        assert!(matches!(model.requests()[2].transcript.last(),
+            Some(heiko_ai::message::Message::ToolResult(result)) if result.is_error));
+        let replay = repository.replay_run(&result.run,None).await.unwrap();
+        assert_eq!(replay.commits.len(),1);
+        assert_eq!(replay.commits[0].change.description.trim(),"correct destination");
+        model.assert_exhausted();
+    });
+}
+
+#[test]
+fn a_clean_session_cannot_create_a_bookmark() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = checkout_with(dir.path(), &[("README.md", "hello\n")]);
+    let repository =
+        JjRepository::new(checkout.clone().into(), Identity::default());
+    runtime().block_on(async {
+        let workspace = repository.run_workspace("clean".into()).unwrap();
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let model = ScriptedModel::new().turn(|t| t.text("done"));
+        let result = coder(model, workspace).run("read", &store).await.unwrap();
+        assert!(!repository.has_run_commits(&result.run).await.unwrap());
+        assert_eq!(
+            repository
+                .keep_local_bookmark(&result.run, "ship/empty")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(checkout.bookmark("ship/empty").unwrap(), None);
     });
 }

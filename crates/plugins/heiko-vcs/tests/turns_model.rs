@@ -350,8 +350,8 @@ fn check_turns(tc: &TestCase, turns: &[Vec<Action>], end: End) {
             "first",
             Identity::default(),
         )
-        .unwrap()
-        .on_turn({
+        .unwrap();
+        first.turns().on_turn({
             let heard = heard.clone();
             move |turn| heard.lock().unwrap().push(turn.paths.clone())
         });

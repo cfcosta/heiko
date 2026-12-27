@@ -47,7 +47,6 @@ use heiko_vcs::{
 use serde_json::{Value, json};
 
 /// A run's workspace as the kernel holds it.
-pub type Workspace = Arc<dyn vcs::RunWorkspace>;
 
 /// Initializes a git repository at `dir` with one commit `message` holding
 /// `files`.
@@ -177,15 +176,12 @@ pub fn coder(llm: ScriptedModel, workspace: &RunWorkspace, vcs: bool) -> Agent {
 
 /// The coding agent on `workspace`, with the VCS's parts after the
 /// coding tools, as the host builds a run.
-pub fn coder_in(
-    llm: ScriptedModel,
-    workspace: &dyn vcs::RunWorkspace,
-) -> Agent {
+pub fn coder_in(llm: ScriptedModel, workspace: vcs::SessionCheckout) -> Agent {
     let agent = Agent::new(llm)
         .name("coder")
-        .plugin(CodingTools::new(Root::new(workspace.dir())));
+        .plugin(CodingTools::new(Root::new(workspace.dir)));
     workspace
-        .agent_plugins()
+        .plugins
         .into_iter()
         .fold(agent, Agent::boxed_plugin)
 }

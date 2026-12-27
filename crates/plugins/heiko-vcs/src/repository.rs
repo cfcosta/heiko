@@ -33,8 +33,8 @@ use crate::{
     CheckoutRepo,
     Head,
     Identity,
-    JjRunWorkspace,
     Layout,
+    RunWorkspace,
     UpdateFrom,
     Vcs,
     error::VcsError,
@@ -481,15 +481,13 @@ impl vcs::Repository for JjRepository {
     fn run_workspace(
         &self,
         name: String,
-    ) -> HostFuture<'_, anyhow::Result<Arc<dyn vcs::RunWorkspace>>> {
-        Box::pin(async move {
-            let workspace = JjRunWorkspace::new(
-                self.checkout.clone(),
-                name,
-                self.identity.clone(),
-            )?;
-            Ok(Arc::new(workspace) as Arc<dyn vcs::RunWorkspace>)
-        })
+    ) -> anyhow::Result<vcs::SessionCheckout> {
+        Ok(RunWorkspace::new(
+            self.checkout.clone(),
+            name,
+            self.identity.clone(),
+        )?
+        .into_checkout())
     }
 
     fn conflicts<'a>(

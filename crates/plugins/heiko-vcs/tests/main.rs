@@ -16,8 +16,6 @@ mod concurrent_runs;
 #[cfg(feature = "host")]
 mod conflict_snapshots;
 #[cfg(feature = "host")]
-mod entered_repos;
-#[cfg(feature = "host")]
 mod git_lock;
 #[cfg(feature = "host")]
 mod ids;
