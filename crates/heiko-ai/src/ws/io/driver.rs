@@ -138,6 +138,7 @@ pub enum Stopped {
 enum Command {
     OpenLane {
         affinity: Affinity,
+        eager: bool,
         owner: Transport,
         close: mpsc::OwnedPermit<Command>,
         lease: OwnedSemaphorePermit,
@@ -244,6 +245,23 @@ impl Transport {
         &self,
         affinity: Affinity,
     ) -> Result<LaneHandle, Stopped> {
+        self.admit_lane(affinity, true).await
+    }
+
+    /// Reserve capacity now but defer the dial until the first request.
+    /// An unused session will neither connect nor refresh a credential.
+    pub async fn reserve_lane(
+        &self,
+        affinity: Affinity,
+    ) -> Result<LaneHandle, Stopped> {
+        self.admit_lane(affinity, false).await
+    }
+
+    async fn admit_lane(
+        &self,
+        affinity: Affinity,
+        eager: bool,
+    ) -> Result<LaneHandle, Stopped> {
         tokio::time::timeout(self.queues.limits.admission_timeout, async {
             let lease = self
                 .queues
@@ -260,6 +278,7 @@ impl Transport {
                 .map_err(|_| Stopped::Closed)?;
             self.ask(|reply| Command::OpenLane {
                 affinity,
+                eager,
                 owner: self.clone(),
                 close,
                 lease,
@@ -443,6 +462,7 @@ impl<C: Connector> Driver<C> {
         match command {
             Command::OpenLane {
                 affinity,
+                eager,
                 owner,
                 close,
                 lease,
@@ -451,8 +471,13 @@ impl<C: Connector> Driver<C> {
                 if reply.is_closed() {
                     return;
                 }
-                let (lane, actions) = self.pool.open_lane(affinity);
-                self.apply(actions);
+                let lane = if eager {
+                    let (lane, actions) = self.pool.open_lane(affinity);
+                    self.apply(actions);
+                    lane
+                } else {
+                    self.pool.reserve_lane(affinity)
+                };
                 // Even cancellation after sending the reply drops a real
                 // lane handle and closes the lane through its reserved slot.
                 let _ = reply.send(LaneHandle {
@@ -720,7 +745,16 @@ impl<C: Connector> Driver<C> {
             if let Some(refusal) = refusal
                 && let Some(lane) = self.pool.lane_on(connection)
             {
-                self.feed(lane, &Input::Refused(&refusal, retry_after));
+                let generation = match error {
+                    Some(SocketError::UnsupportedUpgrade { generation }) => {
+                        Some(generation)
+                    }
+                    _ => None,
+                };
+                self.feed(
+                    lane,
+                    &Input::Refused(&refusal, retry_after, generation),
+                );
             } else if let Some(error) = error
                 && let Some(lane) = self.pool.lane_on(connection)
             {

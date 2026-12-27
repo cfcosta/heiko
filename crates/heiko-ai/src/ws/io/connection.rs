@@ -39,6 +39,11 @@ pub trait Connector: Send + Sync + 'static {
     ) -> impl Future<Output = io::Result<(Self::Stream, http::Request<()>)>> + Send;
 }
 
+/// A connector can bind a single upgrade to its own credential revision.
+/// The revision is a local counter. It is never sent on the wire.
+#[derive(Clone, Copy)]
+pub(crate) struct UpgradeGeneration(pub u64);
+
 /// Limits for each connection and for the group of sockets dialing together.
 #[derive(Debug, Clone, Copy)]
 pub struct SocketLimits {
@@ -70,6 +75,8 @@ impl Default for SocketLimits {
 pub enum SocketError {
     #[error("WebSocket connection timed out before upgrade")]
     ConnectTimeout,
+    #[error("endpoint explicitly refused the WebSocket upgrade")]
+    UnsupportedUpgrade { generation: u64 },
     #[error("WebSocket upgrade timed out")]
     UpgradeTimeout,
     #[error("WebSocket request write timed out")]
@@ -255,6 +262,8 @@ impl Sockets {
             .write_buffer_size(16 * 1024)
             .max_frame_size(Some(limits.max_message_bytes))
             .max_message_size(Some(limits.max_message_bytes));
+        let generation =
+            request.extensions().get::<UpgradeGeneration>().copied();
         let upgrade = client_async_with_config(request, stream, Some(config));
         match timeout(limits.upgrade_timeout, upgrade).await {
             Err(_) => Err(SocketError::UpgradeTimeout.into()),
@@ -271,7 +280,11 @@ impl Sockets {
                     })
                     .max(),
                 refusal: Some(Box::new(upgrade_refusal(&response))),
-                error: None,
+                error: generation
+                    .filter(|_| unsupported_upgrade(&response))
+                    .map(|UpgradeGeneration(generation)| {
+                        SocketError::UnsupportedUpgrade { generation }
+                    }),
             }),
             Ok(Err(_)) => Err(Failure::default()),
         }
@@ -402,6 +415,66 @@ fn connect_refusal(error: &io::Error) -> Option<Refusal> {
             ),
         )
     })
+}
+
+/// Only the opening handshake can establish that an upgrade is unsupported.
+/// Tungstenite returns just the bytes read with the headers, so an absent
+/// body alone cannot exclude a delayed API error. Require an explicit zero
+/// length, no competing recovery instructions and a positive indication.
+fn unsupported_upgrade(response: &http::Response<Option<Vec<u8>>>) -> bool {
+    let headers = response.headers();
+    let single = |name: &str| {
+        let mut values = headers.get_all(name).iter();
+        let value = values.next()?.to_str().ok()?;
+        values.next().is_none().then_some(value)
+    };
+    if single("content-length") != Some("0")
+        || response
+            .body()
+            .as_ref()
+            .is_some_and(|bytes| !bytes.is_empty())
+        || [
+            "transfer-encoding",
+            "location",
+            "retry-after",
+            "retry-after-ms",
+            "www-authenticate",
+            "proxy-authenticate",
+        ]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+    {
+        return false;
+    }
+
+    match response.status() {
+        // RFC 9110 §15.5.6. The endpoint explicitly allows a POST but
+        // rejects the GET needed to open the socket.
+        http::StatusCode::METHOD_NOT_ALLOWED => {
+            let Some(methods) = single("allow") else {
+                return false;
+            };
+            methods.split(',').map(str::trim).any(|s| s == "POST")
+                && methods
+                    .split(',')
+                    .map(str::trim)
+                    .all(|s| matches!(s, "POST" | "OPTIONS" | "HEAD"))
+        }
+        // RFC 6455 §4.2.2. A plain 426 can require a different protocol,
+        // so only accept an explicit list excluding our version (13).
+        http::StatusCode::UPGRADE_REQUIRED => {
+            single("upgrade")
+                .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+                && single("sec-websocket-version").is_some_and(|versions| {
+                    versions.split(',').map(str::trim).all(|version| {
+                        version
+                            .parse::<u8>()
+                            .is_ok_and(|v| v != 13 && v.to_string() == version)
+                    })
+                })
+        }
+        _ => false,
+    }
 }
 
 /// The refusal of an upgrade answered with an HTTP status instead of 101.

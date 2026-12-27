@@ -56,7 +56,7 @@ pub(super) enum Input<'a> {
     /// The lane gave up after dispatch or rejected a recovery.
     Failed(Option<SocketError>),
     /// The connection was refused before the request could be sent.
-    Refused(&'a Refusal, Option<std::time::Duration>),
+    Refused(&'a Refusal, Option<std::time::Duration>, Option<u64>),
     /// The caller cancelled it.
     Cancel,
 }
@@ -189,11 +189,16 @@ impl Request {
         &mut self,
         refusal: &Refusal,
         retry_after: Option<std::time::Duration>,
+        generation: Option<u64>,
     ) {
         self.budget.current(|attempt| {
             attempt.delivery = Delivery::Rejected;
             attempt.refusal(refusal);
             attempt.retry_after = retry_after;
+            // Never suppress an earlier stream's start to switch transports.
+            if !self.start_sent {
+                attempt.upgrade_generation = generation;
+            }
         });
         self.send(AssistantEvent::Start {
             model: self.model.clone(),
@@ -236,8 +241,8 @@ impl Request {
         match event {
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
             Input::Frames(_) => Handled,
-            Input::Refused(refusal, retry_after) => {
-                self.refuse(refusal, *retry_after);
+            Input::Refused(refusal, retry_after, generation) => {
+                self.refuse(refusal, *retry_after, *generation);
                 Transition(State::over())
             }
             Input::Failed(error) => {
@@ -298,8 +303,8 @@ impl Request {
                     }
                 }
             }
-            Input::Refused(refusal, retry_after) => {
-                self.refuse(refusal, *retry_after);
+            Input::Refused(refusal, retry_after, generation) => {
+                self.refuse(refusal, *retry_after, *generation);
                 Transition(State::over())
             }
             Input::Failed(error) => {
@@ -352,8 +357,8 @@ impl Request {
                 self.send(error.clone());
                 Transition(State::over())
             }
-            Input::Refused(refusal, retry_after) => {
-                self.refuse(refusal, *retry_after);
+            Input::Refused(refusal, retry_after, generation) => {
+                self.refuse(refusal, *retry_after, *generation);
                 Transition(State::over())
             }
             Input::Cancel => Transition(State::over()),

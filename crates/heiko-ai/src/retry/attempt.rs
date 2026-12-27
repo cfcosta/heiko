@@ -54,6 +54,9 @@ pub struct Attempt {
     pub delivery: Delivery,
     pub status: Option<u16>,
     pub http_version: Option<http::Version>,
+    /// The account-local credential generation of an explicitly
+    /// unsupported upgrade. Never present for a model or OAuth error.
+    pub upgrade_generation: Option<u64>,
     pub request_id: Option<String>,
     pub code: Option<String>,
     pub retry_after: Option<Duration>,

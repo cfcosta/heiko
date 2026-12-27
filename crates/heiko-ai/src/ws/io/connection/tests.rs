@@ -225,3 +225,125 @@ fn local_validation_errors_end_the_attempt_without_exposing_secrets() {
         assert_eq!(connect_refusal(&io::Error::from(kind)), None);
     }
 }
+
+#[test]
+fn upgrades_need_explicit_evidence_and_an_empty_error_body() {
+    let mut method = http::Response::builder()
+        .status(405)
+        .header("allow", "OPTIONS, POST")
+        .header("content-length", "0")
+        .body(None)
+        .unwrap();
+    let mut version = http::Response::builder()
+        .status(426)
+        .header("upgrade", "WebSocket")
+        .header("sec-websocket-version", "8, 12")
+        .header("content-length", "0")
+        .body(None)
+        .unwrap();
+    for positive in [&method, &version] {
+        assert!(unsupported_upgrade(positive));
+        for status in [200, 302, 400, 401, 403, 404, 408, 429, 500, 502, 503] {
+            let mut other = positive.clone();
+            *other.status_mut() = http::StatusCode::from_u16(status).unwrap();
+            assert!(!unsupported_upgrade(&other));
+        }
+        for (name, value) in [
+            ("transfer-encoding", "chunked"),
+            ("location", "https://elsewhere"),
+            ("retry-after", "0"),
+            ("retry-after-ms", "invalid"),
+            ("www-authenticate", "Bearer"),
+            ("proxy-authenticate", "Basic"),
+            ("content-length", "0"),
+        ] {
+            let mut conflict = positive.clone();
+            conflict.headers_mut().append(
+                http::HeaderName::from_static(name),
+                value.parse().unwrap(),
+            );
+            assert!(!unsupported_upgrade(&conflict), "{name}");
+        }
+        let mut conflict = positive.clone();
+        *conflict.body_mut() = Some(b"denied".to_vec());
+        assert!(!unsupported_upgrade(&conflict));
+        *conflict.body_mut() = None;
+        conflict.headers_mut().remove("content-length");
+        assert!(!unsupported_upgrade(&conflict));
+        conflict
+            .headers_mut()
+            .insert("content-length", "42".parse().unwrap());
+        assert!(!unsupported_upgrade(&conflict));
+    }
+    for allow in ["", "GET, POST", "OPTIONS", "post", "POST, junk"] {
+        method.headers_mut().insert("allow", allow.parse().unwrap());
+        assert!(!unsupported_upgrade(&method));
+    }
+    for versions in ["8, 13", "13", "13, 14", "x", "", "1, 258"] {
+        version
+            .headers_mut()
+            .insert("sec-websocket-version", versions.parse().unwrap());
+        assert!(!unsupported_upgrade(&version));
+    }
+}
+
+#[test]
+fn reserving_a_lane_defers_the_upgrade_until_the_attempt_can_record_it() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use crate::{
+        event::AssistantEvent,
+        retry::{AttemptBudget, Delivery},
+        ws::{
+            io::driver::Transport,
+            proto::pool::{Affinity, Limits},
+        },
+    };
+    struct Stamped(Local);
+    impl Connector for Stamped {
+        type Stream = DuplexStream;
+        async fn connect(
+            &self,
+        ) -> io::Result<(DuplexStream, http::Request<()>)> {
+            let (stream, mut request) = self.0.connect().await?;
+            request.extensions_mut().insert(UpgradeGeneration(27));
+            Ok((stream, request))
+        }
+    }
+    block_on(async {
+        let (client, mut server) = duplex(2048);
+        let transport = Transport::start(
+            Stamped(Local(Mutex::new(Some(client)))),
+            Limits::default(),
+        );
+        let lane = transport.reserve_lane(Affinity::default()).await.unwrap();
+        assert_eq!(transport.stats().await.unwrap().connections_opened, 0);
+        let budget = AttemptBudget::default();
+        let mut response =
+            lane.request_with(Body::default(), "m".into(), 1, &budget);
+        let mut buf = [0; 1024];
+        let n = server.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET "));
+        assert!(buf[..n].ends_with(b"\r\n\r\n"));
+        server.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        assert!(matches!(
+            response.next().await,
+            Some(AssistantEvent::Start {
+                response_id: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            response.next().await,
+            Some(AssistantEvent::Error { .. })
+        ));
+        assert!(response.next().await.is_none());
+        let attempts = budget.history();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status, Some(405));
+        assert_eq!(attempts[0].delivery, Delivery::Rejected);
+        assert_eq!(attempts[0].upgrade_generation, Some(27));
+        assert_eq!(transport.stats().await.unwrap().connections_opened, 1);
+        assert_eq!(server.read(&mut buf).await.unwrap(), 0);
+    });
+}

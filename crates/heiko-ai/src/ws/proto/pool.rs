@@ -313,6 +313,14 @@ impl Pool {
         &mut self,
         affinity: Affinity,
     ) -> (LaneId, Vec<PoolAction>) {
+        let lane = self.reserve_lane(affinity);
+        let actions = self.place(lane, true, None);
+        (lane, actions)
+    }
+
+    /// Admission without placement. A route that might use HTTP may
+    /// defer the WebSocket dial until its first actual send.
+    pub(crate) fn reserve_lane(&mut self, affinity: Affinity) -> LaneId {
         let lane = self.next_lane;
         self.next_lane += 1;
         self.lanes.insert(
@@ -324,8 +332,7 @@ impl Pool {
                 answered: false,
             },
         );
-        let actions = self.place(lane, true, None);
-        (lane, actions)
+        lane
     }
 
     /// Closes a lane when its run ends. Its connection stays open for
