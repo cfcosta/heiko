@@ -5,7 +5,7 @@
 #   NDK's clang, as `lib/arm64-v8a/libheiko_phone.so`, next to the NDK's
 #   `libc++_shared.so` used by the Luau client runtime.
 # - `apk`: the Gradle project, offline, with those libraries as its
-#   jniLibs and the optional desktop client archive as an asset, signed with
+#   jniLibs and license notices as assets, signed with
 #   the debug key committed beside it.
 #
 # Gradle's dependencies come from `crates/heiko-phone/android/deps.json`,
@@ -18,7 +18,6 @@
   runCommand,
   gradle_9,
   python3,
-  clientBundle,
   jdk21,
   androidRust,
   androidSdk,
@@ -117,11 +116,7 @@ let
       lib.mapAttrsToList (
         destination: input:
         let
-          source =
-            if lib.hasPrefix "bundle:" input then
-              "${clientBundle}/${lib.removePrefix "bundle:" input}"
-            else
-              "${../. + "/${input}"}";
+          source = ../. + "/${input}";
         in
         "install -Dm444 ${lib.escapeShellArg source} \"$out/${destination}\""
       ) assetSources

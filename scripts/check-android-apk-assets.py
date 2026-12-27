@@ -1,7 +1,6 @@
-"""Verify the immutable client assets and native inputs in a debug APK."""
+"""Verify the license notices and native inputs in a debug APK."""
 
 import argparse
-import hashlib
 import json
 import struct
 import sys
@@ -11,8 +10,6 @@ from zipfile import BadZipFile, ZipFile
 
 ABI = "arm64-v8a"
 LIBRARIES = ("libheiko_phone.so", "libc++_shared.so")
-BUNDLE = "client/default.bundle"
-DIGEST = "client/default.sha256"
 
 
 def verify(apk, manifest, assets, jni):
@@ -35,11 +32,8 @@ def verify(apk, manifest, assets, jni):
         damaged = package.testzip()
         if damaged is not None:
             raise ValueError(f"invalid ZIP entry {damaged}")
-        bundle = package.read(f"assets/{BUNDLE}")
-        digest = package.read(f"assets/{DIGEST}")
-        canonical_digest = hashlib.sha256(bundle).hexdigest().encode("ascii")
-        if digest not in (canonical_digest, canonical_digest + b"\n"):
-            raise ValueError("client archive SHA-256 does not match its sidecar")
+        if any(name.startswith("assets/client/") for name in counts):
+            raise ValueError("unexpected external client in APK")
 
         for name in names:
             actual = package.read(f"assets/{name}")
@@ -61,7 +55,6 @@ def verify(apk, manifest, assets, jni):
                 if library != (jni / ABI / name).read_bytes():
                     raise ValueError(f"{name} differs from its build input")
                 print(f"{name} {len(library)} bytes")
-        print(f"client archive {len(bundle)} bytes, SHA-256 {canonical_digest.decode()}")
 
 
 def main():

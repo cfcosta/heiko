@@ -67,45 +67,13 @@
             type == "regular" && builtins.match ".*[.](json|luau|md|toml)" name != null;
       };
 
-      clientSource =
-        let
-          root = ./client/default;
-          assetList = root + "/client-assets.txt";
-          assets =
-            if builtins.pathExists assetList then
-              builtins.map (name: builtins.head (builtins.match "[[:space:]]*(.*[^[:space:]])[[:space:]]*" name))
-                (
-                  builtins.filter (name: builtins.isString name && builtins.match "[[:space:]]*" name == null) (
-                    builtins.split "\n" (builtins.readFile assetList)
-                  )
-                )
-            else
-              [ ];
-          prefix = builtins.stringLength (toString root) + 1;
-        in
-        builtins.path {
-          path = root;
-          name = "heiko-client-source";
-          filter =
-            path: type:
-            let
-              relative = builtins.substring prefix (-1) path;
-            in
-            if type == "directory" then
-              relative == "" || relative == "src" || builtins.match "assets(/.*)?" relative != null
-            else
-              type == "regular"
-              && (
-                builtins.elem relative (
-                  [
-                    "heiko.toml"
-                    "client-assets.txt"
-                  ]
-                  ++ assets
-                )
-                || builtins.match "src/[^/]+[.]luau" relative != null
-              );
-        };
+      # Both binaries embed the same root. The SDK examples, fixtures and
+      # authoring docs are independent of the compiled module set.
+      clientSource = builtins.path {
+        path = ./client/default/src;
+        name = "heiko-client-modules";
+        filter = path: type: type == "regular" && builtins.match ".*[.]luau" path != null;
+      };
 
       forEachSupportedSystem =
         f:
@@ -279,20 +247,13 @@
                 in
                 fileset.toSource {
                   root = ./.;
-                  fileset =
-                    fileset.difference
-                      (fileset.unions [
-                        ./Cargo.toml
-                        ./Cargo.lock
-                        ./LICENSE
-                        ./THIRD_PARTY_NOTICES.md
-                        ./crates
-                      ])
-                      (
-                        fileset.difference (fileset.unions (
-                          [ phoneOnly ] ++ developmentFiles
-                        )) ./crates/heiko-plugin/examples/client-sdk
-                      );
+                  fileset = fileset.difference (fileset.unions [
+                    ./Cargo.toml
+                    ./Cargo.lock
+                    ./LICENSE
+                    ./THIRD_PARTY_NOTICES.md
+                    ./crates
+                  ]) (fileset.unions ([ phoneOnly ] ++ developmentFiles));
                 };
 
               heikoBin = rdt.buildRustPackage {
@@ -325,7 +286,7 @@
                     heiko-ui-rune = _: {
                       preBuild = ''
                         mkdir -p "$NIX_BUILD_TOP/ws/client/default"
-                        ln -sfn ${clientSource}/src "$NIX_BUILD_TOP/ws/client/default/src"
+                        ln -sfn ${clientSource} "$NIX_BUILD_TOP/ws/client/default/src"
                       '';
                     };
                     # Its build script finds the flake's libghostty-vt through
@@ -420,13 +381,8 @@
                 };
               };
 
-              clientBundle = pkgs.runCommand "heiko-default-client" { } ''
-                mkdir -p "$out"
-                "${heikoBin}/bin/heiko-plugin" pack-client ${clientSource} --out "$out/default.bundle"
-              '';
-
               heikoApp = pkgs.callPackage ./nix/heiko-app.nix {
-                inherit heikoBin pluginBundle clientBundle;
+                inherit heikoBin pluginBundle;
                 icon = ./crates/heiko/assets/heiko-ui.svg;
               };
 
@@ -439,27 +395,16 @@
                 postBuild = ''
                   mkdir -p "$out/share/heiko"
                   ln -s ${pluginBundle} "$out/share/heiko/plugins"
-                  ln -s ${clientBundle} "$out/share/heiko/client"
 
                   # current_exe() sees the original binary, not the join.
                   for program in heiko heiko-plugin; do
                     rm "$out/bin/$program"
-                    authorEnv=()
-                    if [[ "$program" == heiko-plugin ]]; then
-                      authorEnv=(
-                        --run 'if [[ -z $HEIKO_LUAU_ANALYZE ]]; then unset HEIKO_LUAU_ANALYZE; fi'
-                        --set-default HEIKO_LUAU_ANALYZE ${pkgs.luau}/bin/luau-analyze
-                      )
-                    fi
                     makeWrapper "${heikoBin}/bin/$program" "$out/bin/$program" \
                       --run 'if [[ -z $HEIKO_PLUGINS_DIR ]]; then unset HEIKO_PLUGINS_DIR; fi' \
-                      --run 'if [[ -z $HEIKO_CLIENT_BUNDLE ]]; then unset HEIKO_CLIENT_BUNDLE; fi' \
-                      --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins" \
-                      --set-default HEIKO_CLIENT_BUNDLE "$out/share/heiko/client/default.bundle" \
-                      "''${authorEnv[@]}"
+                      --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins"
                   done
 
-                  unset HEIKO_PLUGINS_DIR HEIKO_CLIENT_BUNDLE
+                  unset HEIKO_PLUGINS_DIR
                   "$out/bin/heiko" --version
                   "$out/bin/heiko-plugin" check
                   "$out/bin/heiko-plugin" check-root
@@ -478,12 +423,7 @@
               # The phone's packages: `nix build .#heiko-phone-apk`. Only on
               # x86_64-linux, the one host the NDK ships prebuilt for.
               phone = pkgs.callPackage ./nix/heiko-phone.nix {
-                inherit
-                  androidRust
-                  androidSdk
-                  ghosttyVendor
-                  clientBundle
-                  ;
+                inherit androidRust androidSdk ghosttyVendor;
                 inherit cargoLock;
               };
 
@@ -532,7 +472,6 @@
               inherit
                 androidRust
                 androidSdk
-                clientBundle
                 formatter
                 ghosttyVendor
                 guiLibs
@@ -560,7 +499,6 @@
       packages = forEachSupportedSystem (
         {
           phone,
-          clientBundle,
           system,
           heiko,
           heikoBin,
@@ -569,7 +507,6 @@
         {
           inherit heiko;
           heiko-bin = heikoBin;
-          heiko-client-bundle = clientBundle;
           default = heiko;
         }
         // (

@@ -1,5 +1,4 @@
 import groovy.json.JsonSlurper
-import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -73,13 +72,6 @@ val validatePhoneInputs = tasks.register("validatePhoneInputs") {
                 val file = assets.resolve(asset.toString())
                 check(file.isFile && file.length() > 0) { "Missing or empty phone asset $asset" }
             }
-            val archive = assets.resolve("client/default.bundle")
-            val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
-                .joinToString("") { "%02x".format(it) }
-            val sidecar = assets.resolve("client/default.sha256").readText()
-            check(sidecar == digest || sidecar == "$digest\n") {
-                "Client archive SHA-256 does not match its sidecar"
-            }
             for (library in listOf("libheiko_phone.so", "libc++_shared.so")) {
                 val file = jni.resolve("arm64-v8a/$library")
                 check(file.isFile && file.length() > 0) { "Missing or empty ARM64 library $library" }
@@ -89,15 +81,6 @@ val validatePhoneInputs = tasks.register("validatePhoneInputs") {
 }
 tasks.named("preBuild") {
     dependsOn(validatePhoneInputs)
-}
-
-// Asset compression can reuse an old same-length digest after its source
-// directory changes. Treat the sidecar as a non-incremental task input.
-tasks.configureEach {
-    val sidecar = phoneAssets?.resolve("client/default.sha256")
-    if (name == "compressDebugAssets" && sidecar != null) {
-        inputs.file(sidecar).withPathSensitivity(PathSensitivity.NONE)
-    }
 }
 
 dependencies {

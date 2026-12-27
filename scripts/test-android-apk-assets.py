@@ -1,7 +1,6 @@
 """Exercise the APK checks against independently assembled ZIPs."""
 
 import contextlib
-import hashlib
 import io
 import runpy
 import struct
@@ -25,10 +24,7 @@ def archive(path, entries):
 
 
 def main():
-    content = b"current client release"
     payload = {
-        "assets/client/default.bundle": content,
-        "assets/client/default.sha256": hashlib.sha256(content).hexdigest().encode() + b"\n",
         "assets/licenses/LICENSE": b"license",
         "assets/licenses/THIRD_PARTY_NOTICES.md": b"notices",
         "assets/licenses/OFL-InstrumentSans.txt": b"instrument",
@@ -43,8 +39,6 @@ def main():
     }
     dependency = "lib/arm64-v8a/libcamera.so"
     original = payload | libraries | {dependency: bytes(header) + b"camera"}
-    stale = b"earlier client release"
-    swapped = hashlib.sha256(stale).hexdigest().encode() + b"\n"
     cases = []
     for key in payload | libraries:
         missing = [(name, data) for name, data in original.items() if name != key]
@@ -53,23 +47,17 @@ def main():
     cases.append((list(original.items()) + [(dependency, original[dependency])], f"{dependency} entry, found 2"))
     cases.extend(
         [
-            (list(libraries.items()), "assets/client/default.bundle entry, found 0"),
             (
-                list((original | {"assets/client/default.sha256": swapped}).items()),
-                "client archive SHA-256 does not match its sidecar",
+                list((original | {"assets/client/default.bundle": b"stale"}).items()),
+                "unexpected external client in APK",
             ),
             (
-                list((original | {"assets/client/default.bundle": content[:-1] + b"x"}).items()),
-                "client archive SHA-256 does not match its sidecar",
+                list((original | {"assets/licenses/LICENSE": b"stale"}).items()),
+                "APK asset licenses/LICENSE differs from its current build input",
             ),
             (
-                list(
-                    (
-                        original
-                        | {"assets/client/default.bundle": stale, "assets/client/default.sha256": swapped}
-                    ).items()
-                ),
-                "APK asset client/default.bundle differs from its current build input",
+                list((original | {"lib/arm64-v8a/libheiko_phone.so": bytes(header) + b"stale"}).items()),
+                "libheiko_phone.so differs from its build input",
             ),
             (
                 list((original | {"lib/x86_64/other.so": b"x"}).items()),

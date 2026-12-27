@@ -83,9 +83,7 @@ enum Command {
     Test(Box<TestArgs>),
     /// Write Luau type declarations
     Types(TypesArgs),
-    /// Pack a self-contained client layout with --out <file.bundle>
-    PackClient(PackClientArgs),
-    /// Render the configured packaged Luau root headlessly
+    /// Render the embedded Luau root headlessly
     CheckRoot,
 }
 
@@ -173,32 +171,12 @@ struct TestArgs {
     jobs: Option<usize>,
 
     /// Select and verify the root used for application screens
-    #[arg(long, value_name = "NATIVE|PACKAGED|FILE.BUNDLE")]
-    screen_root: Option<String>,
-
-    /// Require this contribution in an explicit bundle
-    #[arg(long, value_name = "ID", value_parser = parse_non_empty)]
-    screen_contribution: Option<String>,
+    #[arg(long, value_name = "NATIVE|PACKAGED", default_value = "packaged", value_parser = parse_screen_root)]
+    screen_root: ScreenRoot,
 
     /// Select desktop fixtures or a registry-free phone session
-    #[arg(long, value_name = "DESKTOP|PHONE", value_parser = parse_screen_platform)]
-    screen_platform: Option<ScreenPlatform>,
-}
-
-impl TestArgs {
-    fn validate(&self) -> Result<(), String> {
-        let has_explicit_bundle = self
-            .screen_root
-            .as_deref()
-            .is_some_and(|root| !matches!(root, "native" | "packaged"));
-        if self.screen_contribution.is_some() && !has_explicit_bundle {
-            return Err(
-                "--screen-contribution requires an explicit screen bundle"
-                    .to_owned(),
-            );
-        }
-        Ok(())
-    }
+    #[arg(long, value_name = "DESKTOP|PHONE", default_value = "desktop", value_parser = parse_screen_platform)]
+    screen_platform: ScreenPlatform,
 }
 
 #[derive(Debug, clap::Args)]
@@ -206,16 +184,6 @@ struct TypesArgs {
     /// Write declarations to a file instead of stdout
     #[arg(long, value_name = "PATH")]
     out: Option<PathBuf>,
-}
-
-#[derive(Debug, clap::Args)]
-struct PackClientArgs {
-    /// Package folder to pack
-    folder: PathBuf,
-
-    /// Output bundle path (<file.bundle>)
-    #[arg(long, value_name = "FILE.BUNDLE", value_parser = parse_bundle_path)]
-    out: PathBuf,
 }
 
 fn parse_positive_u64(raw: &str) -> Result<u64, String> {
@@ -238,11 +206,12 @@ fn parse_timeout(raw: &str) -> Result<Duration, String> {
         .map_err(|_| "takes a number of seconds, at least 1".to_owned())
 }
 
-fn parse_non_empty(raw: &str) -> Result<String, String> {
-    if raw.is_empty() {
-        return Err("must not be empty".to_owned());
+fn parse_screen_root(raw: &str) -> Result<ScreenRoot, String> {
+    match raw {
+        "packaged" => Ok(ScreenRoot::Automatic),
+        "native" => Ok(ScreenRoot::Native),
+        _ => Err("takes native or packaged".to_owned()),
     }
-    Ok(raw.to_owned())
 }
 
 fn parse_screen_platform(raw: &str) -> Result<ScreenPlatform, String> {
@@ -250,15 +219,6 @@ fn parse_screen_platform(raw: &str) -> Result<ScreenPlatform, String> {
         "desktop" => Ok(ScreenPlatform::Desktop),
         "phone" => Ok(ScreenPlatform::Phone),
         _ => Err("takes desktop or phone".to_owned()),
-    }
-}
-
-fn parse_bundle_path(raw: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(raw);
-    if path.extension().is_some_and(|ext| ext == "bundle") {
-        Ok(path)
-    } else {
-        Err("must end in .bundle".to_owned())
     }
 }
 
@@ -276,15 +236,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let mut cmd = cli_command();
-    let matches = cmd.try_get_matches_from_mut(itr)?;
-    let cli = Cli::from_arg_matches(&matches)?;
-    if let Command::Test(ref test_args) = cli.command
-        && let Err(msg) = test_args.validate()
-    {
-        return Err(cmd.error(clap::error::ErrorKind::ArgumentConflict, msg));
-    }
-    Ok(cli)
+    Cli::from_arg_matches(&cli_command().try_get_matches_from(itr)?)
 }
 
 fn main() -> ExitCode {
@@ -293,12 +245,6 @@ fn main() -> ExitCode {
         Err(error) => error.exit(),
     };
     match cli.command {
-        Command::PackClient(_) => {
-            eprintln!(
-                "heiko-plugin: pack-client is removed (the Luau UI is embedded directly)"
-            );
-            ExitCode::FAILURE
-        }
         Command::CheckRoot => match packaged_root::check()
             .map(|digest| println!("Rendered packaged Luau root {digest}"))
         {
@@ -374,9 +320,7 @@ fn main() -> ExitCode {
                     }
                     wait_for_change(&digests, &args.folders, &here);
                 },
-                Command::PackClient(_)
-                | Command::CheckRoot
-                | Command::Types(_) => unreachable!(),
+                Command::CheckRoot | Command::Types(_) => unreachable!(),
             };
             if all {
                 ExitCode::SUCCESS
@@ -615,28 +559,11 @@ fn print_summary(summary: &packages::Summary) {
     }
 }
 
-fn screen_profile(asked: &TestArgs) -> Result<ScreenProfile, String> {
-    let root = match asked.screen_root.as_deref() {
-        None | Some("packaged") => ScreenRoot::Automatic,
-        Some("native") => ScreenRoot::Native,
-        Some(other) => {
-            return Err(format!("unsupported screen root {other:?}"));
-        }
-    };
-    Ok(ScreenProfile {
-        root,
-        platform: asked.screen_platform.unwrap_or_default(),
-    })
-}
-
 /// `test`: whether every package loads and passes.
 async fn test(asked: &TestArgs, packages: Vec<Package>) -> bool {
-    let profile = match screen_profile(asked) {
-        Ok(profile) => profile,
-        Err(error) => {
-            eprintln!("heiko-plugin: {error}");
-            return false;
-        }
+    let profile = ScreenProfile {
+        root: asked.screen_root,
+        platform: asked.screen_platform,
     };
     let mut all = true;
     let mut found = Vec::new();
@@ -882,16 +809,9 @@ mod tests {
             &["test", "--timeout", "0"],
             &["test", "--seed", "not-a-num"],
             &["test", "--jobs", "0"],
-            &["test", "--screen-contribution", "x"],
-            &[
-                "test",
-                "--screen-root",
-                "native",
-                "--screen-contribution",
-                "x",
-            ],
+            &["test", "--screen-root", "missing.bundle"],
+            &["test", "--screen-platform", "tablet"],
             &["check", "--screen-root", "native"],
-            &["pack-client", ".", "--out", "not-a-bundle.txt"],
             &["check-root", "extra"],
         ] {
             let err = parse(bad).unwrap_err();

@@ -144,7 +144,7 @@ pub(crate) fn ensure_plugins_installed() {
 }
 
 /// Selects the application root for each new test window.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenRoot {
     #[default]
     Automatic,

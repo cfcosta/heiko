@@ -6,7 +6,6 @@
   git,
   heikoBin,
   pluginBundle,
-  clientBundle,
   icon,
 }:
 
@@ -52,14 +51,12 @@ runCommand "heiko-app-${heikoBin.version}"
     done
     png2icns "$bundle/Resources/Heiko.icns" heiko-*.png
     ln -s "${pluginBundle}" "$bundle/Resources/plugins"
-    ln -s "${clientBundle}" "$bundle/Resources/client"
 
     # Keep the Rust executable in the bundle so AppKit sees its metadata.
     install -m755 "${heikoBin}/libexec/heiko" "$bundle/MacOS/heiko"
     wrapProgram "$bundle/MacOS/heiko" \
       --prefix PATH : "${git}/bin" \
-      --set-default HEIKO_PLUGINS_DIR "$bundle/Resources/plugins" \
-      --set-default HEIKO_CLIENT_BUNDLE "$bundle/Resources/client/default.bundle"
+      --set-default HEIKO_PLUGINS_DIR "$bundle/Resources/plugins"
 
     test -s "$bundle/Resources/Heiko.icns"
     test -f "$bundle/Resources/plugins/built-in.toml"

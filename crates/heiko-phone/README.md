@@ -38,11 +38,8 @@ Android boots the bundled Luau root by default:
 adb shell am start -n dev.cfcosta.heiko/.HeikoActivity
 ```
 
-The bundled package can render before pairing. Android loads it from
-`assets/client/default.bundle` and verifies it against
-`assets/client/default.sha256`. If the bundle fails to load, Android falls back
-to recovery mode (`mode=recovery`), keeping the native pairing and recovery
-controls available.
+The Luau modules are embedded in `libheiko_phone.so` and can render
+before pairing. The APK ships no separate client archive.
 
 A paired computer can publish a phone-compatible client release. The phone
 downloads and checks the archive, then applies the approved follow or pin
@@ -90,13 +87,11 @@ committed so builds install over each other. Never sign a release with it.
 Run the phone presentation tests on the desktop:
 
 ```sh
-nix develop -c cargo nextest run --locked --cargo-profile release-tests -p heiko-phone \
-    -E 'test(client_phone_vm_boots_and_recovers_offline) | test(client_release_activate_registers_a_project_page) | test(client_android_bundle_asset_reader)'
+nix develop -c cargo nextest run --locked --cargo-profile ci-tests -p heiko-phone
 ```
 
-These tests start the Luau root in a process with an empty plugin registry,
-restore an approved project page offline, and reject a missing digest or
-unreadable bundle. The same crate also tests decoding QR codes. Inspect a
+The phone tests cover booting the embedded client without APK assets
+and decoding QR codes. Inspect a
 built APK with `bash scripts/check-android-client-bundle.sh`. Android keyboard,
 activity lifecycle and startup timing require a device run. [Device test tracker](https://github.com/cfcosta/heiko/issues/252).
 
