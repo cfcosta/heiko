@@ -1010,6 +1010,46 @@ mod tests {
         assert_eq!(phone.last_alert(), Some(("Sync", "Offline")));
     }
 
+    #[test]
+    fn phone_applies_computer_plugin_state_without_loading_the_plugin() {
+        use heiko_ui_state::{
+            view::RunView,
+            workspace::headless::HeadlessWorkspace,
+        };
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        let mut bare = HeadlessWorkspace::new(
+            phone.shell.with_workspace(HeadlessWorkspace::replica),
+        );
+        let id = heiko_agent::tool::RunId("one".into());
+        let view = RunView::new(id.clone(), "chat", "coder", "model");
+        let expected = serde_json::json!({"issue":"ISS-9"});
+        let plugin = "only-installed-on-computer";
+        for state in [Some(expected.clone()), None] {
+            if state.is_some() {
+                let add =
+                    RemoteOut::Host(HostUpdate::Run(Box::new(view.clone())));
+                phone.apply_remote_out(add.clone());
+                bare.apply_remote(add, 1);
+            }
+            let out = RemoteOut::Host(HostUpdate::PluginFolded {
+                run: id.clone(),
+                plugin: plugin.into(),
+                state: state.clone().map(Into::into),
+                effects: Vec::new(),
+            });
+            phone.apply_remote_out(out.clone());
+            bare.apply_remote(out, 2);
+            let read = |ws: &HeadlessWorkspace| {
+                ws.synced.runs[0]
+                    .plugin_states
+                    .get(plugin)
+                    .map(|v| v.json().clone())
+            };
+            assert_eq!(phone.shell.with_workspace(read), state);
+            assert_eq!(read(&bare), state);
+        }
+    }
+
     /// The Rune phone adapter reaches the shared replica reducer (#86): fed
     /// the same remote outputs, it ends with the same replica, the same
     /// anti-entropy requests, and the same reconcile in progress as a bare

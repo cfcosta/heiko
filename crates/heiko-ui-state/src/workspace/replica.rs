@@ -87,7 +87,9 @@ impl HeadlessWorkspace {
     pub fn apply_remote(&mut self, out: RemoteOut, now: u64) -> RemoteApplied {
         match out {
             RemoteOut::Host(update) => RemoteApplied {
-                events: self.apply(&update, now).events,
+                events: self
+                    .apply_as(super::ReplicaRole::Phone, &update, now)
+                    .events,
                 ..RemoteApplied::of(ReplicaOutcome::Applied)
             },
             RemoteOut::RestoreReplica(replica) => RemoteApplied {

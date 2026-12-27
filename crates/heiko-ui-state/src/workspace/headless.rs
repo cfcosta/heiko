@@ -825,6 +825,16 @@ impl HeadlessWorkspace {
 
     /// Applies what the host sent, at `now` on this device's clock.
     pub fn apply(&mut self, update: &HostUpdate, now: u64) -> Applied {
+        self.apply_as(super::ReplicaRole::Computer, update, now)
+    }
+
+    /// Phones receive the computer's plugin results through the same reducer.
+    pub fn apply_as(
+        &mut self,
+        role: super::ReplicaRole,
+        update: &HostUpdate,
+        now: u64,
+    ) -> Applied {
         if let Some(session) = &mut self.merkle_session
             && !matches!(
                 update,
@@ -844,7 +854,8 @@ impl HeadlessWorkspace {
             session.live_stream_mutated = true;
         }
         let known_runs = self.synced.runs.len();
-        let out = self.synced.apply_update(
+        let out = self.synced.apply_as(
+            role,
             &mut self.flows,
             &mut self.hlc,
             now,

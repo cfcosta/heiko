@@ -101,6 +101,17 @@ impl Synced {
         now: u64,
         update: &HostUpdate,
     ) -> AppliedUpdate {
+        self.apply_as(ReplicaRole::Computer, flows, hlc, now, update)
+    }
+
+    pub(super) fn apply_as(
+        &mut self,
+        role: ReplicaRole,
+        flows: &mut RunFlows,
+        hlc: &mut HlcClock,
+        now: u64,
+        update: &HostUpdate,
+    ) -> AppliedUpdate {
         let is_streaming_delta = matches!(
             update,
             HostUpdate::Event(event) if is_streaming_delta(event)
@@ -116,7 +127,7 @@ impl Synced {
             crdt: &mut self.crdt,
             hlc,
             now,
-            role: ReplicaRole::Computer,
+            role,
         }
         .apply_update(update);
         if !is_streaming_delta {

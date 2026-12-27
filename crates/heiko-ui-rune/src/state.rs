@@ -703,7 +703,13 @@ impl RuneShellState {
             self.edit_buffers
                 .synced_mut(SyncedField::SetupFirstTask)
                 .push_to_workspace(|v| ws.edit_first_task(v));
-            let applied = ws.apply(update, now_nanos);
+            use heiko_ui_state::workspace::ReplicaRole;
+            let role = if self.remote_connection.is_some() {
+                ReplicaRole::Phone
+            } else {
+                ReplicaRole::Computer
+            };
+            let applied = ws.apply_as(role, update, now_nanos);
             (applied.events, applied.mirror_updates)
         };
         match update {
