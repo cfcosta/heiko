@@ -51,7 +51,7 @@ is newly signed in.
 ## How it fits
 
 It builds on `heiko-agent`, `heiko-ai`, `heiko-store`, `heiko-crdt`,
-`heiko-remote`, `heiko-sub-agents`, `heiko-ui-data`, `heiko-ui-plugin`, and
+`heiko-remote`, `heiko-ui-data`, `heiko-ui-plugin`, and
 `heiko-ui-state`. It depends on no concrete plugin crate and no UI toolkit:
 the composition root (`crates/heiko`) installs `heiko-plugins` with every
 plugin's host half into `heiko_ui_state::plugins`, and `heiko-ui` talks to

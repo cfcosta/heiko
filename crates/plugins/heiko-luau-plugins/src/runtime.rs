@@ -1202,15 +1202,6 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             s if s == heiko_ui_plugin::notify::NOTIFY.name() => {
                 (!declaration.hooks.notify).then_some("a `notify` hook")
             }
-            s if s
-                == heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY
-                    .name() =>
-            {
-                declaration
-                    .sub_agent_policy
-                    .is_none()
-                    .then_some("a `sub_agent_policy` table")
-            }
             _ => {
                 return Err(format!(
                     "{entry}: `fills` names `{slot}`; a plugin may fill {}",

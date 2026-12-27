@@ -22,12 +22,10 @@ use std::{
 
 use heiko_agent::{
     agent::Agent,
-    error::ToolError,
-    plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
+    plugin::Plugin,
     tool::{AgentTool, RunId, ToolCtx},
 };
 use heiko_ai::message::InputBlock;
-use heiko_sub_agents::{ChildFuture, ChildModel, Ending, SubAgents};
 use heiko_testing::{
     block_on_io,
     files::copy_dir_all,
@@ -35,23 +33,17 @@ use heiko_testing::{
     scripted::ScriptedModel,
 };
 use heiko_tools::{path::Root, plugin::CodingTools};
-use heiko_ui_plugin::{
-    RunKind,
-    vcs::{self, Link, SpawnNotes, Vcs as _},
-};
+use heiko_ui_plugin::vcs::{self, Link};
 use heiko_vcs::{
     CheckoutRepo,
     Head,
     Identity,
     JjEnv,
-    JjRunWorkspace,
-    JjVcs,
     RunWorkspace,
     Vcs,
     VcsPlugin,
 };
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 
 /// A run's workspace as the kernel holds it.
 pub type Workspace = Arc<dyn vcs::RunWorkspace>;
@@ -183,18 +175,7 @@ pub fn coder(llm: ScriptedModel, workspace: &RunWorkspace, vcs: bool) -> Agent {
     agent.plugin(workspace.clone())
 }
 
-/// A chat's workspace `name` in `checkout`, as the kernel asks it: what
-/// a test's caller of `spawn` works in.
-pub fn caller_in(checkout: &CheckoutRepo, name: &str) -> Workspace {
-    let workspace = JjRunWorkspace::new(
-        checkout.clone().into(),
-        name,
-        RunKind::Chat,
-        Identity::default(),
-    )
-    .unwrap();
-    Arc::new(workspace)
-}
+
 
 /// The coding agent on `workspace`, with the VCS's parts after the
 /// coding tools, as the host builds a run.
@@ -209,81 +190,6 @@ pub fn coder_in(
         .agent_plugins()
         .into_iter()
         .fold(agent, Agent::boxed_plugin)
-}
-
-/// What jj says in `spawn`'s description.
-pub fn notes() -> SpawnNotes {
-    JjVcs {
-        identity: Identity::default(),
-    }
-    .spawn_notes()
-}
-
-/// A sub-agent factory that builds its agent at once, as `Spawn` takes
-/// one: a future that is ready.
-pub fn ready_child(
-    child: impl Fn(Workspace, &ChildModel) -> Result<Agent, ToolError>
-    + Send
-    + Sync
-    + 'static,
-) -> impl Fn(Workspace, &ChildModel) -> ChildFuture + Send + Sync + 'static {
-    move |workspace, model| {
-        Box::pin(std::future::ready(child(workspace, model)))
-    }
-}
-
-/// Keeps the id of the run it starts in: what a test knows a
-/// sub-agent's run by.
-#[derive(Clone, Default)]
-pub struct RunOf(Arc<std::sync::Mutex<Option<RunId>>>);
-
-impl RunOf {
-    /// The run it started in, once it has.
-    pub fn run(&self) -> Option<RunId> {
-        self.0.lock().unwrap().clone()
-    }
-
-    /// The run it started in, waiting for it to start: within ten
-    /// seconds, or the test fails.
-    pub async fn started(&self) -> RunId {
-        for _ in 0..1000 {
-            if let Some(run) = self.run() {
-                return run;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the sub-agent never started")
-    }
-}
-
-#[async_trait::async_trait]
-impl Plugin for RunOf {
-    fn name(&self) -> &str {
-        "test-run-of"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        *self.0.lock().unwrap() = Some(ctx.run.clone());
-        Ok(Box::new(()))
-    }
-}
-
-/// Sub-agents whose endings come out of the receiver as they end, once
-/// their work is checked: what the host hears, to land them.
-pub fn heard_sub_agents()
--> (SubAgents, mpsc::UnboundedReceiver<(RunId, Ending)>) {
-    let (sender, ends) = mpsc::unbounded_channel();
-    let agents = SubAgents::new(
-        None,
-        Some(Arc::new(move |run: &RunId, ending: &Ending| {
-            let _ = sender.send((run.clone(), ending.clone()));
-        })),
-    );
-    (agents, ends)
 }
 
 /// The turn links among a run's records, with their sequence numbers.

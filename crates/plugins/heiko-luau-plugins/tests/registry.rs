@@ -346,26 +346,20 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 const TITLES: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin {
-  fills = { "heiko.title", "heiko.sub-agent-policy" },
+  fills = { "heiko.title" },
   title = function(run, model, env)
     return "Asked: " .. run.task
   end,
-  sub_agent_policy = { max_running = 2 },
 }
 "#;
 
-/// A plugin that fills slots waits for the person, as any new reach does;
-/// once allowed, heiko's stand-ins ask it: a run's title from its `title`,
-/// cut to a title's length, and the sub-agent policy config it declares.
-/// Before, they answer as an empty filler would.
 #[test]
-fn a_plugin_fills_the_title_and_sub_agent_policy_slots() {
-    use heiko_luau_plugins::slots::{LuauSubAgentPolicy, LuauTitle};
-    use heiko_ui_plugin::{sub_agent_policy::SubAgentPolicy, title::Title};
+fn a_plugin_title_is_bounded_by_the_slot() {
+    use heiko_luau_plugins::slots::LuauTitle;
+    use heiko_ui_plugin::title::Title;
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path());
     let title = LuauTitle(registry.clone());
-    let sub_agent = LuauSubAgentPolicy(registry.clone());
     let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
@@ -376,7 +370,6 @@ fn a_plugin_fills_the_title_and_sub_agent_policy_slots() {
     let long = "x".repeat(100);
     let written = block_on_io(title.write(&long, "m")).unwrap().unwrap();
     assert_eq!(written.chars().count(), heiko_ui_plugin::title::MAX_CHARS);
-    assert_eq!(sub_agent.config().max_running, 2);
 }
 
 const TITLE_CHOICES: [&str; 2] = ["alpha", "beta"];
@@ -386,9 +379,8 @@ fn title_package(name: &str, revision: &str) -> String {
         r#"
 local h = require("heiko")
 return h.plugin {{
-    fills = {{ "heiko.title", "heiko.sub-agent-policy" }},
+    fills = {{ "heiko.title" }},
     title = function(run) return "{name}{revision}: " .. run.task end,
-    sub_agent_policy = {{ max_running = 2 }},
 }}
 "#
     )
@@ -462,10 +454,7 @@ fn check_title_policy(
 }
 
 #[test]
-fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
-    use heiko_luau_plugins::slots::LuauSubAgentPolicy;
-    use heiko_ui_plugin::sub_agent_policy::SubAgentPolicy;
-
+fn title_policy_choice_keeps_both_packages_active() {
     let home = tempfile::tempdir().unwrap();
     let (repo, trunk) = title_checkout(
         &home.path().join("versions"),
@@ -476,23 +465,9 @@ fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
     block_on_io(registry.reload(&repo, &trunk));
     let all = [("alpha", "alpha"), ("beta", "beta")];
     check_title_policy(&registry, &all, None);
-    let sub_agent = LuauSubAgentPolicy(registry.clone());
-    let config = sub_agent.config();
     for preferred in [Some("beta"), Some("alpha"), None] {
         registry.set_title_policy(preferred.map(str::to_owned));
         check_title_policy(&registry, &all, preferred);
-        assert_eq!(sub_agent.config(), config);
-        assert_eq!(
-            registry
-                .filler_now(
-                    heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY.name()
-                )
-                .unwrap()
-                .loaded
-                .declaration
-                .name,
-            "alpha",
-        );
     }
     registry.set_title_policy(Some("beta".into()));
     block_on_io(registry.reload(&repo, &trunk));

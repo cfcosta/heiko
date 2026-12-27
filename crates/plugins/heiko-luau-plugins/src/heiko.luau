@@ -1344,7 +1344,6 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			}
 			else json.null,
 		fills = plugin.fills or array({}),
-		sub_agent_policy = plugin.sub_agent_policy or nil,
 		forge = if plugin.forge then heiko._forge(plugin.forge) else json.null,
 		nav = if nav ~= nil
 			then {

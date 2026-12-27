@@ -60,14 +60,6 @@ mod snapshot;
 #[cfg(feature = "host")]
 mod snapshot_config_model;
 #[cfg(feature = "host")]
-mod sub_agent_finalization;
-#[cfg(feature = "host")]
-mod sub_agent_model;
-#[cfg(feature = "host")]
-mod sub_agent_restart;
-#[cfg(feature = "host")]
-mod sub_agents;
-#[cfg(feature = "host")]
 mod sweep;
 #[cfg(feature = "host")]
 mod tools;

@@ -32,7 +32,6 @@ heiko/
 │   │                        # Backend a Store is, with no database driver
 │   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations, and the
 │   │                        # `heiko-sqlite` plugin (`heiko.store`, optional `plugin` feature)
-│   ├── heiko-sub-agents/    # sub-agent spawning and coordination
 │   ├── heiko-terminal/      # libghostty-vt terminal parser, plain text, styled snapshots;
 │   │                        # no heiko deps
 │   ├── heiko-terminal-pty/  # PTY command runner built on heiko-terminal

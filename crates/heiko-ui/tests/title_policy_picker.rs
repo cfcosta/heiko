@@ -10,7 +10,6 @@ use heiko_luau_plugins::{
 use heiko_ui::host::Host;
 use heiko_ui_plugin::{
     Registry,
-    sub_agent_policy::SUB_AGENT_POLICY,
     title::{LUAU_TITLE_POLICY, TITLE, TitlePolicy},
     vcs::VCS,
 };
@@ -119,9 +118,8 @@ fn exercise(dir: &Path) {
                     format!("{name}/src/plugin.luau"),
                     format!(
                         r#"return require("heiko").plugin {{
-                fills = {{ "heiko.title", "heiko.sub-agent-policy" }},
+                fills = {{ "heiko.title" }},
                 title = function(run) return "{name}: " .. run.task end,
-                sub_agent_policy = {{ max_running = 2 }},
             }}"#
                     ),
                 ),
@@ -142,10 +140,7 @@ fn exercise(dir: &Path) {
     let unaffected = {
         let slots = host.slots();
         let slots = slots.lock().unwrap();
-        (
-            slots.filler(VCS.name()),
-            slots.get(&SUB_AGENT_POLICY).unwrap().config(),
-        )
+        slots.filler(VCS.name())
     };
     let choose_beta = click(
         &host,
@@ -206,13 +201,7 @@ fn exercise(dir: &Path) {
     {
         let slots = host.slots();
         let slots = slots.lock().unwrap();
-        assert_eq!(
-            (
-                slots.filler(VCS.name()),
-                slots.get(&SUB_AGENT_POLICY).unwrap().config()
-            ),
-            unaffected
-        );
+        assert_eq!(slots.filler(VCS.name()), unaffected);
     }
     let reset = click(
         &host,
