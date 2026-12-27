@@ -81,14 +81,6 @@ pub enum DesktopAction {
     OpenUrl(String),
     RevealPath(PathBuf),
     OpenPath(PathBuf),
-    OpenInEditor {
-        dir: PathBuf,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        file: Option<PathBuf>,
-    },
-    OpenTerminal {
-        dir: PathBuf,
-    },
 }
 
 /// On-demand view of a waiting run in the Inbox, computed from `HeadlessWorkspace`.

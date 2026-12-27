@@ -1036,7 +1036,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
 {
     let mut m = PrShippingMachine::new();
-    let project = m.host().block_on(m.host().project_of_run(&m.run)).unwrap();
+    let project = m.host().project_of("api").unwrap();
 
     // Run 1 commits in local-only `notes` and ships.
     commit_file(&mut m, 2, "r1.txt", "run1\n");
@@ -1234,10 +1234,7 @@ fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     let jj = std::env::var("HEIKO_TEST_JJ").unwrap_or_else(|_| "jj".into());
     let api_checkout = common::checkout(m.host(), "api");
     let workspaces = api_checkout.blocking().workspaces().unwrap();
-    let ws = workspaces
-        .iter()
-        .find(|w| !w.starts_with("heiko-megamerge-"))
-        .expect("run workspace exists");
+    let ws = workspaces.first().expect("run workspace exists");
     let api_ws_dir = api_checkout.blocking().workspace_dir(ws);
     let head_before = api_checkout
         .blocking()

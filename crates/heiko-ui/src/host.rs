@@ -283,14 +283,6 @@ pub struct Host {
     /// Each repository's own locks, forecast counter, and sub-agents, by id
     /// (ADR 0028).
     repo_states: Mutex<HashMap<RepoId, Arc<RepoState>>>,
-    /// Per-project megamerge workspace orchestration state (ADR 0078).
-    project_states: Mutex<HashMap<ProjectId, Arc<megamerge::ProjectState>>>,
-    /// Wakes the background coalescing megamerge refresh worker in [`Host::drive`].
-    megamerge_wanted: Arc<tokio::sync::Notify>,
-    /// Broadcasts authoritative [`ProjectWorkspaceSnapshot`]s to attached loops.
-    megamerge_tx: tokio::sync::broadcast::Sender<
-        heiko_ui_state::project_workspace::ProjectWorkspaceSnapshot,
-    >,
     /// Runs/workspaces with new commits awaiting a coalesced keep-pushing pass
     /// (issue #33).
     keep_push_dirty: Arc<Mutex<pull_request::KeepPushDirty>>,
@@ -401,8 +393,6 @@ mod instructions;
 mod issues;
 mod landing;
 mod lanes;
-mod megamerge;
-pub mod megamerge_coordinator;
 mod onboarding;
 mod pull_request;
 pub mod queue;
@@ -422,7 +412,7 @@ pub use self::{
         drive_host_channels,
         hydrate_workspace,
     },
-    config::{HostConfig, megamerge_workspace_name},
+    config::HostConfig,
     driver::{HostChannels, HostEventsTx, HostOut},
     forecast::RepoForecast,
     history::history,
@@ -687,7 +677,6 @@ impl Host {
         }));
         let plugin_jobs =
             Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
-        let (megamerge_tx, _) = tokio::sync::broadcast::channel(128);
         let (pr_update_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
@@ -724,9 +713,6 @@ impl Host {
             replica_id,
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
-            project_states: Mutex::default(),
-            megamerge_wanted: Arc::default(),
-            megamerge_tx,
             keep_push_dirty: Arc::default(),
             keep_push_wanted: Arc::default(),
             pr_update_tx,
@@ -964,18 +950,7 @@ impl Host {
             rt.close_ui(run);
             self.unshown_count
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-            let states = self.project_states.lock().expect("not poisoned");
-            for st in states.values() {
-                let mut qr = st.queued_route.lock().expect("not poisoned");
-                if qr.clear_if_target(run) {
-                    *st.last_notice.lock().expect("not poisoned") = Some(
-                        "Target run closed before queued changes applied; your changes remain in Workspace."
-                            .to_owned(),
-                    );
-                }
-            }
         }
-        self.notify_all_project_megamerges();
         Ok(())
     }
 
@@ -1079,95 +1054,6 @@ impl Host {
     /// The directory holding per-run project workspaces (`<data>/runs`).
     pub(super) fn runs_dir(&self) -> PathBuf {
         self.config.runs_dir()
-    }
-
-    /// The interactive directory `Open terminal` and `Open in editor`
-    /// target for `project`'s always-on megamerge workspace (ADR 0078 §1):
-    /// `<data>/projects/<id>/workspace/<repo>` for a 1-repository project,
-    /// `<data>/projects/<id>/workspace` when 2+ active repositories are
-    /// listed, or `None` when `project` is unlisted or has 0 active
-    /// repositories.
-    pub fn project_interactive_dir(
-        &self,
-        project: &ProjectId,
-    ) -> Option<PathBuf> {
-        let repo_names: Vec<String> = {
-            let cat = self.catalog_state();
-            if !cat.list.lists(project) {
-                return None;
-            }
-            cat.list
-                .repos_of(project)
-                .into_iter()
-                .map(|listed| listed.name.clone())
-                .collect()
-        };
-        self.config.project_interactive_dir(project, &repo_names)
-    }
-
-    /// Active top-level (`RunKind::Root`) runs belonging to `project`, in
-    /// deterministic creation (`RunId`) order: runs stored as `Root` that
-    /// have not ended (`ending` is `None` in SQLite and in computed plugin
-    /// endings) and are not closed in `CatalogState.list.closed` (ADR 0078
-    /// §2).
-    pub async fn active_project_root_runs(
-        &self,
-        project: &ProjectId,
-    ) -> anyhow::Result<Vec<RunId>> {
-        if project.as_str().is_empty() {
-            return Ok(Vec::new());
-        }
-        let (closed, repo_projects, listed): (
-            HashSet<String>,
-            HashMap<RepoId, ProjectId>,
-            HashSet<String>,
-        ) = {
-            let cat = self.catalog_state();
-            let closed = cat.list.closed.iter().cloned().collect();
-            let mut repo_projects = HashMap::new();
-            for proj in &cat.list.projects {
-                for repo_id in &proj.repos {
-                    repo_projects.insert(repo_id.clone(), proj.id.clone());
-                }
-            }
-            let listed =
-                cat.repos.iter().map(|slot| slot.id.0.to_string()).collect();
-            (closed, repo_projects, listed)
-        };
-        let tags = stored_tags(&self.store).await?;
-        let computed_endings = endings(&self.store, Some(&listed)).await?;
-        let records = self.store.retained_runs().await?;
-        let mut active = Vec::new();
-        for record in records {
-            if record.kind != RunKind::Root
-                || record.ending.is_some()
-                || computed_endings.contains_key(&record.id)
-                || closed.contains(&record.id)
-            {
-                continue;
-            }
-            let run_id = RunId(record.id.as_str().into());
-            let belongs = match tags.get(&record.id) {
-                Some(tag) if !tag.project.as_str().is_empty() => {
-                    &tag.project == project
-                }
-                Some(tag) => tag
-                    .repos
-                    .first()
-                    .and_then(|repo_id| repo_projects.get(repo_id))
-                    .is_some_and(|owner| owner == project),
-                None => self
-                    .session_of(&run_id)
-                    .repo
-                    .as_deref()
-                    .and_then(|repo_name| self.project_of(repo_name))
-                    .is_some_and(|owner| &owner == project),
-            };
-            if belongs {
-                active.push(run_id);
-            }
-        }
-        Ok(active)
     }
 
     /// The workspace `run` works in, if it started in this session.
@@ -1462,9 +1348,6 @@ impl Host {
             let root = self.runs_dir().join(&name);
             Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
         };
-        if let Some(proj) = self.project_of(&repo.name) {
-            self.attach_root_commit_hook(&proj, workspace.as_ref());
-        }
         self.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
         // How the run's commands start: through what the plugins give
         // them, an environment. An agent's commands run only in its
@@ -1901,9 +1784,6 @@ impl Host {
             if !records.is_empty() {
                 view.restate(name, &records);
             }
-        }
-        if let Some(proj) = self.project_of(&repo.name) {
-            self.notify_project_megamerge(&proj);
         }
         Ok(view)
     }

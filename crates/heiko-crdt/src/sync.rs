@@ -1,4 +1,4 @@
-//! Stateless anti-entropy synchronization protocol (`heiko-remote` v4) built
+//! Stateless anti-entropy synchronization protocol (`heiko-remote`) built
 //! on canonical CBOR, optimal $\delta$-CRDT deltas, exactly-once intents, and
 //! interactive BLAKE3 Merkle reconciliation (ADR 0072).
 //!
@@ -84,7 +84,8 @@ pub enum MerkleVerifyError {
 }
 
 /// Wire protocol version for binary CBOR + delta-CRDT + Merkle sync.
-pub const PROTOCOL_VERSION: u32 = 5;
+/// Version 6 removes combined workspace commands and snapshots.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Which Class B host-derived [`MerkleMap`] domain a probe targets.
 #[derive(

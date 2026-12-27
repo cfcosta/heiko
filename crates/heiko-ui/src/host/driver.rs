@@ -33,16 +33,6 @@ pub enum HostOut {
     },
     /// A plugin asked to open a URL in the system browser (e.g., OAuth).
     OpenUrl(String),
-    /// The Workspace screen asked to open a local terminal at `dir` (ADR 0078 §1).
-    OpenTerminal {
-        dir: PathBuf,
-    },
-    /// The Workspace screen asked to open a local editor at `dir` (and optional
-    /// `file` or `.code-workspace`, ADR 0078 §1).
-    OpenInEditor {
-        dir: PathBuf,
-        file: Option<PathBuf>,
-    },
     /// A landing left conflicts on `main` (desktop may show an OS notice).
     ConflictsOnMain {
         main: RunId,
@@ -197,29 +187,6 @@ fn launch_failed(
             );
         }
         send_alert(out, "Could not start the run", error);
-    }
-}
-
-fn workspace_rejected(
-    project: heiko_ui_plugin::ProjectId,
-    operation: heiko_ui_state::project_workspace::WorkspaceOperation,
-    request: Option<String>,
-    title: &'static str,
-) -> impl FnOnce(String, &OutTx) + Send + 'static {
-    move |error, out| {
-        if let Some(request) = request {
-            send_update(
-                out,
-                HostUpdate::ProjectWorkspaceRejected {
-                    project,
-                    operation,
-                    request,
-                    error,
-                },
-            );
-        } else {
-            send_alert(out, title, error);
-        }
     }
 }
 
@@ -1204,7 +1171,6 @@ fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
             send_update(&out, HostUpdate::LandingFinished(record));
         }
         drain_all_in_background(&host_ref, &out);
-        host_ref.notify_all_project_megamerges();
         for slot in slots.iter().filter(|slot| slot.local.is_none()) {
             update_in_background(&host_ref, &slot.name, false, None, &out);
         }
@@ -1303,11 +1269,6 @@ impl Host {
                 }
             });
         }
-        super::megamerge::spawn_megamerge_workers(
-            &host,
-            &out_tx,
-            closed.clone(),
-        );
 
         // Forward live PullRequest broadcasts (partial merges, push errors,
         // keep-pushing updates) to attached UI loops (issues #3, #28, #33).
@@ -1544,31 +1505,8 @@ impl Host {
                         }
                         continue;
                     }
-                    if let RunEvent::RunEnd { run, .. } = &event {
+                    if let RunEvent::RunEnd { .. } = &event {
                         host_ref.catalog_changed();
-                        if !host_ref.is_sub_agent(run) {
-                            let run_for_mm = run.clone();
-                            let counted = host_ref.job();
-                            host_ref.spawn(async move |drainer| {
-                                let _counted = counted;
-                                if let Err(error) = drainer
-                                    .drain_queued_workspace_routes_for_run(
-                                        &run_for_mm,
-                                    )
-                                    .await
-                                {
-                                    eprintln!(
-                                        "heiko-ui: cannot drain queued Workspace route for {}: {error:#}",
-                                        run_for_mm.0
-                                    );
-                                }
-                                if let Some(proj) =
-                                    drainer.project_of_run(&run_for_mm).await
-                                {
-                                    drainer.notify_project_megamerge(&proj);
-                                }
-                            });
-                        }
                     }
                     if let RunEvent::TurnEnd { run, .. } = &event
                         && host_ref.keeps_pushing(run)
@@ -2265,55 +2203,6 @@ mod tests {
         let before = jobs();
         handle_workspace_event(&host, event, &out, None);
         assert_eq!(jobs(), before, "a rejected request is already answered");
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn project_workspace_rejections_are_scoped_and_mirrored() {
-        use heiko_ui_state::project_workspace::WorkspaceOperation;
-
-        let (_dir, host) = test_host();
-        let (out, mut rx) = out_channel(&host);
-        let project = heiko_ui_plugin::ProjectId("missing-project".into());
-        for (operation, event, expected_request) in [
-            (
-                WorkspaceOperation::Move,
-                WorkspaceEvent::MoveWorkspaceToRun {
-                    project: project.clone(),
-                    target_run: RunId("missing".into()),
-                    title: "Move edits".into(),
-                    request: Some("move-request".into()),
-                },
-                "move-request",
-            ),
-            (
-                WorkspaceOperation::Extract,
-                WorkspaceEvent::StartRunFromWorkspace {
-                    project: project.clone(),
-                    title: "Extract edits".into(),
-                    model: ModelChoice::default(),
-                    request: Some("extract-request".into()),
-                },
-                "extract-request",
-            ),
-        ] {
-            handle_workspace_event(&host, event, &out, None);
-            let HostOut::Update(update) = recv_out(&host, &mut rx) else {
-                panic!("missing host update");
-            };
-            let expected = HostUpdate::ProjectWorkspaceRejected {
-                project: project.clone(),
-                operation,
-                request: expected_request.into(),
-                error: "This project has no repositories".into(),
-            };
-            assert_eq!(update, expected);
-            let wire = crate::mirror::to_phones(&update).expect("phone feed");
-            assert_eq!(
-                heiko_crdt::canonical::decode::<HostUpdate>(&wire).unwrap(),
-                expected
-            );
-        }
         assert!(rx.try_recv().is_err());
     }
 

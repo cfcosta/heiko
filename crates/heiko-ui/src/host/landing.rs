@@ -433,9 +433,6 @@ impl Host {
         // committed `LANDING_RECORD`.
         let _ = repository.clear_landing_receipt(&intent.child_head).await;
         self.cut(LandingStep::Record)?;
-        if let Some(proj) = self.project_of_run(parent).await {
-            self.notify_project_megamerge(&proj);
-        }
         if intent.keep {
             return Ok(record);
         }
@@ -710,9 +707,6 @@ impl Host {
         // newly folded commits to its PR branches across all touched repos!
         if self.keeps_pushing(&parent) {
             let _ = self.push_later_commits(&parent).await;
-        }
-        if let Some(proj) = self.project_of_run(&parent).await {
-            self.notify_project_megamerge(&proj);
         }
         Ok(results)
     }
@@ -989,9 +983,6 @@ impl Host {
             return Ok(());
         }
         let onto = parent.map_or(Onto::Trunk, Onto::Run);
-        // Detach `child` from its project's megamerge parents BEFORE
-        // `repository.discard` runs `abandon_beyond` (ADR 0078 §3).
-        self.detach_run_from_project_megamerge(child, true).await?;
         let mut repositories = vec![home.repository().await?];
         for other in self.others_of(child, &home).await {
             repositories.push(other.repository().await?);

@@ -999,7 +999,6 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
             | HostUpdate::RootHeartbeat { .. }
-            | HostUpdate::ProjectWorkspaceFileDiff { .. }
     )
 }
 

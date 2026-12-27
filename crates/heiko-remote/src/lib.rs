@@ -8,7 +8,7 @@
 //!   fingerprint;
 //! - [`devices`]: the phones paired with the computer, their tokens, and
 //!   the host's durable executed-intent log;
-//! - [`wire`]: canonical binary CBOR frames on the socket (protocol v4);
+//! - [`wire`]: canonical binary CBOR frames on the socket;
 //! - [`feed`]: the numbered messages, scoped per host run, kept so a phone
 //!   that comes back gets what it missed, with no sockets in it;
 //! - [`outbox`]: the phone's durable requests and stable replica identity,

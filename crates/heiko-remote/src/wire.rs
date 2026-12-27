@@ -1,4 +1,4 @@
-//! What crosses the socket: binary CBOR frames (ADR 0072, protocol v4).
+//! What crosses the socket: binary CBOR frames (ADR 0072).
 //!
 //! A phone opens with [`Hello`]; the host answers with an [`Answer`].
 //! From then on the host sends [`Down`] frames and the phone [`Up`]

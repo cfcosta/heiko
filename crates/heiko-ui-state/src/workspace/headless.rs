@@ -43,7 +43,6 @@ use crate::{
     launch::{Launch, LaunchAsk, Launches},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
-    project_workspace::ProjectWorkspaceSnapshot,
     route::{Route, Tab},
     setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
@@ -744,7 +743,6 @@ impl HeadlessWorkspace {
                     .next()
                     .map(|project| project.id.clone())
             })
-            .or_else(|| self.synced.project_workspaces.keys().next().cloned())
     }
 
     /// Whether `run` belongs to the currently active project (or any project
@@ -841,7 +839,6 @@ impl HeadlessWorkspace {
                     | HostUpdate::PluginReply { .. }
                     | HostUpdate::Called { .. }
                     | HostUpdate::PluginFetched { .. }
-                    | HostUpdate::ProjectWorkspaceFileDiff { .. }
             )
         {
             session.live_stream_mutated = true;
@@ -1652,16 +1649,6 @@ impl HeadlessWorkspace {
     /// Opens or closes the switcher's menu.
     pub fn toggle_switcher(&mut self) {
         self.switcher_open = !self.switcher_open;
-    }
-
-    // Project workspace (ADR 0078).
-
-    /// Replicated workspace snapshot for `project`, if loaded.
-    pub fn project_workspace(
-        &self,
-        project: &ProjectId,
-    ) -> Option<&ProjectWorkspaceSnapshot> {
-        self.synced.project_workspaces.get(project)
     }
 
     // Onboarding.

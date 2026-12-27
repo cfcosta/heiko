@@ -123,42 +123,6 @@ impl HostConfig {
         self.shared_dir().join("runs")
     }
 
-    /// Where heiko-managed per-project state and megamerge workspaces live
-    /// (`<data>/projects`, ADR 0078).
-    pub fn projects_dir(&self) -> PathBuf {
-        self.shared_dir().join("projects")
-    }
-
-    /// heiko's directory for `project` (`<data>/projects/<project-id>`).
-    pub fn project_dir(&self, project: &ProjectId) -> PathBuf {
-        self.projects_dir().join(project.as_str())
-    }
-
-    /// The root directory of `project`'s always-on megamerge workspace
-    /// (`<data>/projects/<project-id>/workspace`, ADR 0078 §1).
-    pub fn project_workspace_dir(&self, project: &ProjectId) -> PathBuf {
-        self.project_dir(project).join("workspace")
-    }
-
-    /// The interactive directory `Open terminal` and `Open in editor`
-    /// target for `project` given its active `repo_names` (ADR 0078 §1):
-    /// - `None` when `repo_names` is empty (0-repository project);
-    /// - `Some(<workspace>/<repo>)` for a 1-repository project so tools,
-    ///   `.envrc`, VCS, and LSPs run directly at the repository root;
-    /// - `Some(<workspace>)` when `repo_names` mounts 2 or more
-    ///   repositories.
-    pub fn project_interactive_dir(
-        &self,
-        project: &ProjectId,
-        repo_names: &[String],
-    ) -> Option<PathBuf> {
-        match repo_names {
-            [] => None,
-            [only] => Some(self.project_workspace_dir(project).join(only)),
-            _ => Some(self.project_workspace_dir(project)),
-        }
-    }
-
     /// The checkout directory for the clone at `path`: its name and a
     /// hash of its full path, so two clones with one name get two
     /// checkouts. A repository of heiko's own, and a clone heiko made among
@@ -827,12 +791,6 @@ pub(super) async fn load_settings(
                 .set_default("coder", ModelChoice::new(model, Effort::Medium));
             settings
         })
-}
-
-/// Canonical jj workspace name for `project`'s always-on megamerge
-/// workspace (`heiko-megamerge-<project-id>`, ADR 0078 §1).
-pub fn megamerge_workspace_name(project: &ProjectId) -> String {
-    format!("heiko-megamerge-{}", project.as_str())
 }
 
 #[cfg(test)]

@@ -227,8 +227,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Ui(_)
         | HostUpdate::UiState(_)
         | HostUpdate::ClassADelta(_)
-        | HostUpdate::MerklePut { .. }
-        | HostUpdate::ProjectWorkspace(_) => true,
+        | HostUpdate::MerklePut { .. } => true,
 
         // Ephemeral UI notifications, transient RPC answers, or host-only
         // updates that do not mutate `PersistedReplica`:
@@ -248,9 +247,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PluginFetched { .. }
         | HostUpdate::Setup(_)
         | HostUpdate::MerkleReply { .. }
-        | HostUpdate::RootHeartbeat { .. }
-        | HostUpdate::ProjectWorkspaceRejected { .. }
-        | HostUpdate::ProjectWorkspaceFileDiff { .. } => false,
+        | HostUpdate::RootHeartbeat { .. } => false,
     }
 }
 

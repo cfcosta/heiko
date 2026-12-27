@@ -641,7 +641,7 @@ impl Host {
 
     /// Acquires lifecycle locks across `repo_ids` in deterministic sorted
     /// [`RepoId`] order (deduplicated) so concurrent multi-repository
-    /// operations (`sweep`, `land_all_atomic`, megamerge refreshes) never
+    /// operations (`sweep`, `land_all_atomic`) never
     /// AB/BA deadlock.
     pub(super) async fn lock_repos_sorted(
         &self,
@@ -816,9 +816,6 @@ impl Host {
         }
         let _ = (dir, id);
         self.show_project_of_repo(&name).await;
-        if let Some(proj) = self.project_of(&name) {
-            self.notify_project_megamerge(&proj);
-        }
         self.repo_entry(&name)
     }
 
@@ -1120,9 +1117,6 @@ impl Host {
         // Added into a project hidden before, it shows the project
         // again, for every interface too.
         self.show_project_of_repo(&name).await;
-        if let Some(proj) = self.project_of(&name) {
-            self.notify_project_megamerge(&proj);
-        }
         self.catalog_changed();
         let _ = (folder, id, repository);
         self.repo_entry(&name).map_err(NotAdded::Failed)
@@ -1160,9 +1154,6 @@ impl Host {
         };
         self.show_project_of_repo(name).await;
         self.save_list().await?;
-        if let Some(proj) = self.project_of(name) {
-            self.notify_project_megamerge(&proj);
-        }
         if self.slot(name).is_none()
             && let Some(listed) = self.listed(name)
         {
@@ -1267,11 +1258,6 @@ impl Host {
             },
         };
         let updated = repository.update(remote).await?;
-        if updated.changed()
-            && let Some(proj) = self.project_of(name)
-        {
-            self.notify_project_megamerge(&proj);
-        }
         Ok(updated)
     }
 
@@ -1572,32 +1558,22 @@ impl Host {
         name: &str,
         scope: Option<&heiko_ui_state::workspace::RepoOperation>,
     ) -> anyhow::Result<()> {
-        let old_project = {
-            let name = name.to_owned();
-            let scope = scope.cloned();
-            self.edit_project_list(move |list| {
-                if let Some(scope) = scope.as_ref() {
-                    anyhow::ensure!(
-                        list.admits_repo_operation(&name, scope),
-                        "Repository has changed"
-                    );
-                }
-                let old = list
-                    .project_of_named(&name)
-                    .map(|project| project.id.clone());
+        let name = name.to_owned();
+        let scope = scope.cloned();
+        self.edit_project_list(move |list| {
+            if let Some(scope) = scope.as_ref() {
                 anyhow::ensure!(
-                    list.remove_repo(&name),
-                    "No repository {name} to remove"
+                    list.admits_repo_operation(&name, scope),
+                    "Repository has changed"
                 );
-                Ok(old)
-            })
-            .await?
-        };
-        if let Some(proj) = old_project {
-            self.forget_repo_from_project_megamerge(&proj, name).await;
-            self.notify_project_megamerge(&proj);
-        }
-        Ok(())
+            }
+            anyhow::ensure!(
+                list.remove_repo(&name),
+                "No repository {name} to remove"
+            );
+            Ok(())
+        })
+        .await
     }
 
     /// Moves the repository `name` into the project `to`. The project it
@@ -1617,37 +1593,24 @@ impl Host {
         to: &ProjectId,
         scope: Option<&heiko_ui_state::workspace::RepoOperation>,
     ) -> anyhow::Result<()> {
-        let old_project = {
-            let name = name.to_owned();
-            let to = to.clone();
-            let scope = scope.cloned();
-            self.edit_project_list(move |list| {
-                if let Some(scope) = scope.as_ref() {
-                    anyhow::ensure!(
-                        list.admits_repo_operation(&name, scope)
-                            && list.admits_repo_destination(&to),
-                        "Repository or destination has changed"
-                    );
-                }
-                let old = list
-                    .project_of_named(&name)
-                    .map(|project| project.id.clone());
+        let name = name.to_owned();
+        let to = to.clone();
+        let scope = scope.cloned();
+        self.edit_project_list(move |list| {
+            if let Some(scope) = scope.as_ref() {
                 anyhow::ensure!(
-                    list.move_repo(&name, &to),
-                    "{name} cannot move there"
+                    list.admits_repo_operation(&name, scope)
+                        && list.admits_repo_destination(&to),
+                    "Repository or destination has changed"
                 );
-                Ok(old)
-            })
-            .await?
-        };
-        if let Some(old) = old_project
-            && &old != to
-        {
-            self.forget_repo_from_project_megamerge(&old, name).await;
-            self.notify_project_megamerge(&old);
-        }
-        self.notify_project_megamerge(to);
-        Ok(())
+            }
+            anyhow::ensure!(
+                list.move_repo(&name, &to),
+                "{name} cannot move there"
+            );
+            Ok(())
+        })
+        .await
     }
 
     /// Remembers which projects the sidebar shows open.

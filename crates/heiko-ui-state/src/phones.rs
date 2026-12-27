@@ -76,8 +76,6 @@ impl PhoneUp {
                         | PhoneEvent::DropViews(_)
                         | PhoneEvent::Picture { .. }
                         | PhoneEvent::PluginFetch { .. }
-                        | PhoneEvent::RefreshProjectWorkspace { .. }
-                        | PhoneEvent::LoadProjectWorkspaceFileDiff { .. }
                 )
         )
     }
@@ -208,14 +206,6 @@ mod tests {
         let local_events = [
             WorkspaceEvent::OpenProjects(vec!["heiko".into()]),
             WorkspaceEvent::Pair(crate::pairing::PairRequest::Scan),
-            WorkspaceEvent::OpenProjectTerminal {
-                project: "heiko".into(),
-                repo: None,
-            },
-            WorkspaceEvent::OpenProjectInEditor {
-                project: "heiko".into(),
-                file: None,
-            },
             WorkspaceEvent::AddLocalRepo {
                 request: "folder-pick".into(),
                 folder: "/tmp/folder".into(),

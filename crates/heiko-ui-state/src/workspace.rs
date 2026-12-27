@@ -250,7 +250,7 @@ macro_rules! define_workspace_events {
 
         /// The subset of [`WorkspaceEvent`]s that a paired phone may send to
         /// the host over the wire. Desktop-only events (`OpenProjects`,
-        /// `Pair`, `OpenProjectTerminal`, `OpenProjectInEditor`,
+        /// `Pair`,
         /// `AddLocalRepo`) are absent at compile time so they can neither be
         /// constructed nor CBOR-decoded on the phone boundary.
         #[derive(
@@ -556,96 +556,6 @@ define_workspace_events! {
         40 => MergePullRequest {
             0 => run: RunId,
         },
-        /// Exclude or re-include a top-level run from `project`'s workspace
-        /// (ADR 0078 §2).
-        41 => SetRunWorkspaceExcluded {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => run: RunId,
-            2 => excluded: bool,
-        },
-        /// Snapshot and refresh `project`'s workspace on route entry or focus
-        /// (ADR 0078 §3).
-        42 => RefreshProjectWorkspace {
-            0 => project: heiko_ui_plugin::ProjectId,
-        },
-        /// Fold all local edits in `project`'s workspace into a new commit on
-        /// `target_run` (or queue while `target_run` is mid-turn, ADR 0078 §4.2).
-        43 => MoveWorkspaceToRun {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => target_run: RunId,
-            2 => title: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            3 => request: Option<String>,
-        },
-        /// Cancel a queued `Move to run` patch before the target run's turn ends
-        /// (ADR 0078 §4.2).
-        44 => CancelQueuedWorkspaceRoute {
-            0 => project: heiko_ui_plugin::ProjectId,
-        },
-        /// Extract local edits from `project`'s workspace into a new top-level run
-        /// off `main` (ADR 0078 §4.3).
-        45 => StartRunFromWorkspace {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => title: String,
-            2 => model: ModelChoice,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            3 => request: Option<String>,
-        },
-        /// Fork `parent_run` with the local edits from `project`'s workspace when
-        /// those edits depend on `parent_run` (ADR 0078 §4.3).
-        46 => ForkRunFromWorkspaceDependency {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => parent_run: RunId,
-            2 => title: String,
-            3 => model: ModelChoice,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            4 => request: Option<String>,
-        },
-        /// Dismiss the sibling-dependency prompt in `project`'s workspace
-        /// (ADR 0078 §4.3).
-        47 => DismissWorkspaceDependency {
-            0 => project: heiko_ui_plugin::ProjectId,
-        },
-        /// Discard all uncommitted local edits above `project`'s workspace merge
-        /// (ADR 0078 §6), bound to `expected` when confirmed from the UI.
-        48 => DiscardWorkspaceEdits {
-            0 => project: heiko_ui_plugin::ProjectId,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => expected: Option<crate::project_workspace::WorkspaceDiscardScope>,
-        },
-        /// Fetch `origin` and rebase clean idle runs in `project`'s workspace onto
-        /// the updated `main` (ADR 0078 §4.1).
-        49 => UpdateProjectFromMain {
-            0 => project: heiko_ui_plugin::ProjectId,
-        },
-        /// Rebase and resolve a `main`-conflicted run in `project` (ADR 0078 §4.1).
-        50 => RebaseConflictedWorkspaceRun {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => run: RunId,
-        },
-        /// Resolve integration conflicts in `project`'s workspace with an agent
-        /// (ADR 0078 §5).
-        51 => ResolveWorkspaceConflictsWithAgent {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => model: ModelChoice,
-        },
-        /// Manually fold a resolved file (or an explicit markerless choice) into
-        /// `project`'s integrated workspace commit `M` without an agent.
-        52 => ApplyManualWorkspaceResolution {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => repo: String,
-            2 => path: String,
-            3 => choice: heiko_ui_plugin::vcs::ManualConflictChoice,
-        },
-        /// Load the full unified `FileDiff` for `(repo, path)` in `project`'s
-        /// combined workspace diff against `main` (ADR 0078 §6).
-        53 => LoadProjectWorkspaceFileDiff {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => repo: String,
-            2 => path: String,
-            #[serde(default)]
-            3 => diff_key: (String, String),
-        },
         /// Manually sync the live model catalogs across all signed-in providers,
         /// replacing cached catalogs on success and keeping the last cache offline.
         56 => RefreshModels,
@@ -676,18 +586,6 @@ define_workspace_events! {
         /// Handled on the phone, never sent up.
         #[serde(skip)]
         Pair(PairRequest),
-        /// Open a local terminal in `project`'s workspace directory (or a specific
-        /// repository subdirectory, ADR 0078 §1).
-        OpenProjectTerminal {
-            project: heiko_ui_plugin::ProjectId,
-            repo: Option<String>,
-        },
-        /// Open `project`'s workspace (and optional `(repo, path)` file) in the
-        /// person's local editor (ADR 0078 §1).
-        OpenProjectInEditor {
-            project: heiko_ui_plugin::ProjectId,
-            file: Option<(String, String)>,
-        },
         /// Adds a Git or Jujutsu folder selected on the host computer.
         AddLocalRepo {
             request: String,

@@ -1115,13 +1115,6 @@ impl RuneSession {
                         | heiko_ui_rune::DesktopAction::OpenPath(path) => {
                             path.display().to_string()
                         }
-                        heiko_ui_rune::DesktopAction::OpenInEditor {
-                            dir,
-                            file,
-                        } => file.unwrap_or(dir).display().to_string(),
-                        heiko_ui_rune::DesktopAction::OpenTerminal { dir } => {
-                            dir.display().to_string()
-                        }
                     })
                     .collect();
                 Ok(json!(urls))

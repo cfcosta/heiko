@@ -274,25 +274,6 @@ impl crate::host::FrontendEffects for ServeEffects {
         println!("heiko serve: open in browser: {url}");
     }
 
-    fn open_terminal(&mut self, dir: std::path::PathBuf) {
-        println!("heiko serve: open terminal: {}", dir.display());
-    }
-
-    fn open_in_editor(
-        &mut self,
-        dir: std::path::PathBuf,
-        file: Option<std::path::PathBuf>,
-    ) {
-        match file {
-            Some(f) => println!(
-                "heiko serve: open in editor: {} ({})",
-                f.display(),
-                dir.display()
-            ),
-            None => println!("heiko serve: open in editor: {}", dir.display()),
-        }
-    }
-
     fn conflicts_on_main(
         &mut self,
         main: heiko_agent::tool::RunId,

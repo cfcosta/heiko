@@ -21,7 +21,6 @@ use heiko_crdt::{
     sync::{Domain, MerklePutBatch, pack_merkle_puts},
 };
 use heiko_ui_plugin::{
-    ProjectId,
     UiState,
     wire::{Built, ViewKey},
 };
@@ -30,7 +29,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     catalog::Catalog,
     class_a::ClassAState,
-    project_workspace::ProjectWorkspaceSnapshot,
     pull_request::PullRequest,
     update::HostUpdate,
     view::{CodeState, Item, RunStatus, RunView},
@@ -133,7 +131,6 @@ const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_BRANCH_CODE: &[u8] = b"branch_code";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
-const KEY_PROJECT_WORKSPACES: &[u8] = b"project_workspaces";
 
 /// Strips computer-only plugin contributions from one `(key, built)` pair in
 /// place, matching [`crate::update::HostUpdate::for_phones`].
@@ -246,11 +243,6 @@ impl ClassBMerkle {
         insert_cbor(&mut catalog, KEY_BRANCH_CODE, &branch_code);
         insert_cbor(&mut catalog, KEY_QUERY_RESULT, &phone_synced.query_result);
         insert_cbor(&mut catalog, KEY_UI_STATE, &phone_synced.ui_state);
-        insert_cbor(
-            &mut catalog,
-            KEY_PROJECT_WORKSPACES,
-            &phone_synced.project_workspaces,
-        );
 
         let mut runs = MerkleMap::new();
         for run in &phone_synced.runs {
@@ -296,8 +288,6 @@ impl ClassBMerkle {
         let query_result: Option<Result<heiko_store::Table, String>> =
             decode_or_default(&self.catalog, KEY_QUERY_RESULT)?;
         let ui_state: UiState = decode_or_default(&self.catalog, KEY_UI_STATE)?;
-        let project_workspaces: BTreeMap<ProjectId, ProjectWorkspaceSnapshot> =
-            decode_or_default(&self.catalog, KEY_PROJECT_WORKSPACES)?;
 
         let mut metas: BTreeMap<RunId, (RunView, usize)> = BTreeMap::new();
         let mut items_by_run: BTreeMap<RunId, BTreeMap<usize, Item>> =
@@ -383,7 +373,6 @@ impl ClassBMerkle {
             query_result,
             ui_state,
             crdt,
-            project_workspaces,
         })
     }
 
@@ -595,7 +584,6 @@ struct CachedCatalogFields {
     branch_code: BTreeMap<(RunId, RunId), CodeState>,
     query_result: Option<Result<heiko_store::Table, String>>,
     raw_ui_state: UiState,
-    project_workspaces: BTreeMap<ProjectId, ProjectWorkspaceSnapshot>,
 }
 
 #[derive(Debug, Clone)]
@@ -769,16 +757,6 @@ impl ClassBMerkleIndex {
                 prev.raw_ui_state = synced.ui_state.clone();
                 changed = true;
             }
-            if prev.project_workspaces != synced.project_workspaces {
-                insert_cbor(
-                    &mut self.catalog,
-                    KEY_PROJECT_WORKSPACES,
-                    &synced.project_workspaces,
-                );
-                self.metrics.catalog_fields_encoded += 1;
-                prev.project_workspaces = synced.project_workspaces.clone();
-                changed = true;
-            }
         } else {
             let mut stripped_catalog = synced.catalog.clone();
             stripped_catalog.strip_for_phones();
@@ -803,12 +781,7 @@ impl ClassBMerkleIndex {
             let mut stripped_ui = synced.ui_state.clone();
             crate::update::strip_ui_state(&mut stripped_ui);
             insert_cbor(&mut self.catalog, KEY_UI_STATE, &stripped_ui);
-            insert_cbor(
-                &mut self.catalog,
-                KEY_PROJECT_WORKSPACES,
-                &synced.project_workspaces,
-            );
-            self.metrics.catalog_fields_encoded += 12;
+            self.metrics.catalog_fields_encoded += self.catalog.len() as u64;
             self.cached_catalog = Some(CachedCatalogFields {
                 raw_catalog: synced.catalog.clone(),
                 run_order,
@@ -821,7 +794,6 @@ impl ClassBMerkleIndex {
                 branch_code,
                 query_result: synced.query_result.clone(),
                 raw_ui_state: synced.ui_state.clone(),
-                project_workspaces: synced.project_workspaces.clone(),
             });
             changed = true;
         }
@@ -1314,15 +1286,6 @@ mod tests {
             key: "draft".into(),
             value: Some(json!("text")),
         });
-        synced.project_workspaces.insert(
-            ProjectId("proj-a".into()),
-            ProjectWorkspaceSnapshot {
-                project: ProjectId("proj-a".into()),
-                revision: 3,
-                repo_names: vec!["api".into()],
-                ..ProjectWorkspaceSnapshot::default()
-            },
-        );
 
         let mut views = BTreeMap::new();
         views.insert(

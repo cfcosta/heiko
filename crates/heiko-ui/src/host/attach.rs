@@ -144,15 +144,6 @@ pub trait FrontendEffects: Send + 'static {
 
     fn open_url(&mut self, _url: String) {}
 
-    fn open_terminal(&mut self, _dir: std::path::PathBuf) {}
-
-    fn open_in_editor(
-        &mut self,
-        _dir: std::path::PathBuf,
-        _file: Option<std::path::PathBuf>,
-    ) {
-    }
-
     fn conflicts_on_main(
         &mut self,
         _main: RunId,
@@ -172,8 +163,7 @@ pub fn hydrate_workspace(ws: &mut HeadlessWorkspace, host: &Host, now: u64) {
     }
 }
 
-/// Dispatches a non-state [`HostOut`] side-effect (`OpenUrl`, `OpenTerminal`,
-/// `OpenInEditor`, `ConflictsOnMain`) to `effects`.
+/// Dispatches a local [`HostOut`] side effect to `effects`.
 pub fn dispatch_frontend_effect(
     out: HostOut,
     effects: &mut impl FrontendEffects,
@@ -181,14 +171,6 @@ pub fn dispatch_frontend_effect(
     match out {
         HostOut::OpenUrl(url) => {
             effects.open_url(url);
-            None
-        }
-        HostOut::OpenTerminal { dir } => {
-            effects.open_terminal(dir);
-            None
-        }
-        HostOut::OpenInEditor { dir, file } => {
-            effects.open_in_editor(dir, file);
             None
         }
         HostOut::ConflictsOnMain { main, repo, files } => {
@@ -324,10 +306,9 @@ pub fn drive_host_channels(
                             .on_steer(&host_bg, &ws_bg, &events_bg, run, text),
                     );
                 }
-                HostOut::OpenUrl(_)
-                | HostOut::OpenTerminal { .. }
-                | HostOut::OpenInEditor { .. }
-                | HostOut::ConflictsOnMain { .. } => unreachable!(),
+                HostOut::OpenUrl(_) | HostOut::ConflictsOnMain { .. } => {
+                    unreachable!()
+                }
             }
         }
     });

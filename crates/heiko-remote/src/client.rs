@@ -1,6 +1,6 @@
 //! The phone's side: read a computer's certificate, pair with it, and
 //! connect again with the device token over canonical binary CBOR frames
-//! (protocol v4, ADR 0072).
+//! (ADR 0072).
 
 use std::{fmt, io, time::Duration};
 

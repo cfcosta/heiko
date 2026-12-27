@@ -1,19 +1,17 @@
 //! Shared durable multi-repository operation primitives:
-//! - [`FileJournal`]: atomic JSON file WAL (used by megamerge workspace ops).
 //! - [`StoreJournal`]: SQLite `Entry::Plugin` WAL / latest-record reader (used
 //!   by landing intents, landing records, and PR shipping records).
 //! - [`MultiRepoPermit`]: typed guard returned by sorted multi-repo lifecycle
 //!   locking so concurrent multi-repository operations never AB/BA deadlock.
 //! - Shared `WORKSPACE_PLUGIN` [`Link`] entry construction and batch appending.
 
-use std::{marker::PhantomData, path::PathBuf};
+use std::marker::PhantomData;
 
 use heiko_agent::tool::RunId;
 use heiko_store::{Entry, Store, TurnUsage};
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::write_atomic;
 use crate::view::{LANDING_RECORD, LandingRecord};
 
 /// Guard holding lifecycle locks across a sorted, deduplicated set of
@@ -26,52 +24,6 @@ pub(super) struct MultiRepoPermit {
 impl MultiRepoPermit {
     pub(super) fn new(guards: Vec<tokio::sync::OwnedMutexGuard<()>>) -> Self {
         Self { _guards: guards }
-    }
-
-    pub(super) fn empty() -> Self {
-        Self {
-            _guards: Vec::new(),
-        }
-    }
-}
-
-/// Atomic JSON file journal backed by [`write_atomic`].
-///
-/// Writes go to a synced owner-only temporary file in the same directory and
-/// atomically replace the target path, so crash recovery either sees the
-/// previous committed state or the new one.
-pub(super) struct FileJournal<T> {
-    path: PathBuf,
-    _marker: PhantomData<T>,
-}
-
-impl<T> FileJournal<T> {
-    pub(super) fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            _marker: PhantomData,
-        }
-    }
-
-    pub(super) async fn clear(&self) {
-        let _ = tokio::fs::remove_file(&self.path).await;
-    }
-}
-
-impl<T: Serialize> FileJournal<T> {
-    pub(super) async fn save(&self, value: &T) -> anyhow::Result<()> {
-        let bytes = serde_json::to_vec_pretty(value)?;
-        write_atomic(&self.path, &bytes).await
-    }
-}
-
-impl<T: DeserializeOwned> FileJournal<T> {
-    pub(super) async fn load(&self) -> anyhow::Result<Option<T>> {
-        match tokio::fs::read(&self.path).await {
-            Ok(raw) => Ok(Some(serde_json::from_slice(&raw)?)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err.into()),
-        }
     }
 }
 
@@ -172,19 +124,6 @@ pub(super) fn workspace_link_entry(link: &Link) -> anyhow::Result<Entry> {
     })
 }
 
-/// Appends a single [`WORKSPACE_PLUGIN`] [`Link`] record to `run`.
-pub(super) async fn append_workspace_link(
-    store: &Store,
-    run: &RunId,
-    link: &Link,
-) -> anyhow::Result<()> {
-    let entry = workspace_link_entry(link)?;
-    store
-        .append_turn(&run.0, &[entry], TurnUsage::default())
-        .await?;
-    Ok(())
-}
-
 /// Appends a landing's [`WORKSPACE_PLUGIN`] links (oldest first) together with
 /// its [`LANDING_RECORD`] in a single durable store write on `parent`.
 pub(super) async fn append_landing_links_and_record(
@@ -236,31 +175,6 @@ mod tests {
     struct DummyOp {
         id: String,
         step: u32,
-    }
-
-    #[tokio::test]
-    async fn file_journal_save_load_clear_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let journal = FileJournal::<DummyOp>::new(dir.path().join("op.json"));
-
-        assert_eq!(journal.load().await.unwrap(), None);
-
-        let first = DummyOp {
-            id: "op-1".into(),
-            step: 1,
-        };
-        journal.save(&first).await.unwrap();
-        assert_eq!(journal.load().await.unwrap(), Some(first));
-
-        let second = DummyOp {
-            id: "op-1".into(),
-            step: 2,
-        };
-        journal.save(&second).await.unwrap();
-        assert_eq!(journal.load().await.unwrap(), Some(second));
-
-        journal.clear().await;
-        assert_eq!(journal.load().await.unwrap(), None);
     }
 
     #[tokio::test]

@@ -483,42 +483,6 @@ pub enum HostUpdate {
         #[n(1)]
         root: heiko_crdt::merkle::RootDigest,
     },
-    /// Authoritative snapshot of a project's always-on workspace (ADR 0078).
-    #[n(52)]
-    ProjectWorkspace(
-        #[n(0)] Box<crate::project_workspace::ProjectWorkspaceSnapshot>,
-    ),
-    /// A request to route changes in this project was rejected.
-    #[n(53)]
-    ProjectWorkspaceRejected {
-        #[n(0)]
-        project: heiko_ui_plugin::ProjectId,
-        #[n(1)]
-        operation: crate::project_workspace::WorkspaceOperation,
-        #[n(2)]
-        request: String,
-        #[n(3)]
-        error: String,
-    },
-    /// On-demand unified diff for one file in a project's combined workspace
-    /// diff against `main` (ADR 0078 §6).
-    #[n(54)]
-    ProjectWorkspaceFileDiff {
-        #[n(0)]
-        project: heiko_ui_plugin::ProjectId,
-        #[n(1)]
-        repo: String,
-        #[n(2)]
-        path: String,
-        #[n(3)]
-        #[serde(default)]
-        diff_key: (String, String),
-        #[n(4)]
-        diff: Option<heiko_ui_data::diff::FileDiff>,
-        #[n(5)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
 }
 
 impl HostUpdate {
@@ -578,13 +542,6 @@ impl HostUpdate {
             Self::MerkleReply { .. } => "merkle reply",
             Self::MerklePut { .. } => "merkle put",
             Self::RootHeartbeat { .. } => "root heartbeat",
-            Self::ProjectWorkspace(..) => "project workspace",
-            Self::ProjectWorkspaceRejected { .. } => {
-                "project workspace rejected"
-            }
-            Self::ProjectWorkspaceFileDiff { .. } => {
-                "project workspace file diff"
-            }
         }
     }
 

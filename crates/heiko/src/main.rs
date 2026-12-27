@@ -642,107 +642,20 @@ impl DesktopPlatform {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct DesktopEnv {
-    visual: Option<String>,
-    editor: Option<String>,
-    terminal: Option<String>,
-}
-
-impl DesktopEnv {
-    fn from_process() -> Self {
-        let non_empty = |key: &str| {
-            std::env::var(key)
-                .ok()
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty())
-        };
-        Self {
-            visual: non_empty("VISUAL"),
-            editor: non_empty("EDITOR"),
-            terminal: non_empty("TERMINAL"),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LaunchCommand {
     program: String,
     args: Vec<String>,
-    current_dir: Option<PathBuf>,
-}
-
-fn split_command_words(raw: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    let mut chars = raw.chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut active = false;
-
-    while let Some(ch) = chars.next() {
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                current.push(ch);
-            }
-        } else if in_double {
-            if ch == '"' {
-                in_double = false;
-            } else if ch == '\\'
-                && matches!(chars.peek(), Some('"' | '\\' | '$' | '`'))
-            {
-                if let Some(escaped) = chars.next() {
-                    current.push(escaped);
-                }
-            } else {
-                current.push(ch);
-            }
-        } else if ch.is_whitespace() {
-            if active {
-                words.push(std::mem::take(&mut current));
-                active = false;
-            }
-        } else if ch == '\'' {
-            in_single = true;
-            active = true;
-        } else if ch == '"' {
-            in_double = true;
-            active = true;
-        } else if ch == '\\' {
-            active = true;
-            if let Some(escaped) = chars.next() {
-                current.push(escaped);
-            }
-        } else {
-            active = true;
-            current.push(ch);
-        }
-    }
-    if active {
-        words.push(current);
-    }
-    words
-}
-
-fn is_tui_editor(program: &str) -> bool {
-    matches!(
-        Path::new(program).file_name().and_then(|n| n.to_str()),
-        Some("nvim" | "vim" | "vi" | "hx" | "helix" | "nano" | "kak" | "micro")
-    )
 }
 
 fn platform_open_command(
     platform: DesktopPlatform,
     target: &str,
-    current_dir: Option<PathBuf>,
 ) -> LaunchCommand {
     match platform {
         DesktopPlatform::MacOs => LaunchCommand {
             program: "open".to_owned(),
             args: vec![target.to_owned()],
-            current_dir,
         },
         DesktopPlatform::Windows => LaunchCommand {
             program: "cmd".to_owned(),
@@ -752,12 +665,10 @@ fn platform_open_command(
                 String::new(),
                 target.to_owned(),
             ],
-            current_dir,
         },
         DesktopPlatform::Linux => LaunchCommand {
             program: "xdg-open".to_owned(),
             args: vec![target.to_owned()],
-            current_dir,
         },
     }
 }
@@ -765,30 +676,25 @@ fn platform_open_command(
 fn plan_desktop_action(
     action: &DesktopAction,
     platform: DesktopPlatform,
-    env: &DesktopEnv,
-) -> Vec<LaunchCommand> {
+) -> LaunchCommand {
     match action {
-        DesktopAction::OpenUrl(url) => {
-            vec![platform_open_command(platform, url, None)]
-        }
+        DesktopAction::OpenUrl(url) => platform_open_command(platform, url),
         DesktopAction::OpenPath(path) => {
             let target = path.to_string_lossy().into_owned();
-            vec![platform_open_command(platform, &target, None)]
+            platform_open_command(platform, &target)
         }
         DesktopAction::RevealPath(path) => match platform {
-            DesktopPlatform::MacOs => vec![LaunchCommand {
+            DesktopPlatform::MacOs => LaunchCommand {
                 program: "open".to_owned(),
                 args: vec![
                     "-R".to_owned(),
                     path.to_string_lossy().into_owned(),
                 ],
-                current_dir: None,
-            }],
-            DesktopPlatform::Windows => vec![LaunchCommand {
+            },
+            DesktopPlatform::Windows => LaunchCommand {
                 program: "explorer.exe".to_owned(),
                 args: vec![format!("/select,{}", path.display())],
-                current_dir: None,
-            }],
+            },
             DesktopPlatform::Linux => {
                 let dir = if path.is_dir() {
                     path.as_path()
@@ -797,240 +703,24 @@ fn plan_desktop_action(
                         .filter(|p| !p.as_os_str().is_empty())
                         .unwrap_or(path.as_path())
                 };
-                vec![LaunchCommand {
+                LaunchCommand {
                     program: "xdg-open".to_owned(),
                     args: vec![dir.to_string_lossy().into_owned()],
-                    current_dir: None,
-                }]
+                }
             }
         },
-        DesktopAction::OpenInEditor { dir, file } => {
-            let target =
-                file.as_ref().unwrap_or(dir).to_string_lossy().into_owned();
-            let cwd = Some(dir.clone());
-            let mut candidates = Vec::new();
-
-            if let Some(visual) = env.visual.as_deref() {
-                let words = split_command_words(visual);
-                if let Some((prog, rest)) = words.split_first() {
-                    let mut args = rest.to_vec();
-                    args.push(target.clone());
-                    candidates.push(LaunchCommand {
-                        program: prog.clone(),
-                        args,
-                        current_dir: cwd.clone(),
-                    });
-                }
-            }
-
-            if let Some(editor) = env.editor.as_deref() {
-                let words = split_command_words(editor);
-                if let Some((prog, rest)) = words.split_first() {
-                    if is_tui_editor(prog) {
-                        let mut editor_cmd = Vec::with_capacity(rest.len() + 2);
-                        editor_cmd.push(prog.clone());
-                        editor_cmd.extend(rest.iter().cloned());
-                        editor_cmd.push(target.clone());
-
-                        if let Some(term) = env.terminal.as_deref() {
-                            let twords = split_command_words(term);
-                            if let Some((tprog, trest)) = twords.split_first() {
-                                let mut args = trest.to_vec();
-                                args.push("-e".to_owned());
-                                args.extend(editor_cmd.iter().cloned());
-                                candidates.push(LaunchCommand {
-                                    program: tprog.clone(),
-                                    args,
-                                    current_dir: cwd.clone(),
-                                });
-                            }
-                        }
-
-                        if platform == DesktopPlatform::Linux {
-                            for (term, flag) in [
-                                ("xdg-terminal-exec", None),
-                                ("ghostty", Some("-e")),
-                                ("kitty", Some("-e")),
-                                ("alacritty", Some("-e")),
-                                ("foot", None),
-                                ("x-terminal-emulator", Some("-e")),
-                            ] {
-                                let mut args = Vec::new();
-                                if let Some(flag) = flag {
-                                    args.push(flag.to_owned());
-                                }
-                                args.extend(editor_cmd.iter().cloned());
-                                candidates.push(LaunchCommand {
-                                    program: term.to_owned(),
-                                    args,
-                                    current_dir: cwd.clone(),
-                                });
-                            }
-                        }
-                    } else {
-                        let mut args = rest.to_vec();
-                        args.push(target.clone());
-                        candidates.push(LaunchCommand {
-                            program: prog.clone(),
-                            args,
-                            current_dir: cwd.clone(),
-                        });
-                    }
-                }
-            }
-
-            candidates.push(platform_open_command(platform, &target, cwd));
-            candidates
-        }
-        DesktopAction::OpenTerminal { dir } => {
-            let cwd = Some(dir.clone());
-            let dir_str = dir.to_string_lossy().into_owned();
-            let mut candidates = Vec::new();
-
-            if let Some(term) = env.terminal.as_deref() {
-                let words = split_command_words(term);
-                if let Some((prog, rest)) = words.split_first() {
-                    candidates.push(LaunchCommand {
-                        program: prog.clone(),
-                        args: rest.to_vec(),
-                        current_dir: cwd.clone(),
-                    });
-                }
-            }
-
-            match platform {
-                DesktopPlatform::Linux => {
-                    candidates.extend([
-                        LaunchCommand {
-                            program: "xdg-terminal-exec".to_owned(),
-                            args: Vec::new(),
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "ghostty".to_owned(),
-                            args: vec![format!(
-                                "--working-directory={dir_str}"
-                            )],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "kitty".to_owned(),
-                            args: vec![
-                                "--directory".to_owned(),
-                                dir_str.clone(),
-                            ],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "alacritty".to_owned(),
-                            args: vec![
-                                "--working-directory".to_owned(),
-                                dir_str.clone(),
-                            ],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "foot".to_owned(),
-                            args: vec![format!(
-                                "--working-directory={dir_str}"
-                            )],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "wezterm".to_owned(),
-                            args: vec![
-                                "start".to_owned(),
-                                "--cwd".to_owned(),
-                                dir_str.clone(),
-                            ],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "gnome-terminal".to_owned(),
-                            args: vec![format!(
-                                "--working-directory={dir_str}"
-                            )],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "konsole".to_owned(),
-                            args: vec!["--workdir".to_owned(), dir_str.clone()],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "xfce4-terminal".to_owned(),
-                            args: vec![format!(
-                                "--working-directory={dir_str}"
-                            )],
-                            current_dir: cwd.clone(),
-                        },
-                        LaunchCommand {
-                            program: "x-terminal-emulator".to_owned(),
-                            args: Vec::new(),
-                            current_dir: cwd,
-                        },
-                    ]);
-                }
-                DesktopPlatform::MacOs => {
-                    for app in ["Ghostty", "iTerm", "Terminal"] {
-                        candidates.push(LaunchCommand {
-                            program: "open".to_owned(),
-                            args: vec![
-                                "-a".to_owned(),
-                                app.to_owned(),
-                                dir_str.clone(),
-                            ],
-                            current_dir: cwd.clone(),
-                        });
-                    }
-                }
-                DesktopPlatform::Windows => {
-                    candidates.push(LaunchCommand {
-                        program: "wt.exe".to_owned(),
-                        args: vec!["-d".to_owned(), dir_str],
-                        current_dir: cwd.clone(),
-                    });
-                    candidates.push(LaunchCommand {
-                        program: "cmd.exe".to_owned(),
-                        args: vec![
-                            "/C".to_owned(),
-                            "start".to_owned(),
-                            String::new(),
-                            "cmd.exe".to_owned(),
-                        ],
-                        current_dir: cwd,
-                    });
-                }
-            }
-            candidates
-        }
     }
 }
 
 fn execute_desktop_action(action: &DesktopAction) {
-    let env = DesktopEnv::from_process();
-    let candidates =
-        plan_desktop_action(action, DesktopPlatform::current(), &env);
-    let mut last_err: Option<std::io::Error> = None;
-    for candidate in &candidates {
-        let mut cmd = std::process::Command::new(&candidate.program);
-        cmd.args(&candidate.args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if let Some(dir) = &candidate.current_dir
-            && dir.is_dir()
-        {
-            cmd.current_dir(dir);
-        }
-        match cmd.spawn() {
-            Ok(_child) => return,
-            Err(err) => {
-                last_err = Some(err);
-            }
-        }
-    }
-    if let Some(err) = last_err {
+    let command = plan_desktop_action(action, DesktopPlatform::current());
+    if let Err(err) = std::process::Command::new(command.program)
+        .args(command.args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
         eprintln!("heiko: failed to execute {action:?}: {err}");
     }
 }
@@ -1042,14 +732,6 @@ struct DesktopEffects;
 impl FrontendEffects for DesktopEffects {
     fn open_url(&mut self, url: String) {
         execute_desktop_action(&DesktopAction::OpenUrl(url));
-    }
-
-    fn open_terminal(&mut self, dir: PathBuf) {
-        execute_desktop_action(&DesktopAction::OpenTerminal { dir });
-    }
-
-    fn open_in_editor(&mut self, dir: PathBuf, file: Option<PathBuf>) {
-        execute_desktop_action(&DesktopAction::OpenInEditor { dir, file });
     }
 }
 
@@ -1087,10 +769,7 @@ fn apply_host_out(
             let _ = done.send(Ok(()));
             true
         }
-        HostOut::OpenUrl(_)
-        | HostOut::OpenTerminal { .. }
-        | HostOut::OpenInEditor { .. }
-        | HostOut::ConflictsOnMain { .. } => unreachable!(),
+        HostOut::OpenUrl(_) | HostOut::ConflictsOnMain { .. } => unreachable!(),
     }
 }
 

@@ -1,6 +1,6 @@
 //! The computer's side: it listens for phones over TLS, pairs them,
 //! checks their tokens, and sends every phone the same numbered
-//! messages as canonical binary CBOR frames (protocol v4, ADR 0072).
+//! messages as canonical binary CBOR frames (ADR 0072).
 //!
 //! One task owns the state (the feed, the connections) and takes
 //! commands in order, so what one thread asks happens in the order it
