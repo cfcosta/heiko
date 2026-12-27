@@ -1,0 +1,45 @@
+name: Inference
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/heiko-ai/**"
+      - "crates/heiko-agent/**"
+      - "crates/heiko-scripted/**"
+      - "crates/heiko-testing/**"
+      - "crates/plugins/heiko-chatgpt/**"
+      - "crates/plugins/heiko-google/**"
+      - "crates/plugins/heiko-openrouter/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".config/nextest.toml"
+      - ".github/workflows/inference.yml"
+      - "scripts/check-inference.sh"
+      - "scripts/inference-tests.jq"
+      - "rust-toolchain.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inference:
+    name: Transport, runner and provider contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/free-disk
+      - uses: DeterminateSystems/determinate-nix-action@main
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: inference-release
+          cmd-format: nix develop -c {0}
+      - name: Check inference
+        run: nix develop -c scripts/check-inference.sh
