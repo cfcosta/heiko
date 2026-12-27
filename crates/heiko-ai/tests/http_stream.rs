@@ -2,7 +2,7 @@
 
 use std::{io, sync::Mutex, time::Duration};
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use heiko_ai::{
     event::AssistantEvent,
     http::{self, Dialer, Request},
@@ -481,5 +481,167 @@ fn pool_preserves_permanent_dial_errors_and_transient_failures() {
                 "{events:?}"
             );
         }
+    });
+}
+
+#[test]
+fn alpn_must_negotiate_http2_and_may_stay_on_http1() {
+    heiko_testing::block_on_io(async {
+        use crate::common::https::Peer;
+        for (offer, support) in [(true, true), (false, true), (true, false)] {
+            let peer = Peer::start(support, 4, "{}".into(), "ok".into()).await;
+            let client = http::Client::new(
+                peer.tls.clone(),
+                http::Limits {
+                    prefer_http2: offer,
+                    ..http::Limits::default()
+                },
+            );
+            let h2 = offer && support;
+            for _ in 0..3 {
+                let mut body = client
+                    .open(Request::post_json(
+                        peer.url.clone(),
+                        &serde_json::json!({}),
+                    ))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    body.version,
+                    if h2 {
+                        ::http::Version::HTTP_2
+                    } else {
+                        ::http::Version::HTTP_11
+                    }
+                );
+                assert_eq!(body.bytes().await.unwrap().unwrap(), "ok");
+                assert!(body.bytes().await.unwrap().is_none());
+            }
+            assert_eq!(peer.counts(), (1, usize::from(h2), 3));
+        }
+    });
+}
+
+#[test]
+fn unread_http2_streams_respect_the_peers_cap_and_release_it_on_drop() {
+    heiko_testing::block_on_io(async {
+        use crate::common::https::Peer;
+        let peer = Peer::start(true, 2, "{}".into(), "ok".into()).await;
+        let client = http::Client::new(
+            peer.tls.clone(),
+            http::Limits {
+                prefer_http2: true,
+                ..http::Limits::default()
+            },
+        );
+        let large = || {
+            client.open(Request::post_json(
+                peer.url.join("/large").unwrap(),
+                &serde_json::json!({}),
+            ))
+        };
+        let small = || {
+            client.open(Request::post_json(
+                peer.url.clone(),
+                &serde_json::json!({}),
+            ))
+        };
+        let first = large().await.unwrap();
+        let mut second = timeout(Duration::from_secs(2), small())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.bytes().await.unwrap().unwrap(), "ok");
+        assert!(second.bytes().await.unwrap().is_none());
+        let stopped = large().await.unwrap();
+        let mut waiting = std::pin::pin!(small());
+        assert!(
+            timeout(Duration::from_millis(50), &mut waiting)
+                .await
+                .is_err()
+        );
+        assert_eq!(peer.counts(), (1, 1, 3));
+        drop(first);
+        let mut last = timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(last.bytes().await.unwrap().unwrap(), "ok");
+        drop(stopped);
+        assert_eq!(peer.counts(), (1, 1, 4));
+    });
+}
+
+#[test]
+fn a_cold_burst_shares_the_first_negotiated_http2_connection() {
+    heiko_testing::block_on_io(async {
+        use crate::common::https::Peer;
+        let peer = Peer::start(true, 16, "{}".into(), "ok".into()).await;
+        let client = http::Client::new(
+            peer.tls.clone(),
+            http::Limits {
+                prefer_http2: true,
+                ..http::Limits::default()
+            },
+        );
+        let mut work = tokio::task::JoinSet::new();
+        for _ in 0..16 {
+            let client = client.clone();
+            let req =
+                Request::post_json(peer.url.clone(), &serde_json::json!({}));
+            work.spawn(async move {
+                let mut stream = client.open(req).await.unwrap();
+                assert_eq!(stream.bytes().await.unwrap().unwrap(), "ok");
+                assert!(stream.bytes().await.unwrap().is_none());
+            });
+        }
+        while let Some(result) = work.join_next().await {
+            result.unwrap();
+        }
+        assert_eq!(peer.counts(), (1, 1, 16));
+    });
+}
+
+#[test]
+fn a_cancelled_first_dial_yields_to_the_next_waiter_without_blocking_other_origins()
+ {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct WaitOnce(AtomicBool, Peers);
+    impl Dialer for WaitOnce {
+        type Stream = DuplexStream;
+        async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
+            if !self.0.swap(true, Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            self.1.dial(url).await
+        }
+    }
+    block_on(async {
+        let (tx, mut peers) = tokio::sync::mpsc::unbounded_channel();
+        let client = http::Client::new(
+            WaitOnce(AtomicBool::new(false), Peers(tx)),
+            http::Limits {
+                prefer_http2: true,
+                ..http::Limits::default()
+            },
+        );
+        let mut first = Box::pin(client.open(request()));
+        let mut waiting = Box::pin(client.open(request()));
+        assert!(first.as_mut().now_or_never().is_none());
+        assert!(waiting.as_mut().now_or_never().is_none());
+        assert!(peers.try_recv().is_err());
+        let server = tokio::spawn(async move {
+            for host in ["other.test", "example.test"] {
+                let (url, mut peer) = peers.recv().await.unwrap();
+                assert_eq!(url.host_str(), Some(host));
+                head(&mut peer, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+            }
+        });
+        let other =
+            Request::get(Url::parse("https://other.test/stream").unwrap());
+        assert_eq!(client.open(other).await.unwrap().status, 204);
+        drop(first);
+        assert_eq!(waiting.await.unwrap().status, 204);
+        server.await.unwrap();
     });
 }

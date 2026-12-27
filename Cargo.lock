@@ -3360,6 +3360,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "minicbor",
+ "rcgen",
  "ring",
  "serde",
  "serde_json",

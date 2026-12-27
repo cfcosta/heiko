@@ -23,6 +23,7 @@ hyper = { version = "1.12.0", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = [
   "client-legacy",
   "http1",
+  "http2",
   "tokio",
 ] }
 jiff = { workspace = true, default-features = false, features = ["alloc"] }
@@ -44,6 +45,8 @@ tower-service = "0.3.3"
 webpki-roots.workspace = true
 
 [dev-dependencies]
+hyper = { version = "1.12.0", features = ["server"] }
+rcgen.workspace = true
 hegeltest.workspace = true
 tempfile.workspace = true
 heiko-testing.workspace = true
@@ -57,6 +60,10 @@ tokio = { workspace = true, features = [
 
 [[bench]]
 name = "transport"
+harness = false
+
+[[bench]]
+name = "http"
 harness = false
 
 [[bench]]

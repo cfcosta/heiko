@@ -17,13 +17,13 @@ use http_body_util::Full;
 use hyper_util::{
     client::legacy::{
         Client as HyperClient,
-        connect::{Connected, Connection},
+        connect::{Connected, Connection, capture_connection},
     },
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
 use tokio::{
     runtime::{Handle, Id},
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{OnceCell, OwnedSemaphorePermit, Semaphore},
     time::Instant,
 };
 use tower_service::Service;
@@ -53,6 +53,8 @@ pub struct Limits {
     /// For pooled calls this includes checkout and connection setup.
     pub headers_timeout: Duration,
     pub max_request_bytes: usize,
+    /// Offer h2 over ALPN. Use HTTP/1.1 if it is not selected.
+    pub prefer_http2: bool,
 }
 
 impl Default for Limits {
@@ -66,11 +68,18 @@ impl Default for Limits {
             connect_timeout: super::CONNECT_TIMEOUT,
             headers_timeout: super::HEADERS_TIMEOUT,
             max_request_bytes: 64 * 1024 * 1024,
+            prefer_http2: false,
         }
     }
 }
 
 type Pool<D> = HyperClient<Connector<D>, Full<Bytes>>;
+
+struct RuntimePool<D> {
+    owner: Id,
+    client: Pool<D>,
+    first: Option<(url::Origin, Arc<OnceCell<()>>)>,
+}
 
 struct Shared<D> {
     dialer: Arc<D>,
@@ -79,7 +88,7 @@ struct Shared<D> {
     connecting: Arc<Semaphore>,
     // Keep at most one pool. A runtime switch cannot reuse a socket
     // driven by a stopped or unrelated runtime. Live calls own clones.
-    runtime: Mutex<Option<(Id, Pool<D>)>>,
+    runtime: Mutex<Option<RuntimePool<D>>>,
 }
 
 /// A cloneable HTTP client. Use a separate instance for each account
@@ -118,13 +127,20 @@ impl<D: Dialer> Client<D> {
         }))
     }
 
-    fn pool(&self) -> Pool<D> {
+    fn pool(&self, url: &Url) -> (Pool<D>, Option<Arc<OnceCell<()>>>) {
         let id = Handle::current().id();
         let mut slot = self.0.runtime.lock().expect("not poisoned");
-        if let Some((owner, pool)) = slot.as_ref()
-            && *owner == id
+        if let Some(pool) = slot.as_ref()
+            && pool.owner == id
         {
-            return pool.clone();
+            let gate = pool
+                .first
+                .as_ref()
+                .filter(|(origin, ready)| {
+                    !ready.initialized() && *origin == url.origin()
+                })
+                .map(|(_, ready)| ready.clone());
+            return (pool.client.clone(), gate);
         }
         let limits = self.0.limits;
         let pool = HyperClient::builder(TokioExecutor::new())
@@ -132,15 +148,26 @@ impl<D: Dialer> Client<D> {
             .pool_idle_timeout(limits.idle_timeout)
             .pool_max_idle_per_host(limits.max_idle_per_host)
             .http1_max_buf_size(128 * 1024)
+            // Reserve enough receive credit for every default lane even if
+            // the other 127 have a full window of unread data.
+            .http2_initial_stream_window_size(128 * 1024)
+            .http2_initial_connection_window_size(16 * 1024 * 1024)
+            .http2_max_header_list_size(128 * 1024)
             // Never replay an inference POST outside AttemptBudget.
             .retry_canceled_requests(false)
             .build(Connector {
                 dialer: self.0.dialer.clone(),
                 connecting: self.0.connecting.clone(),
                 timeout: limits.connect_timeout,
+                prefer_http2: limits.prefer_http2,
             });
-        *slot = Some((id, pool.clone()));
-        pool
+        let gate = limits.prefer_http2.then(|| Arc::new(OnceCell::new()));
+        *slot = Some(RuntimePool {
+            owner: id,
+            client: pool.clone(),
+            first: gate.clone().map(|ready| (url.origin(), ready)),
+        });
+        (pool, gate)
     }
 
     /// A single request with no redirects, transparent retries or
@@ -191,28 +218,11 @@ impl<D: Dialer> Client<D> {
         let pooled = limits.max_idle_per_host != 0;
         let req = request.build(body, pooled)?;
         let mut streaming = if pooled {
-            let pool = self.pool();
-            budget.current(|record| record.delivery = Delivery::Dispatched);
+            let (pool, gate) = self.pool(&request.url);
             let response = within(
                 limits.headers_timeout,
                 "HTTP upload or headers timed out",
-                async {
-                    pool.request(req).await.map_err(|err| {
-                        // Only a proven connection failure is known to precede dispatch.
-                        if err.is_connect() {
-                            budget.current(|record| {
-                                record.delivery = Delivery::Rejected
-                            });
-                        }
-                        let kind = err
-                            .source()
-                            .and_then(|source| {
-                                source.downcast_ref::<io::Error>()
-                            })
-                            .map_or(io::ErrorKind::Other, io::Error::kind);
-                        io::Error::new(kind, err)
-                    })
-                },
+                dispatch(pool, gate, req, budget),
             )
             .await?;
             super::streaming(response, None)
@@ -231,10 +241,55 @@ impl<D: Dialer> Client<D> {
     }
 }
 
+async fn dispatch<D: Dialer>(
+    pool: Pool<D>,
+    gate: Option<Arc<OnceCell<()>>>,
+    mut request: http::Request<Full<Bytes>>,
+    budget: &AttemptBudget,
+) -> io::Result<http::Response<hyper::body::Incoming>> {
+    let captured = gate.map(|ready| (ready, capture_connection(&mut request)));
+    let mut send = std::pin::pin!(async {
+        budget.current(|record| record.delivery = Delivery::Dispatched);
+        pool.request(request).await
+    });
+
+    // A burst before ALPN completes would open one socket per caller.
+    // Wait only for this origin's first checkout, never for model output.
+    // Cancellation gives the next waiter a chance to connect. Each
+    // caller still owns and polls its own POST exactly once.
+    let mut early = None;
+    if let Some((ready, mut connection)) = captured {
+        ready
+            .get_or_init(|| async {
+                tokio::select! {
+                    result = &mut send => early = Some(result),
+                    _ = connection.wait_for_connection_metadata() => {}
+                }
+            })
+            .await;
+    }
+    let result = match early {
+        Some(result) => result,
+        None => send.await,
+    };
+    result.map_err(|err| {
+        // Only a proven connection failure is known to precede dispatch.
+        if err.is_connect() {
+            budget.current(|record| record.delivery = Delivery::Rejected);
+        }
+        let kind = err
+            .source()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .map_or(io::ErrorKind::Other, io::Error::kind);
+        io::Error::new(kind, err)
+    })
+}
+
 struct Connector<D> {
     dialer: Arc<D>,
     connecting: Arc<Semaphore>,
     timeout: Duration,
+    prefer_http2: bool,
 }
 
 impl<D> Clone for Connector<D> {
@@ -243,6 +298,7 @@ impl<D> Clone for Connector<D> {
             dialer: self.dialer.clone(),
             connecting: self.connecting.clone(),
             timeout: self.timeout,
+            prefer_http2: self.prefer_http2,
         }
     }
 }
@@ -267,8 +323,18 @@ impl<D: Dialer> Service<Uri> for Connector<D> {
             within(connector.timeout, "HTTP connect timed out", async {
                 let _permit =
                     connector.connecting.acquire().await.expect("never closed");
-                let stream = connector.dialer.dial(&url).await?;
-                Ok(TokioIo::new(CloseOnUnexpectedEof(stream)))
+                let (stream, version) = if connector.prefer_http2 {
+                    connector.dialer.dial_with_alpn(&url).await?
+                } else {
+                    (connector.dialer.dial(&url).await?, http::Version::HTTP_11)
+                };
+                if !matches!(
+                    version,
+                    http::Version::HTTP_11 | http::Version::HTTP_2
+                ) {
+                    return Err(invalid("unsupported HTTP version"));
+                }
+                Ok(TokioIo::new(CloseOnUnexpectedEof(stream, version)))
             })
             .await
         })
@@ -277,6 +343,10 @@ impl<D: Dialer> Service<Uri> for Connector<D> {
 
 impl<S> Connection for CloseOnUnexpectedEof<S> {
     fn connected(&self) -> Connected {
-        Connected::new()
+        if self.1 == http::Version::HTTP_2 {
+            Connected::new().negotiated_h2()
+        } else {
+            Connected::new()
+        }
     }
 }

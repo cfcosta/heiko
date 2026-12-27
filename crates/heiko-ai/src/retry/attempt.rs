@@ -53,6 +53,7 @@ pub struct Attempt {
     pub transport: Option<TransportKind>,
     pub delivery: Delivery,
     pub status: Option<u16>,
+    pub http_version: Option<http::Version>,
     pub request_id: Option<String>,
     pub code: Option<String>,
     pub retry_after: Option<Duration>,

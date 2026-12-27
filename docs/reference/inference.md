@@ -79,3 +79,17 @@ Hyper's automatic retry of cancelled requests is disabled. A completed SSE
 turn returns its terminal event immediately. A background task can read
 at most 16 KiB of remaining data for up to 50 ms to finish a reusable
 connection. Dropping an unfinished stream drops the body immediately.
+
+## HTTP version
+
+HTTP/1.1 is the default. Set `http::Limits::prefer_http2` to offer HTTP/2
+through TLS ALPN. The peer may still select HTTP/1.1. The original
+`Dialer::dial` stays available for WebSocket upgrades and one-shot requests.
+Custom dialers can implement `dial_with_alpn` to return their negotiated
+version. Inspect the actual version in the attempt or `Streaming::version`.
+
+On the first burst of calls to an origin, callers share the initial ALPN
+checkout. They can start sending once the connection is available, before
+the first model replies. An HTTP/2 caller that drops a response releases its
+stream independently. The receive windows are 128 KiB per stream and
+16 MiB per connection. No protocol error causes a second POST.

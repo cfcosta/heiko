@@ -72,6 +72,16 @@ pub trait Dialer: Send + Sync + 'static {
         &self,
         url: &Url,
     ) -> impl Future<Output = io::Result<Self::Stream>> + Send;
+
+    /// Used only when a pooled HTTP caller opts into protocol negotiation.
+    /// Existing dialers and the WebSocket upgrade retain HTTP/1.1.
+    fn dial_with_alpn(
+        &self,
+        url: &Url,
+    ) -> impl Future<Output = io::Result<(Self::Stream, http::Version)>> + Send
+    {
+        async { Ok((self.dial(url).await?, http::Version::HTTP_11)) }
+    }
 }
 
 /// The real network: TCP, then TLS with rustls and Mozilla's roots. Only
@@ -83,6 +93,34 @@ impl Dialer for Tls {
     type Stream = TlsStream<TcpStream>;
 
     async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
+        Self::connect(url, tls_connector()).await
+    }
+
+    async fn dial_with_alpn(
+        &self,
+        url: &Url,
+    ) -> io::Result<(Self::Stream, http::Version)> {
+        static CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+            let mut config = tls_config();
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            Arc::new(config)
+        });
+        let tls =
+            Self::connect(url, TlsConnector::from(CONFIG.clone())).await?;
+        let version = match tls.get_ref().1.alpn_protocol() {
+            Some(b"h2") => http::Version::HTTP_2,
+            Some(b"http/1.1") | None => http::Version::HTTP_11,
+            _ => return Err(invalid("unsupported negotiated HTTP protocol")),
+        };
+        Ok((tls, version))
+    }
+}
+
+impl Tls {
+    async fn connect(
+        url: &Url,
+        connector: TlsConnector,
+    ) -> io::Result<TlsStream<TcpStream>> {
         let invalid = |why: &str| {
             io::Error::new(io::ErrorKind::InvalidInput, format!("{why}: {url}"))
         };
@@ -96,7 +134,7 @@ impl Dialer for Tls {
         let name = ServerName::try_from(host.to_owned()).map_err(|error| {
             io::Error::new(io::ErrorKind::InvalidInput, error)
         })?;
-        tls_connector().connect(name, tcp).await
+        connector.connect(name, tcp).await
     }
 }
 
@@ -352,7 +390,7 @@ async fn open_once<D: Dialer>(
         dialer.dial(url),
     )
     .await?;
-    let io = TokioIo::new(CloseOnUnexpectedEof(stream));
+    let io = TokioIo::new(CloseOnUnexpectedEof(stream, http::Version::HTTP_11));
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
         .map_err(hyper_error)?;
@@ -476,6 +514,7 @@ impl<S> Streaming<S> {
         use hyper::body::Body as _;
         if self.lease.is_none()
             || self._driver.is_some()
+            || self.version == http::Version::HTTP_2
             || self.body.is_end_stream()
         {
             return;
@@ -525,7 +564,7 @@ impl<S> Streaming<S> {
 /// without `close_notify` still ends an EOF-delimited response cleanly
 /// (while hyper still rejects truncated heads, `Content-Length`, and
 /// chunked bodies).
-struct CloseOnUnexpectedEof<S>(S);
+struct CloseOnUnexpectedEof<S>(S, http::Version);
 
 impl<S: AsyncRead + Unpin> AsyncRead for CloseOnUnexpectedEof<S> {
     fn poll_read(
@@ -535,7 +574,8 @@ impl<S: AsyncRead + Unpin> AsyncRead for CloseOnUnexpectedEof<S> {
     ) -> Poll<io::Result<()>> {
         match Pin::new(&mut self.0).poll_read(cx, buf) {
             Poll::Ready(Err(error))
-                if error.kind() == io::ErrorKind::UnexpectedEof =>
+                if self.1 == http::Version::HTTP_11
+                    && error.kind() == io::ErrorKind::UnexpectedEof =>
             {
                 Poll::Ready(Ok(()))
             }

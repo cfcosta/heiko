@@ -397,7 +397,8 @@ where
         self
     }
 
-    pub(crate) fn with_budget(mut self, budget: &AttemptBudget) -> Self {
+    /// Share the caller's retry budget and record transport metadata.
+    pub fn with_budget(mut self, budget: &AttemptBudget) -> Self {
         self.budget = Some(budget.clone());
         self
     }
@@ -690,6 +691,7 @@ where
         budget.current(|attempt| {
             attempt.request_id = streaming.request_id().map(str::to_owned);
             attempt.status = Some(streaming.status);
+            attempt.http_version = Some(streaming.version);
             attempt.retry_after = streaming
                 .headers
                 .iter()
