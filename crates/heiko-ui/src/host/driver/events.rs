@@ -546,15 +546,10 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::ResumeCutOff { run } => heiko_turn(
-            ctx.host,
-            &run,
-            CUT_OFF.to_owned(),
-            async move |host, run, _| host.resume_cut_off(&run).await,
-            "Could not resume the run",
-            |_| {},
-            ctx.out,
-        ),
+        WorkspaceEvent::ResumeCutOff { run } => ctx
+            .confirm_job("Could not resume the run", async move |host| {
+                host.resume_cut_off(&run).await
+            }),
         WorkspaceEvent::Cancel { run } => ctx.host.cancel(&run),
 
         // Pull request shipping

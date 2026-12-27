@@ -2,12 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use heiko_agent::event::RunEvent;
 use heiko_ui::host::{Host, HostChannels, HostOut};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState, shell::root};
 use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
 use rune::{Key, KeyEvent, Mods};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 
@@ -102,7 +100,7 @@ pub(crate) struct HostScreen {
 impl HostScreen {
     pub(crate) fn new(
         host: Host,
-        events: UnboundedReceiver<RunEvent>,
+        events: heiko_ui::host::SessionEvents,
         route: Route,
     ) -> Self {
         let screen = host_screen(&host, route);

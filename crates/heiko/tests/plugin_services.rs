@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_agent::{agent::Agent, event::RunEvent};
+use heiko_agent::agent::Agent;
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::Store;
 use heiko_testing::scripted::ScriptedModel;
@@ -31,7 +31,6 @@ use heiko_ui_plugin::{
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
-use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::host::{
@@ -145,7 +144,7 @@ fn host_in(
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     install();
     Host::with_agent(runtime, agent, store, host_config(dir))
 }

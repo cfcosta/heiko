@@ -12,19 +12,9 @@ use super::{RunFlows, inherited_items, is_streaming_delta};
 use crate::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
-    models::ModelChoice,
     pull_request::{PrState, PullRequest},
     update::HostUpdate,
-    view::{
-        ChildKind,
-        ChildRun,
-        Ending,
-        Item,
-        Origin,
-        Picture,
-        RunStatus,
-        RunView,
-    },
+    view::{ChildKind, ChildRun, Ending, Item, Origin, RunStatus, RunView},
 };
 
 /// Role of a replica applying [`HostUpdate`]s and [`RunEvent`]s.
@@ -294,79 +284,32 @@ impl Replica<'_> {
         delta
     }
 
-    pub fn heiko_starts(
-        &mut self,
-        run: &RunId,
-        prompt: Option<String>,
-    ) -> bool {
+    fn resumed(&mut self, resume: &crate::update::Resumption) -> bool {
+        use crate::update::Input;
+        let run = &resume.run;
         let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
             return false;
         };
         let mut view = self.runs.remove(at);
+        view.switch_model(&resume.model.model, resume.model.effort.label());
         if self.crdt.is_closed(run) != Some(true) {
             self.closed.remove(run);
         }
-        self.flows.start_resuming(run.clone(), view.status.clone());
-        view.items.extend(prompt.map(Item::Heiko));
-        view.status = RunStatus::Planning;
-        self.runs.insert(0, view);
-        true
-    }
-
-    pub fn call_ended(
-        &mut self,
-        run: &RunId,
-        ended: &heiko_ui_plugin::LaterEnd,
-        text: Option<String>,
-        turn: bool,
-    ) -> bool {
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.call_ended(ended, text.filter(|_| !turn));
-        }
-        if turn {
-            self.heiko_starts(run, None)
-        } else {
-            false
-        }
-    }
-
-    pub fn resumed(
-        &mut self,
-        run: &RunId,
-        prompt: String,
-        pictures: Vec<Picture>,
-        model: &ModelChoice,
-    ) -> bool {
-        let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
-            return false;
-        };
-        let mut view = self.runs.remove(at);
-        view.switch_model(&model.model, model.effort.label());
-        if self.crdt.is_closed(run) != Some(true) {
-            self.closed.remove(run);
-        }
-        self.flows.start_resuming(run.clone(), view.status.clone());
-        view.push_user(prompt);
-        view.push_pictures(pictures);
-        view.status = RunStatus::Planning;
-        self.runs.insert(0, view);
-        true
-    }
-
-    pub fn resume_failed(&mut self, run: &RunId) -> bool {
-        let Some(status) = self.flows.resume_failed(run) else {
-            return false;
-        };
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.status = status;
-            if matches!(view.items.last(), Some(Item::Pictures(_))) {
-                view.items.pop();
+        self.flows.run_ended(run);
+        match &resume.input {
+            Input::Person { prompt, pictures } => {
+                view.push_user(prompt.clone());
+                view.push_pictures(pictures.clone());
             }
-            if matches!(view.items.last(), Some(Item::User(_) | Item::Heiko(_)))
-            {
-                view.items.pop();
+            Input::Heiko(prompt) => {
+                view.items.push(Item::Heiko(prompt.clone()))
+            }
+            Input::Background(ended) => {
+                view.call_ended(ended, None);
             }
         }
+        view.status = RunStatus::Planning;
+        self.runs.insert(0, view);
         true
     }
 
@@ -482,33 +425,18 @@ impl Replica<'_> {
             HostUpdate::PullRequestMerged { run, prs } => {
                 self.set_pull_request_merged(run, *prs);
             }
-            HostUpdate::HeikoTurn { run, prompt } => {
-                if self.heiko_starts(run, Some(prompt.clone())) {
-                    out.runs_shape_changed = true;
-                }
+            HostUpdate::Resumed(resume) => {
+                out.runs_shape_changed = self.resumed(resume)
             }
-            HostUpdate::CallEnded {
-                run,
-                ended,
-                text,
-                turn,
-            } => {
-                if self.call_ended(run, ended, text.clone(), *turn) {
-                    out.runs_shape_changed = true;
+            HostUpdate::CallEnded { run, ended, text } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| &view.id == run)
+                {
+                    view.call_ended(ended, text.clone());
                 }
             }
             HostUpdate::Steered { run, text, .. } => {
                 if self.steer(run.clone(), text.clone()) {
-                    out.runs_shape_changed = true;
-                }
-            }
-            HostUpdate::Resumed {
-                run,
-                prompt,
-                model,
-                pictures,
-            } => {
-                if self.resumed(run, prompt.clone(), pictures.clone(), model) {
                     out.runs_shape_changed = true;
                 }
             }
@@ -518,9 +446,6 @@ impl Replica<'_> {
                 {
                     view.push_pictures(pictures.clone());
                 }
-            }
-            HostUpdate::ResumeFailed(run) => {
-                self.resume_failed(run);
             }
             HostUpdate::PluginRecord { run, plugin, body }
             | HostUpdate::PluginFold { run, plugin, body } => {

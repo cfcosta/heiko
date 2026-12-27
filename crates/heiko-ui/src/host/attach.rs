@@ -321,7 +321,7 @@ impl Host {
     /// [`Host::drive`], and the host's [`HostOut`] updates drive the workspace.
     pub fn attach_headless(
         self,
-        events: mpsc::UnboundedReceiver<RunEvent>,
+        events: crate::host::SessionEvents,
     ) -> HeadlessHost {
         let (host, channels) = self.drive(events);
         let effects = HeadlessEffects;

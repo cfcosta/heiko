@@ -51,7 +51,7 @@ use crate::{
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     pull_request::PrState,
     setup::{CloneState, RepoClone, SetupUpdate},
-    update::HostUpdate,
+    update::{HostUpdate, Input, Resumption},
     view::{
         ContextWindow,
         Ending,
@@ -185,7 +185,7 @@ pub struct Host {
     detach_token: tokio_util::sync::CancellationToken,
     /// The user's model choices, as loaded and last saved.
     settings: Arc<Mutex<ModelSettings>>,
-    events: mpsc::UnboundedSender<RunEvent>,
+    events: mpsc::UnboundedSender<SessionEvent>,
     /// The plugins with their UI, each with its state on this host (ADR
     /// 0017).
     hosted: Vec<hosted::Hosted>,
@@ -412,9 +412,7 @@ impl Host {
         clippy::disallowed_methods,
         reason = "builds the runtime, then waits on it before anything runs on it (ADR 0028)"
     )]
-    pub fn new(
-        config: HostConfig,
-    ) -> anyhow::Result<(Self, mpsc::UnboundedReceiver<RunEvent>)> {
+    pub fn new(config: HostConfig) -> anyhow::Result<(Self, SessionEvents)> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_name("heiko-host")
@@ -484,7 +482,7 @@ impl Host {
         agent: Agent,
         store: Store,
         config: HostConfig,
-    ) -> (Self, mpsc::UnboundedReceiver<RunEvent>) {
+    ) -> (Self, SessionEvents) {
         let (mut host, events) =
             Self::without_plugins(runtime, agent, store, config);
         host.host_plugins();
@@ -499,7 +497,7 @@ impl Host {
         agent: Agent,
         store: Store,
         config: HostConfig,
-    ) -> (Self, mpsc::UnboundedReceiver<RunEvent>) {
+    ) -> (Self, SessionEvents) {
         let (mut host, events) =
             Self::without_plugins(runtime, agent, store, config);
         host.background_jobs = false;
@@ -543,7 +541,7 @@ impl Host {
         agent: Agent,
         store: Store,
         config: HostConfig,
-    ) -> (Self, mpsc::UnboundedReceiver<RunEvent>) {
+    ) -> (Self, SessionEvents) {
         let (events, receiver) = mpsc::unbounded_channel();
         let (pushes, pushed) = mpsc::unbounded_channel();
         let (wakes, woken) = mpsc::unbounded_channel();
@@ -1377,7 +1375,7 @@ impl Host {
             self.unshown_count
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
-        let (id, mut started) = self.track(running, &built, choice);
+        let (id, started) = self.track(running, &built, choice, None);
         drop(built.permit);
         if let Err(error) = started.stored().await {
             self.take_unshown(&id);
@@ -1445,25 +1443,12 @@ impl Host {
         Ok(())
     }
 
-    /// [`Host::resume_by_heiko`] with the message's record stored already
-    /// ([`Host::record_heiko_message`]).
-    pub async fn resume_recorded(
-        &self,
-        run: &RunId,
-        prompt: &str,
-        choice: &ModelChoice,
-    ) -> anyhow::Result<()> {
-        self.resume_as(run, Prompt::new(prompt), choice, Resumer::Recorded)
-            .await
-    }
-
-    /// [`Host::resume`], by `resumer`.
     async fn resume_as(
         &self,
         run: &RunId,
         prompt: Prompt,
         choice: &ModelChoice,
-        resumer: Resumer<'_>,
+        resumer: Resumer,
     ) -> anyhow::Result<()> {
         self.keep_uploads(&prompt.images).await;
         // A run whose `RunEnd` already went by may still be finishing its
@@ -1475,8 +1460,8 @@ impl Host {
         let _claim = self.claim(run)?;
         self.refuse_ended(run).await?;
         let mut target = self.target_of(run).await?;
-        if let Resumer::Delivery(actor, _) = resumer {
-            target.deliver(actor)?;
+        if let Resumer::Delivery(actor) = &resumer {
+            target.deliver(*actor)?;
         }
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
@@ -1486,25 +1471,20 @@ impl Host {
             self.record_heiko_message(run, Some(&prompt.text), None)
                 .await?;
         }
-        if let Resumer::Delivery(_, out) = resumer {
-            driver::send_update(
-                out,
-                HostUpdate::HeikoTurn {
-                    run: run.clone(),
-                    prompt: prompt.text.clone(),
-                },
-            );
-        }
-        let resumed = built.agent.resume(run).start(prompt, &self.store);
-        let (_, mut started) = self.track(resumed, &built, choice);
-        drop(built.permit);
-        if let Err(error) = started.stored().await {
-            if let Resumer::Delivery(_, out) = resumer {
-                driver::send_update(out, HostUpdate::ResumeFailed(run.clone()));
+        let input = match resumer {
+            Resumer::Person => Input::Person {
+                prompt: prompt.text.clone(),
+                pictures: prompt.images.iter().map(Picture::of).collect(),
+            },
+            Resumer::Recorded(Some(ended)) => Input::Background(ended),
+            Resumer::Heiko | Resumer::Recorded(None) | Resumer::Delivery(_) => {
+                Input::Heiko(prompt.text.clone())
             }
-            return Err(error.into());
-        }
-        Ok(())
+        };
+        let resumed = built.agent.resume(run).start(prompt, &self.store);
+        let (_, started) = self.track(resumed, &built, choice, Some(input));
+        drop(built.permit);
+        started.stored().await
     }
 
     pub(crate) async fn title_of(&self, run: &RunId) -> anyhow::Result<String> {
@@ -1641,103 +1621,117 @@ impl Host {
         mut run: heiko_agent::agent::Run,
         built: &entering::Built,
         choice: &ModelChoice,
+        resume: Option<Input>,
     ) -> (RunId, Started) {
         let id = run.id();
         let turn = going::number();
-        {
-            let mut rt = self.run_table();
-            let entry = rt.entry(&id);
-            // A run that goes on keeps the issue it has.
-            entry.session = SessionRun {
-                repo: built.run.checkout().map(|repo| repo.name.clone()),
-                others: built
-                    .run
-                    .repos
-                    .iter()
-                    .skip(1)
-                    .map(|repo| repo.name.clone())
-                    .collect(),
-                workspace: Some(built.workspace.clone()),
-                choice: Some(choice.clone()),
-                issue: built.issue.clone(),
-            };
-            entry.turn.start(turn, run.control());
-        }
+        self.run_table().entry(&id).turn.start(turn, run.control());
+        let session = SessionRun {
+            repo: built.run.checkout().map(|repo| repo.name.clone()),
+            others: built
+                .run
+                .repos
+                .iter()
+                .skip(1)
+                .map(|repo| repo.name.clone())
+                .collect(),
+            workspace: Some(built.workspace.clone()),
+            choice: Some(choice.clone()),
+            issue: built.issue.clone(),
+        };
+        let resume = resume.map(|input| {
+            Box::new(Resumption {
+                run: id.clone(),
+                model: choice.clone(),
+                input,
+            })
+        });
         let events = self.events.clone();
         let pushes = self.pushes.clone();
         let run_table = self.run_table.clone();
         let settled = self.settled.clone();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
-        let mut stored = Some(stored);
         self.runtime.spawn(async move {
             let id = run.id();
-            let mut ended_sent = false;
-            {
-                let mut stream = run.events();
-                while let Some(event) = stream.next().await {
-                    // A turn starts once the message it reads is stored.
-                    if let RunEvent::TurnStart { run, .. } = &event
-                        && *run == id
-                        && let Some(stored) = stored.take()
-                    {
-                        let _ = stored.send(Ok(()));
-                    }
-                    // Its end goes by before its outcome is stored: it
-                    // stops in a moment (`Host::settle`).
-                    match &event {
-                        RunEvent::RunEnd { run, .. } if *run == id => {
-                            ended_sent = true;
-                            if let Some(entry) = run_table
-                                .lock()
-                                .expect("not poisoned")
-                                .get_mut(&id)
-                            {
-                                entry.turn.end(turn);
+            let first = run.events().next().await;
+            if let Some(start @ RunEvent::RunStart { .. }) = first {
+                run_table.lock().expect("not poisoned").entry(&id).session =
+                    session;
+                // One FIFO orders the previous end, the accepted input and
+                // the new stream, including automatically resumed turns.
+                if let Some(resume) = resume {
+                    let _ = events.send(SessionEvent::Resumed(resume));
+                }
+                let _ = events.send(SessionEvent::Run(start));
+                let _ = stored.send(Ok(()));
+                let mut ended = false;
+                {
+                    let mut stream = run.events();
+                    while let Some(event) = stream.next().await {
+                        match &event {
+                            RunEvent::RunEnd { .. } => {
+                                ended = true;
+                                run_table
+                                    .lock()
+                                    .expect("not poisoned")
+                                    .entry(&id)
+                                    .turn
+                                    .end(turn);
                             }
+                            RunEvent::TurnEnd { usage, .. } => {
+                                Host::turn_ended(&run_table, &id, usage)
+                            }
+                            _ => {}
                         }
-                        RunEvent::TurnEnd { run, usage, .. } if *run == id => {
-                            Host::turn_ended(&run_table, &id, usage);
+                        if events.send(SessionEvent::Run(event)).is_err() {
+                            break;
                         }
-                        _ => {}
-                    }
-                    if events.send(event).is_err() {
-                        break;
                     }
                 }
-            }
-            // The outcome is stored by the run; the events said it all,
-            // but what its last request went with.
-            let outcome = run.outcome().await;
-            // It ended before its first turn stored anything: its caller
-            // hears so, and why when it failed, as a plugin that cannot
-            // check the run fails it.
-            if let Some(stored) = stored.take() {
-                let why = outcome.as_ref().err().map(ToString::to_string);
+                match run.outcome().await {
+                    Ok(outcome) => {
+                        for (plugin, body) in outcome.finish_reports {
+                            let _ =
+                                pushes.send(heiko_ui_plugin::Push::Record {
+                                    run: id.clone(),
+                                    plugin: plugin.to_string(),
+                                    body,
+                                });
+                        }
+                        Host::run_ended(&run_table, &id, outcome.request);
+                    }
+                    Err(error) if !ended => {
+                        let _ =
+                            events.send(SessionEvent::Run(RunEvent::RunEnd {
+                                run: id.clone(),
+                                stop: heiko_agent::event::StopReason::Error(
+                                    error.to_string(),
+                                ),
+                                cost: 0.0,
+                            }));
+                    }
+                    Err(error) => {
+                        eprintln!("heiko-ui: run {} failed: {error}", id.0)
+                    }
+                }
+            } else {
+                let why = run
+                    .outcome()
+                    .await
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| {
+                        "The session never stored its first message".into()
+                    });
+                run_table
+                    .lock()
+                    .expect("not poisoned")
+                    .entry(&id)
+                    .turn
+                    .finish(turn);
+                settled.notify_waiters();
                 let _ = stored.send(Err(why));
-            }
-            match outcome {
-                Ok(outcome) => {
-                    for (plugin, body) in outcome.finish_reports {
-                        let _ = pushes.send(heiko_ui_plugin::Push::Record {
-                            run: id.clone(),
-                            plugin: plugin.to_string(),
-                            body,
-                        });
-                    }
-                    Host::run_ended(&run_table, &id, outcome.request);
-                }
-                Err(error) => {
-                    eprintln!("heiko-ui: run {} failed: {error}", id.0);
-                    if !ended_sent {
-                        let _ = events.send(RunEvent::RunEnd {
-                            run: id.clone(),
-                            stop: heiko_agent::event::StopReason::Error(
-                                error.to_string(),
-                            ),
-                            cost: 0.0,
-                        });
-                    }
-                }
+                return;
             }
             // Only this turn: a resume may have started the next one
             // since its end went by.
@@ -1748,7 +1742,7 @@ impl Host {
             }
             settled.notify_waiters();
         });
-        (id, Started(Some(on_stored)))
+        (id, Started(on_stored))
     }
 
     fn view(
@@ -2052,28 +2046,22 @@ impl Drop for Claim {
     }
 }
 
-/// A run [`Host::track`] follows, until it stored what it was asked.
-pub(crate) struct Started(
-    Option<tokio::sync::oneshot::Receiver<Result<(), Option<String>>>>,
-);
+/// The host publishes accepted input on the same channel as its session.
+#[derive(Debug)]
+pub enum SessionEvent {
+    Run(RunEvent),
+    Resumed(Box<Resumption>),
+}
+
+pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;
+
+struct Started(tokio::sync::oneshot::Receiver<Result<(), String>>);
 
 impl Started {
-    /// Waits for the run to store the message it started on, as its first
-    /// turn starts: the person's message is kept from then on, whatever
-    /// happens to heiko. Fails when the run ended before it could.
-    async fn stored(&mut self) -> anyhow::Result<()> {
-        let Some(stored) = self.0.take() else {
-            return Ok(());
-        };
-        match stored.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(Some(why))) => {
-                anyhow::bail!("The chat did not start: {why}")
-            }
-            _ => anyhow::bail!(
-                "The message could not be stored, so the chat did not take it"
-            ),
-        }
+    async fn stored(self) -> anyhow::Result<()> {
+        self.0
+            .await?
+            .map_err(|why| anyhow::anyhow!("The chat did not start: {why}"))
     }
 }
 
@@ -2735,12 +2723,11 @@ mod tests {
 }
 
 /// Who goes on with a run ([`Host::resume_as`]).
-#[derive(Clone, Copy)]
-enum Resumer<'a> {
-    Delivery(heiko_ui_plugin::agents::Actor, &'a driver::OutTx),
+enum Resumer {
+    Delivery(heiko_ui_plugin::agents::Actor),
     Person,
     /// heiko, with a message of its own.
     Heiko,
     /// heiko, with a message whose record is stored already.
-    Recorded,
+    Recorded(Option<heiko_ui_plugin::LaterEnd>),
 }

@@ -19,7 +19,6 @@ use heiko_ui::{
 use heiko_ui_plugin::Services;
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, Identity};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::LuauSettings as _;
 
@@ -88,7 +87,9 @@ pub(crate) fn stamp_forge_on_project_list(root: &Path) {
     }
 }
 
-pub(crate) fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
+pub(crate) fn host(
+    llm: ScriptedModel,
+) -> (Host, heiko_ui::host::SessionEvents) {
     host_on(llm, &own_dir())
 }
 
@@ -141,7 +142,7 @@ pub(crate) fn host_in(
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     heiko::install();
     let (host, events) =
         Host::with_agent(runtime, agent, store, host_config(dir));
@@ -153,7 +154,7 @@ pub(crate) fn host_in(
 pub(crate) fn host_in_memory(
     dir: &Path,
     llm: ScriptedModel,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     host_in(dir, rt, store, Agent::new(llm).name("coder"))
@@ -164,7 +165,7 @@ pub(crate) fn host_in_dir(
     dir: &Path,
     llm: ScriptedModel,
     checkout: Checkout,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let (host, events) = host_in_memory(dir, llm);
     (host.with_repository(REPO, jj_repo(checkout)), events)
 }
@@ -172,7 +173,7 @@ pub(crate) fn host_in_dir(
 pub(crate) fn host_on(
     llm: ScriptedModel,
     root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     host_over(rt, store, llm, root)
@@ -184,7 +185,7 @@ pub(crate) fn host_with_store(
     llm: ScriptedModel,
     root: &Path,
     db: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::open(db)).unwrap();
     host_over(rt, store, llm, root)
@@ -195,7 +196,7 @@ pub(crate) fn host_over(
     store: Store,
     llm: ScriptedModel,
     root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     host_of(runtime, store, Agent::new(llm).name("coder"), root)
 }
 
@@ -205,7 +206,7 @@ pub(crate) fn host_of(
     store: Store,
     agent: Agent,
     root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     host_given(runtime, store, agent, root, services())
 }
 
@@ -214,7 +215,7 @@ pub(crate) fn host_with_clis(
     llm: ScriptedModel,
     root: &Path,
     search: CliSearchPath,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(llm).name("coder");
@@ -229,7 +230,7 @@ fn host_given(
     agent: Agent,
     root: &Path,
     services: Services,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     // Plugins keep their files beside the repositories, in the parent of
     // `repos`: a directory of the host's own, not the shared temporary one.
     let own = fresh_repo_list();
@@ -280,13 +281,23 @@ pub(crate) fn fresh_repo_list() -> PathBuf {
 /// with jj work, and the tests share the machine with every other test.
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
+pub(crate) fn try_run_event(
+    events: &mut heiko_ui::host::SessionEvents,
+) -> Result<RunEvent, tokio::sync::mpsc::error::TryRecvError> {
+    loop {
+        if let heiko_ui::host::SessionEvent::Run(event) = events.try_recv()? {
+            return Ok(event);
+        }
+    }
+}
+
 pub(crate) fn until_end(
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
 ) -> Vec<RunEvent> {
     let deadline = std::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
     while std::time::Instant::now() < deadline {
-        match events.try_recv() {
+        match crate::common::host::try_run_event(events) {
             Ok(event) => {
                 let end = matches!(event, RunEvent::RunEnd { .. });
                 seen.push(event);
@@ -319,7 +330,7 @@ pub(crate) fn wait_until_done(host: &Host, run: &RunId) {
 /// Receives until `RunEnd` and then waits for `run` to stop running.
 pub(crate) fn finish_run(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     run: &RunId,
 ) -> Vec<RunEvent> {
     let seen = until_end(events);
@@ -330,7 +341,7 @@ pub(crate) fn finish_run(
 /// Starts a top-level run in [`REPO`] with `prompt` and waits for it to finish.
 pub(crate) fn start_and_finish(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     prompt: &str,
 ) -> RunId {
     let id = top_level(host, prompt);
@@ -342,7 +353,7 @@ pub(crate) fn start_and_finish(
 /// finish.
 pub(crate) fn resume_and_finish(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     run: &RunId,
     prompt: &str,
 ) {
@@ -358,7 +369,7 @@ pub(crate) fn host_with_luau_plugins(
     llm: ScriptedModel,
     checkout: Checkout,
     decide: Option<Arc<dyn heiko_decide::Decider>>,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     super::enable_all_luau_plugins(dir);
     let (host, events) = host_in_dir(dir, llm, checkout);
     let host = match decide {

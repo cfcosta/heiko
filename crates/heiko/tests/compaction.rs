@@ -68,8 +68,10 @@ fn an_idle_chat_is_compacted_from_its_cache() {
         .block_on(host.compact_idle(&chat))
         .unwrap()
         .unwrap_or_else(|| {
-            let drained: Vec<_> =
-                std::iter::from_fn(|| events.try_recv().ok()).collect();
+            let drained: Vec<_> = std::iter::from_fn(|| {
+                crate::common::host::try_run_event(&mut events).ok()
+            })
+            .collect();
             panic!(
                 "compacted (received={}, events={drained:?})",
                 fake.received().len()
@@ -91,17 +93,15 @@ fn an_idle_chat_is_compacted_from_its_cache() {
         summary.cached_tokens,
         received[0].input_tokens
     );
-    let rewritten =
-        std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| {
-            match event {
-                RunEvent::ContextRewritten { run, trigger, .. }
-                    if run == chat =>
-                {
-                    Some(trigger)
-                }
-                _ => None,
-            }
-        });
+    let rewritten = std::iter::from_fn(|| {
+        crate::common::host::try_run_event(&mut events).ok()
+    })
+    .find_map(|event| match event {
+        RunEvent::ContextRewritten { run, trigger, .. } if run == chat => {
+            Some(trigger)
+        }
+        _ => None,
+    });
     assert_eq!(rewritten, Some(heiko_agent::plugin::Trigger::Idle));
 
     resume_and_finish(&host, &mut events, &chat, "back");
@@ -223,7 +223,7 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
     let deadline = std::time::Instant::now() + WAIT;
     let trigger = loop {
         assert!(std::time::Instant::now() < deadline, "no compaction");
-        match events.try_recv() {
+        match crate::common::host::try_run_event(&mut events) {
             Ok(RunEvent::ContextRewritten { run, trigger, .. })
                 if run == chat =>
             {

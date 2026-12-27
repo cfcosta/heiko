@@ -37,7 +37,6 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::Checkout;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::host::{
     REPO,
@@ -238,7 +237,7 @@ impl Disk {
     }
 
     /// A host started on what is on disk, as heiko starts, on `agent`.
-    fn start(&self, agent: Agent) -> (Host, UnboundedReceiver<RunEvent>) {
+    fn start(&self, agent: Agent) -> (Host, heiko_ui::host::SessionEvents) {
         install();
         let rt = runtime();
         let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
@@ -269,14 +268,14 @@ impl Disk {
 /// Waits for `run`'s turn to end.
 fn wait_until_done(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     run: &RunId,
 ) {
     let deadline = Instant::now() + WAIT;
     let mut ended = false;
     while !ended || host.is_running(run) {
         assert!(Instant::now() < deadline, "{} did not end", run.0);
-        match events.try_recv() {
+        match crate::common::host::try_run_event(events) {
             Ok(RunEvent::RunEnd { run: over, .. }) => ended |= over == *run,
             Ok(_) => {}
             Err(_) => std::thread::sleep(Duration::from_millis(2)),
@@ -306,7 +305,7 @@ struct Hosts {
     disk: Disk,
     llm: ScriptedModel,
     host: Option<Host>,
-    events: Option<UnboundedReceiver<RunEvent>>,
+    events: Option<heiko_ui::host::SessionEvents>,
     /// The main chat: never an issue, never heard.
     main: Known,
     chats: Vec<Known>,

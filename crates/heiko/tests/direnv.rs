@@ -27,7 +27,6 @@ use heiko_ui::host::Host;
 use heiko_ui_state::{models::ModelChoice, view::Item};
 use heiko_vcs::{Checkout, Identity};
 use serde_json::json;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::host::{REPO, WAIT, host_in_dir, own_dir};
 
@@ -72,7 +71,7 @@ fn environment() -> &'static Path {
 fn host(
     llm: ScriptedModel,
     envrc: &str,
-) -> (Host, UnboundedReceiver<RunEvent>, PathBuf) {
+) -> (Host, heiko_ui::host::SessionEvents, PathBuf) {
     environment();
     let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
@@ -141,7 +140,7 @@ fn act(host: &Host, act: Act) {
 fn exec_output(
     host: &Host,
     run: &RunId,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
 ) -> String {
     let mut view = heiko_ui_state::view::RunView::new(
         run.clone(),
@@ -151,7 +150,7 @@ fn exec_output(
     );
     let deadline = Instant::now() + WAIT;
     loop {
-        match events.try_recv() {
+        match crate::common::host::try_run_event(events) {
             Ok(event) => {
                 let end = matches!(&event, RunEvent::RunEnd { run: ended, .. } if ended == run);
                 view.apply(&event);

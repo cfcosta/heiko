@@ -462,7 +462,7 @@ define_workspace_events! {
         },
         /// Go on with a run heiko closing cut off, in its workspace, with
         /// heiko's message saying so. The host answers with a
-        /// [`crate::update::HostUpdate::HeikoTurn`], or `resume_failed`.
+        /// [`crate::update::HostUpdate::Resumed`] on success.
         33 => ResumeCutOff {
             0 => run: RunId,
         },

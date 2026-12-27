@@ -13,7 +13,6 @@ use heiko_ui_state::{
     workspace::{RunFlows, Synced, WorkspaceEvent},
 };
 use serde::Deserialize;
-use tokio::sync::mpsc;
 
 const DEFAULT_PHONES_PLUGIN: &str = "phones";
 
@@ -376,7 +375,7 @@ pub fn list_paired_devices(
 )]
 pub fn run_serve_blocking(
     host: Host,
-    events: mpsc::UnboundedReceiver<RunEvent>,
+    events: crate::host::SessionEvents,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
     let (host, channels) = host.drive(events);
@@ -391,7 +390,7 @@ pub fn run_serve_blocking(
 /// mirroring state through [`run_headless_mirror`].
 pub async fn serve(
     host: Host,
-    events: mpsc::UnboundedReceiver<RunEvent>,
+    events: crate::host::SessionEvents,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
     let (host, channels) = host.drive(events);
@@ -489,6 +488,7 @@ mod tests {
     use heiko_ui_state::{
         catalog::Catalog,
         class_b::ClassBMerkle,
+        update::{Input, Resumption},
         view::RunView,
         workspace::headless::HeadlessWorkspace,
     };
@@ -614,7 +614,6 @@ mod tests {
                 details: serde_json::json!({"term": {"status": "exited"}}),
             },
             text: Some("Process 3 ended".into()),
-            turn: false,
         });
         headless.apply(&HostUpdate::Event(RunEvent::Steered {
             run: run.clone(),
@@ -632,15 +631,14 @@ mod tests {
     fn a_turn_heiko_starts_is_heiko_s_on_phones() {
         let run = RunId("main".into());
         let mut headless = headless_with(&run);
-        headless.apply(&HostUpdate::HeikoTurn {
+        headless.apply(&HostUpdate::Resumed(Box::new(Resumption {
             run: run.clone(),
-            prompt: "Resolve the conflict.".into(),
-        });
+            model: heiko_ui_state::models::ModelChoice::default(),
+            input: Input::Heiko("Check the build.".into()),
+        })));
         assert_eq!(
             headless.synced().runs[0].items,
-            [heiko_ui_state::view::Item::Heiko(
-                "Resolve the conflict.".into()
-            )]
+            [heiko_ui_state::view::Item::Heiko("Check the build.".into())]
         );
     }
 
@@ -1247,93 +1245,81 @@ mod tests {
                         },
                     );
                 }
-                // 4: Resumed + optional ResumeFailed or RunStart.
                 4 => {
                     h.apply_update(
                         "resumed",
-                        HostUpdate::Resumed {
+                        HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            prompt: format!("follow-up {step}"),
                             model: ModelChoice::new("gpt-6", Effort::High),
-                            pictures: vec![Picture {
-                                key: Picture::key_for_bytes(b"pic"),
-                                mime: "image/png".into(),
-                            }],
+                            input: Input::Person {
+                                prompt: format!("follow-up {step}"),
+                                pictures: vec![Picture {
+                                    key: Picture::key_for_bytes(b"pic"),
+                                    mime: "image/png".into(),
+                                }],
+                            },
+                        })),
+                    );
+                    main_turn += 1;
+                    h.apply_streamed(
+                        "resumed start",
+                        RunEvent::RunStart {
+                            run: main_id.clone(),
+                            agent: "coder".into(),
                         },
                     );
-                    if tc.draw(gs::booleans()) {
-                        h.apply_update(
-                            "resume failed",
-                            HostUpdate::ResumeFailed(main_id.clone()),
-                        );
-                    } else {
-                        main_turn += 1;
-                        h.apply_streamed(
-                            "resumed start",
-                            RunEvent::RunStart {
-                                run: main_id.clone(),
-                                agent: "coder".into(),
-                            },
-                        );
-                        h.apply_streamed(
-                            "resumed turn start",
-                            RunEvent::TurnStart {
-                                run: main_id.clone(),
-                                turn: main_turn,
-                            },
-                        );
-                        h.apply_streamed(
-                            "resumed turn end",
-                            RunEvent::TurnEnd {
-                                run: main_id.clone(),
-                                turn: main_turn,
-                                usage: Usage::default(),
-                            },
-                        );
-                        h.end_run(
-                            "resumed end",
-                            &main_id,
-                            StopReason::Stop,
-                            0.01,
-                        );
-                    }
+                    h.apply_streamed(
+                        "resumed turn start",
+                        RunEvent::TurnStart {
+                            run: main_id.clone(),
+                            turn: main_turn,
+                        },
+                    );
+                    h.apply_streamed(
+                        "resumed turn end",
+                        RunEvent::TurnEnd {
+                            run: main_id.clone(),
+                            turn: main_turn,
+                            usage: Usage::default(),
+                        },
+                    );
+                    h.end_run("resumed end", &main_id, StopReason::Stop, 0.01);
                 }
-                // 5: HeikoTurn + optional ResumeFailed or RunEnd.
                 5 => {
                     h.apply_update(
                         "heiko turn",
-                        HostUpdate::HeikoTurn {
+                        HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            prompt: format!("Resolve conflict {step}"),
-                        },
+                            model: ModelChoice::default(),
+                            input: Input::Heiko(format!("Check status {step}")),
+                        })),
                     );
-                    if tc.draw(gs::booleans()) {
-                        h.apply_update(
-                            "heiko turn failed",
-                            HostUpdate::ResumeFailed(main_id.clone()),
-                        );
-                    } else {
-                        h.end_run(
-                            "heiko turn end",
-                            &main_id,
-                            StopReason::Stop,
-                            0.0,
-                        );
-                    }
+                    h.end_run(
+                        "heiko turn end",
+                        &main_id,
+                        StopReason::Stop,
+                        0.0,
+                    );
                 }
-                // 6: CallEnded with `turn: true` or `false`.
                 6 => {
-                    let turn = tc.draw(gs::booleans());
+                    let ended = heiko_ui_plugin::LaterEnd {
+                        call: format!("call-{step}"),
+                        details: serde_json::json!({"exit": 0}),
+                    };
                     h.apply_update(
                         "call ended",
-                        HostUpdate::CallEnded {
-                            run: main_id.clone(),
-                            ended: heiko_ui_plugin::LaterEnd {
-                                call: format!("call-{step}"),
-                                details: serde_json::json!({"exit": 0}),
-                            },
-                            text: Some(format!("ended-{step}")),
-                            turn,
+                        if tc.draw(gs::booleans()) {
+                            HostUpdate::CallEnded {
+                                run: main_id.clone(),
+                                ended,
+                                text: Some(format!("ended-{step}")),
+                            }
+                        } else {
+                            HostUpdate::Resumed(Box::new(Resumption {
+                                run: main_id.clone(),
+                                model: ModelChoice::default(),
+                                input: Input::Background(ended),
+                            }))
                         },
                     );
                 }
@@ -1626,13 +1612,8 @@ mod tests {
         );
     }
 
-    /// Pins Bug #4, Bug #5, & Bug #6:
-    /// - `Steered` reopens `closed` unless `crdt.is_closed(&run) == Some(true)`.
-    /// - `Resumed` / `HeikoTurn` move the run to index `0`, reopen `closed`
-    ///   (unless CRDT-closed), set `RunStatus::Planning`, clear `queued` via
-    ///   `RunFlows`, and roll back cleanly on `ResumeFailed`.
-    /// - `PullRequestMerged` sets `Ending::Merged` and `PrState::Merged`
-    ///   without inserting `run` into `closed`.
+    /// Resuming brings the chat forward while respecting an explicit
+    /// close. A merged pull request also leaves visibility unchanged.
     #[test]
     fn headless_steer_resume_heiko_turn_and_pr_merge_match_workspace() {
         use heiko_agent::event::StopReason;
@@ -1671,25 +1652,20 @@ mod tests {
         // Resumed moves r1 to index 0, sets Planning, and clears prior queued steers.
         h.apply_update(
             "resume r1",
-            HostUpdate::Resumed {
+            HostUpdate::Resumed(Box::new(Resumption {
                 run: r1.clone(),
-                prompt: "next turn".into(),
                 model: ModelChoice::new("gpt-6", Effort::High),
-                pictures: Vec::new(),
-            },
+                input: Input::Person {
+                    prompt: "next turn".into(),
+                    pictures: Vec::new(),
+                },
+            })),
         );
         assert_eq!(h.headless.synced().runs[0].id, r1);
         assert_eq!(h.headless.synced().runs[0].status, RunStatus::Planning);
         assert!(!h.headless.synced().queued.contains_key(&r1));
 
-        // ResumeFailed rolls status and user prompt back.
-        h.apply_update("resume failed", HostUpdate::ResumeFailed(r1.clone()));
-        assert_eq!(
-            h.headless.synced().runs[0].status,
-            RunStatus::Finished(StopReason::Stop)
-        );
-
-        // CRDT-closed run stays closed on Steered and HeikoTurn.
+        // CRDT-closed run stays closed on Steered and a background turn.
         let mut delta = ClassAState::new();
         let mut remote_clock = HlcClock::new(ReplicaId::from_bytes([5; 16]));
         let stamp = remote_clock.tick(99_000);

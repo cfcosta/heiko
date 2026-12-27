@@ -356,21 +356,6 @@ fn go_on(
         host,
         out,
         async move |host| {
-            // An interface can request the image as soon as it sees Resumed.
-            host.keep_uploads(&job_prompt.images).await;
-            send_update(
-                &starting_out,
-                HostUpdate::Resumed {
-                    run: job_run.clone(),
-                    prompt: job_prompt.text.clone(),
-                    model: job_model.clone(),
-                    pictures: job_prompt
-                        .images
-                        .iter()
-                        .map(Picture::of)
-                        .collect(),
-                },
-            );
             host.resume(&job_run, job_prompt, &job_model).await?;
             for request in requests {
                 finish_say(&starting_out, &job_run, Some(&request), None);
@@ -391,7 +376,6 @@ fn go_on(
         },
         move |error, out| {
             reject_follow_ups(&finisher, &failed_run, out, &error);
-            send_update(out, HostUpdate::ResumeFailed(failed_run.clone()));
             if failed_requests.is_empty() {
                 send_alert(out, "Could not go on with the run", error);
             } else {
@@ -490,7 +474,6 @@ fn wake(
                             run,
                             ended,
                             text: None,
-                            turn: false,
                         },
                     );
                 }
@@ -504,7 +487,6 @@ fn wake(
                             run,
                             ended,
                             text: Some(text),
-                            turn: false,
                         },
                         None => HostUpdate::Steered {
                             run,
@@ -514,26 +496,16 @@ fn wake(
                     },
                 ),
                 Delivery::GoOn => {
-                    send_update(
-                        &told,
-                        match ended {
-                            Some(ended) => HostUpdate::CallEnded {
-                                run: run.clone(),
-                                ended,
-                                text: Some(text.clone()),
-                                turn: true,
-                            },
-                            None => HostUpdate::HeikoTurn {
-                                run: run.clone(),
-                                prompt: text.clone(),
-                            },
-                        },
-                    );
                     let choice = host.choice_of(&run);
-                    if let Err(error) =
-                        host.resume_recorded(&run, &text, &choice).await
+                    if let Err(error) = host
+                        .resume_as(
+                            &run,
+                            Prompt::new(text),
+                            &choice,
+                            Resumer::Recorded(ended),
+                        )
+                        .await
                     {
-                        send_update(&told, HostUpdate::ResumeFailed(run));
                         send_alert(
                             &told,
                             "Could not wake the run",
@@ -546,40 +518,6 @@ fn wake(
         },
         |(), _| {},
         |_, _| {},
-    );
-}
-
-/// Starts a turn of `run` that heiko asks for, with `prompt`.
-pub(super) fn heiko_turn<F>(
-    host: &Arc<Host>,
-    run: &RunId,
-    prompt: String,
-    start: impl FnOnce(Arc<Host>, RunId, String) -> F + Send + 'static,
-    failed: &str,
-    then_failed: impl FnOnce(&OutTx) + Send + 'static,
-    out: &OutTx,
-) where
-    F: Future<Output = anyhow::Result<()>> + Send + 'static,
-{
-    send_update(
-        out,
-        HostUpdate::HeikoTurn {
-            run: run.clone(),
-            prompt: prompt.clone(),
-        },
-    );
-    let (job_run, failed_run, failed) =
-        (run.clone(), run.clone(), failed.to_owned());
-    spawn_host_job(
-        host,
-        out,
-        move |host| start(host, job_run, prompt),
-        |(), _| {},
-        move |error, out| {
-            send_update(out, HostUpdate::ResumeFailed(failed_run));
-            send_alert(out, failed, error);
-            then_failed(out);
-        },
     );
 }
 
@@ -608,7 +546,6 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Turn { turn, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
-            let announce = out.clone();
             spawn_host_job(
                 host,
                 out,
@@ -619,7 +556,7 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                         &RunId(turn.run.into()),
                         Prompt::new(turn.text),
                         &choice,
-                        Resumer::Delivery(turn.actor, &announce),
+                        Resumer::Delivery(turn.actor),
                     )
                     .await
                 },
@@ -683,48 +620,22 @@ fn wake_chat(
 ) {
     use heiko_ui_plugin::Waking;
     let answer = Answer::new(done);
-    let (checked, starter) = (run.clone(), host.clone());
-    let (failed, started) = (answer.clone(), answer.clone());
+    let failed = answer.clone();
     spawn_host_job(
         host,
         out,
         async move |host| {
-            Ok(if host.is_running(&checked) {
-                Waking::Busy
-            } else if host.wakeable(&checked).await? {
-                Waking::Started
-            } else {
-                Waking::Gone
-            })
-        },
-        move |waking, out| {
-            if waking != Waking::Started {
-                answer.send(Ok(waking));
-                return;
+            if host.is_running(&run) {
+                return Ok(Waking::Busy);
             }
-            send_update(
-                out,
-                HostUpdate::HeikoTurn {
-                    run: run.clone(),
-                    prompt: text.clone(),
-                },
-            );
-            let failed_run = run.clone();
-            let answered = started.clone();
-            spawn_host_job(
-                &starter,
-                out,
-                async move |host| {
-                    let choice = host.choice_of(&run);
-                    host.resume_by_heiko(&run, &text, &choice).await
-                },
-                move |(), _| answered.send(Ok(Waking::Started)),
-                move |error, out| {
-                    send_update(out, HostUpdate::ResumeFailed(failed_run));
-                    started.send(Err(anyhow::anyhow!(error)));
-                },
-            );
+            if !host.wakeable(&run).await? {
+                return Ok(Waking::Gone);
+            }
+            let choice = host.choice_of(&run);
+            host.resume_by_heiko(&run, &text, &choice).await?;
+            Ok(Waking::Started)
         },
+        move |waking, _| answer.send(Ok(waking)),
         move |error, _| failed.send(Err(anyhow::anyhow!(error))),
     );
 }
@@ -1016,7 +927,7 @@ impl Host {
     /// `updates_rx` out, optional `mirrored`, and `closed` cancellation token).
     pub fn drive(
         mut self,
-        mut events: mpsc::UnboundedReceiver<RunEvent>,
+        mut events: SessionEvents,
     ) -> (Arc<Host>, HostChannels) {
         let mirrored = self.mirrored.take();
         let asked = self.asked.take();
@@ -1279,6 +1190,13 @@ impl Host {
                 while let Some(event) =
                     recv_until_closed(&mut events, &closed).await
                 {
+                    let event = match event {
+                        SessionEvent::Run(event) => event,
+                        SessionEvent::Resumed(resume) => {
+                            send_update(&out, HostUpdate::Resumed(resume));
+                            continue;
+                        }
+                    };
                     if heiko_ui_state::workspace::is_streaming_delta(&event) {
                         if !host_ref.hold_unshown(&event)
                             && out.send(HostOut::Streamed(event)).is_err()

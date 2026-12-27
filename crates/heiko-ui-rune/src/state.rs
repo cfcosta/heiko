@@ -784,8 +784,13 @@ impl RuneShellState {
                     request.as_deref(),
                 );
             }
-            HostUpdate::Resumed { run, prompt, .. } => {
-                self.resolve_resumed_steers(run.0.as_ref(), prompt);
+            HostUpdate::Resumed(resume) => {
+                if let heiko_ui_state::update::Input::Person {
+                    prompt, ..
+                } = &resume.input
+                {
+                    self.resolve_resumed_steers(resume.run.0.as_ref(), prompt);
+                }
             }
             HostUpdate::SayFinished {
                 run,

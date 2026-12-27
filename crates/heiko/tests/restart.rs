@@ -9,11 +9,10 @@
 
 use std::path::PathBuf;
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_agent::{agent::Agent, tool::RunId};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use heiko_vcs::Checkout;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     host::{
@@ -53,7 +52,10 @@ impl Disk {
     }
 
     /// A host started on what is on disk, as heiko starts.
-    fn start(&self, llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
+    fn start(
+        &self,
+        llm: ScriptedModel,
+    ) -> (Host, heiko_ui::host::SessionEvents) {
         let rt = runtime();
         let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
         let root = self.dir.path();
@@ -84,7 +86,7 @@ impl Disk {
 /// A chat on `prompt` that writes and commits `file`.
 fn chat(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     prompt: &str,
 ) -> RunId {
     start_and_finish(host, events, prompt)

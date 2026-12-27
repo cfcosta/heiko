@@ -57,7 +57,7 @@ fn a_scripted_run_of_many_turns_is_measured() {
     let mut turns = 0;
     loop {
         assert!(started.elapsed() < WAIT, "no RunEnd within {WAIT:?}");
-        match events.try_recv() {
+        match crate::common::host::try_run_event(&mut events) {
             Ok(RunEvent::RunEnd { run, .. }) if run == view.id => break,
             Ok(RunEvent::TurnEnd { run, .. }) if run == view.id => turns += 1,
             Ok(_) => {}

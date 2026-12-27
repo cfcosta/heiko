@@ -66,7 +66,6 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     host::{
@@ -852,7 +851,7 @@ impl Disk {
 /// One run of heiko over the [`Disk`], from its start to its close.
 struct Life {
     host: Host,
-    events: UnboundedReceiver<RunEvent>,
+    events: heiko_ui::host::SessionEvents,
     fuse: Arc<Fuse>,
     /// The store as it is, past the fuse: what a later start reads.
     raw: Store,
@@ -941,12 +940,14 @@ impl Life {
 
     /// Forgets the events so far: what comes next is the next step's.
     fn mark(&mut self) {
-        while self.events.try_recv().is_ok() {}
+        while crate::common::host::try_run_event(&mut self.events).is_ok() {}
         self.seen.clear();
     }
 
     fn take_events(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+        while let Ok(event) =
+            crate::common::host::try_run_event(&mut self.events)
+        {
             self.seen.push(event);
         }
     }

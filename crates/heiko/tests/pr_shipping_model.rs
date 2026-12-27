@@ -33,7 +33,7 @@ use std::{
 };
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_agent::{agent::Agent, tool::RunId};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::host::Host;
 use heiko_ui_plugin::forge::{
@@ -48,7 +48,6 @@ use heiko_ui_state::{
     view::Ending,
     workspace::AddTo,
 };
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     self,
@@ -69,7 +68,7 @@ fn open_host(
     llm: ScriptedModel,
     forge: Arc<FakeForge>,
     data: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let rt = runtime();
     let store = rt
         .block_on(heiko_store_sqlite::SqliteStore::open(data.join("runs.db")))
@@ -131,7 +130,7 @@ struct PrShippingMachine {
     forge: Arc<FakeForge>,
     llm: ScriptedModel,
     host: Option<Host>,
-    events: UnboundedReceiver<RunEvent>,
+    events: heiko_ui::host::SessionEvents,
     run: RunId,
     main_0: [String; 3],
     touched: [bool; 3],

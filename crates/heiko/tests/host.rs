@@ -1878,7 +1878,7 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 /// Helper: runs an idle chat through `Host::drive`, blasts `messages`
 /// back-to-back into `events_tx` (simulating an offline phone replaying
 /// queued `Outbox` `Say` events on reconnect), and asserts every message
-/// completes sequentially with zero alerts or `ResumeFailed` updates.
+/// completes sequentially with one accepted input and stream per message.
 fn assert_sequential_say_burst(messages: &[String]) {
     use heiko_ai::message::{Message, UserContent};
     use heiko_store::Entry;
@@ -1893,18 +1893,16 @@ fn assert_sequential_say_burst(messages: &[String]) {
     let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let (host, events) = host_over(runtime, store.clone(), llm, root.path());
-    let (host, mut channels) = host.drive(events);
+    let (host, mut events) =
+        host_over(runtime, store.clone(), llm, root.path());
 
     // Seed an initial finished chat so it is idle before the burst arrives.
     let seed = host
         .block_on(host.start("seed prompt", &ModelChoice::default(), REPO))
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while host.is_running(&seed.id) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(!host.is_running(&seed.id), "seed run did not finish");
+    crate::common::host::finish_run(&host, &mut events, &seed.id);
+    host.take_unshown(&seed.id);
+    let (host, mut channels) = host.drive(events);
 
     // Blast all queued messages back-to-back into the host driver loop.
     for text in messages {
@@ -1918,12 +1916,10 @@ fn assert_sequential_say_burst(messages: &[String]) {
         });
     }
 
-    // Drain HostOut until all `messages.len()` follow-up turns have ended,
-    // asserting zero alerts and zero `ResumeFailed` updates.
     let mut completed_turns = 0usize;
-    let mut alerts = Vec::new();
-    let mut resume_failures = 0usize;
-    let target_turns = 1 + messages.len();
+    let mut accepted = Vec::new();
+    let mut started = 0usize;
+    let target_turns = messages.len();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         match host.block_on(async {
@@ -1944,31 +1940,32 @@ fn assert_sequential_say_burst(messages: &[String]) {
             Ok(Some((
                 HostOut::Update(HostUpdate::Alert { title, message }),
                 _,
-            ))) => {
-                alerts.push(format!("{title}: {message}"));
+            ))) => panic!("{title}: {message}"),
+            Ok(Some((HostOut::Update(HostUpdate::Resumed(resume)), _)))
+                if resume.run == seed.id =>
+            {
+                let heiko_ui_state::update::Input::Person { prompt, .. } =
+                    resume.input
+                else {
+                    panic!("wrong speaker")
+                };
+                assert_eq!(completed_turns, accepted.len());
+                accepted.push(prompt);
             }
-            Ok(Some((HostOut::Update(HostUpdate::ResumeFailed(_)), _))) => {
-                resume_failures += 1;
+            Ok(Some((
+                HostOut::Streamed(RunEvent::RunStart { run, .. }),
+                _,
+            ))) if run == seed.id => {
+                started += 1;
+                assert_eq!(accepted.len(), started);
             }
-            Ok(Some(_)) => {}
             Ok(None) => break,
-            Err(_) => {
-                // Check if all turns already landed in the store (e.g. seed
-                // RunEnd arrived before we entered the drain loop).
-                let turns = host
-                    .block_on(store.run(&seed.id.0))
-                    .unwrap()
-                    .map(|r| r.turns)
-                    .unwrap_or(0);
-                if turns >= target_turns as u32 && !host.is_running(&seed.id) {
-                    break;
-                }
-            }
+            _ => {}
         }
     }
-
-    assert!(alerts.is_empty(), "unexpected host alerts: {alerts:?}");
-    assert_eq!(resume_failures, 0, "unexpected ResumeFailed updates");
+    assert_eq!(accepted, messages);
+    assert_eq!(started, target_turns);
+    assert_eq!(completed_turns, target_turns);
 
     let entries = host.block_on(store.transcript(&seed.id.0)).unwrap();
     let user_texts: Vec<String> = entries
@@ -2007,7 +2004,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
         record.completion,
         Some(heiko_store::Completion::Done { .. })
     ));
-    assert_eq!(record.turns, target_turns as u32);
+    assert_eq!(record.turns, 1 + target_turns as u32);
 
     channels.closed.cancel();
     drop(channels);
@@ -2164,4 +2161,43 @@ fn a_broken_symlink_does_not_make_a_session_disposable() {
     host.block_on(host.sweep()).unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), "unsaved");
     assert!(dir.join("reference").is_symlink());
+}
+
+#[test]
+fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
+    use heiko_testing::store::{FaultKind, FaultyStore, StoreOp};
+    let runtime = runtime();
+    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let faulty = FaultyStore::wrap(store.clone()).fail_op(
+        StoreOp::ReopenRun,
+        0,
+        FaultKind::Database("resume refused".into()),
+    );
+    let root = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("seed reply"))
+        .turn(|t| t.text("retried"));
+    let (host, mut events) =
+        host_over(runtime, faulty.as_store(), model, root.path());
+    let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
+    let before = host.block_on(store.run(&id.0)).unwrap().unwrap();
+    let choice = host.choice_of(&id);
+    let retry = ModelChoice::new("different-model", Effort::High);
+    let result = host.block_on(host.resume(&id, "try once", &retry));
+    assert!(result.is_err());
+    assert_eq!(faulty.injected_faults(), 1);
+    assert_eq!(host.block_on(store.run(&id.0)).unwrap().unwrap(), before);
+    assert_eq!(host.choice_of(&id), choice);
+    assert!(!host.is_running(&id));
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    faulty.clear_fault();
+    host.block_on(host.resume(&id, "try again", &choice))
+        .unwrap();
+    assert!(
+        matches!(events.try_recv(),Ok(heiko_ui::host::SessionEvent::Resumed(resume)) if resume.run==id)
+    );
+    finish_run(&host, &mut events, &id);
 }

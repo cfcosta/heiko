@@ -17,6 +17,49 @@ use crate::{
     view::RunView,
 };
 
+/// A resumed session whose first input has been stored.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct Resumption {
+    #[n(0)]
+    pub run: RunId,
+    #[n(1)]
+    pub model: ModelChoice,
+    #[n(2)]
+    pub input: Input,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub enum Input {
+    #[n(0)]
+    Person {
+        #[n(0)]
+        prompt: String,
+        #[n(1)]
+        pictures: Vec<crate::view::Picture>,
+    },
+    #[n(1)]
+    Heiko(#[n(0)] String),
+    /// A background call completed. Its result belongs on the call's row.
+    #[n(2)]
+    Background(#[n(0)] heiko_ui_plugin::LaterEnd),
+}
+
 #[derive(
     Debug,
     Clone,
@@ -115,21 +158,8 @@ pub enum HostUpdate {
         #[n(1)]
         heads: std::collections::BTreeMap<String, String>,
     },
-    /// heiko started a run's next turn itself, with this message: resolving
-    /// what a landing left in conflict (ADR 0014).
-    #[n(22)]
-    HeikoTurn {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        prompt: String,
-    },
-    /// The work a call of `run` left going ended (a command it left
-    /// running): the call's row says the end. `text` is what heiko told
-    /// the run of it, which no interface draws: none when a call had
-    /// told it already. `turn`: it started a turn of heiko's, as
-    /// [`Self::HeikoTurn`] does, with no message of its own in the
-    /// transcript.
+    /// The work a call left running ended. A live session can receive
+    /// a steering message about the result.
     #[n(23)]
     CallEnded {
         #[n(0)]
@@ -138,8 +168,6 @@ pub enum HostUpdate {
         ended: heiko_ui_plugin::LaterEnd,
         #[n(2)]
         text: Option<String>,
-        #[n(3)]
-        turn: bool,
     },
     /// The host took a message for a live run, which reads it as its
     /// next turn starts.
@@ -163,22 +191,8 @@ pub enum HostUpdate {
         #[n(2)]
         error: Option<String>,
     },
-    /// The host took a message to a finished run: it shows, the run
-    /// moves to the top, opens again if it was closed, and starts again
-    /// on `model`.
     #[n(27)]
-    Resumed {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        prompt: String,
-        #[n(2)]
-        model: ModelChoice,
-        /// The images sent with it.
-        #[n(3)]
-        #[serde(default)]
-        pictures: Vec<crate::view::Picture>,
-    },
+    Resumed(#[n(0)] Box<Resumption>),
     /// The images sent with the message `run` just read, as it was
     /// steered with it: they show under it.
     #[n(28)]
@@ -201,9 +215,6 @@ pub enum HostUpdate {
         #[n(2)]
         error: Option<String>,
     },
-    /// A run asked to go on could not.
-    #[n(30)]
-    ResumeFailed(#[n(0)] RunId),
     /// Acknowledges the requesting interface exactly once. Snapshots
     /// and later updates to this run never repeat the launch.
     #[n(52)]
@@ -440,14 +451,12 @@ impl HostUpdate {
             Self::PullRequestMerged { .. } => "pull request merged",
             Self::ShipFailed { .. } => "ship failed",
             Self::RunHeads { .. } => "run heads",
-            Self::HeikoTurn { .. } => "heiko turn",
             Self::CallEnded { .. } => "call ended",
             Self::Steered { .. } => "steered",
             Self::SayFinished { .. } => "message delivery finished",
-            Self::Resumed { .. } => "resumed",
+            Self::Resumed(_) => "resumed",
             Self::Pictures { .. } => "pictures",
             Self::Picture { .. } => "picture",
-            Self::ResumeFailed(..) => "resume failed",
             Self::LaunchFailed { .. } => "launch failed",
             Self::ProjectCreationFinished { .. } => "project creation finished",
             Self::PluginRecord { .. } => "plugin record",

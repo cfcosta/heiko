@@ -1042,7 +1042,6 @@ fn open_background_commands(ws: &mut HeadlessWorkspace) {
                     run: run.clone(),
                     ended,
                     text: None,
-                    turn: false,
                 },
                 0,
             );

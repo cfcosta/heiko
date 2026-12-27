@@ -203,12 +203,10 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PullRequestState { .. }
         | HostUpdate::PullRequestMerged { .. }
         | HostUpdate::RunHeads { .. }
-        | HostUpdate::HeikoTurn { .. }
         | HostUpdate::CallEnded { .. }
         | HostUpdate::Steered { .. }
-        | HostUpdate::Resumed { .. }
+        | HostUpdate::Resumed(_)
         | HostUpdate::Pictures { .. }
-        | HostUpdate::ResumeFailed(_)
         | HostUpdate::PluginRecord { .. }
         | HostUpdate::PluginFold { .. }
         | HostUpdate::PluginFolded { .. }

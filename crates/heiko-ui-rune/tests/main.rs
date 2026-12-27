@@ -561,12 +561,14 @@ fn steering_messages_unread_at_stop_follow_the_host() {
     let remaining = state.pending_steers_for("run-steer-error").to_vec();
     assert_eq!(remaining.len(), 2);
     state.apply_host_update(
-        &HostUpdate::Resumed {
+        &HostUpdate::Resumed(Box::new(heiko_ui_state::update::Resumption {
             run: run.clone(),
-            prompt: "same words\n\nsame words".into(),
             model: ModelChoice::default(),
-            pictures: Vec::new(),
-        },
+            input: heiko_ui_state::update::Input::Person {
+                prompt: "same words\n\nsame words".into(),
+                pictures: Vec::new(),
+            },
+        })),
         4,
     );
     for request in remaining.into_iter().map(|steer| steer.request.unwrap()) {

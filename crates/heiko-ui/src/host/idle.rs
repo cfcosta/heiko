@@ -538,7 +538,7 @@ impl Host {
                 {
                     continue;
                 }
-                let _ = events.send(event);
+                let _ = events.send(super::SessionEvent::Run(event));
             }
         });
         let compacted = agent

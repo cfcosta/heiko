@@ -11,11 +11,10 @@
 
 use std::path::Path;
 
-use heiko_agent::{event::RunEvent, tool::RunId};
+use heiko_agent::tool::RunId;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::host::Host;
 use heiko_ui_state::models::ModelChoice;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     self,
@@ -29,7 +28,7 @@ fn host(
     llm: ScriptedModel,
     forge: std::sync::Arc<FakeForge>,
     data: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
+) -> (Host, heiko_ui::host::SessionEvents) {
     let (host, events) = host_in_memory(data, llm);
     (host.with_forge(forge), events)
 }
@@ -37,7 +36,7 @@ fn host(
 /// Runs `run` on `prompt` to its end, as a message to it does.
 fn go_on(
     host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
+    events: &mut heiko_ui::host::SessionEvents,
     run: &RunId,
     prompt: &str,
 ) {
