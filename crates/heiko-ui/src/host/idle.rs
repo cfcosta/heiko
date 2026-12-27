@@ -502,10 +502,10 @@ impl Host {
         request: Settings,
         cancel: CancellationToken,
     ) -> anyhow::Result<Option<Compacted>> {
-        let repo = self.slot_of_run(run).await?;
+        let target = self.target_of(run).await?;
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
-        let registered = self.registered(&repo).await;
+        let registered = self.registered(&target).await;
         let window = self
             .models()
             .find(&choice.model)
@@ -515,9 +515,17 @@ impl Host {
         let agent = {
             let base =
                 self.base.clone().instructions(registered.instructions());
-            for_model(base, &choice, window, self.record_for(&repo.name), None)
+            for_model(
+                base,
+                &choice,
+                window,
+                stored_start(&self.store, &run.0).await.ok_or_else(|| {
+                    anyhow::anyhow!("No record for {}", run.0)
+                })?,
+                None,
+            )
         };
-        let ctx = registered.run(&choice, Services::default(), &[]);
+        let ctx = registered.run(&choice, Services::default());
         let agent = registered.agent_plugins(agent, &ctx).await?;
         // Its events go where a run's do; a stopped compaction's failures
         // are only that it stopped.

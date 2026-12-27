@@ -15,32 +15,140 @@ use heiko_ui_plugin::{
 
 use super::*;
 
-/// A run's agent as [`Host::agent_for_run`] built it.
+/// A directory needs no repository, workspace adapter, or lifecycle lock.
+pub(super) enum Target {
+    Directory(heiko_ui_plugin::ProjectCtx),
+    Checkout {
+        repo: RepoSlot,
+        others: Vec<RepoSlot>,
+    },
+}
+
 pub(super) struct Built {
     pub(super) agent: Agent,
-    /// The name of its workspace, the same in each repository.
+    pub(super) run: heiko_ui_plugin::RunCtx,
     pub(super) workspace: String,
-    /// The other repositories it works in, by name.
-    pub(super) others: Vec<String>,
+    pub(super) issue: Option<String>,
+    pub(super) window: Option<u64>,
+    pub(super) permit: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
-/// What [`Host::track`] keeps of a [`Built`] run once it started.
-pub(super) struct Tracked {
-    pub(super) workspace: String,
-    pub(super) others: Vec<String>,
+/// Resources granted to this session. A directory has no VCS hooks or
+/// repository launcher. Its files and artifacts are still persistent.
+pub(super) struct Resources {
+    pub(super) dir: PathBuf,
+    pub(super) artifacts: PathBuf,
+    pub(super) services: Services,
+    pub(super) plugins: Vec<Box<dyn Plugin>>,
+    pub(super) permit: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
-impl Built {
-    pub(super) fn tracked(self) -> Tracked {
-        Tracked {
-            workspace: self.workspace,
-            others: self.others,
+impl Target {
+    pub(super) async fn open(
+        &self,
+        host: &Host,
+        name: &str,
+        registered: &hosted::Registered,
+    ) -> anyhow::Result<Resources> {
+        let dir = host.runs_dir().join(name);
+        let Self::Checkout { repo, others } = self else {
+            tokio::fs::create_dir_all(&dir).await?;
+            return Ok(Resources {
+                dir,
+                artifacts: host
+                    .config
+                    .shared_dir()
+                    .join("artifacts")
+                    .join(name),
+                services: Services::default().offer(
+                    names::RUN_COMMANDS,
+                    heiko_ui_plugin::RunCommands::Off,
+                ),
+                plugins: Vec::new(),
+                permit: None,
+            });
+        };
+        let permit = host.repo_state(&repo.id).lock_lifecycle_owned().await;
+        let name = name.to_owned();
+        let mut services = Services::default();
+        let repository = repo.repository().await?;
+        let home_ws = repository.run_workspace(name.clone()).await?;
+        home_ws.set_home_name(&repo.name);
+        let mut mounted = vec![(host.repo_ctx(repo), home_ws.dir())];
+        let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
+        for other in others {
+            let entered = other
+                .repository()
+                .await?
+                .run_workspace(name.clone())
+                .await?;
+            home_ws
+                .enter(&other.id.0, &other.name, entered.clone())
+                .await?;
+            mounted.push((host.repo_ctx(other), entered.dir()));
+            mounts.push((other.name.clone(), entered.dir()));
         }
+        let home_dir = home_ws.dir();
+        let workspace: Arc<dyn RunWorkspace> = {
+            let root = dir.clone();
+            Arc::new(ProjectWorkspace::new(root, home_ws, &mounts)?)
+        };
+        host.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
+        // How the run's commands start: through what the plugins give
+        // them, an environment. An agent's commands run only in its
+        // sandbox: without one, its runs have no commands (ADR 0037).
+        let agent = host
+            .config
+            .kind_of(&repo.path)
+            .filter(|(_, kind)| kind.sandboxed)
+            .map(|_| heiko_ui_plugin::AgentName::try_from(repo.name.clone()))
+            .transpose()
+            .map_err(anyhow::Error::msg)?;
+        let commands = match registered.launcher.clone() {
+            // A command at the project workspace's root starts as one in
+            // its first repository's mount would (ADR 0076).
+            Some(launcher) => {
+                if let Some(repo_launcher) =
+                    host.repo_launcher(repo, launcher.clone()).await
+                {
+                    services =
+                        services.offer(names::REPO_LAUNCHER, repo_launcher);
+                }
+                heiko_ui_plugin::RunCommands::Through(Arc::new(
+                    MountedLauncher {
+                        inner: launcher,
+                        root: workspace.dir(),
+                        home: home_dir,
+                    },
+                ))
+            }
+            None if agent.is_some() => heiko_ui_plugin::RunCommands::Off,
+            None => heiko_ui_plugin::RunCommands::Direct,
+        };
+        // What a run's workspace offers its plugins: the turn hooks, its
+        // directory, how its commands start, and what wakes it.
+        let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
+        services = services
+            .offer(names::TURN_HOOKS, workspace.turns())
+            .offer(names::RUN_REPOS, repos)
+            .offer(names::RUN_COMMANDS, commands);
+        if let Some(agent) = agent {
+            services = services.offer(names::AGENT_NAME, agent);
+        }
+        if let Some(source) = workspace.tree_source() {
+            services = services.offer(names::REPO_TREE, source);
+        }
+
+        Ok(Resources {
+            dir,
+            services,
+            plugins: workspace.agent_plugins(),
+            permit: Some(permit),
+            artifacts: host.repo_ctx(repo).dir.join("artifacts"),
+        })
     }
 }
 
-/// Ensures `root` exists and mounts `target` at `<root>/<name>` via a
-/// symlink (replacing any stale symlink of the same name).
 pub(super) fn mount_repo(
     root: &Path,
     name: &str,
@@ -147,66 +255,6 @@ impl heiko_agent::launch::Launcher for MountedLauncher {
     }
 }
 
-/// A plain directory workspace for a 0-repository project (ADR 0076):
-/// no VCS plugins, no conflicts, no landing.
-pub(super) struct PlainWorkspace {
-    name: String,
-    dir: PathBuf,
-    turns: TurnHooks,
-}
-
-impl PlainWorkspace {
-    pub(super) fn new(
-        runs_root: PathBuf,
-        name: String,
-    ) -> anyhow::Result<Self> {
-        let dir = runs_root.join(&name);
-        std::fs::create_dir_all(&dir)?;
-        Ok(Self {
-            name,
-            dir,
-            turns: TurnHooks::default(),
-        })
-    }
-}
-
-impl RunWorkspace for PlainWorkspace {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn dir(&self) -> PathBuf {
-        self.dir.clone()
-    }
-
-    fn turns(&self) -> TurnHooks {
-        self.turns.clone()
-    }
-
-    fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
-        Vec::new()
-    }
-
-    fn enter<'a>(
-        &'a self,
-        _repo: &'a str,
-        _name: &'a str,
-        _other: Arc<dyn RunWorkspace>,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
-/// What a run in a project with repositories is told before its first
-/// message: every repository of the project is mounted as a subdirectory.
 pub(super) fn project_note(repos: &RunRepos) -> Option<String> {
     let all = repos.all();
     if all.is_empty() {

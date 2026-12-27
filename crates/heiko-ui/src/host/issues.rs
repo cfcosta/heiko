@@ -109,12 +109,15 @@ impl Host {
 
     /// What asks the plugins which issue a run of `repo`'s project works
     /// on by now.
-    pub(super) fn asker(&self, repo: &RepoSlot) -> Asker {
+    pub(super) fn asker(&self, session: &heiko_ui_plugin::RunCtx) -> Asker {
         Asker {
             hosted: self.hosted.clone(),
-            project: self.project_ctx_of(repo),
+            project: session.project.clone(),
             cx: self.host_cx(),
-            repo: repo.name.clone(),
+            repo: session
+                .checkout()
+                .map(|repo| repo.name.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -123,7 +126,7 @@ impl Host {
     pub(super) async fn name_issue(
         &self,
         run: &RunId,
-        repo: &RepoSlot,
+        session: &heiko_ui_plugin::RunCtx,
         given: Option<String>,
         text: &str,
     ) -> Option<String> {
@@ -132,9 +135,12 @@ impl Host {
             issue: given.clone(),
             parent: None,
             text: text.to_owned(),
-            repo: repo.name.clone(),
+            repo: session
+                .checkout()
+                .map(|repo| repo.name.clone())
+                .unwrap_or_default(),
         };
-        let project = self.project_ctx_of(repo);
+        let project = session.project.clone();
         let answered = crate::hosted::run_started(
             &self.hosted,
             &project,

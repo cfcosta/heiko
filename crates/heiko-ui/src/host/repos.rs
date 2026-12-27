@@ -235,13 +235,6 @@ pub(super) struct CatalogState {
     pub(super) last_update: Option<String>,
 }
 
-/// Proof that the caller holds a repository's lifecycle lock
-/// (`RepoState::starting`), serializing run starts and
-/// sweeps on that repository.
-pub(super) struct RepoPermit<'a> {
-    _guard: tokio::sync::MutexGuard<'a, ()>,
-}
-
 /// What one repository serializes (ADR 0028): its own multi-step work,
 /// so work in another repository never waits on it.
 #[derive(Default)]
@@ -250,13 +243,6 @@ pub(super) struct RepoState {
 }
 
 impl RepoState {
-    /// Acquires the repository's lifecycle permit.
-    pub(super) async fn lock_lifecycle(&self) -> RepoPermit<'_> {
-        RepoPermit {
-            _guard: self.starting.lock().await,
-        }
-    }
-
     /// Acquires an owned lifecycle guard on this repository (`OwnedMutexGuard`)
     /// for multi-repository operations that hold sorted locks together.
     pub(super) async fn lock_lifecycle_owned(
@@ -1561,34 +1547,5 @@ impl Host {
     ) -> anyhow::Result<()> {
         self.catalog_state().list.open = open;
         self.save_list().await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a test is a synchronous entry point (ADR 0028)"
-    )]
-    async fn lock_lifecycle_owned_serializes_with_lock_lifecycle() {
-        let state = Arc::new(RepoState::default());
-        let owned = state.lock_lifecycle_owned().await;
-
-        let waiter_state = Arc::clone(&state);
-        let (entered_tx, mut entered_rx) = tokio::sync::oneshot::channel();
-        let waiter = tokio::spawn(async move {
-            let _permit = waiter_state.lock_lifecycle().await;
-            let _ = entered_tx.send(());
-        });
-
-        tokio::task::yield_now().await;
-        assert!(entered_rx.try_recv().is_err());
-
-        drop(owned);
-        entered_rx.await.expect("waiter acquired lifecycle lock");
-        waiter.await.unwrap();
     }
 }

@@ -2104,3 +2104,64 @@ return {path = file.path, content = file.content}"#,
     assert_eq!(history[0].id, run);
     llm.assert_exhausted();
 }
+
+#[test]
+fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("write",serde_json::json!({"path":"note.txt","content":"lilac-883"})))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                serde_json::json!({
+                    "code": r#"return tools.infer({task="Read this note", context={text="inner-431"}, depth=1})"#,
+                }),
+            )
+        })
+        .turn(|t| t.text("handled-431"))
+        .turn(|t| t.text("done"))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                serde_json::json!({
+                    "code": r#"return tools.read({path="note.txt"})"#,
+                }),
+            )
+        })
+        .turn(|t| t.text("finished"));
+    let (host, mut events) = host(llm.clone());
+    let project = host.block_on(host.create_project("notes")).unwrap();
+    let choice = ModelChoice::default();
+    let view = host
+        .block_on(host.start_in_project("Take notes", &choice, &project, None))
+        .unwrap();
+    finish_run(&host, &mut events, &view.id);
+    let requests = llm.requests();
+    let settings = format!(
+        "{:?} {:?}",
+        requests[0].settings.tools, requests[0].transcript
+    );
+    assert!(settings.contains("codemode"), "{settings}");
+    for denied in ["exec_command", "write_stdin", "vcs_commit"] {
+        assert!(
+            !settings.contains(denied),
+            "{denied} available in {settings}"
+        );
+    }
+    assert!(!instructions_of(&requests[0]).contains("Use the vcs tools"));
+    assert_eq!(requests.len(), 4);
+    assert!(!instructions_of(&requests[2]).contains("tools.repo_read"));
+    let result = serde_json::to_string(&requests[3].transcript).unwrap();
+    assert!(result.contains("handled-431"), "{result}");
+    let dir = host.block_on(host.workspace(&view.id)).unwrap();
+    let note = dir.join("note.txt");
+    assert_eq!(std::fs::read_to_string(&note).unwrap().trim(), "lilac-883");
+    std::fs::write(&note, "spring-246").unwrap();
+    host.block_on(host.resume(&view.id, "What was my note?", &choice))
+        .unwrap();
+    finish_run(&host, &mut events, &view.id);
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 6);
+    let result = serde_json::to_string(&requests[5].transcript).unwrap();
+    assert!(result.contains("spring-246"), "{result}");
+    llm.assert_exhausted();
+}

@@ -657,8 +657,8 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(())
     }
 
-    /// Stable instructions shared by sessions that enable this plugin.
-    const INSTRUCTIONS: Option<&'static str> = None;
+    /// Instructions for a session working in a checkout.
+    const CHECKOUT_INSTRUCTIONS: Option<&'static str> = None;
 
     /// Records to fold into a run's state as it starts or goes on, before
     /// anything is published: whether the plugin is on, and why not.

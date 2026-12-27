@@ -46,7 +46,7 @@ impl HostHalf for VcsHost {
         }
     }
 
-    const INSTRUCTIONS: Option<&'static str> = Some(INSTRUCTIONS);
+    const CHECKOUT_INSTRUCTIONS: Option<&'static str> = Some(INSTRUCTIONS);
 
     fn fill(&self, host: &JjVcs, fills: &mut Fills) {
         fills.fill(&VCS, Arc::new(host.clone()) as Arc<dyn vcs::Vcs>);

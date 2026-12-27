@@ -432,19 +432,27 @@ impl Host {
         }
     }
 
-    /// Each plugin's part of the agents in `repo`, with its settings in
-    /// the repository's project: what builds a run's agent, and its
-    /// sub-agents'.
-    pub(super) async fn registered(&self, repo: &RepoSlot) -> Registered {
-        // A kind of heiko's own repository may leave plugins out of its
-        // runs: an agent asks through heiko-agents' own `ask`, not heiko-ask's,
-        // which holds the turn open for a person who is not watching
-        // (ADR 0037).
-        let without = self
-            .config
-            .kind_of(&repo.path)
-            .map_or(&[][..], |(_, kind)| kind.without);
-        let project = self.project_ctx_of(repo);
+    /// A session's plugins and settings, including any checkout launcher.
+    pub(super) async fn registered(
+        &self,
+        target: &entering::Target,
+    ) -> Registered {
+        let (project, without, repos, launcher) = match target {
+            entering::Target::Directory(project) => {
+                (project.clone(), &[][..], Vec::new(), None)
+            }
+            entering::Target::Checkout { repo, others } => (
+                self.project_ctx_of(repo),
+                self.config
+                    .kind_of(&repo.path)
+                    .map_or(&[][..], |(_, kind)| kind.without),
+                std::iter::once(repo)
+                    .chain(others)
+                    .map(|slot| self.repo_ctx(slot))
+                    .collect(),
+                self.launcher_of(repo).await,
+            ),
+        };
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
             let project_plugins = settings.project_plugins.get(&project.id.0);
@@ -463,36 +471,10 @@ impl Host {
                 })
                 .collect()
         };
-        // The repository's own commands (its MCP servers) start through
-        // what the plugins give it, in its default workspace. A clone's
-        // mirrors trunk, which nothing else moves it to now that no run
-        // commits there (ADR 0077); the person's own folder is theirs.
-        let repo_launcher = match self.launcher_of(repo).await {
-            Some(launcher) => match repo.checkout.ready() {
-                Some(repository) => {
-                    let main = repository.main_workspace().to_owned();
-                    if repo.local.is_none()
-                        && let Err(error) = repository.catch_up(&main).await
-                    {
-                        eprintln!(
-                            "heiko-ui: cannot bring {}'s default workspace \
-                             to trunk: {error:#}",
-                            repo.name
-                        );
-                    }
-                    Some(heiko_ui_plugin::RepoLauncher {
-                        launcher,
-                        dir: repository.workspace_dir(&main),
-                    })
-                }
-                None => None,
-            },
-            None => None,
-        };
         Registered {
-            hosted: Arc::new(hosted),
+            hosted,
             project,
-            repo: self.repo_ctx(repo),
+            repos,
             models: self.models(),
             // A plugin that runs others leaves out those the kind names.
             provided: self
@@ -501,8 +483,29 @@ impl Host {
                         .offer(names::MODEL, self.plugin_model()),
                 )
                 .with(heiko_ui_plugin::LeftOut(without)),
-            repo_launcher,
+            launcher,
         }
+    }
+
+    pub(super) async fn repo_launcher(
+        &self,
+        repo: &RepoSlot,
+        launcher: Arc<dyn heiko_agent::launch::Launcher>,
+    ) -> Option<heiko_ui_plugin::RepoLauncher> {
+        let repository = repo.checkout.ready()?;
+        let main = repository.main_workspace().to_owned();
+        if repo.local.is_none()
+            && let Err(error) = repository.catch_up(&main).await
+        {
+            eprintln!(
+                "heiko-ui: cannot bring {}'s default workspace to trunk: {error:#}",
+                repo.name
+            );
+        }
+        Some(heiko_ui_plugin::RepoLauncher {
+            launcher,
+            dir: repository.workspace_dir(&main),
+        })
     }
 
     /// Tells every plugin that the workspace at `dir` of `run`'s
@@ -678,75 +681,58 @@ impl Host {
     }
 }
 
-/// Each plugin's part of the agents in one repository, in the
-/// registry's order, with its settings in the repository's project
-/// ([`Host::registered`]).
-#[derive(Clone)]
+/// The active plugin set is the same during preparation, tool
+/// registration and the first projection of a session.
 pub(super) struct Registered {
-    hosted: Arc<Vec<(Hosted, PluginValue)>>,
-    /// The project the runs belong to, and the repository they start
-    /// in: their home.
+    hosted: Vec<(Hosted, PluginValue)>,
     project: heiko_ui_plugin::ProjectCtx,
-    repo: RepoCtx,
+    repos: Vec<RepoCtx>,
     models: heiko_ui_state::models::Models,
-    /// What the plugins provided as it was made (`HostHalf::provide`).
     provided: Services,
-    repo_launcher: Option<heiko_ui_plugin::RepoLauncher>,
+    pub(super) launcher: Option<Arc<dyn heiko_agent::launch::Launcher>>,
 }
 
 impl Registered {
-    /// The run on `choice`, with what its
-    /// workspace offers (`services`), as plugins see it: at home in the
-    /// repository, and working in `others` of its project too.
     pub(super) fn run(
         &self,
         choice: &ModelChoice,
-        mut services: Services,
-        others: &[RepoCtx],
+        services: Services,
     ) -> RunCtx {
-        services = services.and(&self.provided);
-        if let Some(launcher) = &self.repo_launcher {
-            services = services.offer(names::REPO_LAUNCHER, launcher.clone());
-        }
         RunCtx {
             project: self.project.clone(),
-            repos: std::iter::once(&self.repo).chain(others).cloned().collect(),
+            repos: self.repos.clone(),
             model: choice.model.clone(),
             tier: self.models.tier(&choice.model),
             effort: choice
                 .effort
                 .reasoning()
                 .map(|effort| effort.as_str().to_owned()),
-            services,
+            services: services.and(&self.provided),
         }
     }
 
-    /// Give every run the same instructions for the same enabled plugins.
     pub(super) fn instructions(&self) -> String {
+        if self.repos.is_empty() {
+            return format!(
+                "You are heiko. Work in this session's private directory. {CLOSING}"
+            );
+        }
         std::iter::once(LEAD)
-            .chain(
-                self.hosted
-                    .iter()
-                    .filter_map(|(hosted, _)| hosted.plugin.instructions()),
-            )
+            .chain(self.hosted.iter().filter_map(|(hosted, _)| {
+                hosted.plugin.checkout_instructions()
+            }))
             .chain(std::iter::once(CLOSING))
             .collect::<Vec<_>>()
             .join(" ")
     }
 
-    /// `agent` with what the workspace of `run` brings, in the order
-    /// every run declares them (ADR 0022): each plugin's tools with
-    /// state per workspace (`HostHalf::run_tools`), then the VCS's parts
-    /// (which make the workspace directory when the run starts, before
-    /// built-in Luau plugins such as `heiko-agents-file` read from it).
-    pub(super) async fn on_workspace(
+    pub(super) async fn with_tools(
         &self,
-        agent: Agent,
-        workspace: &dyn RunWorkspace,
+        mut agent: Agent,
         run: &RunCtx,
+        plugins: Vec<Box<dyn Plugin>>,
     ) -> anyhow::Result<Agent> {
-        let mut agent = agent;
-        for (hosted, settings) in self.hosted.iter() {
+        for (hosted, settings) in &self.hosted {
             agent = hosted
                 .plugin
                 .run_tools(&hosted.state, run, settings)
@@ -754,17 +740,10 @@ impl Registered {
                 .into_iter()
                 .fold(agent, Agent::boxed_plugin);
         }
-        Ok(workspace
-            .agent_plugins()
-            .into_iter()
-            .fold(agent, Agent::boxed_plugin))
+        agent = plugins.into_iter().fold(agent, Agent::boxed_plugin);
+        self.agent_plugins(agent, run).await
     }
 
-    /// `agent` with each plugin's agent plugins
-    /// (`HostHalf::agent_plugins`), after the rest: the repository's
-    /// rules check what the tools do, heiko-goal's hold of a stop comes
-    /// after theirs, and context compaction goes by the run's model. A
-    /// plugin that cannot build its own fails the run.
     pub(super) async fn agent_plugins(
         &self,
         agent: Agent,

@@ -1100,27 +1100,15 @@ impl Host {
         }
     }
 
-    /// The agent for one run, with its tools on the run's workspace, and
-    /// the workspace's name.
-    ///
-    /// `main`: the run is its repository's main chat, which commits on
-    /// trunk and alone gets `spawn` and `wait`, as runs nest one level (ADR
-    /// 0016).
-    ///
-    /// `others` are the repositories of its project the run was allowed
-    /// into before (ADR 0075): it gets a workspace of the same name in
-    /// each.
-    ///
-    /// `finding` says its issue once the host or, as it works, the
-    /// plugins know it, for a run that has none yet (ADR 0075).
+    /// Both fresh and resumed sessions use the same model, artifact
+    /// store and plugin pipeline. Only checkout acquisition needs VCS.
     async fn agent_for_run(
         &self,
         choice: &ModelChoice,
-        repo: &RepoSlot,
+        target: &entering::Target,
         name: String,
-        others: &[RepoSlot],
-        finding: Option<issues::Finding>,
-        _permit: &repos::RepoPermit<'_>,
+        issue: Option<String>,
+        named: Option<issues::Named>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
@@ -1128,11 +1116,14 @@ impl Host {
                  the Models screen and try again."
             );
         }
-        let registered = self.registered(repo).await;
-        // Open the repository's shared artifact store once so both `Agent`'s
-        // symbolic I/O (RLM Choice #1 + CLM zero-loss archival) and `codemode`
-        // operate on the same `art:<id>` handles.
-        let artifacts_dir = self.repo_ctx(repo).dir.join("artifacts");
+        let registered = self.registered(target).await;
+        let entering::Resources {
+            dir,
+            artifacts: artifacts_dir,
+            mut services,
+            plugins,
+            permit,
+        } = target.open(self, &name, &registered).await?;
         let artifacts = tokio::task::spawn_blocking(move || {
             heiko_artifacts::Bytes::new(
                 artifacts_dir,
@@ -1151,56 +1142,10 @@ impl Host {
             instructions.push_str("\n\n");
             instructions.push_str(clm_notice);
         }
-        let repository = repo.repository().await?;
-        let home_ws = repository.run_workspace(name.clone()).await?;
-        home_ws.set_home_name(&repo.name);
-        let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
-        let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
-        for other in others {
-            let entered = other
-                .repository()
-                .await?
-                .run_workspace(name.clone())
-                .await?;
-            home_ws
-                .enter(&other.id.0, &other.name, entered.clone())
-                .await?;
-            mounted.push((self.repo_ctx(other), entered.dir()));
-            mounts.push((other.name.clone(), entered.dir()));
-        }
-        let home_dir = home_ws.dir();
-        let workspace: Arc<dyn RunWorkspace> = {
-            let root = self.runs_dir().join(&name);
-            Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
-        };
-        self.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
-        // How the run's commands start: through what the plugins give
-        // them, an environment. An agent's commands run only in its
-        // sandbox: without one, its runs have no commands (ADR 0037).
-        let agent = self
-            .config
-            .kind_of(&repo.path)
-            .filter(|(_, kind)| kind.sandboxed)
-            .map(|_| heiko_ui_plugin::AgentName::try_from(repo.name.clone()))
-            .transpose()
-            .map_err(anyhow::Error::msg)?;
-        let commands = match self.launcher_of(repo).await {
-            // A command at the project workspace's root starts as one in
-            // its first repository's mount would (ADR 0076).
-            Some(launcher) => heiko_ui_plugin::RunCommands::Through(Arc::new(
-                entering::MountedLauncher {
-                    inner: launcher,
-                    root: workspace.dir(),
-                    home: home_dir,
-                },
-            )),
-            None if agent.is_some() => heiko_ui_plugin::RunCommands::Off,
-            None => heiko_ui_plugin::RunCommands::Direct,
-        };
-        // What a run's workspace offers its plugins: the turn hooks, its
-        // directory, how its commands start, and what wakes it.
-        let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
-        if let Some(note) = entering::project_note(&repos) {
+        if let Some(note) = services
+            .get::<heiko_ui_plugin::RunRepos>()
+            .and_then(entering::project_note)
+        {
             instructions.push_str("\n\n");
             instructions.push_str(&note);
         }
@@ -1210,38 +1155,36 @@ impl Host {
                 let _ = wakes.send((workspace.clone(), wake));
             }))
         };
-        let mut services = Services::default()
-            .offer(names::TURN_HOOKS, workspace.turns())
+        services = services
             .offer(
                 names::WORKSPACE_DIR,
-                heiko_ui_plugin::WorkspaceDir(workspace.dir()),
+                heiko_ui_plugin::WorkspaceDir(dir.clone()),
             )
             .offer(names::ARTIFACTS, artifacts.clone())
-            .offer(names::RUN_REPOS, repos.clone())
-            .offer(names::RUN_COMMANDS, commands)
             .offer(names::RUN_WAKE, wake);
-        if let Some(agent) = agent {
-            services = services.offer(names::AGENT_NAME, agent);
-        }
         if is_external {
             services = services
                 .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
         }
-        if let Some(source) = workspace.tree_source() {
-            services = services.offer(names::REPO_TREE, source);
-        }
+        let run = registered.run(choice, services);
         let models = self.models();
         let window = models
             .find(&choice.model)
             .map(|option| option.context)
             .or_else(|| find(&choice.model).map(|model| model.context_window));
-        let mut start = self.record_for(&repo.name);
-        start
-            .repos
-            .extend(others.iter().map(|other| other.id.clone()));
-        start.access =
-            Some(models.provider_label_for(&choice.model).to_owned());
-        start.workspace = Some(workspace.dir().display().to_string());
+        let finding =
+            (named.is_some() || issue.is_none()).then(|| issues::Finding {
+                named,
+                asker: self.asker(&run),
+            });
+        let start = HostRecord {
+            project: run.project.id.clone(),
+            repos: run.repos.iter().map(|repo| repo.id.clone()).collect(),
+            issue: issue.clone(),
+            access: Some(models.provider_label_for(&choice.model).to_owned()),
+            workspace: Some(dir.display().to_string()),
+            ..HostRecord::default()
+        };
         let agent = for_model(
             self.base.clone().instructions(instructions),
             choice,
@@ -1249,28 +1192,25 @@ impl Host {
             start,
             finding,
         )
-        .working_dir(workspace.dir());
+        .working_dir(dir.clone());
         let agent = if is_external {
             agent
         } else {
             agent
-                .context_mirror_dir(workspace.dir())
+                .context_mirror_dir(dir)
                 .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
                     artifacts,
                 ))
                 .plugin(heiko_agent::context_rewind::ContextRewindPlugin::new())
         };
-        let entered: Vec<heiko_ui_plugin::RepoCtx> =
-            others.iter().map(|other| self.repo_ctx(other)).collect();
-        let run = registered.run(choice, services, &entered);
-        let agent = registered
-            .on_workspace(agent, workspace.as_ref(), &run)
-            .await?;
-        let agent = registered.agent_plugins(agent, &run).await?;
+        let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
             agent,
+            run,
             workspace: name,
-            others: others.iter().map(|other| other.name.clone()).collect(),
+            issue,
+            window,
+            permit,
         })
     }
 
@@ -1318,102 +1258,33 @@ impl Host {
         if let Some(repo) = first_repo {
             return self.start_on(prompt, choice, &repo, issue).await;
         }
-        self.start_zero_repo(prompt, choice, project, issue).await
-    }
-
-    /// Starts a run in a 0-repository project using a plain directory
-    /// workspace with no VCS plugins (ADR 0076).
-    async fn start_zero_repo(
-        &self,
-        prompt: Prompt,
-        choice: &ModelChoice,
-        project: &ProjectId,
-        issue: Option<String>,
-    ) -> anyhow::Result<RunView> {
-        self.keep_uploads(&prompt.images).await;
-        let choice = &self.models().fit(choice.clone());
-        let name = workspace_name(&branch_slug(&prompt.text));
-        let (agent, tracked) =
-            self.zero_repo_agent(choice, project, name, issue.clone())?;
-        let running = agent.start(
-            Input::new(&prompt.text).images(prompt.images.clone()),
-            &self.store,
-        );
-        {
-            let mut rt = self.run_table();
-            rt.entry(&running.id()).unshown = Some(Vec::new());
-            self.unshown_count
-                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        }
-        let (id, mut started) = self.track(running, tracked, choice, "");
-        if let Err(error) = started.stored().await {
-            self.take_unshown(&id);
-            return Err(error);
-        }
-        let mut view = RunView::new(
-            id,
-            crate::titles::placeholder(&prompt.text),
-            "coder",
-            &choice.model,
-        )
-        .started("just now");
-        view.project = project.clone();
-        view.repos = Vec::new();
-        view.issue = issue;
-        view.push_user(prompt.text.clone());
-        Ok(view)
-    }
-
-    /// The agent for a run of the 0-repository project `project`, in the
-    /// plain workspace `name` (ADR 0076), and what the host keeps of it.
-    fn zero_repo_agent(
-        &self,
-        choice: &ModelChoice,
-        project: &ProjectId,
-        name: String,
-        issue: Option<String>,
-    ) -> anyhow::Result<(Agent, entering::Tracked)> {
-        let workspace: Arc<dyn RunWorkspace> = Arc::new(
-            entering::PlainWorkspace::new(self.runs_dir(), name.clone())?,
-        );
-        let models = self.models();
-        let window = models
-            .find(&choice.model)
-            .map(|option| option.context)
-            .or_else(|| find(&choice.model).map(|m| m.context_window));
-        let start = HostRecord {
-            project: project.clone(),
-            repos: Vec::new(),
-            effort: choice
-                .effort
-                .reasoning()
-                .map(|effort| effort.as_str().to_owned()),
-            access: Some(models.provider_label_for(&choice.model).to_owned()),
-            workspace: Some(workspace.dir().display().to_string()),
+        let ctx = self.project_ctx(project).ok_or_else(|| {
+            anyhow::anyhow!("No project {}", project.as_str())
+        })?;
+        self.start_session(
+            prompt,
+            choice,
+            entering::Target::Directory(ctx),
             issue,
-        };
-        let agent = for_model(self.base.clone(), choice, window, start, None)
-            .working_dir(workspace.dir());
-        let tracked = entering::Tracked {
-            workspace: name,
-            others: Vec::new(),
-        };
-        Ok((agent, tracked))
+        )
+        .await
     }
 
-    /// The project of `run` when it is a run of a 0-repository project
-    /// (ADR 0076), and the plain workspace it works in, by name.
-    async fn zero_repo_of(&self, run: &RunId) -> Option<(ProjectId, String)> {
-        let start = stored_start(&self.store, &run.0).await?;
-        if !start.repos.is_empty() || start.project.as_str().is_empty() {
-            return None;
+    /// Reopen the exact resources recorded for this session. A missing
+    /// checkout must never turn a checkout session into a directory.
+    async fn target_of(&self, run: &RunId) -> anyhow::Result<entering::Target> {
+        if let Some(start) = stored_start(&self.store, &run.0).await
+            && start.repos.is_empty()
+        {
+            let project =
+                self.project_ctx(&start.project).ok_or_else(|| {
+                    anyhow::anyhow!("No project {}", start.project.as_str())
+                })?;
+            return Ok(entering::Target::Directory(project));
         }
-        let name = start
-            .workspace
-            .as_deref()
-            .and_then(|dir| Path::new(dir).file_name())
-            .map(|name| name.to_string_lossy().into_owned())?;
-        Some((start.project, name))
+        let repo = self.slot_of_run(run).await?;
+        let others = self.others_of(run, &repo).await;
+        Ok(entering::Target::Checkout { repo, others })
     }
 
     /// Starts a top-level (`RunKind::Root`) run on `repo` and all sibling
@@ -1430,11 +1301,6 @@ impl Host {
         let repo = self
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.keep_uploads(&prompt.images).await;
-        let state = self.repo_state(&repo.id);
-        let starting = state.lock_lifecycle().await;
-        let choice = &self.models().fit(choice.clone());
-        let name = workspace_name(&branch_slug(&prompt.text));
         let others: Vec<RepoSlot> = self
             .project_ctx_of(&repo)
             .repos
@@ -1442,20 +1308,28 @@ impl Host {
             .filter(|other| other.id != repo.id)
             .filter_map(|other| self.slot(&other.name))
             .collect();
+        self.start_session(
+            prompt,
+            choice,
+            entering::Target::Checkout { repo, others },
+            issue,
+        )
+        .await
+    }
+
+    async fn start_session(
+        &self,
+        prompt: Prompt,
+        choice: &ModelChoice,
+        target: entering::Target,
+        issue: Option<String>,
+    ) -> anyhow::Result<RunView> {
+        self.keep_uploads(&prompt.images).await;
+        let choice = &self.models().fit(choice.clone());
+        let name = workspace_name(&branch_slug(&prompt.text));
         let (naming, named) = issues::Naming::new();
-        let finding = issues::Finding {
-            named: Some(named),
-            asker: self.asker(&repo),
-        };
         let built = self
-            .agent_for_run(
-                choice,
-                &repo,
-                name,
-                &others,
-                Some(finding),
-                &starting,
-            )
+            .agent_for_run(choice, &target, name, issue.clone(), Some(named))
             .await?;
         let running = built.agent.start(
             Input::new(&prompt.text).images(prompt.images.clone()),
@@ -1467,29 +1341,16 @@ impl Host {
             self.unshown_count
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
-        let (id, mut started) =
-            self.track(running, built.tracked(), choice, &repo.name);
-        drop(starting);
+        let (id, mut started) = self.track(running, &built, choice);
+        drop(built.permit);
         if let Err(error) = started.stored().await {
             self.take_unshown(&id);
             return Err(error);
         }
-        naming.say(self.name_issue(&id, &repo, issue, &prompt.text).await);
-        let starting_records =
-            self.starting(&self.run_ctx(&repo, choice, &others)).await;
-        let mut view = self.view(id, &prompt, &repo).await;
-        for hosted in &self.hosted {
-            let name = hosted.plugin.name();
-            let records: Vec<serde_json::Value> = starting_records
-                .iter()
-                .filter(|(plugin, _)| plugin == name)
-                .map(|(_, body)| body.clone())
-                .collect();
-            if !records.is_empty() {
-                view.restate(name, &records);
-            }
-        }
-        Ok(view)
+        naming.say(self.name_issue(&id, &built.run, issue, &prompt.text).await);
+        Ok(self
+            .view(id, &prompt, &built.run, choice, built.window)
+            .await)
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1589,55 +1450,22 @@ impl Host {
         self.stop_compacting(run).await;
         // A run of a project with no repository goes on in its plain
         // workspace (ADR 0076).
-        if let Some((project, name)) = self.zero_repo_of(run).await {
-            let choice = &self.models().fit(choice.clone());
-            let issue = self.issue_of(run).await;
-            let (agent, tracked) =
-                self.zero_repo_agent(choice, &project, name, issue.clone())?;
-            let resumed = agent.resume(run).start(
-                Input::new(prompt.text).images(prompt.images),
-                &self.store,
-            );
-            let (_, mut started) = self.track(resumed, tracked, choice, "");
-            self.session(run, |session| session.issue = issue);
-            started.stored().await?;
-            return Ok(());
-        }
-        let repo = self.slot_of_run(run).await?;
-        let state = self.repo_state(&repo.id);
-        let starting = state.lock_lifecycle().await;
-        let workspace = self.workspace_name_for_run(run).await?;
-        // No model named takes the default; an effort the model does not
-        // take falls back to auto.
+        let target = self.target_of(run).await?;
         let choice = &self.models().fit(choice.clone());
-        // A run without a workspace yet gets one, named after the
-        // message.
-        let workspace = workspace
+        let workspace = self
+            .workspace_name_for_run(run)
+            .await?
             .unwrap_or_else(|| workspace_name(&branch_slug(&prompt.text)));
-        // The repositories it was allowed into before, which it still
-        // works in.
-        let others = self.others_of(run, &repo).await;
-        // A run that goes on keeps the issue it has. One that has none
-        // yet asks the plugins for it as each of its steps ends, until
-        // its agent opened one.
         let issue = self.issue_of(run).await;
-        let finding = issue.is_none().then(|| issues::Finding {
-            named: None,
-            asker: self.asker(&repo),
-        });
         let built = self
-            .agent_for_run(
-                choice, &repo, workspace, &others, finding, &starting,
-            )
+            .agent_for_run(choice, &target, workspace, issue, None)
             .await?;
         let resumed = built
             .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
-        let (_, mut started) =
-            self.track(resumed, built.tracked(), choice, &repo.name);
-        self.session(run, |session| session.issue = issue);
-        drop(starting);
+        let (_, mut started) = self.track(resumed, &built, choice);
+        drop(built.permit);
         started.stored().await?;
         // Nothing lands on a run while it works.
         Ok(())
@@ -1648,16 +1476,12 @@ impl Host {
     async fn started_in(&self, run: &RunId) -> Option<String> {
         let dir = stored_start(&self.store, &run.0).await?.workspace?;
         let dir = Path::new(&dir);
-        tokio::fs::metadata(dir.join(".jj"))
-            .await
-            .is_ok_and(|meta| meta.is_dir())
-            .then(|| dir.file_name())
-            .flatten()
-            .map(|name| name.to_string_lossy().into_owned())
+        if dir.parent() != Some(self.runs_dir().as_path()) {
+            return None;
+        }
+        dir.file_name()?.to_str().map(String::from)
     }
 
-    /// A started turn has no commit yet. Fall back to the name
-    /// recorded at creation until the first home link is durable.
     async fn workspace_name_for_run(
         &self,
         run: &RunId,
@@ -1815,9 +1639,8 @@ impl Host {
     fn track(
         &self,
         mut run: heiko_agent::agent::Run,
-        built: entering::Tracked,
+        built: &entering::Built,
         choice: &ModelChoice,
-        repo: &str,
     ) -> (RunId, Started) {
         let id = run.id();
         let turn = going::number();
@@ -1825,13 +1648,18 @@ impl Host {
             let mut rt = self.run_table();
             let entry = rt.entry(&id);
             // A run that goes on keeps the issue it has.
-            let issue = entry.session.issue.take();
             entry.session = SessionRun {
-                repo: Some(repo.to_owned()),
-                others: built.others,
-                workspace: Some(built.workspace),
+                repo: built.run.checkout().map(|repo| repo.name.clone()),
+                others: built
+                    .run
+                    .repos
+                    .iter()
+                    .skip(1)
+                    .map(|repo| repo.name.clone())
+                    .collect(),
+                workspace: Some(built.workspace.clone()),
                 choice: Some(choice.clone()),
-                issue,
+                issue: built.issue.clone(),
             };
             entry.turn.start(turn, run.control());
         }
@@ -1928,11 +1756,10 @@ impl Host {
         &self,
         id: RunId,
         prompt: &Prompt,
-        repo: &RepoSlot,
+        run: &heiko_ui_plugin::RunCtx,
+        choice: &ModelChoice,
+        window: Option<u64>,
     ) -> RunView {
-        let choice = self.session_of(&id).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::Medium)
-        });
         let mut view = RunView::new(
             id,
             crate::titles::placeholder(&prompt.text),
@@ -1940,32 +1767,15 @@ impl Host {
             &choice.model,
         )
         .started("just now");
-        let record = self.record_for(&repo.name);
-        view.project = record.project;
-        view.repos = record.repos;
+        view.project = run.project.id.clone();
+        view.repos = run.repos.iter().map(|repo| repo.id.clone()).collect();
         view.issue = self.session_of(&view.id).issue;
-        // A run that goes on shows where it works by now.
-        for other in self.session_of(&view.id).others {
-            if let Some(slot) = self.slot(&other)
-                && !view.repos.contains(&slot.id)
-            {
-                view.repos.push(slot.id);
-            }
-        }
         if !prompt.text.trim().is_empty() {
             view.push_user(prompt.text.clone());
         }
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         // What plugins say as it starts.
-        let run = self.run_ctx(repo, &choice, &[]);
-        for (plugin, body) in self.starting(&run).await {
-            view.fold(&plugin, &body);
-        }
         let models = self.models();
-        let window = models
-            .find(&choice.model)
-            .map(|option| option.context)
-            .or_else(|| find(&choice.model).map(|model| model.context_window));
         view.context = ContextWindow {
             window,
             ..ContextWindow::default()
@@ -1974,7 +1784,9 @@ impl Host {
         let dir = workspace
             .as_ref()
             .map(|name| self.runs_dir().join(name).display().to_string());
-        view.plugins = Vec::new();
+        for (plugin, body) in self.starting(run).await {
+            view.fold(&plugin, &body);
+        }
         view.set_base_plan(
             &choice.model,
             choice.effort.label(),

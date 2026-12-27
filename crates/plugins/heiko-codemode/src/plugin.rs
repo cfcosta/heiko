@@ -283,10 +283,7 @@ pub fn context(tools: &[ToolEntry]) -> Option<String> {
     if catalog.listed.is_empty() {
         return None;
     }
-    let mut body = format!(
-        "-- Call example: return tools.exec_command({{ cmd = [=[ls -la]=] }}).output\n\n{}",
-        catalog.text
-    );
+    let mut body = catalog.text;
     if !catalog.omitted.is_empty() {
         let mut omitted = catalog.omitted;
         omitted.sort();

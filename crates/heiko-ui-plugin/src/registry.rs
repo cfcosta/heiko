@@ -137,7 +137,7 @@ pub trait ErasedPlugin: Send + Sync {
         body: &'a Value,
     ) -> HostFuture<'a, ()>;
     /// Stable instructions contributed by enabled plugins.
-    fn instructions(&self) -> Option<&'static str>;
+    fn checkout_instructions(&self) -> Option<&'static str>;
     fn starting<'a>(
         &'a self,
         host: &'a HostState,
@@ -480,8 +480,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Box::pin(self.half.record_stored(self.host_of(host), run, body))
     }
 
-    fn instructions(&self) -> Option<&'static str> {
-        H::INSTRUCTIONS
+    fn checkout_instructions(&self) -> Option<&'static str> {
+        H::CHECKOUT_INSTRUCTIONS
     }
 
     fn starting<'a>(
