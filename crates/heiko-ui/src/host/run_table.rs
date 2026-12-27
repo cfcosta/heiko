@@ -33,7 +33,7 @@ pub(super) type DraftSnapshot = BTreeMap<String, Option<String>>;
 #[derive(Debug, Clone, Default)]
 pub(super) struct SessionRun {
     pub(super) repo: Option<String>,
-    pub(super) workspace: Option<String>,
+    pub(super) workspace: Option<std::path::PathBuf>,
     pub(super) choice: Option<ModelChoice>,
     /// The id of the issue it works on (ADR 0075), once known.
     pub(super) issue: Option<String>,

@@ -210,9 +210,8 @@ pub struct Host {
     // Durable namespace for effects from a locally installed workflow.
     effect_host: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
-    /// Runs/workspaces with new commits awaiting a coalesced keep-pushing pass
-    /// (issue #33).
-    keep_push_dirty: Arc<Mutex<pull_request::KeepPushDirty>>,
+    /// Sessions with new commits awaiting a coalesced push.
+    keep_push_dirty: Arc<Mutex<HashSet<RunId>>>,
     /// Wakes the background coalescing keep-pushing worker in [`Host::drive`].
     keep_push_wanted: Arc<tokio::sync::Notify>,
     /// Broadcasts live [`crate::pull_request::PullRequest`] state transitions
@@ -237,11 +236,9 @@ pub struct Host {
     /// end until [`Self::attach`] takes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
     pushed: Option<mpsc::UnboundedReceiver<heiko_ui_plugin::Push>>,
-    /// What woke a run ([`heiko_ui_plugin::RunWake`]), with the name of
-    /// its workspace, such as a background command's end, and the
-    /// receiving end until [`Self::attach`] takes it.
-    wakes: mpsc::UnboundedSender<(String, heiko_ui_plugin::Wake)>,
-    woken: Option<mpsc::UnboundedReceiver<(String, heiko_ui_plugin::Wake)>>,
+    /// The session that owns each background command and its completion.
+    wakes: mpsc::UnboundedSender<(RunId, heiko_ui_plugin::Wake)>,
+    woken: Option<mpsc::UnboundedReceiver<(RunId, heiko_ui_plugin::Wake)>>,
     /// What plugins' host halves ask of the host's conversations (ADR
     /// 0037), and its receiving end until [`Self::attach`] takes it.
     asks: mpsc::UnboundedSender<conversations::Ask>,
@@ -945,8 +942,7 @@ impl Host {
 
     /// The workspace `run` works in, if it started in this session.
     pub async fn workspace(&self, run: &RunId) -> Option<PathBuf> {
-        let name = self.session_of(run).workspace?;
-        Some(self.runs_dir().join(&name))
+        self.session_of(run).workspace
     }
 
     /// What the workspace shows beyond runs: the agent's plugins and the
@@ -1095,13 +1091,12 @@ impl Host {
                  the Models screen and try again."
             );
         }
-        let name = id.storage_key();
         let registered = self.registered(target);
         let entering::Resources {
             dir,
             mut services,
             plugins,
-        } = target.open(self, &name).await?;
+        } = target.open(self, id).await?;
         let artifacts_dir = id.artifact_dir(&self.config.shared_dir());
         let artifacts = tokio::task::spawn_blocking(move || {
             heiko_artifacts::Bytes::new(
@@ -1139,9 +1134,9 @@ impl Host {
             instructions.push_str(&note);
         }
         let wake = {
-            let (wakes, workspace) = (self.wakes.clone(), name.clone());
+            let (wakes, session) = (self.wakes.clone(), id.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
-                let _ = wakes.send((workspace.clone(), wake));
+                let _ = wakes.send((session.clone(), wake));
             }))
         };
         services = services
@@ -1197,7 +1192,7 @@ impl Host {
             registered,
             agent,
             run,
-            workspace: name,
+            workspace: dir,
             issue,
             window,
         })
@@ -1756,10 +1751,10 @@ impl Host {
             window,
             ..ContextWindow::default()
         };
-        let workspace = self.session_of(&view.id).workspace;
-        let dir = workspace
-            .as_ref()
-            .map(|name| self.runs_dir().join(name).display().to_string());
+        let dir = self
+            .session_of(&view.id)
+            .workspace
+            .map(|dir| dir.display().to_string());
         for (plugin, body) in initial {
             view.fold(&plugin, &body);
         }
@@ -1767,7 +1762,7 @@ impl Host {
             &choice.model,
             choice.effort.label(),
             models.provider_label_for(&choice.model),
-            dir.as_deref().or(workspace.as_ref().map(|_| "")),
+            dir.as_deref(),
         );
         view
     }
@@ -1823,16 +1818,6 @@ impl Host {
     }
 
     /// The model `run` last ran on.
-    /// The run working in the workspace called `workspace`.
-    pub fn run_in(&self, workspace: &str) -> Option<RunId> {
-        self.run_table()
-            .iter()
-            .find(|(_, entry)| {
-                entry.session.workspace.as_deref() == Some(workspace)
-            })
-            .map(|(run, _)| run.clone())
-    }
-
     pub fn choice_of(&self, run: &RunId) -> ModelChoice {
         self.session_of(run).choice.unwrap_or_else(|| {
             ModelChoice::new(self.default_model(), Effort::Medium)

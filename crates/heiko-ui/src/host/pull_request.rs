@@ -6,8 +6,6 @@
 //! repositories replay onto `origin/<default-branch>` and push `heiko/*`
 //! PR branches, while local-only repositories record `ship/*` bookmarks.
 
-use std::collections::HashSet;
-
 use heiko_ui_plugin::{
     forge::{Forge, MergeMethod, Opened},
     pr_draft::{PR_DRAFT, PrDraftCommit, PrDraftInput},
@@ -66,13 +64,6 @@ pub const SHIPPED_RECORD: &str = "heiko-shipped";
 
 const SHIPPED_JOURNAL: super::durable_op::StoreJournal<ShippedRecord> =
     super::durable_op::StoreJournal::new(SHIPPED_RECORD);
-
-/// Dirty runs/workspaces awaiting a coalesced keep-pushing pass (issue #33).
-#[derive(Default)]
-pub(super) struct KeepPushDirty {
-    pub(super) runs: HashSet<RunId>,
-    pub(super) workspaces: HashSet<String>,
-}
 
 /// Thin [`ShippingPort`] adapter bridging [`Host`] into [`ShippingCoordinator`].
 struct HostShippingPort<'a>(&'a Host);
@@ -279,17 +270,13 @@ impl Host {
     /// trigger coalesced keep-pushing without holding `Arc<Host>` (issue #33).
     pub(super) fn attach_keep_push_commit_hook(
         &self,
-        workspace_name: String,
+        run: RunId,
         workspace: &dyn RunWorkspace,
     ) {
         let dirty = self.keep_push_dirty.clone();
         let wanted = self.keep_push_wanted.clone();
         workspace.turns().on_commit(move |_| {
-            dirty
-                .lock()
-                .expect("not poisoned")
-                .workspaces
-                .insert(workspace_name.clone());
+            dirty.lock().expect("not poisoned").insert(run.clone());
             wanted.notify_one();
         });
     }
@@ -299,7 +286,6 @@ impl Host {
         self.keep_push_dirty
             .lock()
             .expect("not poisoned")
-            .runs
             .insert(run.clone());
         self.keep_push_wanted.notify_one();
     }

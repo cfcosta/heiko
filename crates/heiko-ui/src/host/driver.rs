@@ -1061,20 +1061,12 @@ impl Host {
                     let Some(host) = host_weak.upgrade() else {
                         return;
                     };
-                    let (runs, workspaces) = {
-                        let mut dirty =
-                            host.keep_push_dirty.lock().expect("not poisoned");
-                        (
-                            std::mem::take(&mut dirty.runs),
-                            std::mem::take(&mut dirty.workspaces),
-                        )
-                    };
-                    let mut targets: std::collections::HashSet<RunId> = runs;
-                    for ws in workspaces {
-                        if let Some(run) = host.run_in(&ws) {
-                            targets.insert(run);
-                        }
-                    }
+                    let targets = std::mem::take(
+                        &mut *host
+                            .keep_push_dirty
+                            .lock()
+                            .expect("not poisoned"),
+                    );
                     for run in targets {
                         // The run committed: say where it is now, so its
                         // validation is read against it (ADR 0082).
@@ -1208,14 +1200,11 @@ impl Host {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());
             host.runtime.spawn(async move {
-                while let Some((name, woke)) =
+                while let Some((run, woke)) =
                     recv_until_closed(&mut woken, &closed).await
                 {
                     let Some(host) = host_weak.upgrade() else {
                         return;
-                    };
-                    let Some(run) = host.run_in(&name) else {
-                        continue;
                     };
                     wake(&host, run, woke, &out);
                 }

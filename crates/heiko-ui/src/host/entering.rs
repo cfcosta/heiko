@@ -29,7 +29,7 @@ pub(super) struct Built {
     pub(super) agent: Agent,
     pub(super) run: heiko_ui_plugin::RunCtx,
     pub(super) registered: hosted::Registered,
-    pub(super) workspace: String,
+    pub(super) workspace: PathBuf,
     pub(super) issue: Option<String>,
     pub(super) window: Option<u64>,
 }
@@ -61,9 +61,10 @@ impl Target {
     pub(super) async fn open(
         &self,
         host: &Host,
-        name: &str,
+        run: &RunId,
     ) -> anyhow::Result<Resources> {
-        let dir = host.runs_dir().join(name);
+        let name = run.storage_key();
+        let dir = host.runs_dir().join(&name);
         let Self::Checkout { repo, others } = self else {
             tokio::fs::create_dir_all(&dir).await?;
             let services = Services::default()
@@ -95,7 +96,6 @@ impl Target {
                 plugins: Vec::new(),
             });
         };
-        let name = name.to_owned();
         let mut services = Services::default();
         let repository = repo.repository().await?;
         let home_ws = repository.run_workspace(name.clone()).await?;
@@ -119,7 +119,7 @@ impl Target {
             let root = dir.clone();
             Arc::new(ProjectWorkspace::new(root, home_ws, &mounts)?)
         };
-        host.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
+        host.attach_keep_push_commit_hook(run.clone(), workspace.as_ref());
         let commands = match host.launcher_of(repo).await {
             // A command at the project workspace's root starts as one in
             // its first repository's mount would (ADR 0076).
