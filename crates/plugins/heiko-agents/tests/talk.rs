@@ -430,31 +430,29 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
 fn an_agent_sees_what_still_waits_for_the_person() {
     let f = Fixture::new();
     assert!(block_on_io(f.agents.waiting("triage")).unwrap().is_empty());
-    let question =
-        block_on_io(f.agents.ask("triage", "Quarantine it?", Vec::new()))
-            .unwrap();
-    block_on_io(f.agents.notify("triage", "Build 2318 failed")).unwrap();
+    let (left, right) = block_on_io(async {
+        tokio::join!(
+            f.agents.ask("triage", "Quarantine it?", vec![]),
+            f.agents.ask("triage", " Quarantine it? ", vec![]),
+        )
+    });
+    let question = left.unwrap();
+    assert_eq!(right.unwrap(), question);
+    assert_eq!(f.agents.kept_writes(), 1);
+    block_on_io(f.agents.notify("triage", "Quarantine it?")).unwrap();
     let waiting = block_on_io(f.agents.waiting("triage")).unwrap();
     assert_eq!(waiting.len(), 2);
     assert_eq!(waiting[0].id, question);
-    assert_eq!(
-        block_on_io(f.agents.asked("triage", "  Quarantine it? ")).unwrap(),
-        Some(question.clone())
-    );
-    assert_eq!(
-        block_on_io(f.agents.asked("triage", "Build 2318 failed")).unwrap(),
-        None
-    );
+    assert!(!waiting[1].asks());
     f.act(Act::Answer {
         agent: "triage".into(),
-        notice: question,
+        notice: question.clone(),
         answer: "Yes".into(),
     })
     .unwrap();
-    assert_eq!(
-        block_on_io(f.agents.asked("triage", "Quarantine it?")).unwrap(),
-        None
-    );
+    let later =
+        block_on_io(f.agents.ask("triage", "Quarantine it?", vec![])).unwrap();
+    assert_ne!(later, question);
 }
 
 #[test]

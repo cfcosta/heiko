@@ -81,29 +81,9 @@ return heiko.plugin({
 			},
 			call = function(args)
 				local question = require_string(args, "question")
-				local existing = heiko.await(cmd.agents.asked({ question = question }))
-				local existing_id = type(existing) == "table" and heiko.values.opt(existing.id) or nil
-				if type(existing_id) == "string" and existing_id ~= "" then
-					return "You asked this already ("
-						.. existing_id
-						.. "); it still waits for the person. Their answer comes as an event `ask · answer · "
-						.. existing_id
-						.. "`."
-				end
-				local raw_choices = heiko.values.opt(args and args.choices)
-				local choices = array({})
-				if type(raw_choices) == "table" then
-					for _, c in ipairs(raw_choices) do
-						if type(c) ~= "string" then
-							error("`choices` entries must be strings", 0)
-						end
-						table.insert(choices, c)
-					end
-				elseif raw_choices ~= nil then
-					error("`choices` must be an array of strings", 0)
-				end
+                local choices = heiko.values.opt(args.choices) or array({})
 				local res = heiko.await(cmd.agents.ask({ question = question, choices = choices }))
-				local id = tostring(res and res.id or "")
+				local id = res.id
 				return "Asked. The answer comes as an event `ask · answer · " .. id .. "`."
 			end,
 		},

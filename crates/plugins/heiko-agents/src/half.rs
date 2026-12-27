@@ -170,9 +170,6 @@ impl Agents {
                     .map_err(|e| format!("{e:#}"))?;
                 json!({"ok":true})
             }
-            Command::Asked { question } => {
-                json!({"id":self.asked(agent,&question).await.map_err(|e|format!("{e:#}"))?})
-            }
             Command::Ask { question, choices } => {
                 let id = self
                     .ask(agent, &question, choices)

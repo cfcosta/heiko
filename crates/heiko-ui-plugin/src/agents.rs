@@ -13,9 +13,6 @@ pub enum Command {
     Notify {
         text: String,
     },
-    Asked {
-        question: String,
-    },
     Ask {
         question: String,
         #[serde(default)]

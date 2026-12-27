@@ -31,6 +31,50 @@ pub const MAX_MESSAGE: usize = 1_000_000;
 /// messages woke (ADR 0037's guard against ping-pong).
 pub const MAX_HOPS: u64 = 8;
 
+impl crate::state::Kept {
+    /// Duplicated asks race under the same lock and return the original id.
+    pub(super) fn leave(
+        &mut self,
+        at: i64,
+        text: &str,
+        choices: Option<Vec<String>>,
+    ) -> anyhow::Result<String> {
+        if choices.is_some()
+            && let Some(existing) =
+                self.notices.iter().find(|n| n.asks() && n.text == text)
+        {
+            return Ok(existing.id.clone());
+        }
+        self.noticed = self
+            .noticed
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Notice ids exhausted"))?;
+        let id = format!("n{}", self.noticed);
+        if choices.is_none() {
+            self.last = Some(Last {
+                at,
+                line: format!("said: {}", first_line(text)),
+            });
+            let mut notes = self
+                .notices
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| !n.asks())
+                .rev();
+            if let Some((oldest, _)) = notes.nth(NOTES - 1) {
+                self.notices.remove(oldest);
+            }
+        }
+        self.notices.push(Notice {
+            id: id.clone(),
+            at,
+            text: text.to_owned(),
+            choices,
+        });
+        Ok(id)
+    }
+}
+
 impl Agents {
     /// The agent whose repository is checked out at `checkout`, if it is
     /// one's.
@@ -75,22 +119,6 @@ impl Agents {
         self.0.store.read(agent, |kept| kept.notices.clone()).await
     }
 
-    /// The id of `agent`'s question `question`, if the same one waits
-    /// for an answer already.
-    pub async fn asked(
-        &self,
-        agent: &str,
-        question: &str,
-    ) -> anyhow::Result<Option<String>> {
-        let question = question.trim();
-        Ok(self
-            .waiting(agent)
-            .await?
-            .into_iter()
-            .find(|notice| notice.asks() && notice.text == question)
-            .map(|notice| notice.id))
-    }
-
     async fn leave(
         &self,
         agent: &str,
@@ -107,31 +135,7 @@ impl Agents {
         let id = self
             .0
             .store
-            .update(agent, |kept| {
-                kept.noticed += 1;
-                let id = format!("n{}", kept.noticed);
-                if choices.is_none() {
-                    kept.last = Some(Last {
-                        at,
-                        line: format!("said: {}", first_line(text)),
-                    });
-                }
-                kept.notices.push(Notice {
-                    id: id.clone(),
-                    at,
-                    text: text.to_owned(),
-                    choices,
-                });
-                let notes =
-                    kept.notices.iter().filter(|notice| !notice.asks()).count();
-                if notes > NOTES
-                    && let Some(oldest) =
-                        kept.notices.iter().position(|notice| !notice.asks())
-                {
-                    kept.notices.remove(oldest);
-                }
-                id
-            })
+            .transact(agent, |kept| kept.leave(at, text, choices))
             .await?;
         self.0.env.refresh();
         Ok(id)

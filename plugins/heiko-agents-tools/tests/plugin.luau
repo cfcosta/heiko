@@ -15,16 +15,11 @@ local function agent_run(agents)
 end
 
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()
-	local existing = nil
 	local run = agent_run({
 		hops_of = function()
 			return { hops = 3 }
 		end,
-		asked = function()
-			return { id = existing }
-		end,
 		ask = function()
-			existing = "ask-7"
 			return { id = "ask-7" }
 		end,
 		waiting = function()
@@ -40,10 +35,9 @@ t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", fu
 		run:tool("ask", { question = "Ship it?", choices = { "yes", "no" } }),
 		"Asked. The answer comes as an event `ask · answer · ask-7`."
 	)
-	t.equal(
-		run:tool("ask", { question = "Ship it?", choices = { "yes", "no" } }),
-		"You asked this already (ask-7); it still waits for the person. Their answer comes as an event `ask · answer · ask-7`."
-	)
+	local asked = run.agents[#run.agents]
+	t.equal(asked.method, "ask")
+	t.equal(asked.args.choices, { "yes", "no" })
 	t.equal(
 		run:tool("pending_asks", {}),
 		"- ask-7 · question · Ship it? (choices: yes / no)\n- n-1 · note · Build green."
