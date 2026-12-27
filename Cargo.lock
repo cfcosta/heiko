@@ -3351,7 +3351,7 @@ dependencies = [
  "getrandom 0.4.3",
  "h2",
  "hegeltest",
- "heiko-cbor-json",
+ "heiko-messages",
  "heiko-testing",
  "hex",
  "http",
@@ -3802,6 +3802,16 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "heiko-messages"
+version = "0.1.0"
+dependencies = [
+ "heiko-cbor-json",
+ "minicbor",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

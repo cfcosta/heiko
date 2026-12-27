@@ -10,7 +10,7 @@ pub mod google;
 pub mod history;
 pub mod http;
 pub mod llm;
-pub mod message;
+pub use heiko_messages as message;
 pub mod model;
 pub mod oauth;
 pub mod openrouter;
