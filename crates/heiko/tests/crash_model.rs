@@ -53,7 +53,6 @@ use heiko_ui_plugin::{
         Held,
         Land,
         Landing,
-        Link,
         Newest,
         Owner,
         Remote,
@@ -460,13 +459,6 @@ impl Repository for FusedRepository {
 
     fn root(&self) -> &Path {
         self.inner.root()
-    }
-
-    fn current(
-        &self,
-        links: Vec<Link>,
-    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
-        self.inner.current(links)
     }
 
     fn diff<'a>(

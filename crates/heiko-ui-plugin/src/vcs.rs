@@ -491,10 +491,6 @@ pub trait RunWorkspace: Send + Sync {
     /// The paths the workspace's working copy holds in conflict.
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
 
-    /// Why the run's work cannot land, if it cannot: its end did not
-    /// commit everything.
-    fn unlandable(&self) -> HostFuture<'_, Option<String>>;
-
     /// Snapshot capability offered to recursive inference by a repository.
     fn tree_source(&self) -> Option<Arc<dyn RepoTreeSource>> {
         None
@@ -819,13 +815,6 @@ pub trait Repository: ShipVcs {
 
     /// Where the checkout keeps its repository and runs' workspaces.
     fn root(&self) -> &Path;
-
-    /// `links` with each commit moved to where its change is now, as a
-    /// rewrite leaves it. A turn's snapshot stays the commit it is.
-    fn current(
-        &self,
-        links: Vec<Link>,
-    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>>;
 
     /// How the files differ from commit `from` to commit `to` (full hex
     /// ids): one entry per changed file, in path order.

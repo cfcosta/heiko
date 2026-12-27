@@ -21,7 +21,6 @@ use heiko_ui_plugin::{
         Held,
         Land,
         Landing,
-        Link,
         LocalFolder,
         Newest,
         Onto,
@@ -456,18 +455,6 @@ impl vcs::Repository for JjRepository {
 
     fn root(&self) -> &Path {
         self.checkout.root()
-    }
-
-    fn current(
-        &self,
-        links: Vec<Link>,
-    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .read(move |checkout| checkout.current(links))
-                .await?)
-        })
     }
 
     delegate_checkout! {

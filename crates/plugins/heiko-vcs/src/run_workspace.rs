@@ -1,17 +1,12 @@
 //! [`RunWorkspace`]: a run's own jj workspace in a [`CheckoutRepo`]
 //! (`docs/reference/vcs.md`, "Runs and turns").
 //!
-//! When the run starts, the plugin makes its workspace: on the checkout's
-//! trunk for a new run, or from the snapshot of the turn a fork
-//! continues from. The model makes the commits, with `vcs_commit`
-//! ([ADR 0014](../../../../docs/decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)):
-//! after each turn the plugin only snapshots `@` and stores a [`Link`]
-//! from the turn to that snapshot, so a fork of the run at a turn starts
-//! on that turn's code. A run that would stop with uncommitted work is
-//! asked once to commit it; what is left at the end is committed with a
-//! message the run's model writes from the diff. Whoever else cares what
-//! a turn changed, such as memory marking notes about those files stale,
-//! hears of each turn through [`RunWorkspace::on_turn`].
+//! Start on trunk, or recover this session's own last turn from a
+//! persisted snapshot. The model commits with `vcs_commit`. Each turn
+//! records a [`Link`] to the exact commit and reports changed paths
+//! through [`RunWorkspace::on_turn`]. Before a normal stop the model
+//! gets one chance to commit. If there is still work, request a final
+//! description and keep any failure with the session.
 //!
 //! A run may be allowed into other repositories of its project (ADR
 //! 0075). Its workspace in the one it started in, its home, keeps those
@@ -122,11 +117,6 @@ impl Entered {
             .await?;
         *self.since.lock().expect("not poisoned") = at;
         *self.workspace.run.lock().expect("not poisoned") = Some(run.clone());
-        self.workspace
-            .finalization_error
-            .lock()
-            .expect("not poisoned")
-            .take();
         Ok(())
     }
 }
@@ -181,12 +171,8 @@ pub struct RunWorkspace {
     vcs: Vcs,
     observers: Vec<TurnObserver>,
     commit_observers: Vec<CommitObserver>,
-    /// Where a new run's workspace starts instead of trunk.
-    base: Option<String>,
     /// The run the workspace serves, once it has started.
     run: Arc<Mutex<Option<RunId>>>,
-    /// A failed end-of-run commit, shared with the caller that spawned it.
-    finalization_error: Arc<Mutex<Option<String>>>,
     /// The other repositories the run works in, when this is its home.
     entered: EnteredRepos,
 }
@@ -217,9 +203,7 @@ impl RunWorkspace {
             vcs,
             observers: Vec::new(),
             commit_observers: Vec::new(),
-            base: None,
             run: Arc::default(),
-            finalization_error: Arc::default(),
             entered: EnteredRepos::default(),
         })
     }
@@ -229,24 +213,9 @@ impl RunWorkspace {
         Head::Run(run.clone())
     }
 
-    /// Starts a new run's workspace on `commit` (a full commit id in
-    /// hex) rather than on trunk: a sub-agent's, on its caller's work.
-    /// A fork still starts on the turn it continues from.
-    pub fn with_base(mut self, commit: impl Into<String>) -> Self {
-        self.base = Some(commit.into());
-        self
-    }
-
     /// The run this workspace serves, once it has started.
     pub fn run(&self) -> Option<RunId> {
         self.run.lock().expect("not poisoned").clone()
-    }
-
-    pub(crate) fn finalization_error(&self) -> Option<String> {
-        self.finalization_error
-            .lock()
-            .expect("not poisoned")
-            .clone()
     }
 
     /// Calls `observer` with each turn's snapshot, after it is made.
@@ -356,61 +325,29 @@ impl Plugin for RunWorkspace {
         ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         *self.run.lock().expect("not poisoned") = Some(ctx.run.clone());
-        self.finalization_error.lock().expect("not poisoned").take();
-        // A fork continues from the last turn it inherits: its link in
-        // this repository, not one in a repository the run entered.
-        let inherited = plan.records().iter().rev().find_map(|record| {
+        // Only a home snapshot can restore this workspace. Entries
+        // about other repositories or failed snapshots have no base.
+        let saved = plan.records().iter().rev().find_map(|record| {
             serde_json::from_value::<Link>(record.clone())
                 .ok()
                 .filter(|link| link.repo.is_none())
+                .map(|link| link.commit_id)
         });
-        let inherited_snapshot = inherited
-            .as_ref()
-            .filter(|link| link.snapshot)
-            .map(|link| link.commit_id.clone());
-        let checkout = self.checkout.clone();
         let name = self.name.clone();
-        let base = self.base.clone();
         let run_id = ctx.run.clone();
-        // `@` as the run starts: what its first turn changed is told
-        // from it. A fork's `@` holds its turn's files, merged onto the
-        // parent as it is now, which the fork's own turn did not change.
-        let start = checkout
-            .run(move |checkout| {
-                let trunk = checkout.trunk()?;
-                let recorded_base = match (inherited, base) {
-                    (Some(link), _) if link.snapshot => {
-                        checkout
-                            .add_workspace_from_snapshot(&name, &link.commit_id)
-                            .map(|_| ())?;
-                        trunk
-                    }
-                    // The change may have been restacked since.
-                    (Some(link), _) => {
-                        let base =
-                            checkout.current([link])?.remove(0).commit_id;
-                        checkout.add_workspace(&name, &base).map(|_| ())?;
-                        trunk
-                    }
-                    (None, Some(base)) => {
-                        checkout.add_workspace(&name, &base).map(|_| ())?;
-                        if checkout.is_ancestor(&base, &trunk).unwrap_or(false)
-                        {
-                            base
-                        } else {
-                            trunk
-                        }
-                    }
-                    (None, None) => {
-                        checkout.add_workspace(&name, &trunk).map(|_| ())?;
-                        trunk
-                    }
-                };
-                checkout.set_run_base_if_absent(&run_id, &recorded_base)?;
-                checkout.workspace_head(&name)
-            })
-            .await?;
-        let since = start.or(inherited_snapshot);
+        let since =
+            self.checkout
+                .run(move |checkout| {
+                    let trunk = checkout.trunk()?;
+                    match &saved {
+                        Some(commit) => checkout
+                            .add_workspace_from_snapshot(&name, commit)?,
+                        None => checkout.add_workspace(&name, &trunk)?,
+                    };
+                    checkout.set_run_base_if_absent(&run_id, &trunk)?;
+                    checkout.workspace_head(&name).map(|head| head.or(saved))
+                })
+                .await?;
         for entered in self.entered.all() {
             entered.ready(&ctx.run).await.map_err(|error| {
                 PluginError::Message(format!(
@@ -429,7 +366,6 @@ impl Plugin for RunWorkspace {
             since,
             held: false,
             head: self.head_of(&ctx.run),
-            finalization_error: self.finalization_error.clone(),
             entered: self.entered.clone(),
         }))
     }
@@ -452,7 +388,6 @@ struct Turns {
     held: bool,
     /// The head the run's commits move.
     head: Head,
-    finalization_error: Arc<Mutex<Option<String>>>,
     /// The other repositories the run works in.
     entered: EnteredRepos,
 }
@@ -537,7 +472,7 @@ impl Turns {
                 .unwrap_or_default();
                 (Some(snapshot), value)
             }
-            // Not fatal to the run: a turn without a link cannot be forked from.
+            // Record the failure without fabricating a snapshot.
             Err(error) => {
                 let mut obj = serde_json::json!({
                     "turn": turn,
@@ -557,7 +492,6 @@ impl Turns {
         &self,
         vcs: &Vcs,
         head: Head,
-        error_slot: &Mutex<Option<String>>,
         entered_meta: Option<(&str, &str)>,
         ctx: &PluginCtx,
     ) {
@@ -565,7 +499,6 @@ impl Turns {
             return;
         };
         let error = error.to_string();
-        *error_slot.lock().expect("not poisoned") = Some(error.clone());
         let mut obj = serde_json::json!({
             "workspace": self.name,
             "finalization_error": error,
@@ -670,21 +603,14 @@ impl PluginRun for Turns {
         // The finish hook cannot change the run's terminal status. Keep
         // the failure durable and visible to the caller instead of treating
         // a failed commit as a successful handoff.
-        self.commit_or_record_failure(
-            &self.vcs,
-            self.head.clone(),
-            &self.finalization_error,
-            None,
-            ctx,
-        )
-        .await;
+        self.commit_or_record_failure(&self.vcs, self.head.clone(), None, ctx)
+            .await;
         // Each repository the run entered on its own: one that fails
         // keeps its error, and the others still commit.
         for entered in self.entered.all() {
             self.commit_or_record_failure(
                 entered.vcs(),
                 Head::Run(ctx.run.clone()),
-                &entered.workspace.finalization_error,
                 Some((&entered.repo, &entered.name)),
                 ctx,
             )
@@ -737,12 +663,6 @@ impl JjRunWorkspace {
                 })
         };
         Ok(Self { workspace, turns })
-    }
-
-    /// Starts the run on `commit` ([`RunWorkspace::with_base`]).
-    pub fn with_base(mut self, commit: impl Into<String>) -> Self {
-        self.workspace = self.workspace.with_base(commit);
-        self
     }
 
     /// The workspace's plugin.
@@ -802,26 +722,6 @@ impl kernel::RunWorkspace for JjRunWorkspace {
 
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
         Box::pin(async move { Ok(self.workspace.vcs().conflicts().await?) })
-    }
-
-    /// A normal or limited outcome does not prove the finish hook
-    /// committed everything, so it is checked through jj-lib before any
-    /// landing, abandonment or workspace deletion.
-    fn unlandable(&self) -> HostFuture<'_, Option<String>> {
-        Box::pin(async move {
-            if let Some(error) = self.workspace.finalization_error() {
-                return Some(error);
-            }
-            match self.workspace.vcs().working_copy().await {
-                Ok(copy) if copy.is_committed() => None,
-                Ok(copy) => Some(format!(
-                    "uncommitted paths: {}; oversized untracked paths: {}",
-                    copy.paths.join(", "),
-                    too_large_paths(&copy.too_large),
-                )),
-                Err(error) => Some(error.to_string()),
-            }
-        })
     }
 
     fn tree_source(&self) -> Option<Arc<dyn kernel::RepoTreeSource>> {

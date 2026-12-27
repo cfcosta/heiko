@@ -909,11 +909,13 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
             "{:#?}",
             read_by(&llm)
         );
-        assert!(
-            home.unlandable().await.is_some(),
-            "the home's commit failed"
-        );
-        assert_eq!(docs.unlandable().await, None);
+        let records = store.plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN).await.unwrap();
+        let failures: Vec<_> = records.iter().map(|(_, json)| serde_json::from_str::<serde_json::Value>(json).unwrap())
+            .filter(|value| value.get("finalization_error").is_some()).collect();
+        assert_eq!(failures, [json!({
+            "workspace": RUN,
+            "finalization_error": heiko_vcs::VcsError::EmptyDescription.to_string(),
+        })]);
         let head = Head::Run(outcome.run.clone());
         let newest = project.checkouts[1].head(&head).unwrap().unwrap();
         let stack = project.checkouts[1].stack(&newest).unwrap();
@@ -937,8 +939,8 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
 }
 
 /// The other way around: the message for `docs` comes back empty. The
-/// home's work is committed, `docs`' stays in `@`, its own workspace
-/// says why it cannot land, and the record names the repository.
+/// home's work is committed, `docs` stays dirty, and the failure
+/// record identifies its repository.
 #[test]
 fn a_failed_commit_in_an_entered_repository_is_its_own() {
     let root = tempfile::tempdir().unwrap();
@@ -965,8 +967,8 @@ fn a_failed_commit_in_an_entered_repository_is_its_own() {
             .await
             .unwrap();
         assert_eq!(llm.remaining(), 0, "{:?}", outcome.stop);
-        assert_eq!(home.unlandable().await, None);
-        let why = docs.unlandable().await.expect("docs' commit failed");
+        assert!(matches!(project.repositories[0].newest(&outcome.run, RUN).await.unwrap(), Newest::Commit(_)));
+        assert_eq!(project.repositories[1].newest(&outcome.run, RUN).await.unwrap(), Newest::Uncommitted);
         let entries = store
             .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
             .await
@@ -979,7 +981,7 @@ fn a_failed_commit_in_an_entered_repository_is_its_own() {
                 "workspace": RUN,
                 "repo": "repo-docs",
                 "repository": "docs",
-                "finalization_error": why,
+                "finalization_error": heiko_vcs::VcsError::EmptyDescription.to_string(),
             })
         );
         assert_eq!(files(&project.dir(1)).get("b.txt"), Some(&"two\n"));

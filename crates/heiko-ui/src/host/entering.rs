@@ -123,10 +123,6 @@ impl RunWorkspace for ProjectWorkspace {
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
         self.inner.conflicts()
     }
-
-    fn unlandable(&self) -> HostFuture<'_, Option<String>> {
-        self.inner.unlandable()
-    }
 }
 
 /// A launcher for a run in a project workspace (ADR 0076): a command
@@ -206,10 +202,6 @@ impl RunWorkspace for PlainWorkspace {
 
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn unlandable(&self) -> HostFuture<'_, Option<String>> {
-        Box::pin(async { None })
     }
 }
 
