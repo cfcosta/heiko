@@ -71,19 +71,24 @@ impl Agents {
     /// What `agent` left that the person has not dealt with yet: its
     /// questions waiting for an answer, and its notes not dismissed,
     /// oldest first.
-    pub async fn waiting(&self, agent: &str) -> Vec<Notice> {
-        self.read_kept(agent, |kept| kept.notices.clone()).await
+    pub async fn waiting(&self, agent: &str) -> anyhow::Result<Vec<Notice>> {
+        self.0.store.read(agent, |kept| kept.notices.clone()).await
     }
 
     /// The id of `agent`'s question `question`, if the same one waits
     /// for an answer already.
-    pub async fn asked(&self, agent: &str, question: &str) -> Option<String> {
+    pub async fn asked(
+        &self,
+        agent: &str,
+        question: &str,
+    ) -> anyhow::Result<Option<String>> {
         let question = question.trim();
-        self.waiting(agent)
-            .await
+        Ok(self
+            .waiting(agent)
+            .await?
             .into_iter()
             .find(|notice| notice.asks() && notice.text == question)
-            .map(|notice| notice.id)
+            .map(|notice| notice.id))
     }
 
     async fn leave(
@@ -100,7 +105,9 @@ impl Agents {
         );
         let at = self.0.clock.now();
         let id = self
-            .with_kept(agent, |kept| {
+            .0
+            .store
+            .update(agent, |kept| {
                 kept.noticed += 1;
                 let id = format!("n{}", kept.noticed);
                 if choices.is_none() {
@@ -125,7 +132,7 @@ impl Agents {
                 }
                 id
             })
-            .await;
+            .await?;
         self.0.env.refresh();
         Ok(id)
     }
@@ -141,30 +148,29 @@ impl Agents {
         let answer = answer.trim();
         anyhow::ensure!(!answer.is_empty(), "Write an answer");
         let now = self.0.clock.now();
-        let asked = self
-            .with_kept(agent, |kept| {
+        self.0
+            .store
+            .transact(agent, |kept| {
                 let at = kept
                     .notices
                     .iter()
-                    .position(|left| left.id == notice && left.asks())?;
-                Some(kept.notices.remove(at))
+                    .position(|left| left.id == notice && left.asks())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{agent} has no question {notice} waiting"
+                        )
+                    })?;
+                let asked = kept.notices.remove(at);
+                kept.enqueue(Event {
+                    trigger: "ask".into(),
+                    kind: Kind::Answer,
+                    id: asked.id,
+                    at: now,
+                    data: json!({ "question": asked.text, "answer": answer }),
+                });
+                Ok(())
             })
             .await
-            .ok_or_else(|| {
-                anyhow::anyhow!("{agent} has no question {notice} waiting")
-            })?;
-        self.enqueue(
-            agent,
-            Event {
-                trigger: "ask".into(),
-                kind: Kind::Answer,
-                id: asked.id,
-                at: now,
-                data: json!({ "question": asked.text, "answer": answer }),
-            },
-        )
-        .await;
-        Ok(())
     }
 
     /// The person read `agent`'s note `notice`: it goes. A question goes
@@ -175,12 +181,14 @@ impl Agents {
         notice: &str,
     ) -> anyhow::Result<()> {
         let gone = self
-            .with_kept(agent, |kept| {
+            .0
+            .store
+            .update(agent, |kept| {
                 let before = kept.notices.len();
                 kept.notices.retain(|left| left.id != notice || left.asks());
                 kept.notices.len() < before
             })
-            .await;
+            .await?;
         anyhow::ensure!(gone, "{agent} has no note {notice}");
         Ok(())
     }
@@ -249,7 +257,8 @@ impl Agents {
             at: now,
             data: message_data(from, text, hops),
         })
-        .await;
+        .await
+        .map_err(|e| format!("{e:#}"))?;
         self.0.env.refresh();
         Ok(())
     }

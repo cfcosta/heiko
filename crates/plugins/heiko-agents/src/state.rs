@@ -8,15 +8,24 @@
 //! written whole each time it changes. An agent's queue is short: a
 //! turn takes every event that waits.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
+use anyhow::Context;
+use heiko_ui_plugin::AgentName;
 use serde::{Deserialize, Serialize};
 
 use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
 
 /// One agent's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct Kept {
     /// Events waiting for a turn, oldest first.
     pub queue: Vec<Event>,
@@ -59,47 +68,236 @@ pub struct Due {
     pub next: i64,
 }
 
-/// Where the agents' [`Kept`] files are.
-#[derive(Debug, Clone)]
+/// Serialized, per-agent snapshots. Readers share a loaded snapshot, and
+/// unrelated agents never wait for each other's file I/O.
+type Slot = Arc<tokio::sync::OnceCell<Arc<tokio::sync::Mutex<Snapshot>>>>;
+
+#[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
-    /// How many times a file was written, for the tests of how often.
-    writes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    slots: std::sync::Mutex<BTreeMap<AgentName, Slot>>,
+    writes: Arc<AtomicU64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Flush {
+    Clean,
+    Scheduled,
+    Retry,
+}
+
+#[derive(Debug)]
+struct Snapshot {
+    path: PathBuf,
+    data: Kept,
+    flush: Flush,
+    writes: Arc<AtomicU64>,
 }
 
 impl Store {
     pub fn at(dir: PathBuf) -> Self {
         Self {
             dir,
-            writes: std::sync::Arc::default(),
+            slots: Default::default(),
+            writes: Arc::default(),
         }
     }
 
-    /// How many times it wrote an agent's file.
     pub fn writes(&self) -> u64 {
-        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+        self.writes.load(Ordering::Relaxed)
     }
 
-    fn path(&self, agent: &str) -> PathBuf {
-        self.dir.join(format!("{agent}.json"))
+    async fn open(
+        &self,
+        agent: &str,
+    ) -> anyhow::Result<Arc<tokio::sync::Mutex<Snapshot>>> {
+        let name = AgentName::try_from(agent.to_owned())
+            .map_err(anyhow::Error::msg)?;
+        let slot = self
+            .slots
+            .lock()
+            .expect("not poisoned")
+            .entry(name)
+            .or_default()
+            .clone();
+        let state = slot
+            .get_or_try_init(|| async {
+                let path = self.dir.join(format!("{agent}.json"));
+                let data = match tokio::fs::read(&path).await {
+                    Ok(bytes) => {
+                        serde_json::from_slice(&bytes).with_context(|| {
+                            format!("Cannot decode {agent}'s inbox")
+                        })?
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        Kept::default()
+                    }
+                    Err(e) => {
+                        return Err(anyhow::Error::new(e)
+                            .context(format!("Cannot read {agent}'s inbox")));
+                    }
+                };
+                Ok(Arc::new(tokio::sync::Mutex::new(Snapshot {
+                    path,
+                    data,
+                    flush: Flush::Clean,
+                    writes: self.writes.clone(),
+                })))
+            })
+            .await?;
+        Ok(state.clone())
     }
 
-    /// What is kept of `agent`; nothing yet is the default.
-    pub async fn load(&self, agent: &str) -> Kept {
-        let path = self.path(agent);
-        tokio::fs::read_to_string(&path)
-            .await
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    pub async fn read<T>(
+        &self,
+        agent: &str,
+        read: impl FnOnce(&Kept) -> T,
+    ) -> anyhow::Result<T> {
+        let state = self.open(agent).await?;
+        let current = state.lock().await;
+        Ok(read(&current.data))
     }
 
-    /// Keeps `kept` as `agent`'s, whole or not at all.
-    pub async fn save(&self, agent: &str, kept: &Kept) -> anyhow::Result<()> {
-        let (path, text) = (self.path(agent), serde_json::to_string(kept)?);
-        crate::write_atomic(&path, &text).await?;
-        self.writes
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    /// Publish a change only after it has been written. Dropping a caller
+    /// during the blocking rename cannot leave the cache behind the file.
+    pub async fn update<T>(
+        &self,
+        agent: &str,
+        change: impl FnOnce(&mut Kept) -> T,
+    ) -> anyhow::Result<T> {
+        self.transact(agent, |state| Ok(change(state))).await
+    }
+
+    pub(crate) async fn transact<T>(
+        &self,
+        agent: &str,
+        change: impl FnOnce(&mut Kept) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let current = self.open(agent).await?.lock_owned().await;
+        let mut next = current.data.clone();
+        let result = change(&mut next)?;
+        if next != current.data {
+            Self::write(current, Some(next)).await?;
+        }
+        Ok(result)
+    }
+
+    /// Only replayable stream frames may wait. The cursor and its events
+    /// always travel in the same write, including a subsequent update.
+    pub(crate) async fn frame(
+        &self,
+        agent: &str,
+        change: impl FnOnce(&mut Kept),
+    ) -> anyhow::Result<()> {
+        let state = self.open(agent).await?;
+        let mut current = state.lock().await;
+        change(&mut current.data);
+        if current.flush != Flush::Scheduled {
+            current.flush = Flush::Scheduled;
+            drop(current);
+            tokio::spawn(async move {
+                tokio::time::sleep(crate::SAVE_SOON).await;
+                if let Err(e) = Self::flush_one(state).await {
+                    eprintln!("{}: {e:#}", crate::NAME);
+                }
+            });
+        }
         Ok(())
+    }
+
+    async fn write(
+        mut current: tokio::sync::OwnedMutexGuard<Snapshot>,
+        next: Option<Kept>,
+    ) -> anyhow::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            let bytes =
+                serde_json::to_vec(next.as_ref().unwrap_or(&current.data))?;
+            heiko_ai::files::write_private(&current.path, &bytes)
+                .with_context(|| {
+                    format!("Cannot save {}", current.path.display())
+                })?;
+            if let Some(next) = next {
+                current.data = next;
+            }
+            current.flush = Flush::Clean;
+            current.writes.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        })
+        .await?
+    }
+
+    async fn flush_one(
+        state: Arc<tokio::sync::Mutex<Snapshot>>,
+    ) -> anyhow::Result<()> {
+        let mut current = state.lock_owned().await;
+        if current.flush == Flush::Clean {
+            return Ok(());
+        }
+        current.flush = Flush::Retry;
+        Self::write(current, None).await
+    }
+
+    pub async fn flush(&self) -> anyhow::Result<()> {
+        let states: Vec<_> = self
+            .slots
+            .lock()
+            .expect("not poisoned")
+            .values()
+            .filter_map(|slot| slot.get().cloned())
+            .collect();
+        let results = futures_util::future::join_all(
+            states.into_iter().map(Self::flush_one),
+        )
+        .await;
+        results.into_iter().collect()
+    }
+}
+
+impl Kept {
+    pub(crate) fn enqueue(&mut self, event: Event) {
+        if !self.queue.iter().any(|queued| {
+            queued.trigger == event.trigger && queued.id == event.id
+        }) {
+            self.fired.insert(event.trigger.clone(), event.at);
+            self.queue.push(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_stream_flush_can_be_retried_without_another_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned());
+        let path = dir.path().join("reader.json");
+        store
+            .frame("reader", |state| state.event_seq = 54)
+            .await
+            .unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(store.flush().await.is_err());
+        std::fs::remove_dir(&path).unwrap();
+        store.flush().await.unwrap();
+        let fresh = Store::at(dir.path().to_owned());
+        assert_eq!(fresh.read("reader", |s| s.event_seq).await.unwrap(), 54);
+    }
+
+    #[tokio::test]
+    async fn one_agent_cannot_hold_another_agents_inbox_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned());
+        let _first = store.open("first").await.unwrap().lock_owned().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            store.update("second", |s| s.paused = true),
+        )
+        .await
+        .expect("waiting for an unrelated agent")
+        .unwrap();
+        assert!(store.read("second", |s| s.paused).await.unwrap());
+        assert!(store.open("../escape").await.is_err());
     }
 }

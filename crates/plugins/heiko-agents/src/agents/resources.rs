@@ -10,7 +10,7 @@ use std::path::Path;
 
 use heiko_ui_plugin::WatchError;
 
-use super::{watchers::enqueue_event, *};
+use super::*;
 use crate::{
     resource::{self, Watched},
     stream,
@@ -95,14 +95,17 @@ impl Agents {
                     unsupported = true;
                 }
                 eprintln!("{NAME}: {agent}'s watch {trigger}: {error}");
-                self.with_kept(agent, |kept| {
-                    if let Some(watched) = kept.resources.get_mut(trigger)
-                        && watched.kind == *kind
-                    {
-                        watched.error = Some(error.to_string());
-                    }
-                })
-                .await;
+                self.0
+                    .store
+                    .update(agent, |kept| {
+                        if let Some(watched) = kept.resources.get_mut(trigger)
+                            && watched.kind == *kind
+                        {
+                            watched.error = Some(error.to_string());
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
             }
             self.0.env.refresh();
             let wait = wait.unwrap_or_else(|| {
@@ -146,19 +149,22 @@ impl Agents {
         self.0
             .resources
             .mark_open((agent.to_owned(), trigger.to_owned()));
-        self.with_kept(agent, |kept| {
-            if let Some(watched) = kept.resources.get_mut(trigger) {
-                watched.error = None;
-            }
-        })
-        .await;
+        self.0
+            .store
+            .update(agent, |kept| {
+                if let Some(watched) = kept.resources.get_mut(trigger) {
+                    watched.error = None;
+                }
+            })
+            .await
+            .map_err(|e| WatchError::Failed(format!("{e:#}")))?;
         self.0.env.refresh();
         // What changed while it did not watch fires now.
         self.read_watched(agent, trigger, kind, &checkout, server, uri)
-            .await;
+            .await?;
         while watch.changed().await {
             self.read_watched(agent, trigger, kind, &checkout, server, uri)
-                .await;
+                .await?;
         }
         Ok(())
     }
@@ -175,36 +181,48 @@ impl Agents {
         checkout: &Path,
         server: &str,
         uri: &str,
-    ) {
+    ) -> Result<(), WatchError> {
         let read = self.0.env.read_resource(checkout, server, uri).await;
         let now = self.0.clock.now();
-        self.with_kept(agent, |kept| {
-            let Some(watched) = kept.resources.get_mut(trigger) else {
-                return;
-            };
-            // It changed while it read: the new one starts afresh.
-            if watched.kind != *kind {
-                return;
-            }
-            let read = match read {
-                Ok(read) => read,
-                Err(error) => {
-                    eprintln!("{NAME}: {agent}'s watch {trigger}: {error}");
-                    watched.error = Some(error);
+        self.0
+            .store
+            .update(agent, |kept| {
+                let Some(watched) = kept.resources.get_mut(trigger) else {
+                    return;
+                };
+                // It changed while it read: the new one starts afresh.
+                if watched.kind != *kind {
                     return;
                 }
-            };
-            watched.error = None;
-            let data = resource::contents(&read);
-            let digest = resource::digest(&data);
-            let before = watched.digest.replace(digest.clone());
-            if before.is_none() || before.as_deref() == Some(digest.as_str()) {
-                return;
-            }
-            let id = resource::event_id(uri, &digest);
-            enqueue_event(kept, trigger, Kind::Mcp, id, now, data);
-        })
-        .await;
+                let read = match read {
+                    Ok(read) => read,
+                    Err(error) => {
+                        eprintln!("{NAME}: {agent}'s watch {trigger}: {error}");
+                        watched.error = Some(error);
+                        return;
+                    }
+                };
+                watched.error = None;
+                let data = resource::contents(&read);
+                let digest = resource::digest(&data);
+                let before = watched.digest.replace(digest.clone());
+                if before.is_none()
+                    || before.as_deref() == Some(digest.as_str())
+                {
+                    return;
+                }
+                let id = resource::event_id(uri, &digest);
+                kept.enqueue(Event {
+                    trigger: trigger.to_owned(),
+                    kind: Kind::Mcp,
+                    id,
+                    at: now,
+                    data,
+                });
+            })
+            .await
+            .map_err(|e| WatchError::Failed(format!("{e:#}")))?;
         self.0.env.refresh();
+        Ok(())
     }
 }

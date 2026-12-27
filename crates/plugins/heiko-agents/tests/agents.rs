@@ -379,13 +379,11 @@ impl Fixture {
         // Made as `Agents::create` makes one: with the chat it talks in.
         let kept = home.path().join("state").join("agents");
         std::fs::create_dir_all(&kept).unwrap();
-        block_on_io(heiko_agents::state::Store::at(kept).save(
-            "greet",
-            &heiko_agents::state::Kept {
-                chat: Some("chat-of-greet".into()),
-                ..Default::default()
-            },
-        ))
+        block_on_io(
+            heiko_agents::state::Store::at(kept).update("greet", |state| {
+                state.chat = Some("chat-of-greet".into())
+            }),
+        )
         .unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
         let host = Arc::new(Host::default());
@@ -1497,8 +1495,8 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
         )
         .unwrap();
     }
-    assert!(block_on_io(f.agents.unschedule("greet", "one")));
-    assert!(!block_on_io(f.agents.unschedule("greet", "one")));
+    assert!(block_on_io(f.agents.unschedule("greet", "one")).unwrap());
+    assert!(!block_on_io(f.agents.unschedule("greet", "one")).unwrap());
     block_on_io(f.agents.act(Act::Unschedule {
         agent: "greet".into(),
         name: "two".into(),

@@ -171,7 +171,7 @@ impl Agents {
                 json!({"ok":true})
             }
             Command::Asked { question } => {
-                json!({"id":self.asked(agent,&question).await})
+                json!({"id":self.asked(agent,&question).await.map_err(|e|format!("{e:#}"))?})
             }
             Command::Ask { question, choices } => {
                 let id = self
@@ -180,7 +180,9 @@ impl Agents {
                     .map_err(|e| format!("{e:#}"))?;
                 json!({"id":id})
             }
-            Command::Waiting {} => json!(self.waiting(agent).await),
+            Command::Waiting {} => {
+                json!(self.waiting(agent).await.map_err(|e| format!("{e:#}"))?)
+            }
             Command::HopsOf { input } => {
                 json!({"hops":self.hops_of(&input).await?.next_hops})
             }
@@ -204,6 +206,7 @@ impl Agents {
                 let items: Vec<_> = self
                     .scheduled(agent)
                     .await
+                    .map_err(|e| format!("{e:#}"))?
                     .into_iter()
                     .map(|s| {
                         json!({
@@ -221,7 +224,7 @@ impl Agents {
                 })
             }
             Command::Unschedule { name } => {
-                json!({"removed":self.unschedule(agent,&name).await})
+                json!({"removed":self.unschedule(agent,&name).await.map_err(|e|format!("{e:#}"))?})
             }
         })
     }

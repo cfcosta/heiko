@@ -3,7 +3,7 @@
 //! trigger's `parse`, queues what that gives, and opens it again when it
 //! drops. The connection itself is `crate::stream`'s.
 
-use super::{watchers::enqueue_event, *};
+use super::*;
 use crate::stream::{self, Connection, Frame, Read as Reading, Streamed};
 
 /// How long `parse` may take on one frame.
@@ -78,14 +78,17 @@ impl Agents {
             if let Err(error) = read {
                 failures += 1;
                 eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
-                self.with_kept(agent, |kept| {
-                    if let Some(streamed) = kept.streams.get_mut(trigger)
-                        && streamed.kind == *kind
-                    {
-                        streamed.error = Some(error);
-                    }
-                })
-                .await;
+                self.0
+                    .store
+                    .update(agent, |kept| {
+                        if let Some(streamed) = kept.streams.get_mut(trigger)
+                            && streamed.kind == *kind
+                        {
+                            streamed.error = Some(error);
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
             }
             self.0.env.refresh();
             // The server's `retry:` is the least it waits, within the
@@ -122,12 +125,15 @@ impl Agents {
             .map_err(|error| format!("heiko's secret store: {error}"))?;
         let scrub = heiko_net::secrets::Scrub::new(&secrets);
         let last_id = self
-            .read_kept(agent, |kept| {
+            .0
+            .store
+            .read(agent, |kept| {
                 kept.streams
                     .get(trigger)
                     .and_then(|streamed| streamed.last_id.clone())
             })
-            .await;
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         let mut connection = Connection::open(kind, &secrets, last_id)
             .await
             .map_err(|error| scrub.text(&error))?;
@@ -135,12 +141,15 @@ impl Agents {
         self.0
             .streams
             .mark_open((agent.to_owned(), trigger.to_owned()));
-        self.with_kept(agent, |kept| {
-            if let Some(streamed) = kept.streams.get_mut(trigger) {
-                streamed.error = None;
-            }
-        })
-        .await;
+        self.0
+            .store
+            .update(agent, |kept| {
+                if let Some(streamed) = kept.streams.get_mut(trigger) {
+                    streamed.error = None;
+                }
+            })
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         self.0.env.refresh();
         while let Some(read) = connection.next().await {
             if let Some(asked) = connection.retry() {
@@ -157,7 +166,7 @@ impl Agents {
                         value: scrub.value(&frame.value),
                         id: frame.id,
                     };
-                    self.take_frame(agent, trigger, kind, frame).await;
+                    self.take_frame(agent, trigger, kind, frame).await?;
                 }
             }
         }
@@ -174,14 +183,17 @@ impl Agents {
         trigger: &str,
         kind: &TriggerKind,
         frame: Frame,
-    ) {
+    ) -> Result<(), String> {
         let state = self
-            .read_kept(agent, |kept| {
+            .0
+            .store
+            .read(agent, |kept| {
                 kept.streams
                     .get(trigger)
                     .map(|streamed| streamed.state.clone())
             })
             .await
+            .map_err(|e| format!("{e:#}"))?
             .unwrap_or_else(|| json!({}));
         let parsed =
             self.parse_frame(agent, trigger, &frame.value, &state).await;
@@ -189,34 +201,45 @@ impl Agents {
             eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
         }
         let now = self.0.clock.now();
-        self.with_kept_soon(agent, |kept| {
-            let Some(streamed) = kept.streams.get_mut(trigger) else {
-                return;
-            };
-            // It changed while it read: the new one starts afresh.
-            if streamed.kind != *kind {
-                return;
-            }
-            if frame.id.is_some() {
-                streamed.last_id.clone_from(&frame.id);
-            }
-            let event = match parsed {
-                Ok((event, state)) => {
-                    streamed.state = state;
-                    streamed.error = None;
-                    event.filter(|(id, _)| streamed.fresh(id))
+        self.0
+            .store
+            .frame(agent, |kept| {
+                let Some(streamed) = kept.streams.get_mut(trigger) else {
+                    return;
+                };
+                // It changed while it read: the new one starts afresh.
+                if streamed.kind != *kind {
+                    return;
                 }
-                Err(error) => {
-                    streamed.error = Some(format!("`parse` failed: {error}"));
-                    None
+                if frame.id.is_some() {
+                    streamed.last_id.clone_from(&frame.id);
                 }
-            };
-            if let Some((id, data)) = event {
-                enqueue_event(kept, trigger, Kind::Stream, id, now, data);
-            }
-        })
-        .await;
+                let event = match parsed {
+                    Ok((event, state)) => {
+                        streamed.state = state;
+                        streamed.error = None;
+                        event.filter(|(id, _)| streamed.fresh(id))
+                    }
+                    Err(error) => {
+                        streamed.error =
+                            Some(format!("`parse` failed: {error}"));
+                        None
+                    }
+                };
+                if let Some((id, data)) = event {
+                    kept.enqueue(Event {
+                        trigger: trigger.to_owned(),
+                        kind: Kind::Stream,
+                        id,
+                        at: now,
+                        data,
+                    });
+                }
+            })
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         self.0.env.refresh();
+        Ok(())
     }
 
     /// What `agent`'s live version's `parse` makes of `frame` for the

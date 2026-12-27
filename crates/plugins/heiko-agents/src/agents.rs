@@ -94,14 +94,6 @@ impl Drop for BackgroundTasks {
     }
 }
 
-struct AgentKept {
-    kept: Kept,
-    /// Whether changes wait to be written ([`Agents::with_kept_soon`]).
-    unsaved: bool,
-}
-
-type KeptSlot = Arc<Mutex<Option<AgentKept>>>;
-
 /// heiko-agents on the host. Clones share it.
 #[derive(Clone)]
 pub struct Agents(Arc<Inner>);
@@ -125,9 +117,6 @@ struct Inner {
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
     store: Store,
-    /// What is kept of each agent, sharded per agent so one agent's disk I/O
-    /// never blocks another agent's ticks, streams, or overview reads.
-    kept: std::sync::Mutex<BTreeMap<String, KeptSlot>>,
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
     /// What the registry tells agents: their versions that failed.
@@ -153,7 +142,7 @@ struct Inner {
 }
 
 /// How long a stream's changes to what is kept of its agent may wait
-/// before they are written ([`Agents::with_kept_soon`]).
+/// before they are written.
 pub const SAVE_SOON: Duration = Duration::from_secs(1);
 
 impl PluginHost for Agents {
@@ -299,7 +288,6 @@ impl Agents {
             env,
             clock,
             store: Store::at(dir.join("agents")),
-            kept: std::sync::Mutex::default(),
             used: std::sync::Mutex::default(),
             told: std::sync::Mutex::new(told),
             polling: std::sync::Mutex::default(),
@@ -365,8 +353,16 @@ impl Agents {
             std::iter::from_fn(|| told.try_recv().ok()).collect()
         };
         for (agent, event) in told {
-            self.enqueue(&agent, event).await;
-            changed = true;
+            if let Err(e) = self
+                .0
+                .store
+                .update(&agent, |kept| kept.enqueue(event))
+                .await
+            {
+                eprintln!("{NAME}: {e:#}");
+            } else {
+                changed = true;
+            }
         }
         // Let go of the polls that ended.
         {
@@ -377,20 +373,10 @@ impl Agents {
         for (name, read) in self.0.registry.agents().await {
             streams.push((name.clone(), streams::declared(&read)));
             watches.push((name.clone(), resources::declared(&read)));
-            changed |= self.fire_schedules(&name, &read, now).await;
-            changed |= self.start_polls(&name, &read, now).await;
-            let counted = self
-                .0
-                .used
-                .lock()
-                .expect("not poisoned")
-                .get(&name)
-                .copied();
-            if counted.is_none_or(|(_, at)| now - at >= USE_FOR) {
-                let before = counted.map(|(used, _)| used);
-                changed |= Some(self.count_used(&name, now).await) != before;
+            match self.tick_agent(&name, &read, now).await {
+                Ok(result) => changed |= result,
+                Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
             }
-            changed |= self.deliver(&name, now).await;
         }
         changed |= self.keep_streams(streams).await;
         changed |= self.keep_watches(watches).await;
@@ -399,176 +385,49 @@ impl Agents {
         }
     }
 
-    fn kept_slot(&self, agent: &str) -> KeptSlot {
-        self.0
-            .kept
-            .lock()
-            .expect("not poisoned")
-            .entry(agent.to_owned())
-            .or_default()
-            .clone()
-    }
-
-    /// Reads what is kept of `agent` without cloning for change detection or
-    /// writing to disk.
-    pub(crate) async fn read_kept<T>(
+    async fn tick_agent(
         &self,
-        agent: &str,
-        read: impl FnOnce(&Kept) -> T,
-    ) -> T {
-        let slot = self.kept_slot(agent);
-        let mut guard = slot.lock().await;
-        let state = match &*guard {
-            Some(state) => state,
-            None => {
-                let kept = self.0.store.load(agent).await;
-                guard.insert(AgentKept {
-                    kept,
-                    unsaved: false,
-                })
-            }
-        };
-        read(&state.kept)
+        name: &str,
+        read: &Read,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let mut changed = self.fire_schedules(name, read, now).await?;
+        changed |= self.start_polls(name, read, now).await?;
+        let counted =
+            self.0.used.lock().expect("not poisoned").get(name).copied();
+        if counted.is_none_or(|(_, at)| now.saturating_sub(at) >= USE_FOR) {
+            let before = counted.map(|(used, _)| used);
+            changed |= Some(self.count_used(name, now).await) != before;
+        }
+        changed |= self.deliver(name, now).await?;
+        Ok(changed)
     }
 
-    /// Runs `change` on what is kept of `agent`, read the first time,
-    /// and keeps what it leaves.
-    async fn with_kept<T>(
-        &self,
-        agent: &str,
-        change: impl FnOnce(&mut Kept) -> T,
-    ) -> T {
-        let slot = self.kept_slot(agent);
-        let mut guard = slot.lock().await;
-        let state = match &mut *guard {
-            Some(state) => state,
-            None => {
-                let kept = self.0.store.load(agent).await;
-                guard.insert(AgentKept {
-                    kept,
-                    unsaved: false,
-                })
-            }
-        };
-        let before = state.kept.clone();
-        let answer = change(&mut state.kept);
-        if state.kept != before {
-            // Written whole: what waited to be written goes with it.
-            state.unsaved = false;
-            if let Err(error) = self.0.store.save(agent, &state.kept).await {
-                eprintln!("{NAME}: cannot keep {agent}'s events: {error:#}");
-            }
-        }
-        answer
+    pub async fn flush(&self) -> anyhow::Result<()> {
+        self.0.store.flush().await
     }
 
-    /// [`Self::with_kept`], but what changed is written within
-    /// [`SAVE_SOON`], with whatever else changes until then: a busy
-    /// stream writes its agent's file once a second, not once a frame.
-    /// heiko closed in between loses at most that second, which the
-    /// stream sends again from the id last written.
-    pub(crate) async fn with_kept_soon<T>(
-        &self,
-        agent: &str,
-        change: impl FnOnce(&mut Kept) -> T,
-    ) -> T {
-        let slot = self.kept_slot(agent);
-        let mut guard = slot.lock().await;
-        let state = match &mut *guard {
-            Some(state) => state,
-            None => {
-                let kept = self.0.store.load(agent).await;
-                guard.insert(AgentKept {
-                    kept,
-                    unsaved: false,
-                })
-            }
-        };
-        let before = state.kept.clone();
-        let answer = change(&mut state.kept);
-        let schedule = state.kept != before && !state.unsaved;
-        if schedule {
-            state.unsaved = true;
-        }
-        drop(guard);
-        if schedule {
-            let (agents, agent) = (self.clone(), agent.to_owned());
-            tokio::spawn(async move {
-                tokio::time::sleep(SAVE_SOON).await;
-                agents.save_unsaved(&agent).await;
-            });
-        }
-        answer
-    }
-
-    /// Writes what is kept of `agent`, if changes wait to be written.
-    async fn save_unsaved(&self, agent: &str) {
-        let slot = {
-            let kept = self.0.kept.lock().expect("not poisoned");
-            let Some(slot) = kept.get(agent).cloned() else {
-                return;
-            };
-            slot
-        };
-        let mut guard = slot.lock().await;
-        if let Some(state) = guard.as_mut()
-            && state.unsaved
-        {
-            state.unsaved = false;
-            if let Err(error) = self.0.store.save(agent, &state.kept).await {
-                eprintln!("{NAME}: cannot keep {agent}'s events: {error:#}");
-            }
-        }
-    }
-
-    /// Writes every change that waits to be written, now.
-    pub async fn flush(&self) {
-        let names: Vec<String> = self
-            .0
-            .kept
-            .lock()
-            .expect("not poisoned")
-            .keys()
-            .cloned()
-            .collect();
-        for agent in names {
-            self.save_unsaved(&agent).await;
-        }
-    }
-
-    /// How many times an agent's kept file was written.
     pub fn kept_writes(&self) -> u64 {
         self.0.store.writes()
     }
 
-    /// Puts `event` in `agent`'s queue, unless the same one waits there.
-    async fn enqueue(&self, agent: &str, event: Event) {
-        self.with_kept(agent, |kept| {
-            let known = kept.queue.iter().any(|queued| {
-                queued.trigger == event.trigger && queued.id == event.id
-            });
-            if !known {
-                kept.fired.insert(event.trigger.clone(), event.at);
-                kept.queue.push(event);
-            }
-        })
-        .await;
-    }
-
-    /// Allocates a persisted monotonic event sequence number for `agent` and
-    /// queues the resulting event, preventing id collisions across restarts.
-    pub(crate) async fn enqueue_seq(
+    /// The event and its sequence number must reach disk together.
+    async fn enqueue_seq(
         &self,
         agent: &str,
         make: impl FnOnce(u64) -> Event,
-    ) {
-        self.with_kept(agent, |kept| {
-            kept.event_seq = kept.event_seq.saturating_add(1);
-            let event = make(kept.event_seq);
-            kept.fired.insert(event.trigger.clone(), event.at);
-            kept.queue.push(event);
-        })
-        .await;
+    ) -> anyhow::Result<()> {
+        self.0
+            .store
+            .transact(agent, |kept| {
+                kept.event_seq =
+                    kept.event_seq.checked_add(1).ok_or_else(|| {
+                        anyhow::anyhow!("Event sequence exhausted")
+                    })?;
+                kept.enqueue(make(kept.event_seq));
+                Ok(())
+            })
+            .await
     }
 
     /// Waits for in-flight polls to finish.
@@ -580,7 +439,12 @@ impl Agents {
     /// Keeps `agent`'s polls as its live version declares them, and
     /// starts those that are due and not going. Whether anything
     /// changed.
-    async fn start_polls(&self, agent: &str, read: &Read, now: i64) -> bool {
+    async fn start_polls(
+        &self,
+        agent: &str,
+        read: &Read,
+        now: i64,
+    ) -> anyhow::Result<bool> {
         let declared: std::collections::BTreeMap<_, _> = read
             .live
             .iter()
@@ -591,7 +455,9 @@ impl Agents {
             })
             .collect();
         let (changed, due) = self
-            .with_kept(agent, |kept| {
+            .0
+            .store
+            .update(agent, |kept| {
                 let mut polled = self.0.polled.lock().expect("not poisoned");
                 let before = kept.polls.len();
                 kept.polls.retain(|name, state| {
@@ -620,7 +486,7 @@ impl Agents {
                 }
                 (changed, due)
             })
-            .await;
+            .await?;
         if !due.is_empty() {
             let to_spawn: Vec<_> = {
                 let mut polling = self.0.polling.lock().expect("not poisoned");
@@ -640,7 +506,7 @@ impl Agents {
                 }
             }
         }
-        changed
+        Ok(changed)
     }
 
     /// Polls `agent`'s `trigger` once: queues what it found that is new,
@@ -661,37 +527,30 @@ impl Agents {
             Err(error) => Err(error),
         };
         let now = self.0.clock.now();
-        self.with_kept(agent, |kept| {
-            let Some(polled) = kept.polls.get_mut(trigger) else {
-                return;
-            };
-            // It changed while it polled: the new one polls afresh.
-            if polled.kind != *kind {
-                return;
-            }
-            match items {
-                Ok(items) => {
-                    let events = polled.found(trigger, items, now);
-                    if !events.is_empty() {
-                        kept.fired.insert(trigger.to_owned(), now);
-                    }
-                    for event in events {
-                        let known = kept.queue.iter().any(|queued| {
-                            queued.trigger == event.trigger
-                                && queued.id == event.id
-                        });
-                        if !known {
-                            kept.queue.push(event);
+        self.0
+            .store
+            .update(agent, |kept| {
+                let Some(polled) = kept.polls.get_mut(trigger) else {
+                    return;
+                };
+                // It changed while it polled: the new one polls afresh.
+                if polled.kind != *kind {
+                    return;
+                }
+                match items {
+                    Ok(items) => {
+                        for event in polled.found(trigger, items, now) {
+                            kept.enqueue(event);
                         }
                     }
+                    Err(error) => {
+                        eprintln!("{NAME}: {agent}'s poll {trigger}: {error}");
+                        polled.failed(error, now);
+                    }
                 }
-                Err(error) => {
-                    eprintln!("{NAME}: {agent}'s poll {trigger}: {error}");
-                    polled.failed(error, now);
-                }
-            }
-        })
-        .await;
+            })
+            .await
+            .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
         self.0
             .polling
             .lock()
@@ -795,26 +654,29 @@ impl Agents {
 
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
-    async fn deliver(&self, agent: &str, now: i64) -> bool {
+    async fn deliver(&self, agent: &str, now: i64) -> anyhow::Result<bool> {
         let queued = self
-            .read_kept(agent, |kept| {
+            .0
+            .store
+            .read(agent, |kept| {
                 (!kept.queue.is_empty()).then(|| {
                     (
                         kept.paused,
                         kept.retry_at,
                         kept.queue.iter().map(|event| event.at).min(),
                         kept.queue.len(),
+                        kept.chat.clone(),
                     )
                 })
             })
-            .await;
-        let Some((paused, retry_at, queue_oldest, queue_len)) = queued else {
-            return false;
+            .await?;
+        let Some((paused, retry_at, queue_oldest, queue_len, chat)) = queued
+        else {
+            return Ok(false);
         };
         let Some(conversations) = self.0.env.conversations() else {
-            return false;
+            return Ok(false);
         };
-        let chat = self.read_kept(agent, |kept| kept.chat.clone()).await;
         let running = chat
             .as_deref()
             .is_some_and(|chat| conversations.running(chat));
@@ -825,7 +687,7 @@ impl Agents {
             Ok(policy) => policy,
             Err(error) => {
                 eprintln!("{NAME}: {agent}: cannot deliver: {error}");
-                return false;
+                return Ok(false);
             }
         };
         let decision = match policy
@@ -850,28 +712,32 @@ impl Agents {
                 eprintln!(
                     "{NAME}: {agent}: agent_policy.decide_delivery: {error}"
                 );
-                return false;
+                return Ok(false);
             }
         };
         if !decision.deliver {
-            return false;
+            return Ok(false);
         }
-        let batch = self.read_kept(agent, |kept| kept.queue.clone()).await;
+        let batch = self.0.store.read(agent, |kept| kept.queue.clone()).await?;
         // The chat it talks in, made for its first turn: the artifacts
         // of the batch are kept for it.
         let chat = match conversations.chat(agent, chat.as_deref()).await {
             Ok(chat) => chat,
             Err(error) => {
                 eprintln!("{NAME}: {agent}'s chat is not there: {error:#}");
-                self.with_kept(agent, |kept| {
-                    kept.retry_at = Some(now + decision.retry_secs);
-                })
-                .await;
-                return true;
+                self.0
+                    .store
+                    .update(agent, |kept| {
+                        kept.retry_at = Some(now + decision.retry_secs);
+                    })
+                    .await?;
+                return Ok(true);
             }
         };
-        self.with_kept(agent, |kept| kept.chat = Some(chat.clone()))
-            .await;
+        self.0
+            .store
+            .update(agent, |kept| kept.chat = Some(chat.clone()))
+            .await?;
         let events = self.keep_large(agent, &chat, batch.clone()).await;
         let formatted = match policy
             .format_batch(BatchInput {
@@ -894,7 +760,7 @@ impl Agents {
                 eprintln!(
                     "{NAME}: {agent}: agent_policy.format_batch: {error}"
                 );
-                return false;
+                return Ok(false);
             }
         };
         let live_models = self.live_models();
@@ -907,26 +773,31 @@ impl Agents {
                 effort: settings.effort().to_owned(),
             })
             .await;
-        self.with_kept(agent, |kept| match started {
-            Ok(()) => {
-                kept.queue.retain(|event| {
-                    !batch.iter().any(|heard| {
-                        heard.trigger == event.trigger && heard.id == event.id
-                    })
-                });
-                kept.retry_at = None;
-                kept.last = Some(Last {
-                    at: now,
-                    line: formatted.heard,
-                });
-            }
-            Err(error) => {
-                eprintln!("{NAME}: {agent}'s turn did not start: {error:#}");
-                kept.retry_at = Some(now + decision.retry_secs);
-            }
-        })
-        .await;
-        true
+        self.0
+            .store
+            .update(agent, |kept| match started {
+                Ok(()) => {
+                    kept.queue.retain(|event| {
+                        !batch.iter().any(|heard| {
+                            heard.trigger == event.trigger
+                                && heard.id == event.id
+                        })
+                    });
+                    kept.retry_at = None;
+                    kept.last = Some(Last {
+                        at: now,
+                        line: formatted.heard,
+                    });
+                }
+                Err(error) => {
+                    eprintln!(
+                        "{NAME}: {agent}'s turn did not start: {error:#}"
+                    );
+                    kept.retry_at = Some(now + decision.retry_secs);
+                }
+            })
+            .await?;
+        Ok(true)
     }
 
     /// What the person set for `agent`: its model, effort and cap.
@@ -946,7 +817,11 @@ impl Agents {
         let mut agents = Vec::new();
         for (name, read) in self.0.registry.agents().await {
             let settings = self.0.env.settings(&name);
-            let kept = self.read_kept(&name, |kept| kept.clone()).await;
+            let (kept, inbox_error) =
+                match self.0.store.read(&name, Clone::clone).await {
+                    Ok(kept) => (kept, None),
+                    Err(e) => (Kept::default(), Some(format!("{e:#}"))),
+                };
             // Names only: the values stay in its store.
             let stored =
                 self.0.env.secrets(&name).names().await.unwrap_or_else(
@@ -969,8 +844,9 @@ impl Agents {
                     .as_deref()
                     .is_some_and(|chat| conversations.running(chat))
             });
-            let policy_decision = match &policy {
-                Ok(policy) => {
+            let policy_decision = match (&policy, inbox_error) {
+                (_, Some(error)) => Err(error),
+                (Ok(policy), None) => {
                     policy
                         .decide_delivery(DeliveryInput {
                             now,
@@ -992,7 +868,7 @@ impl Agents {
                         })
                         .await
                 }
-                Err(error) => Err(error.clone()),
+                (Err(error), None) => Err(error.clone()),
             };
             let (cap, status) = match (&read.live, &read.error, policy_decision)
             {
@@ -1168,19 +1044,24 @@ impl Agents {
             }
             Act::Unschedule { agent, name } => {
                 anyhow::ensure!(
-                    self.unschedule(&agent, &name).await,
+                    self.unschedule(&agent, &name).await?,
                     "{agent} has nothing scheduled as {name}"
                 );
             }
             Act::Pause { agent } => {
-                self.with_kept(&agent, |kept| kept.paused = true).await;
+                self.0
+                    .store
+                    .update(&agent, |kept| kept.paused = true)
+                    .await?;
             }
             Act::Resume { agent } => {
-                self.with_kept(&agent, |kept| {
-                    kept.paused = false;
-                    kept.retry_at = None;
-                })
-                .await;
+                self.0
+                    .store
+                    .update(&agent, |kept| {
+                        kept.paused = false;
+                        kept.retry_at = None;
+                    })
+                    .await?;
             }
             Act::Command {
                 agent,
@@ -1214,7 +1095,7 @@ impl Agents {
                     at: now,
                     data: json!({ "args": args, "from": from }),
                 })
-                .await;
+                .await?;
             }
         }
         self.0.env.refresh();
@@ -1243,8 +1124,10 @@ impl Agents {
         self.0.env.save_settings(name, settings.clone()).await?;
         let live_models = self.live_models();
         let chat = conversations.chat(name, None).await?;
-        self.with_kept(name, |kept| kept.chat = Some(chat.clone()))
-            .await;
+        self.0
+            .store
+            .update(name, |kept| kept.chat = Some(chat.clone()))
+            .await?;
         conversations
             .turn(Turn {
                 run: chat,

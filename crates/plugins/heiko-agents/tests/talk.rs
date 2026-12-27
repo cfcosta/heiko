@@ -429,20 +429,20 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
 #[test]
 fn an_agent_sees_what_still_waits_for_the_person() {
     let f = Fixture::new();
-    assert!(block_on_io(f.agents.waiting("triage")).is_empty());
+    assert!(block_on_io(f.agents.waiting("triage")).unwrap().is_empty());
     let question =
         block_on_io(f.agents.ask("triage", "Quarantine it?", Vec::new()))
             .unwrap();
     block_on_io(f.agents.notify("triage", "Build 2318 failed")).unwrap();
-    let waiting = block_on_io(f.agents.waiting("triage"));
+    let waiting = block_on_io(f.agents.waiting("triage")).unwrap();
     assert_eq!(waiting.len(), 2);
     assert_eq!(waiting[0].id, question);
     assert_eq!(
-        block_on_io(f.agents.asked("triage", "  Quarantine it? ")),
+        block_on_io(f.agents.asked("triage", "  Quarantine it? ")).unwrap(),
         Some(question.clone())
     );
     assert_eq!(
-        block_on_io(f.agents.asked("triage", "Build 2318 failed")),
+        block_on_io(f.agents.asked("triage", "Build 2318 failed")).unwrap(),
         None
     );
     f.act(Act::Answer {
@@ -452,7 +452,68 @@ fn an_agent_sees_what_still_waits_for_the_person() {
     })
     .unwrap();
     assert_eq!(
-        block_on_io(f.agents.asked("triage", "Quarantine it?")),
+        block_on_io(f.agents.asked("triage", "Quarantine it?")).unwrap(),
         None
     );
+}
+
+#[test]
+fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
+    let f = Fixture::new();
+    let id = block_on_io(f.agents.ask("triage", "Ship?", Vec::new())).unwrap();
+    let path = f.home.path().join("state/agents/triage.json");
+    let saved = path.with_extension("backup");
+    let answer = || {
+        f.act(Act::Answer {
+            agent: "triage".into(),
+            notice: id.clone(),
+            answer: "Yes".into(),
+        })
+    };
+    // A directory at the destination forces the final rename to fail, even as root.
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let before = f.agents.kept_writes();
+    assert!(answer().is_err());
+    assert!(block_on_io(f.agents.notify("triage", "lost?")).is_err());
+    assert!(
+        block_on_io(f.agents.send("digest", "triage", "hello", 1)).is_err()
+    );
+    let agent = f.agent("triage");
+    assert_eq!(agent.queued, 0);
+    assert_eq!(agent.notices.len(), 1);
+    assert_eq!(agent.notices[0].id, id);
+    assert_eq!(f.agents.kept_writes(), before);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    answer().unwrap();
+    assert_eq!(f.agents.kept_writes(), before + 1);
+    let fresh =
+        heiko_agents::state::Store::at(path.parent().unwrap().to_owned());
+    let persisted = block_on_io(fresh.read("triage", Clone::clone)).unwrap();
+    assert!(persisted.notices.is_empty());
+    assert_eq!(persisted.queue.len(), 1);
+    assert_eq!(persisted.queue[0].kind, Kind::Answer);
+    assert_eq!(persisted.queue[0].data["answer"], "Yes");
+}
+
+#[test]
+fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
+    let f = Fixture::new();
+    let path = f.home.path().join("state/agents/triage.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for broken in ["{", r#"{"other":"foreign data"}"#] {
+        std::fs::write(&path, broken).unwrap();
+        assert!(
+            block_on_io(f.agents.notify("triage", "Do not lose the inbox"))
+                .is_err()
+        );
+        assert!(
+            matches!(f.agent("triage").status, Status::Broken {error} if error.contains("inbox"))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    }
+    std::fs::remove_file(&path).unwrap();
+    block_on_io(f.agents.notify("triage", "Restored")).unwrap();
+    assert_eq!(f.agent("triage").notices[0].text, "Restored");
 }

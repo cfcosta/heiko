@@ -184,45 +184,59 @@ impl Agents {
             last: None,
         };
         let made = self
-            .with_kept(agent, |kept| {
+            .0
+            .store
+            .transact(agent, |kept| {
                 if kept.scheduled.len() >= MAX_SCHEDULED
                     && !kept.scheduled.contains_key(&name)
                 {
-                    return Err(format!(
+                    return Err(anyhow::anyhow!(
                         "You have {MAX_SCHEDULED} scheduled. Cancel some first"
                     ));
                 }
                 let replaced =
                     kept.scheduled.insert(name, scheduled.clone()).is_some();
-                Ok::<_, String>(Made {
+                Ok(Made {
                     scheduled,
                     replaced,
                 })
             })
-            .await?;
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         self.0.env.refresh();
         Ok(made)
     }
 
     /// Cancels what `agent` scheduled as `name`: whether there was one.
-    pub async fn unschedule(&self, agent: &str, name: &str) -> bool {
+    pub async fn unschedule(
+        &self,
+        agent: &str,
+        name: &str,
+    ) -> anyhow::Result<bool> {
         let gone = self
-            .with_kept(agent, |kept| kept.scheduled.remove(name.trim()))
-            .await
+            .0
+            .store
+            .update(agent, |kept| kept.scheduled.remove(name.trim()))
+            .await?
             .is_some();
         if gone {
             self.0.env.refresh();
         }
-        gone
+        Ok(gone)
     }
 
     /// What `agent` has scheduled, soonest first.
-    pub async fn scheduled(&self, agent: &str) -> Vec<Scheduled> {
+    pub async fn scheduled(
+        &self,
+        agent: &str,
+    ) -> anyhow::Result<Vec<Scheduled>> {
         let mut scheduled: Vec<Scheduled> = self
-            .read_kept(agent, |kept| kept.scheduled.values().cloned().collect())
-            .await;
+            .0
+            .store
+            .read(agent, |kept| kept.scheduled.values().cloned().collect())
+            .await?;
         scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
-        scheduled
+        Ok(scheduled)
     }
 
     /// What time it is, by the agents' clock.
@@ -243,7 +257,7 @@ impl Agents {
         agent: &str,
         read: &Read,
         now: i64,
-    ) -> bool {
+    ) -> anyhow::Result<bool> {
         let clock = self.0.clock.as_ref();
         let declared: std::collections::BTreeMap<_, _> = read
             .live
@@ -257,87 +271,94 @@ impl Agents {
             })
             .collect();
 
-        self.with_kept(agent, |kept| {
-            let before = kept.schedules.len();
-            kept.schedules.retain(|name, due| {
-                declared
-                    .get(name.as_str())
-                    .is_some_and(|&c| c == &due.cadence)
-            });
-            let mut changed = kept.schedules.len() != before;
-            for (name, cadence) in declared {
-                if kept.schedules.contains_key(name) {
-                    continue;
-                }
-                match cadence.next(clock, now, now) {
-                    Ok(next) => {
-                        kept.schedules.insert(
-                            name.to_owned(),
-                            Due {
-                                cadence: cadence.clone(),
-                                next,
-                            },
-                        );
-                        changed = true;
-                    }
-                    Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
-                }
-            }
-            let mut enqueue = |name: &str, due: i64, kind: Kind, data| {
-                changed = true;
-                kept.fired.insert(name.to_owned(), now);
-                kept.queue.push(Event {
-                    trigger: name.to_owned(),
-                    kind,
-                    id: format!("{name}:{due}"),
-                    at: now,
-                    data,
+        self.0
+            .store
+            .update(agent, |kept| {
+                let before = kept.schedules.len();
+                kept.schedules.retain(|name, due| {
+                    declared
+                        .get(name.as_str())
+                        .is_some_and(|&c| c == &due.cadence)
                 });
-            };
-            for (name, timer) in &mut kept.schedules {
-                let due = timer.next;
-                if due > now {
-                    continue;
-                }
-                match timer.cadence.next(clock, due, now) {
-                    Ok(next) => {
-                        timer.next = next;
-                        enqueue(name, due, Kind::Schedule, json!({"due":due}));
+                let mut changed = kept.schedules.len() != before;
+                for (name, cadence) in declared {
+                    if kept.schedules.contains_key(name) {
+                        continue;
                     }
-                    Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
+                    match cadence.next(clock, now, now) {
+                        Ok(next) => {
+                            kept.schedules.insert(
+                                name.to_owned(),
+                                Due {
+                                    cadence: cadence.clone(),
+                                    next,
+                                },
+                            );
+                            changed = true;
+                        }
+                        Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
+                    }
                 }
-            }
-            kept.scheduled.retain(|name, timer| {
-                let due = timer.next;
-                if due > now {
-                    return true;
+                let mut enqueue = |name: &str, due: i64, kind: Kind, data| {
+                    changed = true;
+                    kept.fired.insert(name.to_owned(), now);
+                    kept.queue.push(Event {
+                        trigger: name.to_owned(),
+                        kind,
+                        id: format!("{name}:{due}"),
+                        at: now,
+                        data,
+                    });
+                };
+                for (name, timer) in &mut kept.schedules {
+                    let due = timer.next;
+                    if due > now {
+                        continue;
+                    }
+                    match timer.cadence.next(clock, due, now) {
+                        Ok(next) => {
+                            timer.next = next;
+                            enqueue(
+                                name,
+                                due,
+                                Kind::Schedule,
+                                json!({"due":due}),
+                            );
+                        }
+                        Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
+                    }
                 }
-                let repeats = match &timer.when {
-                    When::Once => false,
-                    When::Repeat(cadence) => {
-                        match cadence.next(clock, due, now) {
-                            Ok(next) => {
-                                timer.next = next;
-                                timer.last = Some(now);
-                                true
-                            }
-                            Err(e) => {
-                                eprintln!("{NAME}: {agent}: {name}: {e}");
-                                return true;
+                kept.scheduled.retain(|name, timer| {
+                    let due = timer.next;
+                    if due > now {
+                        return true;
+                    }
+                    let repeats = match &timer.when {
+                        When::Once => false,
+                        When::Repeat(cadence) => {
+                            match cadence.next(clock, due, now) {
+                                Ok(next) => {
+                                    timer.next = next;
+                                    timer.last = Some(now);
+                                    true
+                                }
+                                Err(e) => {
+                                    eprintln!("{NAME}: {agent}: {name}: {e}");
+                                    return true;
+                                }
                             }
                         }
-                    }
-                };
-                enqueue(
-                    name,
-                    due,
-                    Kind::Scheduled,
-                    json!({"note":timer.note,"due":due,"repeats":repeats}),
-                );
-                repeats
-            });
-            changed
-        })
-        .await
+                    };
+                    enqueue(
+                        name,
+                        due,
+                        Kind::Scheduled,
+                        json!({"note":timer.note,"due":due,"repeats":repeats}),
+                    );
+                    repeats
+                });
+                changed
+            })
+            .await
     }
 }

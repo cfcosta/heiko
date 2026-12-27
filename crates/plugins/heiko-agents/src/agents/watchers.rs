@@ -118,14 +118,24 @@ impl Agents {
         F: Future<Output = ()> + Send + 'static,
     {
         let mut changed = false;
-        for (agent, triggers) in &declared {
-            changed |= self
-                .with_kept(agent, |kept| {
-                    reconcile_kept(kept_of(kept), triggers, kind_of, make)
+        let mut ready = Vec::new();
+        for (agent, triggers) in declared {
+            match self
+                .0
+                .store
+                .update(&agent, |kept| {
+                    reconcile_kept(kept_of(kept), &triggers, kind_of, make)
                 })
-                .await;
+                .await
+            {
+                Ok(delta) => {
+                    changed |= delta;
+                    ready.push((agent, triggers));
+                }
+                Err(e) => eprintln!("{NAME}: {agent}: {e:#}"),
+            }
         }
-        changed |= pool.reconcile(declared, |(agent, trigger), kind, cancel| {
+        changed |= pool.reconcile(ready, |(agent, trigger), kind, cancel| {
             tokio::spawn(run(self.clone(), agent, trigger, kind, cancel));
         });
         changed
@@ -164,30 +174,4 @@ pub(super) fn reconcile_kept<V: Clone + PartialEq>(
             .or_insert_with(|| make(kind.clone()));
     }
     *map != before
-}
-
-/// Records `trigger` as fired at `at` and appends `Event` to `kept.queue`
-/// unless an event with the same `(trigger, id)` is already queued.
-pub(super) fn enqueue_event(
-    kept: &mut Kept,
-    trigger: &str,
-    kind: Kind,
-    id: String,
-    at: i64,
-    data: Value,
-) {
-    kept.fired.insert(trigger.to_owned(), at);
-    let known = kept
-        .queue
-        .iter()
-        .any(|queued| queued.trigger == trigger && queued.id == id);
-    if !known {
-        kept.queue.push(Event {
-            trigger: trigger.to_owned(),
-            kind,
-            id,
-            at,
-            data,
-        });
-    }
 }

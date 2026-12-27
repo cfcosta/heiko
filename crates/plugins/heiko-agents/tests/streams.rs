@@ -349,7 +349,7 @@ async fn a_busy_stream_writes_its_agent_s_file_seldom() {
         "{writes} writes for {FRAMES} frames, besides {turns} turns"
     );
     // What it keeps is written within a second, or at once when asked.
-    f.agents.flush().await;
+    f.agents.flush().await.unwrap();
     let kept = std::fs::read_to_string(
         f.home
             .path()
