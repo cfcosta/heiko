@@ -1162,3 +1162,49 @@ fn server_errors_after_acceptance_or_content_never_restart_the_turn() {
         }
     }
 }
+
+#[test]
+fn function_fragments_require_the_open_call_and_its_identity() {
+    let item = json!({"type":"function_call","call_id":"c","id":"fc","name":"read","arguments":""});
+    let start = json!({"type":"response.output_item.added","output_index":1,"item":item});
+    let fragment = json!({"type":"response.function_call_arguments.delta","output_index":1,"item_id":"fc","delta":"{}"});
+    let end = json!({"type":"response.output_item.done","output_index":1,"item":{"arguments":"{}","name":"read","type":"function_call","id":"fc","call_id":"c"}});
+    let terminal = json!({"type":"response.completed","response":{"id":"r","status":"completed"}});
+    for (field, value) in [
+        ("item_id", json!("elsewhere")),
+        ("call_id", json!("other")),
+        ("delta", json!(null)),
+        ("name", json!(false)),
+        ("output_index", json!(2)),
+        ("item_id", serde_json::Value::Null),
+    ] {
+        let mut corrupt = fragment.clone();
+        corrupt[field] = value;
+        let message = run(
+            "m",
+            0,
+            &[start.clone(), corrupt, end.clone(), terminal.clone()],
+        )
+        .finish()
+        .unwrap();
+        assert_eq!(message.stop_reason, StopReason::Error, "{field}");
+    }
+    for (field, value) in [
+        ("id", serde_json::Value::Null),
+        ("call_id", json!("c|fc")),
+        ("call_id", json!("")),
+        ("name", json!(" ")),
+        ("status", json!("in_progress")),
+    ] {
+        let mut corrupt = end.clone();
+        corrupt["item"][field] = value;
+        let message =
+            run("m", 0, &[corrupt, terminal.clone()]).finish().unwrap();
+        assert_eq!(message.stop_reason, StopReason::Error, "{field}");
+    }
+    let message = run("m", 0, &[start, fragment, end, terminal])
+        .finish()
+        .unwrap();
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    assert_eq!(message.tool_calls().count(), 1);
+}

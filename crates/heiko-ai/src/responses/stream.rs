@@ -106,7 +106,9 @@
 //! exposed as the authoritative arguments: at `response.output_item.done`
 //! the *complete* text is parsed. A malformed or absent argument value
 //! is marked with `arguments_error` so even optional-argument tools can
-//! distinguish it from a valid empty object.
+//! distinguish it from a valid empty object. Function arguments must
+//! match the active call. A changed or duplicate call identity stops
+//! the turn without dispatching its tools.
 //!
 //! ## Deviations from pi
 //!
@@ -137,9 +139,10 @@
 //!   only matters for malformed server data, since OpenAI always sends
 //!   both.
 
+mod calls;
 mod phase;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use phase::{Phase, Step};
 use serde_json::{Map, Value};
@@ -173,6 +176,7 @@ pub struct StreamProcessor {
     response_id: Option<String>,
     error_code: Option<String>,
     slots: HashMap<u64, Slot>,
+    calls: HashSet<calls::Key>,
 }
 
 /// The state of one still-open `output_index`, keyed by that index (not
@@ -238,6 +242,7 @@ impl StreamProcessor {
             response_id: None,
             error_code: None,
             slots: HashMap::new(),
+            calls: HashSet::new(),
         }
     }
 
@@ -269,6 +274,32 @@ impl StreamProcessor {
                 response_field_str(frame, "id").map(str::to_owned);
         }
         self.step(Step::Frame, &mut events);
+        let check = match frame_type {
+            "response.output_item.added" | "response.output_item.done"
+                if frame["item"]["type"] == "function_call" =>
+            {
+                self.validate_call(
+                    frame,
+                    frame_type == "response.output_item.done",
+                )
+            }
+            "response.function_call_arguments.delta" => {
+                self.validate_fragment(frame, "delta")
+            }
+            "response.function_call_arguments.done" => {
+                self.validate_fragment(frame, "arguments")
+            }
+            _ => Ok(()),
+        };
+        if let Err(reason) = check {
+            self.emit_error(
+                reason,
+                Usage::default(),
+                Class::Fatal,
+                &mut events,
+            );
+            return events;
+        }
         match frame_type {
             "response.output_item.added" => {
                 self.handle_output_item_added(frame, &mut events)

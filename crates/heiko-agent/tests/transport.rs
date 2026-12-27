@@ -389,3 +389,47 @@ fn explicit_empty_arguments_execute_once_and_malformed_fields_never_execute() {
         }
     });
 }
+
+#[test]
+fn two_inconsistent_tool_envelopes_cannot_dispatch_one_or_two_actions() {
+    block_on_io(async {
+        for (field, value) in [
+            ("name", json!("another")),
+            ("call_id", json!("other")),
+            ("id", json!("fc_2")),
+            ("status", json!("incomplete")),
+            ("name", Value::Null),
+            ("call_id", Value::Null),
+        ] {
+            let mut frames = call_frames(json!("{}"));
+            frames[4]["item"][field] = value.clone();
+            let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+            assert!(
+                trace.calls.is_empty(),
+                "{field}={value} caused {:?}",
+                trace.calls
+            );
+            trace.failed_once();
+        }
+        for key in ["call_id", "id", "output_index"] {
+            let mut frames = call_frames(json!("{}"));
+            let mut duplicate = frames[4].clone();
+            duplicate["output_index"] =
+                json!(if key == "output_index" { 0 } else { 1 });
+            if key != "call_id" {
+                duplicate["item"]["call_id"] = json!("other");
+            }
+            if key != "id" {
+                duplicate["item"]["id"] = json!("fc_2");
+            }
+            frames.insert(5, duplicate);
+            let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+            assert!(
+                trace.calls.is_empty(),
+                "{key} reused, ran {:?}",
+                trace.calls
+            );
+            trace.failed_once();
+        }
+    });
+}
