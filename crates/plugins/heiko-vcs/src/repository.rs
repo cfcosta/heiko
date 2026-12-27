@@ -10,7 +10,6 @@ use std::{
 use heiko_agent::{event::LimitKind, tool::RunId};
 use heiko_ui_plugin::{
     PluginHost,
-    ProjectId,
     ScopedHostCx,
     registry::HostFuture,
     vcs::{
@@ -18,29 +17,22 @@ use heiko_ui_plugin::{
         After,
         Discard,
         ExistingLocalSetup,
-        ExtractToRunOutcome,
         FileDiff,
         Held,
         Land,
         Landing,
         Link,
         LocalFolder,
-        ManualConflictChoice,
-        MegamergeStatus,
-        MoveToRunOutcome,
-        MoveToRunPreflight,
         Newest,
         Onto,
         Open,
         Owner,
-        PinnedPatch,
         Remote,
         Replayed,
         ReplayedCommit,
         RunSpec,
         SetupStep,
         SpawnNotes,
-        UpdateFromMainOutcome,
         Updated,
     },
 };
@@ -481,22 +473,6 @@ macro_rules! delegate_checkout {
     };
 }
 
-macro_rules! delegate_megamerge {
-    (
-        $(
-            $(#[$meta:meta])*
-            $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;
-        )*
-    ) => {
-        $(
-            $(#[$meta])*
-            fn $name(&self, $($arg: $ty),*) -> HostFuture<'_, anyhow::Result<$ret>> {
-                Box::pin(async move { Ok(self.checkout.$name($($arg),*).await?) })
-            }
-        )*
-    };
-}
-
 impl vcs::Repository for JjRepository {
     fn main_workspace(&self) -> &str {
         self.checkout.main_workspace()
@@ -724,36 +700,6 @@ impl vcs::Repository for JjRepository {
                     )
                 })
                 .await?)
-        })
-    }
-
-    delegate_megamerge! {
-        refresh_megamerge(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
-        snapshot_megamerge(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
-        resolve_megamerge_from_working_copy(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>, paths: Vec<String>, choice: Option<ManualConflictChoice>) -> MegamergeStatus;
-        discard_megamerge_edits(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
-        preflight_move_to_run(project: ProjectId, dir: PathBuf, target_run: RunId, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> MoveToRunPreflight;
-        #[allow(clippy::too_many_arguments, reason = "mirrors CheckoutRepo::move_megamerge_to_run")]
-        move_megamerge_to_run(project: ProjectId, dir: PathBuf, target_run: RunId, target_run_dir: Option<PathBuf>, message: String, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> MoveToRunOutcome;
-        #[allow(clippy::too_many_arguments, reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run")]
-        extract_megamerge_to_new_run(project: ProjectId, dir: PathBuf, new_run: RunId, new_workspace_name: String, new_workspace_dir: PathBuf, message: String, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> ExtractToRunOutcome;
-        update_megamerge_from_main(project: ProjectId, dir: PathBuf, idle_runs: Vec<RunId>, included_runs: Vec<RunId>) -> UpdateFromMainOutcome;
-        rebase_run_onto_main(project: ProjectId, dir: PathBuf, run: RunId, included_runs: Vec<RunId>) -> (Vec<String>, MegamergeStatus);
-        detach_run_from_megamerge(project: ProjectId, dir: PathBuf, dropping_run: RunId, remaining_included_runs: Vec<RunId>) -> Option<MegamergeStatus>;
-        forget_megamerge(project: ProjectId, dir: PathBuf) -> ();
-    }
-
-    fn fingerprint_workspace_tree(
-        &self,
-        dir: PathBuf,
-        tracked_ignored: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<u64>> {
-        Box::pin(async move {
-            let fp = tokio::task::spawn_blocking(move || {
-                crate::megamerge::fingerprint_repo_tree(&dir, &tracked_ignored)
-            })
-            .await?;
-            Ok(fp)
         })
     }
 }

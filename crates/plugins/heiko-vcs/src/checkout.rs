@@ -1285,10 +1285,6 @@ impl CheckoutRepo {
         root_id.clone()
     }
 
-    pub(crate) fn identity(&self) -> &Identity {
-        &self.inner.identity
-    }
-
     /// The name of trunk's bookmark: in a local repository the branch
     /// its setup chose, else the default branch, else `main`, `master` or
     /// `trunk`, whichever is set; the first of those two, else `main`,
@@ -1359,9 +1355,6 @@ impl CheckoutRepo {
                 .get_local_bookmark(RefName::new(name))
                 .as_normal()
                 .cloned(),
-            crate::Head::Megamerge(project) => {
-                crate::heads::megamerge_head(&repo, &project.0)?
-            }
         }) else {
             return Ok(Vec::new());
         };
@@ -2572,7 +2565,7 @@ mod tests {
         .unwrap();
         let trunk = checkout.trunk().unwrap();
         let custom_dir = root.join("projects/p1/workspace/repo");
-        let name = "heiko-megamerge-p1";
+        let name = "change-checkout";
 
         let vcs = checkout
             .create_workspace_at(name, &custom_dir, |repo, tx| {

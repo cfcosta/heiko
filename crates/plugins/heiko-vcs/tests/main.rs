@@ -40,10 +40,6 @@ mod local_setup;
 #[cfg(feature = "host")]
 mod main_workspace;
 #[cfg(feature = "host")]
-mod megamerge;
-#[cfg(feature = "host")]
-mod megamerge_model;
-#[cfg(feature = "host")]
 mod merged_operations;
 #[cfg(feature = "host")]
 mod model;

@@ -89,40 +89,6 @@ impl Term {
         }
         Self::reduce(counts)
     }
-
-    /// ADR 0078 §3's per-path resolution pruning rule when `M`'s parent
-    /// merge moves from `old_base` to `new_base`:
-    /// - snaps to `new_base` when `old_m == old_base`, when `old_base`
-    ///   was conflicted and `new_base` is clean, or when rebasing
-    ///   `old_m` onto conflicted `new_base` stays conflicted;
-    /// - preserves a resolved `old_m` when rebasing onto conflicted
-    ///   `new_base` yields a resolved [`Term`].
-    pub fn recompute_megamerge(
-        old_base: &Term,
-        new_base: &Term,
-        old_m: &Term,
-    ) -> Term {
-        if old_m == old_base {
-            return new_base.clone();
-        }
-        if old_base.value().is_none() {
-            if new_base.value().is_some() || old_m.value().is_none() {
-                return new_base.clone();
-            }
-            let rebased = Self::rebase(new_base, old_base, old_m);
-            return if rebased.value().is_some() {
-                rebased
-            } else {
-                new_base.clone()
-            };
-        }
-        let rebased = Self::rebase(new_base, old_base, old_m);
-        if new_base.value().is_none() && rebased.value().is_none() {
-            new_base.clone()
-        } else {
-            rebased
-        }
-    }
 }
 
 /// Path to value; a path missing is no file.
@@ -179,34 +145,6 @@ pub fn merge_trees(base: &Tree, parents: &[&Tree]) -> Tree {
             &mut tree,
             path,
             Term::merge_parents(&base_term, &parent_refs),
-        );
-    }
-    tree
-}
-
-/// Recomputes `M`'s tree when its parent merge moves from `old_base` to
-/// `new_base`, applying [`Term::recompute_megamerge`] path by path.
-pub fn recompute_megamerge_tree_model(
-    old_base: &Tree,
-    new_base: &Tree,
-    old_m: &Tree,
-) -> Tree {
-    let paths: BTreeSet<&'static str> = old_base
-        .keys()
-        .chain(new_base.keys())
-        .chain(old_m.keys())
-        .copied()
-        .collect();
-    let mut tree = Tree::new();
-    for path in paths {
-        set(
-            &mut tree,
-            path,
-            Term::recompute_megamerge(
-                &get(old_base, path),
-                &get(new_base, path),
-                &get(old_m, path),
-            ),
         );
     }
     tree
@@ -422,16 +360,6 @@ mod tests {
         Term::merge_parents(&base, &refs)
     }
 
-    #[hegel::composite]
-    fn resolved_tree(tc: &TestCase) -> Tree {
-        let mut tree = Tree::new();
-        for path in PATHS {
-            let val = tc.draw(gs::sampled_from(VALS.to_vec()));
-            set(&mut tree, path, Term::resolved(val));
-        }
-        tree
-    }
-
     /// N-way `Term::merge_parents` matches `jj_lib::merge::Merge` with
     /// `resolve_trivial(SameChange::Accept)` across 0..=5 parents (clean
     /// or already conflicted), is invariant under parent permutation,
@@ -459,96 +387,5 @@ mod tests {
         let mut with_base = refs;
         with_base.push(&base);
         assert_eq!(Term::merge_parents(&base, &with_base), model);
-    }
-
-    /// Per-path megamerge pruning preserves clean updates and valid
-    /// conflict resolutions while eliminating phantom conflicts and
-    /// nested conflicts-of-conflicts across arbitrary N-way parent sets.
-    #[hegel::test(test_cases = 300)]
-    fn per_path_megamerge_pruning_satisfies_invariants(tc: TestCase) {
-        let main = tc.draw(resolved_tree());
-        let old_parents: Vec<Tree> =
-            tc.draw(gs::vecs(resolved_tree()).max_size(4));
-        let mut new_parents = Vec::new();
-        for parent in &old_parents {
-            // Keep, mutate one path, or exclude each prior parent.
-            match tc.draw(gs::integers::<u8>().max_value(2)) {
-                0 => new_parents.push(parent.clone()),
-                1 => {
-                    let mut edited = parent.clone();
-                    let path = tc.draw(gs::sampled_from(PATHS.to_vec()));
-                    let val = tc.draw(gs::sampled_from(VALS.to_vec()));
-                    set(&mut edited, path, Term::resolved(val));
-                    new_parents.push(edited);
-                }
-                _ => {}
-            }
-        }
-        if tc.draw(gs::booleans()) {
-            new_parents.push(tc.draw(resolved_tree()));
-        }
-
-        let old_refs: Vec<&Tree> = old_parents.iter().collect();
-        let new_refs: Vec<&Tree> = new_parents.iter().collect();
-        let old_base = merge_trees(&main, &old_refs);
-        let new_base = merge_trees(&main, &new_refs);
-
-        let mut old_m = old_base.clone();
-        for path in PATHS {
-            let base_term = get(&old_base, path);
-            if base_term.value().is_none() && tc.draw(gs::booleans()) {
-                let res = tc.draw(gs::sampled_from(vec![
-                    None,
-                    Some("res-1\n"),
-                    Some("res-2\n"),
-                ]));
-                set(&mut old_m, path, Term::resolved(res));
-            }
-        }
-
-        // Unmodified M always tracks `new_base` exactly.
-        assert_eq!(
-            recompute_megamerge_tree_model(&old_base, &new_base, &old_base),
-            new_base
-        );
-
-        let m_prime =
-            recompute_megamerge_tree_model(&old_base, &new_base, &old_m);
-
-        // Consecutive refresh with unchanged parents is strictly idempotent.
-        assert_eq!(
-            recompute_megamerge_tree_model(&new_base, &new_base, &m_prime),
-            m_prime
-        );
-
-        for path in PATHS {
-            let ob = get(&old_base, path);
-            let nb = get(&new_base, path);
-            let om = get(&old_m, path);
-            let mp = get(&m_prime, path);
-
-            if ob.value().is_none() && nb.value().is_some() {
-                assert_eq!(mp, nb, "clean new_base must snap on {path}");
-            }
-            if nb.value().is_none() {
-                assert!(
-                    mp.value().is_some() || mp == nb,
-                    "conflicted new_base on {path} must either stay resolved or snap cleanly to new_base, got {mp:?}"
-                );
-            }
-            if ob.value().is_none() && om.value().is_some() && nb == ob {
-                assert_eq!(
-                    mp, om,
-                    "prior resolution on {path} must survive unrelated parent updates"
-                );
-            }
-            if mp.value().is_none() {
-                let parent_terms: Vec<Term> =
-                    new_parents.iter().map(|p| get(p, path)).collect();
-                let parent_refs: Vec<&Term> = parent_terms.iter().collect();
-                let jj = jj_merge_parents(&get(&main, path), &parent_refs);
-                assert_matches_jj(&mp, &jj, path);
-            }
-        }
     }
 }

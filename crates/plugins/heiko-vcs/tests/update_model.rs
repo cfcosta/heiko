@@ -1354,11 +1354,10 @@ fn local_tags_survive_updates_while_deleted_upstream_tags_are_pruned() {
 }
 
 /// Issue #40: When upstream rewinds or amends `main`, dropped upstream
-/// commits must never reappear in a run's stack, PR replay, or Workspace
-/// `update_megamerge_from_main`, and `remove_head` cleans up the recorded
-/// base ref.
+/// commits must never reappear in a run's stack or PR replay. Removing the head
+/// must also clear the recorded base ref.
 #[test]
-fn dropped_upstream_commits_stay_out_of_pr_replay_and_megamerge_updates() {
+fn dropped_upstream_commits_stay_out_of_pr_replay() {
     let home = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(home.path()).unwrap();
     let src = root.join("src");
@@ -1425,48 +1424,7 @@ fn dropped_upstream_commits_stay_out_of_pr_replay_and_megamerge_updates() {
         Some((b"run work\n".to_vec(), false))
     );
 
-    // 3. Workspace `update_megamerge_from_main` must rebase run-1 onto A
-    //    without re-introducing `upstream-only.txt`.
-    let project = heiko_ui_plugin::ProjectId("proj-rewind".into());
-    let mm_dir = root.join("workspace/p");
-    checkout
-        .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_id))
-        .unwrap();
-    let outcome = checkout
-        .update_megamerge_from_main(
-            &project,
-            &mm_dir,
-            std::slice::from_ref(&run_id),
-            std::slice::from_ref(&run_id),
-        )
-        .unwrap();
-    assert_eq!(outcome.rebased_runs, vec![run_id.clone()]);
-    assert!(outcome.conflicted_runs.is_empty());
-    assert_eq!(
-        checkout.run_base(&run_id).unwrap().as_deref(),
-        Some(commit_a.as_str()),
-        "rebased run base must advance to new trunk A"
-    );
-    let new_head = checkout.head(&head).unwrap().unwrap();
-    assert_eq!(
-        checkout.file_at(&new_head, "upstream-only.txt").unwrap(),
-        None,
-        "rebased run head must not contain dropped upstream file"
-    );
-    assert_eq!(
-        checkout.file_at(&new_head, "run-only.txt").unwrap(),
-        Some((b"run work\n".to_vec(), false))
-    );
-    assert!(
-        !mm_dir.join("upstream-only.txt").exists(),
-        "Workspace must not rematerialize dropped upstream file"
-    );
-    assert_eq!(
-        std::fs::read_to_string(mm_dir.join("run-only.txt")).unwrap(),
-        "run work\n"
-    );
-
-    // 4. Now test upstream amend: upstream adds C, run-2 starts on C,
+    // 3. Now test upstream amend: upstream adds C, run-2 starts on C,
     //    upstream amends C -> C' dropping `upstream-c.txt`.
     std::fs::write(src.join("upstream-c.txt"), "c\n").unwrap();
     git(&src, &["add", "upstream-c.txt"]);
@@ -1514,15 +1472,14 @@ fn dropped_upstream_commits_stay_out_of_pr_replay_and_megamerge_updates() {
         Some((b"run2\n".to_vec(), false))
     );
 
-    // 5. Removing the run head also cleans up `refs/heiko/bases/<run>`.
+    // 4. Removing the run head also cleans up `refs/heiko/bases/<run>`.
     checkout.remove_head(&head).unwrap();
     assert_eq!(checkout.run_base(&run_id).unwrap(), None);
 }
 
 /// Property test for Issue #40: across arbitrary sequences of upstream
 /// commits, rewinds, and amends interleaved with run commits, dropped
-/// upstream commits never leak into `stack_of`, PR `replay`, or
-/// `update_megamerge_from_main`.
+/// upstream commits never leak into `stack_of` or PR `replay`.
 #[hegel::test(test_cases = 20)]
 fn upstream_rewind_and_amend_never_leak_dropped_commits(tc: TestCase) {
     let home = tempfile::tempdir().unwrap();
@@ -1608,27 +1565,6 @@ fn upstream_rewind_and_amend_never_leak_dropped_commits(tc: TestCase) {
             checkout.file_at(replayed_tip, dropped).unwrap(),
             None,
             "dropped upstream file {dropped} leaked into PR replay"
-        );
-    }
-
-    let project = heiko_ui_plugin::ProjectId("proj-prop".into());
-    let mm_dir = root.join("ws/p");
-    checkout
-        .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_id))
-        .unwrap();
-    let outcome = checkout
-        .update_megamerge_from_main(
-            &project,
-            &mm_dir,
-            std::slice::from_ref(&run_id),
-            std::slice::from_ref(&run_id),
-        )
-        .unwrap();
-    assert_eq!(outcome.rebased_runs, vec![run_id.clone()]);
-    for dropped in &dropped_files {
-        assert!(
-            !mm_dir.join(dropped).exists(),
-            "dropped upstream file {dropped} leaked into megamerge workspace"
         );
     }
 }

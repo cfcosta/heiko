@@ -387,14 +387,6 @@ impl MovedOnto {
     }
 }
 
-/// Atomically records `onto` in `<workspace_root>/.jj/heiko-moved-onto`.
-pub(crate) fn save_moved_onto_at(
-    workspace_root: &std::path::Path,
-    onto: &CommitId,
-) -> Result<(), VcsError> {
-    write_moved_onto(&workspace_root.join(".jj").join(MOVED_ONTO), onto)
-}
-
 fn write_moved_onto(
     path: &std::path::Path,
     onto: &CommitId,

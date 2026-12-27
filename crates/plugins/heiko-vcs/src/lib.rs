@@ -32,8 +32,6 @@ pub mod local;
 #[cfg(feature = "host")]
 mod lock;
 #[cfg(feature = "host")]
-pub mod megamerge;
-#[cfg(feature = "host")]
 mod operations;
 #[cfg(feature = "host")]
 mod ops;
@@ -96,18 +94,7 @@ pub use error::VcsError;
 #[cfg(feature = "host")]
 pub use half::VcsHost;
 #[cfg(feature = "host")]
-pub use heads::{Head, MEGAMERGE_HEAD_PREFIX};
-#[cfg(feature = "host")]
-pub use megamerge::{
-    AttributedFileChange,
-    ExtractToRunOutcome,
-    MegamergeConflict,
-    MegamergeStatus,
-    MoveToRunOutcome,
-    MoveToRunPreflight,
-    UpdateFromMainOutcome,
-    megamerge_workspace_name,
-};
+pub use heads::Head;
 #[cfg(feature = "host")]
 pub use operations::{DESCRIPTION_PREFIX, HEIKO_OP_ATTRIBUTE, is_heikos};
 #[cfg(feature = "host")]
