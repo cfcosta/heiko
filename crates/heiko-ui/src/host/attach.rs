@@ -2,32 +2,22 @@
 //! [`Host::drive`]'s event loop (ADR 0028), with zero UI-toolkit coupling.
 //!
 //! Wires [`Host::drive`], phone
-//! mirroring ([`Mirrored`]), and notifications ([`Notifier`]) directly on
+//! mirroring ([`Mirrored`]), and frontend effects directly on
 //! [`HeadlessWorkspace`] and Tokio channels.
 
 use std::{
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::SystemTime,
 };
 
-use heiko_agent::{event::RunEvent, tool::RunId};
+use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{ReplicaId, WallNanos};
-use heiko_ui_plugin::{
-    app::{Feed, Sink},
-    slots::Fills,
-};
+use heiko_ui_plugin::app::{Feed, Sink};
 use heiko_ui_state::{
-    attention::{Attention, Facts, Status as AttentionStatus},
     class_a::ClassAState,
     class_b::ClassBMerkle,
-    view::RunView,
     workspace::{Synced, headless::HeadlessWorkspace, is_streaming_delta},
 };
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -43,7 +33,6 @@ use crate::{
         Mirrored,
         PhoneViewSubscriptions,
     },
-    notify::{Notifier, Sighting, Sink as NoticeSink, Slotted},
     phones::PhoneUp,
     update::HostUpdate,
     workspace::WorkspaceEvent,
@@ -304,14 +293,6 @@ impl Host {
             closed,
         }
     }
-}
-
-fn repo_of(synced: &Synced, run: &RunView) -> String {
-    run.repos
-        .first()
-        .map(|r| r.0.clone())
-        .or_else(|| synced.catalog.repos.first().map(|r| r.name.clone()))
-        .unwrap_or_default()
 }
 
 struct WorkspaceMirrorTarget<'a> {
@@ -607,74 +588,6 @@ pub fn answer_phone(
         }
         PhoneUp::Event(_) | PhoneUp::Name(_) => None,
     }
-}
-
-/// Toolkit-free notification coordinator for desktop frontends.
-pub struct NotificationHub {
-    notifier: Mutex<Notifier>,
-    sink: Mutex<Box<dyn NoticeSink + Send>>,
-    focused: AtomicBool,
-}
-
-impl NotificationHub {
-    /// Creates a new notification hub wired to `slots` (`heiko.notify`),
-    /// returning the hub and a channel of run ids clicked by the user.
-    pub fn new(
-        slots: Arc<Mutex<Fills>>,
-    ) -> (Arc<Self>, mpsc::UnboundedReceiver<RunId>) {
-        let (clicked, clicks) = mpsc::unbounded_channel();
-        let hub = Arc::new(Self {
-            notifier: Mutex::new(Notifier::default()),
-            sink: Mutex::new(Box::new(Slotted::new(slots, clicked))),
-            focused: AtomicBool::new(true),
-        });
-        (hub, clicks)
-    }
-
-    pub fn set_focused(&self, focused: bool) {
-        self.focused.store(focused, Ordering::Relaxed);
-    }
-
-    pub fn observe(&self, synced: &Synced) {
-        let quiet = self.focused.load(Ordering::Relaxed);
-        let sightings = sightings(synced);
-        let mut notifier = self.notifier.lock().expect("notifier");
-        let mut sink = self.sink.lock().expect("notice sink");
-        notifier.observe(&sightings, quiet, sink.as_mut());
-    }
-}
-
-/// Creates a toolkit-free [`NotificationHub`] for `slots`.
-pub fn follow(
-    slots: Arc<Mutex<Fills>>,
-) -> (Arc<NotificationHub>, mpsc::UnboundedReceiver<RunId>) {
-    NotificationHub::new(slots)
-}
-
-fn sightings(synced: &Synced) -> Vec<Sighting> {
-    synced
-        .runs
-        .iter()
-        .filter(|run| !synced.closed.contains(&run.id))
-        .map(|run| Sighting {
-            run: run.id.clone(),
-            title: run.title.clone(),
-            repo: repo_of(synced, run),
-            target: "main".to_owned(),
-            attention: Attention::of(&Facts {
-                status: AttentionStatus::of(&run.status),
-                turn: run.turn,
-                asks: None,
-                forecast: run.forecast.clone(),
-                ending: run.ending.clone(),
-                queued: None,
-                main_conflicts: run
-                    .main_conflicts
-                    .as_ref()
-                    .map(|c| c.files.clone()),
-            }),
-        })
-        .collect()
 }
 
 #[cfg(test)]

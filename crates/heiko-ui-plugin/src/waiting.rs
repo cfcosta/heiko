@@ -5,18 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_agent::tool::RunId;
+use crate::{Link, WaitItem, Waiting};
 
-use crate::{WaitItem, Waiting};
-
-/// One notice: the plugin and its group it is of, the run opening it
-/// shows, and its words.
+/// A notice and the plugin page to open when the person clicks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
     pub plugin: String,
-    /// What it is of, by name: an agent's.
-    pub group: String,
-    pub run: Option<RunId>,
+    pub to: Link,
     pub title: String,
     pub body: String,
 }
@@ -29,7 +24,7 @@ pub struct Alert {
 #[derive(Debug, Default)]
 pub struct Watch {
     /// What each plugin's group had waiting when last seen.
-    seen: BTreeMap<(String, String), BTreeSet<String>>,
+    seen: BTreeMap<(String, Link), BTreeSet<String>>,
 }
 
 impl Watch {
@@ -40,11 +35,10 @@ impl Watch {
         let mut seen = BTreeMap::new();
         for (plugin, waiting) in waiting {
             for group in &waiting.groups {
-                let key = ((*plugin).to_owned(), group.name.clone());
+                let key = ((*plugin).to_owned(), group.to.clone());
                 let alert = |item: &WaitItem| Alert {
                     plugin: (*plugin).to_owned(),
-                    group: group.name.clone(),
-                    run: group.run.clone(),
+                    to: group.to.clone(),
                     title: item.title.clone(),
                     body: item.body.clone(),
                 };

@@ -246,3 +246,21 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 		answer = "Beta draft",
 	})
 end)
+
+t.screen("client_agents_notices opens a named inbox from a desktop notification without a chat", function(app)
+	app:desktop()
+	app:open("page:heiko-agents/agents?agent=" .. fixtures.actor("beta"))
+	local alpha = agent_entry("alpha", { notice_entry("timer", 300, "First private reminder") })
+	local beta = agent_entry("beta", { notice_entry("timer", 300, "Second private reminder") })
+	alpha.chat = nil
+	beta.chat = nil
+	publish(app, { alpha, beta })
+	require_client_root(app)
+	t.equal(has_text(app, "Second private reminder"), true)
+	t.equal(has_text(app, "First private reminder"), false)
+	beta.name = "renamed"
+	publish(app, { beta, alpha })
+	t.equal(has_text(app, "Second private reminder"), true)
+	t.equal(has_text(app, "First private reminder"), false)
+	app:assert_layout_clean()
+end)

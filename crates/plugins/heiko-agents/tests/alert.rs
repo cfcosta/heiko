@@ -6,9 +6,11 @@
 use std::collections::BTreeMap;
 
 use hegel::generators::{self as gs, Generator as _};
-use heiko_agent::tool::RunId;
 use heiko_agents::{Agent, NAME, Notice, Overview, Status, alert::waiting};
-use heiko_ui_plugin::waiting::{Alert, Watch};
+use heiko_ui_plugin::{
+    Link,
+    waiting::{Alert, Watch},
+};
 
 fn agent(status: Status, notices: Vec<Notice>) -> Agent {
     Agent {
@@ -56,7 +58,7 @@ fn look(tc: &hegel::TestCase) -> Look {
 }
 
 /// The agent `name` as `look` shows it.
-fn shown(name: &str, look: &Look) -> Agent {
+fn shown(name: &str, id: heiko_agents::AgentId, look: &Look) -> Agent {
     let notices = NOTICES
         .iter()
         .zip(&look.notices)
@@ -71,6 +73,7 @@ fn shown(name: &str, look: &Look) -> Agent {
         Status::Waiting
     };
     Agent {
+        id,
         name: name.into(),
         chat: Some(format!("chat-of-{name}")),
         ..agent(status, notices)
@@ -98,12 +101,16 @@ fn alerts_follow_what_is_new_since_each_agent_was_last_seen(
     let mut watch = Watch::default();
     // What each agent had when last seen: its notices, and its cap.
     let mut seen: BTreeMap<&str, (Vec<bool>, bool)> = BTreeMap::new();
+    let ids: BTreeMap<_, _> = NAMES
+        .iter()
+        .map(|name| (*name, heiko_agents::AgentId::allocate()))
+        .collect();
     for step in &looks {
         let agents: Vec<Agent> = NAMES
             .iter()
             .zip(step)
             .filter(|(_, look)| look.present)
-            .map(|(name, look)| shown(name, look))
+            .map(|(name, look)| shown(name, ids[name], look))
             .collect();
         let mut expected = Vec::new();
         let mut now = BTreeMap::new();
@@ -113,8 +120,7 @@ fn alerts_follow_what_is_new_since_each_agent_was_last_seen(
             }
             let alert = |title: String, body: String| Alert {
                 plugin: NAME.to_owned(),
-                group: (*name).to_owned(),
-                run: Some(RunId(format!("chat-of-{name}").into())),
+                to: Link::page("agents").param("agent", ids[name].to_string()),
                 title,
                 body,
             };

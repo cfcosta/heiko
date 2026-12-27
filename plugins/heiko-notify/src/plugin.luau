@@ -1,7 +1,7 @@
 --!strict
 -- Desktop notices (ADR 0045, 0050): it fills `heiko.notify`, showing each
 -- of heiko's notices with a notice command, whose click opens the
--- notice's chat; its setting switches them off.
+-- notice's destination. Its setting switches them off.
 local heiko = require("@heiko")
 
 type Notice = {
@@ -22,7 +22,7 @@ return heiko.plugin({
 				on = {
 					type = "boolean",
 					title = "Notify me while heiko is in the background",
-					description = "A notice when a chat asks you something, is ready to land, failed or left conflicts on main, or something else waits on you. Clicking it opens the chat.",
+					description = "Show session failures and new agent notices. Click to open the session or agent inbox.",
 				},
 			},
 		},

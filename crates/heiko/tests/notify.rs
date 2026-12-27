@@ -1,255 +1,70 @@
-//! When heiko notifies (`heiko_ui::notify`): once each time a chat's state
-//! turns into one that calls for a notice (it asks, it is ready to
-//! land, it failed), never twice for the same stretch, never while the
-//! window is focused, and never for what was so when heiko first saw the
-//! chat. The notifier runs against a plain record of what each chat
-//! was, with a sink that keeps what it is shown.
+//! A real slot filler receives each desktop notice. Its click callback must
+//! open the intended page even when the agent has never started a chat.
 
-use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
 
-use hegel::{
-    TestCase,
-    generators::{self as gs, Generator as _},
+use heiko_agent::{
+    event::{RunEvent, StopReason},
+    tool::RunId,
 };
-use heiko_agent::tool::RunId;
-use heiko_ui::notify::{Kind, Notice, Notifier, Sighting, Sink};
-use heiko_ui_state::attention::Attention;
+use heiko_agents::{AgentId, Status};
+use heiko_ui::notify::Notifier;
+use heiko_ui_plugin::{
+    notify::{NOTIFY, Notice, Notify},
+    slots::Fills,
+};
+use heiko_ui_state::route::Route;
 
-/// Keeps what it is shown.
 #[derive(Default)]
-struct Shown(Vec<Notice>);
+struct Opens(Mutex<Vec<Notice>>);
 
-impl Sink for Shown {
-    fn show(&mut self, notice: Notice) {
-        self.0.push(notice);
+impl Notify for Opens {
+    fn show(&self, notice: Notice, opened: Box<dyn FnOnce() + Send>) {
+        self.0.lock().unwrap().push(notice);
+        opened();
     }
 }
 
-const RUNS: [&str; 3] = ["a", "b", "c"];
-
-fn attention(tc: &TestCase) -> Attention {
-    tc.draw(
-        gs::sampled_from(vec![
-            Attention::Working { turn: 3 },
-            Attention::Asks {
-                question: "Keep the workspaces?".into(),
-            },
-            Attention::ReadyToLand { changes: 2 },
-            Attention::WouldConflict {
-                files: vec!["a.rs".into()],
-            },
-            Attention::Interrupted,
-            Attention::Failed,
-            Attention::Landed,
-            Attention::Idle,
-        ])
-        .print_as_debug(),
-    )
-}
-
-/// The notice kind a state calls for, written out apart from the
-/// notifier's own.
-fn calls_for(attention: &Attention) -> Option<Kind> {
-    match attention {
-        Attention::Asks { .. } => Some(Kind::Asks),
-        Attention::ReadyToLand { .. } => Some(Kind::ReadyToLand),
-        Attention::Failed => Some(Kind::Failed),
-        _ => None,
-    }
-}
-
-struct Notifying {
+struct Desktop {
+    slots: Arc<Mutex<Fills>>,
+    opens: Arc<Opens>,
+    clicks: mpsc::Receiver<Route>,
     notifier: Notifier,
-    shown: Shown,
-    /// What each chat in view called for when last seen.
-    model: HashMap<String, Option<Kind>>,
-    /// Every chat's sightings in order, each with whether it was
-    /// notified: (run, kind, notified).
-    log: Vec<(String, Option<Kind>, bool)>,
 }
 
-#[hegel::state_machine]
-impl Notifying {
-    /// The workspace changed: some chats are in view, each in a state,
-    /// with the window focused or not.
-    #[rule]
-    fn see(&mut self, tc: TestCase) {
-        let focused = tc.draw(gs::booleans());
-        let in_view: Vec<&str> = RUNS
-            .into_iter()
-            .filter(|_| tc.draw(gs::booleans()))
-            .collect();
-        let sightings: Vec<Sighting> = in_view
-            .iter()
-            .map(|run| Sighting {
-                run: RunId((*run).into()),
-                title: format!("Chat {run}"),
-                repo: "heiko-agent".into(),
-                target: "main".into(),
-                attention: attention(&tc),
-            })
-            .collect();
-        let before = self.shown.0.len();
-        self.notifier.observe(&sightings, focused, &mut self.shown);
-        let shown = self.shown.0[before..].to_vec();
-
-        let mut expected = Vec::new();
-        let mut model = HashMap::new();
-        for sighting in &sightings {
-            let run = sighting.run.0.to_string();
-            let kind = calls_for(&sighting.attention);
-            let turned =
-                self.model.get(&run).is_some_and(|before| *before != kind);
-            let notified = turned && !focused && kind.is_some();
-            if notified {
-                expected.push((sighting.run.clone(), kind.unwrap()));
-            }
-            self.log.push((run.clone(), kind, notified));
-            model.insert(run, kind);
-        }
-        // A chat out of view is forgotten: seen again, it is new.
-        self.model = model;
-        let got: Vec<(RunId, Kind)> = shown
-            .iter()
-            .map(|notice| (notice.run.clone(), notice.kind))
-            .collect();
-        assert_eq!(got, expected);
-        for notice in &shown {
-            let sighting = sightings
-                .iter()
-                .find(|sighting| sighting.run == notice.run)
-                .unwrap();
-            assert!(notice.title.starts_with(&sighting.title), "{notice:?}");
+impl Desktop {
+    fn new() -> Self {
+        let slots = Arc::new(Mutex::new(Fills::default()));
+        let opens = Arc::new(Opens::default());
+        let (clicked, clicks) = mpsc::channel();
+        let mut notifier = Notifier::new(Arc::clone(&slots), move |route| {
+            clicked.send(route).unwrap()
+        });
+        notifier.set_focused(false);
+        Self {
+            slots,
+            opens,
+            clicks,
+            notifier,
         }
     }
 
-    /// A turn left conflicts on main: said once, unless focused.
-    #[rule]
-    fn conflicts(&mut self, tc: TestCase) {
-        let focused = tc.draw(gs::booleans());
-        let files = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-        let before = self.shown.0.len();
-        self.notifier.conflicts_left(
-            &RunId("main".into()),
-            "heiko-agent",
-            files,
-            focused,
-            &mut self.shown,
-        );
-        let shown = &self.shown.0[before..];
-        if focused {
-            assert!(shown.is_empty());
-        } else {
-            assert_eq!(shown.len(), 1);
-            assert_eq!(shown[0].kind, Kind::ConflictsOnMain);
-            assert!(shown[0].body.contains(&files.to_string()));
-        }
+    fn enable(&self) {
+        let mut slots = self.slots.lock().unwrap();
+        slots.filling("opens", &[NOTIFY.name().to_owned()]);
+        slots.fill(&NOTIFY, Arc::clone(&self.opens) as Arc<dyn Notify>);
     }
-
-    /// No chat is notified twice for one stretch of the same state: two
-    /// notices of a chat have a sighting of another state between them.
-    #[invariant(always_run)]
-    fn one_notice_per_stretch(&self, _tc: TestCase) {
-        let mut last: HashMap<&str, (Option<Kind>, bool)> = HashMap::new();
-        for (run, kind, notified) in &self.log {
-            let entry = last.entry(run.as_str()).or_insert((*kind, false));
-            if entry.0 != *kind {
-                *entry = (*kind, false);
-            }
-            assert!(!(*notified && entry.1), "{run} notified twice");
-            entry.1 |= *notified;
-        }
-    }
-}
-
-/// The notifier says each change once, as a plain record of each
-/// chat's last state says it should.
-#[hegel::test(test_cases = 100)]
-fn notices_fire_once_per_change(tc: TestCase) {
-    let notifying = Notifying {
-        notifier: Notifier::default(),
-        shown: Shown::default(),
-        model: HashMap::new(),
-        log: Vec::new(),
-    };
-    hegel::stateful::machine(notifying).steps(30).run(tc);
-}
-
-/// Each notice says what it is about: its title opens with the chat's,
-/// a question is its body as asked, a chat ready to land counts its
-/// changes and names the target and repository they would land in, and a failure or conflicts
-/// left on main name the repository, the latter with the count of files.
-#[test]
-fn notices_say_what_they_are_about() {
-    let sighting = |attention| Sighting {
-        run: RunId("r".into()),
-        title: "Load AGENTS.md".into(),
-        repo: "heiko-agent".into(),
-        // Not `main`: the body names the target it was given.
-        target: "fix-retry".into(),
-        attention,
-    };
-    let mut notifier = Notifier::default();
-    let mut shown = Shown::default();
-    let states = [
-        Attention::Working { turn: 1 },
-        Attention::Asks {
-            question: "Delete the 3 workspaces with no run, or keep them?"
-                .into(),
-        },
-        Attention::Working { turn: 2 },
-        Attention::ReadyToLand { changes: 2 },
-        Attention::Failed,
-    ];
-    for state in states {
-        notifier.observe(&[sighting(state)], false, &mut shown);
-    }
-    notifier.conflicts_left(
-        &RunId("main".into()),
-        "heiko-agent",
-        2,
-        false,
-        &mut shown,
-    );
-    let words: Vec<(Kind, String, String)> = shown
-        .0
-        .into_iter()
-        .map(|notice| (notice.kind, notice.title, notice.body))
-        .collect();
-    let kinds: Vec<Kind> = words.iter().map(|(kind, ..)| *kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            Kind::Asks,
-            Kind::ReadyToLand,
-            Kind::Failed,
-            Kind::ConflictsOnMain
-        ]
-    );
-    for (kind, title, _) in &words[..3] {
-        assert!(title.starts_with("Load AGENTS.md "), "{kind:?}: {title}");
-    }
-    assert_eq!(
-        words[0].2,
-        "Delete the 3 workspaces with no run, or keep them?"
-    );
-    assert_eq!(words[1].2, "2 changes on fix-retry · heiko-agent");
-    assert!(words[2].2.contains("heiko-agent"), "{}", words[2].2);
-    let conflicts = &words[3].2;
-    assert!(
-        conflicts.contains("2 files") && conflicts.contains("heiko-agent"),
-        "{conflicts}"
-    );
 }
 
 /// An agent with these notices, in these states.
 fn agent_with(
+    id: heiko_agents::AgentId,
     status: heiko_agents::Status,
     notices: Vec<heiko_agents::Notice>,
 ) -> heiko_agents::Overview {
     heiko_agents::Overview {
         agents: vec![heiko_agents::Agent {
-            id: heiko_agents::AgentId::allocate(),
+            id,
             name: "triage".into(),
             purpose: String::new(),
             status,
@@ -263,7 +78,7 @@ fn agent_with(
                 model: Some("gpt-6-luna".into()),
                 ..heiko_agents::Settings::default()
             },
-            chat: Some("agent-triage".into()),
+            chat: None,
             secrets: Vec::new(),
             sandbox: None,
             notices,
@@ -290,248 +105,128 @@ fn left(id: &str, choices: Option<Vec<String>>) -> heiko_agents::Notice {
     }
 }
 
-/// An agent's notes, questions and spent day each notify once, opening
-/// its conversation, and never while the window is focused (ADR 0037).
+fn agent_page(id: AgentId) -> Route {
+    Route::Plugin {
+        plugin: heiko_agents::NAME.to_owned(),
+        page: "agents".into(),
+        params: [("agent".to_owned(), id.to_string())].into(),
+    }
+}
+
 #[test]
-fn an_agent_s_notes_questions_and_cap_notify_once() {
-    use heiko_agents::Status;
-    let mut notifier = Notifier::default();
-    let mut shown = Shown::default();
-    notifier.waiting(
-        &waits(&agent_with(Status::Waiting, Vec::new())),
-        false,
-        &mut shown,
+fn an_agent_without_a_chat_can_reach_the_person_after_a_rename() {
+    let mut desktop = Desktop::new();
+    desktop.enable();
+    let id = AgentId::allocate();
+    let mut overview = agent_with(id, Status::Waiting, Vec::new());
+    desktop.notifier.waiting(&waits(&overview));
+    overview.agents[0].notices.push(left("timer", None));
+    desktop.notifier.waiting(&waits(&overview));
+    overview.agents[0].name = "renamed".into();
+    desktop.notifier.waiting(&waits(&overview));
+    assert_eq!(
+        desktop.opens.0.lock().unwrap().as_slice(),
+        [Notice {
+            title: "triage says".into(),
+            body: "notice timer".into()
+        }]
     );
-    let left_two = agent_with(
+    assert_eq!(
+        desktop.clicks.try_iter().collect::<Vec<_>>(),
+        [agent_page(id)]
+    );
+
+    // Reusing the old name and notice id for another agent is independent.
+    let other = AgentId::allocate();
+    let mut another = agent_with(other, Status::Waiting, Vec::new());
+    overview.agents.append(&mut another.agents);
+    desktop.notifier.waiting(&waits(&overview));
+    overview.agents[1].notices.push(left("timer", None));
+    desktop.notifier.waiting(&waits(&overview));
+    assert_eq!(
+        desktop.clicks.try_iter().collect::<Vec<_>>(),
+        [agent_page(other)]
+    );
+}
+
+#[test]
+fn notes_questions_and_cap_notify_once_and_focus_suppresses_the_edge() {
+    let mut desktop = Desktop::new();
+    desktop.enable();
+    let id = AgentId::allocate();
+    let notifier = &mut desktop.notifier;
+    notifier.waiting(&waits(&agent_with(id, Status::Waiting, Vec::new())));
+    let mut overview = agent_with(
+        id,
         Status::Waiting,
         vec![left("n1", None), left("n2", Some(vec!["Yes".into()]))],
     );
-    notifier.waiting(&waits(&left_two), false, &mut shown);
-    notifier.waiting(&waits(&left_two), false, &mut shown);
-    // Seen while the window was focused: no notice, then or later.
-    let at_cap = agent_with(Status::AtCap, left_two.agents[0].notices.clone());
-    notifier.waiting(&waits(&at_cap), true, &mut shown);
-    notifier.waiting(&waits(&at_cap), false, &mut shown);
-    let mut both = at_cap.clone();
-    both.agents[0].status = Status::Waiting;
-    notifier.waiting(&waits(&both), false, &mut shown);
-    notifier.waiting(&waits(&at_cap), false, &mut shown);
-    let said: Vec<(Kind, &str, &str)> = shown
-        .0
+    notifier.waiting(&waits(&overview));
+    notifier.waiting(&waits(&overview));
+    overview.agents[0].status = Status::AtCap;
+    notifier.set_focused(true);
+    notifier.waiting(&waits(&overview));
+    notifier.set_focused(false);
+    notifier.waiting(&waits(&overview));
+    assert_eq!(desktop.opens.0.lock().unwrap().len(), 2);
+    overview.agents[0].status = Status::Waiting;
+    notifier.waiting(&waits(&overview));
+    overview.agents[0].status = Status::AtCap;
+    notifier.waiting(&waits(&overview));
+    let shown = desktop.opens.0.lock().unwrap();
+    let said: Vec<_> = shown
         .iter()
-        .map(|notice| {
-            assert_eq!(notice.run, RunId("agent-triage".into()));
-            (notice.kind, notice.title.as_str(), notice.body.as_str())
-        })
+        .map(|notice| (notice.title.as_str(), notice.body.as_str()))
         .collect();
     assert_eq!(
         said,
         [
-            (Kind::Waiting, "triage says", "notice n1"),
-            (Kind::Waiting, "triage asks you", "notice n2"),
+            ("triage says", "notice n1"),
+            ("triage asks you", "notice n2"),
             (
-                Kind::Waiting,
                 "triage reached its cap",
                 "It reached today's allowance; its events wait for tomorrow or for you"
             ),
         ]
     );
+    assert_eq!(
+        desktop.clicks.try_iter().collect::<Vec<_>>(),
+        vec![agent_page(id); 3]
+    );
 }
 
-/// What fills `heiko.notify` gets each notice as it goes, with its words,
-/// and opening one brings back its chat; with nothing filling the slot,
-/// a notice goes nowhere.
 #[test]
-fn notices_go_to_what_fills_the_slot_and_opening_one_brings_its_chat() {
-    use std::sync::{Arc, Mutex};
-
-    use heiko_ui::notify::Slotted;
-    use heiko_ui_plugin::{
-        notify::{self, NOTIFY, Notify},
-        slots::Fills,
+fn only_live_visible_failures_go_to_the_active_slot() {
+    let mut desktop = Desktop::new();
+    let run = RunId("chat".into());
+    let event = |stop| RunEvent::RunEnd {
+        run: run.clone(),
+        stop,
+        cost: 0.0,
     };
-
-    /// Keeps the notices it is shown, and opens each at once.
-    #[derive(Default)]
-    struct Opens(Mutex<Vec<notify::Notice>>);
-
-    impl Notify for Opens {
-        fn show(
-            &self,
-            notice: notify::Notice,
-            opened: Box<dyn FnOnce() + Send>,
-        ) {
-            self.0.lock().unwrap().push(notice);
-            opened();
-        }
-    }
-
-    let notice = Notice {
-        run: RunId("run-1".into()),
-        kind: Kind::Failed,
-        title: "Fix the tests failed".into(),
-        body: "The run stopped with an error · heiko".into(),
-    };
-    let slots = Arc::new(Mutex::new(Fills::default()));
-    let (clicked, mut clicks) = tokio::sync::mpsc::unbounded_channel();
-    let mut sink = Slotted::new(slots.clone(), clicked);
-    sink.show(notice.clone());
-    assert!(clicks.try_recv().is_err(), "nothing fills the slot");
-
-    let opens = Arc::new(Opens::default());
-    {
-        let mut fills = slots.lock().unwrap();
-        fills.filling("opens", &[NOTIFY.name().to_owned()]);
-        fills.fill(&NOTIFY, opens.clone() as Arc<dyn Notify>);
-    }
-    sink.show(notice.clone());
+    let failure = event(StopReason::Error("private model output".into()));
+    let visible = |_: &RunId| Some("Fix the tests".to_owned());
+    desktop.notifier.event(&failure, visible);
+    desktop.enable();
+    desktop.notifier.event(&event(StopReason::Stop), visible);
+    desktop
+        .notifier
+        .event(&event(StopReason::Cancelled), visible);
+    desktop.notifier.event(&failure, |_| None);
+    desktop.notifier.set_focused(true);
+    desktop.notifier.event(&failure, visible);
+    desktop.notifier.set_focused(false);
+    assert!(desktop.clicks.try_recv().is_err());
+    desktop.notifier.event(&failure, visible);
     assert_eq!(
-        *opens.0.lock().unwrap(),
-        [notify::Notice {
-            title: notice.title,
-            body: notice.body,
+        desktop.opens.0.lock().unwrap().as_slice(),
+        [Notice {
+            title: "Fix the tests failed".into(),
+            body: "The session stopped with an error.".into(),
         }]
     );
-    assert_eq!(clicks.try_recv().unwrap(), notice.run);
-}
-
-fn sighting_of(run: &str, attention: Attention) -> Sighting {
-    Sighting {
-        run: RunId(run.into()),
-        title: format!("Chat {run}"),
-        repo: "heiko".into(),
-        target: "main".into(),
-        attention,
-    }
-}
-
-/// First sighting of chats already in `Asks`, `ReadyToLand`, or `Failed` is
-/// silent even while unfocused; only a subsequent edge into another notifying
-/// state emits.
-#[test]
-fn initial_sighting_in_alerting_states_stays_silent_until_a_later_edge() {
-    let mut notifier = Notifier::default();
-    let mut shown = Shown::default();
-    notifier.observe(
-        &[
-            sighting_of(
-                "a",
-                Attention::Asks {
-                    question: "Proceed?".into(),
-                },
-            ),
-            sighting_of("b", Attention::ReadyToLand { changes: 1 }),
-            sighting_of("c", Attention::Failed),
-        ],
-        false,
-        &mut shown,
+    assert_eq!(
+        desktop.clicks.try_iter().collect::<Vec<_>>(),
+        [Route::Run(run)]
     );
-    assert!(
-        shown.0.is_empty(),
-        "initial sighting must be silent: {:?}",
-        shown.0
-    );
-
-    // Repeating the same states stays silent; a direct edge `Asks -> Failed`
-    // on `a` while unfocused fires once.
-    notifier.observe(
-        &[
-            sighting_of("a", Attention::Failed),
-            sighting_of("b", Attention::ReadyToLand { changes: 1 }),
-            sighting_of("c", Attention::Failed),
-        ],
-        false,
-        &mut shown,
-    );
-    assert_eq!(shown.0.len(), 1);
-    assert_eq!(shown.0[0].run, RunId("a".into()));
-    assert_eq!(shown.0[0].kind, Kind::Failed);
-}
-
-/// An edge into a notifying state while the window is focused updates the seen
-/// state silently so unfocusing the window later does not fire a stale notice.
-#[test]
-fn transition_seen_while_focused_does_not_fire_stale_notice_after_unfocus() {
-    let mut notifier = Notifier::default();
-    let mut shown = Shown::default();
-    notifier.observe(
-        &[sighting_of("a", Attention::Working { turn: 1 })],
-        false,
-        &mut shown,
-    );
-    notifier.observe(
-        &[sighting_of("a", Attention::ReadyToLand { changes: 3 })],
-        true,
-        &mut shown,
-    );
-    assert!(shown.0.is_empty());
-
-    // Window loses focus while `a` is still `ReadyToLand`: must not emit stale
-    // notice.
-    notifier.observe(
-        &[sighting_of("a", Attention::ReadyToLand { changes: 3 })],
-        false,
-        &mut shown,
-    );
-    assert!(
-        shown.0.is_empty(),
-        "unfocusing must not replay a focused transition: {:?}",
-        shown.0
-    );
-
-    // Turning back to `Working` and then `ReadyToLand` while unfocused emits.
-    notifier.observe(
-        &[sighting_of("a", Attention::Working { turn: 2 })],
-        false,
-        &mut shown,
-    );
-    notifier.observe(
-        &[sighting_of("a", Attention::ReadyToLand { changes: 4 })],
-        false,
-        &mut shown,
-    );
-    assert_eq!(shown.0.len(), 1);
-    assert_eq!(shown.0[0].kind, Kind::ReadyToLand);
-}
-
-/// A chat omitted from sightings (closed or vanished) is forgotten: reappearing
-/// already `Failed` is treated as an initial sighting (silent), whereas
-/// reappearing `Working` and then failing notifies.
-#[test]
-fn vanished_runs_are_forgotten_and_start_fresh_when_sighted_again() {
-    let mut notifier = Notifier::default();
-    let mut shown = Shown::default();
-    notifier.observe(
-        &[
-            sighting_of("a", Attention::Working { turn: 1 }),
-            sighting_of("b", Attention::Failed),
-        ],
-        false,
-        &mut shown,
-    );
-    // Both vanish.
-    notifier.observe(&[], false, &mut shown);
-    // `a` reappears already Failed (silent initial sighting); `b` reappears
-    // Working and then turns Failed (notifies).
-    notifier.observe(
-        &[
-            sighting_of("a", Attention::Failed),
-            sighting_of("b", Attention::Working { turn: 2 }),
-        ],
-        false,
-        &mut shown,
-    );
-    assert!(shown.0.is_empty());
-
-    notifier.observe(
-        &[
-            sighting_of("a", Attention::Failed),
-            sighting_of("b", Attention::Failed),
-        ],
-        false,
-        &mut shown,
-    );
-    assert_eq!(shown.0.len(), 1);
-    assert_eq!(shown.0[0].run, RunId("b".into()));
-    assert_eq!(shown.0[0].kind, Kind::Failed);
 }

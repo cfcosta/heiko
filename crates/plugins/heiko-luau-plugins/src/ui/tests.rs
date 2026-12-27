@@ -1587,8 +1587,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                     value: json!({
                         "waiting": {
                             "groups": [{
-                                "name": "triage",
-                                "run": null,
+                                "to": { "page": "inbox", "params": { "agent": "one" } },
                                 "items": [{ "id": "q1", "title": "triage", "body": "Ship?" }],
                                 "away": null,
                             }]
@@ -1612,6 +1611,10 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     let waiting = chrome::app_waiting(&overview).expect("waiting groups");
     assert_eq!(waiting.groups.len(), 1);
     assert_eq!(waiting.groups[0].items[0].id, "q1");
+    assert_eq!(
+        waiting.groups[0].to,
+        heiko_ui_plugin::Link::to("demo-agents", "inbox").param("agent", "one")
+    );
 
     // The repository's name is no key.
     assert_eq!(chrome::app_run_status(&overview, "triage").count(), 0);

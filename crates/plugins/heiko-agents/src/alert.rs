@@ -3,8 +3,7 @@
 //! reached its day's allowance. The desktop shows these as notifications, and so does
 //! the paired phone; heiko-ui-plugin's `Watch` decides when, for both.
 
-use heiko_agent::tool::RunId;
-use heiko_ui_plugin::{WaitGroup, WaitItem, Waiting};
+use heiko_ui_plugin::{Link, WaitGroup, WaitItem, Waiting};
 
 use crate::{Agent, Overview, Status};
 
@@ -17,8 +16,8 @@ pub fn waiting(overview: &Overview) -> Waiting {
             .agents
             .iter()
             .map(|agent| WaitGroup {
-                name: agent.name.clone(),
-                run: agent.chat.clone().map(|chat| RunId(chat.into())),
+                to: Link::page(crate::ui::OVERVIEW)
+                    .param("agent", agent.id.to_string()),
                 items: items(agent),
                 away: away(agent),
             })

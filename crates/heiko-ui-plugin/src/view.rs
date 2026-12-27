@@ -41,6 +41,8 @@ pub struct RunInfo {
     Clone,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
     Default,
     Serialize,
     Deserialize,
@@ -246,12 +248,10 @@ pub struct Waiting {
     minicbor::Decode,
 )]
 pub struct WaitGroup {
-    /// What they are of, by name: the agent's.
+    /// A stable page address for this group. Use the owner's id in its
+    /// parameters so a display name or a chat can change independently.
     #[n(0)]
-    pub name: String,
-    /// The run a notice of theirs opens.
-    #[n(1)]
-    pub run: Option<RunId>,
+    pub to: Link,
     #[n(2)]
     pub items: Vec<WaitItem>,
     /// What one notice says of them all, for a group first seen with

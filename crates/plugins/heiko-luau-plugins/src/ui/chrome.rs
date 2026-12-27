@@ -452,7 +452,10 @@ pub(super) fn app_waiting(
         if let Ok(parsed) =
             serde_json::from_value::<heiko_ui_plugin::Waiting>(waiting.clone())
         {
-            groups.extend(parsed.groups);
+            groups.extend(parsed.groups.into_iter().map(|mut group| {
+                group.to = group.to.from(&entry.name);
+                group
+            }));
         }
     }
     (!groups.is_empty()).then_some(heiko_ui_plugin::Waiting { groups })

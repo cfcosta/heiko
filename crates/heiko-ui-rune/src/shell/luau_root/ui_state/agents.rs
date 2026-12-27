@@ -325,8 +325,11 @@ pub(crate) fn notice_surface_and_filter(
     ws: &HeadlessWorkspace,
     overview: &OverviewData,
 ) -> Option<(&'static str, Option<String>)> {
-    if is_overview_route(ws) {
-        return Some(("overview", None));
+    if let Some(params) =
+        plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
+        && !params.contains_key(SECTION_PARAM)
+    {
+        return Some(("overview", params.get("agent").cloned()));
     }
     match ws.route() {
         Route::Inbox { done: false, .. } => {
