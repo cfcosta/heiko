@@ -1,7 +1,7 @@
 -- heiko-suggestions in a run, its tick and a project's page: a run
 -- that ends keeps a request and asks no model; the tick asks it and the
 -- composer says the newest; a run that starts with its prompt took it;
--- the page dismisses one and asks again; a sub-agent, a cancelled run
+-- the page dismisses one and asks again; a cancelled run
 -- and the switch off keep nothing; and a refused request keeps the list.
 local heiko = require("heiko")
 local t = heiko.test
@@ -102,10 +102,7 @@ t.case("asking again before any run ended says why", function()
 	t.equal(why, "No run has ended here since suggestions were turned on")
 end)
 
-t.case("a sub-agent, a cancelled run and the switch off keep nothing", function()
-	local sub = run({ kind = "sub_agent" })
-	sub:run_end({ stop = "Stop", text = "done" })
-	t.equal(sub.store.request, nil)
+t.case("a cancelled run and the switch off keep nothing", function()
 	local cancelled = run()
 	cancelled:run_end({ stop = "Cancelled", text = "" })
 	t.equal(cancelled.store.request, nil)

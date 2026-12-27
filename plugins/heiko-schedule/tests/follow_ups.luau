@@ -131,12 +131,6 @@ t.case("a follow-up that woke meanwhile is not moved back", function()
 	t.equal(run.state.rescheduling, nil)
 end)
 
-t.case("a sub-agent offers no form", function()
-	local run = chat({ kind = "sub_agent" })
-	t.equal(run:view().inspector, nil)
-	run:action("compose", {})
-	t.equal(run.state.composing, nil)
-end)
 
 t.case("names for the person's follow-ups", function()
 	t.equal(wake.next_name({}), "follow-up")

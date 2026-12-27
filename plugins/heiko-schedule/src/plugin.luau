@@ -80,9 +80,6 @@ end
 local FIELDS = { name = true, note = true, ["in"] = true, on = true }
 
 local function schedule(args, model, env)
-	if env.run.kind == "sub_agent" then
-		error(wake.SUB_AGENTS, 0)
-	end
 	for field in pairs(args) do
 		if not FIELDS[field] and field ~= "every" and field ~= "at" and field ~= "days" then
 			error("unknown field `" .. tostring(field) .. "`", 0)
@@ -512,9 +509,6 @@ return heiko.plugin({
 			end
 		end,
 		compose = function(_, model, env)
-			if env.run.kind == "sub_agent" then
-				return nil
-			end
 			model.composing = true
 			model.rescheduling = nil
 			return nil
@@ -567,12 +561,11 @@ return heiko.plugin({
 	view = function(state, env)
 		local view = {}
 		local list = state.waiting or {}
-		local own = env.run.kind ~= "sub_agent"
 		if #list > 0 or state.composing then
 			-- Its section's head, with how many wait and a way to add one,
 			-- over the form while it is open, then a ruled row each.
 			local actions = {}
-			if own and not state.composing then
+			if not state.composing then
 				table.insert(actions, ui.button("Schedule", "compose", nil, "ghost", nil, "small"))
 			end
 			local rows = { ui.header("Follow-ups", { meta = #list, actions = actions }) }
@@ -586,7 +579,7 @@ return heiko.plugin({
 				table.insert(rows, row(one, state.rescheduling == one.name))
 			end
 			view.inspector = ui.stack(rows)
-		elseif own then
+		else
 			view.inspector = ui.row({
 				ui.toned("No follow-ups", "neutral"),
 				ui.spacer(),

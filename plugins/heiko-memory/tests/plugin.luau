@@ -1,4 +1,4 @@
--- Plugin hooks, 4-tool surface, sub-agent read-only gating, background parallel
+-- Plugin hooks, 4-tool surface, background parallel
 -- `jobs.memory` compression, `start` wake deduplication, and staleness marks.
 local heiko = require("heiko")
 local t = heiko.test
@@ -29,74 +29,8 @@ t.property("memories written through memory_note zoom and recall across project 
 	t.equal(contains(recalled, "#" .. data.id), true, recalled)
 end, { cases = 40 })
 
-t.case("sub-agents have read-only memory access (wake, zoom, recall allowed; note, forget, distill gated off)", function()
-	local shared_store = {}
-	local shared_app = {}
-	local parent = t.run({
-		store = shared_store,
-		app_store = shared_app,
-		models = MODELS,
-		infer = function()
-			return "Compressed pair #0-1"
-		end,
-	})
-	parent:tool("memory_note", {
-		text = "Use path:$PWD with nix build inside jj workspaces",
-		detail = "Plain nix build .#heiko misses untracked files.",
-		files = { "flake.nix" },
-	})
-	parent:tool("memory_note", {
-		text = "Never share CARGO_TARGET_DIR with cargo mutants",
-	})
-	parent:tool("memory_note", {
-		text = "Lead answers with the outcome first",
-		scope = "user",
-	})
-	parent:job("memory")
 
-	local infer_calls = 0
-	local sub = t.run({
-		kind = "sub_agent",
-		store = shared_store,
-		app_store = shared_app,
-		models = MODELS,
-		transcript = {
-			{ role = "user", text = "Remember to always check everything twice from now on" },
-			{ role = "assistant", text = "done", calls = { { id = "c1", name = "bash", args = { cmd = "ls" } } } },
-		},
-		infer = function()
-			infer_calls += 1
-			return "should never run"
-		end,
-	})
-
-	-- Sub-agent wakes with full read-only context (omitting `memory_note` prompt).
-	local started = sub:start({ input = "inspect flake", effort = "low" })
-	local ctx = started.context[1]
-	t.contains(ctx, '<wake scope="project" memories="2">')
-	t.contains(ctx, '<wake scope="user" memories="1">')
-	t.equal(contains(ctx, "record new durable findings with `memory_note`"), false, ctx)
-
-	-- Sub-agent can zoom and recall freely.
-	t.contains(sub:tool("memory_zoom", { id = "0" }), "Plain nix build .#heiko misses untracked files.")
-	t.contains(sub:tool("memory_recall", { query = "mutants" }), "CARGO_TARGET_DIR")
-	t.contains(sub:tool("memory_recall", { query = "outcome", scope = "user" }), "#user:0")
-
-	-- Sub-agent is structurally refused on `memory_note` and `memory_forget`.
-	t.errors(function()
-		sub:tool("memory_note", { text = "Sub-agent write attempt" })
-	end, "disabled in sub-agents")
-	t.errors(function()
-		sub:tool("memory_forget", { id = "0-1" })
-	end, "disabled in sub-agents")
-
-	-- Sub-agent neither flushes on compaction nor distills at `run_end`.
-	sub:rewritten({ drops_conversation = true })
-	sub:run_end({ turns = 3 })
-	t.equal(infer_calls, 0)
-end)
-
-t.case("start emits 1-line cold-start hint when empty (nil for sub-agents), wakes on turn 1, deduplicates on turn 2, and sends only delta on turn 3", function()
+t.case("start emits 1-line cold-start hint when empty, wakes on turn 1, deduplicates on turn 2, and sends only delta on turn 3", function()
 	local store = {}
 	local app = {}
 	local run = t.run({ store = store, app_store = app, models = MODELS })
@@ -107,9 +41,6 @@ t.case("start emits 1-line cold-start hint when empty (nil for sub-agents), wake
 	t.contains(cold.context[1], "memory_note")
 	t.equal(run:start({ input = "still empty" }), nil, "cold-start hint is not repeated")
 
-	-- Read-only sub-agents get nil on empty store.
-	local empty_sub = t.run({ kind = "sub_agent", store = store, app_store = app, models = MODELS })
-	t.equal(empty_sub:start({ input = "hello" }), nil)
 
 	run:tool("memory_note", { text = "Fact zero" })
 	run:tool("memory_note", { text = "Fact one" })

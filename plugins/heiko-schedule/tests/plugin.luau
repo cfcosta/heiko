@@ -1,6 +1,6 @@
 -- heiko-schedule in a chat and in its job: a wake-up is scheduled once, in
 -- or on a time, a minute to a year ahead, and listed and cancelled; what
--- is asked wrongly comes back with why; a sub-agent schedules nothing;
+-- is asked wrongly comes back with why;
 -- the job wakes each chat on all that came due, keeps what waits on a
 -- busy chat, drops what a gone chat had, and tries again later when a
 -- turn did not start; each turn's start reads the store again; and the
@@ -98,11 +98,6 @@ t.case("a chat has at most a hundred waiting, though it may replace one", functi
 	)
 end)
 
-t.case("a sub-agent schedules nothing", function()
-	local run = chat({ kind = "sub_agent" })
-	t.equal(refused(run, "schedule", { name = "a", note = "x", ["in"] = "2h" }), wake.SUB_AGENTS)
-	t.equal(run.store, {})
-end)
 
 -- A chat `run` that scheduled `name` to come due `after` seconds from
 -- NOW, in `store`.

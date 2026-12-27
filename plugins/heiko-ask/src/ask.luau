@@ -24,10 +24,6 @@ ask.OTHER = "Other"
 -- What the model reads when the person would not answer.
 ask.DECLINED = "The person declined to answer. Go on with your best judgment, or ask in plain words if you cannot."
 
--- What a sub-agent's `ask` answers: it has no one to ask.
-ask.NO_ONE_TO_ASK =
-	"A sub-agent has no one to ask: decide yourself, and say in your answer what you assumed and why."
-
 -- `text` as Rust's `{:?}` writes a string: quoted, its quotes,
 -- backslashes and the characters it does not print escaped.
 local debug_string = unicode.debug_quote

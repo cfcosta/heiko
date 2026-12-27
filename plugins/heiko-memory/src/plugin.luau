@@ -11,9 +11,7 @@
 --   blocking when tail blocks are still merging.
 -- - Background parallel `nap` job (`jobs.memory`): compresses pending blocks
 --   asynchronously via `heiko.infer_all` off the coding agent's critical path.
--- - Four tools (`memory_note`, `memory_zoom`, `memory_recall`, `memory_forget`),
---   with sub-agents structurally gated to read-only (`memory_zoom` +
---   `memory_recall`).
+-- - Four tools (`memory_note`, `memory_zoom`, `memory_recall`, `memory_forget`).
 -- - Pre-compaction (`rewritten`) and post-run (`run_end`) distillation, plus
 --   automatic VCS commit and file-edit staleness marks (`turn_end`,
 --   `after_tool_result`).
@@ -135,18 +133,6 @@ local function need_string(args: { [string]: any }, key: string): string
 	return value
 end
 
-local function is_sub_agent(env: MemoryEnv?): boolean
-	return env ~= nil and type(env.run) == "table" and env.run.kind == "sub_agent"
-end
-
-local function refuse_if_sub_agent(env: MemoryEnv?, tool_name: string): ()
-	if is_sub_agent(env) then
-		error(
-			`{tool_name} is disabled in sub-agents (read-only memory access); report durable findings back to the parent run`,
-			0
-		)
-	end
-end
 
 local function parse_supersedes(raw: unknown, want_user_scope: boolean): number?
 	if raw == nil then
@@ -204,7 +190,6 @@ local function saving(
 end
 
 local function note_call(args: { [string]: any }, env: MemoryEnv, request: DistillRequest?): (string, { [string]: any })
-	refuse_if_sub_agent(env, "memory_note")
 	local text = need_string(args, "text")
 	local scopes = memory.scopes(env)
 	local scope, _, scope_err = memory.resolve(scopes, "", args.scope)
@@ -289,7 +274,6 @@ local function recall_call(args: { [string]: any }, env: MemoryEnv): (string, { 
 end
 
 local function forget_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
-	refuse_if_sub_agent(env, "memory_forget")
 	local raw_id = need_string(args, "id")
 	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
 	if scope == nil then
@@ -602,7 +586,6 @@ local plugin = heiko.plugin({
 
 		local p_budget: number = ui_settings.wake_lines(env.settings)
 		local u_budget: number = ui_settings.user_wake_lines(env.settings)
-		local can_write = not is_sub_agent(env)
 
 		local given = state.given
 		if given ~= nil then
@@ -619,7 +602,7 @@ local plugin = heiko.plugin({
 					given.user_count = u_count
 					given.had_omitted = false
 					state.given = given
-					local ctx = render.start_context(p_wake, u_wake, can_write, false)
+					local ctx = render.start_context(p_wake, u_wake, false)
 					if ctx == nil then
 						return nil
 					end
@@ -632,7 +615,7 @@ local plugin = heiko.plugin({
 			given.project_count = p_count
 			given.user_count = u_count
 			state.given = given
-			local ctx = render.start_context(p_delta, u_delta, can_write, true)
+			local ctx = render.start_context(p_delta, u_delta, true)
 			if ctx == nil then
 				return nil
 			end
@@ -647,7 +630,7 @@ local plugin = heiko.plugin({
 			or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
 		state.notes = if scopes.project ~= nil then p_count else u_count
 
-		local ctx = render.start_context(p_wake, u_wake, can_write, false)
+		local ctx = render.start_context(p_wake, u_wake, false)
 		if ctx == nil then
 			return nil
 		end
@@ -716,9 +699,6 @@ local plugin = heiko.plugin({
 			return
 		end
 		model.given = nil
-		if is_sub_agent(env) then
-			return
-		end
 		local ok, why = pcall(function()
 			distill(model, env, heiko.await(heiko.cmd.transcript()), render.FLUSH_PROMPT, "agent")
 		end)
@@ -823,7 +803,7 @@ local plugin = heiko.plugin({
 	},
 
 	run_end = function(run: RunEndEvent?, model: PluginModel, env: MemoryEnv): ()
-		if not env.settings.after_each_run or is_sub_agent(env) then
+		if not env.settings.after_each_run then
 			return
 		end
 		if env.run ~= nil and env.run.external then

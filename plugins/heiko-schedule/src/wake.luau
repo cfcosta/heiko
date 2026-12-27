@@ -15,10 +15,6 @@ wake.FURTHEST = heiko.time.FURTHEST
 -- How long a turn that did not start waits to be tried again.
 wake.RETRY = 30
 
--- Why a sub-agent's `schedule` refuses, in words for the model.
-wake.SUB_AGENTS = "A sub-agent ends and lands, so nothing would wake it: "
-	.. "say in your answer what should be looked at later, and when, for the "
-	.. "chat that started you to schedule."
 
 -- Why repeating is refused, in words for the model.
 wake.NO_REPEATS = "A chat wakes itself once: repeating is for agents. "

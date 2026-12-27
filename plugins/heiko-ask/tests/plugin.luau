@@ -1,8 +1,8 @@
 -- heiko-ask in a run: a call asks and waits on its form, the panel takes
 -- what the person picks, writes and notes, Send gives the call its
 -- answers and the model reads them with their notes; declining tells
--- the model to go on; questions asked wrongly come back with why; a
--- sub-agent has no one to ask; a run that ends, or goes on from a
+-- the model to go on; invalid questions explain the failure.
+-- A run that ends, or goes on from a
 -- history that left a call waiting, closes it; and the view shows the
 -- first call still waiting.
 local heiko = require("heiko")
@@ -119,14 +119,6 @@ t.case("questions asked wrongly come back with why, and nothing waits", function
 	t.equal(missing, "questions[0]: `header` is not a string")
 end)
 
-t.case("a sub-agent has no one to ask, and every other run does", function()
-	for _, kind in ipairs({ "chat", "sub_agent" }) do
-		local run = t.run({ kind = kind })
-		local ok, answer = try_ask(run, { questions = {} })
-		t.equal(ok, false)
-		t.equal(answer == ask.NO_ONE_TO_ASK, kind == "sub_agent", kind)
-	end
-end)
 
 t.case("a run that ends, cancelled or not, closes the call that waits", function()
 	local run = t.run({})

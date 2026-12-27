@@ -126,7 +126,7 @@ return heiko.plugin({
 	-- What the run was about, for the tick to ask from: the model is not
 	-- asked here, so the run ends as soon as it would have.
 	run_end = function(ended: RunEndEvent, _: any, env: SuggestEnv): nil
-		if not env.settings.on or env.run.kind == "sub_agent" or ended.stop == "Cancelled" then
+		if not env.settings.on or ended.stop == "Cancelled" then
 			return nil
 		end
 		local digest = suggest.digest(heiko.await(cmd.transcript()))

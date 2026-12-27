@@ -229,11 +229,6 @@ return heiko.plugin({
 			-- answering.
 			model_only = true,
 			call = function(args, model, env)
-				-- A sub-agent has no one to ask: its `ask` is there so its
-				-- tools match its caller's and it reads their prompt cache.
-				if env.run.kind == "sub_agent" then
-					error(ask.NO_ONE_TO_ASK, 0)
-				end
 				local questions, why = ask.read(args)
 				if questions == nil then
 					error(why, 0)
