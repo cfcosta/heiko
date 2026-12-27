@@ -987,6 +987,11 @@ fn final_tool_arguments_distinguish_valid_empty_from_malformed_under_any_deltas(
         _ => {
             let v = tc.draw(gs::sampled_from(vec![
                 "{scope:\"project\"}",
+                "{\"scope\":\"two\nlines\"}",
+                r#"{"scope":"\q"}"#,
+                r#"{"scope":"\udfff"}"#,
+                r#"{"scope":"a","\u0073cope":"b"}"#,
+                r#"{"scopes":[{"a":1,"a":2}]}"#,
                 "{\"scope\":}",
                 "{\"scope\":\"project\",}",
                 "{",

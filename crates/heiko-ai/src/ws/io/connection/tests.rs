@@ -124,6 +124,12 @@ fn a_bad_message_precludes_a_later_success() {
             (Message::text("{"), SocketError::InvalidFrame),
             (Message::text("[]"), SocketError::InvalidFrame),
             (Message::text("{}"), SocketError::InvalidFrame),
+            (
+                Message::text(
+                    r#"{"type":"error","\u0074ype":"response.completed"}"#,
+                ),
+                SocketError::InvalidFrame,
+            ),
             (Message::binary(vec![0; 8]), SocketError::InvalidFrame),
             (Message::text("x".repeat(513)), SocketError::MessageTooLarge),
         ] {

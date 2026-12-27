@@ -19,4 +19,5 @@ pub mod responses;
 pub mod retry;
 pub mod sse;
 pub mod time;
+mod wire_json;
 pub mod ws;

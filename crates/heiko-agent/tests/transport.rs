@@ -326,6 +326,9 @@ fn explicit_empty_arguments_execute_once_and_malformed_fields_never_execute() {
             json!(null),
             json!([]),
             json!("null"),
+            json!(r#"{"scope":"a\q"}"#),
+            json!("{\"scope\":\"a\nb\"}"),
+            json!(r#"{"scope":"a","\u0073cope":"b"}"#),
             json!({}),
         ] {
             let valid = args == "{}";

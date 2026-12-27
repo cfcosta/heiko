@@ -105,7 +105,7 @@
 //! pi's `partialJson` scratch field), but that scratch text is never
 //! exposed as the authoritative arguments: at `response.output_item.done`
 //! the *complete* text is parsed. A malformed or absent argument value
-//! is marked with `arguments_error` so even optional-argument tools can
+//! or one containing duplicate JSON fields is marked with `arguments_error` so even optional-argument tools can
 //! distinguish it from a valid empty object. Function arguments must
 //! match the active call. A changed or duplicate call identity stops
 //! the turn without dispatching its tools.
@@ -158,7 +158,6 @@ use crate::{
         Usage,
         UsageCost,
     },
-    partial_json::PartialJson,
     retry::{Class, Failure, classify},
 };
 
@@ -695,7 +694,9 @@ impl StreamProcessor {
                 },
             ) => {
                 let (arguments, arguments_error) = match item.get("arguments") {
-                    Some(Value::String(text)) => parse_final_arguments(text),
+                    Some(Value::String(text)) => {
+                        crate::wire_json::arguments(text)
+                    }
                     Some(_) => (
                         Map::new(),
                         Some(
@@ -703,7 +704,7 @@ impl StreamProcessor {
                                 .to_owned(),
                         ),
                     ),
-                    None => parse_final_arguments(&raw_args),
+                    None => crate::wire_json::arguments(&raw_args),
                 };
                 events.push(AssistantEvent::ToolCallEnd {
                     index,
@@ -977,27 +978,6 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
     }
     serde_json::to_string(&Value::Object(payload))
         .expect("a JSON object always serializes")
-}
-
-/// Parses the complete tool-call arguments text with [`PartialJson`].
-/// Returns `(map, None)` only when the input decodes as a complete JSON
-/// object (including explicit `{}`); missing, truncated, malformed, or
-/// non-object payloads return `(Map::new(), Some(diagnostic))` so dispatch
-/// rejects the call instead of invoking tools with synthetic defaults.
-fn parse_final_arguments(text: &str) -> (Map<String, Value>, Option<String>) {
-    let mut parser = PartialJson::new();
-    parser.push(text);
-    match parser.finish() {
-        Ok(Value::Object(map)) => (map, None),
-        Ok(_) => (
-            Map::new(),
-            Some("Tool call arguments must be a JSON object.".to_owned()),
-        ),
-        Err(error) => (
-            Map::new(),
-            Some(format!("Invalid tool call arguments JSON: {error}")),
-        ),
-    }
 }
 
 /// `finalizeResponse`'s usage mapping

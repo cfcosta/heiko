@@ -252,7 +252,7 @@ impl JsonEvents {
             if data.is_empty() || data == "[DONE]" {
                 continue;
             }
-            let frame: Value = serde_json::from_str(data)
+            let frame = crate::wire_json::parse(data)
                 .map_err(|_| "Malformed JSON in SSE event")?;
             if !frame.is_object() {
                 return Err("Expected an SSE event object");

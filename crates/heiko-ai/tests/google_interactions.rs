@@ -689,3 +689,25 @@ fn a_cut_after_an_invalid_step_cannot_keep_a_synthetic_tool_end() {
     assert!(acc.is_finished());
     assert_eq!(acc.cut(), None);
 }
+
+#[test]
+fn duplicate_fields_cannot_pick_which_google_arguments_are_used() {
+    for start in [
+        r#"{"event_type":"step.start","step":{"type":"function_call","name":"a","name":"b","id":"id","arguments":{}}}"#,
+        r#"{"event_type":"step.start","step":{"type":"function_call","name":"a","id":"id","arguments":{"a":[{"k":1,"\u006b":2}]}}}"#,
+    ] {
+        let raw = format!("data: {start}\n\n")
+            + &sse_frame(&json!({"event_type":"step.stop"}))
+            + &sse_frame(
+                &json!({"event_type":"interaction.completed","interaction":{"status":"requires_action"}}),
+            );
+        let mut parser = InteractionsParser::new("m", 0);
+        let mut acc = Accumulator::new();
+        for event in parser.feed(raw.as_bytes()) {
+            acc.push(event).unwrap();
+        }
+        let msg = acc.finish().unwrap();
+        assert_eq!(msg.stop_reason, StopReason::Error);
+        assert!(msg.tool_calls().next().is_none());
+    }
+}

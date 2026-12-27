@@ -374,7 +374,7 @@ fn decode(
 ) -> Result<Option<(Value, usize)>, Option<SocketError>> {
     match message {
         Some(Ok(Message::Text(text))) => {
-            let frame: Value = serde_json::from_str(&text)
+            let frame = crate::wire_json::parse(&text)
                 .map_err(|_| Some(SocketError::InvalidFrame))?;
             if !frame.get("type").is_some_and(Value::is_string) {
                 return Err(Some(SocketError::InvalidFrame));

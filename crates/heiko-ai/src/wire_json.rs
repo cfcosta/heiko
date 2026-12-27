@@ -1,0 +1,130 @@
+//! Strict JSON for inference frames and the arguments inside them.
+//!
+//! Keep serde_json's syntax, recursion limit and numeric conversions. A
+//! normal Value silently overwrites duplicate fields. On this boundary two
+//! different tools, argument values or terminal statuses must never compete
+//! for the same field. Compare decoded keys, including escaped equivalents.
+
+use std::fmt;
+
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::{Error, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value, map::Entry};
+
+pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
+    serde_json::from_str::<Unique>(text).map(|value| value.0)
+}
+
+/// A tool preview can tolerate a partial escape. Dispatch requires a whole
+/// object. Keep a distinct diagnostic so an optional-argument tool cannot
+/// interpret a parse failure as its valid no-argument invocation.
+pub(crate) fn arguments(text: &str) -> (Map<String, Value>, Option<String>) {
+    match parse(text) {
+        Ok(Value::Object(map)) => (map, None),
+        Ok(_) => (
+            Map::new(),
+            Some("Tool call arguments must be a JSON object.".to_owned()),
+        ),
+        Err(error) => (
+            Map::new(),
+            Some(format!("Invalid tool call arguments JSON: {error}")),
+        ),
+    }
+}
+
+struct Unique(Value);
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Json).map(Self)
+    }
+}
+
+struct Json;
+
+impl<'de> Visitor<'de> for Json {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value with unique object keys")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(
+        self,
+        mut fields: A,
+    ) -> Result<Value, A::Error> {
+        let mut map = Map::new();
+        while let Some(key) = fields.next_key::<String>()? {
+            let Entry::Vacant(field) = map.entry(key) else {
+                return Err(A::Error::custom("duplicate JSON field"));
+            };
+            field.insert(fields.next_value::<Unique>()?.0);
+        }
+        Ok(Value::Object(map))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(
+        self,
+        mut items: A,
+    ) -> Result<Value, A::Error> {
+        let mut array = Vec::new();
+        while let Some(Unique(item)) = items.next_element()? {
+            array.push(item);
+        }
+        Ok(Value::Array(array))
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn json_numbers_strings_and_depth_follow_serde_json() {
+        let text = r#"{"a":[-9223372036854775808,18446744073709551615,1.5,-0.0,6.02e23,null,false,{"k":"\ud83d\udc08"}]}"#;
+        assert_eq!(
+            parse(text).unwrap(),
+            serde_json::from_str::<serde_json::Value>(text).unwrap()
+        );
+        for depth in [4, 127, 128, 500] {
+            let text = "[".repeat(depth) + "0" + &"]".repeat(depth);
+            assert_eq!(
+                parse(&text).is_ok(),
+                serde_json::from_str::<serde_json::Value>(&text).is_ok()
+            );
+        }
+    }
+}

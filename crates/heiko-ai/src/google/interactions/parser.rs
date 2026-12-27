@@ -182,31 +182,13 @@ impl InteractionsParser {
                 ..
             } => {
                 let (arguments, arguments_error) =
-                    if let Some(partial_json) = partial_json {
-                        match serde_json::from_str::<Value>(&partial_json) {
-                        Ok(Value::Object(map)) => (map, None),
-                        Ok(_) => (
+                    match (partial_json, initial_args) {
+                        (Some(text), _) => crate::wire_json::arguments(&text),
+                        (None, Some(args)) => (args, None),
+                        (None, None) => (
                             Map::new(),
-                            Some(
-                                "Tool call arguments must be a JSON object."
-                                    .to_owned(),
-                            ),
+                            Some("Missing tool call arguments".to_owned()),
                         ),
-                        Err(error) => (
-                            Map::new(),
-                            Some(format!(
-                                "Invalid tool call arguments JSON: {error}"
-                            )),
-                        ),
-                    }
-                    } else {
-                        match initial_args {
-                            Some(args) => (args, None),
-                            None => (
-                                Map::new(),
-                                Some("Missing tool call arguments".to_owned()),
-                            ),
-                        }
                     };
                 out.push(AssistantEvent::ToolCallEnd {
                     index,
