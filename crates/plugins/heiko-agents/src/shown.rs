@@ -98,8 +98,10 @@ impl Trigger {
             TriggerKind::Poll(crate::Poll { source, every, .. }) => {
                 format!("{source} every {every}")
             }
-            TriggerKind::Stream { url, .. } => url.clone(),
-            TriggerKind::Mcp { server, uri } => format!("{server} {uri}"),
+            TriggerKind::Stream(stream) => stream.url.clone(),
+            TriggerKind::Mcp(crate::Resource { server, uri }) => {
+                format!("{server} {uri}")
+            }
             TriggerKind::Message => "messages from agents".to_owned(),
         }
     }
@@ -108,7 +110,7 @@ impl Trigger {
     /// for an `mcp` trigger, whether its server is watched for changes:
     /// `watching` or `not watching`.
     pub fn connection(&self) -> Option<&'static str> {
-        let watch = matches!(self.kind, TriggerKind::Mcp { .. });
+        let watch = matches!(self.kind, TriggerKind::Mcp(_));
         self.live.map(|open| match (watch, open) {
             (false, true) => "open",
             (false, false) => "closed",
@@ -123,8 +125,8 @@ impl Trigger {
             TriggerKind::Schedule { .. } => "schedule",
             TriggerKind::Command { .. } => "command",
             TriggerKind::Poll(_) => "poll",
-            TriggerKind::Stream { .. } => "stream",
-            TriggerKind::Mcp { .. } => "mcp",
+            TriggerKind::Stream(_) => "stream",
+            TriggerKind::Mcp(_) => "mcp",
             TriggerKind::Message => "message",
         }
     }

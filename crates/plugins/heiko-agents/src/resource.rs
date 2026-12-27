@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::TriggerKind;
+use crate::Resource;
 
 /// What heiko keeps of one `mcp` trigger across restarts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Watched {
     /// What it watches: a trigger that changes starts over.
-    pub kind: TriggerKind,
+    pub kind: Resource,
     /// The digest of what it read last, once it read.
     #[serde(default)]
     pub digest: Option<String>,
@@ -28,7 +28,7 @@ pub struct Watched {
 
 impl Watched {
     /// A trigger of `kind` that has not read yet.
-    pub fn new(kind: TriggerKind) -> Self {
+    pub fn new(kind: Resource) -> Self {
         Self {
             kind,
             digest: None,

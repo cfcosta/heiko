@@ -4,15 +4,13 @@
 //! drops. The connection itself is `crate::stream`'s.
 
 use super::*;
-use crate::stream::{self, Connection, Frame, Read as Reading, Streamed};
+use crate::{
+    Stream,
+    stream::{self, Connection, Frame, Read as Reading},
+};
 
 /// How long `parse` may take on one frame.
 const PARSE_LIMIT: Duration = Duration::from_secs(2);
-
-/// The streams `read`'s live version declares, by trigger.
-pub(super) fn declared(read: &Read) -> Vec<(String, TriggerKind)> {
-    watchers::declared(read, |k| matches!(k, TriggerKind::Stream { .. }))
-}
 
 impl Agents {
     /// The same agents, their streams waiting from `first` to `longest`
@@ -34,47 +32,30 @@ impl Agents {
         self.0.streams.close();
     }
 
-    /// Keeps a stream open for each one `declared` names, by agent, and
-    /// only those: one removed or changed closes, one new opens. Whether
-    /// anything changed.
-    pub(super) async fn keep_streams(
-        &self,
-        declared: Vec<(String, Vec<(String, TriggerKind)>)>,
-    ) -> bool {
-        self.keep_triggers(
-            &self.0.streams,
-            declared,
-            |kept| &mut kept.streams,
-            |s| &s.kind,
-            Streamed::new,
-            |agents, agent, trigger, kind, cancel| async move {
-                agents.run_stream(&agent, &trigger, &kind, &cancel).await;
-            },
-        )
-        .await
-    }
-
-    /// Keeps `agent`'s stream `trigger` open until `cancel`: opens it,
-    /// reads it, and opens it again when it drops.
-    async fn run_stream(
-        &self,
-        agent: &str,
-        trigger: &str,
-        kind: &TriggerKind,
-        cancel: &CancellationToken,
+    pub(super) async fn run_stream(
+        self,
+        agent: String,
+        trigger: String,
+        kind: Stream,
+        status: watchers::Status,
     ) {
-        let key = (agent.to_owned(), trigger.to_owned());
+        let (agent, trigger, kind) = (agent.as_str(), trigger.as_str(), &kind);
         let (first, longest) = self.0.streams.waits;
         let mut failures = 0;
         // How long the server asked to wait, the last time it said.
         let mut retry = None;
         loop {
-            let read = tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                read = self.read_stream(agent, trigger, kind, &mut failures, &mut retry) => read,
-            };
-            self.0.streams.mark_closed(&key);
+            let read = self
+                .read_stream(
+                    agent,
+                    trigger,
+                    kind,
+                    &status,
+                    &mut failures,
+                    &mut retry,
+                )
+                .await;
+            status.set(false);
             if let Err(error) = read {
                 failures += 1;
                 eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
@@ -94,14 +75,8 @@ impl Agents {
             // The server's `retry:` is the least it waits, within the
             // longest wait.
             let wait = stream::backoff(failures, first, longest, retry);
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                () = tokio::time::sleep(wait) => {}
-            }
+            tokio::time::sleep(wait).await;
         }
-        self.0.streams.mark_closed(&key);
-        self.0.env.refresh();
     }
 
     /// Opens `agent`'s stream `trigger` once and reads it to its end:
@@ -112,7 +87,8 @@ impl Agents {
         &self,
         agent: &str,
         trigger: &str,
-        kind: &TriggerKind,
+        kind: &Stream,
+        status: &watchers::Status,
         failures: &mut u32,
         retry: &mut Option<Duration>,
     ) -> Result<(), String> {
@@ -138,13 +114,13 @@ impl Agents {
             .await
             .map_err(|error| scrub.text(&error))?;
         *failures = 0;
-        self.0
-            .streams
-            .mark_open((agent.to_owned(), trigger.to_owned()));
+        status.set(true);
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(streamed) = kept.streams.get_mut(trigger) {
+                if let Some(streamed) = kept.streams.get_mut(trigger)
+                    && streamed.kind == *kind
+                {
                     streamed.error = None;
                 }
             })
@@ -181,7 +157,7 @@ impl Agents {
         &self,
         agent: &str,
         trigger: &str,
-        kind: &TriggerKind,
+        kind: &Stream,
         frame: Frame,
     ) -> Result<(), String> {
         let state = self

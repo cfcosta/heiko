@@ -117,9 +117,9 @@ struct Inner {
     /// sandbox here, why, and they have no command tools.
     bwrap: Result<PathBuf, String>,
     /// The streams kept open, by agent and trigger.
-    streams: watchers::WatcherPool,
+    streams: watchers::WatcherPool<crate::Stream>,
     /// The MCP resources watched, by agent and trigger.
-    resources: watchers::WatcherPool,
+    resources: watchers::WatcherPool<crate::Resource>,
     shutdown: CancellationToken,
     ticking: Jobs<String>,
 }
@@ -380,10 +380,10 @@ impl Agents {
             let mut tasks = self.0.tasks.lock().await;
             while tasks.try_join_next().is_some() {}
         }
-        let (mut streams, mut watches) = (Vec::new(), Vec::new());
-        for (name, read) in self.0.registry.agents().await {
-            streams.push((name.clone(), streams::declared(&read)));
-            watches.push((name.clone(), resources::declared(&read)));
+        let roster = self.0.registry.agents().await;
+        self.0.streams.retain_agents(&roster);
+        self.0.resources.retain_agents(&roster);
+        for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {
                 match agents.tick_agent(&name, &read, now).await {
@@ -393,8 +393,6 @@ impl Agents {
                 }
             });
         }
-        changed |= self.keep_streams(streams).await;
-        changed |= self.keep_watches(watches).await;
         if changed {
             self.0.env.refresh();
         }
@@ -408,6 +406,45 @@ impl Agents {
     ) -> anyhow::Result<bool> {
         let mut changed = self.fire_schedules(name, read, now).await?;
         changed |= self.start_polls(name, read, now).await?;
+        let mut streams = BTreeMap::new();
+        let mut resources = BTreeMap::new();
+        for trigger in read.live.iter().flat_map(|live| &live.declared.triggers)
+        {
+            match &trigger.kind {
+                TriggerKind::Stream(stream) => {
+                    streams.insert(trigger.name.clone(), stream.clone());
+                }
+                TriggerKind::Mcp(resource) => {
+                    resources.insert(trigger.name.clone(), resource.clone());
+                }
+                _ => {}
+            }
+        }
+        self.0
+            .store
+            .update(name, |kept| {
+                watchers::sync(
+                    &mut kept.streams,
+                    &streams,
+                    |s| &s.kind,
+                    crate::stream::Streamed::new,
+                );
+                watchers::sync(
+                    &mut kept.resources,
+                    &resources,
+                    |w| &w.kind,
+                    crate::resource::Watched::new,
+                );
+            })
+            .await?;
+        changed |=
+            self.0
+                .streams
+                .reconcile(self, name, streams, Self::run_stream);
+        changed |=
+            self.0
+                .resources
+                .reconcile(self, name, resources, Self::run_watch);
         let counted =
             self.0.used.lock().expect("not poisoned").get(name).copied();
         if counted.is_none_or(|(_, at)| now.saturating_sub(at) >= USE_FOR) {
@@ -822,8 +859,8 @@ impl Agents {
         let now = self.0.clock.now();
         let day = clock::day(self.0.clock.as_ref(), now);
         let conversations = self.0.env.conversations();
-        let open = self.0.streams.open().await;
-        let watching = self.0.resources.open().await;
+        let open = self.0.streams.open();
+        let watching = self.0.resources.open();
         let policy = self.policy();
         let live_models = self.live_models();
         let mut agents = Vec::new();
@@ -941,8 +978,8 @@ impl Agents {
                                 .and_then(|watched| watched.error.clone())
                         }),
                     live: match declared.kind {
-                        TriggerKind::Stream { .. } => Some(&open),
-                        TriggerKind::Mcp { .. } => Some(&watching),
+                        TriggerKind::Stream(_) => Some(&open),
+                        TriggerKind::Mcp(_) => Some(&watching),
                         _ => None,
                     }
                     .map(|open| {

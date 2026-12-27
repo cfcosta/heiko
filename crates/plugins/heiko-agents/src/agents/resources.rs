@@ -11,15 +11,7 @@ use std::path::Path;
 use heiko_ui_plugin::WatchError;
 
 use super::*;
-use crate::{
-    resource::{self, Watched},
-    stream,
-};
-
-/// The `mcp` triggers `read`'s live version declares, by trigger.
-pub(super) fn declared(read: &Read) -> Vec<(String, TriggerKind)> {
-    watchers::declared(read, |k| matches!(k, TriggerKind::Mcp { .. }))
-}
+use crate::{Resource, resource, stream};
 
 impl Agents {
     /// The same agents, their watches waiting from `first` to `longest`
@@ -41,48 +33,21 @@ impl Agents {
         self.0.resources.close();
     }
 
-    /// Keeps a watch on each resource `declared` names, by agent, and
-    /// only those: one removed or changed stops, one new starts.
-    /// Whether anything changed.
-    pub(super) async fn keep_watches(
-        &self,
-        declared: Vec<(String, Vec<(String, TriggerKind)>)>,
-    ) -> bool {
-        self.keep_triggers(
-            &self.0.resources,
-            declared,
-            |kept| &mut kept.resources,
-            |w| &w.kind,
-            Watched::new,
-            |agents, agent, trigger, kind, cancel| async move {
-                agents.run_watch(&agent, &trigger, &kind, &cancel).await;
-            },
-        )
-        .await
-    }
-
-    /// Watches `agent`'s resource `trigger` until `cancel`: watches it,
-    /// and watches again when the watch ends.
-    async fn run_watch(
-        &self,
-        agent: &str,
-        trigger: &str,
-        kind: &TriggerKind,
-        cancel: &CancellationToken,
+    pub(super) async fn run_watch(
+        self,
+        agent: String,
+        trigger: String,
+        kind: Resource,
+        status: watchers::Status,
     ) {
-        let TriggerKind::Mcp { server, uri } = kind else {
-            return;
-        };
-        let key = (agent.to_owned(), trigger.to_owned());
+        let (agent, trigger, kind) = (agent.as_str(), trigger.as_str(), &kind);
         let (first, longest) = self.0.resources.waits;
         let mut failures = 0;
         loop {
-            let watched = tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                watched = self.watch_once(agent, trigger, kind, server, uri, &mut failures) => watched,
-            };
-            self.0.resources.mark_closed(&key);
+            let watched = self
+                .watch_once(agent, trigger, kind, &status, &mut failures)
+                .await;
+            status.set(false);
             // A server that cannot subscribe will not soon learn to: it
             // tries again when its connection changes, or after the
             // longest wait.
@@ -114,20 +79,16 @@ impl Agents {
             let checkout = self.0.root.join(agent);
             let changed = async {
                 if unsupported {
-                    self.0.env.server_changed(&checkout, server).await;
+                    self.0.env.server_changed(&checkout, &kind.server).await;
                 } else {
                     std::future::pending::<()>().await;
                 }
             };
             tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
                 () = tokio::time::sleep(wait) => {}
                 () = changed => {}
             }
         }
-        self.0.resources.mark_closed(&key);
-        self.0.env.refresh();
     }
 
     /// Watches `agent`'s resource `trigger` once, until the watch ends:
@@ -137,22 +98,24 @@ impl Agents {
         &self,
         agent: &str,
         trigger: &str,
-        kind: &TriggerKind,
-        server: &str,
-        uri: &str,
+        kind: &Resource,
+        status: &watchers::Status,
         failures: &mut u32,
     ) -> Result<(), WatchError> {
         let checkout = self.0.root.join(agent);
-        let mut watch =
-            self.0.env.watch_resource(&checkout, server, uri).await?;
+        let mut watch = self
+            .0
+            .env
+            .watch_resource(&checkout, &kind.server, &kind.uri)
+            .await?;
         *failures = 0;
-        self.0
-            .resources
-            .mark_open((agent.to_owned(), trigger.to_owned()));
+        status.set(true);
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(watched) = kept.resources.get_mut(trigger) {
+                if let Some(watched) = kept.resources.get_mut(trigger)
+                    && watched.kind == *kind
+                {
                     watched.error = None;
                 }
             })
@@ -160,11 +123,9 @@ impl Agents {
             .map_err(|e| WatchError::Failed(format!("{e:#}")))?;
         self.0.env.refresh();
         // What changed while it did not watch fires now.
-        self.read_watched(agent, trigger, kind, &checkout, server, uri)
-            .await?;
+        self.read_watched(agent, trigger, kind, &checkout).await?;
         while watch.changed().await {
-            self.read_watched(agent, trigger, kind, &checkout, server, uri)
-                .await?;
+            self.read_watched(agent, trigger, kind, &checkout).await?;
         }
         Ok(())
     }
@@ -177,12 +138,14 @@ impl Agents {
         &self,
         agent: &str,
         trigger: &str,
-        kind: &TriggerKind,
+        kind: &Resource,
         checkout: &Path,
-        server: &str,
-        uri: &str,
     ) -> Result<(), WatchError> {
-        let read = self.0.env.read_resource(checkout, server, uri).await;
+        let read = self
+            .0
+            .env
+            .read_resource(checkout, &kind.server, &kind.uri)
+            .await;
         let now = self.0.clock.now();
         self.0
             .store
@@ -211,7 +174,7 @@ impl Agents {
                 {
                     return;
                 }
-                let id = resource::event_id(uri, &digest);
+                let id = resource::event_id(&kind.uri, &digest);
                 kept.enqueue(Event {
                     trigger: trigger.to_owned(),
                     kind: Kind::Mcp,

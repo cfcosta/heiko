@@ -197,6 +197,24 @@ pub struct Poll {
     pub poll: PollSource,
 }
 
+/// A stream declaration and the credentials to resolve when it opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stream {
+    pub url: String,
+    #[serde(default)]
+    pub via: StreamVia,
+    /// Sent as it opens. Secrets are markers (`{ "$secret": name }`).
+    pub headers: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub server: String,
+    pub uri: String,
+}
+
 /// What wakes an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -214,16 +232,9 @@ pub enum TriggerKind {
     Poll(Poll),
     /// A stream it keeps open: server-sent events or a websocket. Its
     /// `parse` turns each frame into an event, or into nothing.
-    Stream {
-        url: String,
-        #[serde(default)]
-        via: StreamVia,
-        /// Sent as it opens, its secrets as markers
-        /// (`{ "$secret": name }`).
-        headers: Option<serde_json::Value>,
-    },
+    Stream(Stream),
     /// An MCP server's resource, through `resources/subscribe`.
-    Mcp { server: String, uri: String },
+    Mcp(Resource),
     /// Another agent's messages.
     Message,
 }

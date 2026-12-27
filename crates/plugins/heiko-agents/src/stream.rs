@@ -36,7 +36,7 @@ use tokio_tungstenite::{
     },
 };
 
-use crate::{StreamVia, TriggerKind};
+use crate::{Stream, StreamVia};
 
 /// The longest frame `parse` reads; a longer one is dropped.
 pub const MAX_FRAME: usize = 256 * 1024;
@@ -61,7 +61,7 @@ const MAX_MESSAGE: usize = 4 * MAX_FRAME;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Streamed {
     /// What it reads: a stream that changes starts over.
-    pub kind: TriggerKind,
+    pub kind: Stream,
     /// The id the server last gave, sent as `Last-Event-ID` when it
     /// opens again.
     #[serde(default)]
@@ -83,7 +83,7 @@ fn empty() -> Value {
 
 impl Streamed {
     /// A stream of `kind` not opened yet.
-    pub fn new(kind: TriggerKind) -> Self {
+    pub fn new(kind: Stream) -> Self {
         Self {
             kind,
             last_id: None,
@@ -212,13 +212,11 @@ impl Connection {
     /// `secrets`; server-sent events send `last_id` as `Last-Event-ID`.
     /// Errors are not scrubbed: the caller scrubs them.
     pub async fn open(
-        kind: &TriggerKind,
+        kind: &Stream,
         secrets: &BTreeMap<String, String>,
         last_id: Option<String>,
     ) -> Result<Self, String> {
-        let TriggerKind::Stream { url, via, headers } = kind else {
-            return Err("this trigger is not a stream".into());
-        };
+        let Stream { url, via, headers } = kind;
         let headers = http::stream_headers(headers.as_ref(), secrets)?;
         let url = reqwest::Url::parse(url)
             .map_err(|error| format!("`{url}` is not a URL: {error}"))?;
