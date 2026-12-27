@@ -10,7 +10,6 @@
 
 use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
-use heiko_store::Entry;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools::{
     path::Root,
@@ -83,9 +82,10 @@ fn a_run_uses_every_tool() {
     );
 
     let results: Vec<(String, bool, String)> = entries
+        .into_messages()
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message(Message::ToolResult(result)) => {
+            Message::ToolResult(result) => {
                 let text = result
                     .content
                     .iter()

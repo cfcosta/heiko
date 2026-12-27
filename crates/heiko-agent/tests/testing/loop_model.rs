@@ -678,7 +678,10 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<Vec<(String, f64)>> {
         self.track(self.inner.plugin_spend(since)).await
     }
-    async fn transcript(&self, run: &str) -> heiko_store::Result<Vec<Entry>> {
+    async fn transcript(
+        &self,
+        run: &str,
+    ) -> heiko_store::Result<heiko_store::Transcript> {
         self.track(self.inner.transcript(run)).await
     }
     async fn first_prompt(
@@ -1438,12 +1441,7 @@ impl Machine {
         self.rt
             .block_on(self.store.inner.transcript(&self.run.0))
             .unwrap()
-            .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::Message(message) => Some(message),
-                _ => None,
-            })
-            .collect()
+            .into_messages()
     }
 
     /// The events of the run's current start.

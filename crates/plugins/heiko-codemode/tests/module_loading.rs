@@ -22,7 +22,6 @@ use heiko_codemode::{
     run,
     workspace_modules::{MAX_MODULE_BYTES, WorkspaceModules},
 };
-use heiko_store::Entry;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -390,13 +389,14 @@ fn codemode_plugin_loads_workspace_modules_end_to_end() {
             .transcript(&outcome.run.0)
             .await
             .unwrap()
+            .into_messages()
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Message(Message::ToolResult(ToolResultMessage {
+                Message::ToolResult(ToolResultMessage {
                     content,
                     is_error,
                     ..
-                })) => Some((content, is_error)),
+                }) => Some((content, is_error)),
                 _ => None,
             })
             .expect("tool result");

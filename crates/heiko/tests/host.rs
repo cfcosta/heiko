@@ -1880,7 +1880,6 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 /// completes sequentially with one accepted input and stream per message.
 fn assert_sequential_say_burst(messages: &[String]) {
     use heiko_ai::message::Message;
-    use heiko_store::Entry;
     use heiko_ui::host::HostOut;
     use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
 
@@ -1970,7 +1969,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
     let user_texts: Vec<String> = entries
         .iter()
         .filter_map(|e| match e {
-            Entry::Message(Message::User(user)) => {
+            Message::User(user) => {
                 Some(heiko_ui_state::view::user_words(&user.content))
             }
             _ => None,

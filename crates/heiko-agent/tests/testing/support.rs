@@ -11,20 +11,11 @@ use heiko_agent::{
     limits::Limits,
 };
 use heiko_ai::message::{AssistantBlock, Message, StopReason, Usage};
-use heiko_store::{Entry, Store};
+use heiko_store::Store;
 
 /// The run's stored transcript, as messages.
 pub async fn stored(store: &Store, run: &str) -> Vec<Message> {
-    store
-        .transcript(run)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|entry| match entry {
-            Entry::Message(message) => message,
-            other => panic!("only messages in these runs: {other:?}"),
-        })
-        .collect()
+    store.transcript(run).await.unwrap().into_messages()
 }
 
 /// Checks `RunStart (TurnStart … TurnEnd)* RunEnd` with increasing turn

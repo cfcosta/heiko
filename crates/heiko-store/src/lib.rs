@@ -8,8 +8,10 @@
 use std::{error::Error, fmt::Debug, sync::Arc};
 
 use async_trait::async_trait;
+mod transcript;
 pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
+pub use transcript::{LastEdit, MessageId, Positions, Revision, Transcript};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -319,7 +321,7 @@ pub trait Backend: Debug + Send + Sync {
 
     /// The effective model input after context rewrites. Includes the
     /// latest rewrite marker and excludes private plugin records.
-    async fn transcript(&self, run: &str) -> Result<Vec<Entry>>;
+    async fn transcript(&self, run: &str) -> Result<Transcript>;
 
     /// The original first user message, including after compaction.
     async fn first_prompt(&self, run: &str) -> Result<Option<UserMessage>>;

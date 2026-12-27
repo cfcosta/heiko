@@ -33,7 +33,7 @@ use heiko_codemode::{
     store::Snapshot,
 };
 use heiko_decide::Decider;
-use heiko_store::{Entry, Store};
+use heiko_store::Store;
 use heiko_testing::scripted::TurnBuilder;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -302,9 +302,10 @@ pub async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
         .transcript(run)
         .await
         .unwrap()
+        .into_messages()
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message(Message::ToolResult(result)) => Some(result),
+            Message::ToolResult(result) => Some(result),
             _ => None,
         })
         .collect()

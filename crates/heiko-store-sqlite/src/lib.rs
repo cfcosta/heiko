@@ -10,7 +10,6 @@ pub mod plugin;
 
 use std::{
     borrow::Cow,
-    mem,
     path::Path,
     str::FromStr,
     sync::{
@@ -31,10 +30,10 @@ use heiko_store::{
     Result,
     ResumePoint,
     RunRecord,
-    Slot,
     Store,
     StoreError,
     Table,
+    Transcript,
     TurnUsage,
 };
 #[cfg(feature = "plugin")]
@@ -434,12 +433,7 @@ impl SqliteStore {
                         row.kind
                     ))),
                 });
-        let entries = entries.collect::<Result<Vec<_>>>()?;
-        if records {
-            Ok(entries)
-        } else {
-            rewritten(entries)
-        }
+        entries.collect()
     }
 }
 
@@ -583,8 +577,8 @@ impl Backend for SqliteStore {
         Ok(rows.into_iter().map(|row| (row.plugin, row.usd)).collect())
     }
 
-    async fn transcript(&self, run: &str) -> Result<Vec<Entry>> {
-        self.entries(run, false).await
+    async fn transcript(&self, run: &str) -> Result<Transcript> {
+        Transcript::replay(self.entries(run, false).await?)
     }
 
     async fn first_prompt(
@@ -886,35 +880,4 @@ impl RunRow {
             created_at: self.created_at,
         })
     }
-}
-
-/// Apply each edit in a single forward pass. Advancing the source
-/// consumes a retained message so no edit can reuse or reorder it.
-fn rewritten(entries: Vec<Entry>) -> Result<Vec<Entry>> {
-    let mut latest = None;
-    let mut messages = Vec::new();
-    for entry in entries {
-        match entry {
-            Entry::Context { ref edit, .. } => {
-                let mut before = mem::take(&mut messages).into_iter();
-                let mut first = 0;
-                for slot in &edit.slots {
-                    messages.push(match slot {
-                        Slot::Keep(i) => {
-                            let entry = i.checked_sub(first)
-                                .and_then(|skip|before.nth(skip))
-                                .ok_or_else(||StoreError::CorruptHistory(format!("rewrite cannot keep message {i} starting at {first}")))?;
-                            first=*i+1;
-                            entry
-                        }
-                        Slot::Insert(message) => Entry::Message((**message).clone()),
-                    });
-                }
-                latest = Some(entry);
-            }
-            Entry::Message(_) => messages.push(entry),
-            Entry::Plugin { .. } => {}
-        }
-    }
-    Ok(latest.into_iter().chain(messages).collect())
 }

@@ -586,8 +586,8 @@ impl Resumed {
         if record.completion.is_none() {
             return Err(StoreError::StillRunning(id.0.to_string()).into());
         }
-        let (mut history, last_rewrite) =
-            messages(store.transcript(&id.0).await?)?;
+        let (mut history, _, last_rewrite) =
+            store.transcript(&id.0).await?.into_parts();
         keep_own_reasoning(&mut history, &request.model);
         let shared = agent.run_shared(id.clone(), store, cancel.clone());
         let mut plan = RunPlan::new(
@@ -605,8 +605,8 @@ impl Resumed {
             plan.set_last_rewrite(
                 last_rewrite
                     .as_ref()
-                    .filter(|(by, _)| by == plugin.name())
-                    .map(|(_, details)| details.clone()),
+                    .filter(|edit| edit.plugin == plugin.name())
+                    .map(|edit| edit.details.clone()),
             );
             let started =
                 plugin.start_idle(&plan, &ctx).await.map_err(|error| {
@@ -816,13 +816,13 @@ async fn run_task(
         }
     };
     let shared = agent.run_shared(id.clone(), &store, cancel.clone());
-    let (mut history, last_rewrite) = if resumed {
-        match store.transcript(&id.0).await.and_then(messages) {
-            Ok(loaded) => loaded,
+    let (mut history, _, last_rewrite) = if resumed {
+        match store.transcript(&id.0).await {
+            Ok(loaded) => loaded.into_parts(),
             Err(error) => return Err(record.fail(error.into()).await),
         }
     } else {
-        (Vec::new(), None)
+        Default::default()
     };
     keep_own_reasoning(&mut history, &agent.0.model);
     let mut plan = RunPlan::new(
@@ -852,8 +852,8 @@ async fn run_task(
         plan.set_last_rewrite(
             last_rewrite
                 .as_ref()
-                .filter(|(by, _)| by == plugin.name())
-                .map(|(_, details)| details.clone()),
+                .filter(|edit| edit.plugin == plugin.name())
+                .map(|edit| edit.details.clone()),
         );
         match plugin.start(&mut plan, &ctx).await {
             Ok(run) => plugins.push(ActivePlugin { run, ctx }),
@@ -1084,33 +1084,6 @@ fn keep_own_reasoning(messages: &mut [Message], model: &str) {
                 .retain(|block| !matches!(block, AssistantBlock::Thinking(_)));
         }
     }
-}
-
-/// The latest context rewrite in a transcript: the plugin that made it,
-/// and its details.
-type LatestRewrite = (String, Value);
-
-/// The messages of a stored transcript, and the latest context rewrite
-/// in it, if any: the plugin that made it, and its details.
-///
-/// A context entry is followed by the messages it rewrote the transcript
-/// to.
-fn messages(
-    entries: Vec<Entry>,
-) -> Result<(Vec<Message>, Option<LatestRewrite>), StoreError> {
-    let mut rewrite = None;
-    let mut messages = Vec::with_capacity(entries.len());
-    for entry in entries {
-        match entry {
-            Entry::Message(message) => messages.push(message),
-            Entry::Context { plugin, edit } => {
-                rewrite = Some((plugin, edit.details));
-            }
-            // `Store::transcript` leaves plugin records out.
-            Entry::Plugin { .. } => {}
-        }
-    }
-    Ok((messages, rewrite))
 }
 
 /// One execution of an agent.

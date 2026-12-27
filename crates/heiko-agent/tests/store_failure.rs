@@ -28,7 +28,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
-use heiko_store::{Completion, Entry};
+use heiko_store::Completion;
 use heiko_testing::{
     block_on_io,
     scripted::ScriptedModel,
@@ -120,13 +120,7 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
 
         execute(&path, "ALTER TABLE broken RENAME TO messages").await;
         let entries = store.transcript(&id.0).await.unwrap();
-        let roles: Vec<&str> = entries
-            .iter()
-            .map(|e| match e {
-                Entry::Message(message) => message.role(),
-                other => panic!("only messages here: {other:?}"),
-            })
-            .collect();
+        let roles: Vec<&str> = entries.iter().map(Message::role).collect();
         let mut expected = vec!["user"];
         for &width in &widths {
             expected.push("assistant");
@@ -139,7 +133,7 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
         let input: u64 = entries
             .iter()
             .filter_map(|e| match e {
-                Entry::Message(Message::Assistant(reply)) => Some(
+                Message::Assistant(reply) => Some(
                     reply.usage.input
                         + reply.usage.cache_read
                         + reply.usage.cache_write,
@@ -222,17 +216,11 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
 /// Verifies that stored message roles form whole turns (user, then
 /// assistant + expected toolResult count per turn) and returns the number
 /// of stored assistant turns.
-fn assert_whole_turns(entries: &[Entry], tool_widths: &[usize]) -> usize {
+fn assert_whole_turns(entries: &[Message], tool_widths: &[usize]) -> usize {
     if entries.is_empty() {
         return 0;
     }
-    let roles: Vec<&str> = entries
-        .iter()
-        .map(|e| match e {
-            Entry::Message(message) => message.role(),
-            other => panic!("unexpected non-message entry: {other:?}"),
-        })
-        .collect();
+    let roles: Vec<&str> = entries.iter().map(Message::role).collect();
     assert_eq!(
         roles[0], "user",
         "transcript must start with user: {roles:?}"

@@ -278,7 +278,7 @@ impl Backend for FaultyStore {
         self.inner.plugin_spend(since).await
     }
 
-    async fn transcript(&self, run: &str) -> Result<Vec<Entry>> {
+    async fn transcript(&self, run: &str) -> Result<heiko_store::Transcript> {
         self.check(StoreOp::Transcript)?;
         self.inner.transcript(run).await
     }

@@ -235,7 +235,10 @@ impl Backend for FusedStore {
         self.inner.plugin_spend(since).await
     }
 
-    async fn transcript(&self, run: &str) -> heiko_store::Result<Vec<Entry>> {
+    async fn transcript(
+        &self,
+        run: &str,
+    ) -> heiko_store::Result<heiko_store::Transcript> {
         self.inner.transcript(run).await
     }
 
@@ -928,13 +931,7 @@ impl Life {
     fn failed_tools(&self, run: &RunId, text: &str) -> Vec<String> {
         let transcript =
             self.host.block_on(self.raw.transcript(&run.0)).unwrap();
-        let messages: Vec<Message> = transcript
-            .iter()
-            .filter_map(|entry| match entry {
-                Entry::Message(message) => Some(message.clone()),
-                _ => None,
-            })
-            .collect();
+        let messages = transcript.into_messages();
         // Plugins may hold the turn's stop with messages of their own.
         let last = messages
             .iter()

@@ -440,29 +440,17 @@ async fn record(store: &heiko_store::Store, id: &str) -> Value {
 /// Every entry the store keeps of the run `id`'s transcript, in order: a
 /// message, or a rewrite with the plugin that stored it and its stats.
 async fn transcript(store: &heiko_store::Store, id: &str) -> Value {
-    store
-        .transcript(id)
-        .await
-        .unwrap_or_default()
-        .iter()
-        .map(|entry| match entry {
-            heiko_store::Entry::Context {plugin, edit} => json!({
-                "kind": "context",
-                "plugin": plugin,
-                "body": edit.details,
-                "trigger": edit.trigger,
-            }),
-            heiko_store::Entry::Plugin { plugin, body } => json!({
-                "kind": "plugin",
-                "plugin": plugin,
-                "body": serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
-            }),
-            heiko_store::Entry::Message(message) => json!({
-                "kind": "message",
-                "role": message.role(),
-                "message": message,
-            }),
-        })
+    let view = store.transcript(id).await.unwrap_or_default();
+    let latest=view.latest().map(|edit|json!({
+        "kind":"context","plugin":edit.plugin,"body":edit.details,"trigger":edit.trigger
+    }));
+    latest
+        .into_iter()
+        .chain(view.iter().map(|message| {
+            json!({
+                "kind":"message","role":message.role(),"message":message
+            })
+        }))
         .collect()
 }
 
@@ -490,19 +478,8 @@ async fn stored(
     store: &heiko_store::Store,
     id: &str,
 ) {
-    let rewrites: Vec<Value> = store
-        .transcript(id)
-        .await
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|entry| match entry {
-            heiko_store::Entry::Context { edit, .. } => {
-                let body=&edit.details;
-                Some(json!({ "plugin": body["plugin"], "details": body["details"] }))
-            }
-            _ => None,
-        })
-        .collect();
+    let rewrites: Vec<Value> = store.transcript(id).await.unwrap_or_default().latest().into_iter()
+        .map(|edit| json!({"plugin":edit.details["plugin"],"details":edit.details["details"]})).collect();
     let records: Vec<crate::Record> = store
         .records(id, crate::NAME)
         .await

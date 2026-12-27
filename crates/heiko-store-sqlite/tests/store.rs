@@ -29,8 +29,12 @@ use heiko_store::{
     Completion,
     ContextEdit,
     Entry,
+    LastEdit,
+    Message,
+    MessageId,
     NewRun,
     PluginCost,
+    Revision,
     Slot,
     Store,
     StoreError,
@@ -68,6 +72,12 @@ struct Model {
     outside: Vec<(&'static str, u64, f64)>,
 }
 
+#[derive(Debug, PartialEq)]
+struct View {
+    latest: Option<LastEdit>,
+    messages: Vec<(MessageId, Message)>,
+    revision: Revision,
+}
 impl Model {
     /// Sessions last written to first,
     /// and by id, highest first, among those written to at once.
@@ -110,14 +120,21 @@ impl Model {
     }
 
     /// Reference model using random access and a separate order check.
-    fn transcript(&self, run: &str) -> Option<Vec<Entry>> {
+    fn transcript(&self, run: &str) -> Option<View> {
         let mut latest = None;
-        let mut current = Vec::<Entry>::new();
+        let mut current = Vec::<(MessageId, Message)>::new();
+        let mut issued = 0;
+        let mut revision = 0;
         for entry in &self.runs[run].own {
             match entry {
                 Entry::Plugin { .. } => continue,
-                Entry::Message(_) => current.push(entry.clone()),
-                Entry::Context { edit, .. } => {
+                Entry::Message(message) => {
+                    issued += 1;
+                    revision += 1;
+                    current.push((MessageId(issued), message.clone()));
+                }
+                Entry::Context { plugin, edit } => {
+                    revision += 1;
                     let kept = edit
                         .slots
                         .iter()
@@ -134,16 +151,25 @@ impl Model {
                         next.push(match slot {
                             Slot::Keep(i) => current.get(*i)?.clone(),
                             Slot::Insert(message) => {
-                                Entry::Message((**message).clone())
+                                issued += 1;
+                                (MessageId(issued), (**message).clone())
                             }
                         });
                     }
                     current = next;
-                    latest = Some(entry.clone());
+                    latest = Some(LastEdit {
+                        plugin: plugin.clone(),
+                        details: edit.details.clone(),
+                        trigger: edit.trigger,
+                    });
                 }
             }
         }
-        Some(latest.into_iter().chain(current).collect())
+        Some(View {
+            latest,
+            messages: current,
+            revision: Revision(revision),
+        })
     }
 
     fn records(&self, run: &str, plugin: &str) -> Vec<String> {
@@ -829,11 +855,21 @@ impl StoreMachine {
         assert_eq!(store.run("run_missing").await.unwrap(), None);
         assert_eq!(
             store.transcript("run_missing").await.unwrap(),
-            Vec::<Entry>::new()
+            heiko_store::Transcript::default()
         );
         for (id, m) in &model.runs {
             assert_eq!(
-                store.transcript(id).await.ok(),
+                store.transcript(id).await.ok().map(|view| View {
+                    latest: view.latest().cloned(),
+                    messages: view
+                        .positions()
+                        .ids()
+                        .iter()
+                        .copied()
+                        .zip(view.iter().cloned())
+                        .collect(),
+                    revision: view.positions().revision(),
+                }),
                 model.transcript(id),
                 "transcript of {id}"
             );

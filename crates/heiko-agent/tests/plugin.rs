@@ -891,13 +891,16 @@ fn a_rewrite_replaces_the_transcript() {
         assert!(rewritten[0].2 < rewritten[0].1, "{rewritten:?}");
 
         let entries = store.transcript(&outcome.run.0).await.unwrap();
-        let heiko_store::Entry::Context {
-            plugin,
-            edit: stats,
-        } = &entries[0]
-        else {
-            panic!("{entries:?}");
-        };
+        let timeline = store.timeline(&outcome.run.0).await.unwrap();
+        let (plugin, stats) = timeline
+            .iter()
+            .find_map(|entry| match entry {
+                heiko_store::Entry::Context { plugin, edit } => {
+                    Some((plugin, edit))
+                }
+                _ => None,
+            })
+            .unwrap();
         // What it did is stored, as the event said it.
         assert_eq!(
             (
@@ -909,11 +912,14 @@ fn a_rewrite_replaces_the_transcript() {
         );
         assert_eq!(plugin, "pruner");
         assert_eq!(stats.details, json!({"pruned_at": 4}));
-        assert_eq!(entries.len(), 3, "context, kept message, answer");
+        assert_eq!(entries.len(), 2, "kept message and answer");
+        assert_eq!(
+            entries.positions().ids(),
+            &[heiko_store::MessageId(4), heiko_store::MessageId(5)]
+        );
         // It keeps the steered message by reference, not by a copy: the
         // run stores it once.
         assert_eq!(stats.slots, &[heiko_store::Slot::Keep(3)]);
-        let timeline = store.timeline(&outcome.run.0).await.unwrap();
         let steered = timeline
             .iter()
             .filter(|entry| {
@@ -967,11 +973,7 @@ fn a_bad_rewrite_is_rejected() {
             ]
         );
         let entries = store.transcript(&outcome.run.0).await.unwrap();
-        assert!(
-            entries
-                .iter()
-                .all(|e| matches!(e, heiko_store::Entry::Message(_)))
-        );
+        assert!(entries.latest().is_none());
     });
 }
 
@@ -1650,13 +1652,7 @@ fn plugins_see_what_a_run_inherits() {
         agent.run("elsewhere", &store).await.unwrap();
         agent.resume(&first.run).run("again", &store).await.unwrap();
         let transcript = store.transcript(&first.run.0).await.unwrap();
-        let messages: Vec<heiko_ai::message::Message> = transcript
-            .into_iter()
-            .filter_map(|entry| match entry {
-                heiko_store::Entry::Message(message) => Some(message),
-                _ => None,
-            })
-            .collect();
+        let messages = transcript.into_messages();
         // What the resumed run inherited: the first run's
         // two messages, before the resumed run added its own.
         let expected =
@@ -1969,10 +1965,7 @@ fn run_with_image_editor(
             .await
             .unwrap();
         let transcript = store.transcript(&outcome.run.0).await.unwrap();
-        let first: Message = match transcript.first() {
-            Some(heiko_store::Entry::Message(message)) => message.clone(),
-            other => panic!("expected first user message, got {other:?}"),
-        };
+        let first = transcript.first().unwrap().clone();
         let sent: Vec<String> = match first {
             Message::User(user) => match user.content {
                 UserContent::Text(_) => Vec::new(),

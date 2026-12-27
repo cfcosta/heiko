@@ -122,11 +122,8 @@ fn model_edit_syncs_via_context_rewritten_and_keeps_lossless_store() {
             "append-only timeline must preserve original lossless history"
         );
         let entries = store.transcript(&outcome.run.0).await.unwrap();
-        let has_model_context = entries.iter().any(|entry| match entry {
-            Entry::Context { plugin, edit } => {
-                plugin == PLUGIN_NAME && edit.trigger == Trigger::Model
-            }
-            _ => false,
+        let has_model_context = entries.latest().is_some_and(|edit| {
+            edit.plugin == PLUGIN_NAME && edit.trigger == Trigger::Model
         });
         assert!(
             has_model_context,
@@ -274,11 +271,9 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
 
         // Verify the Context rewrite details also record the archive handle.
         let entries = store.transcript(&outcome.run.0).await.unwrap();
-        let has_handle_in_details = entries.iter().any(|entry| match entry {
-            Entry::Context { plugin, edit } if plugin == PLUGIN_NAME => {
-                edit.details.to_string().contains(&handle.handle)
-            }
-            _ => false,
+        let has_handle_in_details = entries.latest().is_some_and(|edit| {
+            edit.plugin == PLUGIN_NAME
+                && edit.details.to_string().contains(&handle.handle)
         });
         assert!(
             has_handle_in_details,
@@ -340,7 +335,7 @@ fn early_mirror_edit_surfaces_re_prefill_in_next_turn_meter() {
         let meters: Vec<String> = entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Message(Message::ToolResult(tr)) => tr.meter.clone(),
+                Message::ToolResult(tr) => tr.meter.clone(),
                 _ => None,
             })
             .collect();
