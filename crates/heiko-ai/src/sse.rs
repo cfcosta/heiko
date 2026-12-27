@@ -129,7 +129,9 @@ impl SseDecoder {
     // One event at a time so a terminal can stop parsing a large HTTP chunk.
     // Feed readers recover at a blank line. Inference fails immediately,
     // including when the peer never sends another line ending.
-    #[inline]
+    // Keep this and JsonEvents::next inline together. On fragmented
+    // streams most calls just extend a partial line and return None.
+    #[inline(always)]
     fn next_frame(
         &mut self,
         bytes: &mut &[u8],
@@ -279,7 +281,7 @@ impl JsonEvents {
         Self(SseDecoder::with_limit(None, 16 * 1024 * 1024))
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn next(
         &mut self,
         bytes: &mut &[u8],
