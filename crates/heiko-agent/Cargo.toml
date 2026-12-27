@@ -26,6 +26,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 tokio-util.workspace = true
 uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
 heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-cbor-json.workspace = true

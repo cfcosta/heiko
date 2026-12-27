@@ -24,7 +24,7 @@ use std::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use heiko_agent::{
-    agent::{Agent, Input, Prompt, RunControl},
+    agent::{Agent, Input, NewSession, Prompt, RunControl},
     error::PluginError,
     event::{RunEvent, StopReason},
     limits::Limits,
@@ -40,16 +40,7 @@ use heiko_ui_plugin::{
     RepoId,
     Services,
     services::names,
-    vcs::{
-        Link,
-        LocalFolder,
-        Open,
-        Remote,
-        Repository,
-        RunWorkspace,
-        Updated,
-        WORKSPACE_PLUGIN,
-    },
+    vcs::{LocalFolder, Open, Remote, Repository, RunWorkspace, Updated},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{runtime::Runtime, sync::mpsc};
@@ -1322,9 +1313,11 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
-        let name = workspace_name(&branch_slug(&prompt.text));
+        let session = NewSession::reserve();
+        let name = session.id().storage_key();
         let built = self.agent_for_run(choice, &target, name, issue).await?;
-        let running = built.agent.start(
+        let running = session.start(
+            &built.agent,
             Input::new(&prompt.text).images(prompt.images.clone()),
             &self.store,
         );
@@ -1443,10 +1436,7 @@ impl Host {
         // workspace (ADR 0076).
         let target = self.target_of(run).await?;
         let choice = &self.models().fit(choice.clone());
-        let workspace = self
-            .workspace_name_for_run(run)
-            .await?
-            .unwrap_or_else(|| workspace_name(&branch_slug(&prompt.text)));
+        let workspace = run.storage_key();
         let issue = self.issue_of(run).await;
         let built = self
             .agent_for_run(choice, &target, workspace, issue)
@@ -1460,42 +1450,6 @@ impl Host {
         started.stored().await?;
         // Nothing lands on a run while it works.
         Ok(())
-    }
-
-    /// The name of the workspace `run` recorded as it started, if it
-    /// did and it is still there.
-    async fn started_in(&self, run: &RunId) -> Option<String> {
-        let dir = stored_start(&self.store, &run.0).await?.workspace?;
-        let dir = Path::new(&dir);
-        if dir.parent() != Some(self.runs_dir().as_path()) {
-            return None;
-        }
-        dir.file_name()?.to_str().map(String::from)
-    }
-
-    async fn workspace_name_for_run(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Option<String>> {
-        if let Some(name) = self.session_of(run).workspace {
-            return Ok(Some(name));
-        }
-        let links = self.store.plugin_entries(&run.0, WORKSPACE_PLUGIN).await?;
-        if let Some(link) = links
-            .iter()
-            .rev()
-            .filter_map(|(_, body)| Link::parse(body))
-            .find(|link| link.repo.is_none())
-        {
-            return Ok(Some(link.workspace));
-        }
-        Ok(self.started_in(run).await)
-    }
-
-    async fn workspace_of(&self, run: &RunId) -> anyhow::Result<String> {
-        self.workspace_name_for_run(run)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("{} has no workspace", run.0))
     }
 
     pub(crate) async fn title_of(&self, run: &RunId) -> anyhow::Result<String> {
@@ -2558,28 +2512,22 @@ mod tests {
             .run(tc);
     }
 
-    /// A name is the slug, a dash and the creation time in hex: parsing
-    /// the hex gives a time inside the window the call happened in, so
-    /// names sort by when they were made. (The slug is only put in
-    /// front, so one slug is enough.)
     #[test]
-    fn workspace_names_are_the_slug_then_the_time_in_hex() {
-        let slug = "fix-the-retry-loop";
-        let now = || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("after the epoch")
-                .as_millis()
-        };
-        let before = now();
-        let name = workspace_name(slug);
-        let after = now();
-        let hex = name
-            .strip_prefix(&format!("{slug}-"))
-            .unwrap_or_else(|| panic!("the slug first: {name}"));
-        let millis = u128::from_str_radix(hex, 16)
-            .unwrap_or_else(|_| panic!("hex after the slug: {name}"));
-        assert!((before..=after).contains(&millis), "{name}");
+    fn concurrent_session_reservations_never_reuse_a_workspace() {
+        let mut names = std::collections::HashSet::new();
+        for _ in 0..1000 {
+            let session = NewSession::reserve();
+            let name = session.id().storage_key();
+            let restored = RunId(session.id().0.to_string().into());
+            assert_eq!(restored.storage_key(), name);
+            assert!(names.insert(name));
+        }
+        for id in ["", "..", "../../outside", "/absolute/path", "a\\b", "x\0y"]
+        {
+            let key = RunId(id.into()).storage_key();
+            assert!(key.starts_with("s-"));
+            assert!(key[2..].bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
     }
 
     /// A branch's slug is the prompt's first four words, lowercase and

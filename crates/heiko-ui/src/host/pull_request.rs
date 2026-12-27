@@ -141,13 +141,7 @@ impl ShippingPort for HostShippingPort<'_> {
         &'a self,
         run: &'a RunId,
     ) -> HostFuture<'a, Option<String>> {
-        Box::pin(async move {
-            self.0.session(run, |s| s.workspace.clone()).or(self
-                .0
-                .workspace_of(run)
-                .await
-                .ok())
-        })
+        Box::pin(std::future::ready(Some(run.storage_key())))
     }
 
     fn forge(&self) -> Option<Arc<dyn Forge>> {
@@ -1044,10 +1038,8 @@ impl Host {
     }
 
     async fn cleanup_shipped_workspaces(&self, run: &RunId) {
-        let workspace = match self.session(run, |s| s.workspace.take()) {
-            Some(ws) => Some(ws),
-            None => self.workspace_of(run).await.ok(),
-        };
+        self.session(run, |s| s.workspace = None);
+        let workspace = run.storage_key();
         let mut repo_ids = self.repos_of(run).await.unwrap_or_default();
         if repo_ids.is_empty()
             && let Ok(home) = self.slot_of_run(run).await
@@ -1064,16 +1056,13 @@ impl Host {
             let Ok(repository) = slot.repository().await else {
                 continue;
             };
-            if let Some(ws) = &workspace {
-                self.workspace_closed(run, &repository.workspace_dir(ws))
-                    .await;
-                let _ = repository.forget_workspaces(vec![ws.clone()]).await;
-            }
+            self.workspace_closed(run, &repository.workspace_dir(&workspace))
+                .await;
+            let _ = repository.forget_workspaces(vec![workspace.clone()]).await;
             let _ = repository.forget_run(run).await;
         }
-        if let Some(ws) = workspace {
-            let _ = tokio::fs::remove_dir_all(self.runs_dir().join(ws)).await;
-        }
+        let _ =
+            tokio::fs::remove_dir_all(self.runs_dir().join(workspace)).await;
     }
 
     async fn resolve_pr_slot(

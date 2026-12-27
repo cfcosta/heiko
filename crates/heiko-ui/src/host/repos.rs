@@ -243,15 +243,6 @@ impl std::fmt::Display for NotAdded {
 
 impl std::error::Error for NotAdded {}
 
-/// A name for a new workspace: `slug` (a message's first words), then
-/// the time in hex, so it says what it is for and stays unique.
-pub(super) fn workspace_name(slug: &str) -> String {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-    format!("{slug}-{millis:x}")
-}
-
 /// Clones a repository from the forge on the host's runtime, reporting
 /// how it goes to onboarding's list, and adds it to the sidebar once
 /// done.

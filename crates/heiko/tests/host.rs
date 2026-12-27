@@ -2165,3 +2165,31 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
     assert!(result.contains("spring-246"), "{result}");
     llm.assert_exhausted();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_broken_symlink_does_not_make_a_session_disposable() {
+    let llm = ScriptedModel::new().turn(|t| t.text("ready"));
+    let (host, mut events) = host(llm);
+    let project = host.block_on(host.create_project("notes")).unwrap();
+    let view = host
+        .block_on(host.start_in_project(
+            "capture",
+            &ModelChoice::default(),
+            &project,
+            None,
+        ))
+        .unwrap();
+    finish_run(&host, &mut events, &view.id);
+    let dir = host.block_on(host.workspace(&view.id)).unwrap();
+    assert_eq!(
+        dir.file_name().unwrap().to_str().unwrap(),
+        view.id.storage_key()
+    );
+    let path = dir.join("observations");
+    std::fs::write(&path, "unsaved").unwrap();
+    std::os::unix::fs::symlink("missing", dir.join("reference")).unwrap();
+    host.block_on(host.sweep()).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "unsaved");
+    assert!(dir.join("reference").is_symlink());
+}

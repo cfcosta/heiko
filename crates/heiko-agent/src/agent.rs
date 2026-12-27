@@ -577,12 +577,7 @@ impl Agent {
 
     /// Starts a run on `input`. Must be called inside a tokio runtime.
     pub fn start(&self, input: impl Into<Input>, store: &Store) -> Run {
-        let input = input.into();
-        self.launch(
-            Launch::root(input.workflow.as_deref()),
-            input.prompt(),
-            store,
-        )
+        NewSession::reserve().start(self, input, store)
     }
 
     /// Runs `input` to the end and returns the outcome.
@@ -764,7 +759,7 @@ impl Agent {
     fn launch(&self, launch: Launch, input: Prompt, store: &Store) -> Run {
         let id = match &launch.start {
             Start::Resume(run) => run.clone(),
-            Start::New(_) => RunId(uuid::Uuid::now_v7().to_string().into()),
+            Start::New(start) => start.id.clone(),
         };
         let (own_tx, own_rx) = mpsc::channel(EVENT_BUFFER);
         let (events_tx, events) = match launch.events.clone() {
@@ -1148,8 +1143,34 @@ enum Start {
     Resume(RunId),
 }
 
-/// What a new run starts from.
+/// A fresh identity for resources that must exist before the first
+/// turn. Starting consumes the reservation. Dropping it writes no run.
+pub struct NewSession(NewStart);
+
+impl NewSession {
+    pub fn reserve() -> Self {
+        Self(NewStart::of(RunKind::Root))
+    }
+    pub fn id(&self) -> &RunId {
+        &self.0.id
+    }
+    pub fn start(
+        self,
+        agent: &Agent,
+        input: impl Into<Input>,
+        store: &Store,
+    ) -> Run {
+        let input = input.into();
+        agent.launch(
+            Launch::starting(Start::New(self.0), input.workflow.as_deref()),
+            input.prompt(),
+            store,
+        )
+    }
+}
+
 struct NewStart {
+    id: RunId,
     kind: RunKind,
     /// Whether the run joins its parent run's workflow.
     inherit_workflow: bool,
@@ -1162,6 +1183,7 @@ struct NewStart {
 impl NewStart {
     fn of(kind: RunKind) -> Self {
         Self {
+            id: RunId(uuid::Uuid::now_v7().to_string().into()),
             kind,
             inherit_workflow: false,
             turns_before: 0,

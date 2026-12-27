@@ -119,6 +119,15 @@ pub enum ExecutionMode {
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct RunId(pub Arc<str>);
 
+impl RunId {
+    /// Stable across restarts, including for opaque identifiers received
+    /// from other hosts. Never interpret an identifier as a path.
+    pub fn storage_key(&self) -> String {
+        use sha2::{Digest, Sha256};
+        format!("s-{}", hex::encode(Sha256::digest(self.0.as_bytes())))
+    }
+}
+
 impl<C> minicbor::Encode<C> for RunId {
     fn encode<W: minicbor::encode::Write>(
         &self,

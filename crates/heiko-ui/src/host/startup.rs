@@ -1,59 +1,23 @@
 //! What the host finishes as it starts, for what the last heiko left
 //! when it closed: workspaces and heads no open run owns.
 
-use std::collections::BTreeSet;
-
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 
 use super::*;
-
-/// Whether `dir` is a project workspace whose repository mounts all
-/// lead nowhere: it mounts at least one, and each one's workspace is
-/// gone. A plain workspace, which mounts none, is not one.
-async fn mounts_gone(dir: &Path) -> bool {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return false;
-    };
-    let mut mounts = 0;
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let Ok(kind) = entry.file_type().await else {
-            return false;
-        };
-        if !kind.is_symlink() {
-            continue;
-        }
-        // Followed: a mount whose workspace is gone does not exist.
-        if tokio::fs::try_exists(entry.path()).await.unwrap_or(true) {
-            return false;
-        }
-        mounts += 1;
-    }
-    mounts > 0
-}
 
 /// What the store says of every run, for deciding what a sweep keeps.
 struct Runs {
     records: Vec<heiko_store::RunRecord>,
     /// How each run started, by id: its repository and workspace.
     tags: HashMap<String, HostRecord>,
-    /// The workspaces each run's own links name, by id.
-    linked: HashMap<String, BTreeSet<String>>,
 }
 
 async fn runs(store: &Store) -> anyhow::Result<Runs> {
     // How each started, with every repository it works in by now.
     let tags = stored_tags(store).await?;
-    let mut linked: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (run, body) in store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?
-    {
-        if let Some(link) = Link::parse(&body) {
-            linked.entry(run).or_default().insert(link.workspace);
-        }
-    }
     Ok(Runs {
         records: store.retained_runs().await?,
         tags,
-        linked,
     })
 }
 
@@ -141,15 +105,8 @@ impl Host {
             });
             repository.sweep(owners, holds).await?;
         }
-        // A project workspace (ADR 0076) whose every mount the sweeps
-        // took goes too: nothing in it is a run's any more.
-        if let Ok(mut entries) = tokio::fs::read_dir(self.runs_dir()).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                if mounts_gone(&entry.path()).await {
-                    let _ = tokio::fs::remove_dir_all(entry.path()).await;
-                }
-            }
-        }
+        // A session may contain its own files and broken links. Only
+        // explicit disposal of that session may remove its directory.
         Ok(())
     }
 
@@ -162,21 +119,6 @@ impl Host {
         runs: &Runs,
         live: &HashSet<String>,
     ) -> Vec<Owner> {
-        let workspaces_of = |run: &str| -> Vec<String> {
-            let tagged = runs
-                .tags
-                .get(run)
-                .and_then(|tag| tag.workspace.as_deref())
-                .and_then(|dir| Path::new(dir).file_name())
-                .map(|name| name.to_string_lossy().into_owned());
-            tagged
-                .into_iter()
-                .chain(runs.linked.get(run).into_iter().flatten().cloned())
-                .filter(|name| name != main)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        };
         let mut owners = Vec::new();
         for record in &runs.records {
             let Some(tag) = runs.tags.get(&record.id) else {
@@ -196,7 +138,7 @@ impl Host {
                 } else {
                     Standing::Kept
                 },
-                workspaces: workspaces_of(&record.id),
+                workspaces: vec![RunId(record.id.clone().into()).storage_key()],
                 keep: Keep::Workspace(main.to_owned()),
             });
         }
