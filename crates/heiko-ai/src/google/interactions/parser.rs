@@ -554,6 +554,10 @@ impl InteractionsParser {
 }
 
 impl SseParser for InteractionsParser {
+    fn http_error_usage(&self, usage: &Value) -> Usage {
+        usage.as_object().map(parse_usage).unwrap_or_default()
+    }
+
     #[inline]
     fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
         self.feed(bytes)

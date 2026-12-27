@@ -3,12 +3,14 @@
 //! OpenRouter Responses, etc.).
 
 mod driver;
+mod rejection;
 mod session;
 
 use std::time::Duration;
 
 pub(crate) use driver::Reservation;
 pub use driver::{drive_sse_turn, drive_sse_with_client};
+pub use rejection::classify_common_http_error;
 use serde_json::Value;
 pub use session::SseLlmSession;
 pub(crate) use session::{Payload, Source};
@@ -21,8 +23,8 @@ use statig::{
 use crate::{
     event::{AssistantEvent, ErrorReason},
     message::{Timestamp, Usage},
-    refusal::{Refusal, is_context_overflow},
-    retry::{AttemptBudget, Class, Delivery, Recovery},
+    refusal::Refusal,
+    retry::{AttemptBudget, Class},
 };
 
 /// One decoded Server-Sent Events block (`event:` optional, `data:` joined
@@ -314,6 +316,12 @@ pub trait SseParser: Send + 'static {
         None
     }
 
+    /// Decode a usage object reported on a non-success HTTP response.
+    /// Even providers with no decoder block replay when usage is present.
+    fn http_error_usage(&self, _usage: &Value) -> Usage {
+        Usage::default()
+    }
+
     fn take_refusal(&mut self) -> Option<Refusal> {
         None
     }
@@ -466,38 +474,10 @@ where
         if !self.step(TurnEvent::PreOpenFail) {
             return (Vec::new(), None);
         }
-        (self.single_error_events(message, class), refusal)
-    }
-
-    /// Classifies a non-2xx HTTP response, attaching `request_id` to any
-    /// produced [`Refusal`].
-    pub fn http_error(
-        &mut self,
-        status: u16,
-        request_id: Option<String>,
-        body: &str,
-    ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        if !self.step(TurnEvent::HttpError) {
-            return (Vec::new(), None);
-        }
-        let (mut class, message, mut refusal) = (self.classify)(status, body);
-        // A provider error code describes the cause. The status still
-        // constrains what can safely be sent again, even with Retry-After.
-        let permitted = match class {
-            Class::Retryable => matches!(status, 408 | 429 | 503),
-            Class::ContextOverflow => matches!(status, 400 | 413),
-            Class::Fatal => true,
-        };
-        if !permitted {
-            class = Class::Fatal;
-            refusal = refusal.filter(|r| r.class() == Class::Fatal);
-        }
-        if let Some(ref mut r) = refusal
-            && r.request_id.is_none()
-        {
-            r.request_id = request_id;
-        }
-        (self.single_error_events(message, class), refusal)
+        (
+            self.single_error_events(message, class, Usage::default()),
+            refusal,
+        )
     }
 
     /// Feeds one response body chunk into the SSE parser.
@@ -542,6 +522,7 @@ where
         &self,
         message: String,
         class: Class,
+        usage: Usage,
     ) -> Vec<AssistantEvent> {
         vec![
             AssistantEvent::Start {
@@ -552,7 +533,7 @@ where
             AssistantEvent::Error {
                 reason: ErrorReason::Error,
                 message,
-                usage: Usage::default(),
+                usage,
                 class,
             },
         ]
@@ -564,85 +545,6 @@ fn is_terminal(ev: &AssistantEvent) -> bool {
         ev,
         AssistantEvent::Done { .. } | AssistantEvent::Error { .. }
     )
-}
-
-/// This applies to an inference POST, never to an upgrade or a dial.
-/// A proxy can return 502 or 504 after the origin has processed the
-/// request. A generic 500 provides no stronger evidence. Only a refusal
-/// allows another send (RFC 9110 sections 9.2.2 and 15.6).
-fn post_delivery(status: u16) -> Delivery {
-    match status {
-        400..=499 | 503 => Delivery::Rejected,
-        _ => Delivery::Ambiguous,
-    }
-}
-
-/// A typed denial takes precedence over a transient status or wording
-/// that resembles an overflow. Only fall back to overflow text for
-/// request-size failures. Authentication failures never cause replays.
-pub fn classify_common_http_error(
-    status: u16,
-    body: &str,
-    message: &str,
-    sign_in_message: Option<&str>,
-) -> (Class, Option<Refusal>) {
-    let parsed = serde_json::from_str::<Value>(body).ok();
-    let error = parsed
-        .as_ref()
-        .map(|value| value.get("error").unwrap_or(value));
-    let field = |name: &str| error.and_then(|e| e.get(name)?.as_str());
-    let code = field("code");
-    let kind = field("type");
-    let recovery = match status {
-        401 => Some(Recovery::SignInAgain),
-        403 => Some(Recovery::Restricted),
-        402 => Some(Recovery::UsageLimit),
-        _ => [code, kind]
-            .into_iter()
-            .flatten()
-            .find_map(|value| match value {
-                "insufficient_quota"
-                | "insufficient_credits"
-                | "billing_hard_limit_reached" => Some(Recovery::UsageLimit),
-                "invalid_api_key" | "authentication_error" => {
-                    Some(Recovery::SignInAgain)
-                }
-                "billing_not_active"
-                | "account_deactivated"
-                | "permission_error" => Some(Recovery::Restricted),
-                code => Recovery::of_code(code)
-                    .filter(|r| *r != Recovery::RetryLater),
-            }),
-    };
-    if let Some(recovery) = recovery {
-        let reason = if recovery == Recovery::SignInAgain {
-            sign_in_message.unwrap_or(message)
-        } else {
-            message
-        };
-        return (
-            Class::Fatal,
-            Some(Refusal::new(
-                recovery,
-                Some(status),
-                code.or(kind).map(str::to_owned),
-                None,
-                body.to_owned(),
-                reason,
-            )),
-        );
-    }
-    match status {
-        400 | 413
-            if crate::retry::is_context_overflow(code)
-                || is_context_overflow(message)
-                || is_context_overflow(body) =>
-        {
-            (Class::ContextOverflow, None)
-        }
-        408 | 429 | 503 => (Class::Retryable, None),
-        _ => (Class::Fatal, None),
-    }
 }
 
 #[cfg(test)]

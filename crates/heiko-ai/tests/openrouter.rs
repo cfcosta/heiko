@@ -713,3 +713,58 @@ async fn a_gateway_error_does_not_prove_rejection_of_an_inference_post() {
         assert_eq!(received.lock().unwrap().len(), i + 1);
     }
 }
+
+#[tokio::test]
+async fn a_throttle_requires_an_unambiguous_body_without_acceptance_evidence() {
+    let cases = [
+        (
+            r#"{"error":{"code":"insufficient_quota","code":"server_error"}}"#,
+            Delivery::Ambiguous,
+        ),
+        (r#"{"error":{"message":"busy""#, Delivery::Ambiguous),
+        (
+            r#"{"response":{"id":"r","status":"failed"}}"#,
+            Delivery::Accepted,
+        ),
+        (
+            r#"{"response":{"usage":{"input_tokens":11}}}"#,
+            Delivery::Accepted,
+        ),
+    ];
+    let (port, received) = spawn_mock_server(
+        cases
+            .iter()
+            .map(|(body, _)| MockReply::json(429, *body))
+            .collect(),
+    )
+    .await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    for (body, expected) in cases {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> = session
+            .respond_with(&[user_msg("once", 1)], 2, &budget)
+            .collect()
+            .await;
+        assert!(
+            matches!(
+                events.last(),
+                Some(AssistantEvent::Error {
+                    class: Class::Fatal,
+                    ..
+                })
+            ),
+            "{body}: {events:?}"
+        );
+        let attempt = &budget.history()[0];
+        assert_eq!(attempt.delivery, expected);
+        assert_eq!(
+            attempt.accepted_after.is_some(),
+            expected == Delivery::Accepted
+        );
+        assert_ne!(attempt.recovery, Some(Recovery::RetryLater));
+        assert_eq!(budget.retry(Class::Retryable, 0.), None);
+        assert!(!budget.can_repair());
+    }
+    assert_eq!(received.lock().unwrap().len(), cases.len());
+}

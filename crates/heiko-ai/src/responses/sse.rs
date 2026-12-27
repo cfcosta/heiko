@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::stream::StreamProcessor;
 use crate::{
     event::AssistantEvent,
-    message::Timestamp,
+    message::{Timestamp, Usage},
     refusal::Refusal,
     sse::{JsonEvents, SseParser},
 };
@@ -93,6 +93,10 @@ impl SseParser for SseResponsesParser {
 
     fn error_code(&self) -> Option<&str> {
         self.processor.error_code()
+    }
+
+    fn http_error_usage(&self, usage: &Value) -> Usage {
+        super::stream::parse_usage(usage)
     }
 
     fn take_refusal(&mut self) -> Option<Refusal> {

@@ -983,7 +983,7 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
 /// `finalizeResponse`'s usage mapping
 /// (`openai-responses-shared.ts:596-612`); see the "Usage mapping"
 /// section of the [module documentation](self).
-fn parse_usage(usage: &Value) -> Usage {
+pub(super) fn parse_usage(usage: &Value) -> Usage {
     let get_u64 =
         |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let details = usage.get("input_tokens_details");

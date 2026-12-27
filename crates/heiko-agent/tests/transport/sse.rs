@@ -241,3 +241,44 @@ fn upstream_timeouts_and_invalid_replies_never_replay_a_post() {
         }
     });
 }
+
+#[test]
+fn a_non_success_status_cannot_hide_usage_or_trigger_a_second_generation() {
+    block_on_io(async {
+        for (provider, body) in [
+            (
+                Provider::Google,
+                json!({
+                    "error":{"message":"busy"},
+                    "interaction":{"usage":{"total_input_tokens":19,"total_cached_tokens":3,
+                        "total_output_tokens":5,"total_thought_tokens":7,"total_tokens":31}}
+                }),
+            ),
+            (
+                Provider::Router,
+                json!({
+                    "error":{"code":"rate_limit_exceeded","message":"busy"},
+                    "usage":{"input_tokens":19,"input_tokens_details":{"cached_tokens":3},
+                        "output_tokens":12,"output_tokens_details":{"reasoning_tokens":7},"total_tokens":31}
+                }),
+            ),
+        ] {
+            for status in [429, 502, 503] {
+                let trace = provider
+                    .drive(vec![MockReply::json(status, body.to_string())])
+                    .await;
+                trace.failed_once();
+                let usage = trace.outcome.usage;
+                assert_eq!(
+                    (usage.input, usage.cache_read, usage.output),
+                    (16, 3, 12)
+                );
+                assert_eq!(usage.reasoning, Some(7));
+                assert_eq!(usage.total_tokens, 31);
+                // Neither fixture quotes a price. A token count alone
+                // cannot establish what a plan or router charged.
+                assert_eq!(usage.cost, Default::default());
+            }
+        }
+    });
+}

@@ -314,16 +314,35 @@ where
                         )
                     })
                 });
-            let (events, refusal) = match body {
-                Ok(body) => turn.http_error(status, request_id, &body),
-                Err(err) => turn.fail_before_open(
-                    format!("{provider_name} HTTP {status} error body unavailable: {err}"),
-                    Class::Fatal,
-                    None,
-                ),
+            let (events, refusal, delivery) = match body {
+                Ok(body) => {
+                    let json =
+                        streaming.header("content-type").is_some_and(|mime| {
+                            let kind = mime
+                                .split(';')
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_ascii_lowercase();
+                            kind == "application/json"
+                                || kind.ends_with("+json")
+                        });
+                    turn.post_error(status, request_id, &body, json)
+                }
+                Err(err) => {
+                    let (events,refusal) = turn.fail_before_open(
+                        format!("{provider_name} HTTP {status} error body unavailable: {err}"),
+                        Class::Fatal,
+                        None,
+                    );
+                    (events, refusal, super::rejection::post_delivery(status))
+                }
             };
+            if delivery == Delivery::Accepted {
+                activity.acknowledge();
+            }
             activity.finish(|attempt| {
-                attempt.delivery = super::post_delivery(status);
+                attempt.delivery = delivery;
                 if let Some(refusal) = &refusal {
                     attempt.refusal(refusal);
                 }
