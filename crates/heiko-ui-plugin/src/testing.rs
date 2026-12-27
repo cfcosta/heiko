@@ -121,7 +121,7 @@ pub fn project_ctx(id: &str, repos: &[&str]) -> crate::ProjectCtx {
 pub fn run_ctx() -> RunCtx {
     let project = project_ctx("repo", &["repo"]);
     RunCtx {
-        repos: project.repos.clone(),
+        checkout: project.first().cloned(),
         project,
         model: "gpt-5.5".into(),
         tier: None,

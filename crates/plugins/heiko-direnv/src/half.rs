@@ -31,7 +31,7 @@ impl HostHalf for DirenvHost {
         if !host.installed() {
             return Ok(Vec::new());
         }
-        let Some(home) = run.checkout() else {
+        let Some(home) = run.checkout.as_ref() else {
             return Ok(Vec::new());
         };
         let Some(dir) = run.services.get::<heiko_ui_plugin::WorkspaceDir>()

@@ -417,15 +417,11 @@ impl Host {
 
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
-        let (project, repos) = match target {
-            entering::Target::Agent(acting) => {
-                (acting.profile.context(), Vec::new())
-            }
-            entering::Target::Directory(project) => {
-                (project.clone(), Vec::new())
-            }
+        let (project, checkout) = match target {
+            entering::Target::Agent(acting) => (acting.profile.context(), None),
+            entering::Target::Directory(project) => (project.clone(), None),
             entering::Target::Checkout(repo) => {
-                (self.project_ctx_of(repo), vec![self.repo_ctx(repo)])
+                (self.project_ctx_of(repo), Some(self.repo_ctx(repo)))
             }
         };
         let hosted: Vec<(Hosted, PluginValue)> = {
@@ -448,7 +444,7 @@ impl Host {
         Registered {
             hosted,
             project,
-            repos,
+            checkout,
             models: self.models(),
             provided: self.provided(
                 Services::default().offer(names::MODEL, self.plugin_model()),
@@ -620,7 +616,7 @@ impl Host {
 pub(super) struct Registered {
     hosted: Vec<(Hosted, PluginValue)>,
     project: heiko_ui_plugin::ProjectCtx,
-    repos: Vec<RepoCtx>,
+    checkout: Option<RepoCtx>,
     models: heiko_ui_state::models::Models,
     provided: Services,
 }
@@ -650,7 +646,7 @@ impl Registered {
     ) -> RunCtx {
         RunCtx {
             project: self.project.clone(),
-            repos: self.repos.clone(),
+            checkout: self.checkout.clone(),
             model: choice.model.clone(),
             tier: self.models.tier(&choice.model),
             effort: choice
@@ -662,7 +658,7 @@ impl Registered {
     }
 
     pub(super) fn instructions(&self) -> String {
-        if self.repos.is_empty() {
+        if self.checkout.is_none() {
             return format!(
                 "You are heiko. Work in this session's private directory. {CLOSING}"
             );

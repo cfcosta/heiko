@@ -6,7 +6,7 @@ use crate::{HostEntry, HostRecord, IssueLink, ProjectId, RepoId};
 fn session_history_has_one_owner_and_one_assignment() {
     let start = |project: &str, issue: Option<&str>| {
         serde_json::to_string(&HostEntry::Session(HostRecord {
-            repos: vec![RepoId("repo".into())],
+            checkout: Some(RepoId("repo".into())),
             issue: issue.map(str::to_owned),
             ..HostRecord::new(crate::SessionOwner::Local(ProjectId(
                 project.to_owned(),
@@ -24,6 +24,12 @@ fn session_history_has_one_owner_and_one_assignment() {
         HostRecord::of(bodies.iter().map(|body| body.as_str()))
     };
     let bare = start("a", None);
+    assert_eq!(of(&[&bare, &bare.replace("repo", "other")]), None);
+    assert_eq!(
+        of(&[&bare
+            .replace(r#""checkout":"repo""#, r#""repos":["repo","other"]"#)]),
+        None
+    );
     let assigned = named("is-1");
     let explicit = start("a", Some("is-1"));
     assert_eq!(of(&[&bare]).unwrap().issue, None);

@@ -243,7 +243,7 @@ fn only_an_agents_runs_have_its_tools() {
             })
         };
         RunCtx {
-            repos: project.repos.clone(),
+            checkout: project.first().cloned(),
             project,
             model: "gpt-6-luna".into(),
             tier: Some(heiko_ui_plugin::provider::ModelTier::Fast),

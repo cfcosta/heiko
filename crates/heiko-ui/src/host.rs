@@ -1157,7 +1157,7 @@ impl Host {
             _ => heiko_ui_plugin::SessionOwner::Local(run.project.id.clone()),
         };
         let start = HostRecord {
-            repos: run.repos.iter().map(|repo| repo.id.clone()).collect(),
+            checkout: run.checkout.as_ref().map(|repo| repo.id.clone()),
             issue: issue.clone(),
             access: Some(models.provider_label_for(&choice.model).to_owned()),
             workspace: Some(dir.display().to_string()),
@@ -1276,21 +1276,24 @@ impl Host {
         let start = stored_start(&self.store, &run.0)
             .await
             .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
-        match start.owner {
-            heiko_ui_plugin::SessionOwner::Agent(id) => {
-                return Ok(entering::Target::Agent(self.identity(id)?.into()));
+        use heiko_ui_plugin::SessionOwner;
+        Ok(match (start.owner, start.checkout) {
+            (SessionOwner::Agent(id), None) => {
+                entering::Target::Agent(self.identity(id)?.into())
             }
-            heiko_ui_plugin::SessionOwner::Local(project)
-                if start.repos.is_empty() =>
-            {
-                let ctx = self
-                    .project_ctx(&project)
-                    .ok_or_else(|| anyhow::anyhow!("No owner {project}"))?;
-                return Ok(entering::Target::Directory(ctx));
+            (SessionOwner::Agent(_), Some(_)) => {
+                anyhow::bail!("Unexpected agent checkout for {run}")
             }
-            heiko_ui_plugin::SessionOwner::Local(_) => {}
-        }
-        Ok(entering::Target::Checkout(self.slot_of_run(run).await?))
+            (SessionOwner::Local(project), None) => {
+                entering::Target::Directory(
+                    self.project_ctx(&project)
+                        .ok_or_else(|| anyhow::anyhow!("No owner {project}"))?,
+                )
+            }
+            (SessionOwner::Local(_), Some(id)) => {
+                entering::Target::Checkout(self.checkout_by_id(&id)?)
+            }
+        })
     }
 
     /// Acquire a checkout only for the repository requested.
@@ -1584,7 +1587,7 @@ impl Host {
         let turn = going::number();
         self.run_table().entry(&id).turn.start(turn, run.control());
         let session = SessionRun {
-            repo: built.run.checkout().map(|repo| repo.name.clone()),
+            checkout: built.run.checkout.as_ref().map(|repo| repo.id.clone()),
             workspace: Some(built.workspace.clone()),
             choice: Some(choice.clone()),
             issue: built.issue.clone(),
@@ -1716,7 +1719,7 @@ impl Host {
         )
         .started("just now");
         view.project = run.project.id.clone();
-        view.repos = run.repos.iter().map(|repo| repo.id.clone()).collect();
+        view.repos = run.checkout.iter().map(|repo| repo.id.clone()).collect();
         view.issue = self.session_of(&view.id).issue;
         if !prompt.text.trim().is_empty() {
             view.push_user(prompt.text.clone());

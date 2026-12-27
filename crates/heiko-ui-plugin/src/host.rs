@@ -326,8 +326,9 @@ impl std::fmt::Debug for RepoLauncher {
 pub struct RunCtx {
     /// The project the run belongs to, with all its repositories.
     pub project: ProjectCtx,
-    /// The explicitly attached checkouts, primary first.
-    pub repos: Vec<RepoCtx>,
+    /// The only checkout this session can write. A session without one
+    /// gets its own private directory through `WorkspaceDir`.
+    pub checkout: Option<RepoCtx>,
     /// The model for this run.
     pub model: String,
     /// Semantic capability tier of `model`, when known.
@@ -340,12 +341,6 @@ pub struct RunCtx {
 }
 
 impl RunCtx {
-    /// A session can work without a checkout. Its working directory
-    /// comes from the host through `WorkspaceDir` in either case.
-    pub fn checkout(&self) -> Option<&RepoCtx> {
-        self.repos.first()
-    }
-
     /// Whether this run executes through an external CLI agent runtime
     /// instead of heiko's in-process LLM + tool loop.
     pub fn is_external_agent(&self) -> bool {
@@ -588,9 +583,7 @@ impl SessionOwner {
 #[serde(deny_unknown_fields)]
 pub struct HostRecord {
     pub owner: SessionOwner,
-    /// The home first, then each repository the run was allowed into
-    /// by then.
-    pub repos: Vec<RepoId>,
+    pub checkout: Option<RepoId>,
     /// The reasoning effort picked, as the plan says it: `auto`, `high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
@@ -618,7 +611,7 @@ impl HostRecord {
     pub fn new(owner: SessionOwner) -> Self {
         Self {
             owner,
-            repos: vec![],
+            checkout: None,
             effort: None,
             access: None,
             workspace: None,
@@ -645,14 +638,9 @@ impl HostRecord {
             let issue = match entry.ok()? {
                 HostEntry::Session(later) => {
                     if later.owner != session.owner
-                        || later.repos.first() != session.repos.first()
+                        || later.checkout != session.checkout
                     {
                         return None;
-                    }
-                    for repo in later.repos {
-                        if !session.repos.contains(&repo) {
-                            session.repos.push(repo);
-                        }
                     }
                     if let Some(dir) = later.workspace
                         && session.workspace.get_or_insert_with(|| dir.clone())
@@ -1188,7 +1176,7 @@ impl ScopedHostCx {
         &self,
         repo: &RepoCtx,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        self.runs_matching(|record| record.repos.contains(&repo.id))
+        self.runs_matching(|record| record.checkout.as_ref() == Some(&repo.id))
             .await
     }
 

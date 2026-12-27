@@ -148,7 +148,7 @@ impl HostHalf for LuauPluginsHost {
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
         host.knows_project(&run.project);
-        let checkout = run.checkout();
+        let checkout = run.checkout.as_ref();
         // A run in the plugins repository tests plugins as its workspace
         // has them, and runs them from there as soon as they pass.
         let workspace = checkout
@@ -173,7 +173,7 @@ impl HostHalf for LuauPluginsHost {
         // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
             run.project.id.as_str(),
-            &run.repos,
+            run.checkout.as_slice(),
             actor.map(|a| a.profile.name.as_str()),
             &run.model,
         );

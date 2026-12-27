@@ -50,7 +50,7 @@ pub(super) async fn stored_view(
     let start = stored_start(store, &record.id).await;
     if let Some(start) = &start {
         view.project = start.owner.scope();
-        view.repos = start.repos.clone();
+        view.repos = start.checkout.iter().cloned().collect();
     }
     view.issue = super::issues::stored_issue(store, &record.id).await;
     let plugin_cost = store

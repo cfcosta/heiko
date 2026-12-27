@@ -706,7 +706,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     // A repository with no server that would connect adds nothing to runs.
     let empty = Fixture::new(None, None);
     let run = heiko_ui_plugin::RunCtx {
-        repos: empty.project.repos.clone(),
+        checkout: None,
         project: empty.project.clone(),
         model: "m".into(),
         tier: None,
@@ -724,7 +724,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .unwrap();
     assert!(plugins.is_empty());
     let run = heiko_ui_plugin::RunCtx {
-        repos: fixture.project.repos.clone(),
+        checkout: fixture.project.first().cloned(),
         project: fixture.project.clone(),
         ..run
     };
@@ -751,7 +751,7 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
             name: "agent".to_owned(),
             repos: vec![],
         },
-        repos: vec![],
+        checkout: None,
         model: "m".into(),
         tier: None,
         effort: None,

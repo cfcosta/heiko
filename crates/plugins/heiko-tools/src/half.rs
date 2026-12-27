@@ -123,7 +123,7 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
-        let root = if run.checkout().is_none()
+        let root = if run.checkout.as_ref().is_none()
             || run.services.get::<Acting>().is_some()
         {
             Root::confined(dir.clone())

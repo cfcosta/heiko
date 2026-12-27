@@ -121,7 +121,7 @@ impl Place {
     }
 
     pub fn of_run(run: &RunCtx) -> Option<Self> {
-        Some(Self::in_project(&run.project, run.checkout()?))
+        Some(Self::in_project(&run.project, run.checkout.as_ref()?))
     }
 
     pub fn of_project(project: &ProjectCtx) -> Self {

@@ -1632,7 +1632,7 @@ fn check(machine: &mut Machine) {
             let Some(dir) = tag.workspace else { continue };
             // Each repository has its own workspaces: the name is one
             // of its home's.
-            let home = tag.repos.first().map(|id| id.0.as_str());
+            let home = tag.checkout.as_ref().map(|id| id.0.as_str());
             let name = format!(
                 "{}/{}",
                 home.unwrap_or_default(),

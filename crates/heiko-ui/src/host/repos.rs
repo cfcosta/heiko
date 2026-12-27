@@ -37,13 +37,6 @@ pub(super) async fn stored_start(
     HostRecord::of(entries.iter().map(|(_, body)| body.as_str()))
 }
 
-/// The repository a stored run recorded as its home, if it did.
-pub(super) async fn stored_repo(store: &Store, run: &str) -> Option<RepoId> {
-    stored_start(store, run)
-        .await
-        .and_then(|record| record.repos.into_iter().next())
-}
-
 /// A stable 32-bit FNV-1a hash, for directory names.
 pub(super) fn fnv(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5, |hash, byte| {
@@ -463,15 +456,26 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<RepoSlot> {
-        let name = match self.session_of(run).repo {
-            Some(name) => Some(name),
-            None => stored_repo(&self.store, &run.0)
+        let id = match self.session_of(run).checkout {
+            Some(id) => id,
+            None => stored_start(&self.store, &run.0)
                 .await
-                .and_then(|id| self.name_of(&id)),
+                .and_then(|start| start.checkout)
+                .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?,
         };
-        name.and_then(|name| self.slot(&name)).ok_or_else(|| {
-            anyhow::anyhow!("{} works in no listed repository", run.0)
-        })
+        self.checkout_by_id(&id)
+    }
+
+    pub(super) fn checkout_by_id(
+        &self,
+        id: &RepoId,
+    ) -> anyhow::Result<RepoSlot> {
+        self.catalog_state()
+            .repos
+            .iter()
+            .find(|slot| &slot.id == id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("No listed repository {}", id.0))
     }
 
     /// The id of the project the repository listed as `repo` is in.
@@ -480,14 +484,6 @@ impl Host {
             .list
             .project_of_named(repo)
             .map(|project| project.id.clone())
-    }
-
-    /// The name of the repository listed with the id `id`.
-    pub(super) fn name_of(&self, id: &RepoId) -> Option<String> {
-        self.catalog_state()
-            .list
-            .repo_by_id(id)
-            .map(|listed| listed.name.clone())
     }
 
     /// What a run that starts in the repository `repo` records of where
@@ -504,7 +500,7 @@ impl Host {
             .project_of(&listed.id)
             .ok_or_else(|| anyhow::anyhow!("No owner for {repo}"))?;
         Ok(HostRecord {
-            repos: vec![listed.id.clone()],
+            checkout: Some(listed.id.clone()),
             ..HostRecord::new(heiko_ui_plugin::SessionOwner::Local(
                 project.id.clone(),
             ))

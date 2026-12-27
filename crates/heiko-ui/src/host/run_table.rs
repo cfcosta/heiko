@@ -32,7 +32,7 @@ pub(super) type DraftSnapshot = BTreeMap<String, Option<String>>;
 /// The active session and its local resources.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SessionRun {
-    pub(super) repo: Option<String>,
+    pub(super) checkout: Option<heiko_ui_plugin::RepoId>,
     pub(super) workspace: Option<std::path::PathBuf>,
     pub(super) choice: Option<ModelChoice>,
     /// The id of the issue it works on (ADR 0075), once known.
