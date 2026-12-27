@@ -32,7 +32,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_ai::{message::Message, model::find};
-use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
+use heiko_store::{Entry, Status, Store, TurnUsage};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
@@ -1327,7 +1327,7 @@ impl Host {
         Ok(entering::Target::Checkout { repo, others })
     }
 
-    /// Starts a top-level (`RunKind::Root`) run on `repo` and all sibling
+    /// Starts a session on `repo` and all sibling
     /// repositories of its project (ADR 0076), with no synthetic `"main"`
     /// parent run.
     pub async fn start_on(

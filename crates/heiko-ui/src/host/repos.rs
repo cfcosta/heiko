@@ -458,11 +458,8 @@ impl Host {
         self.store
             .create_run(&heiko_store::NewRun {
                 id: &id,
-                workflow_id: None,
                 agent: "coder",
-                kind: RunKind::Root,
                 model: &self.default_model(),
-                turns: 0,
             })
             .await?;
         // Tagged with its repository, as a run's first turn would.

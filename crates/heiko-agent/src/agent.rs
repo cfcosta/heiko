@@ -28,7 +28,7 @@ use heiko_ai::{
     },
     retry::RetryPolicy,
 };
-use heiko_store::{Entry, NewRun, RunKind, Status, Store, StoreError};
+use heiko_store::{Entry, NewRun, Status, Store, StoreError};
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -789,11 +789,8 @@ async fn run_task(
             store
                 .create_run(&NewRun {
                     id: &id.0,
-                    workflow_id: None,
                     agent: &agent.0.name,
-                    kind: RunKind::Root,
                     model: &agent.0.model,
-                    turns: 0,
                 })
                 .await?;
             (RunRecord::running(store.clone(), id.clone()), 0, format)

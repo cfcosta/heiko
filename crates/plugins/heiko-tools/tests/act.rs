@@ -14,7 +14,7 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
 
     use heiko_agent::tool::RunId;
     use heiko_artifacts::{Bytes, Quotas};
-    use heiko_store::{Entry, NewRun, RunKind, TurnUsage};
+    use heiko_store::{Entry, NewRun, TurnUsage};
     use heiko_tools::{Tools, ToolsHost};
     use heiko_ui_plugin::{
         HostHalf as _,
@@ -47,11 +47,8 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
             store
                 .create_run(&NewRun {
                     id,
-                    workflow_id: None,
                     agent: "test",
-                    kind: RunKind::Root,
                     model: "fake",
-                    turns: 0,
                 })
                 .await
                 .unwrap();
@@ -90,7 +87,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     use std::sync::{Arc, Mutex};
 
     use heiko_agent::tool::RunId;
-    use heiko_store::{NewRun, RunKind};
+    use heiko_store::NewRun;
     use heiko_tools::{
         ToolsHost,
         ToolsUi,
@@ -107,11 +104,8 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     runtime
         .block_on(store.create_run(&NewRun {
             id: &run.0,
-            workflow_id: None,
             agent: "test",
-            kind: RunKind::Root,
             model: "fake",
-            turns: 0,
         }))
         .unwrap();
     let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();

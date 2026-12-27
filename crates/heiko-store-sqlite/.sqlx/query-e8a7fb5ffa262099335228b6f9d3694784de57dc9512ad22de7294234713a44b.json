@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs ORDER BY id",
+  "query": "SELECT id AS \"id!: String\", agent, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs\n               ORDER BY updated_at DESC, id DESC\n               LIMIT ?1",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "workflow_id",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "workflow_id"
-          }
-        }
-      },
-      {
         "name": "agent",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,41 +26,8 @@
         }
       },
       {
-        "name": "kind",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "kind"
-          }
-        }
-      },
-      {
-        "name": "parent_run_id",
-        "ordinal": 4,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "parent_run_id"
-          }
-        }
-      },
-      {
-        "name": "fork_seq",
-        "ordinal": 5,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "fork_seq"
-          }
-        }
-      },
-      {
         "name": "model",
-        "ordinal": 6,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +38,7 @@
       },
       {
         "name": "status",
-        "ordinal": 7,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +49,7 @@
       },
       {
         "name": "input_tokens",
-        "ordinal": 8,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +60,7 @@
       },
       {
         "name": "output_tokens",
-        "ordinal": 9,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +71,7 @@
       },
       {
         "name": "cost_usd",
-        "ordinal": 10,
+        "ordinal": 6,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -126,7 +82,7 @@
       },
       {
         "name": "turns",
-        "ordinal": 11,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +93,7 @@
       },
       {
         "name": "result",
-        "ordinal": 12,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +104,7 @@
       },
       {
         "name": "error",
-        "ordinal": 13,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -159,7 +115,7 @@
       },
       {
         "name": "title",
-        "ordinal": 14,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -170,7 +126,7 @@
       },
       {
         "name": "ending",
-        "ordinal": 15,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -181,7 +137,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 16,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,15 +148,11 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
-      true,
       false,
-      false,
-      true,
-      true,
       false,
       false,
       false,
@@ -214,5 +166,5 @@
       false
     ]
   },
-  "hash": "8c1ab7a20adc41a6036fb130679ba4c84657e6ba0c8210b1aa8dc70f6e28a860"
+  "hash": "e8a7fb5ffa262099335228b6f9d3694784de57dc9512ad22de7294234713a44b"
 }

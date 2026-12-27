@@ -13,7 +13,6 @@ use std::{
 
 use async_trait::async_trait;
 use heiko_store::{
-    AgentCost,
     Backend,
     Entry,
     NewRun,
@@ -46,14 +45,12 @@ pub enum StoreOp {
     SetTitle,
     SetEnding,
     ReopenRun,
-    Subagents,
     Run,
     RecentRuns,
     RetainedRuns,
     RetentionEntries,
     PluginEntries,
     PluginEntriesEverywhere,
-    WorkflowCost,
     TokensSince,
 }
 
@@ -331,11 +328,6 @@ impl Backend for FaultyStore {
         self.inner.reopen_run(run, model).await
     }
 
-    async fn subagents(&self, parent: &str) -> Result<Vec<RunRecord>> {
-        self.check(StoreOp::Subagents)?;
-        self.inner.subagents(parent).await
-    }
-
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
         self.check(StoreOp::Run)?;
         self.inner.run(run).await
@@ -371,11 +363,6 @@ impl Backend for FaultyStore {
     ) -> Result<Vec<(String, String)>> {
         self.check(StoreOp::PluginEntriesEverywhere)?;
         self.inner.plugin_entries_everywhere(plugin).await
-    }
-
-    async fn workflow_cost(&self, workflow: &str) -> Result<Vec<AgentCost>> {
-        self.check(StoreOp::WorkflowCost)?;
-        self.inner.workflow_cost(workflow).await
     }
 
     async fn tokens_since(&self, runs: &[String], since: &str) -> Result<u64> {

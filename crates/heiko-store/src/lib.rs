@@ -1,4 +1,4 @@
-//! Storage for runs, messages and fork transcripts: what the agent loop
+//! Storage for sessions and their transcripts: what the agent loop
 //! and plugins keep and read back, behind the [`Backend`] a host picks.
 //!
 //! See `docs/reference/storage.md`. The desktop's backend is SQLite
@@ -34,32 +34,11 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// A store, shared: every clone reads and writes the same runs.
 pub type Store = Arc<dyn Backend>;
 
-/// How a run relates to other runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunKind {
-    Root,
-    /// Inherits `parent`'s messages with `seq <= fork_seq`.
-    Fork {
-        parent: String,
-        fork_seq: i64,
-    },
-    /// Started by `parent` as a tool. With a `fork_seq`, it inherits
-    /// `parent`'s messages up to it, as a fork does; without, nothing.
-    Subagent {
-        parent: String,
-        fork_seq: Option<i64>,
-    },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRun<'a> {
     pub id: &'a str,
-    pub workflow_id: Option<&'a str>,
     pub agent: &'a str,
-    pub kind: RunKind,
     pub model: &'a str,
-    /// Turns the run starts after: a fork's, inherited from its parent.
-    pub turns: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,9 +113,7 @@ pub struct TurnUsage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRecord {
     pub id: String,
-    pub workflow_id: Option<String>,
     pub agent: String,
-    pub kind: RunKind,
     pub model: String,
     pub status: Status,
     pub input_tokens: i64,
@@ -163,14 +140,6 @@ pub struct PluginCost {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cost_usd: f64,
-}
-
-/// The cost of one agent's runs in a workflow.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AgentCost {
-    pub agent: String,
-    pub runs: i64,
-    pub usd: f64,
 }
 
 /// What a query returned, as text.
@@ -259,26 +228,26 @@ pub trait Backend: Debug + Send + Sync {
     /// since.
     async fn plugin_spend(&self, since: &str) -> Result<Vec<(String, f64)>>;
 
-    /// The run's transcript: the inherited messages of its fork chain,
-    /// then its own, as its context rewrites left them. It starts with
-    /// the latest rewrite, if any, then the messages that rewrite kept
-    /// or made, then the ones stored after. Plugin records are not part
-    /// of it.
+    /// The effective model input after context rewrites. Includes the
+    /// latest rewrite marker and excludes private plugin records.
     async fn transcript(&self, run: &str) -> Result<Vec<Entry>>;
 
-    /// The body of the run's own first user message, not one it
-    /// inherited: what a fork was started with.
+    /// The original first user message, including after compaction.
     async fn first_prompt(&self, run: &str) -> Result<Option<String>>;
 
-    /// Everything the run's fork chain holds, in the order it was
-    /// written, plugin records included: what an interface needs to show
-    /// a stored run as it happened. Each context rewrite is in place,
-    /// without the messages it made or changed, which nobody saw happen.
+    /// What happened, in order. Show the rewrite marker in place of its
+    /// synthetic messages and keep the plugin records.
     async fn timeline(&self, run: &str) -> Result<Vec<Entry>>;
 
-    /// The bodies of `plugin`'s records along the run's fork chain, oldest
-    /// first: the inherited ones, then the run's own.
-    async fn records(&self, run: &str, plugin: &str) -> Result<Vec<String>>;
+    /// Bodies of the plugin's records for this session in storage order.
+    async fn records(&self, run: &str, plugin: &str) -> Result<Vec<String>> {
+        Ok(self
+            .plugin_entries(run, plugin)
+            .await?
+            .into_iter()
+            .map(|(_, body)| body)
+            .collect())
+    }
 
     /// Sets a run's final status and result or error.
     async fn finish_run(
@@ -307,19 +276,14 @@ pub trait Backend: Debug + Send + Sync {
     /// is.
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord>;
 
-    /// The sub-agents `parent` called, oldest first.
-    /// [`Backend::recent_runs`] leaves them out: they belong under their
-    /// parent.
-    async fn subagents(&self, parent: &str) -> Result<Vec<RunRecord>>;
-
     /// The run `run`, if the store has it.
     async fn run(&self, run: &str) -> Result<Option<RunRecord>>;
 
-    /// The latest `limit` runs that are not sub-agents, the most
+    /// The latest `limit` sessions, the most
     /// recently active first: a resumed run comes back to the top.
     async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>>;
 
-    /// Every persisted run, including subagents. Retention maintenance must
+    /// Every persisted session. Retention maintenance must
     /// never use the paginated sidebar history as its root inventory.
     async fn retained_runs(&self) -> Result<Vec<RunRecord>>;
 
@@ -327,25 +291,18 @@ pub trait Backend: Debug + Send + Sync {
     /// later context rewrite. Callers must inspect them as opaque JSON.
     async fn retention_entries(&self, run: &str) -> Result<Vec<(i64, String)>>;
 
-    /// `plugin`'s records in the run itself, not inherited, with the
-    /// `seq` each was stored at, oldest first. A fork at a record's `seq`
-    /// inherits that record and everything before it.
+    /// The session's records for `plugin` with their sequence numbers, oldest first.
     async fn plugin_entries(
         &self,
         run: &str,
         plugin: &str,
     ) -> Result<Vec<(i64, String)>>;
 
-    /// `plugin`'s records in every run, each in the run that stored it
-    /// (not inherited), as `(run, body)`: by run, oldest first within
-    /// one. For what a plugin did across a store's history.
+    /// All records for `plugin` by session, oldest first within each session.
     async fn plugin_entries_everywhere(
         &self,
         plugin: &str,
     ) -> Result<Vec<(String, String)>>;
-
-    /// Runs and cost per agent in a workflow.
-    async fn workflow_cost(&self, workflow: &str) -> Result<Vec<AgentCost>>;
 
     /// The tokens `runs` used from `since` on (a time as
     /// [`RunRecord::created_at`] writes it), input and output together:

@@ -1,6 +1,6 @@
 [package]
 name = "heiko-store"
-description = "Storage for runs, messages and fork transcripts: the shapes and the interface, without a database driver."
+description = "Storage for sessions and their transcripts: the shapes and the interface, without a database driver."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true

@@ -25,13 +25,11 @@ use hegel::{
     generators::{Generator as _, PrintableGenerator},
 };
 use heiko_store::{
-    AgentCost,
     Backend as _,
     Entry,
     NewRun,
     PluginCost,
     RewriteStats,
-    RunKind,
     Status,
     Store,
     StoreError,
@@ -43,9 +41,7 @@ use serde_json::json;
 
 #[derive(Debug, Clone)]
 struct ModelRun {
-    kind: RunKind,
     agent: &'static str,
-    workflow: Option<&'static str>,
     own: Vec<Entry>,
     input: i64,
     output: i64,
@@ -73,32 +69,14 @@ struct Model {
 }
 
 impl Model {
-    /// History: the runs other than sub-agents, last written to first,
+    /// Sessions last written to first,
     /// and by id, highest first, among those written to at once.
     fn recent_runs(&self) -> Vec<String> {
-        let mut runs: Vec<(&String, &ModelRun)> = self
-            .runs
-            .iter()
-            .filter(|(_, m)| !matches!(m.kind, RunKind::Subagent { .. }))
-            .collect();
+        let mut runs: Vec<(&String, &ModelRun)> = self.runs.iter().collect();
         runs.sort_by(|(a, ma), (b, mb)| {
             (mb.updated, b.as_str()).cmp(&(ma.updated, a.as_str()))
         });
         runs.into_iter().map(|(id, _)| id.clone()).collect()
-    }
-
-    /// `parent`'s sub-agents, oldest first, then by id.
-    fn subagents(&self, parent: &str) -> Vec<String> {
-        let mut runs: Vec<(u64, &String)> = self
-            .runs
-            .iter()
-            .filter(|(_, m)| {
-                matches!(&m.kind, RunKind::Subagent { parent: p, .. } if p == parent)
-            })
-            .map(|(id, m)| (m.created, id))
-            .collect();
-        runs.sort();
-        runs.into_iter().map(|(_, id)| id.clone()).collect()
     }
 
     /// The tokens `runs` used at `since` or later.
@@ -131,60 +109,30 @@ impl Model {
             .collect()
     }
 
-    /// The full chain of `run`: inherited entries, then its own.
-    fn chain(&self, run: &str) -> Vec<Entry> {
-        let this = &self.runs[run];
-        let mut entries = match &this.kind {
-            RunKind::Fork { parent, fork_seq }
-            | RunKind::Subagent {
-                parent,
-                fork_seq: Some(fork_seq),
-            } => self.chain_upto(parent, *fork_seq),
-            _ => Vec::new(),
-        };
-        entries.extend(this.own.iter().cloned());
-        entries
-    }
-
-    /// `run`'s chain, keeping only its own entries with `seq <= cut`.
-    fn chain_upto(&self, run: &str, cut: i64) -> Vec<Entry> {
-        let this = &self.runs[run];
-        let mut entries = match &this.kind {
-            RunKind::Fork { parent, fork_seq }
-            | RunKind::Subagent {
-                parent,
-                fork_seq: Some(fork_seq),
-            } => self.chain_upto(parent, *fork_seq),
-            _ => Vec::new(),
-        };
-        let keep = usize::try_from(cut + 1).unwrap_or(0).min(this.own.len());
-        entries.extend(this.own[..keep].iter().cloned());
-        entries
-    }
-
     /// The transcript, with the latest rewrite first, or `None` when a
     /// rewrite keeps a message the transcript before it lacks. Each
     /// rewrite's layout takes the messages it keeps from the transcript
     /// before it, and the ones it made from the messages stored after it,
     /// up to the next rewrite.
     fn transcript(&self, run: &str) -> Option<Vec<Entry>> {
-        let chain: Vec<Entry> = self
-            .chain(run)
-            .into_iter()
+        let entries: Vec<Entry> = self.runs[run]
+            .own
+            .iter()
+            .cloned()
             .filter(|e| !matches!(e, Entry::Plugin { .. }))
             .collect();
         let mut latest = None;
         let mut current: Vec<Entry> = Vec::new();
         let mut at = 0;
-        while at < chain.len() {
-            let entry = &chain[at];
+        while at < entries.len() {
+            let entry = &entries[at];
             at += 1;
             let Entry::Context { layout, .. } = entry else {
                 current.push(entry.clone());
                 continue;
             };
             let wanted = layout.iter().filter(|slot| slot.is_none()).count();
-            let made: Vec<Entry> = chain[at..]
+            let made: Vec<Entry> = entries[at..]
                 .iter()
                 .take_while(|e| matches!(e, Entry::Message { .. }))
                 .take(wanted)
@@ -205,12 +153,12 @@ impl Model {
         Some(latest.into_iter().chain(current).collect())
     }
 
-    /// Everything the chain holds, with the records, less the messages
+    /// Everything the session holds, with the records, less the messages
     /// each rewrite made.
     fn timeline(&self, run: &str) -> Vec<Entry> {
         let mut made = 0;
         let mut timeline = Vec::new();
-        for entry in self.chain(run) {
+        for entry in self.runs[run].own.iter().cloned() {
             match &entry {
                 Entry::Context { layout, .. } => {
                     made = layout.iter().filter(|slot| slot.is_none()).count();
@@ -226,19 +174,13 @@ impl Model {
         timeline
     }
 
-    /// `plugin`'s records along the chain, oldest first.
     fn records(&self, run: &str, plugin: &str) -> Vec<String> {
-        self.chain(run)
+        self.plugin_entries(run, plugin)
             .into_iter()
-            .filter_map(|e| match e {
-                Entry::Plugin { plugin: p, body } if p == plugin => Some(body),
-                _ => None,
-            })
+            .map(|(_, body)| body)
             .collect()
     }
 
-    /// `plugin`'s records in `run` itself, with the `seq` each has: its
-    /// index among the run's own entries.
     fn plugin_entries(&self, run: &str, plugin: &str) -> Vec<(i64, String)> {
         self.runs[run]
             .own
@@ -383,7 +325,7 @@ impl Drop for TempDbDir {
 }
 
 /// The store and the model it must match, driven one operation at a
-/// time: create a run (a root, a fork or a sub-agent), append a turn to
+/// time: create a session, append a turn to
 /// it or to a run that does not exist, finish it, or reopen it. Its
 /// clock moves only before a write, and not always, so writes can share
 /// a time.
@@ -465,7 +407,7 @@ impl StoreMachine {
         tc.draw(gs::sampled_from(ids))
     }
 
-    fn create(&mut self, tc: &TestCase, kind: RunKind) {
+    fn create(&mut self, tc: &TestCase) {
         self.later(tc);
         // A drawn letter first, so the ids' order is not the order the
         // runs were made in.
@@ -473,24 +415,17 @@ impl StoreMachine {
         let id = format!("run_{letter}{}", self.created);
         self.created += 1;
         let agent = tc.draw(gs::sampled_from(vec!["lead", "coder"]));
-        let workflow =
-            tc.draw(gs::sampled_from(vec![None, Some("wf_1"), Some("wf_2")]));
         self.runtime
             .block_on(self.store.create_run(&NewRun {
                 id: &id,
-                workflow_id: workflow,
                 agent,
-                kind: kind.clone(),
                 model: "gpt-5.5",
-                turns: 0,
             }))
             .unwrap();
         self.model.runs.insert(
             id,
             ModelRun {
-                kind,
                 agent,
-                workflow,
                 own: Vec::new(),
                 input: 0,
                 output: 0,
@@ -512,40 +447,8 @@ impl StoreMachine {
 #[hegel::state_machine]
 impl StoreMachine {
     #[rule]
-    fn create_root(&mut self, tc: TestCase) {
-        self.create(&tc, RunKind::Root);
-    }
-
-    /// A fork at any `seq` of its parent, and a little past either end.
-    #[rule]
-    fn create_fork(&mut self, tc: TestCase) {
-        let parent = self.pick(&tc);
-        let len = self.model.runs[&parent].own.len() as i64;
-        let fork_seq =
-            tc.draw(gs::integers::<i64>().min_value(-1).max_value(len + 1));
-        self.create(&tc, RunKind::Fork { parent, fork_seq });
-    }
-
-    /// A sub-agent that starts blank, or forks its parent as a
-    /// delegate does, anywhere in it. Often it is the first run's, so
-    /// one parent has several.
-    #[rule]
-    fn create_subagent(&mut self, tc: TestCase) {
-        let first = self
-            .model
-            .runs
-            .iter()
-            .min_by_key(|(_, m)| m.created)
-            .map(|(id, _)| id.clone());
-        let parent = match first {
-            Some(first) if tc.draw(gs::booleans()) => first,
-            _ => self.pick(&tc),
-        };
-        let len = self.model.runs[&parent].own.len() as i64;
-        let fork_seq = tc.draw(gs::optional(
-            gs::integers::<i64>().min_value(-1).max_value(len + 1),
-        ));
-        self.create(&tc, RunKind::Subagent { parent, fork_seq });
+    fn create_session(&mut self, tc: TestCase) {
+        self.create(&tc);
     }
 
     /// Appending returns the `seq` of the last entry the run now holds.
@@ -951,7 +854,6 @@ impl StoreMachine {
                 );
             }
             let record = store.run(id).await.unwrap().expect("stored run");
-            assert_eq!(record.kind, m.kind, "{id}");
             assert_eq!(record.status, m.status, "{id}");
             assert_eq!(
                 (record.input_tokens, record.output_tokens),
@@ -962,19 +864,10 @@ impl StoreMachine {
             assert_eq!(record.turns, m.turns, "{id}");
             assert_eq!(record.agent, m.agent);
             assert_eq!(record.model, m.model, "{id}");
-            assert_eq!(record.workflow_id.as_deref(), m.workflow);
             assert_eq!(record.result, m.result, "result of {id}");
             assert_eq!(record.error, m.error, "error of {id}");
             assert_eq!(record.title, m.title, "title of {id}");
             assert_eq!(record.created_at, stamp(m.created), "made {id}");
-            let subagents: Vec<String> = store
-                .subagents(id)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|run| run.id)
-                .collect();
-            assert_eq!(subagents, model.subagents(id), "sub-agents of {id}");
             let costs: Vec<PluginCost> = m
                 .plugins
                 .iter()
@@ -1002,7 +895,6 @@ impl StoreMachine {
                 "first prompt of {id}"
             );
         }
-        assert!(store.subagents("run_missing").await.unwrap().is_empty());
         let recent: Vec<String> = store
             .recent_runs(u32::MAX)
             .await
@@ -1054,29 +946,6 @@ impl StoreMachine {
         let used = store.tokens_since(&ids, "1970").await.unwrap();
         assert_eq!(used, u64::try_from(total).unwrap());
         assert_eq!(store.tokens_since(&ids, "9999").await.unwrap(), 0);
-        for workflow in ["wf_1", "wf_2"] {
-            let mut expected: BTreeMap<&str, (i64, f64)> = BTreeMap::new();
-            for m in
-                model.runs.values().filter(|m| m.workflow == Some(workflow))
-            {
-                let e = expected.entry(m.agent).or_default();
-                e.0 += 1;
-                e.1 += m.cost;
-            }
-            let expected: Vec<AgentCost> = expected
-                .into_iter()
-                .map(|(agent, (runs, usd))| AgentCost {
-                    agent: agent.into(),
-                    runs,
-                    usd,
-                })
-                .collect();
-            assert_eq!(
-                store.workflow_cost(workflow).await.unwrap(),
-                expected,
-                "{workflow}"
-            );
-        }
     }
 }
 
@@ -1133,11 +1002,8 @@ fn large_token_counts_add_exactly() {
         store
             .create_run(&NewRun {
                 id: "r",
-                workflow_id: None,
                 agent: "a",
-                kind: RunKind::Root,
                 model: "m",
-                turns: 0,
             })
             .await
             .unwrap();
@@ -1190,9 +1056,8 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
     });
 }
 
-/// A run row in a shape the store never writes (a root with a parent,
-/// which the schema's checks let through) is refused when read, where it
-/// read as a root run.
+/// Even a file with its constraints bypassed must not yield a plausible
+/// state for a damaged session.
 #[test]
 fn a_run_row_the_store_never_writes_is_refused() {
     use sqlx::Connection as _;
@@ -1203,7 +1068,6 @@ fn a_run_row_the_store_never_writes_is_refused() {
         let path = dir.join("runs.db");
         let _ = std::fs::remove_file(&path);
         let store = heiko_store_sqlite::open(&path).await.unwrap();
-        store.create_run(&new_run("parent")).await.unwrap();
         store.create_run(&new_run("odd")).await.unwrap();
         let mut raw = sqlx::SqliteConnection::connect(&format!(
             "sqlite://{}",
@@ -1211,12 +1075,14 @@ fn a_run_row_the_store_never_writes_is_refused() {
         ))
         .await
         .unwrap();
-        sqlx::query(
-            "UPDATE runs SET parent_run_id = 'parent' WHERE id = 'odd'",
-        )
-        .execute(&mut raw)
-        .await
-        .unwrap();
+        sqlx::query("PRAGMA ignore_check_constraints = ON")
+            .execute(&mut raw)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE runs SET status = 'unknown' WHERE id = 'odd'")
+            .execute(&mut raw)
+            .await
+            .unwrap();
         let read = store.run("odd").await;
         assert!(
             matches!(&read, Err(StoreError::CorruptRun(id)) if id == "odd"),
@@ -1233,11 +1099,8 @@ fn a_run_row_the_store_never_writes_is_refused() {
 fn new_run(id: &str) -> NewRun<'_> {
     NewRun {
         id,
-        workflow_id: None,
         agent: "a",
-        kind: RunKind::Root,
         model: "m",
-        turns: 0,
     }
 }
 
@@ -1284,58 +1147,27 @@ fn waiting_for_the_write_lock_is_measured() {
     });
 }
 
-/// Runs made or written to in the same millisecond list by id: history
-/// highest first, a parent's sub-agents lowest first. Otherwise time
-/// decides, whatever the ids say.
+/// Session activity is ordered by time, then by id, including after an
+/// older session receives a new entry.
 #[test]
 fn runs_stamped_at_once_list_by_id() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        let subagent = |parent: &str| RunKind::Subagent {
-            parent: parent.into(),
-            fork_seq: None,
-        };
-        let make = |id, kind| {
-            let store = &store;
-            async move {
-                store
-                    .create_run(&NewRun {
-                        id,
-                        workflow_id: None,
-                        agent: "coder",
-                        kind,
-                        model: "m",
-                        turns: 0,
-                    })
-                    .await
-                    .unwrap();
-            }
-        };
-        make("a", RunKind::Root).await;
-        make("z", subagent("a")).await;
-        make("y", subagent("a")).await;
-        make(
-            "c",
-            RunKind::Fork {
-                parent: "a".into(),
-                fork_seq: 0,
-            },
-        )
-        .await;
+        for id in ["c", "a", "b"] {
+            store.create_run(&new_run(id)).await.unwrap();
+        }
         let ids = |runs: Vec<heiko_store::RunRecord>| -> Vec<String> {
             runs.into_iter().map(|run| run.id).collect()
         };
-        assert_eq!(ids(store.subagents("a").await.unwrap()), ["y", "z"]);
-        assert_eq!(ids(store.recent_runs(10).await.unwrap()), ["c", "a"]);
+        assert_eq!(ids(store.recent_runs(2).await.unwrap()), ["c", "b"]);
         clock.store(1, Ordering::SeqCst);
-        make("x", subagent("a")).await;
         store
             .append_turn("a", &[], TurnUsage::default())
             .await
             .unwrap();
-        assert_eq!(ids(store.subagents("a").await.unwrap()), ["y", "z", "x"]);
-        assert_eq!(ids(store.recent_runs(10).await.unwrap()), ["a", "c"]);
+        assert_eq!(ids(store.recent_runs(10).await.unwrap()), ["a", "c", "b"]);
+        assert_eq!(ids(store.retained_runs().await.unwrap()), ["a", "b", "c"]);
     });
 }
 

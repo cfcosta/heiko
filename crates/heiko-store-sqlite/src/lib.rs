@@ -1,4 +1,4 @@
-//! SQLite storage for runs, messages and fork transcripts, through sqlx:
+//! SQLite storage for sessions and their transcripts, through sqlx:
 //! the [`Backend`] behind a desktop's [`Store`].
 //!
 //! See `docs/reference/storage.md`. Every query goes through sqlx's
@@ -27,14 +27,12 @@ use std::{
 
 use async_trait::async_trait;
 use heiko_store::{
-    AgentCost,
     Backend,
     Entry,
     NewRun,
     PluginCost,
     Result,
     RewriteStats,
-    RunKind,
     RunRecord,
     Status,
     Store,
@@ -449,19 +447,9 @@ impl SqliteStore {
 
     async fn entries(&self, run: &str, records: bool) -> Result<Vec<Entry>> {
         let rows = sqlx::query!(
-            r#"WITH RECURSIVE chain(run_id, cutoff, depth) AS (
-                   SELECT id, NULL, 0 FROM runs WHERE id = ?1
-                   UNION ALL
-                   SELECT r.parent_run_id, r.fork_seq, chain.depth + 1
-                   FROM chain JOIN runs r ON r.id = chain.run_id
-                   WHERE r.fork_seq IS NOT NULL
-               )
-               SELECT m.kind AS "kind!: String", m.role AS "role?: String",
-                      m.plugin AS "plugin?: String", m.body AS "body!: String"
-               FROM chain JOIN messages m ON m.run_id = chain.run_id
-               WHERE (chain.cutoff IS NULL OR m.seq <= chain.cutoff)
-                 AND (m.kind != 'plugin' OR ?2)
-               ORDER BY chain.depth DESC, m.seq"#,
+            r#"SELECT kind, role, plugin, body
+               FROM messages WHERE run_id = ?1 AND (kind != 'plugin' OR ?2)
+               ORDER BY seq"#,
             run,
             records
         )
@@ -546,34 +534,20 @@ impl Backend for SqliteStore {
     }
 
     async fn create_run(&self, run: &NewRun<'_>) -> Result<()> {
-        let (kind, parent, fork_seq) = match &run.kind {
-            RunKind::Root => ("root", None, None),
-            RunKind::Fork { parent, fork_seq } => {
-                ("fork", Some(parent.as_str()), Some(*fork_seq))
-            }
-            RunKind::Subagent { parent, fork_seq } => {
-                ("subagent", Some(parent.as_str()), *fork_seq)
-            }
-        };
         let now = (self.clock.0)();
         sqlx::query!(
-            "INSERT INTO runs (id, workflow_id, agent, kind, parent_run_id, fork_seq,
-                               model, status, turns, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'running', ?8,
-                     strftime('%Y-%m-%dT%H:%M:%fZ', ?9),
-                     strftime('%Y-%m-%dT%H:%M:%fZ', ?9))",
+            "INSERT INTO runs (id, agent, model, status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'running',
+                     strftime('%Y-%m-%dT%H:%M:%fZ', ?4),
+                     strftime('%Y-%m-%dT%H:%M:%fZ', ?4))",
             run.id,
-            run.workflow_id,
             run.agent,
-            kind,
-            parent,
-            fork_seq,
             run.model,
-            run.turns,
             now,
         )
         .execute(&mut *self.writer().await?)
-        .await.map_err(database)?;
+        .await
+        .map_err(database)?;
         Ok(())
     }
 
@@ -675,29 +649,6 @@ impl Backend for SqliteStore {
         self.entries(run, true).await
     }
 
-    async fn records(&self, run: &str, plugin: &str) -> Result<Vec<String>> {
-        let rows = sqlx::query_scalar!(
-            r#"WITH RECURSIVE chain(run_id, cutoff, depth) AS (
-                   SELECT id, NULL, 0 FROM runs WHERE id = ?1
-                   UNION ALL
-                   SELECT r.parent_run_id, r.fork_seq, chain.depth + 1
-                   FROM chain JOIN runs r ON r.id = chain.run_id
-                   WHERE r.fork_seq IS NOT NULL
-               )
-               SELECT m.body AS "body!: String"
-               FROM chain JOIN messages m ON m.run_id = chain.run_id
-               WHERE (chain.cutoff IS NULL OR m.seq <= chain.cutoff)
-                 AND m.kind = 'plugin' AND m.plugin = ?2
-               ORDER BY chain.depth DESC, m.seq"#,
-            run,
-            plugin
-        )
-        .fetch_all(&self.reader)
-        .await
-        .map_err(database)?;
-        Ok(rows)
-    }
-
     async fn finish_run(
         &self,
         run: &str,
@@ -778,8 +729,7 @@ impl Backend for SqliteStore {
                                model = ?2,
                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
                WHERE id = ?1 AND status != 'running'
-               RETURNING id AS "id!: String", workflow_id, agent, kind,
-                         parent_run_id, fork_seq, model, status,
+               RETURNING id AS "id!: String", agent, model, status,
                          input_tokens, output_tokens, cost_usd, turns, result,
                          error, title, ending, created_at"#,
             run,
@@ -803,30 +753,10 @@ impl Backend for SqliteStore {
         }
     }
 
-    async fn subagents(&self, parent: &str) -> Result<Vec<RunRecord>> {
-        let rows = sqlx::query_as!(
-            RunRow,
-            r#"SELECT id AS "id!: String", workflow_id, agent, kind,
-                      parent_run_id, fork_seq, model, status,
-                      input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, created_at
-               FROM runs WHERE kind = 'subagent' AND parent_run_id = ?1
-               ORDER BY created_at, id"#,
-            parent
-        )
-        .fetch_all(&self.reader)
-        .await
-        .map_err(database)?;
-        rows.into_iter()
-            .map(|row| row.into_record(StoreError::CorruptRun))
-            .collect()
-    }
-
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
         let row = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", workflow_id, agent, kind,
-                      parent_run_id, fork_seq, model, status,
+            r#"SELECT id AS "id!: String", agent, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
                       error, title, ending, created_at
                FROM runs WHERE id = ?1"#,
@@ -842,11 +772,10 @@ impl Backend for SqliteStore {
     async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", workflow_id, agent, kind,
-                      parent_run_id, fork_seq, model, status,
+            r#"SELECT id AS "id!: String", agent, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
                       error, title, ending, created_at
-               FROM runs WHERE kind != 'subagent'
+               FROM runs
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
             limit
@@ -862,8 +791,7 @@ impl Backend for SqliteStore {
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", workflow_id, agent, kind,
-                      parent_run_id, fork_seq, model, status,
+            r#"SELECT id AS "id!: String", agent, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
                       error, title, ending, created_at
                FROM runs ORDER BY id"#
@@ -924,20 +852,6 @@ impl Backend for SqliteStore {
         Ok(rows.into_iter().map(|row| (row.run, row.body)).collect())
     }
 
-    async fn workflow_cost(&self, workflow: &str) -> Result<Vec<AgentCost>> {
-        Ok(sqlx::query_as!(
-            AgentCost,
-            r#"SELECT agent AS "agent!: String", count(*) AS "runs!: i64",
-                      sum(cost_usd) AS "usd!: f64"
-               FROM runs WHERE workflow_id = ?1
-               GROUP BY agent ORDER BY agent"#,
-            workflow
-        )
-        .fetch_all(&self.reader)
-        .await
-        .map_err(database)?)
-    }
-
     async fn tokens_since(&self, runs: &[String], since: &str) -> Result<u64> {
         let runs = serde_json::to_string(runs)?;
         let tokens = sqlx::query_scalar!(
@@ -954,15 +868,10 @@ impl Backend for SqliteStore {
     }
 }
 
-/// The kind a row's `kind`, `parent_run_id` and `fork_seq` name; `None`
-/// for a shape the store never writes, such as a root with a parent.
+/// Decode database values at the storage boundary.
 struct RunRow {
     id: String,
-    workflow_id: Option<String>,
     agent: String,
-    kind: String,
-    parent_run_id: Option<String>,
-    fork_seq: Option<i64>,
     model: String,
     status: String,
     input_tokens: i64,
@@ -981,17 +890,12 @@ impl RunRow {
         self,
         corrupt: impl FnOnce(String) -> StoreError,
     ) -> Result<RunRecord> {
-        let (Some(kind), Some(status)) = (
-            run_kind(&self.kind, self.parent_run_id, self.fork_seq),
-            parse_status(&self.status),
-        ) else {
+        let Some(status) = parse_status(&self.status) else {
             return Err(corrupt(self.id));
         };
         Ok(RunRecord {
             id: self.id,
-            workflow_id: self.workflow_id,
             agent: self.agent,
-            kind,
             model: self.model,
             status,
             input_tokens: self.input_tokens,
@@ -1004,23 +908,6 @@ impl RunRow {
             ending: self.ending,
             created_at: self.created_at,
         })
-    }
-}
-
-fn run_kind(
-    kind: &str,
-    parent: Option<String>,
-    fork_seq: Option<i64>,
-) -> Option<RunKind> {
-    match (kind, parent, fork_seq) {
-        ("root", None, None) => Some(RunKind::Root),
-        ("fork", Some(parent), Some(fork_seq)) => {
-            Some(RunKind::Fork { parent, fork_seq })
-        }
-        ("subagent", Some(parent), fork_seq) => {
-            Some(RunKind::Subagent { parent, fork_seq })
-        }
-        _ => None,
     }
 }
 

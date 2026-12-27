@@ -93,7 +93,6 @@ use heiko_ai::{
     retry::{Class, RetryPolicy},
 };
 use heiko_store::{
-    AgentCost,
     Backend,
     Entry,
     NewRun,
@@ -731,12 +730,6 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<RunRecord> {
         self.track(self.inner.reopen_run(run, model)).await
     }
-    async fn subagents(
-        &self,
-        parent: &str,
-    ) -> heiko_store::Result<Vec<RunRecord>> {
-        self.track(self.inner.subagents(parent)).await
-    }
     async fn run(&self, run: &str) -> heiko_store::Result<Option<RunRecord>> {
         self.track(self.inner.run(run)).await
     }
@@ -768,12 +761,6 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<Vec<(String, String)>> {
         self.track(self.inner.plugin_entries_everywhere(plugin))
             .await
-    }
-    async fn workflow_cost(
-        &self,
-        workflow: &str,
-    ) -> heiko_store::Result<Vec<AgentCost>> {
-        self.track(self.inner.workflow_cost(workflow)).await
     }
     async fn tokens_since(
         &self,

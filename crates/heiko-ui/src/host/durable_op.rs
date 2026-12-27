@@ -121,22 +121,16 @@ mod tests {
         store
             .create_run(&heiko_store::NewRun {
                 id: "r1",
-                workflow_id: None,
                 agent: "coder",
-                kind: heiko_store::RunKind::Root,
                 model: "m",
-                turns: 0,
             })
             .await
             .unwrap();
         store
             .create_run(&heiko_store::NewRun {
                 id: "r2",
-                workflow_id: None,
                 agent: "coder",
-                kind: heiko_store::RunKind::Root,
                 model: "m",
-                turns: 0,
             })
             .await
             .unwrap();
