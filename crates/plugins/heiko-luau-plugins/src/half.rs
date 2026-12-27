@@ -155,10 +155,11 @@ impl HostHalf for LuauPluginsHost {
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
         host.knows_project(&run.project);
-        let home = run.home();
+        let checkout = run.checkout();
         // A run in the plugins repository tests plugins as its workspace
         // has them, and runs them from there as soon as they pass.
-        let workspace = (home.name == crate::REPO)
+        let workspace = checkout
+            .is_some_and(|repo| repo.name == crate::REPO)
             .then(|| run.services.get::<heiko_ui_plugin::WorkspaceDir>())
             .flatten()
             .map(|dir| dir.0.clone());
@@ -227,9 +228,9 @@ impl HostHalf for LuauPluginsHost {
         let workspace = run
             .services
             .get::<heiko_ui_plugin::WorkspaceDir>()
-            .map_or_else(|| home.checkout.clone(), |dir| dir.0.clone());
+            .map(|dir| dir.0.clone());
         let luau = luau
-            .with_files(Some(workspace), host.blobs())
+            .with_files(workspace, host.blobs())
             .with_skills(
                 run.services
                     .get::<heiko_ui_plugin::SkillsDir>()
@@ -256,7 +257,10 @@ impl HostHalf for LuauPluginsHost {
         // directory for it (`uses.files`' `repository`, ADR 0050, gap L),
         // and `data` comes from the host (`ScopedHostCx::dir`).
         let luau = luau
-            .with_folders(Some(home.dir.clone()), host.data_dir())
+            .with_folders(
+                checkout.map(|repo| repo.dir.clone()),
+                host.data_dir(),
+            )
             .with_files_changed(host.files_changed());
         // `turn_end` is told the commit the turn left.
         if let Some(hooks) = run.services.get::<heiko_ui_plugin::TurnHooks>() {

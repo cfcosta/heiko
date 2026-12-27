@@ -104,7 +104,7 @@ impl HostHalf for ToolsHost {
     /// running there, its repository's artifacts, how its commands start
     /// ([`RunCommands`]), and `http` for an agent's run (ADR 0037). A
     /// command left running that ends wakes the run that asked to be
-    /// told ([`RunWake`]); a sub-agent has none, as it ends and lands.
+    /// told ([`RunWake`]).
     #[cfg(unix)]
     async fn run_tools(
         &self,
@@ -118,18 +118,6 @@ impl HostHalf for ToolsHost {
         let Some(WorkspaceDir(dir)) = run.services.get::<WorkspaceDir>() else {
             return Ok(Vec::new());
         };
-        // Reuse the repository's shared artifact store offered by the host,
-        // falling back to opening `artifacts/` when run standalone in tests.
-        let artifacts = if let Some(bytes) = run.services.get::<Bytes>() {
-            bytes.clone()
-        } else {
-            let artifacts_dir = run.home().dir.join("artifacts");
-            tokio::task::spawn_blocking(move || {
-                Bytes::new(artifacts_dir, Quotas::default())
-            })
-            .await
-            .map_err(anyhow::Error::from)??
-        };
         // The commands it leaves running stay for its next turn.
         let running = host
             .processes
@@ -138,10 +126,9 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
-        // Its project's other repositories are reached from the same
-        // root (`path`), once the person allowed it in; an agent's
-        // sandbox has none.
-        let root = if run.services.get::<AgentName>().is_some() {
+        let root = if run.checkout().is_none()
+            || run.services.get::<AgentName>().is_some()
+        {
             Root::confined(dir.clone())
         } else {
             Root::mounted(
@@ -149,9 +136,10 @@ impl HostHalf for ToolsHost {
                 run.services.get::<RunRepos>().cloned().unwrap_or_default(),
             )
         };
-        let tools = CodingTools::new(root)
-            .with_artifacts(artifacts)
-            .with_processes(running);
+        let mut tools = CodingTools::new(root).with_processes(running);
+        if let Some(artifacts) = run.services.get::<Bytes>() {
+            tools = tools.with_artifacts(artifacts.clone());
+        }
         let tools = match run.services.get::<RunWake>() {
             Some(wake) => {
                 let wake = wake.clone();
@@ -172,10 +160,10 @@ impl HostHalf for ToolsHost {
             Some(RunCommands::Through(launcher)) => {
                 tools.with_launcher(launcher.clone())
             }
-            Some(RunCommands::Off) => {
+            Some(RunCommands::Off) | None => {
                 tools.without(Tool::ExecCommand).without(Tool::WriteStdin)
             }
-            Some(RunCommands::Direct) | None => tools,
+            Some(RunCommands::Direct) => tools,
         };
         // An agent's runs reach the network with `http`, its keys named
         // from its own secret store (ADR 0037); no other run does.

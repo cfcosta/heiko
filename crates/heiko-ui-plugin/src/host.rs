@@ -170,7 +170,7 @@ pub struct RepoCtx {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LeftOut(pub &'static [&'static str]);
 
-/// The directory a run (or sub-agent) works in: its workspace. The
+/// The directory a session works in: its workspace. The
 /// host puts it in [`RunCtx::services`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceDir(pub PathBuf);
@@ -388,9 +388,7 @@ impl std::fmt::Debug for RepoLauncher {
 pub struct RunCtx {
     /// The project the run belongs to, with all its repositories.
     pub project: ProjectCtx,
-    /// The repositories the run works in as it is built, its home
-    /// first. One it is allowed into later shows in its
-    /// [`RunRepos`].
+    /// The explicitly attached checkouts, primary first.
     pub repos: Vec<RepoCtx>,
     /// The model for this run.
     pub model: String,
@@ -404,13 +402,10 @@ pub struct RunCtx {
 }
 
 impl RunCtx {
-    /// The repository the run started in, where its workspace is.
-    ///
-    /// # Panics
-    ///
-    /// When the run has no repository: the host starts none without.
-    pub fn home(&self) -> &RepoCtx {
-        self.repos.first().expect("a run works in a repository")
+    /// A session can work without a checkout. Its working directory
+    /// comes from the host through `WorkspaceDir` in either case.
+    pub fn checkout(&self) -> Option<&RepoCtx> {
+        self.repos.first()
     }
 
     /// Whether this run executes through an external CLI agent runtime

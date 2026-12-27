@@ -119,8 +119,8 @@ impl Place {
         }
     }
 
-    pub fn of_run(run: &RunCtx) -> Self {
-        Self::in_project(&run.project, run.home())
+    pub fn of_run(run: &RunCtx) -> Option<Self> {
+        Some(Self::in_project(&run.project, run.checkout()?))
     }
 
     pub fn of_project(project: &ProjectCtx) -> Self {
@@ -1418,7 +1418,10 @@ impl HostHalf for McpHost {
         if run.is_external_agent() {
             return Ok(Vec::new());
         }
-        let loaded = host.load(Some(&Place::of_run(run)), settings).await;
+        let Some(place) = Place::of_run(run) else {
+            return Ok(Vec::new());
+        };
+        let loaded = host.load(Some(&place), settings).await;
         if !loaded.sources.servers.iter().any(|(_, s)| s.enabled) {
             return Ok(Vec::new());
         }

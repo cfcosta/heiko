@@ -31,10 +31,12 @@ impl HostHalf for DirenvHost {
         run: &RunCtx,
         _settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if !host.installed() || run.repos.is_empty() {
+        if !host.installed() {
             return Ok(Vec::new());
         }
-        let home = run.home();
+        let Some(home) = run.checkout() else {
+            return Ok(Vec::new());
+        };
         let mounted = run
             .services
             .get::<heiko_ui_plugin::RunRepos>()

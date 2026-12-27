@@ -39,21 +39,10 @@ impl HostHalf for CodemodeHost {
             return Ok(Vec::new());
         }
         let decide = run.services.get::<Arc<dyn Decider>>().cloned();
-        let artifacts =
-            if let Some(bytes) = run.services.get::<heiko_artifacts::Bytes>() {
-                bytes.clone()
-            } else {
-                let artifacts_dir = run.home().dir.join("artifacts");
-                tokio::task::spawn_blocking(move || {
-                    heiko_artifacts::Bytes::new(
-                        artifacts_dir,
-                        heiko_artifacts::Quotas::default(),
-                    )
-                })
-                .await??
-            };
-        let mut codemode =
-            crate::Codemode::new(decide).with_artifacts(artifacts);
+        let mut codemode = crate::Codemode::new(decide);
+        if let Some(bytes) = run.services.get::<heiko_artifacts::Bytes>() {
+            codemode = codemode.with_artifacts(bytes.clone());
+        }
         if let Some(dir) = run.services.get::<WorkspaceDir>() {
             codemode = codemode.with_workspace(dir.0.clone());
         }
