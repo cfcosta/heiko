@@ -41,3 +41,19 @@ An HTTP request that loses its connection while waiting for headers can
 already have reached the provider. Such a failure ends that input. A
 provider that only implements `LlmSession::respond` can still use the
 default adapter and must classify its own delivery failures conservatively.
+
+## HTTP response limits
+
+Inference expects `text/event-stream` on a successful response. Parameters
+such as `charset=utf-8` are allowed. The default `SseLimits` allow 64 MiB
+per turn, 120 seconds to the first recognized event and 120 seconds
+between progress events. Comments, unknown events and empty deltas consume
+the byte budget and leave the clock running. Waiting for the caller to
+poll the next event does not consume provider time.
+
+The one-shot HTTP client limits connection setup to 30 seconds and upload
+through response headers to 120 seconds. Whole responses for account and
+metadata requests have a 16 MiB and 60 second body limit. For inference
+errors the limits are 64 KiB and 15 seconds. A failed or truncated read
+of an error body stops automatic retries. Quota and credential denials take
+precedence over a transient status or text that resembles a context error.

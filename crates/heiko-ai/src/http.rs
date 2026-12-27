@@ -15,6 +15,7 @@ use std::{
     pin::Pin,
     sync::{Arc, LazyLock},
     task::{Context, Poll},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -42,6 +43,21 @@ use tokio_rustls::{
     },
 };
 use url::Url;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const HEADERS_TIMEOUT: Duration = Duration::from_secs(120);
+const BODY_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+async fn within<T>(
+    limit: Duration,
+    phase: &'static str,
+    operation: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    tokio::time::timeout(limit, operation)
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, phase))?
+}
 
 /// What heiko sends as `User-Agent`.
 pub fn user_agent() -> String {
@@ -171,7 +187,7 @@ impl Request {
             method: "POST",
             url,
             headers: vec![("Content-Type".into(), "application/json".into())],
-            body: body.to_string().into_bytes(),
+            body: serde_json::to_vec(body).expect("serializing a JSON value"),
         }
     }
 
@@ -188,6 +204,10 @@ impl Request {
     /// invalid methods, URIs, and header names/values (including CR/LF
     /// injection).
     fn to_hyper(&self) -> io::Result<http::Request<Full<Bytes>>> {
+        self.build(Bytes::copy_from_slice(&self.body))
+    }
+
+    fn build(&self, body: Bytes) -> io::Result<http::Request<Full<Bytes>>> {
         let method = Method::from_bytes(self.method.as_bytes())
             .map_err(|e| invalid(&format!("invalid HTTP method: {e}")))?;
         let target = match self.url.query() {
@@ -209,7 +229,7 @@ impl Request {
         let mut req = http::Request::builder()
             .method(method)
             .uri(uri)
-            .body(Full::new(Bytes::copy_from_slice(&self.body)))
+            .body(Full::new(body))
             .map_err(|e| invalid(&format!("invalid HTTP request: {e}")))?;
 
         let headers = req.headers_mut();
@@ -218,8 +238,11 @@ impl Request {
         for (name, value) in &self.headers {
             let header_name = HeaderName::from_bytes(name.as_bytes())
                 .map_err(|e| invalid(&format!("invalid header name: {e}")))?;
-            let header_value = HeaderValue::from_str(value)
+            let mut header_value = HeaderValue::from_str(value)
                 .map_err(|e| invalid(&format!("invalid header value: {e}")))?;
+            if header_name == http::header::AUTHORIZATION {
+                header_value.set_sensitive(true);
+            }
             headers.append(header_name, header_value);
         }
         headers.append(CONNECTION, HeaderValue::from_static("close"));
@@ -269,10 +292,7 @@ pub async fn send<D: Dialer>(
     request: &Request,
 ) -> io::Result<Response> {
     let mut streaming = open(dialer, request).await?;
-    let mut body = Vec::new();
-    while let Some(chunk) = streaming.chunk().await? {
-        body.extend_from_slice(&chunk);
-    }
+    let body = streaming.read_limited(MAX_BODY_BYTES, BODY_TIMEOUT).await?;
     Ok(Response {
         status: streaming.status,
         headers: streaming.headers,
@@ -286,16 +306,27 @@ pub async fn open<D: Dialer>(
     dialer: &D,
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
-    open_tracked(dialer, request, None).await
+    open_once(dialer, &request.url, request.to_hyper()?, None).await
 }
 
 pub(crate) async fn open_tracked<D: Dialer>(
     dialer: &D,
-    request: &Request,
+    mut request: Request,
+    budget: &crate::retry::AttemptBudget,
+) -> io::Result<Streaming<D::Stream>> {
+    let body = Bytes::from(std::mem::take(&mut request.body));
+    open_once(dialer, &request.url, request.build(body)?, Some(budget)).await
+}
+
+async fn open_once<D: Dialer>(
+    dialer: &D,
+    url: &Url,
+    http_request: http::Request<Full<Bytes>>,
     budget: Option<&crate::retry::AttemptBudget>,
 ) -> io::Result<Streaming<D::Stream>> {
-    let http_request = request.to_hyper()?;
-    let stream = dialer.dial(&request.url).await?;
+    let stream =
+        within(CONNECT_TIMEOUT, "HTTP connect timed out", dialer.dial(url))
+            .await?;
     let io = TokioIo::new(CloseOnUnexpectedEof(stream));
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
@@ -309,7 +340,11 @@ pub(crate) async fn open_tracked<D: Dialer>(
     let driver = AbortOnDrop(tokio::spawn(async move {
         let _ = conn.await;
     }));
-    let response = response_fut.await.map_err(hyper_error)?;
+    let response =
+        within(HEADERS_TIMEOUT, "HTTP upload or headers timed out", async {
+            response_fut.await.map_err(hyper_error)
+        })
+        .await?;
     let (parts, body) = response.into_parts();
     let status = parts.status.as_u16();
     let headers = parts
@@ -372,13 +407,41 @@ impl<S> Streaming<S> {
 
     /// The next piece of the body, `None` at its end.
     pub async fn chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.bytes().await?.map(|bytes| bytes.to_vec()))
+    }
+
+    /// Read to completion within a total time and space budget, including
+    /// chunked or EOF-delimited bodies. Never classify partial error JSON.
+    pub(crate) async fn read_limited(
+        &mut self,
+        max: usize,
+        timeout: Duration,
+    ) -> io::Result<Vec<u8>> {
+        within(timeout, "HTTP response body timed out", async {
+            let mut body = Vec::new();
+            while let Some(chunk) = self.bytes().await? {
+                if chunk.len() > max - body.len() {
+                    return Err(invalid(
+                        "HTTP response body exceeded the byte limit",
+                    ));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(body)
+        })
+        .await
+    }
+
+    /// Borrow the allocation directly from Hyper. Avoid retaining short
+    /// slices beyond consumption of this frame.
+    pub async fn bytes(&mut self) -> io::Result<Option<Bytes>> {
         loop {
             match self.body.frame().await {
                 Some(Ok(frame)) => {
                     if let Ok(data) = frame.into_data()
                         && !data.is_empty()
                     {
-                        return Ok(Some(data.to_vec()));
+                        return Ok(Some(data));
                     }
                 }
                 Some(Err(error)) => return Err(hyper_error(error)),
@@ -631,6 +694,7 @@ mod tests {
 
     fn run<T>(future: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap()
             .block_on(future)

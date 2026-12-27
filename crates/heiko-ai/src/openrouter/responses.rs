@@ -213,8 +213,10 @@ pub fn classify_http_error(
 ) -> (Class, String, Option<Refusal>) {
     let message = extract_error_message(body)
         .unwrap_or_else(|| format!("OpenRouter HTTP {status}"));
+    let (class, refusal) =
+        classify_common_http_error(status, body, &message, None);
     match status {
-        402 => (
+        402 if refusal.as_ref().is_none_or(|r| r.code.is_none()) => (
             Class::Fatal,
             message.clone(),
             Some(Refusal::usage_limit(
@@ -224,7 +226,7 @@ pub fn classify_http_error(
                 message,
             )),
         ),
-        429 => (
+        429 if class == Class::Retryable => (
             Class::Retryable,
             message.clone(),
             Some(Refusal::new(
@@ -236,11 +238,7 @@ pub fn classify_http_error(
                 message,
             )),
         ),
-        _ => {
-            let (class, refusal) =
-                classify_common_http_error(status, body, &message, None);
-            (class, message, refusal)
-        }
+        _ => (class, message, refusal),
     }
 }
 

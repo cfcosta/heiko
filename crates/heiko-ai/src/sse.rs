@@ -3,7 +3,6 @@
 //! OpenRouter Responses, etc.).
 
 use std::{
-    collections::VecDeque,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -333,6 +332,25 @@ impl TurnPhases {
     }
 }
 
+/// Limits on the whole inference response, including comments and
+/// unknown events. Time spent consuming emitted events is excluded.
+#[derive(Debug, Clone, Copy)]
+pub struct SseLimits {
+    pub max_turn_bytes: usize,
+    pub first_event_timeout: Duration,
+    pub progress_timeout: Duration,
+}
+
+impl Default for SseLimits {
+    fn default() -> Self {
+        Self {
+            max_turn_bytes: 64 * 1024 * 1024,
+            first_event_timeout: Duration::from_secs(120),
+            progress_timeout: Duration::from_secs(120),
+        }
+    }
+}
+
 /// Pure sans-IO `statig` state machine for one HTTP SSE turn.
 ///
 /// Models `Opening -> Streaming -> Finished` explicitly, guaranteeing valid
@@ -347,6 +365,8 @@ pub struct SseTurn<P, F> {
     classify: F,
     phase: StateMachine<TurnPhases>,
     budget: Option<AttemptBudget>,
+    limits: SseLimits,
+    received: usize,
 }
 
 impl<P, F> SseTurn<P, F>
@@ -367,7 +387,14 @@ where
             classify,
             phase: TurnPhases.state_machine(),
             budget: None,
+            limits: SseLimits::default(),
+            received: 0,
         }
+    }
+
+    pub fn with_limits(mut self, limits: SseLimits) -> Self {
+        self.limits = limits;
+        self
     }
 
     pub(crate) fn with_budget(mut self, budget: &AttemptBudget) -> Self {
@@ -423,9 +450,19 @@ where
         if !self.step(TurnEvent::Chunk) {
             return Vec::new();
         }
-        let events = self.parser.push(bytes);
+        // Respect the terminal even if unrelated trailing bytes in the
+        // same network read would otherwise exceed the budget.
+        let n = bytes
+            .len()
+            .min(self.limits.max_turn_bytes.saturating_sub(self.received));
+        self.received += n;
+        let mut events = self.parser.push(&bytes[..n]);
         if events.iter().any(is_terminal) {
             self.step(TurnEvent::Terminal);
+        } else if n < bytes.len() {
+            events.extend(
+                self.transport_error("SSE turn exceeded the byte limit"),
+            );
         }
         events
     }
@@ -474,10 +511,73 @@ fn is_terminal(ev: &AssistantEvent) -> bool {
     )
 }
 
+struct Reader<S, P, F> {
+    streaming: http::Streaming<S>,
+    turn: SseTurn<P, F>,
+    pending: std::vec::IntoIter<AssistantEvent>,
+    remaining: Duration,
+    first: bool,
+}
+
+impl<S, P, F> Reader<S, P, F>
+where
+    P: SseParser,
+    F: Fn(u16, &str) -> (Class, String, Option<Refusal>),
+{
+    async fn next(mut self) -> Option<(AssistantEvent, Self)> {
+        loop {
+            if let Some(event) = self.pending.next() {
+                return Some((event, self));
+            }
+            if self.turn.is_finished() {
+                return None;
+            }
+            let start = tokio::time::Instant::now();
+            let events = match tokio::time::timeout(
+                self.remaining,
+                self.streaming.bytes(),
+            )
+            .await
+            {
+                _ if start.elapsed() >= self.remaining => self.timed_out(),
+                Err(_) => self.timed_out(),
+                Ok(Ok(Some(chunk))) => self.turn.chunk(&chunk),
+                Ok(Ok(None)) => self.turn.eof(),
+                Ok(Err(err)) => self.turn.transport_error(&err.to_string()),
+            };
+            if events.iter().any(progress) {
+                self.remaining = self.turn.limits.progress_timeout;
+                self.first = false;
+            } else {
+                self.remaining = self.remaining.saturating_sub(start.elapsed());
+            }
+            self.pending = events.into_iter();
+        }
+    }
+
+    fn timed_out(&mut self) -> Vec<AssistantEvent> {
+        self.turn.transport_error(if self.first {
+            "SSE first event timed out"
+        } else {
+            "SSE progress timed out"
+        })
+    }
+}
+
+fn progress(event: &AssistantEvent) -> bool {
+    match event {
+        AssistantEvent::Start { response_id, .. } => response_id.is_some(),
+        AssistantEvent::TextDelta { delta, .. }
+        | AssistantEvent::ThinkingDelta { delta, .. }
+        | AssistantEvent::ToolCallDelta { delta, .. } => !delta.is_empty(),
+        _ => true,
+    }
+}
+
 /// Async transport adapter that drives [`SseTurn`] over `http::open`.
 ///
 /// Clears `last_refusal` at the start of every turn, records any refusal from
-/// `prepare` or a non-2xx HTTP response, and streams events via `VecDeque`.
+/// `prepare` or a non-2xx HTTP response, and polls for data on demand.
 pub fn drive_sse_turn<D, P, F, Prep, PrepFut>(
     dialer: D,
     last_refusal: Arc<Mutex<Option<Refusal>>>,
@@ -519,36 +619,34 @@ where
             }
         };
 
-        let mut streaming =
-            match http::open_tracked(&dialer, &req, Some(&budget)).await {
-                Ok(streaming) => streaming,
-                Err(error) => {
-                    let class = budget.current(|attempt| {
-                        let class = if attempt.delivery == Delivery::Dispatched
-                        {
-                            attempt.delivery = Delivery::Ambiguous;
-                            Class::Fatal
-                        } else {
-                            attempt.delivery = Delivery::Rejected;
-                            match error.kind() {
-                                std::io::ErrorKind::InvalidInput
-                                | std::io::ErrorKind::InvalidData => {
-                                    Class::Fatal
-                                }
-                                _ => Class::Retryable,
-                            }
-                        };
-                        attempt.class = Some(class);
-                        class
-                    });
-                    let (events, _) = turn.fail_before_open(
-                        format!("{provider_name} request failed: {error}"),
-                        class,
-                        None,
-                    );
-                    return stream::iter(events).boxed();
-                }
-            };
+        let mut streaming = match http::open_tracked(&dialer, req, &budget)
+            .await
+        {
+            Ok(streaming) => streaming,
+            Err(error) => {
+                let class = budget.current(|attempt| {
+                    let class = if attempt.delivery == Delivery::Dispatched {
+                        attempt.delivery = Delivery::Ambiguous;
+                        Class::Fatal
+                    } else {
+                        attempt.delivery = Delivery::Rejected;
+                        match error.kind() {
+                            std::io::ErrorKind::InvalidInput
+                            | std::io::ErrorKind::InvalidData => Class::Fatal,
+                            _ => Class::Retryable,
+                        }
+                    };
+                    attempt.class = Some(class);
+                    class
+                });
+                let (events, _) = turn.fail_before_open(
+                    format!("{provider_name} request failed: {error}"),
+                    class,
+                    None,
+                );
+                return stream::iter(events).boxed();
+            }
+        };
 
         budget.current(|attempt| {
             attempt.request_id = streaming.request_id().map(str::to_owned);
@@ -563,12 +661,25 @@ where
         if !streaming.is_success() {
             let status = streaming.status;
             let request_id = streaming.request_id().map(str::to_owned);
-            let mut err_body = Vec::new();
-            while let Ok(Some(chunk)) = streaming.chunk().await {
-                err_body.extend_from_slice(&chunk);
-            }
-            let text = String::from_utf8_lossy(&err_body).into_owned();
-            let (events, refusal) = turn.http_error(status, request_id, &text);
+            let body = streaming
+                .read_limited(64 * 1024, Duration::from_secs(15))
+                .await
+                .and_then(|bytes| {
+                    String::from_utf8(bytes).map_err(|_| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "invalid UTF-8",
+                        )
+                    })
+                });
+            let (events, refusal) = match body {
+                Ok(body) => turn.http_error(status, request_id, &body),
+                Err(err) => turn.fail_before_open(
+                    format!("{provider_name} HTTP {status} error body unavailable: {err}"),
+                    Class::Fatal,
+                    None,
+                ),
+            };
             budget.current(|attempt| {
                 attempt.delivery = Delivery::Rejected;
                 if let Some(refusal) = &refusal {
@@ -585,31 +696,31 @@ where
             return stream::iter(events).boxed();
         }
 
-        let s = stream::unfold(
-            (streaming, turn, VecDeque::<AssistantEvent>::new()),
-            |(mut streaming, mut turn, mut pending)| async move {
-                loop {
-                    if let Some(ev) = pending.pop_front() {
-                        return Some((ev, (streaming, turn, pending)));
-                    }
-                    if turn.is_finished() {
-                        return None;
-                    }
-                    match streaming.chunk().await {
-                        Ok(Some(chunk)) => {
-                            pending.extend(turn.chunk(&chunk));
-                        }
-                        Ok(None) => {
-                            pending.extend(turn.eof());
-                        }
-                        Err(err) => {
-                            pending
-                                .extend(turn.transport_error(&err.to_string()));
-                        }
-                    }
-                }
-            },
-        );
+        if !streaming.header("content-type").is_some_and(|value| {
+            value.split(';').next().is_some_and(|mime| {
+                mime.trim().eq_ignore_ascii_case("text/event-stream")
+            })
+        }) {
+            budget.current(|attempt| {
+                attempt.delivery = Delivery::Ambiguous;
+                attempt.class = Some(Class::Fatal);
+            });
+            let (events, _) = turn.fail_before_open(
+                format!("{provider_name} did not return text/event-stream"),
+                Class::Fatal,
+                None,
+            );
+            return stream::iter(events).boxed();
+        }
+
+        let reader = Reader {
+            streaming,
+            remaining: turn.limits.first_event_timeout,
+            turn,
+            pending: Vec::new().into_iter(),
+            first: true,
+        };
+        let s = stream::unfold(reader, Reader::next);
         let mut accepted = false;
         let s = s.inspect(move |event| match event {
             AssistantEvent::Done { .. } => {
@@ -732,35 +843,70 @@ impl<F: Send + 'static> LlmSession for SseLlmSession<F> {
     }
 }
 
-/// Shared HTTP error classification for SSE LLM providers (`401` sign-in,
-/// `400`/`413` context overflow, `429` / `5xx` retryable, else fatal).
-///
-/// Callers handle provider-specific status codes (e.g. billing/entitlement
-/// errors) before delegating to this fallback.
+/// A typed denial takes precedence over a transient status or wording
+/// that resembles an overflow. Only fall back to overflow text for
+/// request-size failures. Authentication failures never cause replays.
 pub fn classify_common_http_error(
     status: u16,
     body: &str,
     message: &str,
     sign_in_message: Option<&str>,
 ) -> (Class, Option<Refusal>) {
-    match status {
-        401 => (
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let error = parsed
+        .as_ref()
+        .map(|value| value.get("error").unwrap_or(value));
+    let field = |name: &str| error.and_then(|e| e.get(name)?.as_str());
+    let code = field("code");
+    let kind = field("type");
+    let recovery = match status {
+        401 => Some(Recovery::SignInAgain),
+        403 => Some(Recovery::Restricted),
+        402 => Some(Recovery::UsageLimit),
+        _ => [code, kind]
+            .into_iter()
+            .flatten()
+            .find_map(|value| match value {
+                "insufficient_quota"
+                | "insufficient_credits"
+                | "billing_hard_limit_reached" => Some(Recovery::UsageLimit),
+                "invalid_api_key" | "authentication_error" => {
+                    Some(Recovery::SignInAgain)
+                }
+                "billing_not_active"
+                | "account_deactivated"
+                | "permission_error" => Some(Recovery::Restricted),
+                code => Recovery::of_code(code)
+                    .filter(|r| *r != Recovery::RetryLater),
+            }),
+    };
+    if let Some(recovery) = recovery {
+        let reason = if recovery == Recovery::SignInAgain {
+            sign_in_message.unwrap_or(message)
+        } else {
+            message
+        };
+        return (
             Class::Fatal,
             Some(Refusal::new(
-                Recovery::SignInAgain,
-                Some(401),
-                None,
+                recovery,
+                Some(status),
+                code.or(kind).map(str::to_owned),
                 None,
                 body.to_owned(),
-                sign_in_message.unwrap_or(message).to_owned(),
+                reason,
             )),
-        ),
+        );
+    }
+    match status {
         400 | 413
-            if is_context_overflow(message) || is_context_overflow(body) =>
+            if crate::retry::is_context_overflow(code)
+                || is_context_overflow(message)
+                || is_context_overflow(body) =>
         {
             (Class::ContextOverflow, None)
         }
-        429 | 500..=599 => (Class::Retryable, None),
+        408 | 429 | 500..=599 => (Class::Retryable, None),
         _ => (Class::Fatal, None),
     }
 }

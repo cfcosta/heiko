@@ -474,3 +474,76 @@ async fn store_files_are_pinned() {
     assert!(!active.exists());
     assert_eq!(store.active().unwrap(), None);
 }
+
+#[test]
+fn explicit_denials_beat_status_and_overflow_wording() {
+    for (status, code, expected) in [
+        (429, "insufficient_quota", Recovery::UsageLimit),
+        (503, "billing_hard_limit_reached", Recovery::UsageLimit),
+        (400, "invalid_api_key", Recovery::SignInAgain),
+        (401, "server_error", Recovery::SignInAgain),
+        (403, "rate_limit_exceeded", Recovery::Restricted),
+    ] {
+        let body = serde_json::json!({
+            "error": {"code": code, "message":"maximum context length exceeded"}
+        })
+        .to_string();
+        let (class, _, refusal) = classify_http_error(status, &body);
+        assert_eq!(class, Class::Fatal, "{status} {code}");
+        let refusal = refusal.expect("provider denial");
+        assert_eq!(refusal.recovery, expected);
+        assert_eq!(refusal.code.as_deref(), Some(code));
+    }
+}
+
+#[tokio::test]
+async fn streaming_requires_the_declared_event_format() {
+    let sse = String::from_utf8(sample_sse_payload()).unwrap();
+    let mut valid = MockReply::sse(&sse);
+    valid.content_type = "Text/Event-Stream; charset=utf-8";
+    let (port, recorded) =
+        spawn_mock_server(vec![MockReply::json(200, sse), valid]).await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("m")).await.unwrap();
+    let budget = AttemptBudget::default();
+    let events: Vec<_> = session.respond_with(&[], 1, &budget).collect().await;
+    assert!(matches!(events.as_slice(), [
+        AssistantEvent::Start { .. },
+        AssistantEvent::Error { class: Class::Fatal, message, .. }
+    ] if message.contains("text/event-stream")));
+    assert_eq!(budget.history()[0].delivery, Delivery::Ambiguous);
+    let second: Vec<_> = session.respond(&[], 2).collect().await;
+    assert!(matches!(second.last(), Some(AssistantEvent::Done { .. })));
+    assert_eq!(recorded.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_truncated_or_too_large_refusal_cannot_authorize_retry() {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let (_dir, client) =
+        local_client(listener.local_addr().unwrap().port()).await;
+    let mut session = client.open(sample_settings("m")).await.unwrap();
+    let server = tokio::spawn(async move {
+        for n in [3, 65537] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = crate::common::read_http_request(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 429 Busy\r\nContent-Length: 65537\r\nX-Request-Id: req1\r\n\r\n").await.unwrap();
+            let _ = socket.write_all(&vec![b'a'; n]).await;
+        }
+    });
+    for _ in 0..2 {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> =
+            session.respond_with(&[], 1, &budget).collect().await;
+        assert!(matches!(events.last(), Some(AssistantEvent::Error {
+            class: Class::Fatal, message, ..
+        }) if message.contains("429") && message.len() < 256));
+        assert_eq!(budget.history()[0].request_id.as_deref(), Some("req1"));
+        assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+        assert!(client.last_refusal().is_none());
+    }
+    server.await.unwrap();
+}

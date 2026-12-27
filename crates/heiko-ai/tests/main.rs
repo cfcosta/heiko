@@ -14,6 +14,7 @@ mod event;
 mod files;
 mod google_auth;
 mod google_interactions;
+mod http_stream;
 mod lane;
 mod message;
 mod model;
