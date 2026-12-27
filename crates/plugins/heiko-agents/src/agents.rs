@@ -106,9 +106,6 @@ struct Inner {
     told: std::sync::Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
     /// The polls going now, by agent and trigger.
     polling: Jobs<(String, String)>,
-    /// The polls that ran since heiko started: one that has not runs at
-    /// once.
-    polled: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// The polls' tasks.
     tasks: Mutex<JoinSet<()>>,
     /// Where each agent's home is kept, one directory each.
@@ -277,7 +274,6 @@ impl Agents {
                 used: std::sync::Mutex::default(),
                 told: std::sync::Mutex::new(told),
                 polling: Jobs::default(),
-                polled: std::sync::Mutex::default(),
                 tasks: Mutex::default(),
                 homes: dir.join("homes"),
                 bwrap,
@@ -510,29 +506,19 @@ impl Agents {
             .0
             .store
             .update(agent, |kept| {
-                let mut polled = self.0.polled.lock().expect("not poisoned");
                 let before = kept.polls.len();
                 kept.polls.retain(|name, state| {
                     declared.get(name.as_str()) == Some(&&state.kind)
                 });
-                let mut changed = before != kept.polls.len();
+                let changed =
+                    kept.polls.len() != before || declared.len() != before;
                 let mut due = Vec::new();
                 for (name, poll) in declared {
                     let state = kept
                         .polls
                         .entry(name.to_owned())
-                        .or_insert_with(|| {
-                            changed = true;
-                            Polled::new(poll.clone(), now)
-                        });
-                    // Every poll runs at once when heiko starts.
-                    if polled.insert((agent.to_owned(), name.to_owned()))
-                        && state.next > now
-                    {
-                        state.next = now;
-                        changed = true;
-                    }
-                    if state.next <= now {
+                        .or_insert_with(|| Polled::new(poll.clone()));
+                    if state.next.is_none_or(|next| next <= now) {
                         due.push((name.to_owned(), poll.clone()));
                     }
                 }
@@ -961,12 +947,13 @@ impl Agents {
                         .or_else(|| {
                             kept.polls
                                 .get(&declared.name)
-                                .map(|polled| polled.next)
+                                .and_then(|polled| polled.next)
                         }),
                     error: kept
                         .polls
                         .get(&declared.name)
-                        .and_then(|polled| polled.error.clone())
+                        .and_then(Polled::error)
+                        .map(str::to_owned)
                         .or_else(|| {
                             kept.streams
                                 .get(&declared.name)

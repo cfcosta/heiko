@@ -34,33 +34,32 @@ const BACK_OFF_MAX: i64 = 3600;
 pub struct Polled {
     /// What it polls: a poll that changes starts over.
     pub kind: Poll,
-    /// When it polls next.
-    pub next: i64,
-    /// The keys it saw, oldest first.
-    #[serde(default)]
-    pub seen: VecDeque<String>,
-    /// Whether it polled once: until then, keys are only recorded.
-    #[serde(default)]
-    pub primed: bool,
-    /// Failures in a row.
-    #[serde(default)]
-    pub failures: u32,
-    /// Why it last failed, while it does.
-    #[serde(default)]
-    pub error: Option<String>,
+    /// Process-local. Every poll is due immediately after startup.
+    #[serde(skip)]
+    pub next: Option<i64>,
+    /// No baseline means even a first empty result seeds the cursor.
+    seen: Option<VecDeque<String>>,
+    failure: Option<Failure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Failure {
+    attempts: std::num::NonZeroU32,
+    error: String,
 }
 
 impl Polled {
-    /// A poll of `kind` not polled yet, due at `next`.
-    pub fn new(kind: Poll, next: i64) -> Self {
+    pub fn new(kind: Poll) -> Self {
         Self {
             kind,
-            next,
-            seen: VecDeque::new(),
-            primed: false,
-            failures: 0,
-            error: None,
+            next: None,
+            seen: None,
+            failure: None,
         }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.failure.as_ref().map(|failure| failure.error.as_str())
     }
 
     /// Takes one result's `items` (key and item), and gives the events
@@ -72,14 +71,16 @@ impl Polled {
         items: Vec<(String, Value)>,
         now: i64,
     ) -> Vec<Event> {
-        let mut known: BTreeSet<String> = self.seen.iter().cloned().collect();
+        let primed = self.seen.is_some();
+        let seen = self.seen.get_or_insert_default();
+        let mut known: BTreeSet<String> = seen.iter().cloned().collect();
         let mut events = Vec::new();
         for (key, item) in items {
             if !known.insert(key.clone()) {
                 continue;
             }
-            self.seen.push_back(key.clone());
-            if self.primed {
+            seen.push_back(key.clone());
+            if primed {
                 events.push(Event {
                     trigger: trigger.to_owned(),
                     kind: Kind::Poll,
@@ -89,27 +90,30 @@ impl Polled {
                 });
             }
         }
-        while self.seen.len() > KEYS {
-            self.seen.pop_front();
+        while seen.len() > KEYS {
+            seen.pop_front();
         }
-        self.primed = true;
-        self.failures = 0;
-        self.error = None;
-        self.next = now.saturating_add(self.kind.every.seconds());
+        self.failure = None;
+        self.next = Some(now.saturating_add(self.kind.every.seconds()));
         events
     }
 
     /// Notes that a poll failed with `error` at `now`.
     pub fn failed(&mut self, error: String, now: i64) {
-        self.failures = self.failures.saturating_add(1);
-        self.error = Some(error);
+        let attempts = self
+            .failure
+            .as_ref()
+            .map_or(std::num::NonZeroU32::MIN, |old| {
+                old.attempts.saturating_add(1)
+            });
+        self.failure = Some(Failure { attempts, error });
         let every = self.kind.every.seconds();
-        let delay = if self.failures >= BACK_OFF_AFTER {
+        let delay = if attempts.get() >= BACK_OFF_AFTER {
             (every * 4).min(BACK_OFF_MAX.max(every))
         } else {
             every
         };
-        self.next = now.saturating_add(delay);
+        self.next = Some(now.saturating_add(delay));
     }
 }
 
@@ -164,17 +168,14 @@ mod tests {
     use super::*;
 
     fn poll() -> Polled {
-        Polled::new(
-            Poll {
-                source: "s".into(),
-                every: "10m".parse().unwrap(),
-                poll: crate::PollSource::Tool {
-                    name: "t".into(),
-                    args: None,
-                },
+        Polled::new(Poll {
+            source: "s".into(),
+            every: "10m".parse().unwrap(),
+            poll: crate::PollSource::Tool {
+                name: "t".into(),
+                args: None,
             },
-            0,
-        )
+        })
     }
 
     fn keyed(keys: &[&str]) -> Vec<(String, Value)> {
@@ -246,8 +247,8 @@ mod tests {
                 assert_eq!(event.at, now);
                 assert_eq!(event.data, json!({ "id": key }));
             }
-            assert_eq!(polled.seen, held);
-            assert_eq!(polled.next, now + 600);
+            assert_eq!(polled.seen.as_ref(), Some(&held));
+            assert_eq!(polled.next, Some(now + 600));
         }
     }
 
