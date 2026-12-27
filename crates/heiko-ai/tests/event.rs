@@ -2,7 +2,7 @@
 
 use hegel::{TestCase, generators as gs, generators::Generator as _};
 use heiko_ai::{
-    event::{Accumulator, AssistantEvent, DoneReason, ErrorReason},
+    event::{Accumulator, AssistantEvent, Delta, DoneReason, ErrorReason},
     message::{
         AssistantBlock,
         AssistantMessage,
@@ -84,6 +84,56 @@ fn accumulate_render_round_trip(tc: TestCase) {
     let message = tc.draw(generators::assistant_message());
     let events = draw_stream(&tc, &message);
     assert_eq!(accumulate(events), message);
+}
+
+/// A live reader can take ownership of exactly the deltas it received.
+/// Tool ids come from the open block, even with several calls per turn.
+#[hegel::test(test_cases = 500)]
+fn forward_accepted_deltas(tc: TestCase) {
+    let message = tc.draw(generators::assistant_message());
+    let mut acc = Accumulator::new();
+    for event in draw_stream(&tc, &message) {
+        let ptr = match &event {
+            AssistantEvent::TextDelta { delta, .. }
+            | AssistantEvent::ThinkingDelta { delta, .. }
+            | AssistantEvent::ToolCallDelta { delta, .. } => {
+                Some(delta.as_ptr())
+            }
+            _ => None,
+        };
+        let expected = match event.clone() {
+            AssistantEvent::TextDelta { index, delta } => {
+                Some(Delta::Text { index, delta })
+            }
+            AssistantEvent::ThinkingDelta { index, delta } => {
+                Some(Delta::Thinking { index, delta })
+            }
+            AssistantEvent::ToolCallDelta { index, delta } => {
+                let AssistantBlock::ToolCall(call) = &message.content[index]
+                else {
+                    panic!("expected a tool call");
+                };
+                Some(Delta::ToolCall {
+                    index,
+                    id: &call.id,
+                    delta,
+                })
+            }
+            _ => None,
+        };
+        let forwarded = acc.push_with_delta(event).unwrap();
+        assert_eq!(forwarded, expected);
+        if let Some(
+            Delta::Text { delta, .. }
+            | Delta::Thinking { delta, .. }
+            | Delta::ToolCall { delta, .. },
+        ) = forwarded
+            && !delta.is_empty()
+        {
+            assert_eq!(Some(delta.as_ptr()), ptr);
+        }
+    }
+    assert_eq!(acc.finish().unwrap(), message);
 }
 
 /// While a block streams, the partial message shows a prefix of the

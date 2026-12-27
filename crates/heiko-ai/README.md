@@ -70,6 +70,11 @@ async fn ask(model: String) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+For a live UI, use `answer.push_with_delta(event)?` to get each accepted
+text, thinking or tool argument fragment back without cloning the event.
+A tool fragment borrows its call ID from the open block. Use the final
+message for authoritative content and parsed arguments.
+
 A response has one start, ordered content and one terminal. Check the
 terminal and any tool argument error before dispatch. A valid stream can
 report a provider error. An unfinished SSE record, a dropped connection or

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use heiko_ai::{history::Transcript, llm::EventStream};
+use heiko_ai::{event::Delta, history::Transcript, llm::EventStream};
 
 use super::*;
 
@@ -36,6 +36,13 @@ enum Stop {
     BrokeGrammar,
 }
 
+/// Keep one stream event per select so a steer can interrupt between blocks.
+enum Step<'a> {
+    Boundary,
+    Delta(Delta<'a>),
+    End,
+}
+
 impl Reading {
     pub(crate) fn new(stream: EventStream) -> Self {
         Self {
@@ -46,26 +53,24 @@ impl Reading {
         }
     }
 
-    /// The next event, accumulated. `None` once the stream ends or gave
-    /// its terminal event, an event breaks its grammar, or `cancel`
-    /// fires: [`Self::end`] says which. A stream left open after its
-    /// terminal event is not read on, so nothing after it (a cancel, a
-    /// steer) undoes a finished response.
-    pub(crate) async fn next(
-        &mut self,
-        cancel: &CancellationToken,
-    ) -> Option<AssistantEvent> {
+    /// Apply one event. Only validated fragments go to live subscribers.
+    /// Stop at the terminal event even if the stream stays open, so a
+    /// later cancel or steer cannot undo a finished response.
+    async fn next(&mut self, cancel: &CancellationToken) -> Step<'_> {
         if self.stopped.is_some() || self.accumulator.is_finished() {
-            return None;
+            return Step::End;
         }
         let event = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
                 self.stopped = Some(Stop::Cancelled);
-                return None;
+                return Step::End;
             }
             event = self.stream.next() => event,
-        }?;
+        };
+        let Some(event) = event else {
+            return Step::End;
+        };
         if let AssistantEvent::Error { class, .. } = &event {
             // Even an adapter that misclassifies a late failure cannot
             // replay visible text or a tool call to the subscriber.
@@ -79,15 +84,18 @@ impl Reading {
                 *class
             };
         }
-        if self.accumulator.push(event.clone()).is_err() {
-            self.stopped = Some(Stop::BrokeGrammar);
-            return None;
+        match self.accumulator.push_with_delta(event) {
+            Ok(Some(delta)) => Step::Delta(delta),
+            Ok(None) => Step::Boundary,
+            Err(_) => {
+                self.stopped = Some(Stop::BrokeGrammar);
+                Step::End
+            }
         }
-        Some(event)
     }
 
-    /// How reading ended, once [`Self::next`] gave `None`.
-    pub(crate) fn end(self) -> Streamed {
+    /// How reading ended, once [`Self::next`] gave [`Step::End`].
+    fn end(self) -> Streamed {
         match self.stopped {
             Some(Stop::Cancelled) => Streamed::Cancelled(self.accumulator),
             Some(Stop::BrokeGrammar) => {
@@ -106,7 +114,7 @@ impl Reading {
         mut self,
         cancel: &CancellationToken,
     ) -> Streamed {
-        while self.next(cancel).await.is_some() {}
+        while !matches!(self.next(cancel).await, Step::End) {}
         self.end()
     }
 }
@@ -297,7 +305,6 @@ impl Runner {
             self.session.respond_history(transcript, timestamp, budget);
         let model = self.session.settings().model.clone();
         let mut reading = Reading::new(stream);
-        let mut call_id = String::new();
         while !reading.accumulator.is_finished() {
             // A steering message cuts the response short: the person
             // should not wait for the rest of an answer they moved on
@@ -313,35 +320,24 @@ impl Runner {
                     return (cut(reading, &model, timestamp), Ended::Cut(text));
                 }
             };
-            let Some(event) = event else {
-                break;
+            let delta = match event {
+                Step::End => break,
+                Step::Boundary => continue,
+                Step::Delta(delta) => delta,
             };
-            match event {
-                AssistantEvent::TextDelta { delta, .. } => {
-                    self.emit(RunEvent::TextDelta {
-                        run: self.run.clone(),
-                        delta,
-                    })
-                    .await
+            let run = self.run.clone();
+            let event = match delta {
+                Delta::Text { delta, .. } => RunEvent::TextDelta { run, delta },
+                Delta::Thinking { delta, .. } => {
+                    RunEvent::ThinkingDelta { run, delta }
                 }
-                AssistantEvent::ThinkingDelta { delta, .. } => {
-                    self.emit(RunEvent::ThinkingDelta {
-                        run: self.run.clone(),
-                        delta,
-                    })
-                    .await
-                }
-                AssistantEvent::ToolCallStart { id, .. } => call_id = id,
-                AssistantEvent::ToolCallDelta { delta, .. } => {
-                    self.emit(RunEvent::ToolCallDelta {
-                        run: self.run.clone(),
-                        call_id: call_id.clone(),
-                        json_fragment: delta,
-                    })
-                    .await
-                }
-                _ => {}
-            }
+                Delta::ToolCall { id, delta, .. } => RunEvent::ToolCallDelta {
+                    run,
+                    call_id: id.to_owned(),
+                    json_fragment: delta,
+                },
+            };
+            self.emit(event).await;
         }
         let streamed = reading.end();
         let (accumulator, reason, text) = match streamed {
@@ -436,10 +432,10 @@ mod tests {
         heiko_testing::block_on(async {
             let cancel = CancellationToken::new();
             let mut reading = Reading::new(stream);
-            assert!(reading.next(&cancel).await.is_some());
-            assert!(reading.next(&cancel).await.is_some());
+            assert!(matches!(reading.next(&cancel).await, Step::Boundary));
+            assert!(matches!(reading.next(&cancel).await, Step::Boundary));
             cancel.cancel();
-            assert!(reading.next(&cancel).await.is_none());
+            assert!(matches!(reading.next(&cancel).await, Step::End));
             let Streamed::Finished(message, _) = reading.end() else {
                 panic!("the response finished before the cancel");
             };

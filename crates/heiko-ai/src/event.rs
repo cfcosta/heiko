@@ -120,6 +120,26 @@ impl From<ErrorReason> for StopReason {
     }
 }
 
+/// An accepted fragment to forward after updating an [`Accumulator`].
+/// Each string is the original delta. A tool call borrows its id from
+/// the open block until the next update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delta<'a> {
+    Text {
+        index: usize,
+        delta: String,
+    },
+    Thinking {
+        index: usize,
+        delta: String,
+    },
+    ToolCall {
+        index: usize,
+        id: &'a str,
+        delta: String,
+    },
+}
+
 /// An event that breaks the stream grammar.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("event {position}: {reason}")]
@@ -155,9 +175,7 @@ impl Accumulator {
 
     /// Applies one event.
     pub fn push(&mut self, event: AssistantEvent) -> Result<(), GrammarError> {
-        let result = self.apply(event);
-        self.position += 1;
-        result
+        self.push_with_delta(event).map(drop)
     }
 
     /// The message so far. Blocks that are still open show the text
@@ -227,32 +245,41 @@ impl Accumulator {
         }
     }
 
-    fn apply(&mut self, event: AssistantEvent) -> Result<(), GrammarError> {
+    /// Apply an event and return its original delta for live subscribers.
+    /// Block boundaries and terminal events return `None`. They transfer
+    /// their data directly into the accumulated message.
+    pub fn push_with_delta(
+        &mut self,
+        event: AssistantEvent,
+    ) -> Result<Option<Delta<'_>>, GrammarError> {
         let position = self.position;
+        self.position += 1;
         let fail = |reason| Err(GrammarError { position, reason });
         if self.finished {
             return fail("event after the terminal event");
         }
-        let Some(message) = self.message.as_mut() else {
-            return match event {
-                AssistantEvent::Start {
+        let message = match &mut self.message {
+            Some(message) => message,
+            empty @ None => {
+                let AssistantEvent::Start {
                     model,
                     response_id,
                     timestamp,
-                } => {
-                    self.message = Some(AssistantMessage {
-                        content: Vec::new(),
-                        model,
-                        response_id,
-                        usage: Usage::default(),
-                        stop_reason: StopReason::Stop,
-                        error_message: None,
-                        timestamp,
-                    });
-                    Ok(())
-                }
-                _ => fail("stream must begin with Start"),
-            };
+                } = event
+                else {
+                    return fail("stream must begin with Start");
+                };
+                *empty = Some(AssistantMessage {
+                    content: Vec::new(),
+                    model,
+                    response_id,
+                    usage: Usage::default(),
+                    stop_reason: StopReason::Stop,
+                    error_message: None,
+                    timestamp,
+                });
+                return Ok(None);
+            }
         };
         let next = message.content.len();
 
@@ -268,7 +295,7 @@ impl Accumulator {
                     text_signature: None,
                 }));
                 self.open = Some(OpenBlock::Text(index));
-                Ok(())
+                Ok(None)
             }
             AssistantEvent::TextDelta { index, delta } => {
                 if self.open != Some(OpenBlock::Text(index)) {
@@ -279,7 +306,7 @@ impl Accumulator {
                 {
                     block.text.push_str(&delta);
                 }
-                Ok(())
+                Ok(Some(Delta::Text { index, delta }))
             }
             AssistantEvent::TextEnd { index, content } => {
                 if self.open != Some(OpenBlock::Text(index)) {
@@ -287,7 +314,7 @@ impl Accumulator {
                 }
                 message.content[index] = AssistantBlock::Text(content);
                 self.open = None;
-                Ok(())
+                Ok(None)
             }
 
             AssistantEvent::ThinkingStart { index } => {
@@ -302,7 +329,7 @@ impl Accumulator {
                     },
                 ));
                 self.open = Some(OpenBlock::Thinking(index));
-                Ok(())
+                Ok(None)
             }
             AssistantEvent::ThinkingDelta { index, delta } => {
                 if self.open != Some(OpenBlock::Thinking(index)) {
@@ -313,7 +340,7 @@ impl Accumulator {
                 {
                     block.thinking.push_str(&delta);
                 }
-                Ok(())
+                Ok(Some(Delta::Thinking { index, delta }))
             }
             AssistantEvent::ThinkingEnd { index, content } => {
                 if self.open != Some(OpenBlock::Thinking(index)) {
@@ -321,7 +348,7 @@ impl Accumulator {
                 }
                 message.content[index] = AssistantBlock::Thinking(content);
                 self.open = None;
-                Ok(())
+                Ok(None)
             }
 
             AssistantEvent::ToolCallStart { index, id, name } => {
@@ -336,14 +363,23 @@ impl Accumulator {
                 }));
                 self.arguments.clear();
                 self.open = Some(OpenBlock::ToolCall(index));
-                Ok(())
+                Ok(None)
             }
             AssistantEvent::ToolCallDelta { index, delta } => {
                 if self.open != Some(OpenBlock::ToolCall(index)) {
                     return fail("ToolCallDelta for a block that is not open");
                 }
+                let Some(AssistantBlock::ToolCall(call)) =
+                    message.content.last()
+                else {
+                    return fail("missing open tool call");
+                };
                 self.arguments.push_str(&delta);
-                Ok(())
+                Ok(Some(Delta::ToolCall {
+                    index,
+                    id: &call.id,
+                    delta,
+                }))
             }
             AssistantEvent::ToolCallEnd { index, tool_call } => {
                 if self.open != Some(OpenBlock::ToolCall(index)) {
@@ -352,7 +388,7 @@ impl Accumulator {
                 message.content[index] = AssistantBlock::ToolCall(tool_call);
                 self.arguments.clear();
                 self.open = None;
-                Ok(())
+                Ok(None)
             }
 
             AssistantEvent::Done {
@@ -369,7 +405,7 @@ impl Accumulator {
                     message.response_id = response_id;
                 }
                 self.finished = true;
-                Ok(())
+                Ok(None)
             }
             AssistantEvent::Error {
                 reason,
@@ -384,7 +420,7 @@ impl Accumulator {
                 message.error_message = Some(error);
                 message.usage = usage;
                 self.finished = true;
-                Ok(())
+                Ok(None)
             }
         }
     }
