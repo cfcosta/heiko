@@ -819,7 +819,7 @@ async fn run_task(
     let (mut history, last_rewrite) = if resumed {
         match store.transcript(&id.0).await.and_then(messages) {
             Ok(loaded) => loaded,
-            Err(error) => return Err(record.fail_to_start(error.into()).await),
+            Err(error) => return Err(record.fail(error.into()).await),
         }
     } else {
         (Vec::new(), None)
@@ -1024,7 +1024,7 @@ async fn fail_start(
     error: AgentError,
 ) -> AgentError {
     let stop = StopReason::Error(error.to_string());
-    let error = record.fail_to_start(error).await;
+    let error = record.fail(error).await;
     let finished = FinishedRun {
         transcript,
         stop: &stop,

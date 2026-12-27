@@ -42,19 +42,29 @@ pub(crate) struct RunSink<'a> {
 }
 
 impl RunSink<'_> {
-    /// Hands an event to every plugin, in order, then to the subscriber;
-    /// what plugins charged goes first, then their reports. `RunStart`
-    /// stays first: what plugins charged or reported as the run started
-    /// follows it.
-    pub(crate) async fn emit(&mut self, event: RunEvent) {
-        let starts = matches!(event, RunEvent::RunStart { .. });
-        if starts {
-            self.deliver(event.clone()).await;
-        }
+    /// The start event acknowledges the initial write in both drivers.
+    /// Startup reports and charges follow the start before any other event.
+    pub(crate) async fn begin(
+        &mut self,
+        record: RunRecord,
+        agent: Arc<str>,
+        entries: Vec<Entry>,
+        usage: &Usage,
+    ) -> Result<(), StoreError> {
+        self.persist_entries(entries, usage, 0).await?;
+        record.input_stored();
+        self.deliver(RunEvent::RunStart {
+            run: self.run.clone(),
+            agent,
+        })
+        .await;
         self.flush().await;
-        if !starts {
-            self.deliver(event).await;
-        }
+        Ok(())
+    }
+
+    pub(crate) async fn emit(&mut self, event: RunEvent) {
+        self.flush().await;
+        self.deliver(event).await;
     }
 
     /// Emits what plugins charged, then what they reported, since the

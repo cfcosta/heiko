@@ -209,18 +209,12 @@ impl ExternalRunSession {
         self.cancel.is_cancelled()
     }
 
-    /// Emits [`RunEvent::RunStart`] and persists the initial user message
+    /// Emits [`RunEvent::RunStart`] after persisting the initial user message
     /// (plus any prelude and `with_input` plugin entries).
     pub async fn begin(&mut self) -> Result<(), StoreError> {
         if self.begun {
             return Ok(());
         }
-        self.begun = true;
-        self.emit(RunEvent::RunStart {
-            run: self.run.clone(),
-            agent: self.agent.clone(),
-        })
-        .await;
         let started_at = (self.clock)();
         let first = Message::User(UserMessage {
             content: self.input.clone(),
@@ -228,7 +222,11 @@ impl ExternalRunSession {
         });
         let mut entries = vec![message_entry(&first)];
         entries.extend(std::mem::take(&mut self.with_input));
-        self.persist_entries(entries, &Usage::default(), 0).await?;
+        let (record, agent) = (self.record.clone(), self.agent.clone());
+        self.sink()
+            .begin(record, agent, entries, &Usage::default())
+            .await?;
+        self.begun = true;
         let mut transcript = std::mem::take(&mut self.history);
         transcript.push(first);
         self.transcript = transcript;

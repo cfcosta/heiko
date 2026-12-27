@@ -1,6 +1,6 @@
 //! The agent loop for one run (`docs/reference/agent-loop.md`).
 //!
-//! 1. Emit `RunStart` and store the input as a user message.
+//! 1. Store the input, then emit `RunStart`.
 //! 2. Each turn: emit `TurnStart`; stream the model's response, emitting
 //!    its deltas; on an error or cancel, store it and end the run; fail
 //!    tool calls cut off by a `length` stop, or run them; store the turn in
@@ -249,19 +249,13 @@ impl Runner {
         }
     }
 
-    /// Starts the run: `RunStart`, the warm-up, the first message stored,
-    /// and an inherited transcript offered for a rewrite. What it gives
-    /// back is where the run's turns go on from.
+    /// Commits the input before announcing the session. A resumed
+    /// transcript can then be shortened before the first model turn.
     pub(crate) async fn begin(
         &mut self,
         input: UserContent,
     ) -> Result<Turns, StoreError> {
         let started = Instant::now();
-        self.emit(RunEvent::RunStart {
-            run: self.run.clone(),
-            agent: self.agent.clone(),
-        })
-        .await;
         let mut own = Usage::default();
         let deadline = self.limits.deadline(started);
         if self.warmup && !deadline.is_some_and(|at| at <= Instant::now()) {
@@ -299,7 +293,8 @@ impl Runner {
         let mut entries = vec![entry(&first)];
         entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
         entries.extend(std::mem::take(&mut self.with_input));
-        self.persist_entries(entries, &own, 0).await?;
+        let (record, agent) = (self.record.clone(), self.agent.clone());
+        self.sink().begin(record, agent, entries, &own).await?;
         let mut transcript = History::from(std::mem::take(&mut self.history));
         let inherited = !transcript.is_empty();
         transcript.push(first);

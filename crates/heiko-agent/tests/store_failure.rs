@@ -701,3 +701,34 @@ fn a_resume_that_cannot_start_keeps_the_run_as_it_ended() {
         assert_eq!(after, before);
     });
 }
+
+/// A resume becomes visible when its first message reaches the store.
+#[test]
+fn failed_resume_input_never_starts_or_replaces_the_prior_answer() {
+    block_on_io(async {
+        use futures_util::StreamExt;
+        let store = memory_store().await;
+        let done = Agent::new(ScriptedModel::new().turn(|t| t.text("answer")))
+            .run("ask", &store)
+            .await
+            .unwrap();
+        let before = store.run(&done.run.0).await.unwrap().unwrap();
+        let timeline = store.timeline(&done.run.0).await.unwrap();
+        let faulty = FaultyStore::wrap(store.clone()).fail_op(
+            StoreOp::AppendCharged,
+            0,
+            FaultKind::Database("disk full".into()),
+        );
+        let mut resumed =
+            Agent::new(ScriptedModel::new().turn(|t| t.text("unreachable")))
+                .model("different-model")
+                .resume(&done.run)
+                .start("try again", &faulty.as_store());
+        let events: Vec<_> = resumed.events().collect().await;
+        assert!(matches!(resumed.outcome().await, Err(AgentError::Store(_))));
+        assert_eq!(faulty.injected_faults(), 1);
+        assert!(events.is_empty(), "uncommitted resume leaked {events:?}");
+        assert_eq!(store.run(&done.run.0).await.unwrap().unwrap(), before);
+        assert_eq!(store.timeline(&done.run.0).await.unwrap(), timeline);
+    });
+}
