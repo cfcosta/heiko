@@ -32,8 +32,8 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 				commit = "a1b2c3d4e5f67890",
 				summary = "Live version newest",
 				tests = {
-					{ name = "t1", passed = true },
-					{ name = "t2", passed = true },
+					{ file = "agent", name = "t1", passed = true },
+					{ file = "agent", name = "t2", passed = true },
 				},
 				live = true,
 			},
@@ -41,8 +41,8 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 				commit = "deadbeef12345678",
 				summary = "Failed draft",
 				tests = {
-					{ name = "t1", passed = true },
-					{ name = "t2", passed = false },
+					{ file = "agent", name = "t1", passed = true },
+					{ file = "agent", name = "t2", passed = false },
 				},
 				live = false,
 				error = "syntax error\n" .. DIAGNOSTIC_CANARY,
@@ -51,7 +51,7 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 				commit = "0011223344556677",
 				summary = "Earlier baseline",
 				tests = {
-					{ name = "t1", passed = true },
+					{ file = "agent", name = "t1", passed = true },
 				},
 				live = false,
 			},
