@@ -98,7 +98,7 @@ struct Inner {
     /// The run's project with all its repositories, as the host has it:
     /// `env.project`, and heiko's directory for each.
     project: Option<heiko_ui_plugin::ProjectCtx>,
-    actor: Option<heiko_ui_plugin::agents::AgentId>,
+    actor: Option<heiko_ui_plugin::agents::Actor>,
     issue_link: Option<heiko_ui_plugin::IssueLink>,
     decide: Option<Arc<dyn Decider>>,
     /// heiko's configuration directory, where each plugin's secrets are.
@@ -227,7 +227,7 @@ impl LuauPlugins {
 
     pub fn with_actor(
         mut self,
-        actor: Option<heiko_ui_plugin::agents::AgentId>,
+        actor: Option<heiko_ui_plugin::agents::Actor>,
     ) -> Self {
         Arc::get_mut(&mut self.0).expect("before sharing").actor = actor;
         self

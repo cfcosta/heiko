@@ -1128,7 +1128,8 @@ impl Host {
             turn end (supports `role=notes` for working ledgers).";
         let is_external = self.is_external_model(&choice.model);
         let mut instructions = registered.instructions();
-        if let entering::Target::Agent(profile) = target {
+        if let entering::Target::Agent(acting) = target {
+            let profile = &acting.profile;
             anyhow::ensure!(
                 !is_external,
                 "An autonomous session needs an in-process model"
@@ -1175,8 +1176,8 @@ impl Host {
             .or_else(|| find(&choice.model).map(|model| model.context_window));
         let tracking = self.tracking(&mut run, issue.as_deref());
         let owner = match target {
-            entering::Target::Agent(profile) => {
-                heiko_ui_plugin::SessionOwner::Agent(profile.id)
+            entering::Target::Agent(acting) => {
+                heiko_ui_plugin::SessionOwner::Agent(acting.profile.id)
             }
             _ => heiko_ui_plugin::SessionOwner::Local(run.project.id.clone()),
         };
@@ -1246,7 +1247,7 @@ impl Host {
         self.start_session(
             prompt.into(),
             choice,
-            entering::Target::Agent(profile),
+            entering::Target::Agent(profile.into()),
             issue,
         )
         .await
@@ -1309,7 +1310,7 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
         match start.owner {
             heiko_ui_plugin::SessionOwner::Agent(id) => {
-                return Ok(entering::Target::Agent(self.identity(id)?));
+                return Ok(entering::Target::Agent(self.identity(id)?.into()));
             }
             heiko_ui_plugin::SessionOwner::Local(project)
                 if start.repos.is_empty() =>
@@ -1466,7 +1467,7 @@ impl Host {
         run: &RunId,
         prompt: Prompt,
         choice: &ModelChoice,
-        resumer: Resumer,
+        resumer: Resumer<'_>,
     ) -> anyhow::Result<()> {
         self.keep_uploads(&prompt.images).await;
         // A run whose `RunEnd` already went by may still be finishing its
@@ -1477,28 +1478,39 @@ impl Host {
         // in the meantime, is refused rather than starting a second.
         let _claim = self.claim(run)?;
         self.refuse_ended(run).await?;
-        // Its message is heiko's: the record says so before the turn
-        // stores it.
-        if matches!(resumer, Resumer::Heiko) {
-            self.record_heiko_message(run, Some(&prompt.text), None)
-                .await?;
+        let mut target = self.target_of(run).await?;
+        if let Resumer::Delivery(actor, _) = resumer {
+            target.deliver(actor)?;
         }
-        // It goes on from its transcript as an idle compaction left it.
         self.stop_compacting(run).await;
-        // A run of a project with no repository goes on in its plain
-        // workspace (ADR 0076).
-        let target = self.target_of(run).await?;
         let choice = &self.models().fit(choice.clone());
         let issue = self.issue_of(run).await;
         let built = self.agent_for_run(choice, &target, run, issue).await?;
+        if matches!(resumer, Resumer::Heiko | Resumer::Delivery(..)) {
+            self.record_heiko_message(run, Some(&prompt.text), None)
+                .await?;
+        }
+        if let Resumer::Delivery(_, out) = resumer {
+            driver::send_update(
+                out,
+                HostUpdate::HeikoTurn {
+                    run: run.clone(),
+                    prompt: prompt.text.clone(),
+                },
+            );
+        }
         let resumed = built
             .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
         let (_, mut started) = self.track(resumed, &built, choice);
         drop(built.permit);
-        started.stored().await?;
-        // Nothing lands on a run while it works.
+        if let Err(error) = started.stored().await {
+            if let Resumer::Delivery(_, out) = resumer {
+                driver::send_update(out, HostUpdate::ResumeFailed(run.clone()));
+            }
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -2731,8 +2743,9 @@ mod tests {
 }
 
 /// Who goes on with a run ([`Host::resume_as`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Resumer {
+#[derive(Clone, Copy)]
+enum Resumer<'a> {
+    Delivery(heiko_ui_plugin::agents::Actor, &'a driver::OutTx),
     Person,
     /// heiko, with a message of its own.
     Heiko,

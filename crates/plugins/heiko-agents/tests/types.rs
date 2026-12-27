@@ -3,8 +3,10 @@
 //! where it shows: its first turns and its cap, in `heiko-agents-host`.
 
 use hegel::generators::{self as gs, Generator as _};
-use heiko_agents::event::{Batch, Event, INLINE_DATA, Kind, Message, clock};
+use heiko_agents::event::{Batch, Event, INLINE_DATA, Kind, clock};
 use serde_json::{Value, json};
+
+use crate::message::{KINDS, Message};
 
 /// A name or an id: any short text, mostly of letters, but with line
 /// breaks and the line's separator `·` anywhere, beside each other, at
@@ -19,7 +21,7 @@ fn field_text(tc: &hegel::TestCase, alphabet: &str) -> String {
 fn event(tc: &hegel::TestCase) -> Event {
     Event {
         trigger: field_text(tc, "abc_"),
-        kind: tc.draw(gs::sampled_from(Kind::ALL.to_vec()).print_as_debug()),
+        kind: tc.draw(gs::sampled_from(KINDS.to_vec()).print_as_debug()),
         id: field_text(tc, "abc:019"),
         at: tc
             .draw(gs::integers::<i64>().min_value(0).max_value(4_000_000_000)),
@@ -71,7 +73,7 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             assert!(!format!(" {shown} ").contains(" · "), "{shown:?}");
             assert_eq!(words(shown), words(written), "{written:?}");
         }
-        assert_eq!(shown.kind, event.kind);
+        assert_eq!(shown.kind, event.kind.as_str());
         assert_eq!(shown.time, clock(event.at, offset));
         let data: Value = serde_json::from_str(&shown.data).unwrap();
         assert_eq!(data, event.data);

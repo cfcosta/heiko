@@ -29,7 +29,7 @@ pub mod names {
     /// Wakes a run that waits ([`crate::RunWake`]).
     pub const RUN_WAKE: &str = "heiko.run-wake";
     /// The named agent this run acts for
-    /// ([`crate::agents::Identity`]).
+    /// ([`crate::agents::Acting`]).
     pub const ACTOR: &str = "heiko.actor";
     /// That the run executes through an external CLI agent runtime
     /// ([`crate::ExternalRun`]).
@@ -59,9 +59,6 @@ pub mod names {
     pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
     /// Private client reads and durable commands ([`crate::client_services::Port`]).
     pub const CLIENT_SERVICES: &str = "heiko.client-services";
-    /// Autonomous agent orchestration policy
-    /// (`Arc<dyn crate::agent_policy::AgentPolicy>`, ADR 0070).
-    pub const AGENT_POLICY: &str = "heiko.agent-policy";
     /// Local agent directory for dispatch (`Arc<dyn crate::agents::Directory>`).
     pub const AGENT_DIRECTORY: &str = "heiko.agent-directory";
     /// Autonomous agent runtime control bridge
@@ -76,7 +73,7 @@ pub mod names {
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 25] = [
+    pub const ALL: [&str; 24] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -96,7 +93,6 @@ pub mod names {
         VCS,
         LUAU_PACKAGES,
         CLIENT_SERVICES,
-        AGENT_POLICY,
         AGENTS,
         AGENT_DIRECTORY,
         ARTIFACTS,

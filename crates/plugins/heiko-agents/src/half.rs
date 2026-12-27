@@ -80,9 +80,7 @@ impl HostHalf for AgentsHost {
             Arc::new(host.roster().clone())
                 as Arc<dyn heiko_ui_plugin::agents::Directory>,
         );
-        // Offered weakly so sibling host halves (such as
-        // `heiko-luau-plugins-host`, which in turn provides `AGENT_POLICY`
-        // to `Agents`) never form a reference cycle past host drop.
+        // Sibling plugins can hold this service without a reference cycle.
         provide.offer(
             heiko_ui_plugin::services::names::AGENTS,
             Arc::new(host.downgrade())
@@ -100,14 +98,14 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     }
     fn call<'a>(
         &'a self,
-        actor: crate::AgentId,
+        actor: heiko_ui_plugin::agents::Actor,
         command: heiko_ui_plugin::agents::Command,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
             let agents = self.upgrade().ok_or("heiko is closing")?;
             if heiko_ui_plugin::agents::Directory::lookup(
                 agents.roster(),
-                actor,
+                actor.id,
             )
             .is_none()
             {
@@ -121,11 +119,12 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
 impl Agents {
     async fn command(
         &self,
-        agent: crate::AgentId,
+        actor: heiko_ui_plugin::agents::Actor,
         command: heiko_ui_plugin::agents::Command,
     ) -> Result<Value, String> {
         use heiko_ui_plugin::agents::Command;
         use serde_json::json;
+        let agent = actor.id;
         Ok(match command {
             Command::Notify { text } => {
                 self.notify(agent, &text)
@@ -143,11 +142,8 @@ impl Agents {
             Command::Waiting {} => {
                 json!(self.waiting(agent).await.map_err(|e| format!("{e:#}"))?)
             }
-            Command::HopsOf { input } => {
-                json!({"hops":self.hops_of(&input).await?.next_hops})
-            }
-            Command::Send { to, text, hops } => {
-                self.send(agent, to.as_str(), &text, hops).await?;
+            Command::Send { to, text } => {
+                self.send(actor, to.as_str(), &text).await?;
                 json!({"ok":true})
             }
             Command::Schedule { plan } => {

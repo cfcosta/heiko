@@ -46,7 +46,7 @@ pub use agents::{
     Agents,
     SAVE_SOON,
     scheduled::{MAX_SCHEDULED, Made, Plan},
-    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, message_data},
+    talk::{MAX_MESSAGE, MAX_TEXT},
 };
 #[cfg(feature = "host")]
 pub use half::AgentsHost;

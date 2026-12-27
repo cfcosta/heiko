@@ -11,7 +11,6 @@ use heiko_ui_plugin::{
     ResourceWatch,
     ScopedHostCx,
     WatchError,
-    agent_policy::AgentPolicy,
     agents::{AgentId, ServerAccess},
     luau::LuauPackages,
     registry::HostFuture,
@@ -109,12 +108,6 @@ pub trait Env: Send + Sync {
         None
     }
 
-    /// Autonomous agent orchestration policy (`heiko.agent-policy`,
-    /// ADR 0070), when bound.
-    fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
-        None
-    }
-
     /// Live models offered by signed-in providers; empty when none are
     /// wired.
     fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
@@ -127,7 +120,6 @@ pub struct HostEnv {
     cx: ScopedHostCx,
     grants: OnceLock<ArtifactGrants>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
-    agent_policy: OnceLock<Arc<dyn AgentPolicy>>,
 }
 
 impl HostEnv {
@@ -142,17 +134,10 @@ impl HostEnv {
         {
             let _ = luau_packages.set(service);
         }
-        let agent_policy = OnceLock::new();
-        if let Some(service) =
-            cx.services.get::<Arc<dyn AgentPolicy>>().cloned()
-        {
-            let _ = agent_policy.set(service);
-        }
         Self {
             cx,
             grants,
             luau_packages,
-            agent_policy,
         }
     }
 }
@@ -168,10 +153,6 @@ impl Env for HostEnv {
 
     fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
         self.luau_packages.get().cloned()
-    }
-
-    fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
-        self.agent_policy.get().cloned()
     }
 
     fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
@@ -261,11 +242,6 @@ impl Env for HostEnv {
             cx.services.get::<Arc<dyn LuauPackages>>().cloned()
         {
             let _ = self.luau_packages.set(service);
-        }
-        if let Some(service) =
-            cx.services.get::<Arc<dyn AgentPolicy>>().cloned()
-        {
-            let _ = self.agent_policy.set(service);
         }
     }
 

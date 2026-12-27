@@ -2,8 +2,8 @@
 //! notes and questions, the person's answers, which it hears as events,
 //! and its messages to other agents.
 
-use heiko_ui_plugin::{agent_policy::HopCheck, agents::Directory};
-use serde_json::{Value, json};
+use heiko_ui_plugin::agents::{Actor, Directory};
+use serde_json::json;
 
 use super::{AgentId, Agents};
 use crate::{
@@ -24,10 +24,6 @@ pub const MAX_TEXT: usize = 4000;
 /// The longest message to another agent, in characters. One over its
 /// message's inline data reaches it as an artifact (ADR 0037).
 pub const MAX_MESSAGE: usize = 1_000_000;
-
-/// How far a message may go, agent to agent, through turns that only
-/// messages woke (ADR 0037's guard against ping-pong).
-pub const MAX_HOPS: u64 = 8;
 
 impl crate::state::Kept {
     /// Duplicated asks race under the same lock and return the original id.
@@ -186,23 +182,15 @@ impl Agents {
         Ok(())
     }
 
-    /// How many hops a message goes when sent in a turn that heard `input`,
-    /// delegated to `heiko.agent-policy` (ADR 0070).
-    pub async fn hops_of(&self, input: &str) -> Result<HopCheck, String> {
-        self.policy()?.hops_of(input).await
-    }
-
-    /// Puts `from`'s message `text` in `to`'s queue, `hops` from the
-    /// first message of its chain ([`Self::hops_of`]). It is refused, with
-    /// why, past the active policy's hop limit, to an agent that hears no
-    /// messages, and to the sender itself.
+    /// The sender and the lifetime of the chain are host-issued.
     pub async fn send(
         &self,
-        from: AgentId,
+        actor: Actor,
         to: &str,
         text: &str,
-        hops: u64,
     ) -> Result<(), String> {
+        let from = actor.id;
+        let hop = actor.forward()?;
         let text = text.trim();
         if text.is_empty() {
             return Err("Say something".into());
@@ -216,44 +204,30 @@ impl Agents {
                         in your notes or your memory"
                 .into());
         }
-        let max_hops = self.policy()?.hops_of("").await?.max_hops;
-        if hops > max_hops {
-            return Err(format!(
-                "Not sent: it would be the {hops}th message in a row \
-                 between agents with nothing else waking them, and heiko \
-                 stops at {max_hops}. Do what is left yourself, or \
-                 notify the person."
-            ));
-        }
         let sender = self
             .0
             .roster
             .lookup(from)
             .ok_or_else(|| "unknown sender".to_owned())?;
-        let trigger_name=match self.0.registry.live(recipient.id){
-            Some(live)=>live.declared.triggers.into_iter().find(|trigger|matches!(trigger.kind,TriggerKind::Message)).map(|trigger|trigger.name).ok_or_else(||format!("{to} hears no messages: its package declares no message trigger"))?,
-            None=>"message".to_owned(),
+        let trigger_name = match self.0.registry.live(recipient.id) {
+            Some(live) => live.declared.triggers.into_iter()
+                .find(|trigger| matches!(trigger.kind, TriggerKind::Message))
+                .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name,
+            None => "message".to_owned(),
         };
         let now = self.0.clock.now();
         self.enqueue_seq(recipient.id, |seq| Event {
             trigger: trigger_name,
-            kind: Kind::Message,
+            kind: Kind::Message(hop),
             id: format!("msg:{from}:{now:x}-{seq:x}"),
             at: now,
-            data: message_data(sender.name.as_str(), text, hops),
+            data: json!({"from":sender.name.as_str(), "sender":from, "text":text}),
         })
         .await
         .map_err(|e| format!("{e:#}"))?;
         self.0.env.refresh();
         Ok(())
     }
-}
-
-/// The data of `from`'s message `text`, `hops` from the first of its
-/// chain: its hops ahead of its text, so a message cut short, or kept as
-/// an artifact with only its head, still says how far it went.
-pub fn message_data(from: &str, text: &str, hops: u64) -> Value {
-    json!({ "from": from, "hops": hops, "text": text })
 }
 
 /// `text`'s first line, cut to a sidebar row's length.

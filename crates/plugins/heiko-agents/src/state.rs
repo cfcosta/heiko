@@ -74,7 +74,6 @@ pub(crate) enum Delivery {
     Open,
     Paused,
     RetryAt(i64),
-    PolicyFailed(String),
 }
 
 impl Kept {

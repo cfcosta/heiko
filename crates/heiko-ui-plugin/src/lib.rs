@@ -27,7 +27,6 @@
 //!   its pages, the points it declares, and its contributions to points,
 //!   `heiko-ui`'s ([`points`]) or other plugins'.
 
-pub mod agent_policy;
 pub mod agents;
 pub mod app;
 pub mod client_surface;
@@ -70,7 +69,6 @@ pub use declare::{Declaration, Reach, StoreReach};
 use heiko_agent::plugin::Plugin;
 pub use host::{
     AgentName,
-    By,
     ConfigDir,
     Conversations,
     ExternalRun,

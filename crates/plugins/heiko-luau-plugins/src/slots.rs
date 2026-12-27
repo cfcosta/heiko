@@ -5,14 +5,6 @@
 //! hook that fails or runs out of time answers nothing.
 
 use heiko_ui_plugin::{
-    agent_policy::{
-        AgentPolicy,
-        BatchInput,
-        DeliveryDecision,
-        DeliveryInput,
-        FormattedBatch,
-        HopCheck,
-    },
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
@@ -22,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     interned,
-    registry::{Registry, WeakRegistry},
+    registry::Registry,
     runtime::{Context, Hook},
 };
 
@@ -338,114 +330,6 @@ pub(crate) fn effort_for(
     }
 }
 
-enum PolicySource {
-    Registry(WeakRegistry),
-    Static(Box<crate::runtime::Loaded>),
-}
-
-/// `heiko.agent-policy` backed either by the active registry plugin (holding a
-/// [`WeakRegistry`] so sibling host halves cannot form a reference cycle past
-/// host drop) or directly by a loaded package (for unit tests without a full
-/// `Registry`). Fails closed if no active plugin fills the slot or a hook
-/// errors, so daily token caps and hop guards are never bypassed silently.
-pub struct LuauAgentPolicy(PolicySource);
-
-/// Alias for [`LuauAgentPolicy`] constructed standalone without a `Registry`.
-pub type StaticAgentPolicy = LuauAgentPolicy;
-
-impl LuauAgentPolicy {
-    pub(crate) fn from_registry(registry: WeakRegistry) -> Self {
-        Self(PolicySource::Registry(registry))
-    }
-
-    /// Loads the shipped `plugins/heiko-agents-policy` package directly.
-    pub async fn built_in() -> Result<Self, String> {
-        let files = crate::built_in::files(crate::names::AGENTS_POLICY)?;
-        let loaded =
-            crate::runtime::load(crate::names::AGENTS_POLICY, files).await?;
-        Ok(Self(PolicySource::Static(Box::new(loaded))))
-    }
-
-    async fn call_op(
-        &self,
-        op: &str,
-        input: serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
-        let outcome = match &self.0 {
-            PolicySource::Registry(weak) => {
-                let registry = weak
-                    .upgrade()
-                    .ok_or_else(|| "heiko is closing".to_owned())?;
-                let active = registry
-                    .filler_now(
-                        heiko_ui_plugin::agent_policy::AGENT_POLICY.name(),
-                    )
-                    .ok_or_else(|| {
-                        "no active plugin fills heiko.agent-policy".to_owned()
-                    })?;
-                let cx = context(&registry, &active);
-                active
-                    .loaded
-                    .call(
-                        &Hook::AgentPolicy(op.to_owned()),
-                        input,
-                        &cx,
-                        std::sync::Arc::new(crate::runtime::NoReach),
-                        CancellationToken::new(),
-                    )
-                    .await
-            }
-            PolicySource::Static(loaded) => {
-                let cx = Context {
-                    run: json!({}),
-                    project: serde_json::Value::Null,
-                    now: crate::agent::now(),
-                    settings: json!({}),
-                    state: json!({}),
-                    secrets: None,
-                    store: None,
-                    app_store: None,
-                    search: None,
-                    app_search: None,
-                    job: None,
-                };
-                loaded
-                    .call(
-                        &Hook::AgentPolicy(op.to_owned()),
-                        input,
-                        &cx,
-                        std::sync::Arc::new(crate::runtime::NoReach),
-                        CancellationToken::new(),
-                    )
-                    .await
-            }
-        };
-        if let Some(error) = outcome.error {
-            return Err(error);
-        }
-        if let Some(err) = outcome.value.get("error").and_then(|v| v.as_str()) {
-            return Err(err.to_owned());
-        }
-        Ok(outcome.value)
-    }
-
-    async fn call_op_json<
-        I: serde::Serialize,
-        O: serde::de::DeserializeOwned,
-    >(
-        &self,
-        op: &str,
-        input: &I,
-        what: &str,
-    ) -> Result<O, String> {
-        let body = serde_json::to_value(input).map_err(|e| e.to_string())?;
-        let value = self.call_op(op, body).await?;
-        serde_json::from_value(value).map_err(|e| {
-            format!("agent_policy.{op} returned invalid {what}: {e}")
-        })
-    }
-}
-
 async fn app_context(
     registry: &Registry,
     active: &crate::agent::Active,
@@ -456,46 +340,6 @@ async fn app_context(
     cx.search = registry.search_of(&active.loaded.declaration, None);
     cx.app_search = cx.search.clone();
     cx
-}
-
-impl AgentPolicy for LuauAgentPolicy {
-    fn decide_delivery<'a>(
-        &'a self,
-        input: DeliveryInput,
-    ) -> heiko_ui_plugin::registry::HostFuture<
-        'a,
-        Result<DeliveryDecision, String>,
-    > {
-        Box::pin(async move {
-            self.call_op_json("decide_delivery", &input, "decision")
-                .await
-        })
-    }
-
-    fn format_batch<'a>(
-        &'a self,
-        input: BatchInput,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<FormattedBatch, String>>
-    {
-        Box::pin(async move {
-            self.call_op_json("format_batch", &input, "batch").await
-        })
-    }
-
-    fn hops_of<'a>(
-        &'a self,
-        input: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>>
-    {
-        Box::pin(async move {
-            self.call_op_json(
-                "hops_of",
-                &json!({ "input": input }),
-                "hop check",
-            )
-            .await
-        })
-    }
 }
 
 /// `heiko.pr-draft` from the active plugin that fills it (ADR 0070): fails

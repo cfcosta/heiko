@@ -113,12 +113,6 @@ impl Env for Host {
         common::default_luau_packages()
     }
 
-    fn agent_policy(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
-        Some(crate::built_in_policy())
-    }
-
     fn secrets(&self, agent: &str) -> SecretStore {
         common::agent_secrets(&self.secrets, agent)
     }

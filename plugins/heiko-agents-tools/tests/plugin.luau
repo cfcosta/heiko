@@ -7,9 +7,6 @@ end
 
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()
 	local run = agent_run({
-		hops_of = function()
-			return { hops = 3 }
-		end,
 		ask = function()
 			return { id = "ask-7" }
 		end,
@@ -20,7 +17,6 @@ t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", fu
 			}
 		end,
 	})
-	run:start({ input = "[message · inbox · m1]" })
 	t.equal(run:tool("notify", { text = "All clear." }), "Left for the person.")
 	t.equal(
 		run:tool("ask", { question = "Ship it?", choices = { "yes", "no" } }),
@@ -36,19 +32,18 @@ t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", fu
 	t.equal(run:tool("agent_send", { to = "digest", text = "ping" }), "Sent to digest.")
 	local send_call = run.agents[#run.agents]
 	t.equal(send_call.method, "send")
-	t.equal(send_call.args.hops, 3)
+	t.equal(send_call.args, { to = "digest", text = "ping" })
 end)
 
-t.case("agent_send fails closed when hops_of errors during start", function()
+t.case("agent_send surfaces the host chain limit", function()
 	local run = agent_run({
-		hops_of = function()
-			error("no active plugin fills heiko.agent-policy", 0)
+		send = function()
+			error("chain limit reached", 0)
 		end,
 	})
-	run:start({ input = "hello" })
 	local ok, why = pcall(run.tool, run, "agent_send", { to = "digest", text = "hi" })
 	t.equal(ok, false)
-	t.contains(tostring(why), "heiko.agent-policy")
+	t.contains(tostring(why), "chain limit reached")
 end)
 
 t.case("schedule, scheduled, and unschedule format local times", function()

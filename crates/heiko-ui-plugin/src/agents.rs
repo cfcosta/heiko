@@ -7,6 +7,76 @@ use serde_json::Value;
 
 use crate::{AgentName, registry::HostFuture};
 
+/// A peer message has already taken one through eight hops. The host
+/// advances the count. Zero, overflow and malformed saved events fail at
+/// the storage boundary.
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
+#[serde(try_from = "u8")]
+pub struct Hop(u8);
+
+impl Hop {
+    pub const LIMIT: u8 = 8;
+    pub const FIRST: Self = Self(1);
+}
+
+impl TryFrom<u8> for Hop {
+    type Error = &'static str;
+
+    fn try_from(n: u8) -> Result<Self, Self::Error> {
+        match n {
+            1..=Self::LIMIT => Ok(Self(n)),
+            _ => Err("invalid peer message depth"),
+        }
+    }
+}
+
+/// Authority for commands issued during one turn. Never decoded from Luau.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Actor {
+    pub id: AgentId,
+    pub via: Option<Hop>,
+}
+
+impl Actor {
+    pub fn direct(id: AgentId) -> Self {
+        Self { id, via: None }
+    }
+
+    pub fn forward(self) -> Result<Hop, String> {
+        let Some(previous) = self.via else {
+            return Ok(Hop::FIRST);
+        };
+        Hop::try_from(previous.0 + 1).map_err(|_| format!(
+            "Chain limit of {} messages reached. Finish the work or notify the person.",
+            Hop::LIMIT
+        ))
+    }
+}
+
+/// The host combines the session owner with the cause of this turn.
+#[derive(Clone, Debug)]
+pub struct Acting {
+    pub profile: Identity,
+    pub via: Option<Hop>,
+}
+
+impl Acting {
+    pub fn actor(&self) -> Actor {
+        Actor {
+            id: self.profile.id,
+            via: self.via,
+        }
+    }
+}
+
+impl From<Identity> for Acting {
+    fn from(profile: Identity) -> Self {
+        Self { profile, via: None }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -19,13 +89,9 @@ pub enum Command {
         choices: Vec<String>,
     },
     Waiting {},
-    HopsOf {
-        input: String,
-    },
     Send {
         to: AgentName,
         text: String,
-        hops: u64,
     },
     Schedule {
         plan: Value,
@@ -50,7 +116,7 @@ pub trait AgentsControl: Send + Sync {
 
     fn call<'a>(
         &'a self,
-        actor: AgentId,
+        actor: Actor,
         command: Command,
     ) -> HostFuture<'a, Result<Value, String>>;
 }

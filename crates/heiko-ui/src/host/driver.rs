@@ -608,38 +608,22 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Turn { turn, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
-            let starter = host.clone();
-            let run = RunId(turn.run.as_str().into());
+            let announce = out.clone();
             spawn_host_job(
                 host,
                 out,
                 async move |host| {
-                    if !host.wakeable(&run).await? {
-                        anyhow::bail!("{} takes no more messages", run.0);
-                    }
-                    Ok(run)
+                    let choice =
+                        ModelChoice::new(turn.model, Effort::of(turn.effort));
+                    host.resume_as(
+                        &RunId(turn.run.into()),
+                        Prompt::new(turn.text),
+                        &choice,
+                        Resumer::Delivery(turn.actor, &announce),
+                    )
+                    .await
                 },
-                move |chat, out| {
-                    send_update(
-                        out,
-                        match turn.by {
-                            heiko_ui_plugin::By::Heiko => {
-                                HostUpdate::HeikoTurn {
-                                    run: chat.clone(),
-                                    prompt: turn.text.clone(),
-                                }
-                            }
-                            heiko_ui_plugin::By::Person => {
-                                HostUpdate::Event(RunEvent::Steered {
-                                    run: chat.clone(),
-                                    text: turn.text.clone(),
-                                    request: None,
-                                })
-                            }
-                        },
-                    );
-                    start_turn(&starter, chat, turn, done, out);
-                },
+                move |(), _| done.send(Ok(())),
                 move |error, _| failed.send(Err(anyhow::anyhow!(error))),
             );
         }
@@ -742,39 +726,6 @@ fn wake_chat(
             );
         },
         move |error, _| failed.send(Err(anyhow::anyhow!(error))),
-    );
-}
-
-/// Starts `turn` on `chat`, then answers.
-fn start_turn(
-    host: &Arc<Host>,
-    chat: RunId,
-    turn: heiko_ui_plugin::Turn,
-    done: Answer,
-    out: &OutTx,
-) {
-    let failed = done.clone();
-    let (failed_run, by) = (chat.clone(), turn.by);
-    let effort = Effort::parse(&turn.effort).unwrap_or(Effort::Medium);
-    let choice = ModelChoice::new(turn.model.clone(), effort);
-    spawn_host_job(
-        host,
-        out,
-        async move |host| match turn.by {
-            heiko_ui_plugin::By::Heiko => {
-                host.resume_by_heiko(&chat, &turn.text, &choice).await
-            }
-            heiko_ui_plugin::By::Person => {
-                host.resume(&chat, &turn.text, &choice).await
-            }
-        },
-        move |(), _| done.send(Ok(())),
-        move |error, out| {
-            if by == heiko_ui_plugin::By::Heiko {
-                send_update(out, HostUpdate::ResumeFailed(failed_run));
-            }
-            failed.send(Err(anyhow::anyhow!(error)));
-        },
     );
 }
 

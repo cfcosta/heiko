@@ -3443,7 +3443,6 @@ dependencies = [
  "futures-util",
  "hegeltest",
  "heiko-agent",
- "heiko-agents",
  "heiko-ai",
  "heiko-clock",
  "heiko-codemode",

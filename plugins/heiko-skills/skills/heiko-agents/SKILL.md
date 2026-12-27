@@ -191,15 +191,15 @@ The person is usually not watching. These tools reach out:
 - `pending_asks {}` lists what you left the person that they have not
   dealt with yet: your questions without an answer, your notes not
   dismissed. Look before you ask or tell them again.
-- `agent_send { to, text }` sends another agent a message. It reaches
-  that agent as a `message` event, `{"from": "...", "text": "...",
-  "hops": n}`, under its own cap. Only an agent whose `src/agent.luau`
-  declares `{ message = true }` hears messages.
+- `agent_send { to, text }` sends another agent a message. Its next
+  batch contains a `message` event with the sender's name in `from`,
+  stable ID in `sender` and the message in `text`. The recipient uses
+  its own token budget. An agent without a package receives messages
+  in its inbox. A package opts in with a `{ message = true }` trigger.
 
-A chain of messages between agents that nothing else wakes stops at 8
-hops: a message sent in a turn that only messages woke goes one hop
-further than the furthest of them, and past 8 it is refused. Do not use
-messages to keep each other going; when the work is done, stop.
+A chain ends after eight messages. When several messages reach a turn
+together, the longest chain sets the limit, even if a timer also fires.
+Finish the work or notify the person when you reach the limit.
 
 ## Your cap
 

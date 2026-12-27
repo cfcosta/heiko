@@ -1316,7 +1316,6 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			title = plugin.title ~= nil,
 			notify = plugin.notify ~= nil,
 			pr_draft = plugin.pr_draft ~= nil,
-			agent_policy = type(plugin.agent_policy) == "table",
 			project_data = plugin.project_data ~= nil,
 			recover = plugin.recover ~= nil,
 			run_started = plugin.run_started ~= nil,

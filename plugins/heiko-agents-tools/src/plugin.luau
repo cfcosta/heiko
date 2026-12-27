@@ -20,20 +20,6 @@ return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true },
 
-	-- Reads what woke the run so `agent_send` advances the hop count;
-	-- preserves fail-closed errors if `heiko.agent-policy` is unavailable.
-	start = function(input, model)
-		local ok, res = heiko.try(cmd.agents.hops_of(input and input.input or ""))
-		if ok and type(res) == "table" and type(res.hops) == "number" then
-			model.hops = res.hops
-			model.hops_err = nil
-		else
-			model.hops = nil
-			model.hops_err = tostring(res)
-		end
-		return nil
-	end,
-
 	tools = {
 		notify = {
 			description = "Leave the person a note: something they should know, found while "
@@ -109,12 +95,10 @@ return heiko.plugin({
 		},
 
 		agent_send = {
-			description = "Send another agent a message. It reaches that agent as a `message` "
-				.. "event, with the others in its next turn, under its own daily cap; "
-				.. "only an agent whose src/agent.luau declares a `message = true` trigger "
-				.. "hears messages. A chain of messages between agents that nothing "
-				.. "else wakes stops after a few hops: do not use messages to keep "
-				.. "each other going.",
+			description = "Send work to another named agent's inbox. An installed package "
+				.. "must accept messages. The recipient uses its own daily budget. "
+				.. "Chains stop after eight messages. Finish the work or notify "
+				.. "the person when you reach the limit.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -124,16 +108,12 @@ return heiko.plugin({
 				required = { "to", "text" },
 				additionalProperties = false,
 			},
-			call = function(args, model)
+			call = function(args)
 				local to = require_string(args, "to")
 				local text = require_string(args, "text")
-				if model.hops_err ~= nil then
-					error(model.hops_err, 0)
-				end
 				heiko.await(cmd.agents.send({
 					to = to,
 					text = text,
-					hops = model.hops or 1,
 				}))
 				return "Sent to " .. to .. "."
 			end,

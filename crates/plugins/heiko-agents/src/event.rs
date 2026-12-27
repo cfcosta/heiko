@@ -10,10 +10,10 @@
 //! ```
 //!
 //! Each event is its trigger's name, its kind, its id, when it came, and
-//! its data as JSON on the line under it. [`Batch::message`] writes it;
-//! [`Message::parse`] reads it back for the card the interface draws in
-//! place of the text.
+//! its data as JSON on the line under it. This text is for the model.
+//! Agent authority comes exclusively from the original inbox entries.
 
+use heiko_ui_plugin::agents::{Actor, AgentId, Hop};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -32,7 +32,7 @@ pub enum Kind {
     Poll,
     Stream,
     Mcp,
-    Message,
+    Message(Hop),
     /// A version of its `src/agent.luau` that did not load or whose tests
     /// failed: the agent hears so it can fix it.
     Version,
@@ -43,18 +43,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
-        Kind::Schedule,
-        Kind::Command,
-        Kind::Poll,
-        Kind::Stream,
-        Kind::Mcp,
-        Kind::Message,
-        Kind::Version,
-        Kind::Answer,
-        Kind::Scheduled,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Schedule => "schedule",
@@ -62,15 +50,11 @@ impl Kind {
             Kind::Poll => "poll",
             Kind::Stream => "stream",
             Kind::Mcp => "mcp",
-            Kind::Message => "message",
+            Kind::Message(_) => "message",
             Kind::Version => "version",
             Kind::Answer => "answer",
             Kind::Scheduled => "scheduled",
         }
-    }
-
-    fn parse(text: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 }
 
@@ -95,6 +79,36 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Every message contributes its depth even when a timer fires in
+    /// the same window. Artifact references and clipped text cannot
+    /// change which peer messages the agent heard.
+    pub fn actor(&self, id: AgentId) -> Actor {
+        let via = self
+            .events
+            .iter()
+            .filter_map(|event| match event.kind {
+                Kind::Message(hop) => Some(hop),
+                _ => None,
+            })
+            .max();
+        Actor { id, via }
+    }
+
+    pub(crate) fn heard(&self) -> String {
+        let mut names: Vec<_> = self
+            .events
+            .iter()
+            .map(|event| event.trigger.as_str())
+            .collect();
+        names.dedup();
+        match self.events.as_slice() {
+            [event] => format!("heard {}", event.trigger),
+            events => {
+                format!("heard {} events: {}", events.len(), names.join(", "))
+            }
+        }
+    }
+
     /// The message the agent reads, its times at `utc_offset` seconds
     /// from UTC: the host's local time.
     pub fn message(&self, utc_offset: i32) -> String {
@@ -123,65 +137,11 @@ impl Batch {
     }
 }
 
-/// An event message read back: what its card shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-    /// The times it spans, as the header says them.
-    pub span: String,
-    pub events: Vec<Shown>,
-}
-
-/// One event of a [`Message`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub trigger: String,
-    pub kind: Kind,
-    pub id: String,
-    /// When it came, `HH:MM:SS`.
-    pub time: String,
-    /// Its data, as the message holds it: JSON, or JSON cut short.
-    pub data: String,
-}
-
-impl Message {
-    /// `text` as an event message, if it is one: heiko writes them, so
-    /// one the person typed that only looks like one still reads as
-    /// one, and draws as a card.
-    pub fn parse(text: &str) -> Option<Message> {
-        let mut lines = text.lines();
-        let header = lines
-            .next()?
-            .strip_prefix("[events · ")?
-            .strip_suffix(']')?;
-        let (count, span) = header.split_once(" · ")?;
-        let count: usize = count.parse().ok()?;
-        let mut events = Vec::new();
-        while let Some(line) = lines.next() {
-            let fields: Vec<&str> =
-                line.strip_prefix("- ")?.split(" · ").collect();
-            let [trigger, kind, id, time] = fields[..] else {
-                return None;
-            };
-            let data = lines.next()?.strip_prefix("  ")?;
-            events.push(Shown {
-                trigger: trigger.to_owned(),
-                kind: Kind::parse(kind)?,
-                id: id.to_owned(),
-                time: time.to_owned(),
-                data: data.to_owned(),
-            });
-        }
-        (events.len() == count).then(|| Message {
-            span: span.to_owned(),
-            events,
-        })
-    }
-}
-
 /// `seconds` since the epoch as `HH:MM:SS`, `utc_offset` seconds from
 /// UTC.
 pub fn clock(seconds: i64, utc_offset: i32) -> String {
-    let of_day = (seconds + i64::from(utc_offset)).rem_euclid(86_400);
+    let of_day =
+        (seconds.rem_euclid(86_400) + i64::from(utc_offset)).rem_euclid(86_400);
     format!(
         "{:02}:{:02}:{:02}",
         of_day / 3600,

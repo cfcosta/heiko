@@ -161,8 +161,6 @@ impl Agents {
         agent: AgentId,
         plan: Plan,
     ) -> Result<Made, String> {
-        // An inactive policy must not admit new autonomous work.
-        self.policy()?;
         let Plan {
             name,
             note,

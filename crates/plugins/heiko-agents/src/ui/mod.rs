@@ -448,7 +448,6 @@ impl UiPlugin for AgentsUi {
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
-                heiko_ui_plugin::services::names::AGENT_POLICY,
                 heiko_tools::artifact_grant::SERVICE,
             ])
     }

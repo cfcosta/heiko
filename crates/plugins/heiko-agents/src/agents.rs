@@ -25,17 +25,9 @@ use std::{
 use anyhow::Context;
 use heiko_ui_plugin::{
     AgentName,
-    By,
     PluginHost,
     ScopedHostCx,
     Turn,
-    agent_policy::{
-        AgentPolicy,
-        BatchEvent,
-        BatchInput,
-        DeliveryDecision,
-        DeliveryInput,
-    },
     agents::{AgentId, Directory, Identity},
     luau::long_string,
 };
@@ -56,7 +48,7 @@ use crate::{
     TriggerKind,
     clock::{self, Clock, SystemClock},
     env::{Env, HostEnv},
-    event::{Event, Kind},
+    event::{Batch, Event, Kind},
     poll::{self, Polled},
     registry::{Read, Registry},
     roster::Roster,
@@ -202,13 +194,6 @@ impl Agents {
         self.0.env.models()
     }
 
-    /// The active `heiko.agent-policy` provider, or a fail-closed error when
-    /// none is bound (ADR 0070).
-    pub(crate) fn policy(&self) -> Result<Arc<dyn AgentPolicy>, String> {
-        self.0.env.agent_policy().ok_or_else(|| {
-            "no active plugin fills heiko.agent-policy".to_owned()
-        })
-    }
     /// Restore the roster and tested packages from the plugin directory.
     /// Ticks and subscriptions start separately.
     pub async fn at(
@@ -692,7 +677,7 @@ impl Agents {
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
-        let input = self
+        let batch = self
             .0
             .store
             .read(agent, |kept| {
@@ -706,41 +691,12 @@ impl Agents {
                 {
                     return None;
                 }
-                Some(DeliveryInput {
-                    now,
-                    oldest: kept.queue.iter().map(|event| event.at).min()?,
-                    window_secs: settings.window_secs,
-                })
-            })
-            .await?;
-        let Some(input) = input else { return Ok(false) };
-        let policy = match self.policy() {
-            Ok(policy) => policy,
-            Err(error) => {
-                return self
-                    .record_delivery(agent, Delivery::PolicyFailed(error))
-                    .await;
-            }
-        };
-        let retry_at = match policy.decide_delivery(input).await {
-            Ok(DeliveryDecision::Wait {}) => {
-                return self.record_delivery(agent, Delivery::Open).await;
-            }
-            Ok(DeliveryDecision::Send { retry_secs }) => {
-                now.saturating_add(i64::from(retry_secs.get()))
-            }
-            Err(error) => {
-                return self
-                    .record_delivery(agent, Delivery::PolicyFailed(error))
-                    .await;
-            }
-        };
-        let batch = self
-            .0
-            .store
-            .read(agent, |kept| (!kept.paused()).then(|| kept.queue.clone()))
-            .await?;
+                let oldest = kept.queue.iter().map(|event|event.at).min()?;
+                let elapsed = u64::try_from(now.saturating_sub(oldest)).ok()?;
+                (elapsed >= settings.window_secs).then(|| kept.queue.clone())
+            }).await?;
         let Some(batch) = batch else { return Ok(false) };
+        let retry_at = now.saturating_add(30);
         let count = batch.len();
         let chat = match self.chat(agent).await {
             Ok(chat) => chat,
@@ -752,29 +708,7 @@ impl Agents {
             }
         };
         let events = self.keep_large(agent, &chat, batch).await;
-        let formatted = match policy
-            .format_batch(BatchInput {
-                events: events
-                    .iter()
-                    .map(|event| BatchEvent {
-                        trigger: event.trigger.clone(),
-                        kind: event.kind.as_str().to_owned(),
-                        id: event.id.clone(),
-                        at: event.at,
-                        data: event.data.clone(),
-                    })
-                    .collect(),
-                utc_offset: self.0.clock.offset(now),
-            })
-            .await
-        {
-            Ok(formatted) => formatted,
-            Err(error) => {
-                return self
-                    .record_delivery(agent, Delivery::PolicyFailed(error))
-                    .await;
-            }
-        };
+        let batch = Batch { events };
         if self.0.store.read(agent, Kept::paused).await? {
             return Ok(false);
         }
@@ -782,10 +716,10 @@ impl Agents {
         let started = conversations
             .turn(Turn {
                 run: chat,
-                text: formatted.message,
-                by: By::Heiko,
+                text: batch.message(self.0.clock.offset(now)),
+                actor: batch.actor(agent),
                 model: settings.model_in(&live_models),
-                effort: settings.effort.as_str().to_owned(),
+                effort: settings.effort,
             })
             .await;
         self.0
@@ -798,7 +732,7 @@ impl Agents {
                     kept.record(Delivery::Open);
                     kept.last = Some(Last {
                         at: now,
-                        line: formatted.heard,
+                        line: batch.heard(),
                     });
                 }
                 Err(error) => {
@@ -832,7 +766,6 @@ impl Agents {
         let conversations = self.0.env.conversations();
         let open = self.0.streams.open();
         let watching = self.0.resources.open();
-        let policy = self.policy();
         let live_models = self.live_models();
         let mut agents = Vec::new();
         for (name, read) in self.0.registry.agents() {
@@ -873,12 +806,7 @@ impl Agents {
             let cap = kept.cap(&day, settings.daily_cap);
             let error = inbox_error
                 .or(usage_error)
-                .or_else(|| read.error().map(str::to_owned))
-                .or_else(|| policy.as_ref().err().cloned())
-                .or_else(|| match &kept.delivery {
-                    Delivery::PolicyFailed(error) => Some(error.clone()),
-                    _ => None,
-                });
+                .or_else(|| read.error().map(str::to_owned));
             let status = match error {
                 Some(error) => Status::Broken { error },
                 None => kept.status(running, used, cap),

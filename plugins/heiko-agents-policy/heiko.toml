@@ -1,4 +1,0 @@
-name = "heiko-agents-policy"
-version = "0.1.0"
-description = "Batches agent events, chooses retry delays and formats inbox messages."
-entry = "src/plugin.luau"

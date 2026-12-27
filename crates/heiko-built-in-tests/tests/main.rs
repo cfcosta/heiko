@@ -9,7 +9,6 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-mod agents_policy;
 mod binaries;
 mod github;
 mod package;

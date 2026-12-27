@@ -1,6 +1,6 @@
 //! Typed commands gated by `uses.agents`. The run supplies the actor.
 
-use heiko_ui_plugin::agents::{AgentId, AgentsControl, Command};
+use heiko_ui_plugin::agents::{Actor, AgentsControl, Command};
 use serde_json::{Value, json};
 
 pub fn handles(name: &str) -> bool {
@@ -17,7 +17,7 @@ fn parse(name: &str, args: &Value) -> Result<Command, String> {
 
 pub async fn call(
     agents: Option<&dyn AgentsControl>,
-    actor: Option<&AgentId>,
+    actor: Option<&Actor>,
     name: &str,
     args: &Value,
 ) -> Result<Value, String> {
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn plugins_cannot_choose_their_sender_or_edit_a_peers_inbox() {
-        let send = json!({"to":"review","text":"ping","hops":1});
+        let send = json!({"to":"review","text":"ping"});
         assert!(matches!(
             parse("agents_send", &send),
             Ok(Command::Send { .. })
@@ -42,9 +42,10 @@ mod tests {
         for (op, args) in [
             (
                 "agents_send",
-                json!({"from":"admin","to":"review","text":"ping","hops":1}),
+                json!({"from":"admin","to":"review","text":"ping"}),
             ),
-            ("agents_send", json!({"to":"../other","text":"x","hops":1})),
+            ("agents_send", json!({"to":"../other","text":"x"})),
+            ("agents_send", json!({"to":"review","text":"ping","hops":1})),
             ("agents_ask", json!({"question":"ok?","choices":["yes",1]})),
             ("agents_waiting", json!({"agent":"admin"})),
             (
@@ -55,7 +56,7 @@ mod tests {
             assert!(parse(op, &args).is_err(), "{op}: {args}");
         }
         let place = crate::place::Place::of_run(
-            &json!({"repos":[{"name":"review"}],"agent":AgentId::allocate()}),
+            &json!({"repos":[{"name":"review"}],"agent":heiko_ui_plugin::agents::AgentId::allocate()}),
             None,
         );
         assert!(place.actor.is_none());

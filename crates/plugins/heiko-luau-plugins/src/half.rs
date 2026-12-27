@@ -106,7 +106,7 @@ struct RunVersions {
     registry: crate::registry::Registry,
     settings: LuauSettings,
     workspace: Option<std::path::PathBuf>,
-    actor: Option<heiko_ui_plugin::agents::AgentId>,
+    actor: Option<heiko_ui_plugin::agents::Actor>,
 }
 
 #[async_trait::async_trait]
@@ -168,13 +168,13 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_agents(agents);
         }
-        let actor = run.services.get::<heiko_ui_plugin::agents::Identity>();
+        let actor = run.services.get::<heiko_ui_plugin::agents::Acting>();
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
             run.project.id.as_str(),
             &run.repos,
-            actor.map(|a| a.name.as_str()),
+            actor.map(|a| a.profile.name.as_str()),
             &run.model,
         );
         if run.is_external_agent()
@@ -192,7 +192,7 @@ impl HostHalf for LuauPluginsHost {
             registry: host.clone(),
             settings: settings.clone(),
             workspace,
-            actor: actor.map(|a| a.id),
+            actor: actor.map(|a| a.actor()),
         };
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),
@@ -206,7 +206,7 @@ impl HostHalf for LuauPluginsHost {
             .with_stores(host.stores())
             .with_searches(host.searches())
             .with_project(&run.project)
-            .with_actor(actor.map(|agent| agent.id))
+            .with_actor(actor.map(|agent| agent.actor()))
             .with_issue_link(
                 run.services.get::<heiko_ui_plugin::IssueLink>().cloned(),
             );
@@ -469,15 +469,6 @@ impl HostHalf for LuauPluginsHost {
             std::sync::Arc::new(LuauPackageRuntime)
                 as std::sync::Arc<dyn heiko_ui_plugin::luau::LuauPackages>,
         );
-        services.offer(
-            heiko_ui_plugin::services::names::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(
-                host.downgrade(),
-            ))
-                as std::sync::Arc<
-                    dyn heiko_ui_plugin::agent_policy::AgentPolicy,
-                >,
-        );
         let weak = host.downgrade();
         services.offer(
             heiko_ui_plugin::services::names::INFER_PLUGINS,
@@ -516,15 +507,6 @@ impl HostHalf for LuauPluginsHost {
             &heiko_ui_plugin::pr_draft::PR_DRAFT,
             std::sync::Arc::new(crate::slots::LuauPrDraft(host.clone()))
                 as std::sync::Arc<dyn heiko_ui_plugin::pr_draft::PrDraft>,
-        );
-        fills.fill(
-            &heiko_ui_plugin::agent_policy::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(
-                host.downgrade(),
-            ))
-                as std::sync::Arc<
-                    dyn heiko_ui_plugin::agent_policy::AgentPolicy,
-                >,
         );
     }
 

@@ -18,21 +18,21 @@ use std::{
     },
 };
 
-use heiko_agents::{
-    Act,
-    Agents,
-    Settings,
-    Status,
-    clock::FakeClock,
-    env::Env,
-    event::Message,
-};
+use heiko_agents::{Act, Agents, Settings, Status, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
-use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
+use heiko_ui_plugin::{
+    Conversations,
+    Turn,
+    agents::Actor,
+    registry::HostFuture,
+};
 use serde_json::{Value, json};
 
-use crate::common::{self, MONDAY_EIGHT};
+use crate::{
+    common::{self, MONDAY_EIGHT},
+    message::Message,
+};
 
 const AGENT: &str = r#"
 local heiko = require("heiko")
@@ -141,12 +141,6 @@ struct Host {
     grants: Mutex<Vec<(String, Value)>>,
     /// Whether requests go out; else they fail, offline.
     online: AtomicBool,
-    /// Optional override for `heiko.agent-policy`: `None` uses the built-in
-    /// plugin, `Some(None)` disables it (fail-closed), `Some(Some(p))` injects
-    /// a custom or failing policy.
-    policy_override: Mutex<
-        Option<Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>>>,
-    >,
 }
 
 impl Host {
@@ -193,15 +187,6 @@ impl Env for Host {
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
         common::default_luau_packages()
-    }
-
-    fn agent_policy(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
-        match self.policy_override.lock().unwrap().clone() {
-            Some(overridden) => overridden,
-            None => Some(crate::built_in_policy()),
-        }
     }
 
     fn grant<'a>(
@@ -394,10 +379,10 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].by, By::Heiko);
+    assert_eq!(turns[0].actor, Actor::direct(f.id()));
     assert_eq!(turns[0].run, "chat-of-greet");
     assert_eq!(turns[0].model, heiko_agents::default_model());
-    assert_eq!(turns[0].effort, "low");
+    assert_eq!(turns[0].effort, heiko_agents::ReasoningEffort::Low);
     let due = (MONDAY_EIGHT + 3600).to_string();
     assert_eq!(
         heard(&turns[0]),
@@ -652,7 +637,7 @@ fn a_version_that_fails_is_heard_as_an_event() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     let message = Message::parse(&turns[0].text).unwrap();
-    assert_eq!(message.events[0].kind, heiko_agents::event::Kind::Version);
+    assert_eq!(message.events[0].kind, "version");
     assert_eq!(message.events[0].trigger, "src/agent.luau");
 }
 
@@ -1038,7 +1023,7 @@ fn turns_use_the_owning_agents_model_and_effort() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns[0].model, "gpt-6-sol");
-    assert_eq!(turns[0].effort, "high");
+    assert_eq!(turns[0].effort, heiko_agents::ReasoningEffort::High);
 }
 
 /// An event's data too large for its message is kept whole as an
@@ -1172,7 +1157,7 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     let message = Message::parse(&turns[0].text).unwrap();
-    assert_eq!(message.events[0].kind, heiko_agents::event::Kind::Scheduled);
+    assert_eq!(message.events[0].kind, "scheduled");
     assert_eq!(
         heard_data(&turns[0]),
         [(
@@ -1468,7 +1453,7 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         }),
         None,
     )
-    .with_actor(Some(f.id()))
+    .with_actor(Some(Actor::direct(f.id())))
     .with_dispatch(Dispatch {
         allows: registry.allows(),
         forms: registry.forms(),
@@ -1556,95 +1541,6 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
     );
 }
 
-struct FailingPolicy;
-
-impl heiko_ui_plugin::agent_policy::AgentPolicy for FailingPolicy {
-    fn decide_delivery<'a>(
-        &'a self,
-        _input: heiko_ui_plugin::agent_policy::DeliveryInput,
-    ) -> HostFuture<
-        'a,
-        Result<heiko_ui_plugin::agent_policy::DeliveryDecision, String>,
-    > {
-        Box::pin(async { Err("policy exploded".into()) })
-    }
-
-    fn format_batch<'a>(
-        &'a self,
-        _input: heiko_ui_plugin::agent_policy::BatchInput,
-    ) -> HostFuture<
-        'a,
-        Result<heiko_ui_plugin::agent_policy::FormattedBatch, String>,
-    > {
-        Box::pin(async { Err("policy exploded".into()) })
-    }
-
-    fn hops_of<'a>(
-        &'a self,
-        _input: &'a str,
-    ) -> HostFuture<'a, Result<heiko_ui_plugin::agent_policy::HopCheck, String>>
-    {
-        Box::pin(async { Err("policy exploded".into()) })
-    }
-}
-
-/// Fail-closed invariant (ADR 0070): if no active plugin fills
-/// `heiko.agent-policy`, or the active policy errors, queued events are NEVER
-/// delivered (never bypassing caps/coalescing), scheduling is refused, and
-/// `overview()` surfaces `Status::Broken`.
-#[test]
-fn missing_or_failing_agent_policy_fails_closed() {
-    let f = Fixture::new();
-    // Enqueue a command while the policy is active, then disable the policy
-    // before the coalescing window elapses.
-    f.command("412");
-    assert_eq!(f.agent().queued, 1);
-
-    // 1) Disabled policy (`None`).
-    *f.host.policy_override.lock().unwrap() = Some(None);
-    f.clock.advance(60);
-    block_on_io(f.agents.tick());
-    assert!(
-        f.turns().is_empty(),
-        "disabled agent policy must never deliver queued events"
-    );
-    let agent = f.agent();
-    assert_eq!(agent.queued, 1);
-    assert!(
-        matches!(&agent.status, Status::Broken { error } if error.contains("heiko.agent-policy")),
-        "expected Status::Broken naming heiko.agent-policy, got {:?}",
-        agent.status
-    );
-    let plan_err = block_on_io(
-        f.agents.schedule(f.id(), plan("ping", json!({"in":"5m"}))),
-    )
-    .unwrap_err();
-    assert!(plan_err.contains("heiko.agent-policy"), "{plan_err}");
-
-    // 2) Broken policy (returns Err).
-    *f.host.policy_override.lock().unwrap() =
-        Some(Some(Arc::new(FailingPolicy)));
-    f.clock.advance(60);
-    block_on_io(f.agents.tick());
-    assert!(
-        f.turns().is_empty(),
-        "failing agent policy must never deliver queued events"
-    );
-    let agent = f.agent();
-    assert_eq!(agent.queued, 1);
-    assert!(
-        matches!(&agent.status, Status::Broken { error } if error.contains("policy exploded")),
-        "expected Status::Broken with policy error, got {:?}",
-        agent.status
-    );
-
-    // 3) Restoring the built-in policy delivers the still-queued event cleanly.
-    *f.host.policy_override.lock().unwrap() = None;
-    block_on_io(f.agents.tick());
-    assert_eq!(f.turns().len(), 1);
-    assert_eq!(f.agent().queued, 0);
-}
-
 /// An agent with only a command trigger, so schedules don't interleave
 /// unpredictably with the exact command queue model.
 const COMMAND_ONLY: &str = r#"
@@ -1671,9 +1567,6 @@ fn an_agent_with_events_waiting_is_counted_on_every_tick() {
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
     f.host.charges.lock().unwrap().push((MONDAY_EIGHT, 1_000));
-    // Even a broken policy cannot affect a capped agent.
-    *f.host.policy_override.lock().unwrap() =
-        Some(Some(Arc::new(FailingPolicy)));
     f.clock.advance(60);
     f.tick();
     let agent = f.agent();

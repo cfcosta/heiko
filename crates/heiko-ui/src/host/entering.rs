@@ -17,7 +17,7 @@ use super::*;
 
 /// A directory needs no repository, workspace adapter, or lifecycle lock.
 pub(super) enum Target {
-    Agent(heiko_ui_plugin::agents::Identity),
+    Agent(heiko_ui_plugin::agents::Acting),
     Directory(heiko_ui_plugin::ProjectCtx),
     Checkout {
         repo: RepoSlot,
@@ -45,6 +45,21 @@ pub(super) struct Resources {
 }
 
 impl Target {
+    /// Bind the inbox to its persisted owner before sending anything
+    /// to the model, history or connected clients.
+    pub(super) fn deliver(
+        &mut self,
+        actor: heiko_ui_plugin::agents::Actor,
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::Agent(acting) if acting.profile.id == actor.id => {
+                acting.via = actor.via;
+                Ok(())
+            }
+            _ => anyhow::bail!("Inbox and session have different owners"),
+        }
+    }
+
     pub(super) async fn open(
         &self,
         host: &Host,
@@ -56,17 +71,22 @@ impl Target {
             let services = Services::default()
                 .offer(names::RUN_COMMANDS, heiko_ui_plugin::RunCommands::Off);
             let services = match self {
-                Self::Agent(profile) => {
+                Self::Agent(acting) => {
                     let access = host
                         .provided(Services::default())
                         .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>(
                         )
-                        .and_then(|control| control.server_access(profile.id))
+                        .and_then(|control| {
+                            control.server_access(acting.profile.id)
+                        })
                         .ok_or_else(|| {
-                            anyhow::anyhow!("Unknown agent {}", profile.id)
+                            anyhow::anyhow!(
+                                "Unknown agent {}",
+                                acting.profile.id
+                            )
                         })?;
                     services
-                        .offer(names::ACTOR, profile.clone())
+                        .offer(names::ACTOR, acting.clone())
                         .offer(names::AGENT_SERVERS, access)
                 }
                 _ => services,
@@ -311,5 +331,36 @@ impl Host {
             .await
             .map(|start| start.repos)
             .unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::agents::{Actor, AgentId, Hop, Identity};
+
+    use super::Target;
+
+    #[test]
+    fn a_delivery_cannot_borrow_another_sessions_identity() {
+        let owner = AgentId::allocate();
+        let mut target = Target::Agent(
+            Identity {
+                id: owner,
+                name: "review".to_owned().try_into().unwrap(),
+                purpose: "Review changes".to_owned().try_into().unwrap(),
+                servers: Default::default(),
+            }
+            .into(),
+        );
+        let expected = Actor {
+            id: owner,
+            via: Some(Hop::FIRST),
+        };
+        target.deliver(expected).unwrap();
+        assert!(target.deliver(Actor::direct(AgentId::allocate())).is_err());
+        let Target::Agent(acting) = target else {
+            unreachable!()
+        };
+        assert_eq!(acting.actor(), expected);
     }
 }

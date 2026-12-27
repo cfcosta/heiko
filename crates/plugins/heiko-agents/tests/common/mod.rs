@@ -43,10 +43,12 @@ mod host {
         time::Duration,
     };
 
-    use heiko_agents::{Agents, Settings, Trigger, env::Env, event::Message};
+    use heiko_agents::{Agents, Settings, Trigger, env::Env};
     use heiko_net::secrets::SecretStore;
     use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
     use serde_json::Value;
+
+    use crate::message::Message;
 
     /// 2026-10-12T08:00:00Z, a Monday, in UTC.
     pub const MONDAY_EIGHT: i64 = 1_791_792_000;
@@ -185,13 +187,6 @@ mod host {
             &self,
         ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
             default_luau_packages()
-        }
-
-        fn agent_policy(
-            &self,
-        ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>>
-        {
-            Some(crate::built_in_policy())
         }
 
         fn secrets(&self, agent: &str) -> SecretStore {

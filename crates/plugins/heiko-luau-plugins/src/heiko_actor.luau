@@ -358,9 +358,6 @@ for _, method in ipairs({ "notify", "ask", "waiting", "send", "schedule", "sched
         return command("agents_" .. method, args)
     end
 end
-function cmd.agents.hops_of(input)
-    return command("agents_hops_of", { input = input })
-end
 
 -- Asks the person to allow a tool's action (`{ title, text? }`), awaiting
 -- `{ allowed = bool, reason = string }` (ADR 0067).

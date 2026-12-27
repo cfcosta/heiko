@@ -764,19 +764,15 @@ local function install_files_fakes(fakes, files, folders_made, spec, plugin, pro
 end
 
 local AGENT_DEFAULTS = {
-	overview = function() return { agents = array({}) } end,
 	notify = function() return { ok = true } end,
-	asked = function() return { id = json.null } end,
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,
-	hops_of = function() return { hops = 1 } end,
 	send = function() return { ok = true } end,
 	schedule = function(args)
 		return { replaced = false, name = args.plan and args.plan.name or "s1", label = "once", next_local = "2026-10-12 09:30" }
 	end,
 	scheduled = function() return { now_local = "2026-10-12 08:00", max_scheduled = 100, items = array({}) } end,
 	unschedule = function() return { removed = false } end,
-	act = function() return json.null end,
 }
 
 local RUN_HOOKS = {
@@ -1172,10 +1168,6 @@ function test.run(spec)
 		run[method] = function(_, input)
 			return call_in({ app = true }, need(plugin[field], field), input)
 		end
-	end
-	function run:agent_policy(op, input)
-		local policy = need(plugin.agent_policy, "agent_policy")
-		return call(need(policy[op], "agent_policy." .. tostring(op)), input)
 	end
 	function run:call(f)
 		return call_in({ run = {} }, function(_, model, env) return f(model, env) end, nil)

@@ -418,7 +418,9 @@ impl Host {
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
         let (project, repos) = match target {
-            entering::Target::Agent(profile) => (profile.context(), Vec::new()),
+            entering::Target::Agent(acting) => {
+                (acting.profile.context(), Vec::new())
+            }
             entering::Target::Directory(project) => {
                 (project.clone(), Vec::new())
             }

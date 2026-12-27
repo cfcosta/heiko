@@ -789,15 +789,6 @@ pub struct RunLanded {
     pub stage: Option<String>,
 }
 
-/// Who a turn's message is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum By {
-    /// The person: what they asked for, said for them.
-    Person,
-    /// heiko: shown as heiko's, not the person's.
-    Heiko,
-}
-
 /// A turn a host half starts on the chat `run`
 /// ([`Conversations::chat`] gives one).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -805,10 +796,9 @@ pub struct Turn {
     pub run: String,
     /// What the turn starts with.
     pub text: String,
-    pub by: By,
+    pub actor: crate::agents::Actor,
     pub model: String,
-    /// `auto`, `low` and so on.
-    pub effort: String,
+    pub effort: heiko_ai::responses::request::ReasoningEffort,
 }
 
 /// What came of waking a chat ([`Conversations::wake`]).

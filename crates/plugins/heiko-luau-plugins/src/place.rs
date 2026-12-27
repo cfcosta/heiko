@@ -120,7 +120,7 @@ pub struct Place {
     /// The hook's repository, by name.
     pub home: Option<String>,
     /// Only the host can supply this. A checkout name grants no identity.
-    pub actor: Option<heiko_ui_plugin::agents::AgentId>,
+    pub actor: Option<heiko_ui_plugin::agents::Actor>,
 }
 
 impl Place {
