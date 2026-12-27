@@ -253,3 +253,33 @@ fn a_retried_attempt_is_paid_for() {
         assert_eq!(record.output_tokens, 10, "7 retried, then 3");
     });
 }
+
+/// Even a custom model adapter that misclassifies the failure must not
+/// make a second generation after the run has forwarded content.
+#[test]
+fn a_retryable_error_after_output_is_an_interruption() {
+    let llm = ScriptedModel::new()
+        .turn(|t| {
+            t.text("partial")
+                .interrupted("busy", heiko_ai::retry::Class::Retryable)
+                .usage(7, 2)
+        })
+        .turn(|t| t.text("second generation"));
+    block_on(async {
+        let store = memory_store().await;
+        let (events, outcome) =
+            drain_run(Agent::new(llm.clone()).start("go", &store)).await;
+        assert!(matches!(outcome.stop, StopReason::Error(_)));
+        assert_eq!(llm.requests().len(), 1);
+        assert_eq!(outcome.usage.output, 2);
+        assert!(!events.iter().any(|e| matches!(e, RunEvent::Retry { .. })));
+        let live: String = events
+            .iter()
+            .filter_map(|event| match event {
+                RunEvent::TextDelta { delta, .. } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(live, "partial");
+    });
+}

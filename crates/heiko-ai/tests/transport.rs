@@ -57,8 +57,7 @@ enum Fault {
     /// The connection drops after output started: the turn fails, and
     /// the caller retries it.
     DropMidStream,
-    /// The server goes silent before any frame: after the stall timeout
-    /// the pool presumes the connection dead and resends.
+    /// Accepted by the server, then silent. The caller must see the failure.
     StallBeforeOutput,
     /// The server goes silent after output started: after the stall
     /// timeout the turn fails, as a drop mid-stream does.
@@ -66,9 +65,15 @@ enum Fault {
 }
 
 impl Fault {
-    /// Whether the first attempt fails once output started.
-    fn cuts_mid_stream(self) -> bool {
-        matches!(self, Self::DropMidStream | Self::StallMidStream)
+    /// An accepted request may already be billable even before any output.
+    fn interrupted(self) -> bool {
+        matches!(
+            self,
+            Self::DropMidStream
+                | Self::StallMidStream
+                | Self::DropBeforeOutput
+                | Self::StallBeforeOutput
+        )
     }
 }
 
@@ -241,9 +246,8 @@ fn run_over_transport_body(tc: TestCase) {
             let mut got = Vec::new();
             for (i, turn) in turns.iter().enumerate() {
                 inputs.push(transcript.clone());
-                if turn.fault.cuts_mid_stream() {
-                    // The first attempt fails after output started: one
-                    // Start, then the Error, then nothing.
+                if turn.fault.interrupted() {
+                    // The caller chooses to regenerate only after seeing a failure.
                     let full = body(&settings, to_input(&transcript));
                     let mut response = lane.request(
                         full,
@@ -254,32 +258,31 @@ fn run_over_transport_body(tc: TestCase) {
                     while let Some(event) = response.next().await {
                         events.push(event);
                     }
-                    let has_content = !turn.message.content.is_empty();
                     let starts = events
                         .iter()
                         .filter(|e| matches!(e, AssistantEvent::Start { .. }))
                         .count();
                     assert_eq!(starts, 1, "turn {i}: {events:?}");
-                    if has_content {
-                        assert!(
-                            matches!(events.last(), Some(AssistantEvent::Error { .. })),
-                            "turn {i}: a stream cut after output must fail: {events:?}"
-                        );
-                    }
+                    assert!(
+                        matches!(
+                            events.last(),
+                            Some(AssistantEvent::Error {
+                                class: heiko_ai::retry::Class::Fatal,
+                                ..
+                            })
+                        ),
+                        "turn {i}: an ambiguous send must fail: {events:?}"
+                    );
                     let mut accumulator = Accumulator::new();
                     for event in events {
-                        accumulator.push(event).expect("events follow the grammar");
+                        accumulator
+                            .push(event)
+                            .expect("events follow the grammar");
                     }
-                    if !has_content {
-                        // Nothing streamed, so the lane resent it
-                        // transparently and this attempt completed.
-                        let message = accumulator.finish().unwrap();
-                        transcript.push(Message::Assistant(message.clone()));
-                        transcript.extend(results_for(&message));
-                        transcript.push(user(&format!("next {i}")));
-                        got.push(message);
-                        continue;
-                    }
+                    assert_eq!(
+                        accumulator.finish().unwrap().stop_reason,
+                        StopReason::Error
+                    );
                 }
                 let full = body(&settings, to_input(&transcript));
                 let mut response = lane.request(
@@ -345,10 +348,21 @@ fn run_over_transport_body(tc: TestCase) {
                 })
         })
         .collect();
-    assert!(turn_of.windows(2).all(|w| w[0] <= w[1]), "{turn_of:?}");
-    let mut covered = turn_of.clone();
-    covered.dedup();
-    assert_eq!(covered, (0..turns.len()).collect::<Vec<_>>());
+    // The server can rebuild both a rejected age-limit request and its
+    // retry. An evicted delta lacks its baseline and is not in this list.
+    let expected = turns
+        .iter()
+        .enumerate()
+        .flat_map(|(i, turn)| {
+            let twice = turn.fault.interrupted()
+                || turn.fault == Fault::ConnectionLimit;
+            std::iter::repeat_n(i, 1 + usize::from(twice))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        turn_of, expected,
+        "unexpected generation or missing request"
+    );
     // Counters agree with the server's view.
     let deltas = received
         .iter()
@@ -772,17 +786,20 @@ fn a_cancelled_tail_closes_its_connection(tc: TestCase) {
 /// it should have got, and the fake.
 fn cut_lite_then_ask(
     tc: &TestCase,
-    accept: bool,
+    accept: Option<bool>,
 ) -> (AssistantMessage, AssistantMessage, FakeOpenAi) {
     let (_, cut) = respond(tc, "resp_1");
     let Reply::Respond { frames, .. } = cut else {
         unreachable!("respond streams a response")
     };
-    let cut = Reply::Interruptible {
-        frames,
-        after: 1,
-        response_id: "resp_1".into(),
-        accept,
+    let cut = match accept {
+        Some(accept) => Reply::Interruptible {
+            frames,
+            after: 1,
+            response_id: "resp_1".into(),
+            accept,
+        },
+        None => Reply::StallAfter { frames, after: 1 },
     };
     let (next, next_reply) = respond(tc, "resp_2");
     let label = (next.model.clone(), next.timestamp);
@@ -819,6 +836,8 @@ fn cut_lite_then_ask(
             collect(response).await
         },
     );
+    assert_eq!(fake.received().len(), 2, "each creation sent exactly once");
+    assert!(fake.violations().is_empty(), "{:?}", fake.violations());
     (have, next, fake)
 }
 
@@ -827,7 +846,7 @@ fn cut_lite_then_ask(
 /// connection, and the next request there gets its answer.
 #[hegel::test(test_cases = 10)]
 fn a_cut_lite_response_is_interrupted_on_its_connection(tc: TestCase) {
-    let (have, next, fake) = cut_lite_then_ask(&tc, true);
+    let (have, next, fake) = cut_lite_then_ask(&tc, Some(true));
     assert_eq!(fake.connections(), 1);
     assert_eq!(fake.interrupts(), [(1, "resp_1".to_owned())]);
     assert!(fake.violations().is_empty(), "{:?}", fake.violations());
@@ -841,10 +860,19 @@ fn a_cut_lite_response_is_interrupted_on_its_connection(tc: TestCase) {
 /// tail is answered on another.
 #[hegel::test(test_cases = 10)]
 fn a_refused_interrupt_moves_to_another_connection(tc: TestCase) {
-    let (have, next, fake) = cut_lite_then_ask(&tc, false);
+    let (have, next, fake) = cut_lite_then_ask(&tc, Some(false));
     assert_eq!(fake.connections(), 2);
     assert_eq!(fake.interrupts().len(), 1);
     let mut want = next;
+    want.usage.cost = have.usage.cost.clone();
+    assert_eq!(have, want);
+}
+
+/// An unanswered interrupt cannot block this lane indefinitely.
+#[hegel::test(test_cases = 5)]
+fn a_missing_interrupt_tail_moves_the_unsent_request(tc: TestCase) {
+    let (have, mut want, fake) = cut_lite_then_ask(&tc, None);
+    assert_eq!(fake.connections(), 2);
     want.usage.cost = have.usage.cost.clone();
     assert_eq!(have, want);
 }

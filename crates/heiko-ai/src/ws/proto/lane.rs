@@ -7,7 +7,7 @@
 //! | ------------------------------------------ | ---------------------------------------- |
 //! | `previous_response_not_found` on a delta   | clear the continuation, resend in full   |
 //! | `websocket_connection_limit_reached`, before any output | reconnect, then resend in full |
-//! | connection lost before any output          | reconnect, then resend in full           |
+//! | connection lost before any output          | fail, delivery is ambiguous              |
 //! | connection lost after output started       | fail the request                         |
 //! | any other server error                     | clear the continuation, fail the request |
 //! | cancel                                     | clear the continuation, drop the request |
@@ -87,7 +87,7 @@ pub enum LaneError {
     Busy,
 }
 
-/// A recovery-ladder step, for [`LaneStats`].
+/// A rejection or loss counted by [`LaneStats`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Recovery {
     PreviousResponseNotFound,
@@ -104,6 +104,7 @@ pub struct LaneStats {
     pub last_delta_items: u64,
     pub previous_response_not_found: u64,
     pub connection_limit_reached: u64,
+    /// Requests lost before any output, including a failed reconnect.
     pub connection_lost: u64,
 }
 
@@ -274,8 +275,8 @@ impl Requests {
         }
     }
 
-    /// Sent, with no output yet: a failure here can still be recovered
-    /// from unseen, once.
+    /// The server may reject a delta or an aged connection outright. A
+    /// quiet socket alone cannot tell us whether the work was accepted.
     #[state(superstate = "in_flight")]
     fn awaiting(
         request: &mut Request,
@@ -304,12 +305,9 @@ impl Requests {
                 }
                 _ => Super,
             },
-            Event::ConnectionLost if !*retried => {
-                context.reconnect(Recovery::ConnectionLost);
-                Transition(State::reconnecting(request.clone()))
-            }
             Event::ConnectionLost => {
                 *context.continuation = None;
+                context.stats.count(Recovery::ConnectionLost);
                 context.fail(Failure::ConnectionLost {
                     before_first_event: true,
                 });
@@ -360,6 +358,7 @@ impl Requests {
             Input::Event(Event::ConnectionLost) => {
                 // The reconnect itself failed.
                 *context.continuation = None;
+                context.stats.count(Recovery::ConnectionLost);
                 context.fail(Failure::ConnectionLost {
                     before_first_event: true,
                 });

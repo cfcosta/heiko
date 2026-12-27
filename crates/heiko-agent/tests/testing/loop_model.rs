@@ -1067,8 +1067,14 @@ impl Model {
         let Response {
             attempts,
             overflowed,
+            next_index,
             ..
         } = self.response;
+        // Starting any block commits this answer to the subscriber.
+        if next_index != 0 {
+            self.end_turn(false, Some(End::Error));
+            return;
+        }
         match failure {
             Failure::Retryable if attempts < self.max_attempts => {
                 self.retries += 1;

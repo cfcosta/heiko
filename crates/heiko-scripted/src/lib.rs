@@ -663,6 +663,7 @@ pub struct TurnBuilder {
 
 enum Special {
     Error(String, Class),
+    Interrupted(String, Class),
     Dropped,
     FailsBeforeStart,
 }
@@ -800,6 +801,17 @@ impl TurnBuilder {
         self
     }
 
+    /// Emit the configured content before a terminal error, including
+    /// failures that a provider would retry in the absence of output.
+    pub fn interrupted(
+        mut self,
+        message: impl Into<String>,
+        class: Class,
+    ) -> Self {
+        self.special = Some(Special::Interrupted(message.into(), class));
+        self
+    }
+
     /// Scripts a connection dropped mid-stream: `Start`, then `Error` with
     /// message [`DROPPED_MESSAGE`]. Any content already added is discarded.
     /// It classifies as a transport failure after output began, which is
@@ -824,9 +836,14 @@ impl TurnBuilder {
         let cost = self.cost;
         let delay = self.delay;
         let stall = self.stall;
+        let interrupted =
+            matches!(self.special, Some(Special::Interrupted(..)));
         match self.special {
-            Some(Special::Error(message, class)) => StaticTurn {
-                blocks: Vec::new(),
+            Some(
+                Special::Error(message, class)
+                | Special::Interrupted(message, class),
+            ) => StaticTurn {
+                blocks: if interrupted { self.blocks } else { Vec::new() },
                 stop: self.stop.unwrap_or(StopReason::Error),
                 message: Some(message),
                 usage,

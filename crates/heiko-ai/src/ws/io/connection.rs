@@ -89,6 +89,7 @@ impl Outgoing {
 #[derive(Debug, Clone)]
 pub struct ConnectionHandle {
     outgoing: mpsc::UnboundedSender<Outgoing>,
+    pub(super) opened: bool,
 }
 
 impl ConnectionHandle {
@@ -114,7 +115,10 @@ pub fn spawn<C: Connector>(
             refusal,
         });
     });
-    ConnectionHandle { outgoing }
+    ConnectionHandle {
+        outgoing,
+        opened: false,
+    }
 }
 
 /// Runs the connection until it closes. Returns why it could not open,

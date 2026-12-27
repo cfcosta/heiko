@@ -80,8 +80,7 @@ fn round_trip_wire_realistic_message(tc: TestCase) {
 ///
 /// What was streamed is kept as a prefix of the message: every block but
 /// the last is the message's own, and the last is the message's or a
-/// partial of it. The error is retryable exactly when no block had
-/// started, so nothing but `Start` went out.
+/// partial of it. A dispatched stream cannot be replayed on close.
 #[hegel::test(test_cases = 500)]
 fn strict_prefix_closed_always_ends_in_error(tc: TestCase) {
     let message = tc.draw(wire_assistant_message());
@@ -131,12 +130,7 @@ fn strict_prefix_closed_always_ends_in_error(tc: TestCase) {
     let Some(AssistantEvent::Error { class, .. }) = events.last() else {
         panic!("close() ends in an error");
     };
-    assert_eq!(
-        *class == Class::Retryable,
-        content.is_empty(),
-        "{class:?} with {} blocks out",
-        content.len()
-    );
+    assert_eq!(*class, Class::Fatal);
 }
 
 // =============================================================================
@@ -1127,4 +1121,27 @@ fn failed_response_preserves_billed_usage() {
         (msg.usage.input, msg.usage.output, msg.usage.total_tokens),
         (16, 3, 19)
     );
+}
+
+#[test]
+fn server_errors_after_acceptance_or_content_never_restart_the_turn() {
+    for prefix in [
+        json!({"type":"response.created","response":{"id":"r"}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message"}}),
+    ] {
+        for failure in [
+            json!({"type":"error","code":"server_error"}),
+            json!({"type":"response.failed","response":{"error":{"code":"server_error"}}}),
+        ] {
+            let mut processor = StreamProcessor::new("m".into(), 0);
+            processor.push(&prefix);
+            assert!(matches!(
+                processor.push(&failure).last(),
+                Some(AssistantEvent::Error {
+                    class: Class::Fatal,
+                    ..
+                })
+            ));
+        }
+    }
 }

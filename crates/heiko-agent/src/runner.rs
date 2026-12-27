@@ -380,8 +380,12 @@ impl Runner {
             .filter(|&tokens| tokens > 0);
         let (mut message, mut ended, mut spent) =
             self.respond(transcript, turn).await;
-        let mut overflow = ended.class() == Class::ContextOverflow
-            || is_context_overflow(&message);
+        let can_repair = |ended: &Ended, message: &AssistantMessage| {
+            message.content.is_empty()
+                && (ended.class() == Class::ContextOverflow
+                    || is_context_overflow(message))
+        };
+        let mut overflow = can_repair(&ended, &message);
         if overflow && self.rollback_clm_overflow(transcript).await? {
             // CLM Appendix E: roll back the trailing turn first so the model
             // can prune `.heiko/context.md` directly before falling back to
@@ -395,8 +399,7 @@ impl Runner {
             let retried;
             (message, ended, retried) = self.respond(transcript, turn).await;
             spent += &retried;
-            overflow = ended.class() == Class::ContextOverflow
-                || is_context_overflow(&message);
+            overflow = can_repair(&ended, &message);
         }
         if overflow {
             // Rewrite once and retry once; a second overflow fails

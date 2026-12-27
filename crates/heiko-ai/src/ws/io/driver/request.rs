@@ -46,11 +46,9 @@ pub(super) enum Input<'a> {
     Sent(ConnectionId),
     /// A frame of its response arrived.
     Frame(&'a Value),
-    /// The lane gave up on it: it fails with the error it held, else
-    /// with `refusal`'s, else as its stream stands.
-    Failed(Option<&'a Refusal>),
-    /// Its connection was refused for good: it fails with the refusal's
-    /// error.
+    /// The lane gave up after dispatch or rejected a recovery.
+    Failed,
+    /// The connection was refused before the request could be sent.
     Refused(&'a Refusal),
     /// The caller cancelled it.
     Cancel,
@@ -152,11 +150,11 @@ impl Request {
         match event {
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
             Input::Frame(_) => Handled,
-            Input::Failed(Some(refusal)) | Input::Refused(refusal) => {
+            Input::Refused(refusal) => {
                 self.refuse(refusal);
                 Transition(State::over())
             }
-            Input::Failed(None) => {
+            Input::Failed => {
                 let mut attempt = self.attempt();
                 self.close(&mut attempt);
                 Transition(State::over())
@@ -179,11 +177,11 @@ impl Request {
                 Transition(State::sent(*again, self.attempt()))
             }
             Input::Frame(frame) => self.frame(attempt, context, frame),
-            Input::Failed(Some(refusal)) | Input::Refused(refusal) => {
+            Input::Refused(refusal) => {
                 self.refuse(refusal);
                 Transition(State::over())
             }
-            Input::Failed(None) => {
+            Input::Failed => {
                 self.close(attempt);
                 Transition(State::over())
             }
@@ -213,7 +211,7 @@ impl Request {
         match event {
             Input::Sent(on) => Transition(State::sent(*on, self.attempt())),
             Input::Frame(_) => Handled,
-            Input::Failed(_) => {
+            Input::Failed => {
                 self.send(error.clone());
                 Transition(State::over())
             }
@@ -240,6 +238,12 @@ impl Request {
         context: &mut Effects,
         frame: &Value,
     ) -> Outcome<State> {
+        if !attempt.output_reported && frame["type"] == "response.created" {
+            // The provider acknowledged this creation. A later error may
+            // not be treated as a pre-dispatch rejection.
+            attempt.output_reported = true;
+            context.lane.push(lane::Event::Output);
+        }
         for event in attempt.processor.push(frame) {
             match event {
                 AssistantEvent::Error { .. } => {

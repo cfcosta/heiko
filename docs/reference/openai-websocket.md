@@ -229,14 +229,14 @@ Events that force a full resend:
 
 ## Recovery ladder
 
-| Condition                                    | Action                                                                                                                                                                                                                                       |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_response_not_found`                | Clear the lane's continuation, then resend in full on the same connection.                                                                                                                                                                   |
-| `websocket_connection_limit_reached`         | Reconnect, then resend in full.                                                                                                                                                                                                              |
-| Connection lost before any event was emitted | Reconnect, then resend in full. This counts as one retry attempt.                                                                                                                                                                            |
-| Connection lost mid-stream                   | Emit an `error` event with `stopReason = error`. The agent's retry policy decides what happens next.                                                                                                                                         |
-| Cancel, Lite, response id known              | Send `response.interrupt`; the server stops the response within milliseconds (`response.incomplete`, reason `interrupted`). The lane keeps the connection and its cache; the driver skips the stopped response's tail. See "Responses Lite". |
-| Cancel, otherwise, or the interrupt refused  | Close the connection, which stops the response there: the server answers a connection's requests in order, so the next one would wait for its tail. The lane takes another connection when it next sends, in full.                           |
+| Condition                                   | Action                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_response_not_found`               | Clear the lane's continuation, then resend in full on the same connection.                                                                                                                                                                                                                                          |
+| `websocket_connection_limit_reached`        | Reconnect, then resend in full.                                                                                                                                                                                                                                                                                     |
+| Failed dial or upgrade before dispatch      | Return the refusal to the runner. A transient failure can retry with backoff.                                                                                                                                                                                                                                       |
+| Connection lost or stalled after dispatch   | Fail without automatic replay. The call may have been accepted even if no frames arrived.                                                                                                                                                                                                                           |
+| Cancel, Lite, response id known             | Send `response.interrupt`; the server stops the response within milliseconds (`response.incomplete`, reason `interrupted`). Hold the next request until the matching terminal event. Reuse the connection and cache on success. Close the socket after five seconds without a terminal event. See "Responses Lite". |
+| Cancel, otherwise, or the interrupt refused | Close the connection, which stops the response there: the server answers a connection's requests in order, so the next one would wait for its tail. The lane takes another connection when it next sends, in full.                                                                                                  |
 
 ## Responses Lite
 
@@ -362,7 +362,6 @@ setup. It is optional and set per agent.
     still has its lane, stays, since it holds that conversation's
     cache and continuation, and rotation bounds its age;
   - a connection with requests in flight that receives nothing for 5
-    minutes (pi's idle timeout) is presumed dead and handled as lost: a
-    request with no output yet is resent, pi's "idle before the first
-    event" case, and one with output fails.
+    minutes (pi's idle timeout) is presumed dead and handled as lost.
+    An outstanding generation fails even if the first frame never arrived.
     Both are `pool::Limits` fields (`idle_timeout`, `stall_timeout`).

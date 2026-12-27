@@ -164,18 +164,17 @@ response is the provider's: see `openai-websocket.md`, "Cancel".
 
 ## Retries
 
-- **Retryable:** OpenAI error codes and HTTP statuses for overload, rate
-  limits, 5xx and timeouts, plus transport errors that happen before the
-  first event.
-- **Not retryable:** quota and billing errors. They fail at once.
+- A transient refusal before acceptance or a failed connection before
+  dispatch can retry. Quota and billing failures stop immediately. A lost
+  connection after dispatch, a provider acknowledgment or streamed content
+  rules out automatic replay.
 - **Backoff:** exponential with full jitter, capped at 60 s. The
   defaults are 3 attempts and a 2 s base; `Agent::retry(RetryPolicy)`
   changes them.
-- **Where the class comes from:** every failed response's `Error` event
-  carries a `retry::Class`, set where the failure is known (the stream
-  processor classifies an OpenAI error by its code, type and status; a
-  socket that closes before any output is retryable, one that closes
-  after is not). The loop never reads the message text to decide.
+- The provider assigns the error class where the delivery phase and
+  provider code are known. The reader also stops after any content, even
+  if an adapter labels the error retryable. Context repair can only
+  restart an empty response.
 - **What the loop does:** a failed response that is retried is neither
   stored nor counted as a turn. Each new attempt is announced with a
   `RunEvent::Retry { turn, attempt, delay, error }` inside the turn. A

@@ -169,6 +169,7 @@ pub struct StreamProcessor {
     timestamp: Timestamp,
     phase: Phase,
     next_index: usize,
+    accepted: bool,
     response_id: Option<String>,
     error_code: Option<String>,
     slots: HashMap<u64, Slot>,
@@ -233,6 +234,7 @@ impl StreamProcessor {
             timestamp,
             phase: Phase::default(),
             next_index: 0,
+            accepted: false,
             response_id: None,
             error_code: None,
             slots: HashMap::new(),
@@ -256,10 +258,10 @@ impl StreamProcessor {
         if !KNOWN_FRAMES.contains(&frame_type) {
             return events;
         }
-        if frame_type == "response.created"
-            && let Some(id) = response_field_str(frame, "id")
-        {
-            self.response_id = Some(id.to_owned());
+        if frame_type == "response.created" {
+            self.accepted = true;
+            self.response_id =
+                response_field_str(frame, "id").map(str::to_owned);
         }
         self.step(Step::Frame, &mut events);
         match frame_type {
@@ -300,21 +302,7 @@ impl StreamProcessor {
     /// with the `Error` pi's raw frame reader raises in the same
     /// situation (`openai-codex-responses.ts:1414`).
     pub fn close(&mut self) -> Vec<AssistantEvent> {
-        let mut events = Vec::new();
-        if self.phase.is_finished() {
-            return events;
-        }
-        // Nothing but `Start` went out: the turn can be sent again.
-        let class = classify(&Failure::Transport {
-            before_first_event: self.next_index == 0,
-        });
-        self.emit_error(
-            "WebSocket stream closed before response.completed",
-            Usage::default(),
-            class,
-            &mut events,
-        );
-        events
+        self.fail("WebSocket stream closed before response.completed")
     }
 
     /// Fail a corrupt or interrupted stream without authorizing replay.
@@ -376,6 +364,13 @@ impl StreamProcessor {
         class: Class,
         events: &mut Vec<AssistantEvent>,
     ) {
+        // A provider error code cannot make already visible work safe to
+        // repeat. Only an explicit rejection before acceptance may retry.
+        let class = if self.next_index > 0 || self.accepted {
+            Class::Fatal
+        } else {
+            class
+        };
         self.step(Step::Terminal, events);
         events.push(AssistantEvent::Error {
             reason: ErrorReason::Error,

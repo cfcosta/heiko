@@ -328,8 +328,7 @@ fn a_usage_limit_mid_stream_stops_without_retry() {
     );
 }
 
-/// A temporary refusal takes one transparent reconnect, then fails
-/// retryable with the refusal's details: the run's policy backs off.
+/// A temporary refusal reaches the runner for backoff without a hidden redial.
 #[test]
 fn a_temporary_refusal_is_retryable_with_its_details() {
     let api = FakeOpenAi::new(Vec::new());
@@ -343,10 +342,11 @@ fn a_temporary_refusal_is_retryable_with_its_details() {
     simulate(
         FakeChatGpt::new(),
         api,
-        |_, _, chatgpt, account| async move {
+        |_, api, chatgpt, account| async move {
             let client = OpenAi::chatgpt(chatgpt, account);
             let events = respond(&client, settings()).await;
             let (class, message) = failure(&events);
+            assert_eq!(api.authorizations().len(), 1);
             assert_eq!(class, Class::Retryable);
             assert!(message.contains("503"), "{message}");
             assert!(message.contains("Direct routing"), "{message}");

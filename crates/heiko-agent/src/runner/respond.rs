@@ -67,7 +67,17 @@ impl Reading {
             event = self.stream.next() => event,
         }?;
         if let AssistantEvent::Error { class, .. } = &event {
-            self.class = *class;
+            // Even an adapter that misclassifies a late failure cannot
+            // replay visible text or a tool call to the subscriber.
+            self.class = if self
+                .accumulator
+                .partial()
+                .is_some_and(|m| !m.content.is_empty())
+            {
+                Class::Fatal
+            } else {
+                *class
+            };
         }
         if self.accumulator.push(event.clone()).is_err() {
             self.stopped = Some(Stop::BrokeGrammar);

@@ -6,16 +6,9 @@
 //! the connection carries. Frames for a lane with no request in flight
 //! are ignored.
 //!
-//! A connection that could not open because it was refused (a
-//! [`Refusal`]: an upgrade answered with an HTTP error, or a sign-in with
-//! no token to give) fails the requests waiting on it at once when the
-//! refusal is not temporary: a usage limit, a sign-in to redo, a
-//! restriction. Those are never resent, so a run cannot loop on them. A
-//! temporary refusal takes the usual path (one transparent reconnect,
-//! then the run's retry policy), and the error the run finally sees is
-//! the refusal's. The latest refusal, from a connection or from a failed
-//! response with a documented plan-usage code, stays on the transport
-//! until a response completes ([`Transport::refusal`]).
+//! A refused upgrade reaches the caller immediately. The turn policy
+//! decides if and when to try again, including for temporary refusals.
+//! The account's latest refusal stays on the transport until success.
 //!
 //! A cancelled request that was already sent keeps streaming on the
 //! server, and the server answers a connection's requests in order, so
@@ -26,11 +19,9 @@
 //! the cache it holds. If the server refuses
 //! (`response.interrupt.failed`: a model that does not support it), or
 //! the request was not Lite or had no id yet, the connection closes,
-//! which stops the response, and the lane goes on on another. Meanwhile
-//! the driver skips the connection's frames up to the cancelled
-//! response's terminal frame (`response.completed`, `response.failed`,
-//! `response.incomplete` or `error`). The skip ends when that connection
-//! closes.
+//! which stops the response. Keep the lane busy until its old response
+//! ends or the socket closes. This way no request sent behind the
+//! interrupt needs to be replayed on a refusal.
 //!
 //! Recoveries are invisible to the caller
 //! (`docs/reference/openai-websocket.md`, "Retries are invisible to the
@@ -65,11 +56,11 @@ use super::connection::{
     Outgoing,
 };
 use crate::{
-    event::AssistantEvent,
-    message::Timestamp,
+    event::{AssistantEvent, ErrorReason},
+    message::{Timestamp, Usage},
     refusal::Refusal,
     responses::request::LITE_MARKER,
-    retry::Class,
+    retry::{Class, Recovery},
     ws::proto::{
         continuation::Body,
         lane::Event,
@@ -89,6 +80,16 @@ mod request;
 
 /// How often the driver advances the pool's clock for rotation.
 const TICK: Duration = Duration::from_secs(1);
+
+/// Bound the wait for the interrupted response, even if it keeps streaming.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+
+struct Interrupt {
+    id: String,
+    started: Instant,
+    /// The next request. Kept off the socket until the old response ends.
+    pending: Option<Command>,
+}
 
 /// A handle on a running transport. Cloning shares the transport; it
 /// stops when every handle and lane is dropped.
@@ -157,13 +158,11 @@ impl Transport {
         let refusal = Arc::new(Mutex::new(None));
         let driver = Driver {
             refusal: refusal.clone(),
-            refused: HashMap::new(),
             connector: Arc::new(connector),
             pool: Pool::new(limits),
             connections: HashMap::new(),
             connection_events,
             lanes: HashMap::new(),
-            skipping: HashMap::new(),
             interrupting: HashMap::new(),
             origin: Instant::now(),
         };
@@ -286,17 +285,10 @@ struct Driver<C: Connector> {
     connection_events: mpsc::UnboundedSender<ConnectionEvent>,
     /// The request in flight on each lane, until it is over.
     lanes: HashMap<LaneId, StateMachine<Request>>,
-    /// Connections whose cancelled responses are still streaming: how
-    /// many terminal frames to skip on each.
-    skipping: HashMap<ConnectionId, usize>,
-    /// Responses asked to stop with `response.interrupt`, by id, with
-    /// their connection: a refusal closes it.
-    interrupting: HashMap<String, ConnectionId>,
+    /// A socket draining one cancelled response stays busy in the pool.
+    interrupting: HashMap<ConnectionId, Interrupt>,
     origin: Instant,
     refusal: Arc<Mutex<Option<Refusal>>>,
-    /// Lanes whose connection was refused for a while: the error their
-    /// request fails with if the reconnect fails too.
-    refused: HashMap<LaneId, Refusal>,
 }
 
 impl<C: Connector> Driver<C> {
@@ -315,6 +307,12 @@ impl<C: Connector> Driver<C> {
                 },
                 Some(event) = connection_events.recv() => self.connection_event(event),
                 _ = tick.tick() => {
+                    let expired: Vec<_> = self.interrupting.iter()
+                        .filter_map(|(id, state)| (state.started.elapsed() >= INTERRUPT_GRACE).then_some(*id))
+                        .collect();
+                    for id in expired {
+                        self.finish_interrupt(id, false);
+                    }
                     let actions = self.pool.tick(self.origin.elapsed());
                     self.apply(actions);
                 }
@@ -323,15 +321,47 @@ impl<C: Connector> Driver<C> {
     }
 
     fn command(&mut self, command: Command) {
+        if let Command::Request { lane, events, .. } = &command {
+            if events.is_closed() {
+                return;
+            }
+            if let Some(state) = self
+                .pool
+                .connection_of(*lane)
+                .and_then(|id| self.interrupting.get_mut(&id))
+            {
+                if matches!(&state.pending, Some(Command::Request { events, .. }) if !events.is_closed())
+                {
+                    command.reject("a request is already waiting on this lane");
+                } else {
+                    state.pending = Some(command);
+                }
+                return;
+            }
+            if self.lanes.contains_key(lane) {
+                command.reject("a request is already in progress on this lane");
+                return;
+            }
+        }
         match command {
             Command::OpenLane(affinity, reply) => {
                 let (lane, actions) = self.pool.open_lane(affinity);
                 self.apply(actions);
-                let _ = reply.send(lane);
+                if reply.send(lane).is_err() {
+                    self.command(Command::CloseLane(lane));
+                }
             }
             Command::CloseLane(lane) => {
-                self.lanes.remove(&lane);
-                self.refused.remove(&lane);
+                self.feed(lane, &Input::Failed);
+                if let Some(state) = self
+                    .pool
+                    .connection_of(lane)
+                    .and_then(|id| self.interrupting.remove(&id))
+                    && let Some(pending) = state.pending
+                {
+                    pending
+                        .reject("the lane closed before the request was sent");
+                }
                 if let Ok(actions) = self.pool.close_lane(lane) {
                     self.apply(actions);
                 }
@@ -348,12 +378,6 @@ impl<C: Connector> Driver<C> {
                     .get("client_metadata")
                     .and_then(|metadata| metadata.get(LITE_MARKER))
                     .is_some();
-                if self.lanes.contains_key(&lane) {
-                    // One request at a time per lane; the caller broke that
-                    // rule, so this request is refused.
-                    return;
-                }
-                self.refused.remove(&lane);
                 self.lanes.insert(
                     lane,
                     Request::new(events, model, timestamp, lite)
@@ -362,7 +386,7 @@ impl<C: Connector> Driver<C> {
                 match self.pool.submit(lane, body) {
                     Ok(actions) => self.apply(actions),
                     Err(_) => {
-                        self.lanes.remove(&lane);
+                        self.feed(lane, &Input::Failed);
                     }
                 }
             }
@@ -381,25 +405,26 @@ impl<C: Connector> Driver<C> {
                 };
                 // A Lite response with an id is stopped on the server;
                 // any other goes with its connection.
-                let interrupt = effects.cut.and_then(|cut| {
-                    *self.skipping.entry(cut.on).or_default() += 1;
-                    let id = cut.interrupt?;
-                    let handle = self.connections.get(&cut.on)?;
-                    handle.send(Outgoing::Json(serde_json::json!({
+                if let Some(cut) = effects.cut
+                    && let Some(id) = cut.interrupt
+                    && let Some(handle) = self.connections.get(&cut.on)
+                    && handle.send(Outgoing::Json(serde_json::json!({
                         "type": "response.interrupt",
                         "response_id": id,
                         "mode": "discard_partial_items",
-                    })));
-                    Some((id, cut.on))
-                });
-                let actions = match interrupt {
-                    Some((id, connection)) => {
-                        self.interrupting.insert(id, connection);
-                        self.pool.interrupted(lane)
-                    }
-                    None => self.pool.cancel(lane),
-                };
-                if let Ok(actions) = actions {
+                    })))
+                {
+                    self.interrupting.insert(
+                        cut.on,
+                        Interrupt {
+                            id,
+                            started: Instant::now(),
+                            pending: None,
+                        },
+                    );
+                    return;
+                }
+                if let Ok(actions) = self.pool.cancel(lane) {
                     self.apply(actions);
                 }
             }
@@ -420,14 +445,35 @@ impl<C: Connector> Driver<C> {
 
     fn connection_event(&mut self, event: ConnectionEvent) {
         match event {
-            ConnectionEvent::Opened { .. } => {}
+            ConnectionEvent::Opened { connection } => {
+                if let Some(handle) = self.connections.get_mut(&connection) {
+                    handle.opened = true;
+                }
+            }
             ConnectionEvent::Closed {
                 connection,
                 refusal,
             } => {
+                let Some(handle) = self.connections.get(&connection) else {
+                    return;
+                };
                 if let Some(refusal) = &refusal {
                     self.set_refusal(Some(refusal.clone()));
                 }
+                // The socket task always announces Opened before a write.
+                // After that point even silence may mean the model ran.
+                let refusal = refusal.or_else(|| {
+                    (!handle.opened).then(|| {
+                        Refusal::new(
+                            Recovery::RetryLater,
+                            None,
+                            None,
+                            None,
+                            String::new(),
+                            "WebSocket connection failed before upgrade",
+                        )
+                    })
+                });
                 self.lose_connection(connection, refusal);
             }
             ConnectionEvent::Frame { connection, frame } => {
@@ -441,76 +487,59 @@ impl<C: Connector> Driver<C> {
         }
     }
 
-    /// `connection` was refused. Requests waiting on it fail now unless
-    /// the refusal is temporary; those keep it for their failure.
-    fn refused_on(&mut self, connection: ConnectionId, refusal: Refusal) {
-        let lanes: Vec<LaneId> = self
-            .lanes
-            .keys()
-            .copied()
-            .filter(|lane| self.pool.connection_of(*lane) == Some(connection))
-            .collect();
-        for lane in lanes {
-            if refusal.class() == Class::Retryable {
-                self.refused.insert(lane, refusal.clone());
-                continue;
-            }
-            self.feed(lane, &Input::Refused(&refusal));
-            if let Ok(actions) = self.pool.cancel(lane) {
+    fn finish_interrupt(&mut self, connection: ConnectionId, reuse: bool) {
+        let Some(state) = self.interrupting.remove(&connection) else {
+            return;
+        };
+        if let Some(lane) = self.pool.lane_on(connection) {
+            let result = if reuse {
+                self.pool.interrupted(lane)
+            } else {
+                self.pool.cancel(lane)
+            };
+            if let Ok(actions) = result {
                 self.apply(actions);
             }
+        }
+        if let Some(command) = state.pending {
+            self.command(command);
         }
     }
 
     fn frame(&mut self, connection: ConnectionId, frame: &Value) {
-        // A refusal belongs to the account, not to a lane.
-        if let Some(refusal) = Refusal::from_frame(frame) {
-            self.set_refusal(Some(refusal));
-        }
         let kind = frame.get("type").and_then(Value::as_str);
-        let response_id = frame
-            .get("response_id")
-            .or_else(|| frame.pointer("/response/id"))
-            .and_then(Value::as_str);
-        match kind {
-            Some("response.interrupt.accepted") => {
-                if let Some(id) = response_id {
-                    self.interrupting.remove(id);
-                }
+        if let Some(state) = self.interrupting.get(&connection) {
+            let response_id = frame
+                .get("response_id")
+                .or_else(|| frame.pointer("/response/id"))
+                .and_then(Value::as_str);
+            if response_id.is_some_and(|id| id != state.id) {
                 return;
             }
-            // The model cannot stop it: its tail would hold up the
-            // connection, so the connection goes, as without Lite.
-            Some("response.interrupt.failed") => {
-                if let Some(lost) =
-                    response_id.and_then(|id| self.interrupting.remove(id))
-                {
-                    self.lose(lost);
+            match kind {
+                Some("response.interrupt.failed" | "error") => {
+                    self.finish_interrupt(connection, false)
                 }
-                return;
-            }
-            _ => {}
-        }
-        if let Some(remaining) = self.skipping.get_mut(&connection) {
-            let terminal = matches!(
-                kind,
                 Some(
                     "response.completed"
-                        | "response.failed"
-                        | "response.incomplete"
-                        | "error"
-                )
-            );
-            if terminal {
-                if let Some(id) = response_id {
-                    self.interrupting.remove(id);
+                    | "response.failed"
+                    | "response.incomplete",
+                ) => {
+                    self.finish_interrupt(connection, response_id.is_some());
                 }
-                *remaining -= 1;
-                if *remaining == 0 {
-                    self.skipping.remove(&connection);
-                }
+                _ => {}
             }
             return;
+        }
+        if matches!(
+            kind,
+            Some("response.interrupt.accepted" | "response.interrupt.failed")
+        ) {
+            // A late reply to an interrupt whose response already ended.
+            return;
+        }
+        if let Some(refusal) = Refusal::from_frame(frame) {
+            self.set_refusal(Some(refusal));
         }
         let Some(lane) = self.pool.lane_on(connection) else {
             return;
@@ -529,7 +558,6 @@ impl<C: Connector> Driver<C> {
         request.handle_with_context(input, &mut effects);
         if matches!(request.state(), request::State::Over {}) {
             self.lanes.remove(&lane);
-            self.refused.remove(&lane);
         }
         Some(effects)
     }
@@ -550,29 +578,28 @@ impl<C: Connector> Driver<C> {
         *self.refusal.lock().expect("not poisoned") = refusal;
     }
 
-    /// Closes `connection` as if it were lost: the pool sends a request
-    /// waiting there elsewhere.
-    fn lose(&mut self, connection: ConnectionId) {
-        self.lose_connection(connection, None);
-    }
-
     fn lose_connection(
         &mut self,
         connection: ConnectionId,
         refusal: Option<Refusal>,
     ) {
-        self.skipping.remove(&connection);
-        self.interrupting.retain(|_, on| *on != connection);
+        let interrupt = self.interrupting.remove(&connection);
         if self.connections.remove(&connection).is_some() {
-            if let Some(refusal) = refusal {
-                self.refused_on(connection, refusal);
+            if let Some(refusal) = refusal
+                && let Some(lane) = self.pool.lane_on(connection)
+            {
+                self.feed(lane, &Input::Refused(&refusal));
             }
             let actions = self.pool.connection_lost(connection);
             self.apply(actions);
         }
+        if let Some(command) = interrupt.and_then(|state| state.pending) {
+            self.command(command);
+        }
     }
 
     fn apply(&mut self, actions: Vec<PoolAction>) {
+        let mut deferred = Vec::new();
         for action in actions {
             match action {
                 PoolAction::Open(connection) => {
@@ -585,7 +612,11 @@ impl<C: Connector> Driver<C> {
                 }
                 PoolAction::Close(connection) => {
                     self.connections.remove(&connection);
-                    self.interrupting.retain(|_, on| *on != connection);
+                    if let Some(state) = self.interrupting.remove(&connection)
+                        && let Some(command) = state.pending
+                    {
+                        deferred.push(command);
+                    }
                 }
                 PoolAction::Send {
                     connection,
@@ -600,10 +631,37 @@ impl<C: Connector> Driver<C> {
                     }
                 }
                 PoolAction::Fail { lane, .. } => {
-                    let refusal = self.refused.get(&lane).cloned();
-                    self.feed(lane, &Input::Failed(refusal.as_ref()));
+                    self.feed(lane, &Input::Failed);
                 }
             }
+        }
+        // Process the old lane's Fail action before publishing its successor.
+        for command in deferred {
+            self.command(command);
+        }
+    }
+}
+
+impl Command {
+    fn reject(self, reason: &str) {
+        if let Self::Request {
+            events,
+            model,
+            timestamp,
+            ..
+        } = self
+        {
+            let _ = events.send(AssistantEvent::Start {
+                model,
+                timestamp,
+                response_id: None,
+            });
+            let _ = events.send(AssistantEvent::Error {
+                reason: ErrorReason::Error,
+                class: Class::Fatal,
+                message: reason.to_owned(),
+                usage: Usage::default(),
+            });
         }
     }
 }

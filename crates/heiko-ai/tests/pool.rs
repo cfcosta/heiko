@@ -127,7 +127,7 @@ struct Model {
     /// Requests that moved off their connection, before any output, after
     /// a connection limit or a lost (or stalled) connection.
     limit_recoveries: u64,
-    lost_recoveries: u64,
+    quiet_losses: u64,
 }
 
 impl Model {
@@ -918,10 +918,18 @@ impl PoolMachine {
         );
         self.model.now = self.now;
         // A stalled connection is presumed lost.
-        let quiet = self.quiet_in_flight(|_| true);
+        let quiet = self.quiet_in_flight(|c| {
+            self.now - self.last_activity[&c] >= self.limits.stall_timeout
+        });
         let actions = self.pool.tick(self.now);
         self.after(&tc, actions, true);
-        self.model.lost_recoveries += self.recovered(&quiet);
+        for (lane, _) in &quiet {
+            assert!(
+                !self.pool.is_busy(*lane),
+                "a possibly delivered request was replayed"
+            );
+        }
+        self.model.quiet_losses += quiet.len() as u64;
     }
 
     #[rule]
@@ -946,7 +954,13 @@ impl PoolMachine {
         self.model.held.remove(&connection);
         let actions = self.pool.connection_lost(connection);
         self.after(&tc, actions, false);
-        self.model.lost_recoveries += self.recovered(&quiet);
+        for (lane, _) in &quiet {
+            assert!(
+                !self.pool.is_busy(*lane),
+                "a possibly delivered request was replayed"
+            );
+        }
+        self.model.quiet_losses += quiet.len() as u64;
     }
 
     /// Counts, placement and what each connection serves agree with the
@@ -1067,7 +1081,7 @@ impl PoolMachine {
             stats.lanes.connection_limit_reached,
             self.model.limit_recoveries
         );
-        assert_eq!(stats.lanes.connection_lost, self.model.lost_recoveries);
+        assert_eq!(stats.lanes.connection_lost, self.model.quiet_losses);
         assert_eq!(
             (stats.connections_opened, stats.connections_reused),
             (self.model.opened, self.model.reused),
@@ -1275,7 +1289,20 @@ fn a_tick_moves_stalled_lanes_before_waiting_ones() {
     assert!(pool.is_waiting(main));
     pool.cancel(main).unwrap();
     // A second on, every connection with a request has stalled.
-    pool.tick(second);
+    let actions = pool.tick(second);
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| matches!(action, PoolAction::Fail { .. }))
+            .count(),
+        3
+    );
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, PoolAction::Send { .. }))
+    );
+    assert_eq!(pool.connection_of(fork), None);
     for state in pool.connections() {
         assert_eq!(state.served_before, None, "{state:?}");
     }
@@ -1386,11 +1413,10 @@ fn connection_limit_moves_the_lane() {
     assert!(pool.is_busy(lane));
 }
 
-/// Losing a connection: a request without output resends in full
-/// elsewhere, one with output fails, and an idle lane is left without a
-/// connection until it sends.
+/// A lost connection fails both quiet and streaming requests and leaves
+/// an idle lane without a connection until it sends.
 #[test]
-fn lost_connection_moves_its_lane() {
+fn lost_connection_never_replays_an_in_flight_request() {
     let mut pool = Pool::new(Limits::default());
     let (quiet, _) = pool.open_lane(Affinity::default());
     let (talking, _) = pool.open_lane(Affinity::default());
@@ -1403,8 +1429,7 @@ fn lost_connection_moves_its_lane() {
     assert!(
         matches!(
             &actions[..],
-            [PoolAction::Open(3), PoolAction::Send { lane, connection: 3, body }]
-                if *lane == quiet && body.previous_response_id.is_none()
+            [PoolAction::Fail { lane, .. }] if *lane == quiet
         ),
         "{actions:?}"
     );

@@ -44,8 +44,7 @@ enum Fault {
     LimitAfterOutput,
     LostBeforeOutput,
     LostAfterOutput,
-    /// The connection is lost before any output, and the reconnect fails
-    /// too.
+    /// The server rejects an aged connection and the reconnect fails.
     LostDuringReconnect,
     OtherError,
     /// An `error` frame with no code.
@@ -77,7 +76,7 @@ impl Fault {
             Self::ConnectionLimit if second => {
                 Some(server(CONNECTION_LIMIT_REACHED))
             }
-            Self::LostBeforeOutput if second => Some(Failure::ConnectionLost {
+            Self::LostBeforeOutput => Some(Failure::ConnectionLost {
                 before_first_event: true,
             }),
             _ => None,
@@ -194,17 +193,13 @@ impl LaneMachine {
                         assert_eq!(lane.handle(Event::Reconnected), None);
                         assert!(lane.is_busy());
                     }
-                    if attempts == 1 {
-                        match this_fault {
-                            Fault::ConnectionLimit => {
-                                self.log.connection_limit_reached += 1
-                            }
-                            Fault::LostBeforeOutput
-                            | Fault::LostDuringReconnect => {
-                                self.log.connection_lost += 1
-                            }
-                            _ => {}
-                        }
+                    if attempts == 1
+                        && matches!(
+                            this_fault,
+                            Fault::ConnectionLimit | Fault::LostDuringReconnect
+                        )
+                    {
+                        self.log.connection_limit_reached += 1;
                     }
                     let refuse = |code: &str| Event::ServerError {
                         code: Some(code.into()),
@@ -223,15 +218,15 @@ impl LaneMachine {
                                 output_items: turn.output_items.clone(),
                             })
                         }
-                        Fault::ConnectionLimit => {
+                        Fault::ConnectionLimit | Fault::LostDuringReconnect => {
                             lane.handle(refuse(CONNECTION_LIMIT_REACHED))
                         }
                         Fault::LimitAfterOutput => {
                             assert_eq!(lane.handle(Event::Output), None);
                             lane.handle(refuse(CONNECTION_LIMIT_REACHED))
                         }
-                        Fault::LostBeforeOutput
-                        | Fault::LostDuringReconnect => {
+                        Fault::LostBeforeOutput => {
+                            self.log.connection_lost += 1;
                             lane.handle(Event::ConnectionLost)
                         }
                         Fault::LostAfterOutput => {
@@ -284,6 +279,7 @@ impl LaneMachine {
                     }
                     if fault == Fault::LostDuringReconnect {
                         tc.event("reconnect failed");
+                        self.log.connection_lost += 1;
                         action = lane.handle(Event::ConnectionLost);
                         assert!(
                             matches!(action, Some(Action::Fail(_))),

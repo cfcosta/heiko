@@ -61,9 +61,8 @@
 //!   its lane keeps the connection and its cache.
 //! - A connection with a request in flight that has received nothing for
 //!   `stall_timeout` (5 minutes, pi's idle timeout) is treated as lost.
-//! - When a connection is lost, a request that had produced no output
-//!   is resent in full on a connection chosen as above, without
-//!   waiting; one that had fails. An idle lane is left without a
+//! - A lost connection fails its request even before the first frame.
+//!   An idle lane is left without a
 //!   connection, and takes one when it next sends: a connection that
 //!   keeps failing to open is tried again when a run asks for
 //!   something, never in a loop behind an idle lane.
@@ -471,7 +470,7 @@ impl Pool {
     }
 
     /// Reports that `connection` closed or failed. A request in flight
-    /// on it is resent elsewhere or fails; an idle lane on it is left
+    /// on it fails. An idle lane on it is left
     /// without a connection.
     pub fn connection_lost(
         &mut self,
@@ -493,10 +492,7 @@ impl Pool {
         };
         self.slot(lane).leave();
         let action = self.slot(lane).lane.handle(Event::ConnectionLost);
-        match action {
-            Some(lane::Action::Reconnect) => self.reconnect(lane),
-            other => self.follow(lane, other),
-        }
+        self.follow(lane, action)
     }
 
     /// Advances the pool's clock to `now`, the time since an arbitrary
@@ -534,9 +530,7 @@ impl Pool {
             })
             .map(|(id, _)| *id)
             .collect();
-        // Every stalled lane moves before a waiting one is placed: placed
-        // in between, a waiting lane could take a connection only for a
-        // stalled lane's fork to take it from it again.
+        // Remove all stale connections before placing waiting lanes.
         for connection in stalled {
             actions.push(PoolAction::Close(connection));
             actions.extend(self.lose(connection));
