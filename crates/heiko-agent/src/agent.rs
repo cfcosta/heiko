@@ -322,8 +322,7 @@ impl Agent {
         self.with(|a| a.external = Some(resolver))
     }
 
-    /// Enables the Live Context Mirror (`.heiko/context.md`) inside `dir`
-    /// for runs launched from this agent.
+    /// Project each session to a separate directory under this private root.
     pub fn context_mirror_dir(
         self,
         dir: impl Into<std::path::PathBuf>,
@@ -838,6 +837,7 @@ async fn run_task(
     let context_mirror = agent.0.context_mirror_dir.as_deref().map(|dir| {
         crate::context_mirror::ContextMirror::install(
             dir,
+            &id,
             &mut plan,
             agent.0.clock.clone(),
         )

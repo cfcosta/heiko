@@ -255,7 +255,7 @@ pub fn infer_output_schema() -> Value {
             "error": {"type": ["string", "null"]},
             "warning": {"type": ["string", "null"]},
             "artifact": final_artifact_schema(),
-            "crew_mirror": {"type": ["string", "null"]}
+            "trace_available": {"type":"boolean","description":"Read this trace with tools.context({op=\"read\",trace_id=result.trace_id})."}
         },
         "required": ["ok", "usage"],
         "additionalProperties": false

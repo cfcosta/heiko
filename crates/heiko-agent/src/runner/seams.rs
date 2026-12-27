@@ -172,7 +172,7 @@ impl Runner {
         }
     }
 
-    /// Mirrors `transcript` to `.heiko/context.md` if CLM is active for this
+    /// Projects `transcript` in private storage if CLM is active for this
     /// run. I/O failures are surfaced as a `PluginError` without stopping the
     /// run.
     pub(super) async fn mirror_context(&mut self, transcript: &History) {

@@ -4,7 +4,7 @@
 
 mod edit;
 mod tool;
-
+mod traces;
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -14,6 +14,7 @@ use std::{
 use edit::Queued;
 use heiko_ai::message::{AssistantBlock, InputBlock, Message, UserContent};
 use heiko_store::{MessageId, Positions, Revision};
+pub use traces::TraceWriter;
 
 use crate::{
     context::Exchanges,
@@ -22,7 +23,10 @@ use crate::{
 };
 
 pub const PLUGIN_NAME: &str = "heiko-context-mirror";
-pub const MIRROR_REL_PATH: &str = ".heiko/context.md";
+/// A session keeps its own projection when it leaves or changes a checkout.
+pub fn mirror_path(root: &Path, run: &crate::tool::RunId) -> PathBuf {
+    root.join(run.storage_key()).join("context.md")
+}
 
 struct Group {
     id: MessageId,
@@ -56,15 +60,20 @@ pub(crate) struct ContextMirror {
 impl ContextMirror {
     pub(crate) fn install(
         root: &Path,
+        run: &crate::tool::RunId,
         plan: &mut RunPlan,
         clock: Clock,
     ) -> Self {
         let access = Arc::new(Mutex::new(Access::Closed));
-        plan.add_tool(Arc::new(tool::Context::new(access.clone(), clock)));
-        Self {
-            path: root.join(MIRROR_REL_PATH),
-            access,
-        }
+        let path = mirror_path(root, run);
+        let traces = TraceWriter::new(path.with_file_name("traces"));
+        plan.traces = Some(traces.clone());
+        plan.add_tool(Arc::new(tool::Context::new(
+            access.clone(),
+            clock,
+            traces,
+        )));
+        Self { path, access }
     }
 
     pub(crate) async fn write(
@@ -135,25 +144,6 @@ impl View {
             text: text.into(),
         })
     }
-}
-
-/// A recursive inference has a separate, read-only trace.
-pub async fn write_crew_mirror(
-    root: &Path,
-    trace: uuid::Uuid,
-    messages: &[Message],
-) -> std::io::Result<String> {
-    let relative = format!(".heiko/crew/{trace}/context.md");
-    let mut text = String::from("# Inference trace\n");
-    for message in messages {
-        render_message(&mut text, message);
-    }
-    heiko_ai::files::write_private_async(
-        &root.join(&relative),
-        text.as_bytes(),
-    )
-    .await?;
-    Ok(relative)
 }
 
 fn render_message(text: &mut String, message: &Message) {

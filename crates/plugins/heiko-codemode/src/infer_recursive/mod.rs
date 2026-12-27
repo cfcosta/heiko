@@ -234,7 +234,7 @@ struct SingleOutcome {
     /// answer reaches the caller without the worker writing it out again
     /// (RLM Choice #2).
     artifact: Option<heiko_artifacts::Artifact>,
-    crew_mirror: Option<String>,
+    trace_available: bool,
     output_limit: bool,
     usage_complete: bool,
 }
@@ -269,7 +269,7 @@ impl SingleOutcome {
             error: Some(error.into()),
             warning: None,
             artifact: None,
-            crew_mirror: None,
+            trace_available: false,
             output_limit,
             usage_complete,
         }
@@ -291,8 +291,8 @@ impl SingleOutcome {
         if let Some(artifact) = &self.artifact {
             map.insert("artifact".into(), json!(artifact.reference()));
         }
-        if let Some(crew_mirror) = &self.crew_mirror {
-            map.insert("crew_mirror".into(), json!(crew_mirror));
+        if self.trace_available {
+            map.insert("trace_available".into(), json!(true));
         }
         Value::Object(map)
     }
@@ -471,7 +471,7 @@ struct InferEngine {
     guardrail: Arc<BatchGuardrail>,
     artifacts: Option<heiko_artifacts::Bytes>,
     repo_tree: Option<Arc<dyn RepoTreeReader>>,
-    workspace_dir: Option<std::path::PathBuf>,
+    traces: Option<heiko_agent::context_mirror::TraceWriter>,
 }
 
 impl InferEngine {
@@ -529,20 +529,6 @@ impl InferEngine {
                 .await
             }
         })
-    }
-
-    async fn mirror_crew(
-        &self,
-        trace: uuid::Uuid,
-        transcript: &[Message],
-    ) -> Option<String> {
-        heiko_agent::context_mirror::write_crew_mirror(
-            self.workspace_dir.as_deref()?,
-            trace,
-            transcript,
-        )
-        .await
-        .ok()
     }
 
     async fn execute_leaf(
@@ -630,7 +616,7 @@ impl InferEngine {
             error: done.error,
             warning,
             artifact: None,
-            crew_mirror: None,
+            trace_available: false,
             output_limit: done.output_limit,
             usage_complete: done.own_complete,
         }
@@ -691,8 +677,6 @@ impl InferEngine {
             content: UserContent::Text(recursive_input_text(&request)),
             timestamp: plugin.now(),
         })];
-        let mut crew_mirror =
-            self.mirror_crew(session.trace_id, &transcript).await;
         let mut local_store = crate::store::Snapshot::from([(
             "context".into(),
             crate::store::Stored::Inline(request.context.clone()),
@@ -707,6 +691,9 @@ impl InferEngine {
         );
 
         for turn in 0..MAX_RECURSIVE_TURNS {
+            if let Some(writer) = &self.traces {
+                let _ = writer.write(session.trace_id, &transcript).await;
+            }
             let response = tokio::select! {
                 biased;
                 _ = child_cancel.cancelled() => Err("inference cancelled".to_owned()),
@@ -766,8 +753,6 @@ impl InferEngine {
                         timestamp: plugin.now(),
                     }));
                 }
-                crew_mirror =
-                    self.mirror_crew(session.trace_id, &transcript).await;
                 continue;
             }
 
@@ -784,8 +769,6 @@ impl InferEngine {
             match decoded {
                 Ok(value) => {
                     turn_result = Ok(value);
-                    crew_mirror =
-                        self.mirror_crew(session.trace_id, &transcript).await;
                     break;
                 }
                 Err(decode_error)
@@ -808,8 +791,6 @@ impl InferEngine {
                         content: UserContent::Text(feedback),
                         timestamp: plugin.now(),
                     }));
-                    crew_mirror =
-                        self.mirror_crew(session.trace_id, &transcript).await;
                     continue;
                 }
                 Err(decode_error) => {
@@ -823,8 +804,6 @@ impl InferEngine {
                     } else {
                         Err(decode_error)
                     };
-                    crew_mirror =
-                        self.mirror_crew(session.trace_id, &transcript).await;
                     break;
                 }
             }
@@ -832,6 +811,12 @@ impl InferEngine {
 
         // Cancel any lingering child work when the recursive loop ends.
         child_cancel.cancel();
+        let trace_available = match &self.traces {
+            Some(writer) => {
+                writer.write(session.trace_id, &transcript).await.is_ok()
+            }
+            None => false,
+        };
 
         let done = match session
             .finish(plugin, turn_result, final_raw_output.as_deref())
@@ -851,7 +836,7 @@ impl InferEngine {
             error: done.error,
             warning: None,
             artifact: final_artifact,
-            crew_mirror,
+            trace_available,
             output_limit: done.output_limit,
             usage_complete: all_complete,
         }
@@ -1685,7 +1670,7 @@ pub(crate) struct InferToolConfig {
     pub(crate) reasoning: Option<ReasoningEffort>,
     pub(crate) artifacts: Option<heiko_artifacts::Bytes>,
     pub(crate) repo_tree: Option<Arc<dyn RepoTreeSource>>,
-    pub(crate) workspace_dir: Option<std::path::PathBuf>,
+    pub(crate) traces: Option<heiko_agent::context_mirror::TraceWriter>,
 }
 
 /// The per-run `tools.infer` tool: supports single calls, concurrent `batch`
@@ -1745,7 +1730,7 @@ impl InferTool {
                 guardrail: Arc::new(BatchGuardrail::default()),
                 artifacts: config.artifacts,
                 repo_tree: None,
-                workspace_dir: config.workspace_dir,
+                traces: config.traces,
             }),
             parameters: infer_parameters(),
             output_schema: infer_output_schema(),
@@ -1789,7 +1774,7 @@ impl AgentTool for InferTool {
                 error: Some("infer requires its plugin context".into()),
                 warning: None,
                 artifact: None,
-                crew_mirror: None,
+                trace_available: false,
                 output_limit: false,
                 usage_complete: true,
             }
@@ -1833,7 +1818,7 @@ impl AgentTool for InferTool {
                         )),
                         warning: None,
                         artifact: None,
-            crew_mirror: None,
+            trace_available: false,
                         output_limit,
                         usage_complete: true,
                     }
@@ -1866,7 +1851,7 @@ impl AgentTool for InferTool {
                         )),
                         warning: None,
                         artifact: None,
-            crew_mirror: None,
+            trace_available: false,
                         output_limit,
                         usage_complete: false,
                     }
@@ -1880,7 +1865,7 @@ impl AgentTool for InferTool {
                     error: Some(error),
                     warning: None,
                     artifact: None,
-                    crew_mirror: None,
+                    trace_available: false,
                     output_limit,
                     usage_complete: true,
                 }

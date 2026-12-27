@@ -183,7 +183,7 @@ pub(crate) struct Runner {
     /// Context window supplied by the provider for the run's model, when
     /// known; falls back to `heiko_ai::model::find` when `None`.
     pub context_window: Option<u64>,
-    /// Live Context Mirror (`.heiko/context.md`) inside the run's working dir.
+    /// Private, session-local Live Context Mirror.
     pub context_mirror: Option<crate::context_mirror::ContextMirror>,
     /// Optional automatic externalization of oversized user inputs and
     /// top-level tool outputs into `heiko-artifacts`.

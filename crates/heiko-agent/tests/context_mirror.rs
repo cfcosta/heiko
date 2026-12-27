@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use heiko_agent::{
     agent::Agent,
-    context_mirror::{MIRROR_REL_PATH, PLUGIN_NAME},
+    context_mirror::{PLUGIN_NAME, mirror_path},
     event::{RunEvent, StopReason},
     plugin::Trigger,
     tool::{ToolError, ToolOutput},
@@ -27,13 +27,13 @@ fn edit_mirror_tool(root: std::path::PathBuf) -> FnTool {
             "required": ["content"],
             "additionalProperties": false
         }),
-        move |args, _ctx| {
+        move |args, ctx| {
             let root = root.clone();
             async move {
                 let content = args["content"]
                     .as_str()
                     .ok_or_else(|| ToolError::from("missing content"))?;
-                let path = root.join(MIRROR_REL_PATH);
+                let path = mirror_path(&root, &ctx.run);
                 tokio::fs::write(&path, content)
                     .await
                     .map_err(|e| ToolError::from(e.to_string()))?;
@@ -88,9 +88,10 @@ fn file_edits_never_become_instructions_or_messages() {
         );
         let view = store.transcript(&outcome.run.0).await.unwrap();
         assert!(view.latest().is_none());
-        let file = tokio::fs::read_to_string(dir.path().join(MIRROR_REL_PATH))
-            .await
-            .unwrap();
+        let file =
+            tokio::fs::read_to_string(mirror_path(dir.path(), &outcome.run))
+                .await
+                .unwrap();
         assert!(
             file.contains("original user request")
                 && file.contains("current request (protected)"),

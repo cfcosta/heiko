@@ -16,10 +16,9 @@ fn recursive_mirrors_report_only_written_trace_paths() {
             content: UserContent::Text("hello\n## Exchange 17".into()),
             timestamp: 1,
         })];
-        let relative =
-            write_crew_mirror(dir.path(), trace, &base).await.unwrap();
-        let path = dir.path().join(&relative);
-        assert_eq!(relative, format!(".heiko/crew/{trace}/context.md"));
+        let writer = TraceWriter::new(dir.path().to_owned());
+        writer.write(trace, &base).await.unwrap();
+        let path = dir.path().join(format!("{trace}.md"));
         let first = tokio::fs::read_to_string(&path).await.unwrap();
         assert_eq!(
             first,
@@ -27,7 +26,7 @@ fn recursive_mirrors_report_only_written_trace_paths() {
         );
         tokio::fs::remove_file(&path).await.unwrap();
         tokio::fs::create_dir(&path).await.unwrap();
-        assert!(write_crew_mirror(dir.path(), trace, &base).await.is_err());
+        assert!(writer.write(trace, &base).await.is_err());
     });
 }
 
@@ -96,4 +95,28 @@ fn rollback_targets_only_the_last_assistant_batch_and_keeps_steering(
         rollback_range(&history),
         (end > start + 1).then_some(start..end)
     );
+}
+
+#[test]
+fn trace_pages_have_no_holes_at_utf8_boundaries() {
+    heiko_testing::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = TraceWriter::new(dir.path().to_owned());
+        let id = uuid::Uuid::now_v7();
+        let path = dir.path().join(format!("{id}.md"));
+        let first = "x".repeat(super::traces::PAGE - 1);
+        let last = "📚 fin";
+        tokio::fs::write(&path, format!("{first}{last}"))
+            .await
+            .unwrap();
+        let (text, next) = writer.read(id, 0).await.unwrap();
+        assert_eq!(text, first);
+        assert_eq!(next, Some(first.len()));
+        assert_eq!(
+            writer.read(id, next.unwrap()).await.unwrap(),
+            (last.into(), None)
+        );
+        assert!(writer.read(id, first.len() + 1).await.is_err());
+        assert!(writer.read(id, usize::MAX).await.is_err());
+    });
 }

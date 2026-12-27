@@ -24,7 +24,7 @@ A Luau package of heiko's own (ADR 0050, gap K).
 
 Skills are listed in a flat alphabetical index (`- <name> (<path>): <description>`)
 under `# Skills`, so the model can read any `SKILL.md` on demand (or call
-`skill`) and remove it from `.heiko/context.md` when no longer needed. A
+`skill`) and prune its exchange with the `context` tool when no longer needed. A
 message that starts with `/name` asks for that skill, and each skill but
 `principle-*` is a `/name` command in the composer. Frontmatter keys heiko
 does not act on, such as `allowed-tools`, show on the Skills page.

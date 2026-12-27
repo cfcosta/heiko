@@ -426,6 +426,7 @@ pub struct FinishedRun<'a> {
 /// nothing changes it once the run's session is open.
 #[derive(Clone)]
 pub struct RunPlan {
+    pub(crate) traces: Option<crate::context_mirror::TraceWriter>,
     /// The user's input.
     pub input: String,
     /// The images sent with the input, which follow it in the run's
@@ -480,6 +481,11 @@ impl std::fmt::Debug for RunPlan {
 }
 
 impl RunPlan {
+    /// Write inference traces within this session, independently of checkout access.
+    pub fn trace_writer(&self) -> Option<crate::context_mirror::TraceWriter> {
+        self.traces.clone()
+    }
+
     pub(crate) fn new(
         input: String,
         images: Vec<heiko_ai::message::ImageContent>,
@@ -491,6 +497,7 @@ impl RunPlan {
             input,
             images,
             context: Vec::new(),
+            traces: None,
             instructions,
             reasoning,
             model,

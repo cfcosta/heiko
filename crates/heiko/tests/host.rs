@@ -2028,7 +2028,10 @@ fn recursive_inference_reads_the_sessions_tree_without_a_writable_run() {
     git(root.path(), &["commit", "--quiet", "-m", "seed"]);
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("codemode", serde_json::json!({
-            "code": r#"return tools.infer({task="Read the first file in src", context={}, depth=1})"#,
+            "code": r#"
+local result = tools.infer({task="Read the first file in src", context={}, depth=1})
+local trace = tools.context({op="read", trace_id=result.trace_id})
+return trace.text"#,
         })))
         .turn(|t| t.tool_call("codemode", serde_json::json!({
             "code": r#"
@@ -2053,6 +2056,15 @@ return {path = file.path, content = file.content}"#,
     assert!(seen.contains("src/main.txt"), "{seen}");
     assert_eq!(child.settings.tools.len(), 1);
     assert_eq!(child.settings.tools[0].name, "codemode");
+    let text = serde_json::to_string(&requests[3].transcript).unwrap();
+    assert!(
+        text.contains("# Inference trace") && text.contains("orchard-417"),
+        "{text}"
+    );
+    let dir = host.block_on(host.workspace(&run)).unwrap();
+    assert!(!dir.join(".heiko/context.md").exists());
+    assert!(!dir.join(".heiko/crew").exists());
+    assert!(!dir.join("traces").exists());
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, run);
@@ -2107,6 +2119,8 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
     let result = serde_json::to_string(&requests[3].transcript).unwrap();
     assert!(result.contains("handled-431"), "{result}");
     let dir = host.block_on(host.workspace(&view.id)).unwrap();
+    assert!(!dir.join(".heiko/context.md").exists());
+    assert!(!dir.join(".heiko/crew").exists());
     let note = dir.join("note.txt");
     assert_eq!(std::fs::read_to_string(&note).unwrap().trim(), "lilac-883");
     std::fs::write(&note, "spring-246").unwrap();

@@ -1078,7 +1078,7 @@ return { queued = edit.queued, revision = view.revision, protected = string.find
 }
 
 #[test]
-fn recursive_worker_mirrors_transcript_to_crew_dir() {
+fn recursive_inference_publishes_a_session_trace_without_checkout_access() {
     block_on(async {
         let ws = tempfile::tempdir().unwrap();
         let parent_script = r#"
@@ -1091,7 +1091,8 @@ return {
     ok = res.ok,
     value = res.value,
     trace_id = res.trace_id,
-    crew_mirror = res.crew_mirror,
+    trace_available = res.trace_available,
+    trace = tools.context({ op = "read", trace_id = res.trace_id }),
 }
 "#;
         let child_code = r#"
@@ -1106,22 +1107,35 @@ return { seen = ctx.secret }
             .turn(|t| t.text("done_answer"))
             .turn(|t| t.text("done"));
         let agent = Agent::new(model.clone())
-            .plugin(Codemode::new(None).with_workspace(ws.path()));
+            .context_mirror_dir(ws.path())
+            .plugin(Codemode::new(None));
         let res = go(&agent).await;
         let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "done_answer");
         let trace_id = body["trace_id"].as_str().unwrap();
-        let crew_mirror = body["crew_mirror"].as_str().unwrap();
-        assert_eq!(crew_mirror, format!(".heiko/crew/{trace_id}/context.md"));
-
-        let mirror_path = ws.path().join(crew_mirror);
-        let disk = std::fs::read_to_string(&mirror_path)
-            .expect("recursive worker crew mirror must exist on disk");
+        assert_eq!(body["trace_available"], true);
+        assert_eq!(body["trace"]["trace_id"], trace_id);
+        let disk = body["trace"]["text"].as_str().unwrap();
         assert!(disk.contains("# Inference trace"), "{disk}");
         assert!(disk.contains("mirror_marker_42"), "{disk}");
         assert!(disk.contains("done_answer"), "{disk}");
         model.assert_exhausted();
+
+        // The ID is only a name. The same private root can host many sessions.
+        let other = ScriptedModel::new()
+            .turn(outer_call(&format!(
+                r#"return tools.context({{op="read", trace_id="{trace_id}"}})"#
+            )))
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(other.clone())
+            .context_mirror_dir(ws.path())
+            .plugin(Codemode::new(None));
+        let denied = go(&agent).await;
+        let text = result_text(&denied[0]);
+        assert!(denied[0].is_error && text.contains("no trace"), "{text}");
+        assert!(!text.contains("mirror_marker_42"));
+        other.assert_exhausted();
     });
 }
 

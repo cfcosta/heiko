@@ -27,6 +27,8 @@ pub(super) enum Request {
     Read {
         #[serde(default)]
         offset: usize,
+        #[serde(default)]
+        trace_id: Option<uuid::Uuid>,
     },
     Note {
         revision: Revision,
@@ -66,6 +68,7 @@ impl Queued {
 
 pub(super) enum Action {
     Page(usize),
+    Trace(uuid::Uuid, usize),
     Queue(Queued),
 }
 
@@ -85,7 +88,12 @@ impl View {
         now: u64,
     ) -> Result<Action, String> {
         let (op, revision, ids, note) = match request {
-            Request::Read { offset } => return Ok(Action::Page(offset)),
+            Request::Read { offset, trace_id } => {
+                return Ok(match trace_id {
+                    None => Action::Page(offset),
+                    Some(id) => Action::Trace(id, offset),
+                });
+            }
             Request::Note { revision, text } => {
                 (Kind::Note, revision, Vec::new(), Some(text))
             }

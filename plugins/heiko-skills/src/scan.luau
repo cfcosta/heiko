@@ -236,7 +236,7 @@ function scan.section(skills, budget_chars)
 		.. scan.SKILL_FILE
 		.. "` on demand (or call `"
 		.. scan.TOOL
-		.. "`), and remove it from `.heiko/context.md` when no longer needed. A message starting with `/name` asks for that skill.\n"
+		.. "`), and prune its exchange with the `context` tool when no longer needed. A message starting with `/name` asks for that skill.\n"
 	local included = 0
 	local omitted = {}
 	local overflowed = false

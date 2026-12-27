@@ -72,7 +72,7 @@ t.case("the instructions list each skill in a flat index with its path", functio
 		},
 	})
 	t.starts_with(section, "# Skills\n\n")
-	t.contains(section, ".heiko/context.md", section)
+	t.contains(section, "prune its exchange with the `context` tool", section)
 	t.contains(section, "\n- playbook-feature (/s/playbook-feature/SKILL.md): Ship a feature", section)
 	t.contains(section, "\n- principle-small (/s/principle-small/SKILL.md): Keep it small", section)
 	t.ends_with(section, "\n- tdd (/s/tdd/SKILL.md): Test first")
