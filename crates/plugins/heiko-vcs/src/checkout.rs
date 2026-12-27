@@ -566,11 +566,7 @@ impl CheckoutRepo {
     }
 
     /// Opens the checkout at `root`, with each run's workspace made a
-    /// whole Git worktree where it is not one (`Self::link_worktree`),
-    /// and runs' heads that were bookmarks moved to their refs
-    /// (`Self::move_run_heads`). Only a clone has those: a local
-    /// repository's `heiko/*` branches are the person's, so
-    /// [`Self::open_local`] leaves them alone.
+    /// whole Git worktree where it is not one (`Self::link_worktree`).
     pub fn open(
         root: impl Into<PathBuf>,
         identity: Identity,
@@ -587,7 +583,6 @@ impl CheckoutRepo {
                 checkout.inner.identity.clone(),
             )?;
         }
-        checkout.move_run_heads()?;
         // At best: a workspace that cannot be mended now (one whose
         // making died before its working copy) does not keep the
         // checkout shut; its next use tries again, and says why.

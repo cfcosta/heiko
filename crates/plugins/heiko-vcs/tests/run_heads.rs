@@ -11,10 +11,6 @@
 //!   per run with a head, at that commit; `git branch -a`, `git push
 //!   --all` and `jj bookmark list --all-remotes` show none of them; and
 //!   `jj log -r 'all()'` shows each open run's head.
-//! - Metamorphic, for checkouts from before: runs' heads kept as
-//!   `heiko/<run>` bookmarks, made by heiko's own code path or by the jj CLI,
-//!   are the same heads once the checkout opens, and no bookmark is left;
-//!   an open cut off between its steps is finished by the next.
 //!
 //! The jj CLI is the one of jj-lib's version (`HEIKO_TEST_JJ`); where it
 //! is not installed, the checks that need it say they did not run.
@@ -658,4 +654,23 @@ fn a_file_written_after_the_last_turn_outlives_the_workspace() {
         checkout.file_at(&head, "out.txt").unwrap().map(|(b, _)| b),
         Some(b"late\n".to_vec())
     );
+}
+
+#[test]
+fn reopening_preserves_unpublished_branches_in_the_heiko_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = common::checkout(home.path());
+    let vcs = checkout
+        .add_workspace("topic", &checkout.trunk().unwrap())
+        .unwrap();
+    std::fs::write(checkout.workspace_dir("topic").join("notes"), "mine")
+        .unwrap();
+    let head = block_on(vcs.commit_all("Local branch", "heiko/topic")).unwrap();
+    let reopened =
+        CheckoutRepo::open(checkout.root(), Identity::default()).unwrap();
+    assert_eq!(
+        reopened.bookmark("heiko/topic").unwrap(),
+        Some(head.commit_id)
+    );
+    assert_eq!(reopened.head(&run_head("topic")).unwrap(), None);
 }

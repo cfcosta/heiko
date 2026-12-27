@@ -41,10 +41,6 @@
 //!   like any other.
 //! - **A run's head has no upstream** ([`upstream`]): `refs/heiko` is never
 //!   fetched.
-//!
-//! Checkouts from before kept runs' heads as `heiko/<run id>` bookmarks;
-//! [`CheckoutRepo::move_run_heads`] moves them to their refs as the
-//! checkout opens.
 
 #![allow(
     clippy::disallowed_methods,
@@ -65,16 +61,10 @@ use gix::refs::{
 use heiko_agent::tool::RunId;
 use jj_lib::{
     backend::CommitId,
-    git::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, get_git_backend},
+    git::get_git_backend,
     object_id::ObjectId as _,
     op_store::RefTarget,
-    ref_name::{
-        RefName,
-        RefNameBuf,
-        RemoteName,
-        WorkspaceName,
-        WorkspaceNameBuf,
-    },
+    ref_name::{RefName, RemoteName, WorkspaceName, WorkspaceNameBuf},
     repo::{ReadonlyRepo, Repo},
     transaction::Transaction,
 };
@@ -98,10 +88,6 @@ pub(crate) const CLAIM: &str = "heiko-run";
 /// the workspace started on, so [`settle`] can persist
 /// `refs/heiko/bases/<run>` as soon as the workspace is claimed by a run.
 pub(crate) const BASE_CLAIM: &str = "heiko-base";
-
-/// What runs' heads were named when they were bookmarks, before
-/// [`CheckoutRepo::move_run_heads`].
-const OLD_PREFIX: &str = "heiko/";
 
 /// A change advances its own head. The main chat advances a branch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -778,67 +764,4 @@ impl CheckoutRepo {
         let repo = self.load()?;
         Ok(run_base_id(&repo, &run.0)?.map(|id| id.hex()))
     }
-
-    /// Moves the runs' heads of a checkout made before they were refs:
-    /// each local bookmark `heiko/<run id>` with no remote of that name (a
-    /// pull request's branch has one) becomes `refs/heiko/runs/<run id>`,
-    /// at its commit, and the bookmark goes, with the Git branch jj
-    /// exported for it, in one operation, `heiko: move run heads to
-    /// refs/heiko`. A bookmark with conflicting commits names no head, and
-    /// goes with no ref. Done again from the start when cut off: the
-    /// refs are written before the operation, from the bookmarks it has
-    /// not removed yet. Returns whether it moved any.
-    pub(crate) fn move_run_heads(&self) -> Result<bool, VcsError> {
-        if old_run_bookmarks(&*self.load()?).is_empty() {
-            return Ok(false);
-        }
-        let lock = self.lock()?;
-        let git_lock = lock.git()?;
-        let repo = self.load()?;
-        let old = old_run_bookmarks(&*repo);
-        if old.is_empty() {
-            return Ok(false);
-        }
-        if let Some(git) = git_store(&repo)? {
-            let edits = old
-                .iter()
-                .filter_map(|(name, target)| {
-                    let run = name.as_str().strip_prefix(OLD_PREFIX)?;
-                    Some(ref_edit(run, Some(target.as_ref()?)))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            edit_refs(&git, edits)?;
-        }
-        let mut tx = repo.start_transaction();
-        for (name, _) in &old {
-            tx.repo_mut()
-                .set_local_bookmark_target(name, RefTarget::absent());
-        }
-        crate::colocate::commit(tx, "move run heads to refs/heiko", &git_lock)?;
-        Ok(true)
-    }
-}
-
-/// The local bookmarks that are runs' heads from before they were refs
-/// ([`CheckoutRepo::move_run_heads`]), with their commits: `heiko/<run id>`,
-/// with no remote bookmark of that name, and a run id that can name a
-/// ref.
-fn old_run_bookmarks(repo: &dyn Repo) -> Vec<(RefNameBuf, Option<CommitId>)> {
-    let view = repo.view();
-    // Not jj's record of what it exported to the Git store, which it
-    // keeps as the remote `git`.
-    let remote: std::collections::HashSet<&RefName> = view
-        .all_remote_bookmarks()
-        .filter(|(symbol, _)| symbol.remote != REMOTE_NAME_FOR_LOCAL_GIT_REPO)
-        .map(|(symbol, _)| symbol.name)
-        .collect();
-    view.local_bookmarks()
-        .filter(|(name, _)| {
-            name.as_str()
-                .strip_prefix(OLD_PREFIX)
-                .is_some_and(|run| ref_name(run).is_ok())
-                && !remote.contains(name)
-        })
-        .map(|(name, target)| (name.to_owned(), target.as_normal().cloned()))
-        .collect()
 }
