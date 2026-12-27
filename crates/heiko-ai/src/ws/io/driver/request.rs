@@ -5,6 +5,9 @@
 //! again: a request whose caller saw `Done` has told the lane it
 //! completed, and one whose caller saw `Error` has failed there.
 
+#[cfg(test)]
+mod tests;
+
 use serde_json::Value;
 use statig::prelude::*;
 use tokio::time::Instant;
@@ -39,9 +42,37 @@ pub(super) struct Request {
 /// One attempt's stream, from the connection it was sent on.
 pub(super) struct Attempt {
     processor: StreamProcessor,
-    /// The stream as the caller saw it, so a `Done` it could not take
-    /// never reaches the caller.
+    /// Check the same grammar as the caller and retain completed blocks
+    /// for the next turn on this connection.
     accumulator: Accumulator,
+}
+
+impl Attempt {
+    /// Continuation needs only the authoritative blocks from the End
+    /// events. Validate every delta with the same grammar as the caller
+    /// without copying or accumulating partial strings a second time.
+    fn record(
+        &mut self,
+        event: &AssistantEvent,
+    ) -> Result<(), crate::event::GrammarError> {
+        use AssistantEvent::{TextDelta, ThinkingDelta, ToolCallDelta};
+
+        self.accumulator.push(match *event {
+            TextDelta { index, .. } => TextDelta {
+                index,
+                delta: String::new(),
+            },
+            ThinkingDelta { index, .. } => ThinkingDelta {
+                index,
+                delta: String::new(),
+            },
+            ToolCallDelta { index, .. } => ToolCallDelta {
+                index,
+                delta: String::new(),
+            },
+            _ => event.clone(),
+        })
+    }
 }
 
 /// What happens to a request.
@@ -139,8 +170,7 @@ impl Request {
         context: &mut Effects,
     ) -> Result<(), &'static str> {
         attempt
-            .accumulator
-            .push(event.clone())
+            .record(&event)
             .map_err(|_| "invalid WebSocket event sequence")?;
         if matches!(
             event,
