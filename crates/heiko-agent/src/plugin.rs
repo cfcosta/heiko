@@ -420,7 +420,7 @@ pub enum StopDecision {
 pub struct FinishedRun<'a> {
     pub transcript: &'a [Message],
     pub stop: &'a StopReason,
-    /// The run's usage, its children's and its plugins' included.
+    /// The run's usage, including its plugins.
     pub usage: &'a Usage,
     /// The text of the last assistant message.
     pub text: &'a str,
@@ -666,6 +666,12 @@ pub(crate) struct Charged {
 }
 
 impl Charged {
+    pub(crate) fn including(&self, own: &Usage) -> Usage {
+        let mut total = own.clone();
+        total += &self.total;
+        total
+    }
+
     fn add(&mut self, plugin: &Arc<str>, usage: &Usage) {
         self.total += usage;
         self.unsaved += usage;
@@ -714,7 +720,6 @@ fn add_to(
 #[derive(Clone)]
 pub struct PluginCtx {
     pub run: RunId,
-    pub parent: Option<RunId>,
     pub agent: Arc<str>,
     /// The run's cancellation token. A plugin's own model calls must
     /// observe it.
@@ -747,7 +752,6 @@ impl std::fmt::Debug for PluginCtx {
 #[derive(Clone)]
 pub(crate) struct RunShared {
     pub run: RunId,
-    pub parent: Option<RunId>,
     pub agent: Arc<str>,
     pub cancel: CancellationToken,
     pub llm: Arc<dyn Llm>,
@@ -764,7 +768,6 @@ impl RunShared {
     pub(crate) fn ctx(&self, plugin: &str) -> PluginCtx {
         PluginCtx {
             run: self.run.clone(),
-            parent: self.parent.clone(),
             agent: self.agent.clone(),
             cancel: self.cancel.clone(),
             llm: self.llm.clone(),

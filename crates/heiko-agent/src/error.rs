@@ -9,7 +9,7 @@ use std::{error::Error, io};
 
 use heiko_store::StoreError;
 
-use crate::{agent::SubAgentError, plugin::AskError, tool::ToolOutput};
+use crate::{plugin::AskError, tool::ToolOutput};
 
 /// Any error, boxed: what the seams' catch-all variants hold.
 pub type BoxError = Box<dyn Error + Send + Sync + 'static>;
@@ -24,8 +24,6 @@ pub enum ToolError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    SubAgent(#[from] SubAgentError),
     /// A tool's blocking task panicked or was cancelled.
     #[error(transparent)]
     Join(#[from] tokio::task::JoinError),

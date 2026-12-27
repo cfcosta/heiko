@@ -73,8 +73,6 @@ pub(super) struct Queued {
 
 /// One batch's running calls, the model's and the nested ones.
 pub(super) struct Batch {
-    /// The assistant message whose tool calls these are.
-    turn: Arc<AssistantMessage>,
     pending: FuturesUnordered<ToolFuture>,
     scopes: HashMap<u64, Scope>,
     next_scope: u64,
@@ -251,13 +249,6 @@ pub(crate) fn nested_id(parent: &str, n: u32) -> String {
     format!("{parent}/{n}")
 }
 
-/// Whether the call `id` was made by the call `ancestor`, or by one it
-/// made.
-pub(crate) fn is_nested_in(id: &str, ancestor: &str) -> bool {
-    id.strip_prefix(ancestor)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
 /// A running tool call.
 pub(super) type ToolFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Finished> + Send>>;
@@ -305,7 +296,6 @@ impl Runner {
         let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
         let (requests_tx, mut requests_rx) = mpsc::unbounded_channel();
         let mut batch = Batch {
-            turn: Arc::new(message.clone()),
             pending: FuturesUnordered::new(),
             scopes: HashMap::new(),
             next_scope: 0,
@@ -663,15 +653,6 @@ impl Runner {
             cancel,
             updates: ToolUpdates::new(id.clone(), batch.updates.clone()),
             run: self.run.clone(),
-            scope: Some(RunScope {
-                store: self.store.clone(),
-                workflow: self.workflow.clone(),
-                events: self.events.clone(),
-                children: self.children.clone(),
-                call: id.clone(),
-                turn: batch.turn.clone(),
-                stored: self.last_seq.load(Ordering::SeqCst),
-            }),
             plugin: tool
                 .owner
                 .and_then(|owner| self.plugins.get(owner))

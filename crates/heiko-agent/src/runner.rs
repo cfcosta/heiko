@@ -97,7 +97,6 @@ use crate::{
         NestedRequest,
         Nesting,
         RunId,
-        RunScope,
         ToolCtx,
         ToolError,
         ToolOutput,
@@ -108,9 +107,6 @@ use crate::{
 };
 
 mod batch;
-pub(crate) use batch::is_nested_in;
-#[cfg(test)]
-pub(crate) use batch::nested_id;
 pub mod driver;
 pub(crate) mod respond;
 
@@ -151,10 +147,7 @@ pub(crate) struct ActivePlugin {
 /// Everything one run needs.
 pub(crate) struct Runner {
     pub run: RunId,
-    pub parent: Option<RunId>,
     pub agent: Arc<str>,
-    /// The parent's tool call that started the run, for a sub-agent.
-    pub call: Option<Arc<str>>,
     pub tools: Arc<Toolbox>,
     /// In registration order.
     pub plugins: Vec<ActivePlugin>,
@@ -169,9 +162,6 @@ pub(crate) struct Runner {
     pub clock: Clock,
     /// Messages the run inherits (a fork's), before its input.
     pub history: Vec<Message>,
-    /// Messages the run starts with, stored as its own before its
-    /// input: a forking sub-agent's copy of its caller's pending turn.
-    pub prelude: Vec<Message>,
     /// Plugin records stored in the same write as the input
     /// ([`crate::plugin::RunPlan::record_with_input`]).
     pub with_input: Vec<Entry>,
@@ -182,9 +172,6 @@ pub(crate) struct Runner {
     pub reports: crate::plugin::Reports,
     /// What plugins charged to the run.
     pub charged: Arc<Mutex<Charged>>,
-    pub workflow: Option<Arc<str>>,
-    /// The usage of the sub-agent runs this run's tools started.
-    pub children: Arc<Mutex<Usage>>,
     pub retry: RetryPolicy,
     /// Warm the session up before the first turn.
     pub warmup: bool,
@@ -278,9 +265,9 @@ impl Runner {
         let started = Instant::now();
         self.emit(RunEvent::RunStart {
             run: self.run.clone(),
-            parent: self.parent.clone(),
+            parent: None,
             agent: self.agent.clone(),
-            call: self.call.clone(),
+            call: None,
         })
         .await;
         let mut own = Usage::default();
@@ -317,15 +304,13 @@ impl Runner {
             content: input,
             timestamp: started_at,
         });
-        let mut start = std::mem::take(&mut self.prelude);
-        start.push(first);
-        let mut entries: Vec<Entry> = start.iter().map(entry).collect();
+        let mut entries = vec![entry(&first)];
         entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
         entries.extend(std::mem::take(&mut self.with_input));
         self.persist_entries(entries, &own, 0).await?;
         let mut transcript = std::mem::take(&mut self.history);
-        let inherited = transcript.len() + start.len() > 1;
-        transcript.extend(start);
+        let inherited = !transcript.is_empty();
+        transcript.push(first);
         if inherited {
             // A transcript from another run, or another model, may not
             // fit this one's window. Failures were reported as events.
@@ -614,10 +599,8 @@ impl Runner {
         self.mirror_context(&transcript).await;
         let request = self.session.settings().clone();
         let record = self.record;
-        let children = self.children;
         let mut sink = RunSink {
             run: &self.run,
-            parent: self.parent.as_ref(),
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
@@ -626,15 +609,8 @@ impl Runner {
             charged: &self.charged,
             idle: self.idle,
         };
-        sink.finish_run(
-            record,
-            transcript,
-            stop,
-            &own,
-            Some(&children),
-            request,
-        )
-        .await
+        sink.finish_run(record, transcript, stop, &own, request)
+            .await
     }
 
     /// Offers the transcript for a rewrite while the run is idle, and
@@ -657,13 +633,8 @@ impl Runner {
         Ok(rewritten.ok())
     }
 
-    /// The run's own usage plus its children's and what its plugins
-    /// charged.
     fn total(&self, own: &Usage) -> Usage {
-        let mut total = own.clone();
-        total += &self.children.lock().expect("not poisoned");
-        total += &self.charged.lock().expect("not poisoned").total;
-        total
+        self.charged.lock().expect("not poisoned").including(own)
     }
 
     async fn emit_update(
@@ -718,7 +689,6 @@ impl Runner {
     fn sink(&mut self) -> RunSink<'_> {
         RunSink {
             run: &self.run,
-            parent: self.parent.as_ref(),
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,

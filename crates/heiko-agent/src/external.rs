@@ -91,9 +91,7 @@ struct ActiveTurn {
 /// [`ExternalRunSession`].
 pub(crate) struct ExternalRunInit {
     pub run: RunId,
-    pub parent: Option<RunId>,
     pub agent: Arc<str>,
-    pub call: Option<Arc<str>>,
     pub model: String,
     pub instructions: Option<String>,
     pub reasoning: Option<ReasoningEffort>,
@@ -108,7 +106,6 @@ pub(crate) struct ExternalRunInit {
     pub cancel: CancellationToken,
     pub clock: Clock,
     pub history: Vec<Message>,
-    pub prelude: Vec<Message>,
     pub with_input: Vec<Entry>,
     pub last_seq: Arc<AtomicI64>,
     pub reports: Reports,
@@ -120,9 +117,7 @@ pub(crate) struct ExternalRunInit {
 /// Managed session handle handed to an [`ExternalAgent`].
 pub struct ExternalRunSession {
     run: RunId,
-    parent: Option<RunId>,
     agent: Arc<str>,
-    call: Option<Arc<str>>,
     model: String,
     instructions: Option<String>,
     reasoning: Option<ReasoningEffort>,
@@ -137,7 +132,6 @@ pub struct ExternalRunSession {
     cancel: CancellationToken,
     clock: Clock,
     history: Vec<Message>,
-    prelude: Vec<Message>,
     with_input: Vec<Entry>,
     last_seq: Arc<AtomicI64>,
     reports: Reports,
@@ -154,9 +148,7 @@ impl ExternalRunSession {
     pub(crate) fn new(init: ExternalRunInit) -> Self {
         Self {
             run: init.run,
-            parent: init.parent,
             agent: init.agent,
-            call: init.call,
             model: init.model,
             instructions: init.instructions,
             reasoning: init.reasoning,
@@ -171,7 +163,6 @@ impl ExternalRunSession {
             cancel: init.cancel,
             clock: init.clock,
             history: init.history,
-            prelude: init.prelude,
             with_input: init.with_input,
             last_seq: init.last_seq,
             reports: init.reports,
@@ -234,9 +225,9 @@ impl ExternalRunSession {
         self.begun = true;
         self.emit(RunEvent::RunStart {
             run: self.run.clone(),
-            parent: self.parent.clone(),
+            parent: None,
             agent: self.agent.clone(),
-            call: self.call.clone(),
+            call: None,
         })
         .await;
         let started_at = (self.clock)();
@@ -244,13 +235,11 @@ impl ExternalRunSession {
             content: self.input.clone(),
             timestamp: started_at,
         });
-        let mut start = std::mem::take(&mut self.prelude);
-        start.push(first);
-        let mut entries: Vec<Entry> = start.iter().map(message_entry).collect();
+        let mut entries = vec![message_entry(&first)];
         entries.extend(std::mem::take(&mut self.with_input));
         self.persist_entries(entries, &Usage::default(), 0).await?;
         let mut transcript = std::mem::take(&mut self.history);
-        transcript.extend(start);
+        transcript.push(first);
         self.transcript = transcript;
         Ok(())
     }
@@ -327,7 +316,7 @@ impl ExternalRunSession {
         }
         self.emit(RunEvent::TextDelta {
             run: self.run.clone(),
-            parent: self.parent.clone(),
+            parent: None,
             delta: delta.to_owned(),
         })
         .await;
@@ -615,7 +604,6 @@ impl ExternalRunSession {
         let request = self.settings;
         let mut sink = RunSink {
             run: &self.run,
-            parent: self.parent.as_ref(),
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,
@@ -624,14 +612,13 @@ impl ExternalRunSession {
             charged: &self.charged,
             idle: false,
         };
-        sink.finish_run(record, transcript, stop, &own, None, request)
+        sink.finish_run(record, transcript, stop, &own, request)
             .await
     }
 
     fn sink(&mut self) -> RunSink<'_> {
         RunSink {
             run: &self.run,
-            parent: self.parent.as_ref(),
             plugins: &mut self.plugins,
             store: &self.store,
             events: &mut self.events,

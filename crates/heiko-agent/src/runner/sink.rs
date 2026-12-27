@@ -37,7 +37,6 @@ pub(crate) fn message_entry(message: &Message) -> Entry {
 /// [`crate::external::ExternalRunSession`].
 pub(crate) struct RunSink<'a> {
     pub run: &'a RunId,
-    pub parent: Option<&'a RunId>,
     pub plugins: &'a mut [ActivePlugin],
     pub store: &'a Store,
     pub events: &'a mut Option<mpsc::Sender<RunEvent>>,
@@ -198,10 +197,9 @@ impl RunSink<'_> {
         transcript: Vec<Message>,
         stop: StopReason,
         own: &Usage,
-        children: Option<&Mutex<Usage>>,
         request: Settings,
     ) -> Result<RunResult, StoreError> {
-        let total = self.total_usage(own, children);
+        let total = self.total_usage(own);
         let text = last_text(&transcript);
         let (status, error) = match &stop {
             StopReason::Stop => (Status::Done, None),
@@ -221,7 +219,7 @@ impl RunSink<'_> {
             .await?;
         self.emit(RunEvent::RunEnd {
             run: self.run.clone(),
-            parent: self.parent.cloned(),
+            parent: None,
             stop: stop.clone(),
             cost: total.cost.total,
         })
@@ -238,7 +236,7 @@ impl RunSink<'_> {
         let _ = self.save_charged().await;
         let finish_reports =
             std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        let usage = self.total_usage(own, children);
+        let usage = self.total_usage(own);
         Ok(RunResult {
             transcript,
             stop,
@@ -250,16 +248,7 @@ impl RunSink<'_> {
         })
     }
 
-    pub(crate) fn total_usage(
-        &self,
-        own: &Usage,
-        children: Option<&Mutex<Usage>>,
-    ) -> Usage {
-        let mut total = own.clone();
-        if let Some(children) = children {
-            total += &*children.lock().expect("not poisoned");
-        }
-        total += &self.charged.lock().expect("not poisoned").total;
-        total
+    fn total_usage(&self, own: &Usage) -> Usage {
+        self.charged.lock().expect("not poisoned").including(own)
     }
 }

@@ -17,14 +17,12 @@ use std::{
     fmt,
     sync::{
         Arc,
-        Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
 
 use async_trait::async_trait;
-use heiko_ai::message::{AssistantMessage, InputBlock, TextContent, Usage};
-use heiko_store::Store;
+use heiko_ai::message::{InputBlock, TextContent};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -32,7 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub use crate::error::ToolError;
-use crate::{event::RunEvent, plugin::PluginCtx, runner::Toolbox};
+use crate::{plugin::PluginCtx, runner::Toolbox};
 
 /// What a tool returns.
 #[derive(
@@ -215,8 +213,6 @@ pub struct ToolCtx {
     pub cancel: CancellationToken,
     pub updates: ToolUpdates,
     pub run: RunId,
-    /// What a sub-agent started by the tool joins; set by the loop.
-    pub(crate) scope: Option<RunScope>,
     /// The run's context of the plugin that added the tool.
     pub(crate) plugin: Option<PluginCtx>,
     /// The way back into the loop for nested calls; set by the loop.
@@ -232,9 +228,7 @@ pub const ENDED: &str =
 pub const NOT_IN_RUN: &str = "Tools can be called from a tool only in a run";
 
 impl ToolCtx {
-    /// A context for calling a tool outside a run, as tests do. A
-    /// sub-agent tool called with it fails: it has no run to join. So
-    /// does [`Self::call`], and [`Self::catalog`] is empty.
+    /// A context outside a run. Nested calls are unavailable.
     pub fn new(
         cancel: CancellationToken,
         updates: ToolUpdates,
@@ -244,7 +238,6 @@ impl ToolCtx {
             cancel,
             updates,
             run,
-            scope: None,
             plugin: None,
             nesting: None,
         }
@@ -466,26 +459,6 @@ impl fmt::Debug for Catalog {
             .field("namespaces", &self.namespaces)
             .finish_non_exhaustive()
     }
-}
-
-/// The part of a run that a sub-agent run started by one of its tools
-/// shares: the store, the workflow, the event subscriber, and the usage
-/// of its children, which counts toward the run's limits. A forking
-/// sub-agent also starts from the call, the turn that made it, and what
-/// the run had stored when it started.
-#[derive(Debug, Clone)]
-pub(crate) struct RunScope {
-    pub store: Store,
-    pub workflow: Option<Arc<str>>,
-    pub events: Option<mpsc::Sender<RunEvent>>,
-    pub children: Arc<Mutex<Usage>>,
-    /// The id of the call being run.
-    pub call: Arc<str>,
-    /// The assistant message that made the call. The run stores it only
-    /// once its tools are done.
-    pub turn: Arc<AssistantMessage>,
-    /// The `seq` of the run's last stored entry when the call started.
-    pub stored: i64,
 }
 
 /// A tool, as the loop sees it.

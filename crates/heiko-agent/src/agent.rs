@@ -10,18 +10,15 @@ use std::{
     sync::{Arc, atomic::AtomicI64},
 };
 
-use async_trait::async_trait;
 use futures_util::{Stream, stream};
 use heiko_ai::{
     llm::{Llm, LlmError},
     message::{
         AssistantBlock,
-        AssistantMessage,
         ImageContent,
         InputBlock,
         Message,
         TextContent,
-        ToolResultMessage,
         Usage,
         UserContent,
     },
@@ -42,22 +39,14 @@ use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    context::{estimate_context_tokens, estimate_message_tokens},
+    context::estimate_context_tokens,
     event::{RunEvent, StopReason},
     limits::Limits,
     plugin::{FinishedRun, Plugin, RunPlan, RunShared},
     record::{Ending, RunRecord},
-    runner::{
-        ActivePlugin,
-        Clock,
-        LoopTool,
-        Runner,
-        Toolbox,
-        is_nested_in,
-        system_clock,
-    },
+    runner::{ActivePlugin, Clock, LoopTool, Runner, Toolbox, system_clock},
     schema::to_strict,
-    tool::{AgentTool, RunId, ToolCtx, ToolError, ToolOutput, ToolSource},
+    tool::{AgentTool, RunId, ToolSource},
     validation::ArgumentSchema,
 };
 
@@ -97,28 +86,8 @@ pub enum AgentError {
     Panicked,
 }
 
-/// Why a sub-agent's call gave its caller no answer.
-#[derive(Debug, thiserror::Error)]
-pub enum SubAgentError {
-    #[error("a sub-agent can only be called from a run")]
-    NotInRun,
-    #[error(transparent)]
-    Agent(#[from] AgentError),
-    /// The child stopped before finishing.
-    #[error(
-        "{name} ended with {stop:?} before finishing; its last message: {text}"
-    )]
-    Stopped {
-        name: String,
-        stop: StopReason,
-        text: String,
-    },
-}
-
 /// What a run starts from: the user's message, the images sent with it,
-/// and optionally the workflow the run belongs to. Runs started by a run
-/// (sub-agents) inherit its workflow; so do forks, unless their input
-/// names one.
+/// and optionally the workflow the run belongs to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub text: String,
@@ -500,7 +469,7 @@ impl Agent {
         self.with(|a| a.warmup = on)
     }
 
-    /// Drives its runs, its sub-agents' among them, with `driver` in
+    /// Drives runs with `driver` in
     /// place of heiko-agent's own loop ([`crate::runner::driver::Kernel`]).
     pub fn with_loop(
         self,
@@ -609,13 +578,11 @@ impl Agent {
     fn run_shared(
         &self,
         run: RunId,
-        parent: Option<RunId>,
         store: &Store,
         cancel: CancellationToken,
     ) -> RunShared {
         RunShared {
             run,
-            parent,
             agent: self.0.name.clone(),
             cancel,
             llm: self.0.llm.clone(),
@@ -651,97 +618,6 @@ impl Agent {
         }
     }
 
-    /// This agent as a tool: each call starts a sub-agent run on the
-    /// call's `input`, and its final text is the tool's result.
-    ///
-    /// The sub-agent run records the calling run as its parent and joins
-    /// its workflow. Cancelling the calling run cancels it; its usage
-    /// counts toward the calling run's limits and outcome; its events
-    /// go to the calling run's subscriber, carrying `parent`. A run that
-    /// ends other than by stopping (a limit, a cancel, an error) makes
-    /// the call fail.
-    pub fn as_tool(&self, name: &str, description: &str) -> SubAgent {
-        SubAgent {
-            agent: self.clone(),
-            fork: false,
-            name: name.to_owned(),
-            description: description.to_owned(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "input": {
-                        "type": "string",
-                        "description": "The task, with everything needed to do it.",
-                    },
-                },
-                "required": ["input"],
-                "additionalProperties": false,
-            }),
-        }
-    }
-
-    /// Starts a child sub-agent run on `input` that outlives the calling tool:
-    /// it records the calling run as its parent and joins its workflow, with
-    /// its own events, cancel token, and usage. When `fork_from_tool` is
-    /// `Some(tool_name)`, the child forks the calling run's transcript and
-    /// pending turn prelude.
-    pub fn spawn_child(
-        &self,
-        input: impl Into<String>,
-        ctx: &ToolCtx,
-        fork_from_tool: Option<&str>,
-    ) -> Result<Run, SubAgentError> {
-        let Some(scope) = &ctx.scope else {
-            return Err(SubAgentError::NotInRun);
-        };
-        let (fork_seq, prelude) = match fork_from_tool {
-            Some(tool_name) => {
-                let prelude = fork_prelude(&scope.turn, &scope.call, tool_name);
-                (Some(scope.stored), prelude)
-            }
-            None => (None, Vec::new()),
-        };
-        let launch = Launch {
-            start: Start::New(NewStart {
-                prelude,
-                ..NewStart::of(RunKind::Subagent {
-                    parent: ctx.run.0.to_string(),
-                    fork_seq,
-                })
-            }),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel: CancellationToken::new(),
-            text_format: None,
-            events: Events::Own,
-            call: Some(scope.call.clone()),
-        };
-        Ok(self.launch(launch, Prompt::new(input), &scope.store))
-    }
-
-    /// Resumes an existing finished sub-agent `run` on `input`, outliving
-    /// the calling tool just like [`Self::spawn_child`].
-    pub fn resume_child(
-        &self,
-        run: &RunId,
-        input: impl Into<String>,
-        ctx: &ToolCtx,
-    ) -> Result<Run, SubAgentError> {
-        let Some(scope) = &ctx.scope else {
-            return Err(SubAgentError::NotInRun);
-        };
-        let launch = Launch {
-            start: Start::Resume(run.clone()),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel: CancellationToken::new(),
-            text_format: None,
-            events: Events::Own,
-            call: Some(scope.call.clone()),
-        };
-        Ok(self.launch(launch, Prompt::new(input), &scope.store))
-    }
-
     /// Starts a run as `launch` describes it.
     fn launch(&self, launch: Launch, input: Prompt, store: &Store) -> Run {
         let id = match &launch.start {
@@ -749,10 +625,6 @@ impl Agent {
             Start::New(start) => start.id.clone(),
         };
         let (own_tx, own_rx) = mpsc::channel(EVENT_BUFFER);
-        let (events_tx, events) = match launch.events.clone() {
-            Events::Own => (Some(own_tx), Some(own_rx)),
-            Events::Forward(sender) => (sender, None),
-        };
         let (steer_tx, steering) = mpsc::unbounded_channel();
         let cancel = launch.cancel.clone();
         let task = tokio::spawn(run_task(
@@ -761,12 +633,12 @@ impl Agent {
             input,
             store.clone(),
             launch,
-            events_tx,
+            Some(own_tx),
             steering,
         ));
         Run {
             id,
-            events,
+            events: Some(own_rx),
             steer: steer_tx,
             cancel,
             task,
@@ -896,7 +768,7 @@ impl Resumed {
         let (mut history, last_rewrite) =
             messages(store.transcript(&id.0).await?)?;
         keep_own_reasoning(&mut history, &request.model);
-        let shared = agent.run_shared(id.clone(), None, store, cancel.clone());
+        let shared = agent.run_shared(id.clone(), store, cancel.clone());
         let mut plan = RunPlan::new(
             String::new(),
             Vec::new(),
@@ -945,9 +817,7 @@ impl Resumed {
             // Idle, the run has ended already: nothing here ends it.
             record: RunRecord::running(store.clone(), id.clone()),
             run: id.clone(),
-            parent: None,
             agent: agent.0.name.clone(),
-            call: None,
             tools: Arc::new(Toolbox::new(Vec::new(), agent.0.sources.clone())),
             plugins,
             limits: agent.0.limits,
@@ -958,13 +828,10 @@ impl Resumed {
             cancel,
             clock: agent.0.clock.clone(),
             history,
-            prelude: Vec::new(),
             with_input: Vec::new(),
             reports: shared.reports,
             last_seq: shared.last_seq,
             charged: shared.charged,
-            workflow: None,
-            children: Arc::default(),
             retry: agent.0.retry,
             warmup: false,
             idle: true,
@@ -991,135 +858,13 @@ pub struct Compacted {
     pub tokens_after: u64,
 }
 
-/// An agent as a tool. See [`Agent::as_tool`].
-pub struct SubAgent {
-    agent: Agent,
-    /// Whether each call forks the calling run.
-    fork: bool,
-    name: String,
-    description: String,
-    parameters: Value,
-}
-
-#[async_trait]
-impl AgentTool for SubAgent {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn description(&self) -> &str {
-        &self.description
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Ok(self.ask(args, ctx).await?)
-    }
-}
-
-impl SubAgent {
-    /// Each call forks the calling run instead of starting blank. The
-    /// sub-agent inherits the caller's stored transcript, then the turn
-    /// that made the call with an output for each of its calls (see
-    /// `fork_prelude`), then its input.
-    pub fn forking(mut self) -> Self {
-        self.fork = true;
-        self
-    }
-
-    fn launch_for(
-        &self,
-        ctx: &ToolCtx,
-        scope: &crate::tool::RunScope,
-        cancel: CancellationToken,
-        events: Events,
-    ) -> Launch {
-        let (fork_seq, prelude) = if self.fork {
-            let prelude = fork_prelude(&scope.turn, &scope.call, &self.name);
-            (Some(scope.stored), prelude)
-        } else {
-            (None, Vec::new())
-        };
-        Launch {
-            start: Start::New(NewStart {
-                prelude,
-                ..NewStart::of(RunKind::Subagent {
-                    parent: ctx.run.0.to_string(),
-                    fork_seq,
-                })
-            }),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel,
-            text_format: None,
-            events,
-            call: Some(scope.call.clone()),
-        }
-    }
-
-    /// Runs the child to its end, and answers with its last text.
-    async fn ask(
-        &self,
-        args: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, SubAgentError> {
-        let Some(scope) = ctx.scope.clone() else {
-            return Err(SubAgentError::NotInRun);
-        };
-        let input = args["input"].as_str().unwrap_or_default().to_owned();
-        let launch = self.launch_for(
-            &ctx,
-            &scope,
-            ctx.cancel.child_token(),
-            Events::Forward(scope.events.clone()),
-        );
-        let outcome = self
-            .agent
-            .launch(launch, Prompt::new(input), &scope.store)
-            .outcome()
-            .await?;
-        *scope.children.lock().expect("not poisoned") += &outcome.usage;
-        match &outcome.stop {
-            StopReason::Stop => Ok(ToolOutput {
-                details: Some(json!({ "run": outcome.run.0.as_ref() })),
-                ..ToolOutput::text(outcome.text)
-            }),
-            stop => Err(SubAgentError::Stopped {
-                name: self.name.clone(),
-                stop: stop.clone(),
-                text: outcome.text,
-            }),
-        }
-    }
-}
-
-impl fmt::Debug for SubAgent {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SubAgent")
-            .field("name", &self.name)
-            .field("agent", &self.agent)
-            .finish()
-    }
-}
-
 /// How a run relates to the rest of its workflow.
 struct Launch {
     start: Start,
-    parent: Option<RunId>,
     workflow: Option<Arc<str>>,
     cancel: CancellationToken,
     /// The `text.format` of a typed run.
     text_format: Option<Value>,
-    events: Events,
-    /// The parent's tool call that starts the run: a sub-agent's.
-    call: Option<Arc<str>>,
 }
 
 /// A new run, or a stored one going on: a resumed run is as it was
@@ -1163,8 +908,6 @@ struct NewStart {
     inherit_workflow: bool,
     /// Turns it starts after: a fork's, from its parent.
     turns_before: u32,
-    /// Messages it stores as its own before its input.
-    prelude: Vec<Message>,
 }
 
 impl NewStart {
@@ -1174,18 +917,8 @@ impl NewStart {
             kind,
             inherit_workflow: false,
             turns_before: 0,
-            prelude: Vec::new(),
         }
     }
-}
-
-/// Where a run's events go.
-#[derive(Clone)]
-enum Events {
-    /// To its own subscriber, through [`Run::events`].
-    Own,
-    /// To its parent's subscriber, if the parent still has one.
-    Forward(Option<mpsc::Sender<RunEvent>>),
 }
 
 impl Launch {
@@ -1196,12 +929,9 @@ impl Launch {
     fn starting(start: Start, workflow: Option<&str>) -> Self {
         Self {
             start,
-            parent: None,
             workflow: workflow.map(Into::into),
             cancel: CancellationToken::new(),
             text_format: None,
-            events: Events::Own,
-            call: None,
         }
     }
 }
@@ -1270,76 +1000,65 @@ async fn run_task(
     // A resumed run is reopened as it was stored: its kind, workflow and
     // turns. It goes on on this agent's model, which may be another.
     // Only a new run is created, and only it has a parent run to read
-    // its workflow from or fork, and a prelude.
-    let (kind, workflow, fork, parent_run, turns_before, mut prelude, before) =
-        match launch.start {
-            Start::Resume(run) => {
-                // How it had ended, to put back if it cannot start.
-                let before = store.run(&run.0).await?.map(|before| Ending {
-                    status: before.status,
-                    result: before.result,
-                    error: before.error,
-                });
-                let record = store.reopen_run(&run.0, &agent.0.model).await?;
-                let turns = u32::try_from(record.turns).unwrap_or(u32::MAX);
-                (
-                    record.kind,
-                    record.workflow_id,
-                    false,
-                    None,
-                    turns,
-                    Vec::new(),
-                    before,
-                )
+    // its workflow from or fork.
+    let (kind, workflow, fork, parent_run, turns_before, before) = match launch
+        .start
+    {
+        Start::Resume(run) => {
+            // How it had ended, to put back if it cannot start.
+            let before = store.run(&run.0).await?.map(|before| Ending {
+                status: before.status,
+                result: before.result,
+                error: before.error,
+            });
+            let record = store.reopen_run(&run.0, &agent.0.model).await?;
+            let turns = u32::try_from(record.turns).unwrap_or(u32::MAX);
+            (record.kind, record.workflow_id, false, None, turns, before)
+        }
+        Start::New(start) => {
+            let mut workflow = launch.workflow.as_deref().map(str::to_owned);
+            let parent_run = match &start.kind {
+                RunKind::Root => None,
+                RunKind::Fork { parent, .. }
+                | RunKind::Subagent { parent, .. } => Some(parent.clone()),
+            };
+            if start.inherit_workflow
+                && let Some(parent) = &parent_run
+            {
+                let record = store.run(parent).await?;
+                let record = record.ok_or_else(|| {
+                    AgentError::Store(StoreError::UnknownRun(parent.clone()))
+                })?;
+                workflow = record.workflow_id;
             }
-            Start::New(start) => {
-                let mut workflow =
-                    launch.workflow.as_deref().map(str::to_owned);
-                let parent_run = match &start.kind {
-                    RunKind::Root => None,
-                    RunKind::Fork { parent, .. }
-                    | RunKind::Subagent { parent, .. } => Some(parent.clone()),
-                };
-                if start.inherit_workflow
-                    && let Some(parent) = &parent_run
-                {
-                    let record = store.run(parent).await?;
-                    let record = record.ok_or_else(|| {
-                        AgentError::Store(StoreError::UnknownRun(
-                            parent.clone(),
-                        ))
-                    })?;
-                    workflow = record.workflow_id;
-                }
-                let fork = matches!(
-                    start.kind,
-                    RunKind::Fork { .. }
-                        | RunKind::Subagent {
-                            fork_seq: Some(_),
-                            ..
-                        }
-                );
-                store
-                    .create_run(&NewRun {
-                        id: &id.0,
-                        workflow_id: workflow.as_deref(),
-                        agent: &agent.0.name,
-                        kind: start.kind.clone(),
-                        model: &agent.0.model,
-                        turns: i64::from(start.turns_before),
-                    })
-                    .await?;
-                (
-                    start.kind,
-                    workflow,
-                    fork,
-                    parent_run,
-                    start.turns_before,
-                    start.prelude,
-                    None,
-                )
-            }
-        };
+            let fork = matches!(
+                start.kind,
+                RunKind::Fork { .. }
+                    | RunKind::Subagent {
+                        fork_seq: Some(_),
+                        ..
+                    }
+            );
+            store
+                .create_run(&NewRun {
+                    id: &id.0,
+                    workflow_id: workflow.as_deref(),
+                    agent: &agent.0.name,
+                    kind: start.kind.clone(),
+                    model: &agent.0.model,
+                    turns: i64::from(start.turns_before),
+                })
+                .await?;
+            (
+                start.kind,
+                workflow,
+                fork,
+                parent_run,
+                start.turns_before,
+                None,
+            )
+        }
+    };
     // From here the run is `running`, and however it stops, its record
     // ends.
     let resumed = before.is_some();
@@ -1349,12 +1068,7 @@ async fn run_task(
     };
     let workflow: Option<Arc<str>> = workflow.map(Into::into);
 
-    let shared = agent.run_shared(
-        id.clone(),
-        launch.parent.clone(),
-        &store,
-        launch.cancel.clone(),
-    );
+    let shared = agent.run_shared(id.clone(), &store, launch.cancel.clone());
     // A fork starts from its inherited transcript, a resumed run from
     // its own, and from the latest context rewrite in it, if any.
     let (mut history, last_rewrite) = if fork || resumed {
@@ -1377,9 +1091,7 @@ async fn run_task(
     } else {
         (Vec::new(), None)
     };
-    let call = launch.call;
     keep_own_reasoning(&mut history, &agent.0.model);
-    keep_own_reasoning(&mut prelude, &agent.0.model);
     let mut plan = RunPlan::new(
         input.text,
         input.images,
@@ -1387,12 +1099,9 @@ async fn run_task(
         agent.0.reasoning,
         agent.0.model.clone(),
         kind,
-        workflow.clone(),
+        workflow,
     );
-    plan.set_inherited_tokens(
-        estimate_context_tokens(&history)
-            + prelude.iter().map(estimate_message_tokens).sum::<u64>(),
-    );
+    plan.set_inherited_tokens(estimate_context_tokens(&history));
     for (tool, owner, schema) in tools {
         plan.push_tool(tool, owner, Some(schema));
     }
@@ -1462,9 +1171,7 @@ async fn run_task(
         let session = crate::external::ExternalRunSession::new(
             crate::external::ExternalRunInit {
                 run: id.clone(),
-                parent: launch.parent,
                 agent: agent.0.name.clone(),
-                call,
                 model: agent.0.model.clone(),
                 instructions: plan.instructions,
                 reasoning: plan.reasoning,
@@ -1483,7 +1190,6 @@ async fn run_task(
                 cancel: launch.cancel,
                 clock: agent.0.clock.clone(),
                 history,
-                prelude,
                 with_input,
                 last_seq: shared.last_seq,
                 reports: shared.reports,
@@ -1533,9 +1239,9 @@ async fn run_task(
     let tools = Arc::new(Toolbox::new(tools, agent.0.sources.clone()));
     let lineage = Lineage {
         path: id.0.to_string(),
-        parent: parent_run.filter(|_| fork).filter(|_| {
-            last_model(&prelude, &history) == Some(agent.0.model.as_str())
-        }),
+        parent: parent_run
+            .filter(|_| fork)
+            .filter(|_| last_model(&history) == Some(agent.0.model.as_str())),
     };
     let settings = agent.settings(&plan, &tools, launch.text_format, lineage);
     let session = match agent.0.llm.open(settings).await {
@@ -1552,9 +1258,7 @@ async fn run_task(
     let result = Runner {
         record: record.clone(),
         run: id.clone(),
-        parent: launch.parent,
         agent: agent.0.name.clone(),
-        call,
         tools,
         plugins,
         limits: agent.0.limits,
@@ -1565,13 +1269,10 @@ async fn run_task(
         cancel: launch.cancel,
         clock: agent.0.clock.clone(),
         history,
-        prelude,
         with_input,
         reports: shared.reports,
         last_seq: shared.last_seq,
         charged: shared.charged,
-        workflow,
-        children: Arc::default(),
         retry: agent.0.retry,
         warmup: agent.0.warmup,
         idle: false,
@@ -1665,65 +1366,12 @@ fn first_message(
     )
 }
 
-/// What a forking sub-agent stores before its input: its caller's turn,
-/// which the caller stores only once its tools are done, and an output
-/// for each of that turn's calls, so the sub-agent sees the whole batch
-/// and knows its own part in it. `call` is one of them, or a call one of
-/// them made, as a script does. `tool` is the sub-agent's tool name:
-/// calls to it are its siblings.
-fn fork_prelude(
-    turn: &AssistantMessage,
-    call: &str,
-    tool: &str,
-) -> Vec<Message> {
-    let outputs = turn.content.iter().filter_map(|block| match block {
-        AssistantBlock::ToolCall(each) => {
-            let text = if each.id == call {
-                "You are the sub-agent running this call. Your task \
-                 follows: do that task alone, then answer with what you \
-                 did."
-            } else if is_nested_in(call, &each.id) {
-                "You are a sub-agent this call started. Your task follows: \
-                 do that task alone, then answer with what you did."
-            } else if each.name == tool {
-                "Another sub-agent runs this call."
-            } else {
-                "This call's result is not available to you."
-            };
-            Some(Message::ToolResult(ToolResultMessage {
-                tool_call_id: each.id.clone(),
-                tool_name: each.name.clone(),
-                content: vec![InputBlock::Text(TextContent {
-                    text: text.to_owned(),
-                    text_signature: None,
-                })],
-                details: None,
-                meter: None,
-                is_error: false,
-                timestamp: turn.timestamp,
-            }))
-        }
+/// The last assistant model in the inherited transcript.
+fn last_model(history: &[Message]) -> Option<&str> {
+    history.iter().rev().find_map(|message| match message {
+        Message::Assistant(assistant) => Some(assistant.model.as_str()),
         _ => None,
-    });
-    std::iter::once(Message::Assistant(turn.clone()))
-        .chain(outputs)
-        .collect()
-}
-
-/// The model of the last assistant message a run inherits: its
-/// prelude's, else its history's.
-fn last_model<'a>(
-    prelude: &'a [Message],
-    history: &'a [Message],
-) -> Option<&'a str> {
-    history
-        .iter()
-        .chain(prelude)
-        .rev()
-        .find_map(|message| match message {
-            Message::Assistant(assistant) => Some(assistant.model.as_str()),
-            _ => None,
-        })
+    })
 }
 
 /// Drops the reasoning of the assistant messages another model wrote,
@@ -1837,17 +1485,6 @@ pub struct RunControl {
 }
 
 impl RunControl {
-    /// A control handle not attached to any live run, for tests that drive
-    /// sub-agent lifecycle state directly.
-    pub fn detached(id: RunId) -> Self {
-        let (steer, _) = mpsc::unbounded_channel();
-        Self {
-            id,
-            steer,
-            cancel: CancellationToken::new(),
-        }
-    }
-
     pub fn id(&self) -> RunId {
         self.id.clone()
     }
@@ -1876,91 +1513,5 @@ impl fmt::Debug for Run {
         f.debug_struct("Run")
             .field("id", &self.id)
             .finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A caller's turn with one call for each `(id, tool)`.
-    fn calling(calls: &[(String, &str)]) -> AssistantMessage {
-        AssistantMessage {
-            content: calls
-                .iter()
-                .map(|(id, name)| {
-                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
-                        id: id.clone(),
-                        name: (*name).to_owned(),
-                        arguments: Default::default(),
-                        arguments_error: None,
-                    })
-                })
-                .collect(),
-            model: "m".into(),
-            response_id: None,
-            usage: Usage::default(),
-            stop_reason: heiko_ai::message::StopReason::ToolUse,
-            error_message: None,
-            timestamp: 0,
-        }
-    }
-
-    /// What a sub-agent started by `call` reads as each call's output.
-    fn told(turn: &AssistantMessage, call: &str) -> Vec<String> {
-        fork_prelude(turn, call, "spawn")[1..]
-            .iter()
-            .map(|message| match message {
-                Message::ToolResult(result) => {
-                    heiko_ai::message::text_of(&result.content)
-                }
-                other => panic!("an output: {other:?}"),
-            })
-            .collect()
-    }
-
-    /// A script's `spawn` has an id of its own, which is no call of the
-    /// turn. Its sub-agent was told that no output was available, and
-    /// never that it was the sub-agent.
-    #[test]
-    fn a_sub_agent_a_script_starts_is_told_it_is_one() {
-        let turn = calling(&[
-            ("call_1".into(), "codemode"),
-            ("call_10".into(), "codemode"),
-        ]);
-        assert_eq!(
-            told(&turn, "call_1/0"),
-            [
-                "You are a sub-agent this call started. Your task follows: \
-                 do that task alone, then answer with what you did.",
-                "This call's result is not available to you.",
-            ]
-        );
-    }
-
-    /// Whichever call of a turn starts a sub-agent, itself or through
-    /// calls nested in it, that one call's output says so and no other's.
-    #[hegel::test(test_cases = 200)]
-    fn one_call_tells_a_sub_agent_that_it_is_its_own(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let tools: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(vec!["spawn", "codemode", "read"]))
-                .min_size(1)
-                .max_size(12),
-        );
-        let calls: Vec<(String, &str)> = tools
-            .iter()
-            .enumerate()
-            .map(|(n, tool)| (format!("call_{n}"), *tool))
-            .collect();
-        let own = tc.draw(gs::integers::<usize>().max_value(calls.len() - 1));
-        let path: Vec<u32> =
-            tc.draw(gs::vecs(gs::integers::<u32>().max_value(20)).max_size(3));
-        let call = path.iter().fold(calls[own].0.clone(), |id, n| {
-            crate::runner::nested_id(&id, *n)
-        });
-        for (n, text) in told(&calling(&calls), &call).iter().enumerate() {
-            assert_eq!(text.starts_with("You are "), n == own, "{n}: {text}");
-        }
     }
 }
