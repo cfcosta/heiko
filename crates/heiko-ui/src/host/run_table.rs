@@ -554,7 +554,7 @@ pub enum Unshown {
 #[derive(Default)]
 pub(super) struct RunEntry {
     pub(super) session: SessionRun,
-    /// The turn going on, with its `statig` `Live -> Ending` machine,
+    /// The active turn,
     /// or the resume about to start one.
     pub(super) turn: Turn,
     /// Pull request shipping `statig` state machine.

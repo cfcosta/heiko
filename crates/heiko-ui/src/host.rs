@@ -620,7 +620,7 @@ impl Host {
         let runs: Vec<RunId> = self
             .run_table()
             .iter()
-            .filter(|(_, e)| e.turn.going().is_some())
+            .filter(|(_, e)| e.turn.control().is_some())
             .map(|(id, _)| id.clone())
             .collect();
         for run in runs {
@@ -1026,12 +1026,10 @@ impl Host {
             // Register the waiter before inspecting `self.runs` so a
             // removal right after the check cannot miss the wakeup.
             let notified = self.settled.notified();
-            let run_ending = matches!(
-                self.run_table()
-                    .get(run)
-                    .and_then(|entry| entry.turn.going()),
-                Some(going) if going.is_ending()
-            );
+            let run_ending = self
+                .run_table()
+                .get(run)
+                .is_some_and(|entry| entry.turn.is_ending());
             if run_ending {
                 notified.await;
                 continue;
@@ -1074,7 +1072,7 @@ impl Host {
     pub fn is_running(&self, run: &RunId) -> bool {
         self.run_table()
             .get(run)
-            .is_some_and(|entry| entry.turn.going().is_some())
+            .is_some_and(|entry| entry.turn.control().is_some())
             || self.sub_agent_running(run)
     }
 
@@ -2627,8 +2625,7 @@ impl Host {
         let control = self
             .run_table()
             .get(run)
-            .and_then(|e| e.turn.going())
-            .and_then(Going::steerable)
+            .and_then(|e| e.turn.steerable())
             .cloned();
         let Some(control) = control.or_else(|| self.sub_agent_control(run))
         else {
@@ -2666,7 +2663,7 @@ impl Host {
     ) -> bool {
         let mut rt = self.run_table();
         let entry = rt.entry(run);
-        let is_running = entry.turn.going().is_some();
+        let is_running = entry.turn.control().is_some();
         entry.follow_up.begin_or_queue(is_running, prompt, model)
     }
 
@@ -2881,21 +2878,18 @@ impl Host {
 
     /// Stops `run`: one of the host's, or a sub-agent going on.
     pub fn cancel(&self, run: &RunId) {
-        if let Some(going) =
-            self.run_table().get(run).and_then(|e| e.turn.going())
+        if let Some(control) =
+            self.run_table().get(run).and_then(|e| e.turn.control())
         {
-            going.control().cancel();
+            control.cancel();
             return;
         }
         self.stop_sub_agent(run);
     }
 }
 
-/// A run going on in this session ([`going::Run`]).
-pub(crate) type Going = going::Run<RunControl>;
-
 /// Who has a run of this session ([`going::Turn`]).
-pub(crate) type Turn = going::Turn<RunControl>;
+type Turn = going::Turn<RunControl>;
 
 /// A resume's hold on a run until it starts its turn
 /// ([`going::Turn::claim`]): dropped without a turn started, it lets the

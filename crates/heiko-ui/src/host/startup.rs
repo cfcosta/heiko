@@ -266,7 +266,7 @@ impl Host {
             (
                 rt.iter()
                     .filter(|(_, entry)| {
-                        entry.turn.going().is_some()
+                        entry.turn.control().is_some()
                             || entry.session.repo.is_some()
                             || entry.session.workspace.is_some()
                             || entry.session.choice.is_some()
