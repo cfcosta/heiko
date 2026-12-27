@@ -5,7 +5,7 @@
 pub mod responses;
 pub mod store;
 
-use std::io;
+use std::{io, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -278,7 +278,7 @@ pub fn parse_models_response(body: &Value) -> Vec<OpenRouterModelInfo> {
 pub struct OpenRouterAuth<D: Dialer = Tls> {
     store: Store,
     endpoints: Endpoints,
-    pub(crate) dialer: D,
+    dialer: Arc<D>,
 }
 
 impl OpenRouterAuth<Tls> {
@@ -292,7 +292,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
         Self {
             store,
             endpoints,
-            dialer,
+            dialer: Arc::new(dialer),
         }
     }
 
@@ -332,7 +332,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
             self.endpoints.exchange_url.clone(),
             &body,
         ));
-        let resp = http::send(&self.dialer, &req).await?;
+        let resp = http::send(&*self.dialer, &req).await?;
         if !resp.is_success() {
             return Err(AuthError::ExchangeRejected {
                 status: resp.status,
@@ -374,7 +374,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
         let req = with_attribution(
             Request::get(self.endpoints.key_info_url.clone()).bearer(api_key),
         );
-        let resp = http::send(&self.dialer, &req).await.ok()?;
+        let resp = http::send(&*self.dialer, &req).await.ok()?;
         if !resp.is_success() {
             return None;
         }
@@ -409,7 +409,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
             .api_url("models")
             .map_err(|e| AuthError::InvalidResponse(e.to_string()))?;
         let req = with_attribution(Request::get(url).bearer(&key));
-        let resp = http::send(&self.dialer, &req).await?;
+        let resp = http::send(&*self.dialer, &req).await?;
         if !resp.is_success() {
             return Err(AuthError::ExchangeRejected {
                 status: resp.status,

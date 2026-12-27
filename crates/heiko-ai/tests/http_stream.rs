@@ -206,3 +206,280 @@ fn connect_headers_and_whole_body_have_independent_timeouts() {
         }
     });
 }
+
+struct Peers(tokio::sync::mpsc::UnboundedSender<(Url, DuplexStream)>);
+
+impl Dialer for Peers {
+    type Stream = DuplexStream;
+
+    async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
+        let (client, peer) = tokio::io::duplex(4096);
+        self.0.send((url.clone(), peer)).unwrap();
+        Ok(client)
+    }
+}
+
+fn pool(
+    limits: http::Limits,
+) -> (
+    http::Client<Peers>,
+    tokio::sync::mpsc::UnboundedReceiver<(Url, DuplexStream)>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    (http::Client::new(Peers(tx), limits), rx)
+}
+
+#[test]
+fn dropping_a_stalled_body_releases_the_permit_and_the_connection() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits {
+            max_active: 1,
+            admission_timeout: Duration::from_secs(2),
+            ..http::Limits::default()
+        });
+        let server = tokio::spawn(async move {
+            let (_, mut peer) = peers.recv().await.unwrap();
+            head(&mut peer, HEAD).await;
+            let mut byte = [0];
+            assert_eq!(
+                timeout(Duration::from_secs(5), peer.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            let (_, mut next) = peers.recv().await.unwrap();
+            head(&mut next, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+            assert!(peers.try_recv().is_err());
+        });
+        let response = client.open(request()).await.unwrap();
+        let err = client.clone().open(request()).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(err.to_string().contains("admission"));
+        drop(response);
+        let next = client.open(request()).await.unwrap();
+        assert_eq!(next.status, 204);
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn pool_separates_origins_refreshes_credentials_and_expires_idle_connections() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits {
+            idle_timeout: Duration::from_secs(3),
+            ..http::Limits::default()
+        });
+        let server = tokio::spawn(async move {
+            let (url, mut a) = peers.recv().await.unwrap();
+            assert_eq!(url.host_str(), Some("example.test"));
+            for bearer in ["first", "second"] {
+                let mut buf = [0; 4096];
+                let n = a.read(&mut buf).await.unwrap();
+                let wire = std::str::from_utf8(&buf[..n]).unwrap();
+                assert!(
+                    wire.starts_with("GET /stream?q=1 HTTP/1.1\r\n"),
+                    "{wire}"
+                );
+                assert!(
+                    wire.contains(&format!(
+                        "authorization: Bearer {bearer}\r\n"
+                    ))
+                );
+                assert_eq!(wire.matches("authorization:").count(), 1);
+                a.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await
+                    .unwrap();
+            }
+            let (url, mut b) = peers.recv().await.unwrap();
+            assert_eq!(url.host_str(), Some("another.test"));
+            head(&mut b, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+            for mut peer in [a, b] {
+                let mut byte = [0];
+                assert_eq!(
+                    timeout(Duration::from_secs(8), peer.read(&mut byte))
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    0
+                );
+            }
+        });
+        for bearer in ["first", "second"] {
+            let url =
+                Url::parse("https://example.test/stream?q=1#omitted").unwrap();
+            let mut response =
+                client.open(Request::get(url).bearer(bearer)).await.unwrap();
+            assert_eq!(response.bytes().await.unwrap().unwrap(), "ok");
+            assert!(response.bytes().await.unwrap().is_none());
+        }
+        let url = Url::parse("https://another.test/stream").unwrap();
+        assert_eq!(client.open(Request::get(url)).await.unwrap().status, 204);
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn a_shared_client_can_move_to_a_new_runtime_and_rejects_bad_requests_before_dial()
+ {
+    let (client, mut peers) = pool(http::Limits {
+        max_request_bytes: 2,
+        ..http::Limits::default()
+    });
+    for _ in 0..2 {
+        block_on(async {
+            let mut large = request();
+            large.body = vec![1; 3];
+            for invalid in [
+                large,
+                request().header("Host", "elsewhere.test"),
+                request().bearer("x\nbad"),
+                request().header("Connection", "keep-alive"),
+            ] {
+                assert_eq!(
+                    client.open(invalid).await.unwrap_err().kind(),
+                    io::ErrorKind::InvalidData
+                );
+            }
+            assert!(peers.try_recv().is_err());
+            let (response, _peer) =
+                tokio::join!(client.open(request()), async {
+                    let (_, mut peer) = peers.recv().await.unwrap();
+                    head(&mut peer, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+                    peer
+                });
+            assert_eq!(response.unwrap().status, 204);
+        });
+    }
+}
+
+fn pooled_turn<D: Dialer>(client: http::Client<D>) -> EventStream {
+    heiko_ai::sse::drive_sse_with_client(
+        client,
+        Default::default(),
+        SseTurn::new(
+            "m",
+            1,
+            SseResponsesParser::new("m", 1),
+            classify_http_error,
+        ),
+        "test",
+        || async { Ok(request()) },
+    )
+}
+
+#[test]
+fn the_terminal_does_not_wait_for_a_short_trailer_or_a_stalled_tail() {
+    for stalled in [true, false] {
+        block_on(async move {
+            let (client, mut peers) = pool(http::Limits {
+                max_active: 1,
+                ..http::Limits::default()
+            });
+            let server = tokio::spawn(async move {
+                let (_, mut peer) = peers.recv().await.unwrap();
+                head(&mut peer, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/event-stream\r\n\r\n").await;
+                let prefix = [START, END].concat();
+                peer.write_all(format!("{:x}\r\n", prefix.len()).as_bytes())
+                    .await
+                    .unwrap();
+                peer.write_all(&prefix).await.unwrap();
+                peer.write_all(b"\r\n").await.unwrap();
+                if stalled {
+                    let mut byte = [0];
+                    assert_eq!(
+                        timeout(
+                            Duration::from_millis(100),
+                            peer.read(&mut byte)
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                        0
+                    );
+                    peer = peers.recv().await.unwrap().1;
+                } else {
+                    sleep(Duration::from_millis(20)).await;
+                    peer.write_all(
+                        b"e\r\ndata: [DONE]\n\n\r\n0\r\nX-Trace: done\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                }
+                head(&mut peer, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+                assert!(peers.try_recv().is_err());
+            });
+            let start = Instant::now();
+            let mut events = pooled_turn(client.clone());
+            assert!(matches!(
+                events.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            assert!(matches!(
+                events.next().await,
+                Some(AssistantEvent::Done { .. })
+            ));
+            assert!(start.elapsed() < Duration::from_millis(20));
+            // Deliberately retain the terminal stream without polling EOF.
+            let next = client.open(request()).await.unwrap();
+            assert_eq!(next.status, 204);
+            assert!(start.elapsed() < Duration::from_millis(100));
+            assert!(events.next().await.is_none());
+            server.await.unwrap();
+        });
+    }
+}
+
+#[test]
+fn a_header_timeout_cancels_an_in_flight_pooled_request() {
+    block_on(async {
+        let (client, mut peers) = pool(http::Limits {
+            headers_timeout: Duration::from_secs(2),
+            ..http::Limits::default()
+        });
+        let server = tokio::spawn(async move {
+            let (_, mut peer) = peers.recv().await.unwrap();
+            head(&mut peer, b"").await;
+            let mut byte = [0];
+            assert_eq!(
+                timeout(Duration::from_secs(3), peer.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            assert!(peers.try_recv().is_err());
+        });
+        let events = pooled_turn(client).collect::<Vec<_>>().await;
+        assert!(
+            matches!(events.last(), Some(AssistantEvent::Error { message, class: Class::Fatal, .. }) if message.contains("headers timed out"))
+        );
+        server.await.unwrap();
+    });
+}
+
+#[test]
+fn pool_preserves_permanent_dial_errors_and_transient_failures() {
+    struct Failed(io::ErrorKind);
+    impl Dialer for Failed {
+        type Stream = DuplexStream;
+        async fn dial(&self, _: &Url) -> io::Result<Self::Stream> {
+            Err(io::Error::new(self.0, "dial failed"))
+        }
+    }
+    block_on(async {
+        for (kind, expected) in [
+            (io::ErrorKind::InvalidData, Class::Fatal),
+            (io::ErrorKind::PermissionDenied, Class::Fatal),
+            (io::ErrorKind::ConnectionRefused, Class::Retryable),
+        ] {
+            let client =
+                http::Client::new(Failed(kind), http::Limits::default());
+            let events = pooled_turn(client).collect::<Vec<_>>().await;
+            assert!(
+                matches!(events.last(), Some(AssistantEvent::Error { class, .. }) if *class == expected),
+                "{events:?}"
+            );
+        }
+    });
+}

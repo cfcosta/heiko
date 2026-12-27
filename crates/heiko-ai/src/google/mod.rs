@@ -9,6 +9,7 @@ pub mod store;
 
 use std::{
     io,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -240,7 +241,7 @@ pub struct GoogleAuth<D: Dialer = Tls> {
     store: Store,
     client: OAuthClientConfig,
     endpoints: Endpoints,
-    dialer: D,
+    dialer: Arc<D>,
 }
 
 impl GoogleAuth<Tls> {
@@ -260,7 +261,7 @@ impl<D: Dialer> GoogleAuth<D> {
             store,
             client,
             endpoints,
-            dialer,
+            dialer: Arc::new(dialer),
         }
     }
 
@@ -526,7 +527,7 @@ impl<D: Dialer> GoogleAuth<D> {
                 self.endpoints.revoke_url.clone(),
                 &[("token", tokens.refresh_token.as_str())],
             );
-            match http::send(&self.dialer, &req).await {
+            match http::send(&*self.dialer, &req).await {
                 Ok(resp)
                     if resp.status == 200
                         || (resp.status == 400
@@ -571,7 +572,7 @@ impl<D: Dialer> GoogleAuth<D> {
         )?;
         let req = Request::post_form(self.endpoints.token_url.clone(), form)
             .header("DPoP", &proof);
-        Ok(http::send(&self.dialer, &req).await?)
+        Ok(http::send(&*self.dialer, &req).await?)
     }
 }
 

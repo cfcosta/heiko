@@ -1,4 +1,4 @@
-//! OpenAI Responses over WebSocket: types, events, connection pool, retry and cost.
+//! Streaming inference, pooled HTTP and WebSocket connections, retry and cost.
 
 pub mod chatgpt;
 pub mod client;

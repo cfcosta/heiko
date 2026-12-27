@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::{AccountId, GoogleAuth};
 use crate::{
     event::{AssistantEvent, DoneReason, ErrorReason},
-    http::{Dialer, Request, Tls},
+    http::{self, Dialer, Request, Tls},
     llm::{Llm, LlmError, LlmSession},
     message::{
         AssistantBlock,
@@ -29,11 +29,12 @@ use crate::{
     retry::Class,
     sse::{
         JsonEvents,
+        SseLimits,
         SseLlmSession,
         SseParser,
         SseTurn,
         classify_common_http_error,
-        drive_sse_turn,
+        drive_sse_with_client,
     },
 };
 
@@ -937,15 +938,33 @@ pub struct Google<D: Dialer = Tls> {
     auth: Arc<GoogleAuth<D>>,
     account: AccountId,
     last_refusal: Arc<Mutex<Option<Refusal>>>,
+    http: http::Client<D>,
+    sse_limits: SseLimits,
 }
 
 impl<D: Dialer> Google<D> {
     pub fn new(auth: GoogleAuth<D>, account: AccountId) -> Self {
         Self {
+            http: http::Client::shared(
+                auth.dialer.clone(),
+                http::Limits::default(),
+            ),
+            sse_limits: SseLimits::default(),
             auth: Arc::new(auth),
             account,
             last_refusal: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Start a new pool with these limits. Subsequent clones share it.
+    pub fn with_limits(
+        mut self,
+        limits: http::Limits,
+        sse_limits: SseLimits,
+    ) -> Self {
+        self.http = http::Client::shared(self.auth.dialer.clone(), limits);
+        self.sse_limits = sse_limits;
+        self
     }
 
     /// Last refusal received from Google (rate limit, entitlement, or
@@ -987,9 +1006,9 @@ impl<D: Dialer + Clone> Llm for Google<D> {
                         );
                         (class, message, refusal)
                     },
-                ).with_budget(budget);
-                drive_sse_turn(
-                    client.auth.dialer.clone(),
+                ).with_limits(client.sse_limits).with_budget(budget);
+                drive_sse_with_client(
+                    client.http.clone(),
                     client.last_refusal.clone(),
                     turn,
                     "Google Interactions",

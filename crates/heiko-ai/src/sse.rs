@@ -512,7 +512,7 @@ fn is_terminal(ev: &AssistantEvent) -> bool {
 }
 
 struct Reader<S, P, F> {
-    streaming: http::Streaming<S>,
+    streaming: Option<http::Streaming<S>>,
     turn: SseTurn<P, F>,
     pending: std::vec::IntoIter<AssistantEvent>,
     remaining: Duration,
@@ -535,7 +535,7 @@ where
             let start = tokio::time::Instant::now();
             let events = match tokio::time::timeout(
                 self.remaining,
-                self.streaming.bytes(),
+                self.streaming.as_mut()?.bytes(),
             )
             .await
             {
@@ -550,6 +550,12 @@ where
                 self.first = false;
             } else {
                 self.remaining = self.remaining.saturating_sub(start.elapsed());
+            }
+            if self.turn.is_finished() {
+                let stream = self.streaming.take()?;
+                if matches!(events.last(), Some(AssistantEvent::Done { .. })) {
+                    stream.finish();
+                }
             }
             self.pending = events.into_iter();
         }
@@ -581,7 +587,7 @@ fn progress(event: &AssistantEvent) -> bool {
 pub fn drive_sse_turn<D, P, F, Prep, PrepFut>(
     dialer: D,
     last_refusal: Arc<Mutex<Option<Refusal>>>,
-    mut turn: SseTurn<P, F>,
+    turn: SseTurn<P, F>,
     provider_name: &'static str,
     prepare: Prep,
 ) -> EventStream
@@ -595,13 +601,46 @@ where
         > + Send
         + 'static,
 {
+    let client = http::Client::new(
+        dialer,
+        http::Limits {
+            max_idle_per_host: 0,
+            ..http::Limits::default()
+        },
+    );
+    drive_sse_with_client(client, last_refusal, turn, provider_name, prepare)
+}
+
+/// Drives a turn on a provider's shared client. Admission precedes
+/// credential lookup and construction of the HTTP request.
+pub fn drive_sse_with_client<D, P, F, Prep, PrepFut>(
+    client: http::Client<D>,
+    last_refusal: Arc<Mutex<Option<Refusal>>>,
+    mut turn: SseTurn<P, F>,
+    provider_name: &'static str,
+    prepare: Prep,
+) -> EventStream
+where
+    D: Dialer,
+    P: SseParser,
+    F: Fn(u16, &str) -> (Class, String, Option<Refusal>) + Send + 'static,
+    Prep: FnOnce() -> PrepFut + Send + 'static,
+    PrepFut: std::future::Future<
+            Output = Result<Request, (String, Class, Option<Refusal>)>,
+        > + Send
+        + 'static,
+{
     let fut = async move {
         let budget = turn.budget.take().unwrap_or_default();
         budget.current(|attempt| attempt.transport = Some(TransportKind::Http));
         *last_refusal.lock().expect("not poisoned") = None;
 
-        let req = match prepare().await {
-            Ok(req) => req,
+        let prepared = match client.admit(&budget).await {
+            Ok(lease) => prepare().await.map(|req| (req, lease)),
+            Err(err) => Err((err.to_string(), Class::Fatal, None)),
+        };
+        let (req, lease) = match prepared {
+            Ok(admitted) => admitted,
             Err((message, class, refusal)) => {
                 budget.current(|attempt| {
                     attempt.delivery = Delivery::Rejected;
@@ -619,9 +658,7 @@ where
             }
         };
 
-        let mut streaming = match http::open_tracked(&dialer, req, &budget)
-            .await
-        {
+        let mut streaming = match client.submit(req, lease, &budget).await {
             Ok(streaming) => streaming,
             Err(error) => {
                 let class = budget.current(|attempt| {
@@ -632,7 +669,9 @@ where
                         attempt.delivery = Delivery::Rejected;
                         match error.kind() {
                             std::io::ErrorKind::InvalidInput
-                            | std::io::ErrorKind::InvalidData => Class::Fatal,
+                            | std::io::ErrorKind::InvalidData
+                            | std::io::ErrorKind::PermissionDenied
+                            | std::io::ErrorKind::Unsupported => Class::Fatal,
                             _ => Class::Retryable,
                         }
                     };
@@ -714,7 +753,7 @@ where
         }
 
         let reader = Reader {
-            streaming,
+            streaming: Some(streaming),
             remaining: turn.limits.first_event_timeout,
             turn,
             pending: Vec::new().into_iter(),

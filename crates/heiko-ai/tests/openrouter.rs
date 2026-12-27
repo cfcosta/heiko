@@ -547,3 +547,75 @@ async fn a_truncated_or_too_large_refusal_cannot_authorize_retry() {
     }
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn clones_share_the_connection_and_never_replay_after_a_lost_reply() {
+    use std::time::Duration;
+
+    use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let (_dir, client) =
+        local_client(listener.local_addr().unwrap().port()).await;
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        for turn in 1..=3 {
+            let req = crate::common::read_http_request(&mut socket).await;
+            assert_eq!(req.path, "/api/v1/responses");
+            assert!(!req.headers.contains_key("connection"));
+            assert!(req.body.contains(&format!("question {turn}")));
+            if turn == 3 {
+                break;
+            }
+            let payload = sample_sse_payload();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n",
+                payload.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&payload).await.unwrap();
+        }
+        drop(socket);
+        // No reconnect or second POST may be hidden below AttemptBudget.
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    });
+    let mut first = client.open(sample_settings("m")).await.unwrap();
+    let mut other = client.clone().open(sample_settings("m")).await.unwrap();
+    timeout(Duration::from_secs(3), async {
+        for turn in 1..=3 {
+            let session = if turn == 2 { &mut other } else { &mut first };
+            let budget = AttemptBudget::default();
+            let events = session
+                .respond_with(
+                    &[user_msg(&format!("question {turn}"), 1)],
+                    2,
+                    &budget,
+                )
+                .collect::<Vec<_>>()
+                .await;
+            if turn < 3 {
+                assert!(
+                    matches!(events.last(), Some(AssistantEvent::Done { .. })),
+                    "{events:?}"
+                );
+            } else {
+                assert!(matches!(
+                    events.last(),
+                    Some(AssistantEvent::Error {
+                        class: Class::Fatal,
+                        ..
+                    })
+                ));
+                assert_eq!(budget.history()[0].delivery, Delivery::Ambiguous);
+                assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+            }
+        }
+        server.await.unwrap();
+    })
+    .await
+    .expect("the same open socket serves both clients");
+}

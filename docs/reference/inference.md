@@ -57,3 +57,25 @@ metadata requests have a 16 MiB and 60 second body limit. For inference
 errors the limits are 64 KiB and 15 seconds. A failed or truncated read
 of an error body stops automatic retries. Quota and credential denials take
 precedence over a transient status or text that resembles a context error.
+
+## Pool ownership
+
+Google and OpenRouter sessions created by a provider client or its clones
+share a Hyper connection pool. Each provider client owns its dialer and
+account. Each request supplies its own current credentials. Hyper separates
+origins. Switching Tokio runtimes replaces the cached pool, leaving
+in-flight calls on their original runtime. Account and metadata calls use
+the one-shot HTTP path and stay independent of inference admission.
+
+Defaults in `http::Limits` admit 128 concurrent requests per client, with
+16 concurrent connection attempts and 8 idle connections per origin.
+Admission waits at most 30 seconds. Idle connections expire after 60 seconds.
+The 120 second pooled header deadline includes checkout, connection and
+upload. The request body limit is 64 MiB. Use `with_limits` on the provider
+to choose HTTP and SSE limits. A zero idle capacity selects the one-shot
+HTTP/1.1 control.
+
+Hyper's automatic retry of cancelled requests is disabled. A completed SSE
+turn returns its terminal event immediately. A background task can read
+at most 16 KiB of remaining data for up to 50 ms to finish a reusable
+connection. Dropping an unfinished stream drops the body immediately.

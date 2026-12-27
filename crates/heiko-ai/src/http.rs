@@ -1,10 +1,8 @@
-//! HTTP/1.1 client for OAuth and JSON/SSE endpoints: one request per
-//! connection, `Connection: close`, the body read whole or streamed
-//! (for server-sent events), backed by `hyper`.
-//!
-//! The byte stream comes from a [`Dialer`]: [`Tls`] reaches the real
-//! hosts (the WebSocket dials through it too), tests dial a simulated
-//! network.
+//! HTTP transport for account requests and streaming inference. The
+//! one-shot functions use HTTP/1.1 and close the connection. Provider
+//! clients share a [`Client`] across turns, using the same [`Dialer`].
+
+mod pool;
 
 use std::{
     error::Error as _,
@@ -27,9 +25,11 @@ use http::{
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
+pub use pool::{Client, Limits};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
+    sync::OwnedSemaphorePermit,
     task::JoinHandle,
 };
 use tokio_rustls::{
@@ -136,8 +136,7 @@ fn tls_connector() -> TlsConnector {
 pub struct Request {
     pub method: &'static str,
     pub url: Url,
-    /// Beyond `Host`, `User-Agent`, `Content-Length` and `Connection`,
-    /// which are always sent.
+    /// Additional headers. The client supplies framing and authority.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -204,25 +203,30 @@ impl Request {
     /// invalid methods, URIs, and header names/values (including CR/LF
     /// injection).
     fn to_hyper(&self) -> io::Result<http::Request<Full<Bytes>>> {
-        self.build(Bytes::copy_from_slice(&self.body))
+        self.build(Bytes::copy_from_slice(&self.body), false)
     }
 
-    fn build(&self, body: Bytes) -> io::Result<http::Request<Full<Bytes>>> {
+    fn build(
+        &self,
+        body: Bytes,
+        pooled: bool,
+    ) -> io::Result<http::Request<Full<Bytes>>> {
         let method = Method::from_bytes(self.method.as_bytes())
             .map_err(|e| invalid(&format!("invalid HTTP method: {e}")))?;
-        let target = match self.url.query() {
-            Some(query) => format!("{}?{query}", self.url.path()),
-            None => self.url.path().to_owned(),
+        let target = if pooled {
+            if !matches!(self.url.scheme(), "http" | "https")
+                || !self.url.has_host()
+                || !self.url.username().is_empty()
+                || self.url.password().is_some()
+            {
+                return Err(invalid("invalid HTTP origin"));
+            }
+            &self.url[..url::Position::AfterQuery]
+        } else {
+            &self.url[url::Position::BeforePath..url::Position::AfterQuery]
         };
-        let uri = Uri::try_from(target.as_str())
+        let uri = Uri::try_from(target)
             .map_err(|e| invalid(&format!("invalid request URI: {e}")))?;
-        let host = match (self.url.host_str(), self.url.port()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            (Some(host), None) => host.to_owned(),
-            (None, _) => String::new(),
-        };
-        let host_value = HeaderValue::from_str(&host)
-            .map_err(|e| invalid(&format!("invalid Host header: {e}")))?;
         let ua_value = HeaderValue::from_str(&user_agent())
             .map_err(|e| invalid(&format!("invalid User-Agent header: {e}")))?;
 
@@ -233,19 +237,38 @@ impl Request {
             .map_err(|e| invalid(&format!("invalid HTTP request: {e}")))?;
 
         let headers = req.headers_mut();
-        headers.append(HOST, host_value);
+        if !pooled {
+            let host =
+                &self.url[url::Position::BeforeHost..url::Position::AfterPort];
+            headers.append(
+                HOST,
+                HeaderValue::from_str(host).map_err(|e| {
+                    invalid(&format!("invalid Host header: {e}"))
+                })?,
+            );
+            headers.append(CONNECTION, HeaderValue::from_static("close"));
+        }
         headers.append(USER_AGENT, ua_value);
         for (name, value) in &self.headers {
             let header_name = HeaderName::from_bytes(name.as_bytes())
                 .map_err(|e| invalid(&format!("invalid header name: {e}")))?;
             let mut header_value = HeaderValue::from_str(value)
                 .map_err(|e| invalid(&format!("invalid header value: {e}")))?;
+            if pooled
+                && matches!(
+                    header_name,
+                    HOST | CONNECTION
+                        | http::header::TRANSFER_ENCODING
+                        | http::header::CONTENT_LENGTH
+                )
+            {
+                return Err(invalid("reserved HTTP framing header"));
+            }
             if header_name == http::header::AUTHORIZATION {
                 header_value.set_sensitive(true);
             }
             headers.append(header_name, header_value);
         }
-        headers.append(CONNECTION, HeaderValue::from_static("close"));
         Ok(req)
     }
 }
@@ -306,16 +329,14 @@ pub async fn open<D: Dialer>(
     dialer: &D,
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
-    open_once(dialer, &request.url, request.to_hyper()?, None).await
-}
-
-pub(crate) async fn open_tracked<D: Dialer>(
-    dialer: &D,
-    mut request: Request,
-    budget: &crate::retry::AttemptBudget,
-) -> io::Result<Streaming<D::Stream>> {
-    let body = Bytes::from(std::mem::take(&mut request.body));
-    open_once(dialer, &request.url, request.build(body)?, Some(budget)).await
+    open_once(
+        dialer,
+        &request.url,
+        request.to_hyper()?,
+        None,
+        Limits::default(),
+    )
+    .await
 }
 
 async fn open_once<D: Dialer>(
@@ -323,10 +344,14 @@ async fn open_once<D: Dialer>(
     url: &Url,
     http_request: http::Request<Full<Bytes>>,
     budget: Option<&crate::retry::AttemptBudget>,
+    limits: Limits,
 ) -> io::Result<Streaming<D::Stream>> {
-    let stream =
-        within(CONNECT_TIMEOUT, "HTTP connect timed out", dialer.dial(url))
-            .await?;
+    let stream = within(
+        limits.connect_timeout,
+        "HTTP connect timed out",
+        dialer.dial(url),
+    )
+    .await?;
     let io = TokioIo::new(CloseOnUnexpectedEof(stream));
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
@@ -340,11 +365,19 @@ async fn open_once<D: Dialer>(
     let driver = AbortOnDrop(tokio::spawn(async move {
         let _ = conn.await;
     }));
-    let response =
-        within(HEADERS_TIMEOUT, "HTTP upload or headers timed out", async {
-            response_fut.await.map_err(hyper_error)
-        })
-        .await?;
+    let response = within(
+        limits.headers_timeout,
+        "HTTP upload or headers timed out",
+        async { response_fut.await.map_err(hyper_error) },
+    )
+    .await?;
+    Ok(streaming(response, Some(driver)))
+}
+
+fn streaming<S>(
+    response: http::Response<Incoming>,
+    driver: Option<AbortOnDrop>,
+) -> Streaming<S> {
     let (parts, body) = response.into_parts();
     let status = parts.status.as_u16();
     let headers = parts
@@ -357,13 +390,15 @@ async fn open_once<D: Dialer>(
             )
         })
         .collect();
-    Ok(Streaming {
+    Streaming {
         status,
         headers,
+        version: parts.version,
         body,
+        lease: None,
         _driver: driver,
         _stream: PhantomData,
-    })
+    }
 }
 
 /// Aborts the background HTTP/1.1 connection driver when dropped.
@@ -380,7 +415,9 @@ pub struct Streaming<S> {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     body: Incoming,
-    _driver: AbortOnDrop,
+    pub version: http::Version,
+    lease: Option<OwnedSemaphorePermit>,
+    _driver: Option<AbortOnDrop>,
     _stream: PhantomData<fn() -> S>,
 }
 
@@ -432,6 +469,36 @@ impl<S> Streaming<S> {
         .await
     }
 
+    /// A terminal event may precede the final chunk or a short trailer.
+    /// Only drain successful pooled turns. User cancellation, failures
+    /// and long tails cause Hyper to discard the unfinished response.
+    pub(crate) fn finish(mut self) {
+        use hyper::body::Body as _;
+        if self.lease.is_none()
+            || self._driver.is_some()
+            || self.body.is_end_stream()
+        {
+            return;
+        }
+        let lease = self.lease.take();
+        let mut body = self.body;
+        tokio::spawn(async move {
+            let _lease = lease;
+            let _ = tokio::time::timeout(Duration::from_millis(50), async {
+                let mut remaining = 16 * 1024;
+                while let Some(Ok(frame)) = body.frame().await {
+                    if let Some(data) = frame.data_ref() {
+                        if data.len() > remaining {
+                            break;
+                        }
+                        remaining -= data.len();
+                    }
+                }
+            })
+            .await;
+        });
+    }
+
     /// Borrow the allocation directly from Hyper. Avoid retaining short
     /// slices beyond consumption of this frame.
     pub async fn bytes(&mut self) -> io::Result<Option<Bytes>> {
@@ -445,7 +512,10 @@ impl<S> Streaming<S> {
                     }
                 }
                 Some(Err(error)) => return Err(hyper_error(error)),
-                None => return Ok(None),
+                None => {
+                    self.lease.take();
+                    return Ok(None);
+                }
             }
         }
     }

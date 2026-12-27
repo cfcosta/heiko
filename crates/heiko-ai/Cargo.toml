@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "heiko-ai"
-description = "OpenAI Responses over WebSocket: types, events, connection pool, retry and cost."
+description = "Inference over HTTP, SSE and WebSockets with connection pooling, retry and cost accounting."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -20,7 +20,11 @@ http = "1.5.0"
 http-body-util = "0.1.5"
 httpdate.workspace = true
 hyper = { version = "1.12.0", features = ["client", "http1"] }
-hyper-util = { version = "0.1.21", features = ["tokio"] }
+hyper-util = { version = "0.1.21", features = [
+  "client-legacy",
+  "http1",
+  "tokio",
+] }
 jiff = { workspace = true, default-features = false, features = ["alloc"] }
 minicbor.workspace = true
 # ID-token signatures; already built for rustls.
@@ -36,6 +40,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
+tower-service = "0.3.3"
 webpki-roots.workspace = true
 
 [dev-dependencies]

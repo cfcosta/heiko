@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::{AccountId, OpenRouterAuth, with_attribution};
 use crate::{
     event::AssistantEvent,
-    http::{Dialer, Request, Tls},
+    http::{self, Dialer, Request, Tls},
     llm::{Llm, LlmError, LlmSession},
     message::{Message, Timestamp},
     refusal::Refusal,
@@ -26,11 +26,12 @@ use crate::{
     retry::{Class, Recovery},
     sse::{
         JsonEvents,
+        SseLimits,
         SseLlmSession,
         SseParser,
         SseTurn,
         classify_common_http_error,
-        drive_sse_turn,
+        drive_sse_with_client,
     },
 };
 
@@ -261,15 +262,33 @@ pub struct OpenRouter<D: Dialer = Tls> {
     auth: Arc<OpenRouterAuth<D>>,
     account: AccountId,
     last_refusal: Arc<Mutex<Option<Refusal>>>,
+    http: http::Client<D>,
+    sse_limits: SseLimits,
 }
 
 impl<D: Dialer> OpenRouter<D> {
     pub fn new(auth: OpenRouterAuth<D>, account: AccountId) -> Self {
         Self {
+            http: http::Client::shared(
+                auth.dialer.clone(),
+                http::Limits::default(),
+            ),
+            sse_limits: SseLimits::default(),
             auth: Arc::new(auth),
             account,
             last_refusal: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Start a new pool with these limits. Subsequent clones share it.
+    pub fn with_limits(
+        mut self,
+        limits: http::Limits,
+        sse_limits: SseLimits,
+    ) -> Self {
+        self.http = http::Client::shared(self.auth.dialer.clone(), limits);
+        self.sse_limits = sse_limits;
+        self
     }
 
     pub fn last_refusal(&self) -> Option<Refusal> {
@@ -304,9 +323,10 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
                     SseResponsesParser::new(model, timestamp),
                     classify_http_error,
                 )
+                .with_limits(client.sse_limits)
                 .with_budget(budget);
-                drive_sse_turn(
-                    client.auth.dialer.clone(),
+                drive_sse_with_client(
+                    client.http.clone(),
                     client.last_refusal.clone(),
                     turn,
                     "OpenRouter",
