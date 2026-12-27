@@ -232,7 +232,6 @@ pub enum SyncedField {
     SetupProjectName,
     SetupRepoFilter,
     SetupFirstTask,
-    WorkspaceCommitTitle,
     PairAddress,
 }
 
@@ -256,7 +255,6 @@ impl<E: EditBuffer> Default for EditBuffers<E> {
             SyncedField::SetupProjectName,
             SyncedField::SetupRepoFilter,
             SyncedField::SetupFirstTask,
-            SyncedField::WorkspaceCommitTitle,
             SyncedField::PairAddress,
         ] {
             synced.insert(key, SyncedEdit::default());

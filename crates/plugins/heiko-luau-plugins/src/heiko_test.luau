@@ -1383,7 +1383,7 @@ require("heiko_client_test")(test, app_calls)
 local APP_NO_ARG = {
 	"root", "take_tree_actions", "preview", "reset", "fresh", "answer_pairing",
 	"elements", "route", "events", "take_events", "take_clipboard",
-	"take_open_urls", "take_desktop_actions", "workspace_selection", "assert_layout_clean",
+	"take_open_urls", "take_desktop_actions", "active_project", "assert_layout_clean",
 }
 local APP_ONE_ARG = {
 	open = { "screen", true }, render_tree = { "node", false },

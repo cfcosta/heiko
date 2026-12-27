@@ -35,7 +35,6 @@ pub(crate) use heiko_ui_shell::{
 };
 use heiko_ui_state::{
     models::{Effort, ModelChoice, Speed},
-    project_workspace::WorkspaceSidebarIndicator,
     route::Route,
     run_display::RunDisplay,
     update::HostUpdate,
@@ -183,8 +182,6 @@ pub struct RuneShellState {
     pub cancelling_runs: HashSet<RunId>,
     /// Unified keyed store for workspace-synced and local text edit buffers.
     pub edit_buffers: EditBuffers,
-    pub(crate) workspace_ui:
-        std::collections::BTreeMap<ProjectId, crate::workspace_view::WorkspaceUiState>,
     pub(crate) local_plugin_ui: HashMap<
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -325,7 +322,6 @@ impl RuneShellState {
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             edit_buffers: EditBuffers::default(),
-            workspace_ui: std::collections::BTreeMap::new(),
             local_plugin_ui: HashMap::new(),
             transient_plugin_ui: HashMap::new(),
             transient_plugin_settings: HashMap::new(),
@@ -648,17 +644,6 @@ impl RuneShellState {
             self.edit_buffers
                 .synced_mut(SyncedField::PairAddress)
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
-            if let Some(proj_id) = ws.active_project_id() {
-                self.edit_buffers
-                    .synced_mut(SyncedField::WorkspaceCommitTitle)
-                    .push_to_workspace(|v| {
-                        self.workspace_ui
-                            .entry(proj_id)
-                            .or_default()
-                            .commit_title =
-                            crate::workspace_view::sanitize_single_line(&v);
-                    });
-            }
             f(&mut ws)
         };
         self.pending_workspace_events.extend(events);
@@ -802,116 +787,6 @@ impl RuneShellState {
                     cache.insert((plugin.clone(), key.clone()), Some(decoded));
                 }
             }
-            HostUpdate::Snapshot(_) => {
-                let snaps: Vec<_> = self.with_workspace(|ws| {
-                    ws.synced
-                        .project_workspaces
-                        .iter()
-                        .map(|(p, s)| (p.clone(), s.clone()))
-                        .collect()
-                });
-                for (project, snapshot) in snaps {
-                    events.extend(
-                        self.workspace_ui
-                            .entry(project)
-                            .or_default()
-                            .on_snapshot(&snapshot),
-                    );
-                }
-            }
-            HostUpdate::ClassADelta(_) => {
-                let listed: Option<std::collections::HashSet<ProjectId>> = self
-                    .with_workspace(|ws| {
-                        (!ws.synced.catalog.projects.is_empty()).then(|| {
-                            ws.synced
-                                .catalog
-                                .listed_projects()
-                                .map(|p| p.id.clone())
-                                .collect()
-                        })
-                    });
-                if let Some(listed) = listed {
-                    self.workspace_ui.retain(|id, _| listed.contains(id));
-                }
-            }
-            HostUpdate::ProjectWorkspace(snap) => {
-                let current = self.with_workspace(|ws| {
-                    ws.project_workspace(&snap.project).cloned()
-                });
-                if let Some(current) = current {
-                    events.extend(
-                        self.workspace_ui
-                            .entry(snap.project.clone())
-                            .or_default()
-                            .on_snapshot(&current),
-                    );
-                }
-                if snap.dependency_block.is_some()
-                    && self.pending_open_fork.as_ref().is_some_and(
-                        |(source, project, _)| {
-                            *source == Route::Workspace
-                                && project.as_ref() == Some(&snap.project)
-                        },
-                    )
-                {
-                    self.pending_open_fork = None;
-                }
-            }
-            HostUpdate::ProjectWorkspaceFileDiff {
-                project,
-                repo,
-                path,
-                diff_key,
-                diff,
-                error,
-            } => {
-                let current = self.with_workspace(|ws| {
-                    ws.project_workspace(project).cloned()
-                });
-                self.workspace_ui
-                    .entry(project.clone())
-                    .or_default()
-                    .on_file_diff(
-                        current.as_ref(),
-                        repo.clone(),
-                        path.clone(),
-                        diff_key.clone(),
-                        diff.clone(),
-                        error.clone(),
-                    );
-            }
-            HostUpdate::ProjectWorkspaceRejected {
-                project,
-                operation,
-                request,
-                error,
-            } => {
-                use heiko_ui_state::project_workspace::WorkspaceOperation;
-                if let Some(view) = self.workspace_ui.get_mut(project) {
-                    match operation {
-                        WorkspaceOperation::Move => {
-                            view.on_move_failed(Some(request), error.clone());
-                        }
-                        WorkspaceOperation::Extract => {
-                            view.on_extract_failed(
-                                Some(request),
-                                error.clone(),
-                            );
-                        }
-                    }
-                }
-                if matches!(operation, WorkspaceOperation::Extract)
-                    && self.pending_open_fork.as_ref().is_some_and(
-                        |(source, active_project, id)| {
-                            *source == Route::Workspace
-                                && active_project.as_ref() == Some(project)
-                                && id == request
-                        },
-                    )
-                {
-                    self.pending_open_fork = None;
-                }
-            }
             HostUpdate::Steered { run, text, request } => {
                 self.acknowledge_steered(
                     run.0.as_ref(),
@@ -934,13 +809,6 @@ impl RuneShellState {
                 self.repository_operations.finish(scope, error.as_deref());
             }
             HostUpdate::Alert { title, message } => {
-                if title == "Could not fork from the sibling run"
-                    && self.pending_open_fork.as_ref().is_some_and(
-                        |(source, _, _)| *source == Route::Workspace,
-                    )
-                {
-                    self.pending_open_fork = None;
-                }
                 if self.with_workspace(|ws| ws.route() == &Route::Models) {
                     self.models_page_error = match title.as_str() {
                         heiko_ui_state::models::SELECTION_UNAVAILABLE => {
@@ -977,15 +845,6 @@ impl RuneShellState {
             HostUpdate::Run(view) => {
                 if let Some(request) = view.fork_request.as_ref() {
                     self.forks.retain(|_, intent| &intent.request != request);
-                    for view_state in self.workspace_ui.values_mut() {
-                        if view_state.on_extracted_run(
-                            &view.id,
-                            &view.title,
-                            Some(request),
-                        ) {
-                            break;
-                        }
-                    }
                 }
                 if self.pending_open_fork.as_ref().is_some_and(
                     |(source, project, id)| {
@@ -1175,17 +1034,6 @@ impl RuneShellState {
         self.edit_buffers
             .synced_mut(SyncedField::PairAddress)
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
-        let commit_title = ws
-            .active_project_id()
-            .and_then(|proj_id| {
-                self.workspace_ui
-                    .get(&proj_id)
-                    .map(|v| v.commit_title.clone())
-            })
-            .unwrap_or_default();
-        self.edit_buffers
-            .synced_mut(SyncedField::WorkspaceCommitTitle)
-            .pull_from_workspace(commit_title);
         for (field_key, (plugin, key)) in &self.synced_plugin_inputs {
             if let Some(edit) = self.plugin_inputs.get_mut(field_key) {
                 let projected = ws
@@ -1669,18 +1517,6 @@ impl RuneShellState {
         self.with_workspace(resolve_workspace_project_id)
     }
 
-    /// Motivated sidebar indicator for the active project's Workspace entry
-    /// (`Conflict` > `Dirty` > `None`, ADR 0078 §6).
-    pub fn active_workspace_sidebar_indicator(
-        &self,
-    ) -> Option<WorkspaceSidebarIndicator> {
-        self.with_workspace(|ws| {
-            let proj_id = resolve_workspace_project_id(ws)?;
-            ws.project_workspace(&proj_id)
-                .and_then(|snap| snap.sidebar_indicator())
-        })
-    }
-
     /// Speeds for the composer's model, in picker order.
     pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
         let offered: Vec<Speed> = self.with_workspace(|ws| {
@@ -1829,46 +1665,6 @@ impl RuneShellState {
         choice.effort = self.selected_effort;
         choice.speed = self.selected_speed;
         choice
-    }
-
-    pub(crate) fn dispatch_client_workspace_filter(
-        &mut self,
-        binding: &heiko_ui_client::bridge::workspace_filter::SelectRepository,
-    ) -> bool {
-        let snap = self.with_workspace(|workspace| {
-            if !crate::workspace_view::accepts_client_repository_filter(
-                workspace,
-                &self.workspace_ui,
-                binding,
-            ) {
-                return None;
-            }
-            workspace
-                .project_workspace(&ProjectId(binding.project.clone()))
-                .cloned()
-        });
-        let Some(snap) = snap else {
-            return false;
-        };
-        let ui = self
-            .workspace_ui
-            .entry(ProjectId(binding.project.clone()))
-            .or_default();
-        ui.repo_filter = binding
-            .repository
-            .clone()
-            .filter(|repo| snap.repo_names.contains(repo));
-        ui.sanitize(Some(&snap));
-        self.observe_workspace_repository_filter(binding.repository.clone());
-        true
-    }
-
-    pub(crate) fn observe_workspace_repository_filter(
-        &mut self,
-        repository: Option<String>,
-    ) {
-        self.observation
-            .record(|| ShellEvent::WorkspaceRepositoryFiltered { repository });
     }
 
     /// Creates a realistic sample workspace for previews, `--snap`, and headless tests.

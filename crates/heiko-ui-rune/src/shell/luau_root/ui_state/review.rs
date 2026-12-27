@@ -35,11 +35,7 @@ use serde_json::{Map, Value};
 
 use super::{insert_opt, insert_view};
 use crate::{
-    shell::luau_root::{
-        canonical_digest as digest,
-        display_capped as display,
-        native_diff,
-    },
+    shell::luau_root::{canonical_digest as digest, display_capped as display},
     state::{RuneShellState, ShipPending, ShipRequest},
 };
 
@@ -496,8 +492,6 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
         let (run, pr) = run_and_pr(workspace, &run_id);
         let req = state.ship_requests.get(&run_id);
         let summary = summarize_review(run, pr, req);
-        let has_native_diff =
-            native_diff::Projection::capture(state, workspace).is_some();
         let selected_repo = state
             .review_selected_repo
             .as_ref()
@@ -505,14 +499,7 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
             .map(|(_, repo)| repo.as_str());
 
         Some((
-            build_review_status(
-                &run_id,
-                run,
-                pr,
-                &summary,
-                selected_repo,
-                has_native_diff,
-            ),
+            build_review_status(&run_id, run, pr, &summary, selected_repo),
             build_review_draft(
                 workspace,
                 &state.ship_requests,
@@ -644,7 +631,6 @@ fn build_review_status(
     pr: Option<&PullRequest>,
     summary: &ReviewSummary,
     requested_repo: Option<&str>,
-    has_native_diff: bool,
 ) -> ReviewStatusState {
     let title_raw = pr
         .map(|p| p.title.as_str())
@@ -744,7 +730,6 @@ fn build_review_status(
         repos,
         validations: summary.validations.clone(),
         commits,
-        diff_slot: has_native_diff.then_some(native_diff::SLOT),
     }
 }
 

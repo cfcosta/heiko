@@ -84,8 +84,6 @@ pub struct ReviewStatusState {
     pub repos: Vec<ReviewRepoRow>,
     pub validations: Vec<ReviewValidationRow>,
     pub commits: Vec<ReviewCommitRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub diff_slot: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

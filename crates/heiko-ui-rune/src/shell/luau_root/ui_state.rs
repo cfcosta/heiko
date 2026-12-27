@@ -24,7 +24,6 @@ pub(crate) mod review;
 pub(crate) mod run;
 pub(crate) mod setup;
 pub(crate) mod setup_helpers;
-mod workspace;
 
 pub(super) fn insert_view(
     map: &mut Map<String, Value>,
@@ -109,7 +108,6 @@ pub(super) fn capture(
         (route, project, projects)
     });
     let mut map = Map::new();
-    workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
     models::populate(&mut map, state, project.as_deref());
     issues::insert(state, &mut map);
@@ -130,8 +128,6 @@ pub(super) fn capture(
         },
         capabilities: CapabilitiesState {
             direct_dispatch: true,
-            desktop_workspace_terminal: state
-                .supports_client_workspace_terminal(),
         },
         enabled_plugins: enabled_plugins_opt,
         settings_store,

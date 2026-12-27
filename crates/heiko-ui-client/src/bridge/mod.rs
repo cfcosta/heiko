@@ -12,9 +12,7 @@ use std::collections::BTreeMap;
 
 pub use command::{
     AgentsCommand,
-    FileRef,
     IssuesCommand,
-    ManualChoicePayload,
     ModelsCommand,
     NavCommand,
     PluginDetailsCommand,
@@ -23,11 +21,9 @@ pub use command::{
     SetupCommand,
     ShellCommand,
     UiCommand,
-    WorkspaceCommand,
-    WorkspaceEnvelope,
 };
 use serde::{Deserialize, Serialize};
-pub use shell::{project_picker, search, workspace_filter, workspace_terminal};
+pub use shell::{project_picker, search};
 
 /// Project summary exposed to Luau navigation and project-picker screens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +44,6 @@ pub struct ViewportState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilitiesState {
     pub direct_dispatch: bool,
-    pub desktop_workspace_terminal: bool,
 }
 
 /// Typed root state snapshot exposed to Luau as `window.state`.

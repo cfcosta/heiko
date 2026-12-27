@@ -10,7 +10,6 @@ use serde::Deserialize;
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiCommand {
     Shell(ShellCommand),
-    Workspace(WorkspaceEnvelope),
     Review(ReviewCommand),
     Models(ModelsCommand),
     Issues(IssuesCommand),
@@ -26,9 +25,7 @@ impl UiCommand {
     /// in a single O(1) dispatch on `"kind"`.
     pub fn from_value(value: serde_json::Value) -> Option<Self> {
         let kind = value.get("kind").and_then(serde_json::Value::as_str)?;
-        if kind.starts_with("workspace_") {
-            serde_json::from_value(value).ok().map(Self::Workspace)
-        } else if kind.starts_with("review_") || kind.starts_with("compare_") {
+        if kind.starts_with("review_") || kind.starts_with("compare_") {
             serde_json::from_value(value).ok().map(Self::Review)
         } else if kind.starts_with("models_")
             || kind.starts_with("openrouter_")
@@ -108,150 +105,6 @@ pub enum ShellCommand {
         patch: serde_json::Value,
         #[serde(default)]
         unset: Vec<String>,
-    },
-}
-
-/// Manual conflict resolution choice sent from the workspace conflicts screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ManualChoicePayload {
-    WorkingCopy,
-    KeepPresent,
-    Delete,
-}
-
-/// Repository + file path reference sent from workspace diff/conflict actions.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct FileRef {
-    pub repo: String,
-    pub path: String,
-}
-
-/// Envelope pairing a workspace command with the target project id.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct WorkspaceEnvelope {
-    pub project: String,
-    #[serde(flatten)]
-    pub event: WorkspaceCommand,
-}
-
-/// Workspace, diff, conflict, move, discard, and extract commands.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[allow(clippy::enum_variant_names)]
-pub enum WorkspaceCommand {
-    WorkspaceToggleExclude {
-        snapshot_revision: u64,
-        run: String,
-    },
-    WorkspaceOpenRun {
-        run: String,
-    },
-    WorkspaceRebaseRun {
-        snapshot_revision: u64,
-        run: String,
-    },
-    #[serde(alias = "workspace_move_cancel_queued_route")]
-    WorkspaceCancelQueuedRoute {
-        snapshot_revision: u64,
-    },
-    WorkspaceRetryRefresh {
-        snapshot_revision: u64,
-    },
-    WorkspaceUpdateFromMain {
-        snapshot_revision: u64,
-    },
-    WorkspaceResolveWithAgent {
-        snapshot_revision: u64,
-    },
-    WorkspaceOpenTerminal,
-    WorkspaceLaunchTerminal {
-        #[serde(default)]
-        repo: Option<String>,
-    },
-    WorkspaceCloseTerminalPicker,
-    WorkspaceOpenEditor,
-    WorkspaceAddRepositories,
-
-    WorkspaceDiffSetRepoFilter {
-        #[serde(default)]
-        repo: Option<String>,
-    },
-    WorkspaceDiffSetRunFilter {
-        #[serde(default)]
-        run: Option<String>,
-    },
-    WorkspaceDiffClearFilters,
-    WorkspaceDiffSelectFile {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-    WorkspaceDiffRetryFileDiff {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceConflictsExcludeRun {
-        snapshot_revision: u64,
-        run: String,
-    },
-    WorkspaceConflictsApplyManualResolution {
-        snapshot_revision: u64,
-        #[serde(flatten)]
-        file: FileRef,
-        choice: ManualChoicePayload,
-    },
-    WorkspaceConflictsResolveWithAgent {
-        snapshot_revision: u64,
-    },
-    WorkspaceConflictsOpenInEditor {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceMovePickTargetRun {
-        run: String,
-    },
-    WorkspaceMoveToRun {
-        snapshot_revision: u64,
-        target_run: String,
-    },
-    WorkspaceMoveStartNewRun {
-        snapshot_revision: u64,
-    },
-    WorkspaceMoveChooseDependencyFork {
-        snapshot_revision: u64,
-        parent_run: String,
-    },
-    WorkspaceMoveChooseDependencyMove {
-        snapshot_revision: u64,
-        target_run: String,
-    },
-    WorkspaceMoveDismissDependency {
-        snapshot_revision: u64,
-    },
-    #[serde(alias = "workspace_discard_offer")]
-    WorkspaceMoveClickDiscard,
-    #[serde(alias = "workspace_discard_confirm")]
-    WorkspaceMoveConfirmDiscard {
-        snapshot_revision: u64,
-    },
-    #[serde(alias = "workspace_discard_cancel")]
-    WorkspaceMoveCancelDiscard,
-    WorkspaceMoveSelectDirtyFile {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-    WorkspaceMoveOpenDirtyInEditor {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceExtractStart {
-        snapshot_revision: u64,
-    },
-    WorkspaceExtractOpenCreatedRun {
-        run: String,
     },
 }
 
@@ -740,16 +593,6 @@ mod tests {
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "back" })),
             Some(UiCommand::Shell(ShellCommand::Back))
-        );
-        assert_eq!(
-            UiCommand::from_value(json!({
-                "kind": "workspace_open_terminal",
-                "project": "heiko",
-            })),
-            Some(UiCommand::Workspace(WorkspaceEnvelope {
-                project: "heiko".into(),
-                event: WorkspaceCommand::WorkspaceOpenTerminal,
-            }))
         );
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "review_back_to_run" })),

@@ -12,7 +12,6 @@ local families = {
 		.. "skill todo",
 	Repositories = "repositories repository-open",
 	Active = "active",
-	Workspace = "workspace workspace-clean workspace-dirty workspace-conflict workspace-queued",
 	History = "history",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note mcp-add memory-import-banner "
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",

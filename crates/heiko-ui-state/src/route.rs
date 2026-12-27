@@ -61,9 +61,6 @@ pub enum Route {
     /// Active work (ADR 0080): every open run of every project, by what
     /// needs the person, what works and what is idle.
     Active,
-    /// The open project's always-on workspace (ADR 0078): active and
-    /// in-review runs integrated together, local edits, and conflicts.
-    Workspace,
     /// The open project's issues (ADR 0075): the board, the list, or
     /// one of the views the plugin that keeps them has of them.
     Issues {
@@ -196,7 +193,6 @@ impl Route {
             "models" => Some(Self::Models),
             "plugins" => Some(Self::Plugins),
             "repositories" | "repos" => Some(Self::Repositories),
-            "workspace" => Some(Self::Workspace),
             "active" => Some(Self::Active),
             "setup" => Some(Self::Setup(SetupStep::Welcome)),
             "pairing" => Some(Self::Pair(PairStep::Welcome)),
@@ -231,7 +227,6 @@ impl Route {
             Self::Models | Self::Accounts => "models".to_owned(),
             Self::Plugins => "plugins".to_owned(),
             Self::Repositories => "repositories".to_owned(),
-            Self::Workspace => "workspace".to_owned(),
             Self::Active => "active".to_owned(),
             Self::Setup(_) => "setup".to_owned(),
             Self::Pair(_) => "pairing".to_owned(),
@@ -336,8 +331,7 @@ impl Route {
             | Self::Models
             | Self::Accounts
             | Self::More
-            | Self::Active
-            | Self::Workspace => Tab::More,
+            | Self::Active => Tab::More,
             Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
             _ => Tab::Runs,
         }
@@ -360,7 +354,6 @@ impl Route {
             Self::Models => "Models",
             Self::Accounts => "Accounts",
             Self::Repositories => "Repositories",
-            Self::Workspace => "Workspace",
             Self::Active => "Active work",
             Self::Issues { .. } => "Issues",
             Self::Issue { .. } => "Issue",
@@ -448,7 +441,6 @@ impl From<&Route> for client::Route {
             Route::Accounts => Self::Accounts,
             Route::Repositories => Self::Repositories,
             Route::Active => Self::Active,
-            Route::Workspace => Self::Workspace,
             Route::Issues {
                 view,
                 column,
@@ -547,7 +539,6 @@ impl Route {
             client::Route::Accounts => Self::Accounts,
             client::Route::Repositories => Self::Repositories,
             client::Route::Active => Self::Active,
-            client::Route::Workspace => Self::Workspace,
             client::Route::Issues {
                 view,
                 column,
@@ -638,7 +629,6 @@ mod tests {
             Route::Accounts,
             Route::Repositories,
             Route::Active,
-            Route::Workspace,
             Route::issue(identifier.clone()),
             Route::Plugin {
                 plugin: "checklist".to_owned(),

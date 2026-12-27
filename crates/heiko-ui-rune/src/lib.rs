@@ -11,7 +11,6 @@ pub mod screen_runner;
 pub mod shell;
 pub mod state;
 pub mod text_buffer;
-mod workspace_view;
 pub use heiko_ui_kit_rune as kit;
 pub use heiko_ui_state::route::Route;
 pub use heiko_ui_tree_rune as tree;
@@ -38,6 +37,3 @@ pub use state::{
     ShellLayout,
     SteeringDelivery,
 };
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use workspace_view as workspace_screen;

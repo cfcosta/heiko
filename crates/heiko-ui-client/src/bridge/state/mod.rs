@@ -13,4 +13,3 @@ pub mod plugin_details;
 pub mod review;
 pub mod run;
 pub mod setup;
-pub mod workspace;

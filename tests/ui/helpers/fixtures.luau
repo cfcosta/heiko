@@ -122,16 +122,6 @@ function fixtures.seed_waiting(app, id, title, prompt, project)
 	})
 end
 
--- Opens the dirty workspace under the client root in `mode`
--- ("desktop" or "phone").
-function fixtures.open_client_dirty(app, mode)
-	app[mode](app)
-	app:open("client-inbox")
-	app:open("workspace-dirty")
-	app:take_events()
-	ui.assert_default_root(app, "Workspace")
-end
-
 -- The host's answer to a New run request: the run it asked for.
 function fixtures.answer_new_run(app, ask)
 	app:seed_run({

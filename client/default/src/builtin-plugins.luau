@@ -107,10 +107,6 @@ local function register_routes()
 		return require("./issues-board")
 	end))
 
-	state_route("workspace-rail", "Workspace", nil, "workspace_rail", nil, page(function()
-		return require("./workspace-rail")
-	end))
-
 	state_route("review-status", "Review", nil, "review_status", nil, page(function()
 		return require("./review-status")
 	end))

@@ -53,8 +53,6 @@ pub enum Effect {
     SwitchTab(crate::route::Tab),
     OpenOverlay(crate::plan::NodeKey),
     DismissOverlay(crate::plan::NodeKey),
-    LocalWorkspace(crate::bridge::workspace_filter::SelectRepository),
-    DesktopWorkspaceTerminal(crate::bridge::workspace_terminal::Terminal),
     Dispatch(Value),
     ProjectPicker(crate::bridge::project_picker::Binding),
     Search(crate::bridge::search::Binding),

@@ -1317,12 +1317,9 @@ impl HeadlessWorkspace {
         event: &RunEvent,
         now: u64,
     ) -> AppliedEvent {
-        let out = self.synced.apply_event(
-            &mut self.flows,
-            &mut self.hlc,
-            now,
-            event,
-        );
+        let out =
+            self.synced
+                .apply_event(&mut self.flows, &mut self.hlc, now, event);
         self.mark_open_seen();
         out
     }
@@ -1458,24 +1455,6 @@ impl HeadlessWorkspace {
             }
             self.project = Some(project);
         }
-        if matches!(self.route, Route::Workspace)
-            && let Some(project) = self
-                .project
-                .clone()
-                .filter(|id| {
-                    self.synced.catalog.projects.is_empty()
-                        || self.synced.catalog.is_listed_project(id)
-                })
-                .or_else(|| {
-                    self.synced
-                        .catalog
-                        .listed_projects()
-                        .next()
-                        .map(|project| project.id.clone())
-                })
-        {
-            events.push(WorkspaceEvent::RefreshProjectWorkspace { project });
-        }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
             self.project_add_clones.clear();
@@ -1596,10 +1575,10 @@ impl HeadlessWorkspace {
         let run = id
             .and_then(|id| self.synced.runs.iter().find(|r| &r.id == id))
             .filter(|run| {
-                    project
-                        .as_ref()
-                        .is_none_or(|project| self.project_of(run) == *project)
-                });
+                project
+                    .as_ref()
+                    .is_none_or(|project| self.project_of(run) == *project)
+            });
         SelectedRun { run }
     }
 

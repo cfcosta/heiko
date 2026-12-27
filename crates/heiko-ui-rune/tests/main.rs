@@ -13,27 +13,11 @@ mod shell_observation;
 mod slash_submission;
 
 use common::{DESKTOP, make_run_state};
-use hegel::{TestCase, generators as gs};
+use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_rune::{Route, RuneShellState, ShellAction, ShellLayout};
 use heiko_ui_state::{view::RunView, workspace::WorkspaceEvent};
-
-const ALL_ROUTES: &[&str] = &[
-    "inbox",
-    "issues",
-    "runs",
-    "more",
-    "new_run",
-    "run:run-1",
-    "history",
-    "models",
-    "plugins",
-    "repositories",
-    "workspace",
-    "setup",
-    "pairing",
-];
 
 #[test]
 fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
@@ -142,8 +126,26 @@ impl ShellStateMachine {
 impl ShellStateMachine {
     #[rule]
     fn navigate(&mut self, tc: TestCase) {
-        let slug = tc.draw(gs::sampled_from(ALL_ROUTES));
-        let target = Route::parse(slug).expect("valid route");
+        use heiko_ui_state::{pairing::PairStep, setup::SetupStep};
+
+        let target = tc.draw(
+            gs::sampled_from(&[
+                Route::inbox(),
+                Route::board(),
+                Route::Runs,
+                Route::More,
+                Route::NewRun,
+                Route::run_id("run-1"),
+                Route::History,
+                Route::Models,
+                Route::Plugins,
+                Route::Repositories,
+                Route::Active,
+                Route::Setup(SetupStep::Welcome),
+                Route::Pair(PairStep::Welcome),
+            ])
+            .print_as_debug(),
+        );
         if self.expected_route != target {
             self.expected_back_stack.push(self.expected_route.clone());
             if self.expected_back_stack.len() > MAX_BACK_STACK {

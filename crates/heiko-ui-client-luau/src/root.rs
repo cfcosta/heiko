@@ -837,12 +837,6 @@ where
 fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
     match name {
         "agent_form" => Some("this Agent form action is unavailable"),
-        "workspace_repository" => {
-            Some("repository is not available to this workspace filter")
-        }
-        "workspace_terminal" => {
-            Some("this workspace terminal action is unavailable")
-        }
         "project_picker" => Some("project creation is not available"),
         "search" => Some("this search action is unavailable"),
         _ => None,
@@ -954,56 +948,6 @@ fn navigation(
             })?,
         )?;
     }
-
-    if let Some(workspace_repositories) = parse_view_prop::<
-        heiko_ui_client::bridge::workspace_filter::View,
-    >(view, "workspace_repositories")?
-    {
-        let current = frame.clone();
-        nav.raw_set(
-            "workspace_repository",
-            lua.create_function(move |lua, repository: Option<String>| {
-                let binding = workspace_repositories
-                    .select(repository)
-                    .ok_or_else(|| {
-                        Error::runtime(
-                            "repository is not available to this workspace filter",
-                        )
-                    })?;
-                let key = match &binding.repository {
-                    Some(repository) => {
-                        format!("workspace-repository:{repository}")
-                    }
-                    None => "workspace-repositories:all".to_owned(),
-                };
-                nav_effect(lua, &current, key, Effect::LocalWorkspace(binding))
-            })?,
-        )?;
-    }
-
-    bind_view_action::<heiko_ui_client::bridge::workspace_terminal::View, _>(
-        lua,
-        &nav,
-        frame,
-        parse_view_prop(view, "workspace_terminal")?,
-        "workspace_terminal",
-        "this workspace terminal action is unavailable",
-        |view, action| {
-            use heiko_ui_client::bridge::workspace_terminal::Action;
-            let binding = view.bind(action)?;
-            let key = match &binding.action {
-                Action::Open {} => "workspace-terminal:open".to_owned(),
-                Action::Cancel {} => "workspace-terminal:cancel".to_owned(),
-                Action::Launch {
-                    repository: Some(repo),
-                } => format!("workspace-terminal:repo:{repo}"),
-                Action::Launch { repository: None } => {
-                    "workspace-terminal:root".to_owned()
-                }
-            };
-            Some((key, Effect::DesktopWorkspaceTerminal(binding)))
-        },
-    )?;
 
     bind_view_action::<heiko_ui_client::bridge::project_picker::View, _>(
         lua,

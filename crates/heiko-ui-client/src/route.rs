@@ -170,7 +170,6 @@ tagged!(Route, "route" {
     11 => Models = "models",
     12 => Repositories = "repositories",
     13 => Active = "active",
-    14 => Workspace = "workspace",
     15 => Issues = "issues" { 0 => view: IssuesView, 1 => column: Option<String>, 2 => filters: BTreeSet<String> },
     16 => Issue = "issue" { 0 => issue: String },
     17 => Plugin = "plugin" { 0 => address: PageAddress },

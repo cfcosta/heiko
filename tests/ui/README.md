@@ -120,10 +120,7 @@ type definitions.
 - `resolve_file_dialog(path)` answers a pending native chooser with a
   simulated path. Pass `nil` to cancel. A second answer fails until another
   chooser opens.
-- `workspace_selection()` reads the project, repository and run filters,
-  and selected file as `{ project, repo, run, file }`. Unset values are
-  `json.null`. A selected file is a pair of repository ID and relative path.
-  Also check the rendered file list when testing filters.
+- `active_project()` reads the active project ID for navigation checks.
 - `assert_present(selector)` checks for a laid-out element even when scrolled offscreen.
 - `assert_visible(selector)` requires nonzero painted bounds inside the viewport and clip.
 - `assert_hittable(selector)` checks that Rune routes a click at the element's center to it or to an interactive descendant.
@@ -134,13 +131,12 @@ After clicking, assert the exact outgoing event and the visible outcome.
 Opening a fixture establishes state. It does not exercise the clicks that lead there.
 
 For journeys that span persistence or a real host reply, use the Rune runner
-with `Host::drive` and the shared fixture in `crates/heiko-ui/tests/common/screen.rs`.
+with `Host::drive` and the shared fixture in `crates/heiko/tests/common/screen.rs`.
 The chat and MCP suites cover Fork, image attachments, and saving server
-configuration. The megamerge suite also checks the Workspace sibling fork,
-its checkout, and landing it onto its parent.
+configuration.
 
 ```sh
-cargo nextest run --release -p heiko-ui -E 'test(chat::) | test(mcp::) | test(megamerge::golden_3)'
+cargo nextest run --release -p heiko -E 'test(chat::) | test(mcp::)'
 ```
 
 ## Property-based UI tests (`t.screen_property`)
@@ -240,7 +236,6 @@ five entry paths and a failed request arriving during typing elsewhere.
 retry, Skip and keyboard submission. [Model retries](model_workflow.luau)
 check the original model and effort after a default change.
 [Plugin workflows](plugin_workflow.luau) exercise agent configuration,
-failed creation, retry and delayed scheduling. [Workspace](workspace_workflow.luau)
-covers selection, pending actions, host rejection and refreshed files.
+failed creation, retry and delayed scheduling.
 The [fork machine](regression_fork_workflow.luau) repeats submission
 while a fork is pending.

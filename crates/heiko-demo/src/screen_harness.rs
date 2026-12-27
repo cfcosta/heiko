@@ -840,30 +840,6 @@ impl RuneSession {
         let state = self.runner.state_mut();
         state.repo_row_menu = (screen == "repository-open")
             .then(|| heiko_ui_plugin::RepoId("heiko-plugins".to_owned()));
-        if matches!(screen, "workspace" | "workspace-clean") {
-            state.select_workspace_file(Some((
-                "heiko-agent".into(),
-                "crates/heiko-ai/src/retry.rs".into(),
-            )));
-            state.apply_host_update(
-                &HostUpdate::ProjectWorkspaceFileDiff {
-                    project: "heiko-agent".into(),
-                    repo: "heiko-agent".into(),
-                    path: "crates/heiko-ai/src/retry.rs".into(),
-                    diff_key: (String::new(), String::new()),
-                    diff: Some(crate::screens::demo_retry_combined_diff()),
-                    error: None,
-                },
-                0,
-            );
-        } else if matches!(screen, "workspace-dirty" | "workspace-queued") {
-            state.pick_workspace_target_run(heiko_agent::tool::RunId(
-                Arc::from("retry-after"),
-            ));
-            state.set_workspace_commit_title(
-                "Clamp server retry-after to policy bounds".into(),
-            );
-        }
         self.settle();
         Ok(())
     }
@@ -1121,21 +1097,12 @@ impl RuneSession {
                     .map_err(|e| format!("answering file dialog: {e:?}"))?;
                 Ok(Value::Null)
             }
-            // The selected dirty file is indicated by a border, which the
-            // accessibility boxes alone cannot distinguish.
-            "workspace_selection" => {
-                let state = self.runner.state();
-                let project = state
+            "active_project" => Ok(json!(
+                self.runner
+                    .state()
                     .active_workspace_project_id()
-                    .ok_or("no active workspace project")?;
-                let (repo, run, file) = state.workspace_selection_for(&project);
-                Ok(json!({
-                    "project": project.as_str(),
-                    "repo": repo,
-                    "run": run,
-                    "file": file,
-                }))
-            }
+                    .map(|id| id.0)
+            )),
             "take_open_urls" => {
                 let urls: Vec<String> = self
                     .runner

@@ -245,7 +245,6 @@ pub enum ShellEvent {
     InspectorChanged { open: bool },
     SearchChanged { open: bool },
     ProjectSelected { project_id: String },
-    WorkspaceRepositoryFiltered { repository: Option<String> },
     PromptSubmitted { route: Route, prompt: String },
 }
 

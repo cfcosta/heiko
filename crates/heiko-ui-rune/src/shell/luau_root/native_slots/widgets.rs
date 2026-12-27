@@ -21,8 +21,6 @@ pub(crate) const TRANSCRIPT_LIST_KEY: &str = "run-transcript";
 pub(crate) const TRANSCRIPT_FOOTER_SLOT: &str = "native/run-footer";
 pub(crate) const NEW_RUN_COMPOSER_SLOT: &str = "native/new-run-composer";
 pub(crate) const RUN_BANNERS_SLOT: &str = "native/run-banners";
-pub(crate) const WORKSPACE_COMMIT_TITLE_SLOT: &str =
-    "native/workspace-commit-title";
 pub(crate) const ISSUE_TRIAGE_REASON_SLOT: &str = "native/issue-triage-reason";
 pub(crate) const PAIR_FLOW_CONTROLS_SLOT: &str = "native/pairing-controls";
 pub(crate) const SETUP_READY_TASK_SLOT: &str = "native/setup-first-task";
@@ -38,30 +36,6 @@ pub(crate) struct TranscriptScrollState {
     pub(crate) offset: f32,
     pub(crate) follow_tail: bool,
     pub(crate) pending_jump_tail: bool,
-}
-
-pub(crate) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
-    draw_bordered_input_col(
-        theme,
-        text_input(
-            &state
-                .synced_edit(crate::SyncedField::WorkspaceCommitTitle)
-                .edit,
-            text_style(Type::CONTROL),
-        )
-        .key("ws-commit-title-input")
-        .label("Summary")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .color(theme.text)
-        .placeholder("Summary (optional)", theme.dim)
-        .on_edit(edit_access(|state: &mut RuneShellState| {
-            &mut state
-                .synced_edit_mut(crate::SyncedField::WorkspaceCommitTitle)
-                .edit
-        })),
-    )
 }
 
 pub(crate) fn draw_issue_triage_reason_input(

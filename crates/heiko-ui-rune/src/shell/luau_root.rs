@@ -36,7 +36,6 @@ use super::{
 use crate::RuneShellState;
 
 pub(crate) mod client_surfaces;
-mod native_diff;
 mod native_slots;
 mod oauth_adapter;
 mod overlays;
@@ -456,13 +455,8 @@ struct Input {
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
-    workspace_repositories:
-        Option<heiko_ui_client::bridge::workspace_filter::View>,
-    workspace_terminal:
-        Option<heiko_ui_client::bridge::workspace_terminal::View>,
     search: Option<search::Snapshot>,
     project_picker: heiko_ui_client::bridge::project_picker::View,
-    native_diff: Option<native_diff::Projection>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
     settings_slot: Option<native_slots::settings::Page>,
@@ -530,11 +524,6 @@ macro_rules! impl_typed_window_props {
                     height: f32,
                 }
 
-                #[derive(serde::Serialize)]
-                struct NativeDiffProp {
-                    slot: &'static str,
-                }
-
                 let (width, height) = self.input.viewport;
                 let mut map = serializer.serialize_map(None)?;
                 map.serialize_entry("project_pages", &[(); 0])?;
@@ -563,14 +552,6 @@ macro_rules! impl_typed_window_props {
                         map.serialize_entry(stringify!($df), entry)?;
                     }
                 )*
-                if self.input.native_diff.is_some() {
-                    map.serialize_entry(
-                        "native_diff",
-                        &NativeDiffProp {
-                            slot: native_diff::SLOT,
-                        },
-                    )?;
-                }
                 map.end()
             }
         }
@@ -604,11 +585,7 @@ struct TypedWindowProps<'a> {
     ui_state_override: Option<heiko_ui_client::bridge::UiStateSnapshot>,
 }
 
-impl_typed_window_props!(
-    run_header,
-    workspace_repositories,
-    workspace_terminal,
-);
+impl_typed_window_props!(run_header,);
 
 const DEDICATED_STATE_KEYS: &[&str] = &[
     "issues_board",
@@ -632,10 +609,6 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
     ),
     ("setup_ready", native_slots::widgets::SETUP_READY_TASK_SLOT),
     ("repository_rows", ui_state::setup_helpers::REPO_ADD_SLOT),
-    (
-        "workspace_move",
-        native_slots::widgets::WORKSPACE_COMMIT_TITLE_SLOT,
-    ),
 ];
 
 const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
@@ -693,43 +666,18 @@ impl Input {
         let layout = crate::ShellLayout::from_width(viewport.0);
         let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
-        let (
-            route,
-            run_header,
-            selected_run_id,
-            workspace_repositories,
-            workspace_terminal,
-            native_diff,
-        ) = state.with_workspace(|workspace| {
-            let selected_run = workspace.selected_client_run();
-            let run_header = client_run_header(
-                workspace,
-                selected_run.run(),
-                state.remote_connection().unwrap_or(true),
-            );
-            let selected_run_id = selected_run.run().map(|run| run.id.clone());
-            let native_diff =
-                native_diff::Projection::capture(state, workspace);
-            (
-                workspace.route().clone(),
-                run_header,
-                selected_run_id,
-                crate::workspace_view::client_repository_filter(
+        let (route, run_header, selected_run_id) =
+            state.with_workspace(|workspace| {
+                let selected_run = workspace.selected_client_run();
+                let run_header = client_run_header(
                     workspace,
-                    &state.workspace_ui,
-                ),
-                state
-                    .supports_client_workspace_terminal()
-                    .then(|| {
-                        crate::workspace_view::client_workspace_terminal(
-                            workspace,
-                            &state.workspace_ui,
-                        )
-                    })
-                    .flatten(),
-                native_diff,
-            )
-        });
+                    selected_run.run(),
+                    state.remote_connection().unwrap_or(true),
+                );
+                let selected_run_id =
+                    selected_run.run().map(|run| run.id.clone());
+                (workspace.route().clone(), run_header, selected_run_id)
+            });
         capture_slices!(state, compact;
             state: [
                 issues_board_slot = native_slots::issues::IssuesBoard,
@@ -808,11 +756,8 @@ impl Input {
         Self {
             run_header,
             plugin_details_settings,
-            workspace_repositories,
-            workspace_terminal,
             search,
             project_picker,
-            native_diff,
             selected_run_id,
             settings_slot,
             setup_provider_slot,
@@ -836,13 +781,9 @@ impl Input {
 
     fn mounts(
         &self,
-        native: Option<&native_diff::Mounted>,
         slot_mounts: &mut SliceMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = BTreeMap::new();
-        if let Some(native) = native {
-            mounts.insert(native_diff::SLOT.into(), native.id);
-        }
         let mut mount = |slot: &'static str| {
             mounts.insert(slot.into(), slot_mounts.native.mount_for(slot));
         };
@@ -949,7 +890,6 @@ pub(crate) struct Live {
     root: Root,
     installation: u64,
     input: Option<Input>,
-    native_diff: Option<native_diff::Mounted>,
     mounts: SliceMounts,
     openrouter_signin:
         Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
@@ -1002,7 +942,6 @@ impl Live {
             root,
             installation,
             input: None,
-            native_diff: None,
             mounts: SliceMounts::default(),
             openrouter_signin: Default::default(),
             google_signin: Default::default(),
@@ -1175,7 +1114,6 @@ impl Live {
         self.scoped_mounts.clear();
         self.mounts.clear_ephemeral();
         self.model_accounts.clear();
-        self.native_diff = None;
         self.viewports.clear();
         if let Some(current) = self.rendered.take() {
             self.registry.unmount(current.mount);
@@ -1291,15 +1229,6 @@ impl Live {
     }
 
     fn replace(&mut self, input: &Input) -> Result<(), String> {
-        let previous = self.native_diff.as_ref().filter(|native| {
-            self.rendered
-                .as_ref()
-                .is_some_and(|frame| frame.children.contains_key(&native.id))
-        });
-        self.native_diff = input
-            .native_diff
-            .as_ref()
-            .and_then(|view| native_diff::Mounted::select(view, previous));
         let mut props = input.window_props();
         let previous_search =
             self.input.as_ref().and_then(|input| input.search.as_ref());
@@ -1338,20 +1267,11 @@ impl Live {
                 run_id,
             );
         }
-        let mounts = input.mounts(self.native_diff.as_ref(), &mut self.mounts);
+        let mounts = input.mounts(&mut self.mounts);
         let frame = self
             .root
             .render_window(&props, &mounts, &self.viewports)
             .map_err(|error| error.safe_summary())?;
-        if let Some(native) = &self.native_diff
-            && let Some(current) = &self.rendered
-            && let Some(previous) =
-                native_diff::placement(&current.frame, native.id)
-            && let Some(next) = native_diff::placement(&frame, native.id)
-            && previous != next
-        {
-            native.remember_placement();
-        }
         self.install(input, frame)
     }
 
@@ -1674,9 +1594,6 @@ impl Live {
                     frame.theme,
                 )
             }
-            native_slots::widgets::WORKSPACE_COMMIT_TITLE_SLOT => Some(
-                native_slots::widgets::draw_commit_title(state, frame.theme),
-            ),
             ui_state::models::decide_settings::SLOT => {
                 native_slots::models::draw_decide_key_entry(
                     state,
@@ -1928,24 +1845,14 @@ impl Live {
                         current.mount,
                     );
                 }
-                if let Some(el) = self.mounts.draw_dynamic_mount(
+                self.mounts.draw_dynamic_mount(
                     mount,
                     self.input.as_ref(),
                     state,
                     &frame,
                     &child_frame,
                     self.installation,
-                ) {
-                    return Some(el);
-                }
-                self.native_diff
-                    .as_ref()
-                    .filter(|native| native.id == mount)
-                    .and_then(|native| {
-                        let projection =
-                            self.input.as_ref()?.native_diff.as_ref()?;
-                        Some(native.render(projection, frame.theme))
-                    })
+                )
             },
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
@@ -2742,15 +2649,6 @@ impl Live {
     }
 }
 
-impl RuneShellState {
-    pub(crate) fn supports_client_workspace_terminal(&self) -> bool {
-        !cfg!(any(target_os = "android", target_os = "ios"))
-            && !self.phone_preview
-            && !self.layout().is_phone()
-            && self.remote_connection.is_none()
-    }
-}
-
 fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
     use heiko_ui_state::route::{Route as StateRoute, Tab as StateTab};
     match effect {
@@ -2785,14 +2683,6 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
                 heiko_ui_client::route::Tab::More => StateTab::More,
             };
             state.switch_workspace_tab(tab);
-        }
-        Effect::LocalWorkspace(select) => {
-            let _ = state.dispatch_client_workspace_filter(select);
-        }
-        Effect::DesktopWorkspaceTerminal(binding)
-            if state.supports_client_workspace_terminal() =>
-        {
-            let _ = state.dispatch_client_workspace_terminal(binding);
         }
         _ => {}
     }
@@ -3516,7 +3406,6 @@ end }
     mod direct_bridge;
     mod harness;
     mod management_ownership;
-    mod native_surfaces;
     mod nav_ownership;
     mod overlay_focus;
     mod project_picker;
@@ -3524,6 +3413,4 @@ end }
     mod setup_ownership;
     mod theme_tokens;
     mod virtual_rows;
-    mod workspace_repositories;
-    mod workspace_terminal;
 }

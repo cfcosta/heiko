@@ -45,7 +45,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 
 	-- 2. Switch project to proj-b via sidebar project switcher.
 	app:click("Beta")
-	t.equal(app:workspace_selection().project, "proj-b", "project switches to proj-b")
+	t.equal(app:active_project(), "proj-b", "project switches to proj-b")
 	local events = app:take_events()
 	local saw_open_projects = false
 	for _, event in ipairs(events) do
@@ -62,7 +62,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:type("Beta historical run")
 	app:key("enter")
 	t.equal(app:route(), 'Run(RunId("hist-run-b"))', "Search opens exact historical run")
-	t.equal(app:workspace_selection().project, "proj-b", "project stays proj-b after Search")
+	t.equal(app:active_project(), "proj-b", "project stays proj-b after Search")
 	assert_no_legacy_body_when_luau(app)
 
 	-- 4. Resize to phone and return via More drawer to History, then Active work.
@@ -71,14 +71,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:click("More")
 	app:click("History")
 	t.equal(app:route(), "History", "More drawer navigates to History on phone")
-	t.equal(app:workspace_selection().project, "proj-b", "project stays proj-b on phone History")
+	t.equal(app:active_project(), "proj-b", "project stays proj-b on phone History")
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 
 	app:click("More")
 	app:click("Active work")
 	t.equal(app:route(), "Active", "More drawer returns to Active work on phone")
-	t.equal(app:workspace_selection().project, "proj-b", "project stays proj-b after returning via More")
+	t.equal(app:active_project(), "proj-b", "project stays proj-b after returning via More")
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0, "phone More navigation emits zero unexpected workspace events")

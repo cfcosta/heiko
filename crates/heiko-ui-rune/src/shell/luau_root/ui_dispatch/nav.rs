@@ -432,9 +432,6 @@ fn resolve_sidebar_target(
 
     if let Some(project) = project {
         match row_id {
-            "nav-workspace" => {
-                return Some(SidebarTarget::Route(Route::Workspace));
-            }
             "nav-repositories" => {
                 return Some(SidebarTarget::Route(Route::Repositories));
             }

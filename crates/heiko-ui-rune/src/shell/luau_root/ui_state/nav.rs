@@ -38,7 +38,6 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     attention::Attention,
     plugins::registry,
-    project_workspace::WorkspaceSidebarIndicator,
     route::{Route, Tab as WorkspaceTab},
     run_display::RunDisplay,
     view::{Origin, RunView},
@@ -105,11 +104,7 @@ pub(super) fn populate(
     } else {
         insert_view(map, "sidebar", sidebar);
     }
-    insert_opt(
-        map,
-        "phone_list",
-        capture_phone_list(state, route, project),
-    );
+    insert_opt(map, "phone_list", capture_phone_list(state, route, project));
     insert_opt(map, "inbox_list", capture_inbox_list(state, compact));
     insert_opt(map, "inbox_preview", capture_inbox_preview(state, compact));
     insert_opt(map, "plugin_chats", plugin_chats);
@@ -610,21 +605,6 @@ fn capture_sidebar(
             }
         });
         sb.heading("heading-project", "Project");
-        let workspace_status =
-            state.active_workspace_sidebar_indicator().map(|v| {
-                match v {
-                    WorkspaceSidebarIndicator::Conflict => "Conflict",
-                    WorkspaceSidebarIndicator::Dirty => "Modified",
-                }
-                .to_owned()
-            });
-        sb.link(
-            false,
-            "nav-workspace",
-            "Workspace",
-            workspace_status,
-            route == Route::Workspace,
-        );
         sb.link(
             false,
             "nav-repositories",
@@ -1600,7 +1580,6 @@ fn capture_phone_list(
         let route = state.with_workspace(|ws| ws.route().clone());
         for (id, label, target) in [
             ("nav-active", "Active work", Route::Active),
-            ("nav-workspace", "Workspace", Route::Workspace),
             ("nav-repositories", "Repositories", Route::Repositories),
             ("nav-plugins", "Plugins", Route::Plugins),
             ("nav-history", "History", Route::History),

@@ -313,7 +313,6 @@ pub fn assert_no_vcs_jargon(runner: &RuneScreenRunner, label: &str) {
     for b in runner.probed_boxes() {
         let lower = b.text.to_ascii_lowercase();
         for banned in [
-            "megamerge",
             "squash",
             "rebase",
             "commit",

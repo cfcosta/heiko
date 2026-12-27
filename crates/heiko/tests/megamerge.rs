@@ -32,7 +32,7 @@ use heiko_ui_state::{
     models::ModelChoice,
     project_workspace::{ProjectWorkspaceSnapshot, WorkspaceSidebarIndicator},
     update::HostUpdate,
-    view::{HEIKO_MESSAGE_RECORD, Origin},
+    view::HEIKO_MESSAGE_RECORD,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
@@ -41,7 +41,6 @@ use tokio::sync::Notify;
 use crate::common::{
     LuauSettings as _,
     host::{WAIT, host_config},
-    screen::{apply_host_output, desktop_screen, shows_text},
 };
 
 const REPO_A: &str = "repo-a";
@@ -1335,170 +1334,6 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
         "user receives clear refusal notice"
     );
     assert_eq!(h.snapshot().dirty_files.len(), 2);
-}
-
-#[test]
-fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
-    let mut h = DrivenHarness::single_repo();
-
-    let run_a = h.start_root_run(
-        "«write repo-a/api.rs::pub fn v1() -> &'static str { \"a\" }»",
-        REPO_A,
-    );
-    h.settle();
-
-    // 1. Independent edit extracts cleanly into a brand-new Root run off `main`.
-    std::fs::write(
-        h.repo_workspace(REPO_A).join("standalone.rs"),
-        "pub fn standalone() {}\n",
-    )
-    .unwrap();
-    h.send(WorkspaceEvent::StartRunFromWorkspace {
-        project: h.project.clone(),
-        title: "feat: standalone module".into(),
-        model: ModelChoice::default(),
-        request: None,
-    });
-    h.settle();
-
-    assert!(h.snapshot().dirty_files.is_empty());
-    assert!(h.snapshot().dependency_block.is_none());
-    assert_eq!(h.snapshot().runs.len(), 2);
-    let extracted_run = h
-        .snapshot()
-        .runs
-        .iter()
-        .find(|r| r.run != run_a)
-        .unwrap()
-        .run
-        .clone();
-    {
-        let repo = h.repos[REPO_A].checkout.blocking();
-        let mm_head = repo
-            .head(&Head::Megamerge(h.project.clone()))
-            .unwrap()
-            .unwrap();
-        let new_head = repo.head(&Head::Run(extracted_run)).unwrap().unwrap();
-        assert!(
-            !is_ancestor(repo, &mm_head, &new_head),
-            "extracted Root run sits cleanly on trunk, never descending from M"
-        );
-        assert!(
-            repo.file_at(&new_head, "api.rs").unwrap().is_none(),
-            "extracted Root run does not carry sibling run_a's files"
-        );
-    }
-
-    // 2. Dependent edit overlapping `run_a`'s `api.rs` triggers `dependency_block`
-    // with zero mutation, then `ForkRunFromWorkspaceDependency` creates a `Fork` off `run_a`.
-    let runs_before_block =
-        h.host.block_on(h.store.retained_runs()).unwrap().len();
-    std::fs::write(
-        h.repo_workspace(REPO_A).join("api.rs"),
-        "pub fn v1() -> &'static str { \"extended_on_a\" }\n",
-    )
-    .unwrap();
-
-    h.send(WorkspaceEvent::StartRunFromWorkspace {
-        project: h.project.clone(),
-        title: "feat: extend v1 api".into(),
-        model: ModelChoice::default(),
-        request: None,
-    });
-    h.settle();
-
-    let runs_after_block =
-        h.host.block_on(h.store.retained_runs()).unwrap().len();
-    assert_eq!(
-        runs_before_block, runs_after_block,
-        "blocked StartRunFromWorkspace must not create orphan runs in SQLite"
-    );
-    let block = h
-        .snapshot()
-        .dependency_block
-        .as_ref()
-        .expect("dependency_block populated");
-    assert_eq!(block.blocking_runs, vec![run_a.clone()]);
-    assert_eq!(block.paths, vec!["api.rs".to_owned()]);
-    assert!(!h.snapshot().dirty_files.is_empty());
-
-    // Choose `Fork from run_a`.
-    let mut screen = desktop_screen(
-        heiko_ui_state::route::Route::Workspace,
-        [HostUpdate::Snapshot(Box::new(h.ui.synced.clone()))],
-    );
-    screen.state_mut().take_workspace_events();
-    let fork_btn = screen
-        .elements()
-        .into_iter()
-        .find(|el| {
-            el.role == "button"
-                && el
-                    .label
-                    .as_deref()
-                    .or(el.text.as_deref())
-                    .is_some_and(|label| label.starts_with("Fork from "))
-                && !el.inert
-                && !el.exiting
-                && el.visible[2] > 0.0
-                && el.visible[3] > 0.0
-        })
-        .expect("click the sibling fork");
-    let [x, y, w, h_btn] = fork_btn.rect;
-    screen.click_xy(x + w / 2.0, y + h_btn / 2.0);
-    let event = screen
-        .state_mut()
-        .take_workspace_events()
-        .into_iter()
-        .find(|event| {
-            matches!(
-                event,
-                WorkspaceEvent::ForkRunFromWorkspaceDependency { .. }
-            )
-        })
-        .expect("fork request");
-    assert!(
-        matches!(&event, WorkspaceEvent::ForkRunFromWorkspaceDependency {
-        project, parent_run, title, request: Some(_), ..
-    } if project == &h.project && parent_run == &run_a && title == "feat: extend v1 api")
-    );
-    h.send(event);
-    h.settle_with(|output| apply_host_output(&mut screen, output));
-
-    assert!(h.snapshot().dependency_block.is_none());
-    assert!(h.snapshot().dirty_files.is_empty());
-    // `M` still merges ONLY Root runs (2 Root runs), so before landing the fork,
-    // `<workspace>/repo-a/api.rs` still reflects `run_a`'s committed head!
-    assert_eq!(h.snapshot().runs.len(), 2);
-    assert_eq!(
-        std::fs::read_to_string(h.repo_workspace(REPO_A).join("api.rs"))
-            .unwrap(),
-        "pub fn v1() -> &'static str { \"a\" }\n"
-    );
-
-    // Find the new Fork run and land it onto `run_a`: `M` immediately updates to `"extended_on_a"`!
-    let fork_id = h
-        .ui
-        .synced
-        .runs
-        .iter()
-        .find(|v| matches!(&v.origin, Origin::Fork { from, .. } if from == &run_a))
-        .expect("fork run replicated to UI")
-        .id
-        .clone();
-    screen.settle();
-    assert_eq!(
-        screen.state().route(),
-        heiko_ui_rune::Route::Run(fork_id.clone())
-    );
-    assert!(shows_text(&screen, "feat: extend v1 api"));
-    h.send(WorkspaceEvent::Land { run: fork_id });
-    h.settle();
-    h.wait_until(|h| {
-        std::fs::read_to_string(h.repo_workspace(REPO_A).join("api.rs"))
-            .unwrap_or_default()
-            .contains("extended_on_a")
-    });
 }
 
 #[test]

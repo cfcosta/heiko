@@ -85,28 +85,3 @@ t.screen("only a live file chooser accepts a synthetic answer", function(app)
 	t.equal(events[1].AddLocalRepo.folder, "/tmp/demo folder")
 	t.equal(events[1].AddLocalRepo.project, "heiko-agent")
 end)
-
-t.screen("reading a file selection neither changes it nor drains the command queue", function(app)
-	app:open("workspace")
-	app:take_events()
-	local function driver_file_button()
-		return assert(
-			ui.find_element(app, function(el)
-				return el.kind == "button"
-					and type(el.text) == "string"
-					and string.find(el.text, "crates/heiko-ai/src/ws/io/driver.rs", 1, true) ~= nil
-			end),
-			"missing workspace file button for crates/heiko-ai/src/ws/io/driver.rs"
-		)
-	end
-	ui.click(app, driver_file_button().id)
-	local state = app:workspace_selection()
-	t.equal(state.project, "heiko-agent")
-	t.equal(state.file, { "heiko-agent", "crates/heiko-ai/src/ws/io/driver.rs" })
-	t.equal(app:workspace_selection(), state)
-	local events = app:take_events()
-	t.equal(#events, 1)
-	t.equal(events[1].LoadProjectWorkspaceFileDiff.path, state.file[2])
-	ui.click(app, driver_file_button().id)
-	t.equal(app:workspace_selection().file, json.null)
-end)

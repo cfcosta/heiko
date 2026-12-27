@@ -9,7 +9,6 @@ use heiko_ui_plugin::{
     wire_dto::agents::{StatusData, TriggerKindData},
 };
 use heiko_ui_state::{
-    models::{ModelChoice, Speed},
     plugins::Origin,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
@@ -17,7 +16,7 @@ use rune::{El, TextEdit, col, edit_access, row, text_input};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{display_capped as display, scoped_plugin};
+use super::scoped_plugin;
 use crate::{RuneShellState, plugins::plugin_tree_scoped};
 
 // ---------------------------------------------------------------------------
@@ -387,45 +386,6 @@ pub(super) fn draw_scoped_plugin_node(
         width,
         mounted.tree_scope(),
     )
-}
-
-// ---------------------------------------------------------------------------
-// Workspace surface helpers (`workspace_*.rs`)
-// ---------------------------------------------------------------------------
-
-pub(super) fn speed_wire_name(speed: Speed) -> &'static str {
-    match speed {
-        Speed::Standard => "standard",
-        Speed::Fast => "fast",
-        Speed::Ultrafast => "ultrafast",
-    }
-}
-
-/// Projects a [`ModelChoice`] into `(model, effort, speed)` strings for
-/// `workspace_move::ModelRef` / `workspace_extract::ModelRef`.
-pub(super) fn map_model_ref<T>(
-    choice: &ModelChoice,
-    build: impl FnOnce(String, String, String) -> T,
-) -> T {
-    build(
-        display(&choice.model, 128),
-        choice.effort.label().to_owned(),
-        speed_wire_name(choice.speed).to_owned(),
-    )
-}
-
-/// Projects a [`ModelChoice`] into `(provider, model)` strings for
-/// `workspace_conflicts::ModelRef`.
-pub(super) fn map_provider_model_ref<T>(
-    choice: &ModelChoice,
-    build: impl FnOnce(String, String) -> T,
-) -> T {
-    let provider = choice
-        .model
-        .split_once('/')
-        .map(|(p, _)| p.to_owned())
-        .unwrap_or_default();
-    build(provider, choice.model.clone())
 }
 
 pub(super) fn read_overview(

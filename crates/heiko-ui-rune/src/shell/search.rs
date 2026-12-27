@@ -311,7 +311,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("History", SearchTarget::Route(Route::History)),
         ("Models and accounts", SearchTarget::Route(Route::Models)),
         ("Plugins", SearchTarget::Route(Route::Plugins)),
-        ("Workspace", SearchTarget::Route(Route::Workspace)),
         ("Active work", SearchTarget::Route(Route::Active)),
         ("Repositories", SearchTarget::Route(Route::Repositories)),
         ("Phones", phones_target),

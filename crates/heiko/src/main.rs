@@ -1234,8 +1234,7 @@ fn activate_default_root(state: &mut RuneShellState, native_root: bool) {
     }
     #[cfg(not(test))]
     {
-        if let Err(error) = heiko_ui_rune::shell::root::activate(state)
-        {
+        if let Err(error) = heiko_ui_rune::shell::root::activate(state) {
             eprintln!(
                 "heiko: native recovery after a Luau root failure: {error}"
             );
@@ -2180,10 +2179,6 @@ mod tests {
                 None,
                 Route::plugin_page("heiko-luau-plugins", "luau-plugins").slug(),
             ),
-            ("workspace-clean", false, None, Route::Workspace.slug()),
-            ("workspace-dirty", false, None, Route::Workspace.slug()),
-            ("workspace-queued", false, None, Route::Workspace.slug()),
-            ("workspace-conflict", false, None, Route::Workspace.slug()),
         ] {
             let args = Args {
                 demo: true,

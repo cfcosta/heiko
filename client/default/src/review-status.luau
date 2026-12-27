@@ -245,13 +245,6 @@ local function render(
 		table.insert(main_items, review_draft.render(review_draft_state, nav, children, window))
 	end
 
-	if type(view.diff_slot) == "string" and #view.diff_slot > 0 then
-		local diff = children[view.diff_slot]
-		if diff then
-			table.insert(main_items, diff)
-		end
-	end
-
 	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
 	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
 		table.insert(main_items, vcs_landed.render(vcs_landed_view, window, nav, children))

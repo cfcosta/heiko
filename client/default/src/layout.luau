@@ -19,7 +19,6 @@ local BEFORE_WORK_ROUTES: { RouteMatcher } = {
 	{ id = "plugin-directory", active = function(_, s) return s ~= nil and s.plugin_directory ~= nil end },
 	{ id = "phone-lists", active = function(_, s) return s ~= nil and s.phone_list ~= nil end },
 	{ id = "issues-board", active = function(_, s) return s ~= nil and s.issues_board ~= nil end },
-	{ id = "workspace-rail", active = function(_, s) return s ~= nil and s.workspace_rail ~= nil end },
 	{ id = "review-status", active = function(_, s) return s ~= nil and s.review_status ~= nil end },
 }
 

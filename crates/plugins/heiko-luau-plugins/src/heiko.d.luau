@@ -683,7 +683,7 @@ export type ScreenApp = {
 	take_open_urls: (self: ScreenApp) -> { string },
 	take_desktop_actions: (self: ScreenApp) -> { { action: string, target: any } },
 	resolve_file_dialog: (self: ScreenApp, path: string?) -> (),
-	workspace_selection: (self: ScreenApp) -> { project: string, repo: any, run: any, file: any },
+	active_project: (self: ScreenApp) -> string?,
 	assert_visible: (self: ScreenApp, selector: string) -> (),
 	assert_present: (self: ScreenApp, selector: string) -> (),
 	assert_hittable: (self: ScreenApp, selector: string) -> (),

@@ -15,10 +15,9 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    binding::{Handle, LocalControl},
+    binding::LocalControl,
     plan::NodeKey,
 };
-use heiko_ui_client_luau::root::Root;
 use heiko_ui_tree_rune::client::control_id;
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 
@@ -30,17 +29,6 @@ pub(super) const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 
 fn default_root_src_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/default/src")
-}
-
-/// Reads one `.luau` module by stem (e.g. `"workspace-rail"`) from `client/default/src/`.
-fn read_default_module(name: &str) -> String {
-    let path = default_root_src_dir().join(format!("{name}.luau"));
-    std::fs::read_to_string(&path).unwrap_or_else(|err| {
-        panic!(
-            "read default Luau module {name:?} at {}: {err}",
-            path.display()
-        )
-    })
 }
 
 /// Loads every `.luau` module in `client/default/src/` keyed by file stem.
@@ -64,45 +52,6 @@ fn default_root_modules() -> BTreeMap<String, String> {
         }
     }
     modules
-}
-
-/// Installs a focused Luau root under `"heiko-default-root"` using `entry_source`
-/// as `"client"` plus the named `.luau` modules from `client/default/src/`.
-pub(super) fn install_default_root_with(
-    state: &mut RuneShellState,
-    entry_source: &str,
-    modules: &[&str],
-) {
-    install_package_root_with(
-        state,
-        DEFAULT_ROOT_PACKAGE,
-        entry_source,
-        modules,
-    );
-}
-
-/// Installs a focused Luau root under `package` using `entry_source` as `"client"`
-/// plus the named `.luau` modules from `client/default/src/`.
-pub(super) fn install_package_root_with(
-    state: &mut RuneShellState,
-    package: &str,
-    entry_source: &str,
-    modules: &[&str],
-) {
-    let mut program_modules = default_root_modules();
-    program_modules.insert("client".into(), entry_source.into());
-    for name in modules {
-        program_modules.insert((*name).into(), read_default_module(name));
-    }
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new(package),
-            program_modules,
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 /// Registers the full `client/default/src/` bundle in `roots` and returns its contribution id.
@@ -169,26 +118,6 @@ pub(super) fn client_control_id(
         .find(|local| local.key.0 == key)?;
     let control_key = live.registry.control_key(rendered.mount, local)?;
     Some(control_id(&control_key))
-}
-
-/// Returns the registered [`Handle`] for a Luau control key, panicking if absent.
-pub(super) fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().expect("rendered Luau frame");
-    let direct = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    if let Some(handle) = live.registry.handle(current.mount, &direct) {
-        return handle;
-    }
-    current
-        .frame
-        .bindings
-        .values()
-        .find(|local| local.key.0 == key)
-        .and_then(|local| live.registry.handle(current.mount, local))
-        .unwrap_or_else(|| panic!("missing Luau control {key:?}"))
 }
 
 /// Reports whether any non-exiting element has exact text or label `needle`.

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_client::bridge::{ShellCommand, UiCommand};
-use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use heiko_ui_state::route::Route;
 
 use crate::{RuneShellState, ShellAction, effect::ShellEffect};
 
@@ -16,19 +16,14 @@ mod plugin_details;
 mod review;
 mod run;
 mod setup;
-mod workspace;
 
-/// Shared dispatch context exposing flat helpers for workspace events, plugin
+/// Shared dispatch context exposing flat helpers for plugin
 /// navigation, and plugin actions across all domain dispatchers.
 pub(super) struct DispatchCx<'a> {
     pub(super) state: &'a mut RuneShellState,
 }
 
 impl DispatchCx<'_> {
-    pub(super) fn emit_event(&mut self, event: WorkspaceEvent) {
-        self.state.pending_workspace_events.push(event);
-    }
-
     pub(super) fn nav_plugin(
         &mut self,
         plugin: impl Into<String>,
@@ -67,7 +62,6 @@ pub(super) fn apply(
     let mut cx = DispatchCx { state };
     match command {
         UiCommand::Shell(event) => apply_shell(cx.state, event),
-        UiCommand::Workspace(envelope) => workspace::apply(&mut cx, envelope),
         UiCommand::Review(event) => review::apply(cx.state, event),
         UiCommand::Models(event) => models::apply(cx.state, event),
         UiCommand::Issues(event) => issues::apply(cx.state, event),
@@ -93,7 +87,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 "history" => Some(Route::History),
                 "repositories" => Some(Route::Repositories),
                 "active" => Some(Route::Active),
-                "workspace" => Some(Route::Workspace),
                 _ => None,
             };
             // The accounts' own page is the phone layout's, opened
