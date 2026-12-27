@@ -1244,9 +1244,7 @@ pub(crate) fn tree_list_files(
         let mut truncated = false;
         let mut stream = tree.entries();
         while let Some((path, value)) = stream.next().await {
-            if value.is_err() {
-                continue;
-            }
+            value.map_err(|err| err.to_string())?;
             let rel = path.as_internal_file_string();
             if let Some(pref) = normalized_prefix
                 && !rel.starts_with(pref)
@@ -1259,8 +1257,8 @@ pub(crate) fn tree_list_files(
             }
             files.push(rel.to_owned());
         }
-        (files, truncated)
-    });
+        Ok::<_, String>((files, truncated))
+    })?;
     Ok(RepoFileList {
         rev: commit.change_id().reverse_hex(),
         files,
@@ -1289,12 +1287,10 @@ pub(crate) fn tree_read_file(
         None => snapshot.wc.clone(),
     };
     let resolved_rev = commit.change_id().reverse_hex();
-    let clean_path =
-        path.trim().trim_start_matches("./").trim_start_matches('/');
-    if clean_path.is_empty() {
+    if path.is_empty() {
         return Err("path must not be empty".into());
     }
-    let repo_path = RepoPathBuf::from_relative_path(clean_path)
+    let repo_path = RepoPathBuf::from_relative_path(path)
         .map_err(|e| format!("invalid path `{path}`: {e}"))?;
     let value = block_on(commit.tree().path_value(&repo_path))
         .map_err(|e| e.to_string())?;
@@ -1302,89 +1298,95 @@ pub(crate) fn tree_read_file(
         Some(Some(TreeValue::File { id, .. })) => id.clone(),
         Some(None) => {
             return Err(format!(
-                "file not found at rev {resolved_rev}: {clean_path}"
+                "file not found at rev {resolved_rev}: {path}"
             ));
         }
         None => {
             return Err(format!(
-                "file has unresolved conflicts at rev {resolved_rev}: {clean_path}"
+                "file has unresolved conflicts at rev {resolved_rev}: {path}"
             ));
         }
         Some(Some(_)) => {
-            return Err(format!("path is not a regular file: {clean_path}"));
+            return Err(format!("path is not a regular file: {path}"));
         }
     };
     let bytes = block_on(async {
-        let mut reader = repo
+        let reader = repo
             .store()
             .read_file(&repo_path, &file_id)
             .await
             .map_err(|e| e.to_string())?;
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 8192];
-        loop {
-            let n = reader
-                .read(&mut chunk)
-                .await
-                .map_err(|e| format!("read `{clean_path}`: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            if buf.len() + n > MAX_TREE_RAW_BYTES {
-                return Err(format!(
-                    "file `{clean_path}` exceeds {MAX_TREE_RAW_BYTES}-byte read limit"
-                ));
-            }
-            buf.extend_from_slice(&chunk[..n]);
-        }
-        Ok::<Vec<u8>, String>(buf)
+        let mut bytes = Vec::new();
+        reader
+            .take(MAX_TREE_RAW_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|e| format!("read `{path}`: {e}"))?;
+        Ok::<_, String>(bytes)
     })?;
-    if bytes[..bytes.len().min(8192)].contains(&0) {
+    file_slice(resolved_rev, path, start_line, end_line, &bytes)
+}
+
+/// A slice never splits a UTF-8 character or silently substitutes another
+/// line. An oversized first line returns its bounded prefix.
+fn file_slice(
+    rev: String,
+    path: &str,
+    start: Option<usize>,
+    end: Option<usize>,
+    bytes: &[u8],
+) -> Result<RepoFileSlice, String> {
+    if bytes.len() > MAX_TREE_RAW_BYTES {
         return Err(format!(
-            "binary file cannot be read as UTF-8 text: {clean_path}"
+            "file `{path}` exceeds {MAX_TREE_RAW_BYTES}-byte read limit"
         ));
     }
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let total_lines = lines.len();
-    if total_lines == 0 {
-        return Ok(RepoFileSlice {
-            rev: resolved_rev,
-            path: clean_path.to_owned(),
-            content: String::new(),
-            start_line: 0,
-            end_line: 0,
-            total_lines: 0,
-            truncated: false,
-        });
+    if bytes.contains(&0) {
+        return Err(format!(
+            "binary file cannot be read as UTF-8 text: {path}"
+        ));
     }
-    let start = start_line.unwrap_or(1).clamp(1, total_lines);
-    let requested_end =
-        end_line.unwrap_or(total_lines).clamp(start, total_lines);
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| format!("file is not UTF-8 text: {path}"))?;
+    let total_lines = text.lines().count();
+    let start = start.unwrap_or(1);
+    let end = end.unwrap_or(usize::MAX);
+    if start == 0 || end < start || start > total_lines.max(1) {
+        return Err(format!(
+            "invalid line range for {path} ({total_lines} lines)"
+        ));
+    }
     let mut content = String::new();
-    let mut actual_end = start - 1;
-    let mut byte_truncated = false;
-    for (offset, line) in lines[start - 1..requested_end].iter().enumerate() {
-        let extra = line.len() + usize::from(!content.is_empty());
-        if !content.is_empty() && content.len() + extra > MAX_TREE_READ_BYTES {
-            byte_truncated = true;
+    let mut end_line = 0;
+    let mut truncated = start > 1;
+    for (index, line) in text.lines().take(end).enumerate().skip(start - 1) {
+        let separator = index > start - 1;
+        if content.len() + usize::from(separator) + line.len()
+            > MAX_TREE_READ_BYTES
+        {
+            if !separator {
+                content.push_str(
+                    &line[..line.floor_char_boundary(MAX_TREE_READ_BYTES)],
+                );
+                end_line = start;
+            }
+            truncated = true;
             break;
         }
-        if !content.is_empty() {
+        if separator {
             content.push('\n');
         }
         content.push_str(line);
-        actual_end = start + offset;
+        end_line = index + 1;
     }
-    let truncated = byte_truncated || actual_end < total_lines || start > 1;
     Ok(RepoFileSlice {
-        rev: resolved_rev,
-        path: clean_path.to_owned(),
+        rev,
+        path: path.to_owned(),
         content,
-        start_line: start,
-        end_line: actual_end,
+        start_line: start.min(total_lines),
+        end_line,
         total_lines,
-        truncated,
+        truncated: truncated || end_line < total_lines,
     })
 }
 
@@ -1554,5 +1556,46 @@ mod tests {
                 .expect_err("binary files must be rejected");
             assert!(bin_err.contains("binary"), "{bin_err}");
         });
+    }
+
+    #[test]
+    fn tree_slices_preserve_blank_lines_and_refuse_invalid_input() {
+        let read = |bytes: &[u8], start, end| {
+            ops::file_slice("r".into(), "file", start, end, bytes)
+        };
+        let slice = read(b"\n\nabc\n", None, None).unwrap();
+        assert_eq!(slice.content, "\n\nabc");
+        assert_eq!((slice.start_line, slice.end_line), (1, 3));
+        assert!(!slice.truncated);
+        let empty = read(b"", None, None).unwrap();
+        assert_eq!((empty.start_line, empty.end_line), (0, 0));
+        assert!(!empty.truncated);
+        assert!(read(b"abc", Some(0), None).is_err());
+        assert!(read(b"abc", Some(2), None).is_err());
+        assert!(read(b"a\nb", Some(2), Some(1)).is_err());
+        assert!(read(b"\xff", None, None).is_err());
+        let mut binary = vec![b'x'; 8192];
+        binary.push(0);
+        assert!(read(&binary, None, None).is_err());
+    }
+
+    #[test]
+    fn tree_slices_bound_the_first_line_and_count_empty_lines() {
+        let limit = ops::MAX_TREE_READ_BYTES;
+        let read = |text: &str| {
+            ops::file_slice("r".into(), "file", None, None, text.as_bytes())
+                .unwrap()
+        };
+        let exact = read(&"x".repeat(limit));
+        assert!(!exact.truncated);
+        let prefix = "x".repeat(limit - 1);
+        let long = read(&format!("{prefix}€"));
+        assert_eq!(long.content, prefix);
+        assert_eq!(long.end_line, 1);
+        assert!(long.truncated);
+        let blank = read(&"\n".repeat(limit + 2));
+        assert_eq!(blank.content.len(), limit);
+        assert_eq!(blank.end_line, limit + 1);
+        assert!(blank.truncated);
     }
 }
