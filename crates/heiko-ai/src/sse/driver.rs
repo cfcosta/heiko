@@ -17,7 +17,7 @@ use crate::{
     http::{self, Dialer, Request},
     llm::EventStream,
     refusal::Refusal,
-    retry::{Class, Delivery, TransportKind, parse_retry_after},
+    retry::{AttemptBudget, Class, Delivery, TransportKind, parse_retry_after},
 };
 
 struct Reader<S, P, F> {
@@ -26,6 +26,9 @@ struct Reader<S, P, F> {
     pending: std::vec::IntoIter<AssistantEvent>,
     remaining: Duration,
     first: bool,
+    accepted: bool,
+    budget: AttemptBudget,
+    refusal: Arc<Mutex<Option<Refusal>>>,
 }
 
 impl<S, P, F> Reader<S, P, F>
@@ -33,9 +36,51 @@ where
     P: SseParser,
     F: Fn(u16, &str) -> (Class, String, Option<Refusal>),
 {
+    fn acknowledge(&mut self) {
+        self.accepted = true;
+        self.budget
+            .current(|attempt| attempt.delivery = Delivery::Accepted);
+    }
+
+    fn published(&mut self, event: &AssistantEvent) {
+        match event {
+            AssistantEvent::Done { .. } => {
+                self.budget
+                    .current(|attempt| attempt.delivery = Delivery::Completed);
+            }
+            AssistantEvent::Error { class, .. } => {
+                let mut refusal = self.turn.parser.take_refusal();
+                self.budget.current(|attempt| {
+                    if let Some(refusal) = &mut refusal {
+                        refusal.request_id.clone_from(&attempt.request_id);
+                    }
+                    attempt.code =
+                        self.turn.parser.error_code().map(str::to_owned);
+                    attempt.class = Some(*class);
+                    attempt.delivery = if self.accepted {
+                        Delivery::Accepted
+                    } else if *class == Class::Fatal {
+                        Delivery::Ambiguous
+                    } else {
+                        Delivery::Rejected
+                    };
+                });
+                if let Some(refusal) = refusal {
+                    *self.refusal.lock().expect("not poisoned") = Some(refusal);
+                }
+            }
+            AssistantEvent::Start {
+                response_id: None, ..
+            } => {}
+            _ if !self.accepted => self.acknowledge(),
+            _ => {}
+        }
+    }
+
     async fn next(mut self) -> Option<(AssistantEvent, Self)> {
         loop {
             if let Some(event) = self.pending.next() {
+                self.published(&event);
                 return Some((event, self));
             }
             if self.turn.is_finished() {
@@ -54,7 +99,11 @@ where
                 Ok(Ok(None)) => self.turn.eof(),
                 Ok(Err(err)) => self.turn.transport_error(&err.to_string()),
             };
-            if events.iter().any(progress) {
+            let acknowledged = !self.accepted && self.turn.parser.accepted();
+            if acknowledged {
+                self.acknowledge();
+            }
+            if acknowledged || events.iter().any(progress) {
                 self.remaining = self.turn.limits.progress_timeout;
                 self.first = false;
             } else {
@@ -268,32 +317,11 @@ where
             turn,
             pending: Vec::new().into_iter(),
             first: true,
+            accepted: false,
+            budget,
+            refusal: last_refusal,
         };
         let s = stream::unfold(reader, Reader::next);
-        let mut accepted = false;
-        let s = s.inspect(move |event| match event {
-            AssistantEvent::Done { .. } => {
-                budget.current(|attempt| attempt.delivery = Delivery::Completed)
-            }
-            AssistantEvent::Error { class, .. } => budget.current(|attempt| {
-                attempt.class = Some(*class);
-                attempt.delivery = if accepted {
-                    Delivery::Accepted
-                } else if *class == Class::Fatal {
-                    Delivery::Ambiguous
-                } else {
-                    Delivery::Rejected
-                };
-            }),
-            AssistantEvent::Start {
-                response_id: None, ..
-            } => {}
-            _ if !accepted => {
-                accepted = true;
-                budget.current(|attempt| attempt.delivery = Delivery::Accepted);
-            }
-            _ => {}
-        });
         Box::pin(s) as BoxStream<'static, AssistantEvent>
     };
 

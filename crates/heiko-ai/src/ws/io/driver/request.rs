@@ -375,13 +375,8 @@ impl Request {
         context: &mut Effects,
         frame: &Value,
     ) -> Outcome<State> {
-        if !attempt.output_reported
-            && (frame["type"] == "response.created"
-                || frame.pointer("/response/id").is_some_and(Value::is_string)
-                || frame
-                    .pointer("/response/usage")
-                    .is_some_and(Value::is_object))
-        {
+        let events = attempt.processor.push(frame);
+        if !attempt.output_reported && attempt.processor.accepted() {
             // The provider acknowledged this creation. A later error may
             // not be treated as a pre-dispatch rejection.
             attempt.output_reported = true;
@@ -389,7 +384,7 @@ impl Request {
                 .current(|record| record.delivery = Delivery::Accepted);
             context.lane.push(lane::Event::Output);
         }
-        for event in attempt.processor.push(frame) {
+        for event in events {
             if let AssistantEvent::Error { usage, .. }
             | AssistantEvent::Done { usage, .. } = &event
                 && let Err(reason) = self.events.flush(&mut context.pending)

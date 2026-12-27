@@ -13,24 +13,20 @@ use serde_json::Value;
 
 use super::{AccountId, OpenRouterAuth, with_attribution};
 use crate::{
-    event::AssistantEvent,
     http::{self, Dialer, Tls},
     llm::{Llm, LlmError, LlmSession},
-    message::{Message, Timestamp},
+    message::Message,
     refusal::Refusal,
     responses::{
         input::{InputCache, to_input},
         request::{Settings, Wire, fields_on},
-        stream::StreamProcessor,
     },
     retry::{Class, Recovery},
     sse::{
-        JsonEvents,
         Payload,
         Source,
         SseLimits,
         SseLlmSession,
-        SseParser,
         SseTurn,
         classify_common_http_error,
         drive_sse_with_client,
@@ -146,73 +142,7 @@ fn payload(
     }
 }
 
-/// Incremental SSE parser for OpenRouter's OpenAI-compatible Responses API
-/// stream, delegating byte framing to the shared decoder and frame-to-
-/// [`AssistantEvent`] grammar to [`StreamProcessor`].
-pub struct SseResponsesParser {
-    processor: StreamProcessor,
-    decoder: JsonEvents,
-}
-
-impl SseResponsesParser {
-    pub fn new(model: impl Into<String>, timestamp: Timestamp) -> Self {
-        Self {
-            processor: StreamProcessor::new(model.into(), timestamp),
-            decoder: JsonEvents::new(),
-        }
-    }
-
-    pub fn push(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
-        let mut out = Vec::new();
-        while !self.processor.is_finished() {
-            match self.decoder.next(&mut bytes) {
-                Ok(Some(frame))
-                    if frame.get("type").is_some_and(Value::is_string) =>
-                {
-                    out.extend(self.processor.push(&frame));
-                }
-                Ok(Some(_)) => out.extend(
-                    self.processor.fail("Missing Responses event type"),
-                ),
-                Ok(None) => break,
-                Err(reason) => out.extend(self.processor.fail(reason)),
-            }
-        }
-        out
-    }
-
-    pub fn finish(&mut self) -> Vec<AssistantEvent> {
-        self.finish_with_error(None)
-    }
-
-    pub fn finish_with_error(
-        &mut self,
-        transport_error: Option<&str>,
-    ) -> Vec<AssistantEvent> {
-        match transport_error {
-            Some(err) => self
-                .processor
-                .fail(format!("OpenRouter stream error: {err}")),
-            None => self
-                .processor
-                .fail("OpenRouter stream closed before response.completed"),
-        }
-    }
-}
-
-impl SseParser for SseResponsesParser {
-    fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
-        Self::push(self, bytes)
-    }
-
-    fn finish(&mut self) -> Vec<AssistantEvent> {
-        Self::finish(self)
-    }
-
-    fn finish_with_error(&mut self, error: &str) -> Vec<AssistantEvent> {
-        Self::finish_with_error(self, Some(error))
-    }
-}
+pub use crate::responses::sse::SseResponsesParser;
 
 /// Classifies a non-2xx HTTP response from OpenRouter into a retry [`Class`],
 /// user-readable message, and optional [`Refusal`].

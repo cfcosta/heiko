@@ -251,6 +251,12 @@ impl StreamProcessor {
         let Some(frame_type) = frame.get("type").and_then(Value::as_str) else {
             return events;
         };
+        // Even an unfamiliar progress frame can acknowledge a generation.
+        // Keep it out of the event grammar while forbidding replay.
+        self.accepted |= frame_type == "response.created"
+            || frame.get("response").is_some_and(|response| {
+                response["id"].is_string() || response["usage"].is_object()
+            });
         // A frame heiko-ai does not know (`codex.response.metadata`, which can
         // come before `response.created`) is skipped, and does not start
         // the stream: `Start` waits for a frame that carries the
@@ -259,7 +265,6 @@ impl StreamProcessor {
             return events;
         }
         if frame_type == "response.created" {
-            self.accepted = true;
             self.response_id =
                 response_field_str(frame, "id").map(str::to_owned);
         }
@@ -327,6 +332,11 @@ impl StreamProcessor {
         self.phase.is_finished()
     }
 
+    /// The server has identified, billed or begun emitting a generation.
+    pub(crate) fn accepted(&self) -> bool {
+        self.accepted || self.next_index > 0
+    }
+
     /// The response id, once known. Reliable after a successful
     /// `response.completed` (for the next turn's continuation); it may
     /// also be set earlier, from `response.created`.
@@ -366,11 +376,7 @@ impl StreamProcessor {
     ) {
         // A provider error code cannot make already visible work safe to
         // repeat. Only an explicit rejection before acceptance may retry.
-        let class = if self.next_index > 0 || self.accepted {
-            Class::Fatal
-        } else {
-            class
-        };
+        let class = if self.accepted() { Class::Fatal } else { class };
         self.step(Step::Terminal, events);
         events.push(AssistantEvent::Error {
             reason: ErrorReason::Error,
@@ -768,10 +774,6 @@ impl StreamProcessor {
         events: &mut Vec<AssistantEvent>,
     ) {
         let response = frame.get("response");
-        // A failed generation may carry an id or billed usage even when
-        // the server omitted its response.created event.
-        self.accepted |= response
-            .is_some_and(|r| r["id"].is_string() || r["usage"].is_object());
         let error = response.and_then(|r| r.get("error"));
         self.error_code = error
             .and_then(|e| e.get("code"))
@@ -845,7 +847,12 @@ impl StreamProcessor {
         } else {
             format!("Error Code {code_text}: {message}")
         };
-        self.emit_error(message, Usage::default(), class, events);
+        let usage = frame
+            .get("response")
+            .and_then(|response| response.get("usage"))
+            .map(parse_usage)
+            .unwrap_or_default();
+        self.emit_error(message, usage, class, events);
     }
 }
 

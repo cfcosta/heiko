@@ -266,6 +266,20 @@ impl JsonEvents {
 /// Provider-specific SSE byte-to-[`AssistantEvent`] parser plugged into
 /// [`SseTurn`].
 pub trait SseParser: Send + 'static {
+    /// An acknowledgement can arrive without a public event or id.
+    fn accepted(&self) -> bool {
+        false
+    }
+
+    /// Provider diagnostics from an in-band failure on a 2xx stream.
+    fn error_code(&self) -> Option<&str> {
+        None
+    }
+
+    fn take_refusal(&mut self) -> Option<Refusal> {
+        None
+    }
+
     fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent>;
     fn finish(&mut self) -> Vec<AssistantEvent>;
     fn finish_with_error(&mut self, error: &str) -> Vec<AssistantEvent>;

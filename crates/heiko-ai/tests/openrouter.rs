@@ -635,3 +635,60 @@ async fn openrouter_posts_the_complete_current_history_after_rewrites() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_response_acknowledgement_blocks_replay_even_without_output() {
+    let cases = [
+        (
+            r#"{"type":"error","code":"server_error","response":{"usage":{"input_tokens":17}}}"#,
+            17,
+        ),
+        (
+            r#"{"type":"response.failed","response":{"error":{"code":"server_error"},"usage":{"input_tokens":2}}}"#,
+            2,
+        ),
+        (
+            r#"{"type":"response.created","response":{}}
+
+data: {"type":"error","code":"server_error"}"#,
+            0,
+        ),
+        (
+            r#"{"type":"response.in_progress","response":{"id":"accepted"}}
+
+data: {"type":"error","code":"server_error"}"#,
+            0,
+        ),
+    ];
+    let (port, recorded) = spawn_mock_server(
+        cases
+            .iter()
+            .map(|(body, _)| MockReply::sse(format!("data: {body}\n\n")))
+            .collect(),
+    )
+    .await;
+    let (_dir, client) = local_client(port).await;
+    let mut session = client.open(sample_settings("model")).await.unwrap();
+    for (body, billed) in cases {
+        let budget = AttemptBudget::default();
+        let events: Vec<_> = session
+            .respond_with(&[user_msg("hello", 1)], 2, &budget)
+            .collect()
+            .await;
+        let [
+            AssistantEvent::Start { .. },
+            AssistantEvent::Error { class, usage, .. },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(*class, Class::Fatal, "{body}");
+        assert_eq!(usage.input, billed, "{body}");
+        let attempt = &budget.history()[0];
+        assert_eq!(attempt.delivery, Delivery::Accepted, "{body}");
+        assert_eq!(attempt.code.as_deref(), Some("server_error"));
+        assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+        assert!(!budget.can_repair());
+    }
+    assert_eq!(recorded.lock().unwrap().len(), cases.len());
+}

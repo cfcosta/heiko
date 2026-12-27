@@ -2,4 +2,5 @@
 
 pub mod input;
 pub mod request;
+pub(crate) mod sse;
 pub mod stream;
