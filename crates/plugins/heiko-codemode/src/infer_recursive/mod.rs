@@ -320,7 +320,7 @@ impl SingleOutcome {
 /// Shared start/observe/finalize lifecycle for leaf and recursive inference
 /// traces.
 struct TraceSession {
-    trace_id: String,
+    trace_id: uuid::Uuid,
     output_limit: bool,
     model: String,
     reasoning: Option<ReasoningEffort>,
@@ -348,12 +348,12 @@ impl TraceSession {
         plugin: &PluginCtx,
         updates: &ToolUpdates,
     ) -> Result<Self, Box<SingleOutcome>> {
-        let trace_id = uuid::Uuid::now_v7().to_string();
+        let trace_id = uuid::Uuid::now_v7();
         let output_limit = plugin.supports_output_token_limit();
         let model = engine.resolve_model(request, effective_depth);
         let reasoning = request.effort.or(engine.reasoning);
         let started = inference_trace::Record::Started {
-            trace_id: trace_id.clone(),
+            trace_id: trace_id.to_string(),
             owner: plugin.run.clone(),
             task: request.task.clone(),
             context: request.context.clone(),
@@ -364,7 +364,7 @@ impl TraceSession {
         };
         if let Err(error) = publish_inference(plugin, started).await {
             return Err(Box::new(SingleOutcome::failed(
-                trace_id.clone(),
+                trace_id.to_string(),
                 format!(
                     "inference trace {trace_id} could not start: {error}; no provider attempt was made"
                 ),
@@ -377,7 +377,7 @@ impl TraceSession {
         let observer = InferObserver {
             budget: engine.budget.clone(),
             plugin: plugin.clone(),
-            trace_id: trace_id.clone(),
+            trace_id: trace_id.to_string(),
             next_attempt: AtomicU32::new(1),
             attempts: attempts.clone(),
             reservations: reservations.clone(),
@@ -424,7 +424,7 @@ impl TraceSession {
         // The trace record stores only this trace's own attempts' usage so
         // `restore_budget` sums parent + child traces without double counting.
         let finished = inference_trace::Record::Finished {
-            trace_id: self.trace_id.clone(),
+            trace_id: self.trace_id.to_string(),
             owner: plugin.run.clone(),
             complete: own_complete,
             selected: error.is_none().then(|| value.clone()),
@@ -440,7 +440,7 @@ impl TraceSession {
                 self.trace_id
             );
             return Err(Box::new(SingleOutcome::failed_with_usage(
-                self.trace_id,
+                self.trace_id.to_string(),
                 own_reported,
                 msg,
                 self.output_limit,
@@ -449,7 +449,7 @@ impl TraceSession {
         }
         self.completion.terminal_stored = true;
         Ok(TraceFinalized {
-            trace_id: self.trace_id,
+            trace_id: self.trace_id.to_string(),
             output_limit: self.output_limit,
             value,
             error,
@@ -531,13 +531,18 @@ impl InferEngine {
         })
     }
 
-    async fn mirror_crew(&self, trace_id: &str, transcript: &[Message]) {
-        if let Some(dir) = &self.workspace_dir {
-            let _ = heiko_agent::context_mirror::write_crew_mirror(
-                dir, trace_id, transcript,
-            )
-            .await;
-        }
+    async fn mirror_crew(
+        &self,
+        trace: uuid::Uuid,
+        transcript: &[Message],
+    ) -> Option<String> {
+        heiko_agent::context_mirror::write_crew_mirror(
+            self.workspace_dir.as_deref()?,
+            trace,
+            transcript,
+        )
+        .await
+        .ok()
     }
 
     async fn execute_leaf(
@@ -686,14 +691,8 @@ impl InferEngine {
             content: UserContent::Text(recursive_input_text(&request)),
             timestamp: plugin.now(),
         })];
-        let crew_mirror = self.workspace_dir.as_ref().map(|_| {
-            format!(
-                "{}/{}/context.md",
-                heiko_agent::context_mirror::CREW_DIR_REL_PATH,
-                session.trace_id
-            )
-        });
-        self.mirror_crew(&session.trace_id, &transcript).await;
+        let mut crew_mirror =
+            self.mirror_crew(session.trace_id, &transcript).await;
         let mut local_store = crate::store::Snapshot::from([(
             "context".into(),
             crate::store::Stored::Inline(request.context.clone()),
@@ -767,7 +766,8 @@ impl InferEngine {
                         timestamp: plugin.now(),
                     }));
                 }
-                self.mirror_crew(&session.trace_id, &transcript).await;
+                crew_mirror =
+                    self.mirror_crew(session.trace_id, &transcript).await;
                 continue;
             }
 
@@ -784,7 +784,8 @@ impl InferEngine {
             match decoded {
                 Ok(value) => {
                     turn_result = Ok(value);
-                    self.mirror_crew(&session.trace_id, &transcript).await;
+                    crew_mirror =
+                        self.mirror_crew(session.trace_id, &transcript).await;
                     break;
                 }
                 Err(decode_error)
@@ -807,7 +808,8 @@ impl InferEngine {
                         content: UserContent::Text(feedback),
                         timestamp: plugin.now(),
                     }));
-                    self.mirror_crew(&session.trace_id, &transcript).await;
+                    crew_mirror =
+                        self.mirror_crew(session.trace_id, &transcript).await;
                     continue;
                 }
                 Err(decode_error) => {
@@ -821,7 +823,8 @@ impl InferEngine {
                     } else {
                         Err(decode_error)
                     };
-                    self.mirror_crew(&session.trace_id, &transcript).await;
+                    crew_mirror =
+                        self.mirror_crew(session.trace_id, &transcript).await;
                     break;
                 }
             }

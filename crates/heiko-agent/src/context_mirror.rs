@@ -40,24 +40,6 @@ pub const PLUGIN_NAME: &str = "heiko-context-mirror";
 /// Relative path of the editable context mirror inside a run's working dir.
 pub const MIRROR_REL_PATH: &str = ".heiko/context.md";
 
-/// Relative directory under a parent run's working dir where spawned
-/// sub-agents mirror their live context read-only (`.heiko/crew/<id>/context.md`).
-pub const CREW_DIR_REL_PATH: &str = ".heiko/crew";
-
-/// Returns the live read-only crew mirror path for a sub-agent run inside its
-/// parent's workspace: `<parent_workspace>/.heiko/crew/<run_id>/context.md`.
-pub fn crew_mirror_path(
-    parent_workspace: impl AsRef<Path>,
-    run_id: &str,
-) -> PathBuf {
-    let safe_id = run_id.replace(['/', '\\'], "_");
-    parent_workspace
-        .as_ref()
-        .join(CREW_DIR_REL_PATH)
-        .join(safe_id)
-        .join("context.md")
-}
-
 const TURN_PREFIX: &str = "[[CTX_TURN ";
 const TOOL_CALL_PREFIX: &str = "[[CTX_TOOL_CALL ";
 const TOOL_CALL_END: &str = "[[/CTX_TOOL_CALL]]";
@@ -146,13 +128,9 @@ pub enum SyncOutcome {
     RolledBack(MirrorError),
 }
 
-/// Manages `.heiko/context.md` for a single run, with an optional secondary
-/// live read-only crew mirror (`.heiko/crew/<id>/context.md` in a parent
-/// workspace).
-#[derive(Debug, Clone)]
+/// Manages the readable transcript in a single session.\n#[derive(Debug, Clone)]
 pub struct ContextMirror {
     path: PathBuf,
-    crew_mirror_path: Option<PathBuf>,
     last_written: Option<String>,
 }
 
@@ -161,17 +139,8 @@ impl ContextMirror {
     pub fn new(working_dir: impl AsRef<Path>) -> Self {
         Self {
             path: working_dir.as_ref().join(MIRROR_REL_PATH),
-            crew_mirror_path: None,
             last_written: None,
         }
-    }
-
-    /// Configures a secondary live read-only mirror path (e.g.
-    /// `<parent_workspace>/.heiko/crew/<run_id>/context.md`) that receives
-    /// every snapshot written to `.heiko/context.md`.
-    pub fn with_crew_mirror_path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.crew_mirror_path = Some(path.into());
-        self
     }
 
     /// Full path to `.heiko/context.md`.
@@ -179,22 +148,13 @@ impl ContextMirror {
         &self.path
     }
 
-    /// Optional secondary crew mirror path, if configured.
-    pub fn crew_mirror_path(&self) -> Option<&Path> {
-        self.crew_mirror_path.as_deref()
-    }
-
-    /// Writes `transcript` to `.heiko/context.md` (and to the secondary crew
-    /// mirror, if configured) and records the snapshot.
+    /// Write a snapshot of the session's live context.
     pub async fn write(
         &mut self,
         transcript: &[Message],
     ) -> Result<(), MirrorError> {
         let rendered = render_transcript(transcript);
         write_mirror_file(&self.path, &rendered).await?;
-        if let Some(crew_path) = &self.crew_mirror_path {
-            write_mirror_file(crew_path, &rendered).await?;
-        }
         self.last_written = Some(rendered);
         Ok(())
     }
@@ -292,29 +252,24 @@ impl ContextMirror {
     }
 }
 
-/// Renders `messages` and writes a read-only CLM crew mirror at
-/// `<parent_workspace>/.heiko/crew/<run_id>/context.md`.
+/// A recursive inference can publish its own readable transcript. Only
+/// a successful write produces a relative path to return to the caller.
 pub async fn write_crew_mirror(
-    parent_workspace: impl AsRef<Path>,
-    run_id: &str,
+    workspace: &Path,
+    trace: uuid::Uuid,
     messages: &[Message],
-) -> Result<PathBuf, MirrorError> {
-    let path = crew_mirror_path(parent_workspace, run_id);
-    let rendered = render_transcript(messages);
-    write_mirror_file(&path, &rendered).await?;
-    Ok(path)
+) -> Result<String, MirrorError> {
+    let relative = format!(".heiko/crew/{trace}/context.md");
+    write_mirror_file(&workspace.join(&relative), &render_transcript(messages))
+        .await?;
+    Ok(relative)
 }
 
 async fn write_mirror_file(
     path: &Path,
     content: &str,
 ) -> Result<(), MirrorError> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| MirrorError::Io(e.to_string()))?;
-    }
-    tokio::fs::write(path, content)
+    heiko_ai::files::write_private_async(path, content.as_bytes())
         .await
         .map_err(|e| MirrorError::Io(e.to_string()))
 }
@@ -1785,40 +1740,25 @@ mod tests {
     }
 
     #[test]
-    fn crew_mirror_receives_live_snapshots_and_ignores_external_edits() {
+    fn recursive_mirrors_report_only_written_trace_paths() {
         heiko_testing::block_on(async {
-            let child_dir = tempfile::tempdir().unwrap();
-            let parent_dir = tempfile::tempdir().unwrap();
-            let crew_path = crew_mirror_path(parent_dir.path(), "run-42");
-            let mut mirror = ContextMirror::new(child_dir.path())
-                .with_crew_mirror_path(crew_path.clone());
-            assert_eq!(mirror.crew_mirror_path(), Some(crew_path.as_path()));
-
-            let base = vec![user("hello from sub-agent", 1)];
-            mirror.write(&base).await.unwrap();
-
-            let primary =
-                tokio::fs::read_to_string(mirror.path()).await.unwrap();
-            let crew = tokio::fs::read_to_string(&crew_path).await.unwrap();
-            assert_eq!(primary, crew);
-            assert!(crew.contains("hello from sub-agent"));
-
-            // Editing the read-only crew mirror must not trigger a rewrite.
-            tokio::fs::write(&crew_path, "tampered").await.unwrap();
-            assert_eq!(
-                mirror.sync_if_modified(&base, &[]).await,
-                SyncOutcome::Unchanged
+            let workspace = tempfile::tempdir().unwrap();
+            let trace = uuid::Uuid::now_v7();
+            let base = vec![user("hello", 1)];
+            let relative = write_crew_mirror(workspace.path(), trace, &base)
+                .await
+                .unwrap();
+            let path = workspace.path().join(&relative);
+            assert_eq!(relative, format!(".heiko/crew/{trace}/context.md"));
+            let first = tokio::fs::read_to_string(&path).await.unwrap();
+            assert_eq!(first, render_transcript(&base));
+            tokio::fs::remove_file(&path).await.unwrap();
+            tokio::fs::create_dir(&path).await.unwrap();
+            assert!(
+                write_crew_mirror(workspace.path(), trace, &base)
+                    .await
+                    .is_err()
             );
-
-            // Next write refreshes both mirrors.
-            let next = vec![
-                user("hello from sub-agent", 1),
-                assistant_text("progress update", 2),
-            ];
-            mirror.write(&next).await.unwrap();
-            let crew_after =
-                tokio::fs::read_to_string(&crew_path).await.unwrap();
-            assert!(crew_after.contains("progress update"));
         });
     }
 

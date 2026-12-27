@@ -210,38 +210,6 @@ fn malformed_mirror_edit_rolls_back_cleanly_and_emits_diagnostic() {
 }
 
 #[test]
-fn crew_mirror_dir_mirrors_live_context_into_parent_workspace() {
-    block_on(async {
-        let parent_dir = tempfile::tempdir().unwrap();
-        let child_dir = tempfile::tempdir().unwrap();
-        let store = memory_store().await;
-
-        let llm = ScriptedModel::new().turn(|t| t.text("sub-agent finished"));
-        let agent = Agent::new(llm)
-            .context_mirror_dir(child_dir.path())
-            .crew_mirror_dir(parent_dir.path());
-
-        let (_events, outcome) =
-            run_to_end(&agent, &store, "inspect module A").await;
-        assert_eq!(outcome.stop, StopReason::Stop);
-
-        let own =
-            std::fs::read_to_string(child_dir.path().join(MIRROR_REL_PATH))
-                .unwrap();
-        let crew = std::fs::read_to_string(
-            heiko_agent::context_mirror::crew_mirror_path(
-                parent_dir.path(),
-                &outcome.run.0,
-            ),
-        )
-        .unwrap();
-        assert_eq!(own, crew);
-        assert!(crew.contains("inspect module A"));
-        assert!(crew.contains("sub-agent finished"));
-    });
-}
-
-#[test]
 fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
     block_on(async {
         let work_dir = tempfile::tempdir().unwrap();

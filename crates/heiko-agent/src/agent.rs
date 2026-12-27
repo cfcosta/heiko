@@ -320,7 +320,6 @@ struct AgentInner {
     context_window: Option<u64>,
     working_dir: Option<std::path::PathBuf>,
     context_mirror_dir: Option<std::path::PathBuf>,
-    crew_mirror_dir: Option<std::path::PathBuf>,
     instructions: Option<String>,
     reasoning: Option<ReasoningEffort>,
     speed: Speed,
@@ -374,7 +373,6 @@ impl Agent {
             context_window: None,
             working_dir: None,
             context_mirror_dir: None,
-            crew_mirror_dir: None,
             instructions: None,
             reasoning: None,
             speed: Speed::Standard,
@@ -450,17 +448,6 @@ impl Agent {
     ) -> Self {
         let dir = dir.into();
         self.with(|a| a.context_mirror_dir = Some(dir))
-    }
-
-    /// Also mirrors this run's live context read-only into
-    /// `<parent_dir>/.heiko/crew/<run_id>/context.md` alongside its own
-    /// `.heiko/context.md`.
-    pub fn crew_mirror_dir(
-        self,
-        parent_dir: impl Into<std::path::PathBuf>,
-    ) -> Self {
-        let parent_dir = parent_dir.into();
-        self.with(|a| a.crew_mirror_dir = Some(parent_dir))
     }
 
     pub fn tool(self, tool: impl AgentTool) -> Self {
@@ -1590,15 +1577,11 @@ async fn run_task(
         idle: false,
         turns_before,
         context_window: agent.0.context_window,
-        context_mirror: agent.0.context_mirror_dir.as_deref().map(|dir| {
-            let mirror = crate::context_mirror::ContextMirror::new(dir);
-            match agent.0.crew_mirror_dir.as_deref() {
-                Some(parent_dir) => mirror.with_crew_mirror_path(
-                    crate::context_mirror::crew_mirror_path(parent_dir, &id.0),
-                ),
-                None => mirror,
-            }
-        }),
+        context_mirror: agent
+            .0
+            .context_mirror_dir
+            .as_deref()
+            .map(|dir| crate::context_mirror::ContextMirror::new(dir)),
         symbolic_io: agent.0.symbolic_io.clone(),
         context_blocks,
     };
