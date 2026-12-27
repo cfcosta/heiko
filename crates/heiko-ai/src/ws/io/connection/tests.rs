@@ -207,3 +207,21 @@ fn refused_upgrades_preserve_the_longest_retry_hint() {
         assert_eq!(refusal.status, Some(503));
     });
 }
+
+#[test]
+fn local_validation_errors_end_the_attempt_without_exposing_secrets() {
+    for kind in [
+        io::ErrorKind::InvalidInput,
+        io::ErrorKind::InvalidData,
+        io::ErrorKind::Unsupported,
+        io::ErrorKind::PermissionDenied,
+    ] {
+        let refusal = connect_refusal(&io::Error::new(kind, "secret material"))
+            .expect("invalid URL, credential or TLS data is permanent");
+        assert_eq!(refusal.class(), crate::retry::Class::Fatal);
+        assert!(!format!("{refusal:?}").contains("secret material"));
+    }
+    for kind in [io::ErrorKind::ConnectionRefused, io::ErrorKind::TimedOut] {
+        assert_eq!(connect_refusal(&io::Error::from(kind)), None);
+    }
+}

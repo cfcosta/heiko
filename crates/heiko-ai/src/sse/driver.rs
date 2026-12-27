@@ -225,13 +225,7 @@ where
                         Class::Fatal
                     } else {
                         attempt.delivery = Delivery::Rejected;
-                        match error.kind() {
-                            std::io::ErrorKind::InvalidInput
-                            | std::io::ErrorKind::InvalidData
-                            | std::io::ErrorKind::PermissionDenied
-                            | std::io::ErrorKind::Unsupported => Class::Fatal,
-                            _ => Class::Retryable,
-                        }
+                        crate::retry::connect_recovery(error.kind()).class()
                     };
                     attempt.class = Some(class);
                     class

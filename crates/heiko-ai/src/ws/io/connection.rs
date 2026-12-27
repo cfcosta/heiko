@@ -382,8 +382,26 @@ fn decode(
 /// A connect failure the sign-in explained; `None` for a plain network
 /// failure.
 fn connect_refusal(error: &io::Error) -> Option<Refusal> {
-    let chatgpt = error.get_ref()?.downcast_ref::<ChatGptError>()?;
-    Refusal::from_chatgpt(chatgpt)
+    if let Some(chatgpt) = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ChatGptError>())
+    {
+        return Refusal::from_chatgpt(chatgpt);
+    }
+    let recovery = crate::retry::connect_recovery(error.kind());
+    (recovery == crate::retry::Recovery::FixClient).then(|| {
+        Refusal::new(
+            recovery,
+            None,
+            None,
+            None,
+            String::new(),
+            format!(
+                "WebSocket connection rejected before upgrade ({})",
+                error.kind()
+            ),
+        )
+    })
 }
 
 /// The refusal of an upgrade answered with an HTTP status instead of 101.

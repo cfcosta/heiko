@@ -605,15 +605,26 @@ impl<D: Dialer> ChatGpt<D> {
         &self,
         account: &AccountId,
     ) -> Result<String, ChatGptError> {
+        Ok(self.current_token(account).await?.0)
+    }
+
+    // Authorization must come from the same credential snapshot as the
+    // token, even when another process signs in or refreshes concurrently.
+    async fn current_token(
+        &self,
+        account: &AccountId,
+    ) -> Result<(String, PlanUsage), ChatGptError> {
         let saved = self.inner.store.load_async(account).await?;
         let credentials = if saved.needs_refresh(self.now()) {
             self.refresh_as_needed(account, false).await?
         } else {
             saved
         };
-        credentials
+        let usage = credentials.plan_usage();
+        let token = credentials
             .access_token
-            .ok_or(ChatGptError::SignInRequired { reason: None })
+            .ok_or(ChatGptError::SignInRequired { reason: None })?;
+        Ok((token, usage))
     }
 
     /// [`Self::access_token`], for inference: fails with
@@ -623,8 +634,8 @@ impl<D: Dialer> ChatGpt<D> {
         &self,
         account: &AccountId,
     ) -> Result<String, ChatGptError> {
-        let token = self.access_token(account).await?;
-        match self.inner.store.load_async(account).await?.plan_usage() {
+        let (token, usage) = self.current_token(account).await?;
+        match usage {
             PlanUsage::Enabled => Ok(token),
             PlanUsage::Disabled => Err(ChatGptError::PlanUsageDisabled),
         }

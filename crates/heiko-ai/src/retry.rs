@@ -142,6 +142,19 @@ pub enum Recovery {
     FixClient,
 }
 
+/// Only for failures known to precede dispatch. Reconnecting cannot
+/// repair a malformed target, an invalid certificate or a local denial.
+pub(crate) fn connect_recovery(kind: std::io::ErrorKind) -> Recovery {
+    use std::io::ErrorKind;
+    match kind {
+        ErrorKind::InvalidInput
+        | ErrorKind::InvalidData
+        | ErrorKind::PermissionDenied
+        | ErrorKind::Unsupported => Recovery::FixClient,
+        _ => Recovery::RetryLater,
+    }
+}
+
 impl Recovery {
     /// The recovery for an error `code` OpenAI documents for plan usage,
     /// as a Responses error object or a `response.failed` event carries
