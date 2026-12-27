@@ -259,9 +259,7 @@ impl Runner {
         let started = Instant::now();
         self.emit(RunEvent::RunStart {
             run: self.run.clone(),
-            parent: None,
             agent: self.agent.clone(),
-            call: None,
         })
         .await;
         let mut own = Usage::default();

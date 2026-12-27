@@ -831,14 +831,12 @@ impl RuneShellState {
 
     /// Applies one streamed [`RunEvent`] to the underlying
     /// [`HeadlessWorkspace`], returning what applying it derived for phones.
-    /// A `close_run` it produces goes to the host, as `heiko serve` sends it.
     pub fn apply_run_event(
         &mut self,
         event: &RunEvent,
         now_nanos: u64,
     ) -> Vec<HostUpdate> {
         let applied = self.lock_workspace().apply_streamed(event, now_nanos);
-        self.pending_workspace_events.extend(applied.close_run);
         self.apply_steering_event(event);
         self.reconcile_workspace();
         applied.mirror_updates

@@ -1731,7 +1731,6 @@ impl Host {
                     if !ended_sent {
                         let _ = events.send(RunEvent::RunEnd {
                             run: id.clone(),
-                            parent: None,
                             stop: heiko_agent::event::StopReason::Error(
                                 error.to_string(),
                             ),

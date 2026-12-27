@@ -2324,7 +2324,6 @@ mod tests {
         let deltas = [
             HostUpdate::Event(RunEvent::TextDelta {
                 run: run_id.clone(),
-                parent: None,
                 delta: "streamed offline answer".into(),
             }),
             HostUpdate::Titled {
@@ -2333,7 +2332,6 @@ mod tests {
             },
             HostUpdate::Event(RunEvent::RunEnd {
                 run: run_id.clone(),
-                parent: None,
                 stop: StopReason::Stop,
                 cost: 0.02,
             }),

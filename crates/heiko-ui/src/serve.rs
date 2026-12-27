@@ -138,12 +138,9 @@ impl HeadlessState {
         self.clock.as_ref().map_or_else(now_nanos, |f| f())
     }
 
-    fn apply_update_inner(
-        &mut self,
-        update: &HostUpdate,
-    ) -> Option<WorkspaceEvent> {
+    pub fn apply(&mut self, update: &HostUpdate) {
         let now = self.now();
-        let (feeds, close_run) = self.reactor.apply_update(
+        let feeds = self.reactor.apply_update(
             &mut self.synced,
             &mut self.flows,
             &mut self.hlc,
@@ -153,15 +150,11 @@ impl HeadlessState {
         for feed in feeds {
             self.send_feed(feed);
         }
-        close_run
     }
 
-    fn apply_event_inner(
-        &mut self,
-        event: &RunEvent,
-    ) -> Option<WorkspaceEvent> {
+    pub fn apply_streamed(&mut self, event: &RunEvent) {
         let now = self.now();
-        let (feeds, close_run) = self.reactor.apply_event(
+        let feeds = self.reactor.apply_event(
             &mut self.synced,
             &mut self.flows,
             &mut self.hlc,
@@ -171,19 +164,7 @@ impl HeadlessState {
         for feed in feeds {
             self.send_feed(feed);
         }
-        close_run
     }
-
-    /// Applies one [`HostUpdate`] to the headless replicated state.
-    pub fn apply(&mut self, update: &HostUpdate) {
-        let _ = self.apply_update_inner(update);
-    }
-
-    /// Applies one streamed agent [`RunEvent`] to the matching [`RunView`].
-    pub fn apply_streamed(&mut self, event: &RunEvent) {
-        let _ = self.apply_event_inner(event);
-    }
-
     #[cfg(test)]
     fn root_digests(
         &mut self,
@@ -945,7 +926,6 @@ mod tests {
         ws_feeds: SentFeeds,
         headless: HeadlessState,
         shared_now: Arc<std::sync::atomic::AtomicU64>,
-        ws_closes: Vec<WorkspaceEvent>,
         headless_feeds: Arc<std::sync::Mutex<SentFeeds>>,
     }
 
@@ -990,7 +970,6 @@ mod tests {
                 ws_feeds: Vec::new(),
                 headless,
                 shared_now,
-                ws_closes: Vec::new(),
                 headless_feeds,
             }
         }
@@ -1000,10 +979,9 @@ mod tests {
 
             let now =
                 self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
-            self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
-            let hl_close = self.headless.apply_update_inner(&update);
+            self.headless.apply(&update);
             let (feeds, events) = crate::host::attach::apply_and_publish(
                 &mut self.ws,
                 &mut self.ws_mirror,
@@ -1014,13 +992,12 @@ mod tests {
                 .into_iter()
                 .map(|f| (f.body, f.transient, f.target))
                 .collect();
-            for ev in events {
-                if matches!(ev, WorkspaceEvent::CloseRun { .. }) {
-                    self.ws_closes.push(ev);
-                }
-            }
 
-            self.assert_parity(label, hl_close);
+            assert!(
+                events.is_empty(),
+                "{label} produced workspace events: {events:?}"
+            );
+            self.assert_parity(label);
         }
 
         fn apply_streamed(&mut self, label: &str, event: RunEvent) {
@@ -1028,11 +1005,10 @@ mod tests {
 
             let now =
                 self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
-            self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
-            let hl_close = self.headless.apply_event_inner(&event);
-            let (feeds, close) = crate::host::attach::apply_and_publish_event(
+            self.headless.apply_streamed(&event);
+            let feeds = crate::host::attach::apply_and_publish_event(
                 &mut self.ws,
                 &self.ws_mirror,
                 &event,
@@ -1042,18 +1018,11 @@ mod tests {
                 .into_iter()
                 .map(|f| (f.body, f.transient, f.target))
                 .collect();
-            if let Some(ev) = close {
-                self.ws_closes.push(ev);
-            }
 
-            self.assert_parity(label, hl_close);
+            self.assert_parity(label);
         }
 
-        fn assert_parity(
-            &mut self,
-            label: &str,
-            hl_close: Option<WorkspaceEvent>,
-        ) {
+        fn assert_parity(&mut self, label: &str) {
             assert_eq!(
                 self.headless.synced(),
                 &self.ws.synced,
@@ -1063,11 +1032,6 @@ mod tests {
                 *self.headless_feeds.lock().unwrap(),
                 self.ws_feeds,
                 "{label}: frames sent to phones diverged"
-            );
-            let hl_closes: Vec<WorkspaceEvent> = hl_close.into_iter().collect();
-            assert_eq!(
-                hl_closes, self.ws_closes,
-                "{label}: CloseRun events diverged"
             );
             let hl_roots: Vec<(String, heiko_crdt::merkle::RootDigest)> = self
                 .headless
@@ -1102,7 +1066,6 @@ mod tests {
             &mut self,
             label: &str,
             run: &RunId,
-            parent: Option<RunId>,
             stop: heiko_agent::event::StopReason,
             cost: f64,
         ) {
@@ -1110,7 +1073,6 @@ mod tests {
                 label,
                 RunEvent::RunEnd {
                     run: run.clone(),
-                    parent,
                     stop,
                     cost,
                 },
@@ -1174,9 +1136,7 @@ mod tests {
         for ev in [
             RunEvent::RunStart {
                 run: main_id.clone(),
-                parent: None,
                 agent: "coder".into(),
-                call: None,
             },
             RunEvent::TurnStart {
                 run: main_id.clone(),
@@ -1188,7 +1148,6 @@ mod tests {
             },
             RunEvent::TextDelta {
                 run: main_id.clone(),
-                parent: None,
                 delta: "done turn 1".into(),
             },
             RunEvent::TurnEnd {
@@ -1198,7 +1157,6 @@ mod tests {
             },
             RunEvent::RunEnd {
                 run: main_id.clone(),
-                parent: None,
                 stop: StopReason::Stop,
                 cost: 0.01,
             },
@@ -1228,13 +1186,7 @@ mod tests {
                     other.repos = vec![r0.id.clone(), r1.id.clone()];
                     other.update(RunUpdate::User(format!("try {step}")));
                     h.add_run("other run", other);
-                    h.end_run(
-                        "other end",
-                        &other_id,
-                        None,
-                        StopReason::Stop,
-                        0.02,
-                    );
+                    h.end_run("other end", &other_id, StopReason::Stop, 0.02);
                     others.push(other_id);
                 }
                 // 1: History mixing live main + brand-new archived run.
@@ -1320,9 +1272,7 @@ mod tests {
                             "resumed start",
                             RunEvent::RunStart {
                                 run: main_id.clone(),
-                                parent: None,
                                 agent: "coder".into(),
-                                call: None,
                             },
                         );
                         h.apply_streamed(
@@ -1343,7 +1293,6 @@ mod tests {
                         h.end_run(
                             "resumed end",
                             &main_id,
-                            None,
                             StopReason::Stop,
                             0.01,
                         );
@@ -1367,7 +1316,6 @@ mod tests {
                         h.end_run(
                             "heiko turn end",
                             &main_id,
-                            None,
                             StopReason::Stop,
                             0.0,
                         );
@@ -1635,7 +1583,6 @@ mod tests {
             },
             RunEvent::TextDelta {
                 run: main.clone(),
-                parent: None,
                 delta: "turn 1 answer".into(),
             },
             RunEvent::TurnEnd {
@@ -1649,7 +1596,6 @@ mod tests {
             },
             RunEvent::TextDelta {
                 run: main.clone(),
-                parent: None,
                 delta: "turn 2 answer".into(),
             },
             RunEvent::TurnEnd {
@@ -1704,7 +1650,7 @@ mod tests {
         let mut cat = Catalog::default();
         cat.closed_runs.push(r1.clone());
         h.add_run("r1", RunView::new(r1.clone(), "first", "coder", "gpt-5"));
-        h.end_run("r1 end", &r1, None, StopReason::Stop, 0.0);
+        h.end_run("r1 end", &r1, StopReason::Stop, 0.0);
         h.add_run("r2", RunView::new(r2.clone(), "second", "coder", "gpt-5"));
         h.apply_update("catalog closes r1", HostUpdate::catalog(cat));
         assert!(h.is_closed(&r1));

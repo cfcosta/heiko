@@ -1104,9 +1104,7 @@ impl Script {
             millis,
             RunEvent::RunStart {
                 run: self.run.clone(),
-                parent: None,
                 agent: Arc::from(agent),
-                call: None,
             },
         );
     }
@@ -1116,7 +1114,6 @@ impl Script {
             millis,
             RunEvent::RunEnd {
                 run: self.run.clone(),
-                parent: None,
                 stop,
                 cost,
             },
@@ -1176,7 +1173,6 @@ impl Script {
                 if i == 0 { 300 } else { 45 },
                 RunEvent::TextDelta {
                     run: self.run.clone(),
-                    parent: None,
                     delta: chunk.concat(),
                 },
             );
@@ -1372,33 +1368,6 @@ impl Script {
     fn exec_fail(&mut self, ms: u64, id: &str, cmd: &str, output: ToolOutput) {
         self.start_tool(id, "exec_command", json!({ "cmd": cmd }));
         self.fail_tool(ms, id, output);
-    }
-
-    fn spawn_reviewer(&mut self, millis: u64) -> RunId {
-        let reviewer = RunId(Arc::from("retry-after/reviewer"));
-        self.start_tool(
-            "c_review",
-            "spawn",
-            json!({ "task": "Review the retry-after parser" }),
-        );
-        self.event(
-            millis,
-            RunEvent::RunStart {
-                run: reviewer.clone(),
-                parent: Some(self.run.clone()),
-                agent: Arc::from("reviewer"),
-                call: Some(Arc::from("c_review")),
-            },
-        );
-        self.end_tool(
-            millis,
-            "c_review",
-            ToolOutput {
-                details: Some(json!({ "run": "retry-after/reviewer" })),
-                ..ToolOutput::text("started")
-            },
-        );
-        reviewer
     }
 
     fn failed_ws_tests(&mut self, call_id: &str) {
@@ -2204,7 +2173,6 @@ pub fn script() -> Vec<Step> {
     );
 
     s.turn();
-    let reviewer = s.spawn_reviewer(100);
     s.say(
         "Both parsers are in. Now the loop itself: when `server_hint` returns \
          a value, it replaces the backoff for that attempt, capped at \
@@ -2260,15 +2228,6 @@ pub fn script() -> Vec<Step> {
     s.term_chunk(300, "c11", 5, &summary, &so_far);
     s.end_tool(300, "c11", term_output(&raw, 0, 6, Some(plain(&log))));
     s.test_stats("c11", 14, 14);
-    s.event(
-        100,
-        RunEvent::RunEnd {
-            run: reviewer,
-            parent: Some(run.clone()),
-            stop: StopReason::Stop,
-            cost: 0.019,
-        },
-    );
     s.tool(200, LOG_CALL, "vcs_log", json!({}), change_log());
     s.tool(
         200,
@@ -2478,7 +2437,6 @@ mod tests {
             view.update(update);
         }
         assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
-        assert_eq!(view.children.len(), 1);
         assert!(
             view.items
                 .iter()

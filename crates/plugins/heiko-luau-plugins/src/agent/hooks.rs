@@ -193,44 +193,14 @@ fn luau_event(
     names: &HashMap<String, String>,
 ) -> Option<(&'static str, Value)> {
     Some(match event {
-        RunEvent::RunStart {
-            run,
-            parent,
-            agent,
-            call,
-        } => {
-            let mut body = json!({
-                "kind": "run_start",
-                "turn": turn,
-                "run": run.0,
-                "agent": agent.as_ref(),
-            });
-            if let Some(parent) = parent {
-                body["parent"] = json!(parent.0);
-            }
-            if let Some(call) = call {
-                body["call"] = json!(call.as_ref());
-            }
-            ("run_start", body)
-        }
-        RunEvent::RunEnd {
-            run,
-            parent,
-            stop,
-            cost,
-        } => {
-            let mut body = json!({
-                "kind": "run_end",
-                "turn": turn,
-                "run": run.0,
-                "stop": format!("{stop:?}"),
-                "cost": cost,
-            });
-            if let Some(parent) = parent {
-                body["parent"] = json!(parent.0);
-            }
-            ("run_end", body)
-        }
+        RunEvent::RunStart { run, agent } => (
+            "run_start",
+            json!({ "kind": "run_start", "turn": turn, "run": run.0, "agent": agent.as_ref() }),
+        ),
+        RunEvent::RunEnd { run, stop, cost } => (
+            "run_end",
+            json!({ "kind": "run_end", "turn": turn, "run": run.0, "stop": format!("{stop:?}"), "cost": cost }),
+        ),
         RunEvent::TurnStart { run, turn } => (
             "turn_start",
             json!({ "kind": "turn_start", "turn": turn, "run": run.0 }),
@@ -1052,11 +1022,7 @@ impl PluginRun for LuauRun {
                 self.calls.clear();
                 None
             }
-            RunEvent::TextDelta {
-                parent: None,
-                delta,
-                ..
-            } => {
+            RunEvent::TextDelta { delta, .. } => {
                 self.text.push_str(delta);
                 None
             }

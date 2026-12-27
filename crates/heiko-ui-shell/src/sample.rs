@@ -31,7 +31,6 @@ pub fn workspace() -> HeadlessWorkspace {
         workspace.apply(
             &HostUpdate::Event(RunEvent::TextDelta {
                 run: RunId(id.into()),
-                parent: None,
                 delta: reply.into(),
             }),
             revision,

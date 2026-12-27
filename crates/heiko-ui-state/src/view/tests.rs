@@ -595,7 +595,6 @@ mod cases {
         };
         let text = |delta: &str| RunEvent::TextDelta {
             run: run(),
-            parent: None,
             delta: delta.into(),
         };
         let (mut whole, mut split) = (view(), view());
@@ -682,32 +681,24 @@ mod cases {
     }
 
     #[test]
-    fn events_of_other_runs_only_touch_children() {
+    fn events_of_other_sessions_never_change_the_view() {
         let mut view = view();
-        let child = RunId(Arc::from("r2"));
+        let before = view.clone();
+        let other = RunId(Arc::from("r2"));
         view.apply(&RunEvent::RunStart {
-            run: child.clone(),
-            parent: Some(run()),
+            run: other.clone(),
             agent: Arc::from("reviewer"),
-            call: None,
         });
         view.apply(&RunEvent::TextDelta {
-            run: child.clone(),
-            parent: Some(run()),
+            run: other.clone(),
             delta: "looks fine".into(),
         });
         view.apply(&RunEvent::RunEnd {
-            run: child,
-            parent: Some(run()),
+            run: other,
             stop: StopReason::Stop,
             cost: 0.01,
         });
-        assert!(view.items.is_empty());
-        assert_eq!(view.children.len(), 1);
-        assert_eq!(
-            view.children[0].status,
-            RunStatus::Finished(StopReason::Stop)
-        );
+        assert_eq!(view, before);
     }
 
     #[test]
@@ -729,7 +720,6 @@ mod cases {
         });
         view.apply(&RunEvent::RunEnd {
             run: run(),
-            parent: None,
             stop: StopReason::Stop,
             cost: 0.012,
         });

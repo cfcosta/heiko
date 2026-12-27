@@ -422,7 +422,6 @@ fn steering_delivery_state_machine_property() {
                     state.apply_run_event(
                         &RunEvent::RunEnd {
                             run: run.clone(),
-                            parent: None,
                             stop: StopReason::Cancelled,
                             cost: Default::default(),
                         },
@@ -436,9 +435,7 @@ fn steering_delivery_state_machine_property() {
                     state.apply_run_event(
                         &RunEvent::RunStart {
                             run: run.clone(),
-                            parent: None,
                             agent: "coder".into(),
-                            call: None,
                         },
                         at + 1,
                     );
@@ -539,7 +536,6 @@ fn steering_messages_unread_at_stop_follow_the_host() {
         state.apply_run_event(
             &RunEvent::RunEnd {
                 run: run.clone(),
-                parent: None,
                 stop,
                 cost: 0.0,
             },

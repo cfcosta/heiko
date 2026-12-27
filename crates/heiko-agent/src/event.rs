@@ -3,8 +3,7 @@
 //!
 //! A run's events follow the grammar
 //! `RunStart (TurnStart … TurnEnd)* RunEnd`, and nothing follows
-//! `RunEnd`. Events from a child run carry `parent`, so one subscriber can
-//! follow a whole workflow tree. An idle compaction
+//! `RunEnd`. Only nested tool calls carry parent call IDs. An idle compaction
 //! ([`crate::agent::Resumed::compact_idle`]) emits only what its rewrite
 //! does, outside any start: plugins' charges, reports and errors, and
 //! `ContextRewritten`.
@@ -65,36 +64,6 @@ pub mod cbor_arc {
             _ctx: &mut C,
         ) -> Result<Arc<str>, minicbor::decode::Error> {
             Ok(Arc::from(d.str()?))
-        }
-    }
-
-    pub mod opt_str {
-        use std::sync::Arc;
-
-        use minicbor::{Decoder, Encoder, data::Type};
-
-        pub fn encode<C, W: minicbor::encode::Write>(
-            v: &Option<Arc<str>>,
-            e: &mut Encoder<W>,
-            _ctx: &mut C,
-        ) -> Result<(), minicbor::encode::Error<W::Error>> {
-            match v {
-                Some(s) => e.str(s)?,
-                None => e.null()?,
-            };
-            Ok(())
-        }
-
-        pub fn decode<C>(
-            d: &mut Decoder<'_>,
-            _ctx: &mut C,
-        ) -> Result<Option<Arc<str>>, minicbor::decode::Error> {
-            if d.datatype()? == Type::Null {
-                d.null()?;
-                Ok(None)
-            } else {
-                Ok(Some(Arc::from(d.str()?)))
-            }
         }
     }
 }
@@ -174,13 +143,8 @@ pub enum RunEvent {
     RunStart {
         #[n(0)]
         run: RunId,
-        #[n(1)]
-        parent: Option<RunId>,
-        #[cbor(n(2), with = "cbor_arc::str")]
+        #[cbor(n(1), with = "cbor_arc::str")]
         agent: Arc<str>,
-        /// The parent's tool call that started the run: a sub-agent's.
-        #[cbor(n(3), with = "cbor_arc::opt_str")]
-        call: Option<Arc<str>>,
     },
     #[n(1)]
     TurnStart {
@@ -194,8 +158,6 @@ pub enum RunEvent {
         #[n(0)]
         run: RunId,
         #[n(1)]
-        parent: Option<RunId>,
-        #[n(2)]
         delta: String,
     },
     #[n(3)]
@@ -363,10 +325,8 @@ pub enum RunEvent {
         #[n(0)]
         run: RunId,
         #[n(1)]
-        parent: Option<RunId>,
-        #[n(2)]
         stop: StopReason,
-        #[n(3)]
+        #[n(2)]
         cost: f64,
     },
 }
@@ -516,20 +476,16 @@ mod tests {
     /// One event of any kind, every field drawn.
     fn event(tc: &TestCase) -> RunEvent {
         let run = run_id(tc);
-        let parent_run = || tc.draw(gs::booleans()).then(|| run_id(tc));
         let parent_call = || tc.draw(gs::booleans()).then(|| text(tc));
         let turn = || tc.draw(gs::integers::<u32>());
         match tc.draw(gs::integers::<u8>().max_value(17)) {
             0 => RunEvent::RunStart {
                 run,
-                parent: parent_run(),
                 agent: arc(tc),
-                call: tc.draw(gs::booleans()).then(|| arc(tc)),
             },
             1 => RunEvent::TurnStart { run, turn: turn() },
             2 => RunEvent::TextDelta {
                 run,
-                parent: parent_run(),
                 delta: text(tc),
             },
             3 => RunEvent::ThinkingDelta {
@@ -616,7 +572,6 @@ mod tests {
             },
             _ => RunEvent::RunEnd {
                 run,
-                parent: parent_run(),
                 stop: match tc.draw(gs::integers::<u8>().max_value(3)) {
                     0 => StopReason::Stop,
                     1 => StopReason::Cancelled,

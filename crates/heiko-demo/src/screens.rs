@@ -1371,7 +1371,6 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
         let _ = ws.apply(
             &HostUpdate::Event(RunEvent::TextDelta {
                 run: run.clone(),
-                parent: None,
                 delta: "The tests run with `cargo nextest run --release`, and \
                         the working copy is clean on main. I'll find every \
                         place the retry loop reads a header."

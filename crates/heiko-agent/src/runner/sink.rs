@@ -210,7 +210,6 @@ impl RunSink<'_> {
         record.end(completion).await?;
         self.emit(RunEvent::RunEnd {
             run: self.run.clone(),
-            parent: None,
             stop: stop.clone(),
             cost: total.cost.total,
         })

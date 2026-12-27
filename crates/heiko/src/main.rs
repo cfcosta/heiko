@@ -473,7 +473,6 @@ impl RichDemoBridge {
                         &HostUpdate::Event(
                             heiko_agent::event::RunEvent::RunEnd {
                                 run,
-                                parent: None,
                                 stop: heiko_agent::event::StopReason::Cancelled,
                                 cost: 0.0,
                             },
@@ -1946,7 +1945,6 @@ mod tests {
             &MirrorPublisher::default(),
             HostOut::Streamed(heiko_agent::event::RunEvent::TextDelta {
                 run: AgentRunId("run-live".into()),
-                parent: None,
                 delta: "Hello from live host".to_owned(),
             }),
         ));

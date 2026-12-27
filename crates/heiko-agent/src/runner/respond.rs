@@ -312,7 +312,6 @@ impl Runner {
                 AssistantEvent::TextDelta { delta, .. } => {
                     self.emit(RunEvent::TextDelta {
                         run: self.run.clone(),
-                        parent: None,
                         delta,
                     })
                     .await

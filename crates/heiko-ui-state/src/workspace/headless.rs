@@ -850,8 +850,7 @@ impl HeadlessWorkspace {
             now,
             update,
         );
-        let mut events: Vec<WorkspaceEvent> =
-            out.close_run.into_iter().collect();
+        let mut events = Vec::new();
         match update {
             HostUpdate::Setup(SetupUpdate::CloneForProject {
                 project,

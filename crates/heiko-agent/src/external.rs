@@ -218,9 +218,7 @@ impl ExternalRunSession {
         self.begun = true;
         self.emit(RunEvent::RunStart {
             run: self.run.clone(),
-            parent: None,
             agent: self.agent.clone(),
-            call: None,
         })
         .await;
         let started_at = (self.clock)();
@@ -306,7 +304,6 @@ impl ExternalRunSession {
         }
         self.emit(RunEvent::TextDelta {
             run: self.run.clone(),
-            parent: None,
             delta: delta.to_owned(),
         })
         .await;

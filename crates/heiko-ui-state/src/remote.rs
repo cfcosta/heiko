@@ -898,7 +898,6 @@ mod tests {
             crate::update::HostUpdate::Event(
                 heiko_agent::event::RunEvent::TextDelta {
                     run: run_id.clone(),
-                    parent: None,
                     delta: "hello streamed".into(),
                 },
             ),
@@ -909,7 +908,6 @@ mod tests {
             crate::update::HostUpdate::Event(
                 heiko_agent::event::RunEvent::RunEnd {
                     run: run_id,
-                    parent: None,
                     stop: heiko_agent::event::StopReason::Stop,
                     cost: 0.0,
                 },
@@ -966,12 +964,10 @@ mod tests {
             let update = match tc.draw(gs::integers::<u8>().max_value(7)) {
                 0 => crate::update::HostUpdate::Event(RunEvent::TextDelta {
                     run: run_id.clone(),
-                    parent: None,
                     delta: format!("tok-{i}"),
                 }),
                 1 => crate::update::HostUpdate::Event(RunEvent::RunEnd {
                     run: run_id.clone(),
-                    parent: None,
                     stop: StopReason::Stop,
                     cost: 0.01,
                 }),

@@ -4,20 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use heiko_agent::{
-    event::{RunEvent, StopReason},
-    tool::RunId,
-};
+use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    ClassAStamp,
-    RunFlows,
-    WorkspaceEvent,
-    inherited_items,
-    is_streaming_delta,
-};
+use super::{RunFlows, inherited_items, is_streaming_delta};
 use crate::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
@@ -32,7 +23,6 @@ use crate::{
         Origin,
         Picture,
         RunStatus,
-        RunUpdate,
         RunView,
     },
 };
@@ -42,7 +32,7 @@ use crate::{
 pub enum ReplicaRole {
     /// Host computer (`Workspace` on desktop or `HeadlessState` in `heiko serve`):
     /// folds plugin reports/records via the local UI plugin registry and mints
-    /// host-side Class A CRDT transitions (`CloseRun`, `show_project`).
+    /// host-side Class A CRDT transitions (`show_project`).
     Computer,
     /// Remote-view phone (`Workspace` with `draws_remote_views()`): applies
     /// pre-folded [`HostUpdate::PluginFolded`] and joins Class A deltas from
@@ -54,12 +44,9 @@ pub enum ReplicaRole {
 /// [`Synced::apply_update`].
 #[derive(Debug, Default)]
 pub struct AppliedUpdate {
-    /// Derived [`HostUpdate`]s (`PluginFolded`, `Titled`, `ClassADelta`) to
+    /// Derived [`HostUpdate`]s (`PluginFolded`, `ClassADelta`) to
     /// broadcast to mirrored phones after the original update.
     pub mirror_updates: Vec<HostUpdate>,
-    /// Causal `WorkspaceEvent::CloseRun` minted on [`ReplicaRole::Computer`]
-    /// when a child run closes on land, drop, recovery, or failed sub-agent end.
-    pub close_run: Option<WorkspaceEvent>,
     /// Whether the structural run list or closed set changed.
     pub runs_shape_changed: bool,
 }
@@ -68,12 +55,9 @@ pub struct AppliedUpdate {
 /// [`Synced::apply_event`].
 #[derive(Debug, Default)]
 pub struct AppliedEvent {
-    /// Derived [`HostUpdate`]s (`Titled`, `PluginFolded`) to broadcast to
+    /// Derived [`HostUpdate`]s (`PluginFolded`) to broadcast to
     /// mirrored phones after the streamed event.
     pub mirror_updates: Vec<HostUpdate>,
-    /// Causal `WorkspaceEvent::CloseRun` minted on [`ReplicaRole::Computer`]
-    /// when a sub-agent fails or is cancelled.
-    pub close_run: Option<WorkspaceEvent>,
     /// Whether `event` was a pure streaming delta (`TextDelta`, `ThinkingDelta`,
     /// `ToolCallDelta`).
     pub is_streaming_delta: bool,
@@ -209,17 +193,6 @@ impl Replica<'_> {
         self.crdt.project_hidden(self.catalog);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
-    }
-
-    pub fn stamp_close_run(&mut self, run: RunId) -> WorkspaceEvent {
-        let stamp = self.hlc.tick(self.now);
-        let replica = self.hlc.replica();
-        let delta = self.crdt.set_closed(&run, true, replica, stamp);
-        self.project_class_a();
-        WorkspaceEvent::CloseRun {
-            run,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        }
     }
 
     pub fn push_run(&mut self, mut run: RunView) {
@@ -465,7 +438,6 @@ impl Replica<'_> {
             HostUpdate::Event(event) => {
                 let ev_out = self.apply_event(event);
                 out.mirror_updates = ev_out.mirror_updates;
-                out.close_run = ev_out.close_run;
                 out.runs_shape_changed = ev_out.runs_shape_changed;
             }
             HostUpdate::Reasoned {
@@ -631,155 +603,29 @@ impl Replica<'_> {
     }
 
     pub fn apply_event(&mut self, event: &RunEvent) -> AppliedEvent {
-        let mut out = AppliedEvent::default();
-        let fold_plugins = self.role == ReplicaRole::Computer;
-        if is_streaming_delta(event) {
-            out.is_streaming_delta = true;
-            for run in self.runs.iter_mut() {
-                if let Some((plugin, state, effects)) =
-                    run.apply_with_plugins(event, fold_plugins)
-                {
-                    out.mirror_updates.push(HostUpdate::PluginFolded {
-                        run: run.id.clone(),
-                        plugin,
-                        state,
-                        effects,
-                    });
-                }
-            }
-            return out;
-        }
-        if matches!(
-            event,
-            RunEvent::RunStart { .. }
-                | RunEvent::RunEnd { .. }
-                | RunEvent::TurnStart { .. }
-        ) {
-            out.runs_shape_changed = true;
-        }
-        let mut child_title: Option<(RunId, String)> = None;
-        // A sub-agent is a chat of its own (ADR 0009), started on the
-        // task its parent's call handed it.
-        if let RunEvent::RunStart {
-            run,
-            parent: Some(parent),
-            agent,
-            call,
-        } = event
-            && !self.runs.iter().any(|r| &r.id == run)
-            && let Some(view) = self.runs.iter().find(|r| &r.id == parent)
+        let mut out = AppliedEvent {
+            is_streaming_delta: is_streaming_delta(event),
+            runs_shape_changed: matches!(
+                event,
+                RunEvent::RunStart { .. }
+                    | RunEvent::RunEnd { .. }
+                    | RunEvent::TurnStart { .. }
+            ),
+            ..Default::default()
+        };
+        if let Some(view) = self.runs.iter_mut().find(|v| &v.id == event.run())
+            && let Some((plugin, state, effects)) = view
+                .apply_with_plugins(event, self.role == ReplicaRole::Computer)
         {
-            // The call may be the model's or one a tool made, such as a
-            // codemode script's.
-            let spawn_args = call
-                .as_deref()
-                .and_then(|call| view.call(call))
-                .filter(|(tool, _)| *tool == heiko_ui_plugin::vcs::SPAWN)
-                .map(|(_, args)| args);
-            let task = spawn_args
-                .and_then(|args| args.get("task")?.as_str())
-                .map(str::to_owned)
-                .unwrap_or_default();
-            let explicit_title = spawn_args
-                .and_then(|args| args.get("title")?.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let plain = crate::titles::placeholder_plain(&task);
-            let title = if let Some(explicit) = explicit_title {
-                explicit
-            } else if self.role == ReplicaRole::Phone {
-                plain.clone()
-            } else {
-                crate::titles::placeholder(&task)
-            };
-            let mut child = RunView::new(
-                run.clone(),
-                title.clone(),
-                agent.to_string(),
-                view.model.clone(),
-            )
-            .in_run_of(view)
-            .with_origin(Origin::SubAgent {
-                parent: parent.clone(),
+            out.mirror_updates.push(HostUpdate::PluginFolded {
+                run: view.id.clone(),
+                plugin,
+                state,
+                effects,
             });
-            // A sub-agent works on its caller's issue (ADR 0075).
-            child.issue = view.issue.clone();
-            child.update(RunUpdate::User(task));
-            // Newest first, as the sidebar lists a run's children.
-            self.runs.insert(0, child);
-            if self.role == ReplicaRole::Computer && title != plain {
-                child_title = Some((run.clone(), title));
-            }
-        }
-        let mut folded = Vec::new();
-        for run in self.runs.iter_mut() {
-            if let Some((plugin, state, effects)) =
-                run.apply_with_plugins(event, fold_plugins)
-            {
-                folded.push(HostUpdate::PluginFolded {
-                    run: run.id.clone(),
-                    plugin,
-                    state,
-                    effects,
-                });
-            }
-        }
-        if let Some((run, title)) = child_title {
-            self.retitle(&run, &title);
-            out.mirror_updates.push(HostUpdate::Titled { run, title });
-        }
-        out.mirror_updates.extend(folded);
-
-        // A fork that finishes waits in its parent's chat, to land or
-        // be dropped.
-        if let RunEvent::RunEnd { run, .. } = event
-            && let Some(Origin::Fork { from, .. }) = self
-                .runs
-                .iter()
-                .find(|r| &r.id == run)
-                .map(|view| view.origin.clone())
-            && let Some(parent) =
-                self.runs.iter_mut().find(|view| view.id == from)
-        {
-            parent.fork_finished(run);
-        }
-        // A sub-agent that failed or was stopped was dropped: its chat
-        // closes. One that finished stays until its work lands.
-        if let RunEvent::RunEnd { run, stop, .. } = event
-            && matches!(stop, StopReason::Cancelled | StopReason::Error(_))
-            && self.runs.iter().any(|view| {
-                &view.id == run
-                    && matches!(view.origin, Origin::SubAgent { .. })
-            })
-        {
-            if let Some(view) =
-                self.runs.iter_mut().find(|view| view.id == *run)
-            {
-                view.ending = Some(Ending::Dropped);
-            }
-            match self.role {
-                ReplicaRole::Phone => {
-                    if self.crdt.is_closed(run) != Some(false) {
-                        self.closed.insert(run.clone());
-                    }
-                }
-                ReplicaRole::Computer => {
-                    if self.closed.insert(run.clone()) {
-                        out.close_run = Some(self.stamp_close_run(run.clone()));
-                        out.runs_shape_changed = true;
-                    }
-                }
-            }
-        }
-        // What it did not read, the host sends again if the run stopped
-        // on its own, as a message that resumes it.
-        if let RunEvent::RunEnd { run, .. } = event {
-            self.flows.run_ended(run);
         }
         match event {
-            // The run read one message it was steered with: it is in the
-            // transcript now.
+            RunEvent::RunEnd { run, .. } => self.flows.run_ended(run),
             RunEvent::Steered { run, text, .. } => {
                 self.flows.steered(run, text);
             }

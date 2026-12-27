@@ -550,7 +550,7 @@ impl SyncSeamHarness {
     }
 
     fn apply_host_update(&mut self, now: u64, update: &HostUpdate) {
-        let (feeds, _) = self.mirror.apply_update(
+        let feeds = self.mirror.apply_update(
             &mut self.host_synced,
             &mut self.host_flows,
             &mut self.host_hlc,

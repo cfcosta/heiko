@@ -1,17 +1,11 @@
 //! Live [`RunEvent`] folding into [`RunView`] and tool output completion.
 
-use heiko_agent::{
-    event::RunEvent,
-    plugin::Trigger,
-    tool::{RunId, ToolOutput},
-};
+use heiko_agent::{event::RunEvent, plugin::Trigger, tool::ToolOutput};
 use heiko_ai::message::Usage;
 use serde_json::Value;
 
 use super::{
     CallResult,
-    ChildKind,
-    ChildRun,
     Item,
     LOG_LIMIT,
     LogLine,
@@ -50,8 +44,7 @@ impl RunView {
         Option<heiko_ui_plugin::PluginValue>,
         Vec<super::FoldEffect>,
     )> {
-        if !self.owns(event) {
-            self.apply_child(event);
+        if event.run() != &self.id {
             return None;
         }
         self.log(event);
@@ -337,48 +330,12 @@ impl RunView {
         }
     }
 
-    fn owns(&self, event: &RunEvent) -> bool {
-        event_run(event) == &self.id
-    }
-
-    fn apply_child(&mut self, event: &RunEvent) {
-        match event {
-            RunEvent::RunStart {
-                run,
-                parent: Some(parent),
-                agent,
-                call,
-            } if parent == &self.id => {
-                self.children.push(ChildRun {
-                    id: run.clone(),
-                    title: agent.to_string(),
-                    kind: ChildKind::SubAgent,
-                    status: RunStatus::Running,
-                    call: call.as_deref().map(str::to_owned),
-                });
-            }
-            // A fork's events name no parent; its entry is found by id.
-            RunEvent::RunEnd { run, stop, .. } => {
-                if let Some(child) =
-                    self.children.iter_mut().find(|child| &child.id == run)
-                {
-                    child.status = RunStatus::Finished(stop.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn add_usage(&mut self, usage: &Usage) {
         self.usage.tokens += usage.total_tokens;
         self.usage.cost += usage.cost.total;
         // The last request's input is the best measure of the context.
         self.context.used = usage.input + usage.cache_read;
     }
-}
-
-fn event_run(event: &RunEvent) -> &RunId {
-    event.run()
 }
 
 pub(super) fn finish_tool(

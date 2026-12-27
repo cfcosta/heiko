@@ -248,31 +248,22 @@ pub fn drive_host_channels(
                         }
                     }
                     let now = now_wall().as_nanos();
-                    let closes: Vec<_> = {
+                    {
                         let mut ws =
                             ws_bg.lock().expect("headless workspace lock");
-                        batch
-                            .iter()
-                            .filter_map(|ev| {
-                                publisher.apply_event(&mut ws, ev, now)
-                            })
-                            .collect()
-                    };
-                    for close in closes {
-                        events_bg.send(close);
+                        for ev in &batch {
+                            publisher.apply_event(&mut ws, ev, now);
+                        }
                     }
                     drop(guards);
                 }
                 HostOut::Streamed(ev) => {
                     let now = now_wall().as_nanos();
-                    let close = publisher.apply_event(
+                    publisher.apply_event(
                         &mut ws_bg.lock().expect("headless workspace lock"),
                         &ev,
                         now,
                     );
-                    if let Some(close) = close {
-                        events_bg.send(close);
-                    }
                     effects.on_state_changed(&host_bg, &ws_bg);
                 }
                 HostOut::Update(update) => {
@@ -426,21 +417,20 @@ impl MirrorPublisher {
     }
 
     /// Applies streamed `event` to `ws` and publishes it
-    /// ([`apply_and_publish_event`]), returning any `close_run` event.
+    /// ([`apply_and_publish_event`]).
     pub fn apply_event(
         &self,
         ws: &mut HeadlessWorkspace,
         event: &RunEvent,
         now: u64,
-    ) -> Option<WorkspaceEvent> {
-        let (feeds, close) = apply_and_publish_event(
+    ) {
+        let feeds = apply_and_publish_event(
             ws,
             &self.reactor.lock().expect("mirror reactor"),
             event,
             now,
         );
         self.send(feeds);
-        close
     }
 
     /// [`Self::update`] for a run's streamed `event`.
@@ -476,12 +466,9 @@ pub fn apply_and_publish_event(
     reactor: &MirrorReactor,
     event: &RunEvent,
     now: u64,
-) -> (Vec<Feed>, Option<WorkspaceEvent>) {
+) -> Vec<Feed> {
     let applied = ws.apply_streamed(event, now);
-    (
-        reactor.publish_event(event, applied.mirror_updates),
-        applied.close_run,
-    )
+    reactor.publish_event(event, applied.mirror_updates)
 }
 
 impl Mirrored {
@@ -731,14 +718,11 @@ fn sightings(synced: &Synced) -> Vec<Sighting> {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use heiko_agent::{
-        event::{RunEvent, StopReason},
-        tool::RunId,
-    };
+    use heiko_agent::tool::RunId;
     use heiko_crdt::dot::{HlcClock, ReplicaId};
     use heiko_ui_state::{
         update::HostUpdate,
-        view::{Origin, RunView},
+        view::RunView,
         workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
     };
 
@@ -812,32 +796,15 @@ mod tests {
         assert_eq!(desktop, headless);
         assert_eq!(desktop, shared);
 
-        // Exercise the attached desktop `HeadlessWorkspace` path that triggers
-        // `Replica::stamp_close_run` when a sub-agent run is cancelled, and
-        // verify its HLC physical component is in nanoseconds (comparable with
-        // host/headless/phone).
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
-        let parent = RunId(std::sync::Arc::from("parent"));
-        let child = RunId(std::sync::Arc::from("child"));
-        let mut child_view = RunView::new(child.clone(), "child", "agent", "m");
-        child_view.origin = Origin::SubAgent {
-            parent: parent.clone(),
-        };
-        ws.apply(&HostUpdate::Run(Box::new(child_view)), desktop.as_nanos());
-        let applied = ws.apply_streamed(
-            &RunEvent::RunEnd {
-                run: child.clone(),
-                parent: Some(parent),
-                stop: StopReason::Cancelled,
-                cost: Default::default(),
-            },
-            desktop.as_nanos(),
-        );
-        let close_stamp = match applied.close_run {
-            Some(WorkspaceEvent::CloseRun {
+        let id = RunId("chat".into());
+        let view = RunView::new(id.clone(), "Chat", "agent", "m");
+        ws.apply(&HostUpdate::Run(Box::new(view)), desktop.as_nanos());
+        let close_stamp = match ws.close_run(&id, desktop.as_nanos()) {
+            WorkspaceEvent::CloseRun {
                 run,
                 class_a: Some(stamp),
-            }) if run == child => stamp.stamp,
+            } if run == id => stamp.stamp,
             other => panic!("expected stamped CloseRun, got {other:?}"),
         };
 

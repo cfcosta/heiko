@@ -206,9 +206,7 @@ impl NavigationModel {
         self.ws.apply_streamed(
             &RunEvent::RunStart {
                 run: run_id.clone(),
-                parent: None,
                 agent: "coder".into(),
-                call: None,
             },
             self.clock,
         );
@@ -222,7 +220,6 @@ impl NavigationModel {
         self.ws.apply_streamed(
             &RunEvent::TextDelta {
                 run: run_id.clone(),
-                parent: None,
                 delta: "new reply".into(),
             },
             self.clock + 2,
@@ -238,7 +235,6 @@ impl NavigationModel {
         self.ws.apply_streamed(
             &RunEvent::RunEnd {
                 run: run_id.clone(),
-                parent: None,
                 stop: StopReason::Stop,
                 cost: 0.0,
             },
