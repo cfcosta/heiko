@@ -159,6 +159,19 @@ t.case("a run that starts on a Ready issue moves it to In progress at once", fun
 	t.equal(listed(run, id).runs, { "r2", "r3" })
 end)
 
+t.case("a retried assignment keeps one issue and cannot move the session to another", function()
+	local run = t.run({ id = "r1" })
+	local a = save_issue(run, "Initial work")
+	local b = save_issue(run, "Other work")
+	t.equal(run:started({ run = "r1", issue = a }), a)
+	t.equal(run:started({ run = "r1", issue = b }), a)
+	t.equal(run.store["assignment/r1"], a)
+	t.equal(listed(run, a).runs, { "r1" })
+	t.equal(listed(run, b).runs, {})
+	t.equal(#run:tool("issue_list", {run = "r2"}).issues, 0)
+	t.equal(run:tool("issue_list", {run = "r1"}).issues[1].id, a)
+end)
+
 t.case("a run that starts on an issue in any other column joins it where it is", function()
 	local run = t.run({ id = "r1" })
 	local blocker = run:tool("issue_create", { title = "first" }).issue.id

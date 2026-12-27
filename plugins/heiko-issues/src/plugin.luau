@@ -479,12 +479,9 @@ local tools = {
 			local filter = filter_of(args)
 			local column, run = opt(args.column), opt(args.run)
 			local ids = {}
+			local assigned = issues.of_run(store, run)
 			for id, issue in pairs(all) do
-				local of_run = run == nil
-				for _, other in ipairs(issue.runs or {}) do
-					of_run = of_run or other == run
-				end
-				if graph.matches(issue, filter) and (column == nil or graph.shown(all, id) == column) and of_run then
+				if (run == nil or assigned == id) and graph.matches(issue, filter) and (column == nil or graph.shown(all, id) == column) then
 					table.insert(ids, id)
 				end
 			end
@@ -512,7 +509,7 @@ local tools = {
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
-			local id = opt(args.id) or issues.of_run(all, env.run.id)
+			local id = opt(args.id) or issues.of_run(store, env.run.id)
 			if id == nil then
 				return { none = "this run works on no issue yet: open one with issue_open once its work turns to changing code" }
 			end
@@ -579,7 +576,7 @@ local tools = {
 			blocked_by = string_list("The ids of the issues it waits on."),
 		}, { "title" }),
 		call = function(args, model, env, store)
-			local origin = issues.of_run(issues.all(store), env.run.id)
+			local origin = issues.of_run(store, env.run.id)
 			local issue = issues.create(store, heiko.now(env), {
 				title = args.title,
 				description = args.description,
@@ -749,7 +746,7 @@ local tools = {
 		}, { "repo", "number" }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
-			local id = opt(args.id) or issues.of_run(all, env.run.id)
+			local id = opt(args.id) or issues.of_run(store, env.run.id)
 			if id == nil then
 				error("this run works on no issue: name one by its id", 0)
 			end
@@ -777,7 +774,7 @@ local tools = {
 		}, { "to" }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
-			local id = opt(args.id) or issues.of_run(all, env.run.id)
+			local id = opt(args.id) or issues.of_run(store, env.run.id)
 			if id == nil then
 				error(NO_ISSUE, 0)
 			end
@@ -949,12 +946,12 @@ local function refresh(model, env)
 	if run == nil or model == nil then
 		return
 	end
-	local all = issues.all(heiko.store)
-	local id = issues.of_run(all, run)
+	local id = issues.of_run(heiko.store, run)
 	if not id then
 		model.band = nil
 		return
 	end
+	local all = issues.all(heiko.store)
 	local issue = all[id]
 	local found = array(graph.incoming(all, id, "found_while"))
 	local ready = graph.ready(all)
@@ -1088,8 +1085,7 @@ return heiko.plugin({
 	-- run's steps ends while it has none: the answer is then the issue
 	-- its agent opened, or still none. Gives the issue's id.
 	run_started = refreshing(function(input, model, env, store)
-		local all = issues.all(store)
-		local had = issues.of_run(all, input.run)
+		local had = issues.of_run(store, input.run)
 		local id = issues.started(store, heiko.now(env), input)
 		if had == nil and id ~= nil then
 			store.bump()
@@ -1113,7 +1109,7 @@ return heiko.plugin({
 			return nil
 		end
 		local all = issues.all(store)
-		local id = issues.of_run(all, env.run.id)
+		local id = issues.of_run(store, env.run.id)
 		if id == nil or all[id].column ~= "in_progress" then
 			return nil
 		end

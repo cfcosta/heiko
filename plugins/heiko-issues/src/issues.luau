@@ -21,6 +21,7 @@ local issue_edit = require("issue_edit")
 local issues = {}
 
 local PREFIX = "issue/"
+local ASSIGNMENT = "assignment/"
 local RETIRED = "retired/"
 local MOVE = "move/"
 
@@ -219,12 +220,27 @@ function issues.settle(store)
 	end
 end
 
+-- The assignment and its entry on the issue share one transaction.
+-- No session can join a second issue, including on a retried call.
+function issues.of_run(store, run)
+	return run and store.get(ASSIGNMENT .. run)
+end
+
+local function attach(store, issue, run)
+	local had = issues.of_run(store, run)
+	if had ~= nil then
+		fail("this run works on " .. had .. " already")
+	end
+	store.put(ASSIGNMENT .. run, issue.id)
+	table.insert(issue.runs, run)
+end
+
 -- A new issue from `args`: `{ title, description?, type?, priority?,
 -- labels?, criteria?, parent?, found_while?, blocked_by? }`, made at
 -- `now`. A child of an epic takes its id after the epic's. `born` says
--- who made it and where it starts: `{ maker?, made_in?, column?, runs?,
+-- who made it and where it starts: `{ maker?, made_in?, column?, run?,
 -- id? }`: the person, in Ready, with no run, unless it says; `id` is
--- for an issue whose id is known already (an import, a fixture).
+-- for an issue whose id is known already in a fixture.
 function issues.create(store, now, args, born)
 	born = born or {}
 	local title = opt(args.title)
@@ -261,10 +277,6 @@ function issues.create(store, now, args, born)
 		end
 	end
 	local desc = opt(args.description)
-	local runs = array({})
-	for _, run in ipairs(born.runs or {}) do
-		table.insert(runs, run)
-	end
 	local issue = {
 		id = id,
 		title = title,
@@ -275,12 +287,15 @@ function issues.create(store, now, args, born)
 		column = born.column or "ready",
 		maker = born.maker or "person",
 		made_in = born.made_in,
-		runs = runs,
+		runs = array({}),
 		labels = strings(args.labels, "labels") or array({}),
 		comments = array({}),
 		links = links,
 		created = now,
 	}
+	if born.run then
+		attach(store, issue, born.run)
+	end
 	save(store, issue, now)
 	return issue
 end
@@ -317,30 +332,12 @@ function issues.restore(store, now, was)
 	return issue
 end
 
--- The issue `run` works on: the one whose runs hold it, the newest if
--- several do. Nil when it has none.
-function issues.of_run(all, run)
-	local found
-	for id, issue in pairs(all) do
-		for _, other in ipairs(issue.runs or {}) do
-			if other == run then
-				local best = found and all[found]
-				if best == nil or issue.created > best.created or (issue.created == best.created and id > found) then
-					found = id
-				end
-			end
-		end
-	end
-	return found
-end
-
 -- `run` joins `id`'s issue in `all`: a Ready issue that waits on
 -- nothing moves to In progress as a run joins it, the one move that
 -- needs no proposal.
 local function join(store, now, all, run, id)
 	local issue = all[id]
-	issue.runs = issue.runs or array({})
-	table.insert(issue.runs, run)
+	attach(store, issue, run)
 	if graph.shown(all, id) == "ready" then
 		place(issue, "in_progress")
 	end
@@ -360,14 +357,14 @@ function issues.started(store, now, input)
 		fail("a run that starts has its id")
 	end
 	local all = issues.all(store)
-	local had = issues.of_run(all, run)
+	local had = issues.of_run(store, run)
 	if had ~= nil then
 		return had
 	end
 	local id
 	local parent = opt(input.parent)
 	if type(parent) == "string" then
-		id = issues.of_run(all, parent)
+		id = issues.of_run(store, parent)
 	end
 	local named = opt(input.issue)
 	if id == nil and type(named) == "string" and all[named] ~= nil then
@@ -387,13 +384,9 @@ end
 -- has it already opens none, and a Done issue is joined by no run.
 -- Gives the issue.
 function issues.open(store, now, run, args)
-	local all = issues.all(store)
-	local had = issues.of_run(all, run)
-	if had ~= nil then
-		fail("this run works on " .. had .. " already")
-	end
 	local id = opt(args.id)
 	if id ~= nil then
+		local all = issues.all(store)
 		local issue = find(all, id)
 		if issue.column == "done" then
 			fail(id .. " is done: open a new issue for this work")
@@ -405,7 +398,7 @@ function issues.open(store, now, run, args)
 		maker = "agent",
 		made_in = run,
 		column = "in_progress",
-		runs = { run },
+		run = run,
 	})
 end
 
@@ -838,11 +831,11 @@ end
 -- the issue `input.run` works on (ADR 0077). Returns true when store
 -- state changed so callers bump `rev`.
 function issues.landed(store, now, input, listed)
-	local all = issues.all(store)
-	local id = issues.of_run(all, opt(input.run))
+	local id = issues.of_run(store, opt(input.run))
 	if id == nil then
 		return false
 	end
+	local all = issues.all(store)
 	local issue = all[id]
 	local changed = upsert_prs(issue, opt(input.prs))
 	local stage = opt(input.stage)
@@ -930,35 +923,6 @@ function issues.delete(store, now, id)
 	store.delete(MOVE .. id)
 	store.put(RETIRED .. id, true)
 	issues.settle(store)
-end
-
--- Every issue in `imported` put in the store, in place of one with its
--- id; gives how many. A run stays with the issue that has it here: an
--- imported issue brings only the runs no other issue holds.
-function issues.import(store, now, imported)
-	local held = {}
-	for id, issue in pairs(issues.all(store)) do
-		if imported[id] == nil then
-			for _, run in ipairs(issue.runs or {}) do
-				held[run] = true
-			end
-		end
-	end
-	local ids = graph.ids(imported)
-	for _, id in ipairs(ids) do
-		local issue = imported[id]
-		local runs = array({})
-		for _, run in ipairs(issue.runs or {}) do
-			if not held[run] then
-				held[run] = true
-				table.insert(runs, run)
-			end
-		end
-		issue.runs = runs
-		store.put(PREFIX .. issue.id, issue)
-	end
-	issues.settle(store)
-	return #ids
 end
 
 -- The filters the board offers, and what each keeps.
