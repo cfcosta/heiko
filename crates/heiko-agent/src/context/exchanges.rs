@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, ops::Range};
+use std::{borrow::Borrow, collections::BTreeMap, ops::Range};
 
 use heiko_ai::message::{Message, StopReason};
 
@@ -32,12 +32,14 @@ pub struct Exchanges {
 }
 
 impl Exchanges {
-    pub fn parse(messages: &[Message]) -> Result<Self, ExchangeError> {
+    pub fn parse<M: Borrow<Message>>(
+        messages: &[M],
+    ) -> Result<Self, ExchangeError> {
         let mut earlier = Vec::new();
         let mut start = 0;
         loop {
             let mut open = BTreeMap::new();
-            match messages.get(start).ok_or(ExchangeError::Empty)? {
+            match messages.get(start).ok_or(ExchangeError::Empty)?.borrow() {
                 Message::Assistant(answer)
                     if !matches!(
                         answer.stop_reason,
@@ -60,7 +62,9 @@ impl Exchanges {
                 _ => {}
             }
             let mut end = start + 1;
-            while let Some(Message::ToolResult(result)) = messages.get(end) {
+            while let Some(Message::ToolResult(result)) =
+                messages.get(end).map(Borrow::borrow)
+            {
                 let id = &result.tool_call_id;
                 let expected = open
                     .remove(id)

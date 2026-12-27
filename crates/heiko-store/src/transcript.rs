@@ -69,17 +69,20 @@ impl Positions {
 
 /// Retained indices must move forward. The same operation selects
 /// message identities, model input and the origins of composed edits.
-pub fn project<T>(
-    slots: &[Slot],
+pub fn project<'a, T>(
+    slots: &'a [Slot],
     mut before: impl Iterator<Item = T>,
-    mut insert: impl FnMut(&Message) -> T,
+    mut insert: impl FnMut(&'a Message) -> T,
 ) -> Result<Vec<T>> {
     let mut first = 0;
     let mut next = Vec::with_capacity(slots.len());
     for slot in slots {
         match slot {
             Slot::Keep(index) => {
-                let message=index.checked_sub(first).and_then(|skip|before.nth(skip)).ok_or_else(|| {
+                let message = index
+                    .checked_sub(first)
+                    .and_then(|skip| before.nth(skip))
+                    .ok_or_else(|| {
                     StoreError::CorruptHistory(format!(
                         "rewrite cannot keep message {index} starting at {first}"
                     ))

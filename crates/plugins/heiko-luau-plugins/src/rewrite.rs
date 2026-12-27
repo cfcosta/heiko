@@ -246,7 +246,10 @@ pub fn rebuild(
         if let Some(notes) = inserts.remove(&group.start) {
             slots.extend(notes);
         }
-        let mut remaining=group.clone().filter(|&i| !matches!(&transcript[i],Message::ToolResult(result) if drop_calls.contains(&result.tool_call_id)));
+        let mut remaining = group.clone().filter(|&i| {
+            !matches!(&transcript[i], Message::ToolResult(result)
+                if drop_calls.contains(&result.tool_call_id))
+        });
         if !remaining.clone().any(|i| keep.contains(&i)) {
             continue;
         }
@@ -258,7 +261,10 @@ pub fn rebuild(
         {
             remaining.next();
             let mut answer = assistant.clone();
-            answer.content.retain(|block|!matches!(block,AssistantBlock::ToolCall(call) if drop_calls.contains(&call.id)));
+            answer.content.retain(|block| {
+                !matches!(block, AssistantBlock::ToolCall(call)
+                    if drop_calls.contains(&call.id))
+            });
             if answer.content.iter().any(|block| {
                 matches!(
                     block,

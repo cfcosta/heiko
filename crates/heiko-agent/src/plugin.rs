@@ -362,6 +362,14 @@ impl Rewrite {
     /// Project the plugin proposal over the actual view it was offered.
     /// The last row is retained by identity, even when it has a twin.
     pub fn project(&self, before: &[Message]) -> Result<Vec<Message>, String> {
+        Ok(self.preview(before)?.into_iter().cloned().collect())
+    }
+
+    /// Inspect a proposal without copying any retained messages or images.
+    pub(crate) fn preview<'a>(
+        &'a self,
+        before: &'a [Message],
+    ) -> Result<Vec<&'a Message>, String> {
         let Some(last) = self.slots.last() else {
             return Err("it is empty".into());
         };
@@ -373,8 +381,8 @@ impl Rewrite {
         }
         let messages = heiko_store::project(
             &self.slots,
-            before.iter().cloned(),
-            Message::clone,
+            before.iter(),
+            std::convert::identity,
         )
         .map_err(|error| error.to_string())?;
         crate::context::Exchanges::parse(&messages)

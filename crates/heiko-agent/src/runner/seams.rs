@@ -137,7 +137,7 @@ impl Runner {
             let (name, outcome) = result;
             match outcome {
                 Ok(None) => {}
-                Ok(Some(rewrite)) => match rewrite.project(transcript) {
+                Ok(Some(rewrite)) => match rewrite.preview(transcript) {
                     Ok(_) => {
                         tokens = self
                             .apply_rewrite(
