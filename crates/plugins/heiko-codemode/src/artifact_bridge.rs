@@ -20,10 +20,10 @@ use heiko_ai::message::Usage;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas, strip_handle};
 use heiko_decide::Decider;
 use heiko_luau::{
-    ArtifactHandle,
     Definition,
     Host,
     Namespace,
+    Published,
     ToolCall,
     ToolEntry,
     ToolReply,
@@ -35,7 +35,7 @@ use crate::{
     Item,
     Outcome,
     Rendered,
-    store::{ArtifactGrantRecord, ArtifactMeta, Record, fold_artifacts},
+    store::{ArtifactGrantRecord, Record, fold_artifacts},
 };
 
 /// Maximum byte size readable back into a Luau VM for a spilled `store`/`load`
@@ -141,7 +141,7 @@ impl<H: Host> Host for ArtifactHost<H> {
         &self,
         bytes: Vec<u8>,
         source: &str,
-    ) -> Result<ArtifactHandle, String> {
+    ) -> Result<Published, String> {
         self.bridge()?.write_artifact(bytes, source).await
     }
 
@@ -168,16 +168,13 @@ impl<H: Host> Host for ArtifactHost<H> {
 
     async fn read_artifact_bytes(
         &self,
-        artifact: &Value,
+        artifact: &Artifact,
     ) -> Result<Vec<u8>, String> {
         self.bridge()?.read_bytes(artifact).await
     }
 
-    async fn resolve_artifact(
-        &self,
-        handle: &str,
-    ) -> Result<ArtifactHandle, String> {
-        self.bridge()?.resolve_handle(handle).await
+    async fn resolve_artifact(&self, handle: &str) -> Result<Artifact, String> {
+        self.bridge()?.resolve(handle).await
     }
 }
 
@@ -219,7 +216,7 @@ impl ArtifactBridge {
         &self,
         data: Vec<u8>,
         source: &str,
-    ) -> Result<ArtifactHandle, String> {
+    ) -> Result<Published, String> {
         let lines = std::str::from_utf8(&data).map_or(0, line_count);
         let bytes = self.bytes.clone();
         let cancel = self.cancel.clone();
@@ -230,13 +227,8 @@ impl ArtifactBridge {
         .map_err(|error| format!("artifact write task failed: {error}"))?
         .map_err(|error| format!("artifact write failed: {error}"))?;
 
-        let meta = ArtifactMeta {
-            id: artifact.id().to_owned(),
-            digest: artifact.digest().to_owned(),
-            size_bytes: artifact.size_bytes(),
-        };
         let record = Record::Artifact(ArtifactGrantRecord {
-            artifact: meta.clone(),
+            artifact: artifact.clone(),
             source: source.to_owned(),
         });
         self.plugin.try_publish(&record).await.map_err(|error| {
@@ -248,13 +240,7 @@ impl ArtifactBridge {
             .expect("not poisoned")
             .insert(artifact.id().to_owned(), artifact.clone());
 
-        Ok(ArtifactHandle {
-            handle: artifact.handle(),
-            id: meta.id,
-            digest: meta.digest,
-            size_bytes: meta.size_bytes,
-            lines,
-        })
+        Ok(Published { artifact, lines })
     }
 
     /// Resolves `handle_or_id` (`art:<id>` or `<id>`) strictly against
@@ -274,12 +260,8 @@ impl ArtifactBridge {
             format!("could not read artifact records: {error}")
         })?;
         let grants = fold_artifacts(&records);
-        if let Some(meta) = grants.get(id) {
-            let artifact: Artifact = serde_json::from_value(
-                serde_json::to_value(meta).map_err(|e| e.to_string())?,
-            )
-            .map_err(|error| format!("invalid artifact metadata: {error}"))?;
-            return Ok(artifact);
+        if let Some(artifact) = grants.get(id) {
+            return Ok(artifact.clone());
         }
         let symbolic =
             self.plugin.symbolic_artifacts().await.map_err(|error| {
@@ -295,22 +277,6 @@ impl ArtifactBridge {
         ))
     }
 
-    /// Resolves `handle_or_id` into an [`ArtifactHandle`] for `final_artifact`.
-    pub async fn resolve_handle(
-        &self,
-        handle_or_id: &str,
-    ) -> Result<ArtifactHandle, String> {
-        let artifact = self.resolve(handle_or_id).await?;
-        Ok(ArtifactHandle {
-            handle: artifact.handle(),
-            id: artifact.id().to_owned(),
-            digest: artifact.digest().to_owned(),
-            size_bytes: artifact.size_bytes(),
-            lines: 0,
-        })
-    }
-
-    /// Reads a bounded byte range from an authorized artifact.
     pub async fn read_range(
         &self,
         handle_or_id: &str,
@@ -354,12 +320,12 @@ impl ArtifactBridge {
     /// (used by artifact-backed `store`/`load`).
     pub async fn read_bytes(
         &self,
-        artifact_meta: &Value,
+        stored: &Artifact,
     ) -> Result<Vec<u8>, String> {
-        let artifact: Artifact = serde_json::from_value(artifact_meta.clone())
-            .map_err(|error| {
-                format!("invalid stored artifact reference: {error}")
-            })?;
+        let artifact = self.resolve(stored.id()).await?;
+        if &artifact != stored {
+            return Err("stored artifact differs from its grant".into());
+        }
         let bytes = self.bytes.clone();
         let cancel = self.cancel.clone();
         tokio::task::spawn_blocking(move || {
@@ -378,13 +344,8 @@ impl ArtifactBridge {
         let records = self.plugin.records().await.map_err(|error| {
             format!("could not read artifact records: {error}")
         })?;
-        for (id, meta) in fold_artifacts(&records) {
-            if !by_id.contains_key(&id)
-                && let Ok(val) = serde_json::to_value(&meta)
-                && let Ok(artifact) = serde_json::from_value::<Artifact>(val)
-            {
-                by_id.insert(id, artifact);
-            }
+        for (id, artifact) in fold_artifacts(&records) {
+            by_id.entry(id).or_insert(artifact);
         }
         let symbolic =
             self.plugin.symbolic_artifacts().await.map_err(|error| {
@@ -583,7 +544,7 @@ fn bm25_search_artifacts(
 pub fn format_artifact_spill(
     full: &str,
     max_output_tokens: u64,
-    saved: Result<&ArtifactHandle, &str>,
+    saved: Result<&Published, &str>,
 ) -> String {
     let Cut::Cut {
         head,
@@ -599,9 +560,9 @@ pub fn format_artifact_spill(
         Ok(art) => format!(
             "[Full output artifact: {handle} | id={id} | size_bytes={size} | lines={lines} \
              (read via artifacts.read_range({handle:?}, offset, limit))]",
-            handle = art.handle,
-            id = art.id,
-            size = art.size_bytes,
+            handle = art.artifact.handle(),
+            id = art.artifact.id(),
+            size = art.artifact.size_bytes(),
         ),
         Err(error) => format!("[Full output could not be saved: {error}]"),
     };
@@ -630,7 +591,7 @@ pub async fn render_outcome(
     }
     let total_tokens: u64 = text_items.iter().map(|t| estimate_tokens(t)).sum();
 
-    let mut spill_meta: Option<ArtifactHandle> = None;
+    let mut spill_meta: Option<Published> = None;
     let mut spill_error: Option<String> = None;
     if total_tokens > max_output_tokens {
         let joined = text_items.join("\n");
@@ -658,28 +619,22 @@ pub async fn render_outcome(
     if let Some(art) = spill_meta
         && let Some(obj) = rendered.details.as_object_mut()
     {
-        obj.insert(
-            "spill_artifact".into(),
-            json!({
-                "handle": art.handle,
-                "id": art.id,
-                "digest": art.digest,
-                "size_bytes": art.size_bytes,
-                "lines": art.lines,
-            }),
-        );
+        obj.insert("spill_artifact".into(), art.to_json());
     }
 
     if let Some(final_art) = &outcome.final_artifact {
+        let handle = final_art.handle();
         let notice = format!(
             "[Final artifact: {} | id={} | size_bytes={}]",
-            final_art.handle, final_art.id, final_art.size_bytes
+            handle,
+            final_art.id(),
+            final_art.size_bytes()
         );
         let already_present = rendered
             .content
             .iter()
             .filter_map(Item::text)
-            .any(|t| t.contains(&final_art.handle));
+            .any(|t| t.contains(&handle));
         if !already_present {
             rendered.content.push(Item::Text(notice));
         }

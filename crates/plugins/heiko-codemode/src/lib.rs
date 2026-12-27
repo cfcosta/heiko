@@ -24,15 +24,28 @@ pub mod workspace_modules;
 pub use description::PLUGIN;
 #[cfg(feature = "host")]
 pub use half::{CodemodeHost, FAST_TIER_DIRECT_TOOLS};
+pub use heiko_luau::{
+    CallRow,
+    CallStatus,
+    Failure,
+    Item,
+    Outcome,
+    Rendered,
+    image,
+    inference_trace,
+    live,
+    result,
+    store,
+};
 #[cfg(feature = "host")]
 pub use heiko_luau::{
-    ArtifactHandle,
     CancellationToken,
     Host,
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT,
     Namespace,
     Options,
+    Published,
     Request,
     Source,
     SourceError,
@@ -52,20 +65,6 @@ pub use heiko_luau::{
     search,
     signature,
     value,
-};
-pub use heiko_luau::{
-    CallRow,
-    CallStatus,
-    Failure,
-    FinalArtifact,
-    Item,
-    Outcome,
-    Rendered,
-    image,
-    inference_trace,
-    live,
-    result,
-    store,
 };
 #[cfg(feature = "host")]
 pub use plugin::{Codemode, CodemodeTool};

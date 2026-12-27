@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use heiko_artifacts::Artifact;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -28,31 +29,16 @@ pub const INLINE_VALUE_BYTES: usize = 64 * 1024;
 /// `heiko-artifacts`.
 pub const ARTIFACT_REF_TAG: &str = "$heiko_artifact_store_ref";
 
-/// Immutable metadata of an artifact referenced by codemode records.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactMeta {
-    pub id: String,
-    pub digest: String,
-    pub size_bytes: u64,
-}
-
-impl ArtifactMeta {
-    /// Opaque handle (`art:<id>`) for this artifact.
-    pub fn handle(&self) -> String {
-        format!("art:{}", self.id)
-    }
-}
-
 /// Durable grant record for an artifact published by codemode (spills,
 /// `artifacts.write`, or spilled `store` values).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactGrantRecord {
-    pub artifact: ArtifactMeta,
+    pub artifact: Artifact,
     pub source: String,
 }
 
 /// Builds the constant-size store-record sentinel referencing `artifact`.
-pub fn make_artifact_ref(artifact: &ArtifactMeta) -> Value {
+pub fn make_artifact_ref(artifact: &Artifact) -> Value {
     json!({
         ARTIFACT_REF_TAG: true,
         "handle": artifact.handle(),
@@ -60,9 +46,9 @@ pub fn make_artifact_ref(artifact: &ArtifactMeta) -> Value {
     })
 }
 
-/// Extracts [`ArtifactMeta`] from a store value if it is an artifact-backed
+/// Extracts [`Artifact`] from a store value if it is an artifact-backed
 /// store reference written by [`make_artifact_ref`].
-pub fn parse_artifact_ref(value: &Value) -> Option<ArtifactMeta> {
+pub fn parse_artifact_ref(value: &Value) -> Option<Artifact> {
     let obj = value.as_object()?;
     if obj.get(ARTIFACT_REF_TAG).and_then(Value::as_bool) != Some(true) {
         return None;
@@ -71,8 +57,8 @@ pub fn parse_artifact_ref(value: &Value) -> Option<ArtifactMeta> {
 }
 
 /// Folds `Record::Artifact` entries from codemode's persisted plugin records
-/// into a map from raw artifact ID to its immutable [`ArtifactMeta`].
-pub fn fold_artifacts(records: &[Value]) -> BTreeMap<String, ArtifactMeta> {
+/// into a map from raw artifact ID to its immutable [`Artifact`].
+pub fn fold_artifacts(records: &[Value]) -> BTreeMap<String, Artifact> {
     let mut map = BTreeMap::new();
     for record in records {
         if record.get("kind").and_then(Value::as_str) != Some("artifact") {
@@ -81,7 +67,7 @@ pub fn fold_artifacts(records: &[Value]) -> BTreeMap<String, ArtifactMeta> {
         if let Some(Record::Artifact(grant)) =
             heiko_agent::plugin::read_record(crate::PLUGIN, record)
         {
-            map.insert(grant.artifact.id.clone(), grant.artifact);
+            map.insert(grant.artifact.id().to_owned(), grant.artifact);
         }
     }
     map

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use heiko_ai::message::Usage;
+use heiko_artifacts::Artifact;
 use heiko_decide::Decider;
 use serde_json::Value;
 
@@ -65,15 +66,20 @@ pub struct ToolReply {
     pub returned: Option<Returned>,
 }
 
-/// Opaque artifact handle metadata returned to Luau scripts by
-/// `artifacts.write` and `final_artifact`.
+/// A successful write also reports the observed line count. Reopening a
+/// grant requires only its metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactHandle {
-    pub handle: String,
-    pub id: String,
-    pub digest: String,
-    pub size_bytes: u64,
+pub struct Published {
+    pub artifact: Artifact,
     pub lines: usize,
+}
+
+impl Published {
+    pub fn to_json(&self) -> Value {
+        let mut reply = serde_json::json!(self.artifact.reference());
+        reply["lines"] = serde_json::json!(self.lines);
+        reply
+    }
 }
 
 impl ToolReply {
@@ -169,7 +175,7 @@ pub trait Host: Send + Sync + 'static {
         &self,
         _bytes: Vec<u8>,
         _source: &str,
-    ) -> Result<ArtifactHandle, String> {
+    ) -> Result<Published, String> {
         Err("artifact storage is not configured for this run".into())
     }
 
@@ -199,7 +205,7 @@ pub trait Host: Send + Sync + 'static {
     /// metadata (used by artifact-backed `store`/`load`).
     async fn read_artifact_bytes(
         &self,
-        _artifact: &Value,
+        _artifact: &Artifact,
     ) -> Result<Vec<u8>, String> {
         Err("artifact storage is not configured for this run".into())
     }
@@ -209,7 +215,7 @@ pub trait Host: Send + Sync + 'static {
     async fn resolve_artifact(
         &self,
         _handle: &str,
-    ) -> Result<ArtifactHandle, String> {
+    ) -> Result<Artifact, String> {
         Err("artifact storage is not configured for this run".into())
     }
 }

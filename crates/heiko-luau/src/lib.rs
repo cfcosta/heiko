@@ -30,25 +30,10 @@ pub const PLUGIN: &str = "heiko-codemode";
 
 pub use bytecode::{BytecodeCache, compile, compile_module};
 pub use engine::{MAX_OUTPUT_BYTES, MEMORY_LIMIT, Request, error_text, run};
-pub use host::{
-    ArtifactHandle,
-    Host,
-    Namespace,
-    ToolCall,
-    ToolEntry,
-    ToolReply,
-};
+pub use host::{Host, Namespace, Published, ToolCall, ToolEntry, ToolReply};
 pub use module::Definition;
 pub use options::{Options, Source, SourceError};
 pub use pure::install_pure_globals;
-pub use result::{
-    CallRow,
-    CallStatus,
-    Failure,
-    FinalArtifact,
-    Item,
-    Outcome,
-    Rendered,
-};
+pub use result::{CallRow, CallStatus, Failure, Item, Outcome, Rendered};
 pub use signature::describe;
 pub use tokio_util::sync::CancellationToken;

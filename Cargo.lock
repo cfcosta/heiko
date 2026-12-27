@@ -3691,6 +3691,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
+ "heiko-artifacts",
  "heiko-decide",
  "heiko-perf",
  "heiko-testing",

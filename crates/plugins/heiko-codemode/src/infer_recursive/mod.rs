@@ -62,7 +62,6 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    FinalArtifact,
     Host,
     Item,
     Namespace,
@@ -235,7 +234,7 @@ struct SingleOutcome {
     /// What a recursive worker designated with `final_artifact`, so a large
     /// answer reaches the caller without the worker writing it out again
     /// (RLM Choice #2).
-    artifact: Option<FinalArtifact>,
+    artifact: Option<heiko_artifacts::Artifact>,
     crew_mirror: Option<String>,
     output_limit: bool,
     usage_complete: bool,
@@ -291,7 +290,7 @@ impl SingleOutcome {
             map.insert("warning".into(), json!(warning));
         }
         if let Some(artifact) = &self.artifact {
-            map.insert("artifact".into(), json!(artifact));
+            map.insert("artifact".into(), json!(artifact.reference()));
         }
         if let Some(crew_mirror) = &self.crew_mirror {
             map.insert("crew_mirror".into(), json!(crew_mirror));
@@ -700,7 +699,7 @@ impl InferEngine {
         local_store.insert("context".into(), request.context.clone());
 
         let mut final_raw_output: Option<String> = None;
-        let mut final_artifact: Option<FinalArtifact> = None;
+        let mut final_artifact: Option<heiko_artifacts::Artifact> = None;
         let mut schema_retries: usize = 0;
         let mut turn_result: Result<Value, String> = Err(
             "recursive inference reached maximum turns without a final answer"
@@ -1345,7 +1344,7 @@ async fn run_recursive_codemode(
     call_id: &str,
     arguments: &Map<String, Value>,
     local_store: &mut BTreeMap<String, Value>,
-    final_artifact: &mut Option<FinalArtifact>,
+    final_artifact: &mut Option<heiko_artifacts::Artifact>,
     child_engine: &Arc<InferEngine>,
     plugin: &PluginCtx,
     cancel: &CancellationToken,

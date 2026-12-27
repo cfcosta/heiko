@@ -98,6 +98,21 @@ impl Artifact {
         format!("{HANDLE_PREFIX}{}", self.id)
     }
 
+    /// The model sees the handle alongside the immutable metadata.
+    /// Only the metadata belongs in a durable grant.
+    pub fn reference(&self) -> impl Serialize + '_ {
+        #[derive(Serialize)]
+        struct Reference<'a> {
+            handle: String,
+            #[serde(flatten)]
+            artifact: &'a Artifact,
+        }
+        Reference {
+            handle: self.handle(),
+            artifact: self,
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         let id =
             Uuid::parse_str(&self.id).map_err(|_| Error::InvalidArtifact)?;

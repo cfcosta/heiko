@@ -19,9 +19,9 @@ use heiko_agent::{
 };
 use heiko_artifacts::{Bytes, Quotas};
 use heiko_codemode::{
-    ArtifactHandle,
     Codemode,
     PLUGIN,
+    Published,
     artifact_bridge::format_artifact_spill,
 };
 use heiko_testing::scripted::ScriptedModel;
@@ -339,18 +339,15 @@ fn format_artifact_spill_includes_handle_metadata_and_stays_valid_utf8(
 ) {
     let text = tc.draw(gs::text().max_size(500));
     let budget = tc.draw(gs::integers::<u64>().min_value(1).max_value(80));
-    let fake_handle = ArtifactHandle {
-        handle: "art:0199b283-f06a-722b-8c75-476700ee3488".into(),
-        id: "0199b283-f06a-722b-8c75-476700ee3488".into(),
-        digest: "a".repeat(64),
-        size_bytes: text.len() as u64,
+    let fake_handle = Published {
+        artifact: serde_json::from_value(serde_json::json!({"id":"0199b283-f06a-722b-8c75-476700ee3488", "digest":"a".repeat(64),"size_bytes":text.len()})).unwrap(),
         lines: heiko_agent::symbolic_io::line_count(&text),
     };
     let rendered = format_artifact_spill(&text, budget, Ok(&fake_handle));
     if heiko_agent::output::estimate_tokens(&text) <= budget {
         assert_eq!(rendered, text);
     } else {
-        assert!(rendered.contains(&fake_handle.handle));
+        assert!(rendered.contains(&fake_handle.artifact.handle()));
         assert!(rendered.contains(&format!("size_bytes={}", text.len())));
         assert!(!rendered.contains("heiko-codemode-"));
     }

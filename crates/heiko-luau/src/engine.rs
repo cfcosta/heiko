@@ -61,7 +61,6 @@ use crate::{
         CallRow,
         CallStatus,
         Failure,
-        FinalArtifact,
         Item,
         MAX_ARGS_CHARS,
         MAX_CALL_ROWS,
@@ -140,7 +139,7 @@ enum Op {
         bytes: Vec<u8>,
     },
     LoadArtifact {
-        meta_json: Value,
+        artifact: heiko_artifacts::Artifact,
     },
     ArtifactWrite {
         bytes: Vec<u8>,
@@ -1087,12 +1086,7 @@ async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
                     return OpResult::Values(Err(format!("store(): {error}")));
                 }
             };
-            let meta = crate::store::ArtifactMeta {
-                id: handle.id,
-                digest: handle.digest,
-                size_bytes: handle.size_bytes,
-            };
-            let ref_val = crate::store::make_artifact_ref(&meta);
+            let ref_val = crate::store::make_artifact_ref(&handle.artifact);
             state
                 .store
                 .lock()
@@ -1100,8 +1094,8 @@ async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
                 .store_artifact_ref(&key, ref_val);
             OpResult::Values(Ok(Vec::new()))
         }
-        Op::LoadArtifact { meta_json } => {
-            let bytes = match state.host.read_artifact_bytes(&meta_json).await {
+        Op::LoadArtifact { artifact } => {
+            let bytes = match state.host.read_artifact_bytes(&artifact).await {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     return OpResult::Values(Err(format!("load(): {error}")));
@@ -1116,13 +1110,9 @@ async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
         }
         Op::ArtifactWrite { bytes, source } => {
             match state.host.write_artifact(bytes, &source).await {
-                Ok(handle) => OpResult::Values(Ok(vec![json!({
-                    "handle": handle.handle,
-                    "id": handle.id,
-                    "digest": handle.digest,
-                    "size_bytes": handle.size_bytes,
-                    "lines": handle.lines,
-                })])),
+                Ok(published) => {
+                    OpResult::Values(Ok(vec![published.to_json()]))
+                }
                 Err(error) => {
                     OpResult::Values(Err(format!("artifacts.write(): {error}")))
                 }
@@ -1162,20 +1152,10 @@ async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
                     )));
                 }
             };
-            let final_art = FinalArtifact {
-                handle: resolved.handle.clone(),
-                id: resolved.id.clone(),
-                digest: resolved.digest.clone(),
-                size_bytes: resolved.size_bytes,
-            };
+            let reply = json!(resolved.reference());
             *state.final_artifact.lock().expect("not poisoned") =
-                Some(final_art.clone());
-            OpResult::Values(Ok(vec![json!({
-                "handle": final_art.handle,
-                "id": final_art.id,
-                "digest": final_art.digest,
-                "size_bytes": final_art.size_bytes,
-            })]))
+                Some(resolved);
+            OpResult::Values(Ok(vec![reply]))
         }
         Op::FetchWorkspaceModule { name } => {
             let result = match state.host.workspace_module(&name).await {
@@ -1472,7 +1452,7 @@ struct State {
     output_exceeded: AtomicBool,
     calls: Mutex<Calls>,
     store: Mutex<Store>,
-    final_artifact: Mutex<Option<FinalArtifact>>,
+    final_artifact: Mutex<Option<heiko_artifacts::Artifact>>,
     usage: Mutex<Usage>,
     exit: Notify,
     cancel: CancellationToken,
@@ -2021,13 +2001,11 @@ fn install(
                     return Ok(ok([LuaValue::Nil]));
                 };
                 if let Some(meta) = crate::store::parse_artifact_ref(&value) {
-                    let meta_json = match serde_json::to_value(&meta) {
-                        Ok(v) => v,
-                        Err(error) => {
-                            return fail(lua, format!("load(): {error}"));
-                        }
-                    };
-                    return yield_op(lua, &t, Op::LoadArtifact { meta_json });
+                    return yield_op(
+                        lua,
+                        &t,
+                        Op::LoadArtifact { artifact: meta },
+                    );
                 }
                 Ok(ok([to_lua(lua, &value)?]))
             })?,

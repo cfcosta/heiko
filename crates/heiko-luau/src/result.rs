@@ -5,7 +5,6 @@ use std::{path::PathBuf, time::Duration};
 
 use heiko_agent::output::{Spill, budget_items, estimate_tokens};
 use heiko_ai::message::Usage;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{image::Image, store::Writes};
@@ -245,17 +244,6 @@ impl Failure {
     }
 }
 
-/// A symbolic output artifact designated via `final_artifact(id)` (RLM
-/// `FINAL_VAR`), allowing scripts to emit unbounded outputs without
-/// autoregressive regeneration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FinalArtifact {
-    pub handle: String,
-    pub id: String,
-    pub digest: String,
-    pub size_bytes: u64,
-}
-
 /// A finished script.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -271,7 +259,7 @@ pub struct Outcome {
     /// The decider and returned inference usage for display, summed once each.
     pub usage: Usage,
     /// Optional symbolic final artifact designated by `final_artifact(id)`.
-    pub final_artifact: Option<FinalArtifact>,
+    pub final_artifact: Option<heiko_artifacts::Artifact>,
 }
 
 /// The result the model reads.
@@ -320,7 +308,7 @@ impl Outcome {
             "store": self.store,
             "usage": self.usage,
             "wall_ms": self.wall.as_millis() as u64,
-            "final_artifact": self.final_artifact,
+            "final_artifact": self.final_artifact.as_ref().map(|artifact|artifact.reference()),
         })
     }
 
