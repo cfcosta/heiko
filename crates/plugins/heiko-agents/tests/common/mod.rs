@@ -138,6 +138,9 @@ mod host {
         pub conversation: Arc<Conversation>,
         pub secrets: SecretStore,
         pub settings: Settings,
+        pub tracker: std::sync::OnceLock<
+            Arc<dyn heiko_ui_plugin::agents::work::Tracker>,
+        >,
         pub used: Mutex<BTreeMap<heiko_agents::AgentId, u64>>,
     }
 
@@ -148,6 +151,7 @@ mod host {
                 conversation: Arc::default(),
                 secrets: SecretStore::in_dir(config_dir),
                 settings: Settings::default(),
+                tracker: Default::default(),
                 used: Mutex::default(),
             })
         }
@@ -162,12 +166,18 @@ mod host {
                     window_secs: 0,
                     ..Settings::default()
                 },
+                tracker: Default::default(),
                 used: Mutex::default(),
             })
         }
     }
 
     impl Env for SimpleHost {
+        fn tracker(
+            &self,
+        ) -> Option<&dyn heiko_ui_plugin::agents::work::Tracker> {
+            self.tracker.get().map(AsRef::as_ref)
+        }
         fn refresh(&self) {}
 
         fn used_since(

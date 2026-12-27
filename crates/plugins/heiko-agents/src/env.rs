@@ -11,7 +11,7 @@ use heiko_ui_plugin::{
     ResourceWatch,
     ScopedHostCx,
     WatchError,
-    agents::{AgentId, ServerAccess},
+    agents::{AgentId, ServerAccess, work::Tracker},
     luau::LuauPackages,
     registry::HostFuture,
 };
@@ -108,6 +108,10 @@ pub trait Env: Send + Sync {
         None
     }
 
+    fn tracker(&self) -> Option<&dyn Tracker> {
+        None
+    }
+
     /// Live models offered by signed-in providers; empty when none are
     /// wired.
     fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
@@ -119,26 +123,20 @@ pub trait Env: Send + Sync {
 pub struct HostEnv {
     cx: ScopedHostCx,
     grants: OnceLock<ArtifactGrants>,
+    tracker: OnceLock<Arc<dyn Tracker>>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
 }
 
 impl HostEnv {
     pub fn new(cx: ScopedHostCx) -> Self {
-        let grants = OnceLock::new();
-        if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
-            let _ = grants.set(service);
-        }
-        let luau_packages = OnceLock::new();
-        if let Some(service) =
-            cx.services.get::<Arc<dyn LuauPackages>>().cloned()
-        {
-            let _ = luau_packages.set(service);
-        }
-        Self {
+        let env = Self {
             cx,
-            grants,
-            luau_packages,
-        }
+            grants: OnceLock::new(),
+            tracker: OnceLock::new(),
+            luau_packages: OnceLock::new(),
+        };
+        env.bind(&env.cx);
+        env
     }
 }
 
@@ -234,15 +232,22 @@ impl Env for HostEnv {
         })
     }
 
+    fn tracker(&self) -> Option<&dyn Tracker> {
+        self.tracker.get().map(AsRef::as_ref)
+    }
+
     fn bind(&self, cx: &ScopedHostCx) {
-        if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
-            let _ = self.grants.set(service);
+        fn capture<T: Send + Sync + Clone + 'static>(
+            slot: &OnceLock<T>,
+            cx: &ScopedHostCx,
+        ) {
+            if let Some(service) = cx.services.get::<T>() {
+                slot.get_or_init(|| service.clone());
+            }
         }
-        if let Some(service) =
-            cx.services.get::<Arc<dyn LuauPackages>>().cloned()
-        {
-            let _ = self.luau_packages.set(service);
-        }
+        capture(&self.tracker, cx);
+        capture(&self.grants, cx);
+        capture(&self.luau_packages, cx);
     }
 
     fn grant<'a>(

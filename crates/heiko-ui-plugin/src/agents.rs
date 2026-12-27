@@ -1,5 +1,5 @@
 //! Commands available to a plugin with `uses.agents` in a named agent's turn.
-//! The caller comes from the host. An agent can address a peer only via `Send`.
+//! The caller comes from the host. A peer can be sent a message or offered work.
 
 pub mod work;
 
@@ -94,6 +94,14 @@ pub enum Command {
     Send {
         to: AgentName,
         text: String,
+    },
+    Handoff {
+        to: AgentName,
+        key: work::RequestKey,
+        brief: work::Brief,
+    },
+    Receipt {
+        key: work::RequestKey,
     },
     Schedule {
         plan: Value,

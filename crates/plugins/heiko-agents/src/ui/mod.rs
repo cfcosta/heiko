@@ -447,6 +447,7 @@ impl UiPlugin for AgentsUi {
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
+                heiko_ui_plugin::services::names::ISSUE_TRACKER,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
                 heiko_tools::artifact_grant::SERVICE,
             ])

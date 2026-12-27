@@ -698,3 +698,98 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         assert!(turns[0].text.contains("Look at #42"));
     })
 }
+
+// The tracker output is in a separate SQLite store. Reopen with the last
+// sender snapshot from *before* the acknowledgement, leaving the recipient
+// and its board untouched, then replay the request.
+#[test]
+fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
+    use heiko_luau_plugins::{
+        built_in,
+        names::ISSUES,
+        registry::Registry,
+        runtime::load,
+    };
+    use heiko_ui_plugin::agents::{AgentsControl, Command};
+    let f = Fixture::new();
+    let from = f.id("digest");
+    let to = f.id("triage");
+    let actor = Actor::direct(from);
+    let command = |title: &str| -> Command {
+        serde_json::from_value(json!({"handoff":{
+            "to":"triage", "key":"login", "brief":{"title":title}
+        }}))
+        .unwrap()
+    };
+    let receipt = || Command::Receipt {
+        key: "login".to_owned().try_into().unwrap(),
+    };
+    let control = f.agents.downgrade();
+    let call = |cmd| block_on_io(control.call(actor, cmd));
+    let loaded =
+        block_on_io(load(ISSUES, built_in::files(ISSUES).unwrap())).unwrap();
+    let registry = Registry::at(
+        f.home.path().join("plugins"),
+        f.home.path().join("disabled"),
+        || {},
+    )
+    .with_built_in(vec![loaded]);
+    block_on_io(registry.load_built_in());
+    assert!(f.host.tracker.set(registry.tracker()).is_ok());
+    f.act(Act::Pause { agent: to }).unwrap();
+    let first = call(command("Fix login")).unwrap();
+    assert_eq!(first["status"]["kind"], "queued");
+    assert_eq!(call(command("Fix login")).unwrap(), first);
+    assert!(call(command("Change scope")).is_err());
+    assert!(block_on_io(control.call(Actor::direct(to), receipt())).is_err());
+    assert!(f.tick_past_window().is_empty());
+    assert_eq!(call(receipt()).unwrap(), first);
+    let before = f.home.path().join(format!("state/agents/{from}.json"));
+    let pending = std::fs::read(&before).unwrap();
+    f.act(Act::Rename {
+        agent: to,
+        name: "moved".to_owned().try_into().unwrap(),
+    })
+    .unwrap();
+    let other = block_on_io(common::register(
+        &f.agents,
+        "triage",
+        LISTENS,
+        Settings::default(),
+    ));
+    assert!(call(command("Fix login")).is_err());
+    f.act(Act::Resume { agent: to }).unwrap();
+    block_on_io(f.agents.tick());
+    let answer = call(receipt()).unwrap();
+    assert_eq!(answer["recipient"], json!(to));
+    assert_eq!(answer["status"]["kind"], "filed", "{answer}");
+    let turns = f.tick_past_window();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].actor,
+        Actor {
+            id: to,
+            via: Some(Hop::FIRST)
+        }
+    );
+    assert_eq!(heard(&turns[0])[0].2["issue"], answer["status"]["issue"]);
+    assert_ne!(turns[0].actor.id, other);
+    drop(f.agents);
+
+    std::fs::write(&before, pending).unwrap();
+    let restored = block_on_io(Agents::at(
+        f.home.path().to_owned(),
+        f.home.path().join("state"),
+        f.host.clone(),
+        f.clock.clone(),
+    ))
+    .unwrap();
+    for _ in 0..2 {
+        f.clock.advance(60);
+        block_on_io(restored.tick());
+    }
+    let replay =
+        block_on_io(restored.downgrade().call(actor, receipt())).unwrap();
+    assert_eq!(replay, answer);
+    assert!(f.host.conversation.turns.lock().unwrap().is_empty());
+}

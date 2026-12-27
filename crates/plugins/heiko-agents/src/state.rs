@@ -31,6 +31,7 @@ pub struct Kept {
     pub(crate) definition: crate::registry::Selection,
     /// Events waiting for a turn, oldest first.
     pub queue: Vec<Event>,
+    pub(crate) transfers: crate::agents::outbox::Transfers,
     /// Each schedule's next due time, by trigger.
     pub schedules: BTreeMap<String, Due>,
     /// When each trigger last fired, by trigger.

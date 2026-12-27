@@ -182,6 +182,29 @@ impl Agents {
         Ok(())
     }
 
+    pub(super) fn peer(
+        &self,
+        from: AgentId,
+        to: &str,
+    ) -> Result<(AgentId, String), String> {
+        let recipient = self.identity(to).map_err(|e| e.to_string())?;
+        if recipient.id == from {
+            return Err("That is you: keep what you would tell yourself \
+                        in your notes or your memory"
+                .into());
+        }
+        let trigger_name = match self.0.registry.live(recipient.id) {
+            Some(live) => live
+                .declared
+                .triggers
+                .into_iter()
+                .find(|trigger| matches!(trigger.kind, TriggerKind::Message))
+                .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name,
+            None => "message".to_owned(),
+        };
+        Ok((recipient.id, trigger_name))
+    }
+
     /// The sender and the lifetime of the chain are host-issued.
     pub async fn send(
         &self,
@@ -198,25 +221,14 @@ impl Agents {
         if text.chars().count() > MAX_MESSAGE {
             return Err(format!("Keep it under {MAX_MESSAGE} characters"));
         }
-        let recipient = self.identity(to).map_err(|e| e.to_string())?;
-        if recipient.id == from {
-            return Err("That is you: keep what you would tell yourself \
-                        in your notes or your memory"
-                .into());
-        }
+        let (recipient, trigger_name) = self.peer(from, to)?;
         let sender = self
             .0
             .roster
             .lookup(from)
             .ok_or_else(|| "unknown sender".to_owned())?;
-        let trigger_name = match self.0.registry.live(recipient.id) {
-            Some(live) => live.declared.triggers.into_iter()
-                .find(|trigger| matches!(trigger.kind, TriggerKind::Message))
-                .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name,
-            None => "message".to_owned(),
-        };
         let now = self.0.clock.now();
-        self.enqueue_seq(recipient.id, |seq| Event {
+        self.enqueue_seq(recipient, |seq| Event {
             trigger: trigger_name,
             kind: Kind::Message(hop),
             id: format!("msg:{from}:{now:x}-{seq:x}"),

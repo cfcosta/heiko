@@ -146,6 +146,20 @@ impl Agents {
                 self.send(actor, to.as_str(), &text).await?;
                 json!({"ok":true})
             }
+            Command::Handoff { to, key, brief } => {
+                json!(
+                    self.handoff(actor, to.as_str(), key, brief)
+                        .await
+                        .map_err(|e| format!("{e:#}"))?
+                )
+            }
+            Command::Receipt { key } => {
+                json!(
+                    self.receipt(agent, &key)
+                        .await
+                        .map_err(|e| format!("{e:#}"))?
+                )
+            }
             Command::Schedule { plan } => {
                 let plan =
                     serde_json::from_value(plan).map_err(|e| e.to_string())?;

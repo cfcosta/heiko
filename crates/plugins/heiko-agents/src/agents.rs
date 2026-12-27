@@ -59,6 +59,7 @@ pub(crate) mod scheduled;
 pub(crate) mod talk;
 
 mod jobs;
+pub(crate) mod outbox;
 mod resources;
 mod streams;
 mod watchers;
@@ -397,6 +398,7 @@ impl Agents {
             self.0
                 .resources
                 .reconcile(self, name, resources, Self::run_watch);
+        changed |= self.dispatch_work(name, now).await?;
         let queued = self
             .0
             .store
