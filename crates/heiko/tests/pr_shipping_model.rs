@@ -1,24 +1,5 @@
-//! Stateful model for multi-repository pull request shipping, live
-//! iteration, restart restoration, stale-SHA merge refusal, and merge
-//! finalization (ADR 0023, ADR 0077).
-//!
-//! A project mounts 2 GitHub-backed repositories (`cfcosta/api`,
-//! `cfcosta/web`) and 1 local-only repository (`notes`) over real bare
-//! Git remotes, a real SQLite store, and [`FakeForge`].
-//!
-//! Laws:
-//! - Untouched repositories never receive pushed branches, PRs, or
-//!   `ship/*` bookmarks.
-//! - Local `main` (`trunk()`) NEVER moves during edits, follow-ups,
-//!   PR shipping, restarts, or failed merges — it
-//!   only advances via `fetch` from `origin/main` after a PR merges.
-//! - A shipped run with live PRs keeps `ending == None` across restarts
-//!   (`heiko-shipped` restored from SQLite) and accepts follow-up turns
-//!   onto its open PR branches.
-//! - A stale head SHA on the remote causes `merge_pull_requests` to
-//!   refuse without marking the run `Ending::Merged` or moving `main`.
-//! - Once all PRs in the set merge, `ending == Some(Ending::Merged { prs })`,
-//!   `open_prs == 0`, and local `main` in merged repos matches `origin/main`.
+//! One change publishes one branch. Exercise the real store and bare Git
+//! remote against a forge that can fail before or after a push.
 
 #![allow(
     clippy::disallowed_methods,
@@ -61,8 +42,6 @@ use crate::common::{
         wait_until_done,
     },
 };
-
-const REPO_NAMES: [&str; 3] = ["api", "web", "notes"];
 
 fn open_host(
     llm: ScriptedModel,
@@ -117,104 +96,78 @@ fn queue_repo_commit(
         .turn(|t| t.text("committed"));
 }
 
-struct ShippedPr {
-    repo_idx: usize,
-    branch: String,
-}
-
 struct PrShippingMachine {
-    _remote_root: tempfile::TempDir,
+    _root: tempfile::TempDir,
     data: tempfile::TempDir,
-    bares: [PathBuf; 2],
-    local_folder: PathBuf,
+    upstream: PathBuf,
+    name: &'static str,
     forge: Arc<FakeForge>,
     llm: ScriptedModel,
     host: Option<Host>,
     events: heiko_ui::host::SessionEvents,
     run: RunId,
-    main_0: [String; 3],
-    touched: [bool; 3],
-    shipped: bool,
-    merged: bool,
-    open_prs: Vec<ShippedPr>,
-    local_bookmark: Option<String>,
-    expected_files: [BTreeSet<String>; 3],
-    seq: usize,
+    original_main: String,
+}
+
+enum Destination {
+    GitHub,
+    Local,
 }
 
 impl PrShippingMachine {
     fn new() -> Self {
-        let remote_root = tempfile::tempdir().unwrap();
-        let api_bare =
-            make_bare(remote_root.path(), "cfcosta/api", "api.txt", "v0\n");
-        let web_bare =
-            make_bare(remote_root.path(), "cfcosta/web", "web.txt", "v0\n");
-        let local_folder = remote_root.path().join("notes");
-        std::fs::create_dir_all(&local_folder).unwrap();
-        git(&local_folder, &["init", "--quiet"]);
-        std::fs::write(local_folder.join("notes.md"), "init\n").unwrap();
-        git(&local_folder, &["add", "notes.md"]);
-        git(&local_folder, &["commit", "--quiet", "-m", "initial notes"]);
+        Self::fixture(Destination::GitHub)
+    }
 
-        let web_url = format!("file://{}", remote_root.path().display());
-        let forge = Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
+    fn fixture(destination: Destination) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let url = format!("file://{}", root.path().display());
+        let forge = Arc::new(FakeForge::at(url).signed_in("cfcosta"));
         let llm = ScriptedModel::new().turn(|t| t.text("ready"));
         let data = tempfile::tempdir().unwrap();
         let (host, mut events) =
             open_host(llm.clone(), forge.clone(), data.path());
-
-        let project = host.block_on(host.create_project("platform")).unwrap();
-        host.block_on(host.clone_from_forge_into(
-            "cfcosta/api",
-            &AddTo::Project(project.clone()),
-        ))
-        .unwrap();
-        host.block_on(host.clone_from_forge_into(
-            "cfcosta/web",
-            &AddTo::Project(project.clone()),
-        ))
-        .unwrap();
-        host.block_on(host.add_local_into(
-            &local_folder,
-            AddTo::Project(project.clone()),
-            |_| std::ops::ControlFlow::Continue(()),
-        ))
-        .unwrap();
-
-        let main_0 = [
-            common::checkout(&host, "api").blocking().trunk().unwrap(),
-            common::checkout(&host, "web").blocking().trunk().unwrap(),
-            common::checkout(&host, "notes").blocking().trunk().unwrap(),
-        ];
-
+        let (name, upstream) = match destination {
+            Destination::GitHub => {
+                let bare =
+                    make_bare(root.path(), "cfcosta/api", "api.txt", "v0\n");
+                host.block_on(
+                    host.clone_from_forge_into("cfcosta/api", &AddTo::Own),
+                )
+                .unwrap();
+                ("api", bare)
+            }
+            Destination::Local => {
+                let notes = root.path().join("notes");
+                std::fs::create_dir_all(&notes).unwrap();
+                git(&notes, &["init", "--quiet"]);
+                std::fs::write(notes.join("notes.md"), "init\n").unwrap();
+                git(&notes, &["add", "notes.md"]);
+                git(&notes, &["commit", "--quiet", "-m", "initial notes"]);
+                host.block_on(host.add_local_into(&notes, AddTo::Own, |_| {
+                    std::ops::ControlFlow::Continue(())
+                }))
+                .unwrap();
+                ("notes", notes)
+            }
+        };
+        let original_main =
+            common::checkout(&host, name).blocking().trunk().unwrap();
         let run = host
-            .block_on(host.start_in_project(
-                "start multi-repo work",
-                &ModelChoice::default(),
-                &project,
-                None,
-            ))
+            .block_on(host.start("start work", &ModelChoice::default(), name))
             .unwrap();
         finish_run(&host, &mut events, &run.id);
-
         Self {
-            _remote_root: remote_root,
+            _root: root,
             data,
-            bares: [api_bare, web_bare],
-            local_folder,
+            upstream,
+            name,
             forge,
             llm,
             host: Some(host),
             events,
             run: run.id,
-            main_0,
-            touched: [false; 3],
-            shipped: false,
-            merged: false,
-            open_prs: Vec::new(),
-            local_bookmark: None,
-            expected_files: Default::default(),
-            seq: 0,
+            original_main,
         }
     }
 
@@ -286,400 +239,120 @@ impl PrShippingMachine {
         resume_and_finish(host, &mut self.events, run, prompt);
     }
 
-    fn check_invariants(&self) {
+    fn check_open(&self) {
         let host = self.host();
-        let ending = host.block_on(host.ending_of(&self.run)).unwrap();
+        assert_eq!(host.block_on(host.ending_of(&self.run)).unwrap(), None);
+        assert_eq!(
+            common::checkout(host, self.name)
+                .blocking()
+                .trunk()
+                .unwrap(),
+            self.original_main
+        );
+        assert_eq!(
+            host.block_on(host.catalog())
+                .repo(self.name)
+                .unwrap()
+                .open_prs,
+            1
+        );
+        assert_eq!(self.forge.pulls().len(), 1);
+    }
+}
 
-        if self.merged {
-            assert_eq!(
-                ending,
-                Some(Ending::Merged {
-                    prs: self.open_prs.len()
-                }),
-                "merged run must record Ending::Merged"
+/// Every generated sequence begins with a real published branch. Check
+/// the same file set through follow-ups, review commits and restarts.
+struct ReviewModel {
+    change: PrShippingMachine,
+    branch: String,
+    expected: BTreeSet<String>,
+}
+
+impl ReviewModel {
+    fn published() -> Self {
+        let mut change = PrShippingMachine::new();
+        commit_file(&mut change, "first.txt", "first\n");
+        let pr = change.prepare_and_ship(&change.run, false, true);
+        let review = Self {
+            change,
+            branch: pr.head,
+            expected: BTreeSet::from(["first.txt".to_owned()]),
+        };
+        review.check();
+        review
+    }
+
+    fn check(&self) {
+        self.change.check_open();
+        let remote = &self.change.upstream;
+        let tip = bare_branch(remote, &self.branch);
+        for file in &self.expected {
+            assert!(
+                bare_has(remote, &tip, file),
+                "lost {file} on {}",
+                self.branch
             );
-            for i in 0..2 {
-                let trunk = common::checkout(host, REPO_NAMES[i])
-                    .blocking()
-                    .trunk()
-                    .unwrap();
-                if self.open_prs.iter().any(|p| p.repo_idx == i) {
-                    let remote_main =
-                        git(&self.bares[i], &["rev-parse", "refs/heads/main"]);
-                    assert_eq!(
-                        trunk, remote_main,
-                        "merged repo {} local main must match origin/main",
-                        REPO_NAMES[i]
-                    );
-                } else {
-                    assert_eq!(
-                        trunk, self.main_0[i],
-                        "untouched repo {} local main must never move",
-                        REPO_NAMES[i]
-                    );
-                }
-            }
-            assert_eq!(
-                common::checkout(host, "notes").blocking().trunk().unwrap(),
-                self.main_0[2],
-                "local-only notes main must never move"
-            );
-        } else {
-            // Before merge, local `main` in ALL 3 repos MUST stay at `main_0`.
-            for (i, name) in REPO_NAMES.iter().enumerate() {
-                let trunk =
-                    common::checkout(host, name).blocking().trunk().unwrap();
-                assert_eq!(
-                    trunk, self.main_0[i],
-                    "local main in {name} must never move before merge"
-                );
-            }
-            if !self.open_prs.is_empty() {
-                assert_eq!(
-                    ending, None,
-                    "run with live PRs must stay resumable (ending == None)"
-                );
-            }
         }
     }
 }
 
 #[hegel::state_machine]
-impl PrShippingMachine {
-    /// Commits a new file in one of the 3 repos (`api`, `web`, or `notes`).
-    /// If PRs are already open on that GitHub repo, pushes the follow-up
-    /// commit onto the open PR branch.
-    #[rule(weight = 5)]
-    fn edit_and_commit(&mut self, tc: TestCase) {
-        if self.merged || (self.shipped && self.open_prs.is_empty()) {
-            return;
-        }
-        let repo_idx = tc.draw(gs::integers::<usize>().max_value(2));
-        let repo_name = REPO_NAMES[repo_idx];
-        self.seq += 1;
-        let file = format!("f{}.txt", self.seq);
-        let path = format!("@{repo_name}/{file}");
-        let msg = format!("feat({repo_name}): add {file}");
-        let _ = self
-            .llm
-            .clone()
-            .turn(move |t| {
-                t.tool_call(
-                    "write",
-                    serde_json::json!({ "path": path, "content": "ok\n" }),
-                )
-            })
-            .turn(move |t| {
-                t.tool_call(
-                    "codemode",
-                    crate::common::script_call(
-                        "vcs_commit",
-                        &serde_json::json!({
-                            "repository": repo_name,
-                            "message": msg,
-                        }),
-                    ),
-                )
-            })
-            .turn(|t| t.text("committed"));
-
-        let run = self.run.clone();
-        self.resume(&run, "make an edit");
-
-        self.touched[repo_idx] = true;
-        self.expected_files[repo_idx].insert(file.clone());
-
-        if self.shipped
-            && let Some(open) =
-                self.open_prs.iter().find(|p| p.repo_idx == repo_idx)
-        {
-            assert!(
-                self.host()
-                    .block_on(self.host().push_later_commits(&run))
-                    .unwrap(),
-                "follow-up commit on open PR repo must push"
-            );
-            let head = bare_branch(&self.bares[repo_idx], &open.branch);
-            assert!(
-                bare_has(&self.bares[repo_idx], &head, &file),
-                "follow-up file {file} missing on remote PR branch"
-            );
-        }
-        self.check_invariants();
-    }
-
-    /// Prepares and ships the multi-repo PR set + local bookmarks,
-    /// optionally injecting a fault on the second repo's `open_pull` to
-    /// verify resumable shipping (#1).
+impl ReviewModel {
     #[rule(weight = 4)]
-    fn ship_set(&mut self, tc: TestCase) {
-        if self.shipped || !self.touched.iter().any(|&t| t) {
-            return;
-        }
-        let inject_open_fault = tc.draw(gs::booleans());
-        let run = self.run.clone();
-        let draft = self
-            .host()
-            .block_on(self.host().prepare_pull_request(&run))
-            .unwrap();
-
-        let expected_gh_count =
-            usize::from(self.touched[0]) + usize::from(self.touched[1]);
-        assert_eq!(
-            draft.total_prs(),
-            expected_gh_count,
-            "draft must include ONLY touched GitHub repos"
-        );
-        assert_eq!(
-            draft.local_bookmarks.len(),
-            usize::from(self.touched[2]),
-            "draft must include local bookmark iff notes was touched"
-        );
-
-        let shipped = if inject_open_fault && expected_gh_count >= 1 {
-            let fault_repo = if self.touched[1] {
-                "cfcosta/web"
-            } else {
-                "cfcosta/api"
-            };
-            self.forge
-                .fail_next_open_pull(fault_repo, "injected transient 502");
-            let first_try =
-                self.host().block_on(self.host().ship_pull_requests(
-                    &run,
-                    &draft,
-                    &draft.title,
-                    &draft.body,
-                    false,
-                    true,
-                    &[],
-                    &[],
-                ));
-            assert!(first_try.is_err(), "injected open_pull fault must fail");
-            // Retry resumes without duplicating already-opened PRs or
-            // re-pushing already-pushed branches.
-            let (shipped, _) = self
-                .host()
-                .block_on(self.host().ship_pull_requests(
-                    &run,
-                    &draft,
-                    &draft.title,
-                    &draft.body,
-                    false,
-                    true,
-                    &[],
-                    &[],
-                ))
-                .unwrap();
-            assert_eq!(
-                self.forge.pulls().len(),
-                expected_gh_count,
-                "resumed ship must not create duplicate PRs"
-            );
-            shipped
-        } else {
-            let (shipped, _) = self
-                .host()
-                .block_on(self.host().ship_pull_requests(
-                    &run,
-                    &draft,
-                    &draft.title,
-                    &draft.body,
-                    false,
-                    true,
-                    &[],
-                    &[],
-                ))
-                .unwrap();
-            shipped
-        };
-        self.shipped = true;
-
-        for (repo, _, head, _, _, _) in shipped.all_states() {
-            let repo_idx = if repo == "cfcosta/api" { 0 } else { 1 };
-            assert!(
-                self.touched[repo_idx],
-                "untouched repo {repo} must never get a PR"
-            );
-            self.open_prs.push(ShippedPr {
-                repo_idx,
-                branch: head.to_owned(),
-            });
-            let tip = git(
-                &self.bares[repo_idx],
-                &["rev-parse", &format!("refs/heads/{head}")],
-            );
-            for f in &self.expected_files[repo_idx] {
-                assert!(
-                    bare_has(&self.bares[repo_idx], &tip, f),
-                    "shipped PR in {repo} missing committed file {f}"
-                );
-            }
-        }
-
-        if let Some(local) = draft.local_bookmarks.first() {
-            assert!(local.bookmark.starts_with("ship/"));
-            let ref_name = format!("refs/heads/{}", local.bookmark);
-            let sha = git(&self.local_folder, &["rev-parse", &ref_name]);
-            assert!(!sha.is_empty());
-            self.local_bookmark = Some(local.bookmark.clone());
-        }
-
-        // Catalog open_prs matches touched GitHub repos.
-        let catalog = self.host().block_on(self.host().catalog());
-        for i in 0..2 {
-            let expected = u32::from(self.touched[i]);
-            assert_eq!(
-                catalog.repo(REPO_NAMES[i]).unwrap().open_prs,
-                expected,
-                "catalog open_prs mismatch for {}",
-                REPO_NAMES[i]
-            );
-        }
-        self.check_invariants();
-    }
-
-    /// Simulates a full host restart from the persisted SQLite store and
-    /// verifies `restore_shipped_pull_requests` restores the live PR set.
-    #[rule(weight = 3)]
-    fn restart_host(&mut self, _tc: TestCase) {
-        if !self.shipped || self.merged || self.open_prs.is_empty() {
-            return;
-        }
-        self.host.take();
-        let (reopened, events) =
-            open_host(self.llm.clone(), self.forge.clone(), self.data.path());
-        let restored =
-            reopened.block_on(reopened.restore_shipped_pull_requests());
+    fn commit_and_push(&mut self, _tc: TestCase) {
+        let file = format!("change-{}.txt", self.expected.len());
+        let m = &mut self.change;
+        commit_file(m, &file, "follow-up\n");
         assert!(
-            restored.iter().any(|(id, _)| id == &self.run),
-            "restarted host must restore live heiko-shipped PR set"
+            m.host()
+                .block_on(m.host().push_later_commits(&m.run))
+                .unwrap()
         );
-        self.host = Some(reopened);
-        self.events = events;
-        self.check_invariants();
+        self.expected.insert(file);
+        self.check();
     }
 
-    /// Mutates a bare remote PR branch externally to create a stale head SHA,
-    /// asserts `merge_pull_requests` refuses without marking the run Merged,
-    /// then refreshes PR status to resync the head SHA.
     #[rule(weight = 2)]
-    fn stale_sha_merge_refusal(&mut self, _tc: TestCase) {
-        if !self.shipped || self.merged || self.open_prs.is_empty() {
-            return;
-        }
-        let target = &self.open_prs[0];
-        let bare = &self.bares[target.repo_idx];
-        // Advance the bare PR branch with an external commit (different SHA).
-        let scratch = tempfile::tempdir().unwrap();
-        git(
-            scratch.path(),
-            &[
-                "clone",
-                "--quiet",
-                "-b",
-                &target.branch,
-                bare.to_str().unwrap(),
-                "work",
-            ],
-        );
-        let work = scratch.path().join("work");
-        self.seq += 1;
-        let ext_file = format!("external_{}.txt", self.seq);
-        std::fs::write(work.join(&ext_file), "ext\n").unwrap();
-        git(&work, &["add", &ext_file]);
-        git(
-            &work,
-            &["commit", "--quiet", "-m", "external review commit"],
-        );
-        git(&work, &["push", "--quiet", "origin", &target.branch]);
-
-        let run = self.run.clone();
-        let res = self.host().block_on(
-            self.host().merge_pull_requests(&run, MergeMethod::Squash),
-        );
-        assert!(
-            res.is_err(),
-            "merge_pull_requests must refuse when remote head SHA changed"
-        );
-        assert_eq!(
-            self.host().block_on(self.host().ending_of(&run)).unwrap(),
-            None,
-            "failed stale-SHA merge must not mark run Merged"
-        );
-
-        // Refreshing picks up the new head SHA so a future merge can proceed.
-        let _ = self
-            .host()
-            .block_on(self.host().refresh_pull_requests(&run))
-            .unwrap();
-        self.check_invariants();
+    fn restart(&mut self, _tc: TestCase) {
+        let restored = self.change.restart_and_restore();
+        assert_eq!(restored.len(), 1);
+        let (run, pr) = &restored[0];
+        assert_eq!(run, &self.change.run);
+        assert_eq!(pr.head, self.branch);
+        self.check();
     }
 
-    /// Merges the open PR set (optionally injecting a failure on the second
-    /// PR to verify partial merge persistence & resume — #28) and verifies
-    /// clean finalization.
-    #[rule(weight = 3)]
-    fn merge_set(&mut self, tc: TestCase) {
-        if !self.shipped || self.merged || self.open_prs.is_empty() {
-            return;
+    #[rule(weight = 2)]
+    fn new_review_commit(&mut self, tc: TestCase) {
+        let m = &self.change;
+        let file = format!("review-{}.txt", self.expected.len());
+        push_external_commit(&m.upstream, &self.branch, &file, "review\n");
+        if tc.draw(gs::booleans()) {
+            assert!(m.try_merge(&m.run).is_err(), "an unseen head was merged");
         }
-        let run = self.run.clone();
-        // If a repo was edited after shipping without a PR, skip merge_set
-        // in the random model (issue #4 intentionally refuses merging with
-        // unshipped work in untouched repos).
-        for idx in 0..2 {
-            if self.touched[idx]
-                && !self.open_prs.iter().any(|p| p.repo_idx == idx)
-            {
-                return;
-            }
-        }
-        if self.touched[2] && self.local_bookmark.is_none() {
-            return;
-        }
-        if self.open_prs.len() >= 2 && tc.draw(gs::booleans()) {
-            let second_repo = if self.open_prs[1].repo_idx == 0 {
-                "cfcosta/api"
-            } else {
-                "cfcosta/web"
-            };
-            self.forge
-                .fail_next_merge_pull(second_repo, "injected merge failure");
-            let partial = self.host().block_on(
-                self.host().merge_pull_requests(&run, MergeMethod::Squash),
-            );
-            assert!(partial.is_err(), "injected second-PR merge must fail");
-            assert_eq!(
-                self.host().block_on(self.host().ending_of(&run)).unwrap(),
-                None,
-                "partial merge must not finalize run"
-            );
-        }
-        let count = self
-            .host()
-            .block_on(
-                self.host().merge_pull_requests(&run, MergeMethod::Squash),
-            )
-            .unwrap();
-        assert_eq!(count, self.open_prs.len());
-        self.merged = true;
-        let catalog = self.host().block_on(self.host().catalog());
-        for name in &REPO_NAMES[..2] {
-            assert_eq!(catalog.repo(name).unwrap().open_prs, 0);
-        }
-        self.check_invariants();
+        let _ = m.refresh(&m.run);
+        self.expected.insert(file);
+        self.check();
+    }
+
+    #[rule]
+    fn reject_merge(&mut self, _tc: TestCase) {
+        let m = &self.change;
+        m.forge
+            .fail_next_merge_pull("cfcosta/api", "review incomplete");
+        assert!(m.try_merge(&m.run).is_err());
+        self.check();
     }
 }
 
 #[hegel::test(test_cases = 5, suppress_health_check = [HealthCheck::TooSlow])]
-fn multi_repo_pr_shipping_lifecycle_model(tc: TestCase) {
-    hegel::stateful::machine(PrShippingMachine::new())
-        .steps(8)
+fn single_change_review_model(tc: TestCase) {
+    hegel::stateful::machine(ReviewModel::published())
+        .steps(6)
         .run(tc);
 }
 
-/// Pinned from `multi_repo_pr_shipping_lifecycle_model`: when an external
+/// Pinned from `single_change_review_model`: when an external
 /// commit is pushed to an open PR branch and `refresh_pull_requests` picks
 /// up its new head SHA, a subsequent `push_later_commits` fetches the
 /// remote PR branch before replaying instead of failing with a missing
@@ -691,18 +364,13 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
     let run = m.run.clone();
 
     // 1. Commit in `api` and ship its PR.
-    commit_file(&mut m, 0, "first.txt", "v1\n");
+    commit_file(&mut m, "first.txt", "v1\n");
     let shipped = m.prepare_and_ship(&run, false, true);
-    m.shipped = true;
     let branch = shipped.head.clone();
-    m.open_prs.push(ShippedPr {
-        repo_idx: 0,
-        branch: branch.clone(),
-    });
 
     // 2. Push an external commit to the remote PR branch and refresh status.
     let _ = push_external_commit(
-        &m.bares[0],
+        &m.upstream,
         &branch,
         "review_suggestion.txt",
         "ok\n",
@@ -710,26 +378,21 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
     let _ = m.refresh(&run);
 
     // 3. Follow-up turn commits in `api` and pushes on top of the remote SHA.
-    commit_file(&mut m, 0, "second.txt", "v2\n");
+    commit_file(&mut m, "second.txt", "v2\n");
 
     assert!(
         m.host()
             .block_on(m.host().push_later_commits(&run))
             .unwrap()
     );
-    let head = bare_branch(&m.bares[0], &branch);
-    assert!(bare_has(&m.bares[0], &head, "review_suggestion.txt"));
-    assert!(bare_has(&m.bares[0], &head, "second.txt"));
-    m.check_invariants();
+    let head = bare_branch(&m.upstream, &branch);
+    assert!(bare_has(&m.upstream, &head, "review_suggestion.txt"));
+    assert!(bare_has(&m.upstream, &head, "second.txt"));
+    m.check_open();
 }
 
-fn commit_file(
-    m: &mut PrShippingMachine,
-    repo_idx: usize,
-    file: &str,
-    content: &str,
-) {
-    let repo_name = REPO_NAMES[repo_idx];
+fn commit_file(m: &mut PrShippingMachine, file: &str, content: &str) {
+    let repo_name = m.name;
     queue_repo_commit(
         &m.llm,
         repo_name,
@@ -739,8 +402,6 @@ fn commit_file(
     );
     let run = m.run.clone();
     m.resume(&run, "commit");
-    m.touched[repo_idx] = true;
-    m.expected_files[repo_idx].insert(file.to_owned());
 }
 
 fn push_external_commit(
@@ -769,41 +430,23 @@ fn push_external_commit(
     git(bare, &["rev-parse", &format!("refs/heads/{branch}")])
 }
 
-/// Issue #1: PR creation persists progress after each push and each PR open so
-/// failures mid-batch resume cleanly (even across a host restart) without
-/// duplicate PRs or lease rejections on already-pushed branches.
 #[test]
-fn issue_01_resumable_pr_creation_after_push_and_sibling_open_and_restart() {
+fn issue_01_resume_after_push_and_failed_creation_across_restart() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "a\n");
-    commit_file(&mut m, 1, "b.txt", "b\n");
+    commit_file(&mut m, "first.txt", "v1\n");
     let run = m.run.clone();
-
     let draft = m.prepare(&run);
-    assert_eq!(draft.total_prs(), 2);
-
-    // 1. Fail `open_pull` on repo A AFTER its branch push succeeded.
-    m.forge
-        .fail_next_open_pull("cfcosta/api", "transient 502 on api");
+    m.forge.fail_next_open_pull("cfcosta/api", "transient 502");
     assert!(m.try_ship(&run, &draft, false, true).is_err());
     assert!(m.forge.pulls().is_empty());
-
-    // 2. Restart host! Partial progress (api=Pushed, web=Pending) must restore.
+    let pushed = bare_branch(&m.upstream, &draft.head);
+    assert!(bare_has(&m.upstream, &pushed, "first.txt"));
     let restored = m.restart_and_restore();
     assert!(restored.iter().any(|(id, _)| id == &run));
-
-    // 3. Fail `open_pull` on repo B AFTER repo A opened and repo B pushed.
-    m.forge
-        .fail_next_open_pull("cfcosta/web", "transient 502 on web");
-    assert!(m.try_ship(&run, &draft, false, true).is_err());
-    assert_eq!(m.forge.pulls().len(), 1);
-    assert_eq!(m.forge.pulls()[0].repo, "cfcosta/api");
-
-    // 4. Restart host again and finish shipping: must open ONLY web, zero duplicates.
-    let _ = m.restart_and_restore();
     let shipped = m.try_ship(&run, &draft, false, true).unwrap();
-    assert_eq!(shipped.total_prs(), 2);
-    assert_eq!(m.forge.pulls().len(), 2, "must not create duplicate PRs");
+    assert_eq!(shipped.head, draft.head);
+    assert_eq!(bare_branch(&m.upstream, &shipped.head), pushed);
+    m.check_open();
 }
 
 /// Issue #2: `refresh_pull_requests` persists head-only and draft-only changes
@@ -811,7 +454,7 @@ fn issue_01_resumable_pr_creation_after_push_and_sibling_open_and_restart() {
 #[test]
 fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "v1\n");
+    commit_file(&mut m, "a.txt", "v1\n");
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, true, true);
@@ -830,7 +473,7 @@ fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
 
     // 2. Head-only change (external commit on PR branch, checks/review unchanged).
     let _new_sha =
-        push_external_commit(&m.bares[0], &branch, "ext.txt", "ext\n");
+        push_external_commit(&m.upstream, &branch, "ext.txt", "ext\n");
     let _ = m.refresh(&run);
 
     // 3. Restart host and verify BOTH draft=false AND the new head SHA persisted:
@@ -846,65 +489,36 @@ fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
     assert_eq!(m.try_merge(&run).unwrap(), 1);
 }
 
-/// Issue #3: When a follow-up push advances repo A and repo B rejects, repo A's
-/// new head/cursor is persisted immediately and repo B surfaces `push_error`
-/// so each repo is independently retryable.
 #[test]
-fn issue_03_partial_followup_push_persists_sibling_and_surfaces_failed_repo() {
+fn issue_03_failed_push_is_visible_after_restart_and_retries_on_review_head() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a1.txt", "a1\n");
-    commit_file(&mut m, 1, "b1.txt", "b1\n");
+    commit_file(&mut m, "a1.txt", "a1\n");
     let run = m.run.clone();
-
-    let shipped = m.prepare_and_ship(&run, false, true);
-    let api_branch = shipped.head.clone();
-    let web_branch = shipped.siblings[0].head.clone();
-
-    // Add a follow-up commit in both repos.
-    commit_file(&mut m, 0, "a2.txt", "a2\n");
-    commit_file(&mut m, 1, "b2.txt", "b2\n");
-
-    // Advance web's remote branch externally so ONLY web's push lease rejects!
-    let _ = push_external_commit(&m.bares[1], &web_branch, "ext_b.txt", "x\n");
-
-    let err = m.host().block_on(m.host().push_later_commits(&run));
-    assert!(err.is_err(), "web lease rejection must return error");
-
-    // Api's follow-up commit must already be on the remote.
-    let api_head = bare_branch(&m.bares[0], &api_branch);
-    assert!(bare_has(&m.bares[0], &api_head, "a2.txt"));
-
-    // Restart host: restored PR must keep api's updated cursor AND surface web's push_error.
+    let branch = m.prepare_and_ship(&run, false, true).head;
+    commit_file(&mut m, "a2.txt", "a2\n");
+    let review =
+        push_external_commit(&m.upstream, &branch, "review.txt", "review\n");
+    assert!(
+        m.host()
+            .block_on(m.host().push_later_commits(&run))
+            .is_err()
+    );
+    assert_eq!(bare_branch(&m.upstream, &branch), review);
     let restored = m.restart_and_restore();
-    let restored_pr = restored
-        .iter()
-        .find(|(id, _)| id == &run)
-        .map(|(_, pr)| pr.clone())
-        .unwrap();
-    assert!(restored_pr.push_error.is_none());
-    assert!(
-        restored_pr.siblings[0].push_error.is_some(),
-        "failed sibling must record push_error"
-    );
-    assert!(
-        restored_pr
-            .needs_attention()
-            .as_deref()
-            .is_some_and(|s| s.contains("cfcosta/web")),
-        "UI attention must identify failing repo"
-    );
-
-    // Refresh picks up web's external SHA; retrying push_later_commits succeeds
-    // for web without duplicating api's commit!
+    let (_, pr) = restored.iter().find(|(id, _)| id == &run).unwrap();
+    assert!(pr.push_error.is_some());
+    assert!(pr.needs_attention().is_some());
     let _ = m.refresh(&run);
     assert!(
         m.host()
             .block_on(m.host().push_later_commits(&run))
             .unwrap()
     );
-    let web_head = bare_branch(&m.bares[1], &web_branch);
-    assert!(bare_has(&m.bares[1], &web_head, "b2.txt"));
-    assert!(bare_has(&m.bares[1], &web_head, "ext_b.txt"));
+    let head = bare_branch(&m.upstream, &branch);
+    for file in ["a1.txt", "a2.txt", "review.txt"] {
+        assert!(bare_has(&m.upstream, &head, file));
+    }
+    m.check_open();
 }
 
 /// Issue #4: Unshipped local commits refuse `merge_pull_requests` before any
@@ -914,14 +528,14 @@ fn issue_03_partial_followup_push_persists_sibling_and_surfaces_failed_repo() {
 fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_external_merge()
  {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "before.txt", "v1\n");
+    commit_file(&mut m, "before.txt", "v1\n");
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, false);
     let number = shipped.state.number_and_url().unwrap().0;
 
     // Commit unshipped local work in `api`.
-    commit_file(&mut m, 0, "unpublished.txt", "important\n");
+    commit_file(&mut m, "unpublished.txt", "important\n");
 
     // 1. Explicit merge must refuse BEFORE calling forge.merge_pull.
     let before_asked = m.forge.asked().len();
@@ -972,27 +586,25 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 #[test]
 fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
 {
-    let mut m = PrShippingMachine::new();
-    let project = m.host().project_of("api").unwrap();
+    let mut m = PrShippingMachine::fixture(Destination::Local);
 
     // Run 1 commits in local-only `notes` and ships.
-    commit_file(&mut m, 2, "r1.txt", "run1\n");
+    commit_file(&mut m, "r1.txt", "run1\n");
     let run1 = m.run.clone();
     let draft1 = m.prepare(&run1);
     assert_eq!(draft1.local_bookmarks.len(), 1);
     let bm1 = draft1.local_bookmarks[0].bookmark.clone();
     let _ = m.try_ship(&run1, &draft1, false, false).unwrap();
-    let sha1 = bare_branch(&m.local_folder, &bm1);
+    let sha1 = bare_branch(&m.upstream, &bm1);
 
     // Run 2 starts with the SAME prompt (same slug!) and commits in `notes`.
     let _ = m.llm.clone().turn(|t| t.text("ready"));
     let run2 = m
         .host()
-        .block_on(m.host().start_in_project(
-            "start multi-repo work",
+        .block_on(m.host().start(
+            "start work",
             &ModelChoice::default(),
-            &project,
-            None,
+            "notes",
         ))
         .unwrap();
     let host = m.host.as_ref().unwrap();
@@ -1029,11 +641,11 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     assert!(bm2.ends_with("-2"), "expected -2 suffix, got {bm2}");
     let _ = m.try_ship(&run2.id, &draft2, false, false).unwrap();
     assert_eq!(
-        bare_branch(&m.local_folder, &bm1),
+        bare_branch(&m.upstream, &bm1),
         sha1,
         "first run's bookmark must remain untouched"
     );
-    let sha2 = bare_branch(&m.local_folder, &bm2);
+    let sha2 = bare_branch(&m.upstream, &bm2);
     assert_ne!(sha1, sha2);
 }
 
@@ -1042,15 +654,15 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
 #[test]
 fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "v1\n");
+    commit_file(&mut m, "a.txt", "v1\n");
     let run = m.run.clone();
 
     // Prepare succeeds while remote is reachable.
     let draft = m.prepare(&run);
 
     // Make the bare remote unreachable by moving it aside.
-    let moved = m.bares[0].with_extension("git.offline");
-    std::fs::rename(&m.bares[0], &moved).unwrap();
+    let moved = m.upstream.with_extension("git.offline");
+    std::fs::rename(&m.upstream, &moved).unwrap();
 
     // 1. `ship_pull_requests` Phase 1 must fail visibly before pushing.
     assert!(
@@ -1070,7 +682,7 @@ fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
     );
 
     // Restore remote for clean drop.
-    std::fs::rename(&moved, &m.bares[0]).unwrap();
+    std::fs::rename(&moved, &m.upstream).unwrap();
 }
 
 /// Issue #17: Lifecycle-scoped PR watcher keeps polling after CI goes idle,
@@ -1079,7 +691,7 @@ fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
 #[test]
 fn issue_17_pr_watcher_survives_idle_transient_error_reopen_and_restart() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "v1\n");
+    commit_file(&mut m, "a.txt", "v1\n");
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, true);
@@ -1162,7 +774,7 @@ fn issue_17_pr_watcher_survives_idle_transient_error_reopen_and_restart() {
 #[test]
 fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "v1\n");
+    commit_file(&mut m, "a.txt", "v1\n");
     let run = m.run.clone();
     let _ = m.prepare_and_ship(&run, false, true);
 
@@ -1206,79 +818,46 @@ fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     );
 }
 
-/// Issue #28: Merging a multi-repo PR set persists each successful merge
-/// immediately so a failure on repo B leaves repo A recorded as Merged and
-/// retrying (even after restart) merges only repo B.
 #[test]
-fn issue_28_partial_merge_persists_and_resumes_remaining_repo_across_restart() {
+fn issue_28_rejected_merge_can_resume_after_restart() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "a\n");
-    commit_file(&mut m, 1, "b.txt", "b\n");
+    commit_file(&mut m, "a.txt", "a\n");
     let run = m.run.clone();
     let _ = m.prepare_and_ship(&run, false, true);
-
-    // Fail ONLY repo B's merge after repo A merges.
-    m.forge
-        .fail_next_merge_pull("cfcosta/web", "temporary 409 on web");
+    m.forge.fail_next_merge_pull("cfcosta/api", "temporary 409");
     assert!(m.try_merge(&run).is_err());
-    assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
-
-    // Restart host: api must be restored as Merged, web still Opened.
-    let restored = m.restart_and_restore();
-    let pr = restored
-        .iter()
-        .find(|(id, _)| id == &run)
-        .map(|(_, pr)| pr.clone())
-        .unwrap();
-    assert!(matches!(pr.state, PrState::Merged { .. }));
-    assert!(matches!(pr.siblings[0].state, PrState::Opened { .. }));
-
-    // Retry merge: must NOT call merge_pull on api again; only merges web!
-    let before = m.forge.asked().len();
-    assert_eq!(m.try_merge(&run).unwrap(), 2);
-    let new_calls = &m.forge.asked()[before..];
-    assert!(
-        new_calls.iter().all(|c| !c.contains("cfcosta/api")),
-        "already-merged api must not be merged again: {new_calls:?}"
+    m.restart_and_restore();
+    m.check_open();
+    assert_eq!(m.try_merge(&run).unwrap(), 1);
+    let host = m.host();
+    assert_eq!(
+        host.block_on(host.ending_of(&run)).unwrap(),
+        Some(Ending::Merged { prs: 1 })
     );
-    assert!(
-        new_calls
-            .iter()
-            .any(|c| c.contains("merge_pull cfcosta/web")),
-        "remaining web PR must be merged"
+    assert_eq!(
+        host.block_on(host.catalog()).repo("api").unwrap().open_prs,
+        0
+    );
+    assert_eq!(
+        common::checkout(host, "api").blocking().trunk().unwrap(),
+        git(&m.upstream, &["rev-parse", "refs/heads/main"])
     );
 }
 
-/// Issue #29: If a sibling PR is still draft while the primary is ready,
-/// `ready_to_merge()` is false and `merge_pull_requests` refuses BEFORE any
-/// forge merge call.
 #[test]
-fn issue_29_sibling_draft_blocks_merge_before_any_forge_call() {
+fn issue_29_draft_blocks_merge_before_any_forge_call() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a.txt", "a\n");
-    commit_file(&mut m, 1, "b.txt", "b\n");
+    commit_file(&mut m, "a.txt", "a\n");
     let run = m.run.clone();
-
     let shipped = m.prepare_and_ship(&run, false, true);
-    let web_num = shipped.siblings[0].state.number_and_url().unwrap().0;
-
-    // Externally convert ONLY the sibling (`web`) to Draft, then refresh.
+    let number = shipped.state.number_and_url().unwrap().0;
     m.forge
-        .set_pull_state("cfcosta/web", web_num, PullState::Draft);
-    let (refreshed, _) = m.refresh(&run);
-    let refreshed = refreshed.unwrap();
-    assert!(!refreshed.draft);
-    assert!(refreshed.siblings[0].draft);
-    assert!(!refreshed.ready_to_merge());
-
-    // `merge_pull_requests` must refuse before calling `merge_pull` on api!
+        .set_pull_state("cfcosta/api", number, PullState::Draft);
+    let pr = m.refresh(&run).0.unwrap();
+    assert!(pr.draft && !pr.ready_to_merge());
     let before = m.forge.asked().len();
-    assert!(m.try_merge(&run).is_err(), "draft sibling must block merge");
-    assert_eq!(
-        m.forge.asked().len(),
-        before,
-        "must not merge primary when sibling is draft"
-    );
+    assert!(m.try_merge(&run).is_err());
+    assert_eq!(m.forge.asked().len(), before);
 }
 
 /// Issue #33: Keep-pushing triggers on post-`RunEnd` `commit_pending` commits
@@ -1286,7 +865,7 @@ fn issue_29_sibling_draft_blocks_merge_before_any_forge_call() {
 #[test]
 fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a1.txt", "v1\n");
+    commit_file(&mut m, "a1.txt", "v1\n");
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, true);
@@ -1322,8 +901,8 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut pushed = false;
     while Instant::now() < deadline {
-        let head = bare_branch(&m.bares[0], &branch);
-        if bare_has(&m.bares[0], &head, "pending_finish.txt") {
+        let head = bare_branch(&m.upstream, &branch);
+        if bare_has(&m.upstream, &head, "pending_finish.txt") {
             pushed = true;
             break;
         }
@@ -1336,7 +915,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
 
     // Now advance the remote branch externally so the next automatic push
     // fails its lease, and verify the failure is surfaced on HostUpdate::PullRequest!
-    let _ = push_external_commit(&m.bares[0], &branch, "conflict.txt", "c\n");
+    let _ = push_external_commit(&m.upstream, &branch, "conflict.txt", "c\n");
     let _ = m
         .llm
         .clone()
@@ -1381,13 +960,10 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     host.detach();
 }
 
-/// Issue #37: If the run adds commits to an existing target OR touches a new
-/// repository after `prepare_pull_request`, `ship_pull_requests` rejects the
-/// stale draft before any push or bookmark write.
 #[test]
-fn issue_37_stale_draft_rejected_when_run_or_touched_repos_change() {
+fn issue_37_stale_draft_rejected_when_the_head_changes() {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a1.txt", "v1\n");
+    commit_file(&mut m, "a1.txt", "v1\n");
     let run = m.run.clone();
 
     // Prepare draft when only `api` has a1.txt.
@@ -1395,21 +971,16 @@ fn issue_37_stale_draft_rejected_when_run_or_touched_repos_change() {
     assert_eq!(draft.total_prs(), 1);
 
     // 1. Add a commit to the existing target (`api`) while draft is open.
-    commit_file(&mut m, 0, "a2.txt", "v2\n");
+    commit_file(&mut m, "a2.txt", "v2\n");
     assert!(
         m.try_ship(&run, &draft, false, true).is_err(),
         "stale draft after new commit must be rejected"
     );
     assert!(m.forge.pulls().is_empty());
 
-    // 2. Re-prepare, then touch a NEW repo (`web`) while draft is open.
-    let draft2 = m.prepare(&run);
-    commit_file(&mut m, 1, "b1.txt", "b1\n");
-    assert!(
-        m.try_ship(&run, &draft2, false, true).is_err(),
-        "stale draft after touching additional repo must be rejected"
-    );
-    assert!(m.forge.pulls().is_empty());
+    let fresh = m.prepare(&run);
+    m.try_ship(&run, &fresh, false, true).unwrap();
+    m.check_open();
 }
 
 /// Issue #48: When a GitHub-backed repository has no base branch on the remote
@@ -1478,12 +1049,12 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
 fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged()
  {
     let mut m = PrShippingMachine::new();
-    commit_file(&mut m, 0, "a1.txt", "v1\n");
+    commit_file(&mut m, "a1.txt", "v1\n");
     let run = m.run.clone();
     let _ = m.prepare_and_ship(&run, false, true);
 
     // Commit a follow-up locally so `push_later_commits` has work to push.
-    commit_file(&mut m, 0, "a2.txt", "v2\n");
+    commit_file(&mut m, "a2.txt", "v2\n");
 
     let host = Arc::new(m.host.take().unwrap());
     let (entered, release) = m.forge.hold_next_pull_status();
