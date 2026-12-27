@@ -3,6 +3,15 @@
 .["rust-suites"] as $suites |
 [
   ["heiko-ai", "^retry::attempt::"],
+  ["heiko-ai", "^retry::quota::"],
+  ["heiko-ai", "^http::tests::"],
+  ["heiko-ai", "^ws::io::connection::tests::"],
+  ["heiko-ai", "^ws::io::driver::queue::tests::"],
+  ["heiko-ai", "^sse::tests::"],
+  ["heiko-ai", "^wire_json::tests::"],
+  ["heiko-ai", "^wire_json::encode::tests::"],
+  ["heiko-ai", "^responses::input::tests::"],
+  ["heiko-ai", "^client::fallback::"],
   ["heiko-ai", "^admission::tests::"],
   ["heiko-ai::tests", "^transport::"],
   ["heiko-ai::tests", "^ws_connection::"],
