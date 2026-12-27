@@ -7,6 +7,7 @@ mod session;
 
 use std::time::Duration;
 
+pub(crate) use driver::Reservation;
 pub use driver::{drive_sse_turn, drive_sse_with_client};
 use serde_json::Value;
 pub use session::SseLlmSession;
@@ -365,7 +366,7 @@ pub struct SseTurn<P, F> {
     parser: P,
     classify: F,
     phase: StateMachine<TurnPhases>,
-    budget: Option<AttemptBudget>,
+    reservation: Option<Reservation>,
     limits: SseLimits,
     received: usize,
 }
@@ -387,7 +388,7 @@ where
             parser,
             classify,
             phase: TurnPhases.state_machine(),
-            budget: None,
+            reservation: None,
             limits: SseLimits::default(),
             received: 0,
         }
@@ -399,8 +400,12 @@ where
     }
 
     /// Share the caller's retry budget and record transport metadata.
-    pub fn with_budget(mut self, budget: &AttemptBudget) -> Self {
-        self.budget = Some(budget.clone());
+    pub fn with_budget(self, budget: &AttemptBudget) -> Self {
+        self.with_reservation(Reservation::Pending(budget.clone()))
+    }
+
+    pub(crate) fn with_reservation(mut self, reservation: Reservation) -> Self {
+        self.reservation = Some(reservation);
         self
     }
 

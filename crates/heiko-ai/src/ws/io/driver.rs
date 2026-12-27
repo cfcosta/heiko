@@ -131,6 +131,8 @@ pub struct Response {
     lane: LaneId,
     events: Inbox,
     cancel: Ticket,
+    /// A rejected duplicate owns no upgrade refusal.
+    pub(crate) attempt: Option<u32>,
 }
 
 /// A lane could not be admitted or the transport stopped.
@@ -349,14 +351,15 @@ impl LaneHandle {
         let admitted = slot.is_some();
         let cancel = Arc::new(Mutex::new(slot));
         let (events, receiver) = self.queues.channel(&cancel);
+        let activity =
+            Activity::claim(budget.clone(), TransportKind::WebSocket);
         let response = Response {
             lane: self.lane,
+            attempt: activity.as_ref().map(|claimed| claimed.number),
             events: receiver,
             cancel,
         };
-        let Some(activity) =
-            Activity::claim(budget.clone(), TransportKind::WebSocket)
-        else {
+        let Some(activity) = activity else {
             events.reject(model, timestamp, IN_USE);
             return response;
         };

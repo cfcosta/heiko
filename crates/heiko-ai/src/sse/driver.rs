@@ -26,6 +26,13 @@ use crate::{
     },
 };
 
+/// A fallback already owns its attempt. A regular HTTP request takes
+/// ownership on first poll, before admission or credential lookup.
+pub(crate) enum Reservation {
+    Pending(crate::retry::AttemptBudget),
+    Fallback(Activity),
+}
+
 struct Reader<S, P, F> {
     streaming: Option<http::Streaming<S>>,
     turn: SseTurn<P, F>,
@@ -204,14 +211,19 @@ where
         + 'static,
 {
     let fut = async move {
-        let budget = turn.budget.take().unwrap_or_default();
-        let Some(mut activity) =
-            Activity::claim(budget.clone(), TransportKind::Http)
-        else {
+        let claimed = match turn.reservation.take() {
+            Some(Reservation::Fallback(activity)) => Some(activity),
+            Some(Reservation::Pending(budget)) => {
+                Activity::claim(budget, TransportKind::Http)
+            }
+            None => Activity::claim(Default::default(), TransportKind::Http),
+        };
+        let Some(mut activity) = claimed else {
             let (events, _) =
                 turn.fail_before_open(IN_USE.to_owned(), Class::Fatal, None);
             return stream::iter(events).boxed();
         };
+        let budget = activity.budget.clone();
         *last_refusal.lock().expect("not poisoned") = None;
 
         let prepared = match client.admit(&budget).await {

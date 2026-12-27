@@ -734,3 +734,41 @@ async fn changing_credentials_during_cooldown_requires_a_new_upgrade() {
         );
     }
 }
+
+#[tokio::test]
+async fn another_lane_cannot_claim_the_original_upgrade_refusal() {
+    let (port, requests) =
+        spawn_mock_server(vec![unsupported(), success("own")]).await;
+    let account = Account::new(port).await;
+    let client = account.client(HttpFallback::StandardOnly);
+    let mut a = client.session(brief_settings()).await.unwrap();
+    let mut b = client.session(brief_settings()).await.unwrap();
+    let budget = AttemptBudget::default();
+    let original = a.respond_with(&[user("original")], 1, &budget);
+    // Leave the refusal queued. Only its original recipient has the right
+    // to change routes, even if the other stream is read first.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while budget.history()[0].upgrade_generation.is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let duplicate = read(b.respond_with(&[user("another")], 2, &budget)).await;
+    assert!(
+        matches!(duplicate.last(),Some(AssistantEvent::Error{class:Class::Fatal,message,..}) if message.contains("budget")),
+        "{duplicate:?}"
+    );
+    assert_eq!(budget.number(), 1);
+    let result = read(original).await;
+    assert!(
+        matches!(result.last(), Some(AssistantEvent::Done { .. })),
+        "{result:?}"
+    );
+    assert_eq!(budget.number(), 2);
+    account.assert_dials(&["wss", "https"]);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let body = &requests[1].body;
+    assert!(body.contains("original") && !body.contains("another"));
+}

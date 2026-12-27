@@ -19,6 +19,7 @@ pub(crate) const IN_USE: &str = "inference attempt budget already used";
 #[derive(Debug)]
 pub(crate) struct Activity {
     pub(crate) budget: AttemptBudget,
+    pub(crate) number: u32,
     started: Instant,
     bytes: usize,
     accepted: bool,
@@ -31,22 +32,14 @@ impl Activity {
         budget: AttemptBudget,
         kind: TransportKind,
     ) -> Option<Self> {
-        let claimed = budget.current(|record| {
-            if record.transport.is_some()
-                || record.delivery != Delivery::Preparing
-                || record.class.is_some()
-            {
-                return false;
-            }
-            record.transport = Some(kind);
-            true
-        });
-        claimed.then(|| Self::new(budget))
+        let number = budget.claim(kind)?;
+        Some(Self::new(budget, number))
     }
 
-    fn new(budget: AttemptBudget) -> Self {
+    pub(super) fn new(budget: AttemptBudget, number: u32) -> Self {
         Self {
             budget,
+            number,
             started: Instant::now(),
             bytes: 0,
             accepted: false,
@@ -61,7 +54,7 @@ impl Activity {
         if !self.finished || !self.budget.recover(reason) {
             return false;
         }
-        *self = Self::new(self.budget.clone());
+        *self = Self::new(self.budget.clone(), self.number + 1);
         true
     }
 

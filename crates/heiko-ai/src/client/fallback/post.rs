@@ -14,8 +14,8 @@ use crate::{
     message::Timestamp,
     refusal::Refusal,
     responses::sse::SseResponsesParser,
-    retry::{AttemptBudget, Class},
-    sse::{Payload, SseTurn, drive_sse_with_client},
+    retry::Class,
+    sse::{Payload, Reservation, SseTurn, drive_sse_with_client},
     ws::proto::continuation::Body,
 };
 
@@ -26,7 +26,7 @@ pub(super) trait Endpoint: Send + Sync {
         model: String,
         timestamp: Timestamp,
         full: Body,
-        budget: &AttemptBudget,
+        reservation: Reservation,
     ) -> EventStream;
 }
 
@@ -45,7 +45,7 @@ impl<D: Dialer> Endpoint for Plan<D> {
         model: String,
         timestamp: Timestamp,
         full: Body,
-        budget: &AttemptBudget,
+        reservation: Reservation,
     ) -> EventStream {
         let auth = self.auth.clone();
         let account = self.account.clone();
@@ -56,7 +56,7 @@ impl<D: Dialer> Endpoint for Plan<D> {
             timestamp,
         );
         let turn = SseTurn::new(model, timestamp, parser, classify)
-            .with_budget(budget);
+            .with_reservation(reservation);
         drive_sse_with_client(
             self.client.clone(),
             self.refusal.clone(),

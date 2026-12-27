@@ -9,7 +9,7 @@ use std::{
 
 use tokio::time::Instant;
 
-use super::{Class, Recovery, RetryPolicy};
+use super::{Class, Recovery, RetryPolicy, activity::Activity};
 use crate::refusal::Refusal;
 
 /// The route used for a particular attempt.
@@ -198,6 +198,20 @@ impl AttemptBudget {
         })
     }
 
+    /// Claiming the slot and identifying its position are one operation.
+    pub(super) fn claim(&self, kind: TransportKind) -> Option<u32> {
+        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let record = attempts.last_mut()?;
+        if record.transport.is_some()
+            || record.delivery != Delivery::Preparing
+            || record.class.is_some()
+        {
+            return None;
+        }
+        record.transport = Some(kind);
+        Some(attempts.len() as u32)
+    }
+
     pub(crate) fn current<T>(&self, f: impl FnOnce(&mut Attempt) -> T) -> T {
         let mut attempts = self.attempts.lock().expect("not poisoned");
         f(attempts.last_mut().expect("initial attempt"))
@@ -250,11 +264,12 @@ impl AttemptBudget {
     }
 
     /// Consume the proof and the next attempt in a single decision.
-    pub(crate) fn http_fallback(&self) -> Option<u64> {
+    pub(crate) fn http_fallback(&self, owner: u32) -> Option<(u64, Activity)> {
         let mut attempts = self.attempts.lock().expect("not poisoned");
         let last = attempts.last()?;
         let generation = last.upgrade_generation?;
-        if !self.immediate(&attempts)
+        if attempts.len() as u32 != owner
+            || !self.immediate(&attempts)
             || last.transport != Some(TransportKind::WebSocket)
             || last.code.is_some()
             || last.retry_after.is_some()
@@ -263,9 +278,15 @@ impl AttemptBudget {
         }
         attempts.push(Attempt {
             reason: AttemptReason::HttpFallback,
+            transport: Some(TransportKind::Http),
             ..Attempt::default()
         });
-        Some(generation)
+        // Hand off the reserved HTTP attempt directly. Another caller
+        // cannot claim it while the fallback stream is being built.
+        Some((
+            generation,
+            Activity::new(self.clone(), attempts.len() as u32),
+        ))
     }
 
     pub(crate) fn can_recover(&self) -> bool {

@@ -20,6 +20,7 @@ use crate::{
     llm::{EventStream, LlmError},
     message::Timestamp,
     retry::{AttemptBudget, AttemptReason},
+    sse::Reservation,
     ws::{
         io::{
             connection::Connector,
@@ -137,13 +138,19 @@ impl Fallback {
             Route::WebSocket(probe) => probe,
             Route::Http(generation) => {
                 budget.current(|record| {
-                    if record.reason == AttemptReason::Initial {
+                    if record.reason == AttemptReason::Initial
+                        && record.transport.is_none()
+                    {
                         record.reason = AttemptReason::HttpCooldown;
                     }
                 });
-                return self
-                    .endpoint
-                    .stream(generation, model, timestamp, full, budget);
+                return self.endpoint.stream(
+                    generation,
+                    model,
+                    timestamp,
+                    full,
+                    Reservation::Pending(budget.clone()),
+                );
             }
         };
         let mut socket =
@@ -164,11 +171,19 @@ impl Fallback {
                     response_id: None,
                     ..
                 })
-            ) && let Some(generation) = budget.http_fallback()
+            ) && let Some(number) = socket.attempt
+                && let Some((generation, activity)) =
+                    budget.http_fallback(number)
             {
                 drop(socket);
                 return endpoint
-                    .stream(generation, model, timestamp, full, &budget)
+                    .stream(
+                        generation,
+                        model,
+                        timestamp,
+                        full,
+                        Reservation::Fallback(activity),
+                    )
                     .inspect(move |event| {
                         if matches!(event, AssistantEvent::Done { .. }) {
                             policy.succeeded(generation);
