@@ -131,6 +131,7 @@ struct Host {
     secrets: std::sync::OnceLock<SecretStore>,
     /// What the agent's repository was charged, and when.
     charges: Mutex<Vec<(i64, u64)>>,
+    usage_unavailable: AtomicBool,
     /// What each tool answers next, in turn; none is a failure.
     answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
     /// The tools called outside a run: where, which, with what.
@@ -166,6 +167,9 @@ impl Env for Host {
         _agent: heiko_agents::AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
+        if self.usage_unavailable.load(Ordering::SeqCst) {
+            return Box::pin(async { anyhow::bail!("meter offline") });
+        }
         let used = self
             .charges
             .lock()
@@ -2055,4 +2059,27 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
         f.agents.tick().await;
         assert_eq!(f.turns().len(), 3);
     });
+}
+
+#[test]
+fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
+    let f = Fixture::with(COMMAND_ONLY);
+    f.tick();
+    f.command("important");
+    f.host.usage_unavailable.store(true, Ordering::SeqCst);
+    f.clock.advance(30);
+    f.tick();
+    assert!(
+        f.turns().is_empty(),
+        "a cached count is not an authorization"
+    );
+    let blocked = f.agent();
+    assert_eq!(blocked.queued, 1);
+    assert!(
+        matches!(blocked.status,Status::Broken{error} if error.contains("meter offline"))
+    );
+    f.host.usage_unavailable.store(false, Ordering::SeqCst);
+    f.tick();
+    assert_eq!(f.turns().len(), 1);
+    assert_eq!(f.agent().queued, 0);
 }

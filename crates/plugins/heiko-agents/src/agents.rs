@@ -91,6 +91,12 @@ impl WeakAgents {
     }
 }
 
+#[derive(Clone)]
+struct Usage {
+    measured: i64,
+    count: Result<u64, String>,
+}
+
 struct Inner {
     /// Application data shared by the host and its plugins.
     data: PathBuf,
@@ -102,7 +108,7 @@ struct Inner {
     clock: Arc<dyn Clock>,
     store: Arc<Store>,
     /// The tokens each agent used today, as last counted, and when.
-    used: std::sync::Mutex<BTreeMap<AgentId, (u64, i64)>>,
+    used: std::sync::Mutex<BTreeMap<AgentId, Usage>>,
     /// The polls going now, by agent and trigger.
     polling: Jobs<(AgentId, String)>,
     /// The polls' tasks.
@@ -433,18 +439,23 @@ impl Agents {
             self.0
                 .resources
                 .reconcile(self, name, resources, Self::run_watch);
-        let counted = self
+        let queued = self
             .0
-            .used
-            .lock()
-            .expect("not poisoned")
-            .get(&name)
-            .copied();
-        if counted.is_none_or(|(_, at)| now.saturating_sub(at) >= USE_FOR) {
-            let before = counted.map(|(used, _)| used);
-            changed |= Some(self.count_used(name, now).await) != before;
+            .store
+            .read(name, |kept| !kept.queue.is_empty())
+            .await?;
+        let old = self.usage(name);
+        if queued
+            || old.as_ref().is_none_or(|usage| {
+                now.saturating_sub(usage.measured) >= USE_FOR
+            })
+        {
+            let count = self.count_used(name, now).await;
+            changed |= old.as_ref().map(|usage| &usage.count) != Some(&count);
+            if queued && let Ok(used) = count {
+                changed |= self.deliver(name, now, used).await?;
+            }
         }
-        changed |= self.deliver(name, now).await?;
         Ok(changed)
     }
 
@@ -594,29 +605,24 @@ impl Agents {
         poll::items(found)
     }
 
-    /// Counts the tokens `agent` used today: everything in its
-    /// repository since the host's local midnight.
-    async fn count_used(&self, agent: AgentId, now: i64) -> u64 {
+    fn usage(&self, id: AgentId) -> Option<Usage> {
+        self.0.used.lock().expect("not poisoned").get(&id).cloned()
+    }
+
+    /// Cached totals are for display. Dispatch needs a fresh count.
+    async fn count_used(&self, id: AgentId, now: i64) -> Result<u64, String> {
         let since = clock::midnight(self.0.clock.as_ref(), now);
-        let used = match self.0.env.used_since(agent, since).await {
-            Ok(used) => used,
-            Err(error) => {
-                eprintln!("{NAME}: cannot count {agent}'s tokens: {error:#}");
-                return self
-                    .0
-                    .used
-                    .lock()
-                    .expect("not poisoned")
-                    .get(&agent)
-                    .map_or(0, |(used, _)| *used);
-            }
-        };
-        self.0
-            .used
-            .lock()
-            .expect("not poisoned")
-            .insert(agent, (used, now));
-        used
+        let count = self.0.env.used_since(id, since).await.map_err(|error| {
+            format!("Cannot read today's token use: {error:#}")
+        });
+        self.0.used.lock().expect("not poisoned").insert(
+            id,
+            Usage {
+                measured: now,
+                count: count.clone(),
+            },
+        );
+        count
     }
 
     /// `events` as `agent`'s message holds them: the data of each too
@@ -684,7 +690,12 @@ impl Agents {
 
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
-    async fn deliver(&self, agent: AgentId, now: i64) -> anyhow::Result<bool> {
+    async fn deliver(
+        &self,
+        agent: AgentId,
+        now: i64,
+        used: u64,
+    ) -> anyhow::Result<bool> {
         let queued = self
             .0
             .store
@@ -710,7 +721,6 @@ impl Agents {
         let running = chat
             .as_deref()
             .is_some_and(|chat| conversations.running(chat));
-        let used = self.count_used(agent, now).await;
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
@@ -875,19 +885,17 @@ impl Agents {
                     );
                     Vec::new()
                 });
-            let used = self
-                .0
-                .used
-                .lock()
-                .expect("not poisoned")
-                .get(&name)
-                .map_or(0, |(used, _)| *used);
+            let (used, usage_error) = match self.usage(name).map(|u| u.count) {
+                None => (0, None),
+                Some(Ok(used)) => (used, None),
+                Some(Err(error)) => (0, Some(error)),
+            };
             let running = conversations.as_ref().is_some_and(|conversations| {
                 kept.chat
                     .as_deref()
                     .is_some_and(|chat| conversations.running(chat))
             });
-            let policy_decision = match (&policy, inbox_error) {
+            let policy_decision = match (&policy, inbox_error.or(usage_error)) {
                 (_, Some(error)) => Err(error),
                 (Ok(policy), None) => {
                     policy
