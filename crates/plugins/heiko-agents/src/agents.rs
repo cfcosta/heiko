@@ -61,9 +61,11 @@ use crate::{
 pub(crate) mod scheduled;
 pub(crate) mod talk;
 
+mod jobs;
 mod resources;
 mod streams;
 mod watchers;
+use jobs::Jobs;
 
 /// How often schedules and queues are looked at.
 const TICK: Duration = Duration::from_secs(1);
@@ -124,7 +126,7 @@ struct Inner {
     /// What the registry tells agents: their versions that failed.
     told: std::sync::Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
     /// The polls going now, by agent and trigger.
-    polling: std::sync::Mutex<BTreeSet<(String, String)>>,
+    polling: Jobs<(String, String)>,
     /// The polls that ran since heiko started: one that has not runs at
     /// once.
     polled: std::sync::Mutex<BTreeSet<(String, String)>>,
@@ -294,7 +296,7 @@ impl Agents {
             store: Store::at(dir.join("agents")),
             used: std::sync::Mutex::default(),
             told: std::sync::Mutex::new(told),
-            polling: std::sync::Mutex::default(),
+            polling: Jobs::default(),
             polled: std::sync::Mutex::default(),
             tasks: Mutex::default(),
             homes: dir.join("homes"),
@@ -492,22 +494,17 @@ impl Agents {
             })
             .await?;
         if !due.is_empty() {
-            let to_spawn: Vec<_> = {
-                let mut polling = self.0.polling.lock().expect("not poisoned");
-                due.into_iter()
-                    .filter(|(trigger, ..)| {
-                        polling.insert((agent.to_owned(), trigger.clone()))
-                    })
-                    .collect()
-            };
-            if !to_spawn.is_empty() {
-                let mut tasks = self.0.tasks.lock().await;
-                for (trigger, kind) in to_spawn {
-                    let (agents, agent) = (self.clone(), agent.to_owned());
-                    tasks.spawn(async move {
+            let mut tasks = self.0.tasks.lock().await;
+            for (trigger, kind) in due {
+                let key = (agent.to_owned(), trigger);
+                let agents = self.clone();
+                self.0.polling.start(
+                    &mut tasks,
+                    key,
+                    move |(agent, trigger)| async move {
                         agents.run_poll(&agent, &trigger, &kind).await;
-                    });
-                }
+                    },
+                );
             }
         }
         Ok(changed)
@@ -555,11 +552,6 @@ impl Agents {
             })
             .await
             .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
-        self.0
-            .polling
-            .lock()
-            .expect("not poisoned")
-            .remove(&(agent.to_owned(), trigger.to_owned()));
         self.0.env.refresh();
     }
 
