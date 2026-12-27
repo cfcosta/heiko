@@ -26,11 +26,11 @@ use hegel::{
 };
 use heiko_store::{
     Backend as _,
+    Completion,
     Entry,
     NewRun,
     PluginCost,
     RewriteStats,
-    Status,
     Store,
     StoreError,
     TurnUsage,
@@ -47,10 +47,8 @@ struct ModelRun {
     output: i64,
     cost: f64,
     turns: i64,
-    status: Status,
+    completion: Option<Completion>,
     model: &'static str,
-    result: Option<String>,
-    error: Option<String>,
     title: Option<String>,
     /// What each plugin charged: input, output and cost.
     plugins: BTreeMap<&'static str, (i64, i64, f64)>,
@@ -431,10 +429,8 @@ impl StoreMachine {
                 output: 0,
                 cost: 0.0,
                 turns: 0,
-                status: Status::Running,
+                completion: None,
                 model: "gpt-5.5",
-                result: None,
-                error: None,
                 title: None,
                 plugins: BTreeMap::new(),
                 created: self.now(),
@@ -497,7 +493,7 @@ impl StoreMachine {
         let appended = self
             .runtime
             .block_on(self.store.append_idle(&run, &entries, total, &plugins));
-        if self.model.runs[&run].status == Status::Running {
+        if self.model.runs[&run].completion.is_none() {
             assert!(
                 matches!(appended, Err(StoreError::StillRunning(_))),
                 "{appended:?}"
@@ -601,52 +597,57 @@ impl StoreMachine {
 
     /// Finishing a run that does not exist fails and changes nothing.
     #[rule]
-    fn finish_unknown_run(&mut self, tc: TestCase) {
-        let status = tc.draw(
-            gs::sampled_from(vec![Status::Done, Status::Failed])
-                .print_as_debug(),
-        );
-        let result = self.runtime.block_on(self.store.finish_run(
+    fn finish_unknown_run(&mut self, _tc: TestCase) {
+        let outcome = self.runtime.block_on(self.store.finish_run(
             "run_missing",
-            status,
-            None,
-            None,
+            "m",
+            &Completion::Done {
+                text: "sentinel".into(),
+            },
         ));
         assert!(
-            matches!(result, Err(StoreError::UnknownRun(_))),
-            "{result:?}"
+            matches!(outcome, Err(StoreError::UnknownRun(_))),
+            "{outcome:?}"
         );
     }
 
     #[rule]
     fn finish(&mut self, tc: TestCase) {
         let run = self.pick(&tc);
-        let status = tc.draw(
-            gs::sampled_from(vec![
-                Status::Done,
-                Status::Failed,
-                Status::Cancelled,
-                Status::Limit,
-            ])
-            .print_as_debug(),
-        );
-        let result = tc.draw(gs::optional(gs::text().max_size(8)));
-        let error = tc.draw(gs::optional(gs::text().max_size(8)));
+        let text = tc.draw(gs::text().max_size(8));
+        let completion = match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => Completion::Done { text },
+            1 => Completion::Limit {
+                kind: tc.draw(
+                    gs::sampled_from(heiko_store::LimitKind::ALL.to_vec())
+                        .print_as_debug(),
+                ),
+                text,
+            },
+            2 => Completion::Cancelled { text },
+            _ => Completion::Failed {
+                error: text,
+                partial: tc.draw(gs::optional(gs::text().max_size(8))),
+            },
+        };
         self.later(&tc);
-        self.runtime
-            .block_on(self.store.finish_run(
-                &run,
-                status,
-                result.as_deref(),
-                error.as_deref(),
-            ))
-            .unwrap();
         let now = self.now();
         let m = self.model.runs.get_mut(&run).unwrap();
-        m.updated = now;
-        m.status = status;
-        m.result = result;
-        m.error = error;
+        let result = self.runtime.block_on(self.store.finish_run(
+            &run,
+            m.model,
+            &completion,
+        ));
+        if m.completion.is_some() {
+            assert!(
+                matches!(result, Err(StoreError::AlreadyFinished(_))),
+                "{result:?}"
+            );
+        } else {
+            result.unwrap();
+            m.updated = now;
+            m.completion = Some(completion);
+        }
     }
 
     /// A finished run reopens on a drawn model, without its result or
@@ -659,22 +660,18 @@ impl StoreMachine {
         let result = self.runtime.block_on(self.store.reopen_run(&run, on));
         let now = self.now();
         let m = self.model.runs.get_mut(&run).unwrap();
-        if m.status == Status::Running {
+        if let Some(before) = m.completion.take() {
+            let prior = result.unwrap();
+            assert_eq!(prior.completion, before);
+            assert_eq!(prior.model, m.model);
+            assert_eq!(i64::from(prior.turns), m.turns);
+            m.updated = now;
+            m.model = on;
+        } else {
             assert!(
                 matches!(result, Err(StoreError::StillRunning(_))),
                 "{result:?}"
             );
-        } else {
-            let record = result.unwrap();
-            assert_eq!(record.status, Status::Running);
-            assert_eq!(record.result, None);
-            assert_eq!(record.error, None);
-            assert_eq!(record.model, on, "it goes on on the new model");
-            m.status = Status::Running;
-            m.updated = now;
-            m.model = on;
-            m.result = None;
-            m.error = None;
         }
     }
 
@@ -689,8 +686,8 @@ impl StoreMachine {
             .unwrap();
         let mut running: Vec<String> = Vec::new();
         for (id, m) in self.model.runs.iter_mut() {
-            if m.status == Status::Running {
-                m.status = Status::Interrupted;
+            if m.completion.is_none() {
+                m.completion = Some(Completion::Interrupted {});
                 running.push(id.clone());
             }
         }
@@ -714,8 +711,8 @@ impl StoreMachine {
                 .unwrap();
             let mut running: Vec<String> = Vec::new();
             for (id, m) in self.model.runs.iter_mut() {
-                if m.status == Status::Running {
-                    m.status = Status::Interrupted;
+                if m.completion.is_none() {
+                    m.completion = Some(Completion::Interrupted {});
                     running.push(id.clone());
                 }
             }
@@ -854,18 +851,16 @@ impl StoreMachine {
                 );
             }
             let record = store.run(id).await.unwrap().expect("stored run");
-            assert_eq!(record.status, m.status, "{id}");
+            assert_eq!(record.completion, m.completion, "{id}");
             assert_eq!(
                 (record.input_tokens, record.output_tokens),
                 (m.input, m.output),
                 "{id}"
             );
             assert_eq!(record.cost_usd, m.cost, "{id}");
-            assert_eq!(record.turns, m.turns, "{id}");
+            assert_eq!(i64::from(record.turns), m.turns, "{id}");
             assert_eq!(record.agent, m.agent);
             assert_eq!(record.model, m.model, "{id}");
-            assert_eq!(record.result, m.result, "result of {id}");
-            assert_eq!(record.error, m.error, "error of {id}");
             assert_eq!(record.title, m.title, "title of {id}");
             assert_eq!(record.created_at, stamp(m.created), "made {id}");
             let costs: Vec<PluginCost> = m
@@ -1079,7 +1074,7 @@ fn a_run_row_the_store_never_writes_is_refused() {
             .execute(&mut raw)
             .await
             .unwrap();
-        sqlx::query("UPDATE runs SET status = 'unknown' WHERE id = 'odd'")
+        sqlx::query("UPDATE runs SET completion = '{}' WHERE id = 'odd' ")
             .execute(&mut raw)
             .await
             .unwrap();
@@ -1180,10 +1175,10 @@ fn typed_queries_only_read() {
             store.create_run(&new_run(id)).await.unwrap();
         }
         let table = store
-            .query("select id, agent, result from runs order by id;", 2)
+            .query("select id, agent, completion from runs order by id;", 2)
             .await
             .unwrap();
-        assert_eq!(table.columns, ["id", "agent", "result"]);
+        assert_eq!(table.columns, ["id", "agent", "completion"]);
         assert_eq!(
             table.rows,
             [["a", "a", "NULL"], ["b", "a", "NULL"]]
@@ -1314,7 +1309,7 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
         let store = heiko_store_sqlite::open(&path).await.unwrap();
         store.create_run(&new_run("r1")).await.unwrap();
         store
-            .finish_run("r1", Status::Done, Some("ok"), None)
+            .finish_run("r1", "m", &Completion::Done { text: "ok".into() })
             .await
             .unwrap();
         let mut tasks = Vec::new();
@@ -1331,8 +1326,11 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
             let (model, res) = task.await.unwrap();
             match res {
                 Ok(record) => {
-                    assert_eq!(record.model, model);
-                    assert_eq!(record.status, Status::Running);
+                    assert_eq!(record.model, "m");
+                    assert_eq!(
+                        record.completion,
+                        Completion::Done { text: "ok".into() }
+                    );
                     winners.push(model);
                 }
                 Err(heiko_store::StoreError::StillRunning(id)) => {
@@ -1342,5 +1340,8 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
             }
         }
         assert_eq!(winners.len(), 1);
+        let claimed = store.run("r1").await.unwrap().unwrap();
+        assert!(claimed.completion.is_none());
+        assert_eq!(claimed.model, winners[0]);
     });
 }

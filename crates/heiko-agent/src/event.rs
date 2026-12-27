@@ -152,34 +152,7 @@ pub enum StopReason {
     Error(#[n(0)] String),
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum LimitKind {
-    #[n(0)]
-    Turns,
-    #[n(1)]
-    Tokens,
-    #[n(2)]
-    Time,
-}
-
-impl LimitKind {
-    /// Every limit.
-    pub const ALL: [Self; 3] = [Self::Turns, Self::Tokens, Self::Time];
-
-    /// The limit's name, as the queue's records keep it: `turns`,
-    /// `tokens` or `time`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Turns => "turns",
-            Self::Tokens => "tokens",
-            Self::Time => "time",
-        }
-    }
-}
+pub use heiko_store::LimitKind;
 
 impl StopReason {
     /// The run's stop reason for a model response that ended the run.

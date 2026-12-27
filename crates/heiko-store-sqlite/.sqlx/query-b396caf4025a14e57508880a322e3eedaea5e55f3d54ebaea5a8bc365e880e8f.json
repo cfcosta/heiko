@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE runs SET model = ?2, completion = ?3,\n                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?4)\n             WHERE id = ?1 AND completion IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b396caf4025a14e57508880a322e3eedaea5e55f3d54ebaea5a8bc365e880e8f"
+}

@@ -28,7 +28,7 @@ use heiko_ai::{
     },
     retry::RetryPolicy,
 };
-use heiko_store::{Entry, NewRun, Status, Store, StoreError};
+use heiko_store::{Entry, NewRun, Store, StoreError};
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ use crate::{
     event::{RunEvent, StopReason},
     limits::Limits,
     plugin::{FinishedRun, Plugin, RunPlan, RunShared},
-    record::{Ending, RunRecord},
+    record::RunRecord,
     runner::{ActivePlugin, Clock, LoopTool, Runner, Toolbox, system_clock},
     schema::to_strict,
     tool::{AgentTool, RunId, ToolSource},
@@ -583,7 +583,7 @@ impl Resumed {
             .run(&id.0)
             .await?
             .ok_or_else(|| StoreError::UnknownRun(id.0.to_string()))?;
-        if record.status == Status::Running {
+        if record.completion.is_none() {
             return Err(StoreError::StillRunning(id.0.to_string()).into());
         }
         let (mut history, last_rewrite) =
@@ -633,7 +633,11 @@ impl Resumed {
         let (_steer, steering) = mpsc::unbounded_channel();
         let runner = Runner {
             // Idle, the run has ended already: nothing here ends it.
-            record: RunRecord::running(store.clone(), id.clone()),
+            record: RunRecord::running(
+                store.clone(),
+                id.clone(),
+                &agent.0.model,
+            ),
             run: id.clone(),
             agent: agent.0.name.clone(),
             tools: Arc::new(Toolbox::new(Vec::new(), agent.0.sources.clone())),
@@ -652,7 +656,7 @@ impl Resumed {
             retry: agent.0.retry,
             warmup: false,
             idle: true,
-            turns_before: u32::try_from(record.turns).unwrap_or(u32::MAX),
+            turns_before: record.turns,
             context_window: agent.0.context_window,
             context_mirror: None,
             symbolic_io: agent.0.symbolic_io.clone(),
@@ -793,26 +797,22 @@ async fn run_task(
                     model: &agent.0.model,
                 })
                 .await?;
-            (RunRecord::running(store.clone(), id.clone()), 0, format)
+            (
+                RunRecord::running(store.clone(), id.clone(), &agent.0.model),
+                0,
+                format,
+            )
         }
         Launch::Resume(_) => {
-            let before = store
-                .run(&id.0)
-                .await?
-                .ok_or_else(|| StoreError::UnknownRun(id.0.to_string()))?;
-            let restored = store.reopen_run(&id.0, &agent.0.model).await?;
-            let previous = Ending {
-                status: before.status,
-                result: before.result,
-                error: before.error,
-            };
-            let record =
-                RunRecord::reopened(store.clone(), id.clone(), previous);
-            (
-                record,
-                u32::try_from(restored.turns).unwrap_or(u32::MAX),
-                None,
-            )
+            let prior = store.reopen_run(&id.0, &agent.0.model).await?;
+            let turns = prior.turns;
+            let record = RunRecord::reopened(
+                store.clone(),
+                id.clone(),
+                &agent.0.model,
+                prior,
+            );
+            (record, turns, None)
         }
     };
     let shared = agent.run_shared(id.clone(), &store, cancel.clone());

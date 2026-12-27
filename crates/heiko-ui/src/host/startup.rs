@@ -38,7 +38,7 @@ impl Host {
             .run(&run.0)
             .await?
             .ok_or_else(|| anyhow::anyhow!("No run {}", run.0))?;
-        if record.status != Status::Interrupted {
+        if !matches!(record.completion, Some(Completion::Interrupted {})) {
             anyhow::bail!("{} was not cut off by heiko closing", run.0);
         }
         let choice = self.session_of(run).choice.unwrap_or_else(|| {

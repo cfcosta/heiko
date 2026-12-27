@@ -30,11 +30,12 @@ use heiko_ai::{
 };
 use heiko_store::{
     Backend,
+    Completion,
     Entry,
     NewRun,
     PluginCost,
+    ResumePoint,
     RunRecord,
-    Status,
     Store,
     StoreError,
     Table,
@@ -264,12 +265,11 @@ impl Backend for FusedStore {
     async fn finish_run(
         &self,
         run: &str,
-        status: Status,
-        result: Option<&str>,
-        error: Option<&str>,
+        model: &str,
+        completion: &Completion,
     ) -> heiko_store::Result<()> {
         self.write("finish_run")?;
-        self.inner.finish_run(run, status, result, error).await
+        self.inner.finish_run(run, model, completion).await
     }
 
     async fn interrupt_running(&self) -> heiko_store::Result<Vec<String>> {
@@ -299,7 +299,7 @@ impl Backend for FusedStore {
         &self,
         run: &str,
         model: &str,
-    ) -> heiko_store::Result<RunRecord> {
+    ) -> heiko_store::Result<ResumePoint> {
         self.write("reopen_run")?;
         self.inner.reopen_run(run, model).await
     }
@@ -1043,11 +1043,11 @@ impl Life {
             .collect()
     }
 
-    fn status(&self, run: &RunId) -> Option<Status> {
+    fn completion(&self, run: &RunId) -> Option<Completion> {
         self.host
             .block_on(self.raw.run(&run.0))
             .unwrap()
-            .map(|record| record.status)
+            .and_then(|record| record.completion)
     }
 
     fn shown(&self) -> String {
@@ -1191,7 +1191,10 @@ impl Machine {
     fn turn_whole(&mut self, run: &RunId, text: &str) {
         let life = self.life.as_ref().unwrap();
         assert!(life.took(run), "{} did not take {text:?}", run.0);
-        assert_eq!(life.status(run), Some(Status::Done), "{text:?}");
+        assert!(
+            matches!(life.completion(run), Some(Completion::Done { .. })),
+            "{text:?}"
+        );
         let mut failed = life.failed_tools(run, text);
         // A turn cut off may leave main with files it never committed:
         // `spawn` refuses until main commits them, which its turn does

@@ -193,7 +193,10 @@ fn fatal_failures_are_not_retried() {
             assert_eq!(llm.requests().len(), 1);
             // The run is stored as failed.
             let record = store.run(&outcome.run.0).await.unwrap().unwrap();
-            assert_eq!(record.status, heiko_store::Status::Failed);
+            assert!(matches!(
+                record.completion,
+                Some(heiko_store::Completion::Failed { .. })
+            ));
         });
     }
 }

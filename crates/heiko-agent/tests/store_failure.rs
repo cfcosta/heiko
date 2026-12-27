@@ -28,7 +28,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
-use heiko_store::{Entry, Status};
+use heiko_store::{Completion, Entry};
 use heiko_testing::{
     block_on_io,
     scripted::ScriptedModel,
@@ -157,7 +157,7 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
         assert_eq!(record.input_tokens, input as i64);
         // Only the messages broke: the run's record ends, as failed, so
         // it can be resumed without waiting for the app's next start.
-        assert_eq!(record.status, Status::Failed);
+        assert!(matches!(record.completion, Some(Completion::Failed { .. })));
     });
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -177,11 +177,11 @@ fn a_run_whose_turn_could_not_be_stored_is_failed() {
         let error = run.outcome().await.unwrap_err();
         assert!(matches!(error, AgentError::Store(_)), "{error:?}");
         let record = store.run(&id.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Failed);
+        assert!(matches!(record.completion, Some(Completion::Failed { .. })));
         assert!(
-            record.error.as_deref().is_some_and(|e| e.contains("store")),
+            matches!(&record.completion, Some(Completion::Failed { error, .. }) if error.contains("store")),
             "{:?}",
-            record.error
+            record.completion
         );
     });
     std::fs::remove_dir_all(dir).unwrap();
@@ -201,8 +201,8 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
         let agent = Agent::new(llm).tool(sql_tool(
             "refuse_done",
             path.clone(),
-            "CREATE TRIGGER refuse_done BEFORE UPDATE OF status ON runs
-             WHEN NEW.status = 'done'
+            "CREATE TRIGGER refuse_done BEFORE UPDATE OF completion ON runs
+             WHEN json_extract(NEW.completion, '$.status') = 'done'
              BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
         ));
         let mut run = agent.start("go", &store);
@@ -221,7 +221,7 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
         assert!(matches!(error, AgentError::Store(_)), "{error:?}");
         assert_eq!(ends, Vec::new());
         let record = store.run(&id.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Failed);
+        assert!(matches!(record.completion, Some(Completion::Failed { .. })));
     });
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -346,20 +346,23 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
                 let entries = inner.transcript(&id.0).await.unwrap();
                 let stored_turns = assert_whole_turns(&entries, &widths);
                 assert_eq!(record.output_tokens, 10 * stored_turns as i64);
-                assert_eq!(record.turns, stored_turns as i64);
+                assert_eq!(record.turns, stored_turns as u32);
                 if !sticky {
                     // Transient fault on an earlier write: cleanup
                     // `finish_run(Failed)` must have succeeded so the run
                     // isn't left stuck `Running`.
-                    assert_eq!(record.status, Status::Failed);
+                    assert!(matches!(
+                        record.completion,
+                        Some(Completion::Failed { .. })
+                    ));
                 }
             }
         } else {
             assert!(outcome.is_ok(), "unfaulted run failed: {outcome:?}");
             assert_eq!(ends.len(), 1);
             let record = inner.run(&id.0).await.unwrap().unwrap();
-            assert_eq!(record.status, Status::Done);
-            assert_eq!(record.turns, (widths.len() + 1) as i64);
+            assert!(matches!(record.completion, Some(Completion::Done { .. })));
+            assert_eq!(record.turns, (widths.len() + 1) as u32);
             assert_eq!(record.output_tokens, 10 * (widths.len() + 1) as i64);
         }
     });
@@ -453,7 +456,7 @@ fn store_fault_during_resume_or_fresh_preserves_prior_history(tc: TestCase) {
             let added_turns = assert_whole_turns(added, &follow_widths);
             assert_eq!(
                 parent_record_after.turns,
-                parent_record_before.turns + added_turns as i64
+                parent_record_before.turns + added_turns as u32
             );
             assert_eq!(
                 parent_record_after.output_tokens,
@@ -490,7 +493,7 @@ fn faulty_store_op_targeting_surfaces_exact_error_variants() {
         );
         assert_eq!(faulty.injected_faults(), 1);
         // How it had ended is read first, to put back if it cannot start.
-        assert_eq!(faulty.calls(), vec![StoreOp::Run, StoreOp::ReopenRun]);
+        assert_eq!(faulty.calls(), vec![StoreOp::ReopenRun]);
 
         // Clearing the fault lets the same wrapper succeed on retry.
         faulty.clear_fault();
@@ -646,7 +649,10 @@ fn store_fault_during_idle_compaction_preserves_run_and_costs(tc: TestCase) {
                 "unfaulted idle compaction should succeed"
             );
             let record_after = inner.run(&parent.run.0).await.unwrap().unwrap();
-            assert_eq!(record_after.status, Status::Done);
+            assert!(matches!(
+                record_after.completion,
+                Some(Completion::Done { .. })
+            ));
             assert!(record_after.cost_usd > record_before.cost_usd);
         }
     });
@@ -683,16 +689,15 @@ fn a_resume_that_cannot_start_keeps_the_run_as_it_ended() {
                 .await
                 .unwrap();
         let before = store.run(&done.run.0).await.unwrap().unwrap();
-        assert_eq!(before.status, Status::Done);
+        assert!(matches!(before.completion, Some(Completion::Done { .. })));
 
         let resumed = Agent::new(OutOfReach)
+            .model("different-model")
             .resume(&done.run)
             .run("go on", &store)
             .await;
         assert!(matches!(resumed, Err(AgentError::Llm(_))), "{resumed:?}");
         let after = store.run(&done.run.0).await.unwrap().unwrap();
-        assert_eq!(after.status, Status::Done);
-        assert_eq!(after.result, before.result);
-        assert_eq!(after.error, None);
+        assert_eq!(after, before);
     });
 }

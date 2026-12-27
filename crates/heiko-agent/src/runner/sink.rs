@@ -9,14 +9,14 @@ use heiko_ai::{
     message::{AssistantMessage, Message, Usage},
     responses::request::Settings,
 };
-use heiko_store::{Entry, Status, Store, StoreError, TurnUsage};
+use heiko_store::{Completion, Entry, Store, StoreError, TurnUsage};
 use tokio::sync::mpsc;
 
 use crate::{
     error::describe,
     event::{RunEvent, StopReason},
     plugin::{Charged, FinishedRun, Reports, StopDecision},
-    record::{Ending, RunRecord},
+    record::RunRecord,
     runner::{ActivePlugin, RunResult, last_text, turn_usage},
     tool::RunId,
 };
@@ -192,22 +192,22 @@ impl RunSink<'_> {
     ) -> Result<RunResult, StoreError> {
         let total = self.total_usage(own);
         let text = last_text(&transcript);
-        let (status, error) = match &stop {
-            StopReason::Stop => (Status::Done, None),
-            StopReason::Limit(_) => (Status::Limit, None),
-            StopReason::Cancelled => (Status::Cancelled, None),
-            StopReason::Error(message) => {
-                (Status::Failed, Some(message.as_str()))
-            }
-        };
         self.save_charged().await?;
-        record
-            .end(Ending {
-                status,
-                result: Some(text.clone()),
-                error: error.map(str::to_owned),
-            })
-            .await?;
+        let completion = match &stop {
+            StopReason::Stop => Completion::Done { text: text.clone() },
+            StopReason::Limit(kind) => Completion::Limit {
+                kind: *kind,
+                text: text.clone(),
+            },
+            StopReason::Cancelled => {
+                Completion::Cancelled { text: text.clone() }
+            }
+            StopReason::Error(error) => Completion::Failed {
+                error: error.clone(),
+                partial: Some(text.clone()),
+            },
+        };
+        record.end(completion).await?;
         self.emit(RunEvent::RunEnd {
             run: self.run.clone(),
             parent: None,

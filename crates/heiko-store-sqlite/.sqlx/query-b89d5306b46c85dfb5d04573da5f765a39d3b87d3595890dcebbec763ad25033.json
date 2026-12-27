@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", agent, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs WHERE id = ?1",
+  "query": "SELECT id AS \"id!: String\", agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, ending, created_at\n               FROM runs WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -37,13 +37,13 @@
         }
       },
       {
-        "name": "status",
+        "name": "completion",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "runs",
-            "name": "status"
+            "name": "completion"
           }
         }
       },
@@ -92,30 +92,8 @@
         }
       },
       {
-        "name": "result",
-        "ordinal": 8,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "result"
-          }
-        }
-      },
-      {
-        "name": "error",
-        "ordinal": 9,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "error"
-          }
-        }
-      },
-      {
         "name": "title",
-        "ordinal": 10,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +104,7 @@
       },
       {
         "name": "ending",
-        "ordinal": 11,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +115,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 12,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -154,17 +132,15 @@
       false,
       false,
       false,
-      false,
-      false,
-      false,
-      false,
-      false,
       true,
-      true,
+      false,
+      false,
+      false,
+      false,
       true,
       true,
       false
     ]
   },
-  "hash": "6b8b0b5223b2cc7c581756cfa588f9b1a9f089e31391b2bb526624a2122957b0"
+  "hash": "b89d5306b46c85dfb5d04573da5f765a39d3b87d3595890dcebbec763ad25033"
 }

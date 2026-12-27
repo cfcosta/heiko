@@ -28,13 +28,14 @@ use std::{
 use async_trait::async_trait;
 use heiko_store::{
     Backend,
+    Completion,
     Entry,
     NewRun,
     PluginCost,
     Result,
+    ResumePoint,
     RewriteStats,
     RunRecord,
-    Status,
     Store,
     StoreError,
     Table,
@@ -79,34 +80,6 @@ fn database(
     StoreError::Database(error.into())
 }
 
-/// A status as the `runs.status` column holds it.
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::Running => "running",
-        Status::Done => "done",
-        Status::Failed => "failed",
-        Status::Cancelled => "cancelled",
-        Status::Limit => "limit",
-        Status::Interrupted => "interrupted",
-    }
-}
-
-/// The status a `runs.status` value names; `None` for one the store
-/// never writes.
-fn parse_status(value: &str) -> Option<Status> {
-    Some(match value {
-        "running" => Status::Running,
-        "done" => Status::Done,
-        "failed" => Status::Failed,
-        "cancelled" => Status::Cancelled,
-        "limit" => Status::Limit,
-        "interrupted" => Status::Interrupted,
-        _ => return None,
-    })
-}
-
-/// One value of a row, as text: `NULL` for none, numbers as written,
-/// and blobs by their size.
 fn cell(row: &sqlx::sqlite::SqliteRow, i: usize) -> String {
     use sqlx::{Row as _, ValueRef as _};
     match row.try_get_raw(i) {
@@ -211,14 +184,14 @@ impl SqliteStore {
             .map_err(database)?;
         self.record_wait(started.elapsed());
         if idle {
-            let status = sqlx::query_scalar!(
-                "SELECT status FROM runs WHERE id = ?1",
+            let running = sqlx::query_scalar!(
+                "SELECT 1 FROM runs WHERE id = ?1 AND completion IS NULL",
                 run
             )
             .fetch_optional(&mut *tx)
             .await
             .map_err(database)?;
-            if status.as_deref() == Some("running") {
+            if running.is_some() {
                 return Err(StoreError::StillRunning(run.to_owned()));
             }
         }
@@ -536,8 +509,8 @@ impl Backend for SqliteStore {
     async fn create_run(&self, run: &NewRun<'_>) -> Result<()> {
         let now = (self.clock.0)();
         sqlx::query!(
-            "INSERT INTO runs (id, agent, model, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'running',
+            "INSERT INTO runs (id, agent, model, created_at, updated_at)
+             VALUES (?1, ?2, ?3,
                      strftime('%Y-%m-%dT%H:%M:%fZ', ?4),
                      strftime('%Y-%m-%dT%H:%M:%fZ', ?4))",
             run.id,
@@ -652,36 +625,44 @@ impl Backend for SqliteStore {
     async fn finish_run(
         &self,
         run: &str,
-        status: Status,
-        result: Option<&str>,
-        error: Option<&str>,
+        model: &str,
+        completion: &Completion,
     ) -> Result<()> {
-        let status = status_name(status);
         let now = (self.clock.0)();
+        let body = serde_json::to_string(completion)?;
+        let mut connection = self.writer().await?;
         let updated = sqlx::query!(
-            "UPDATE runs SET status = ?2, result = ?3, error = ?4,
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?5)
-             WHERE id = ?1",
+            "UPDATE runs SET model = ?2, completion = ?3,
+                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?4)
+             WHERE id = ?1 AND completion IS NULL",
             run,
-            status,
-            result,
-            error,
+            model,
+            body,
             now,
         )
-        .execute(&mut *self.writer().await?)
+        .execute(&mut *connection)
         .await
         .map_err(database)?;
-        if updated.rows_affected() == 0 {
-            return Err(StoreError::UnknownRun(run.to_owned()));
+        if updated.rows_affected() == 1 {
+            return Ok(());
         }
-        Ok(())
+        let known =
+            sqlx::query_scalar!("SELECT 1 FROM runs WHERE id = ?1", run)
+                .fetch_optional(&mut *connection)
+                .await
+                .map_err(database)?;
+        match known {
+            Some(_) => Err(StoreError::AlreadyFinished(run.to_owned())),
+            None => Err(StoreError::UnknownRun(run.to_owned())),
+        }
     }
 
     async fn interrupt_running(&self) -> Result<Vec<String>> {
+        let interrupted = serde_json::to_string(&Completion::Interrupted {})?;
         let mut ids: Vec<String> = sqlx::query_scalar!(
-            r#"UPDATE runs SET status = 'interrupted'
-               WHERE status = 'running'
-               RETURNING id AS "id!: String""#
+            r#"UPDATE runs SET completion = ?1
+               WHERE completion IS NULL RETURNING id AS "id!: String""#,
+            interrupted,
         )
         .fetch_all(&mut *self.writer().await?)
         .await
@@ -720,45 +701,54 @@ impl Backend for SqliteStore {
         Ok(())
     }
 
-    async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {
-        let now = (self.clock.0)();
+    async fn reopen_run(&self, run: &str, model: &str) -> Result<ResumePoint> {
         let mut connection = self.writer().await?;
-        let row = sqlx::query_as!(
-            RunRow,
-            r#"UPDATE runs SET status = 'running', result = NULL, error = NULL,
-                               model = ?2,
-                               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
-               WHERE id = ?1 AND status != 'running'
-               RETURNING id AS "id!: String", agent, model, status,
-                         input_tokens, output_tokens, cost_usd, turns, result,
-                         error, title, ending, created_at"#,
+        let mut tx = connection
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database)?;
+        let row = sqlx::query!(
+            "SELECT model, turns, completion FROM runs WHERE id = ?1",
+            run,
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database)?
+        .ok_or_else(|| StoreError::UnknownRun(run.to_owned()))?;
+        let body = row
+            .completion
+            .ok_or_else(|| StoreError::StillRunning(run.to_owned()))?;
+        let prior = ResumePoint {
+            model: row.model,
+            turns: row
+                .turns
+                .try_into()
+                .map_err(|_| StoreError::CorruptRun(run.into()))?,
+            completion: serde_json::from_str(&body)
+                .map_err(|_| StoreError::CorruptRun(run.into()))?,
+        };
+        let now = (self.clock.0)();
+        sqlx::query!(
+            "UPDATE runs SET completion = NULL, model = ?2,
+                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
+             WHERE id = ?1",
             run,
             model,
             now,
         )
-        .fetch_optional(&mut *connection)
+        .execute(&mut *tx)
         .await
         .map_err(database)?;
-        if let Some(row) = row {
-            return row.into_record(StoreError::CorruptRun);
-        }
-        let exists =
-            sqlx::query_scalar!("SELECT status FROM runs WHERE id = ?1", run)
-                .fetch_optional(&mut *connection)
-                .await
-                .map_err(database)?;
-        match exists {
-            Some(_) => Err(StoreError::StillRunning(run.to_owned())),
-            None => Err(StoreError::UnknownRun(run.to_owned())),
-        }
+        tx.commit().await.map_err(database)?;
+        Ok(prior)
     }
 
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
         let row = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, status,
-                      input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, created_at
+            r#"SELECT id AS "id!: String", agent, model, completion,
+                      input_tokens, output_tokens, cost_usd, turns,
+                      title, ending, created_at
                FROM runs WHERE id = ?1"#,
             run
         )
@@ -772,9 +762,9 @@ impl Backend for SqliteStore {
     async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, status,
-                      input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, created_at
+            r#"SELECT id AS "id!: String", agent, model, completion,
+                      input_tokens, output_tokens, cost_usd, turns,
+                      title, ending, created_at
                FROM runs
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
@@ -791,9 +781,9 @@ impl Backend for SqliteStore {
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, status,
-                      input_tokens, output_tokens, cost_usd, turns, result,
-                      error, title, ending, created_at
+            r#"SELECT id AS "id!: String", agent, model, completion,
+                      input_tokens, output_tokens, cost_usd, turns,
+                      title, ending, created_at
                FROM runs ORDER BY id"#
         )
         .fetch_all(&self.reader)
@@ -873,13 +863,11 @@ struct RunRow {
     id: String,
     agent: String,
     model: String,
-    status: String,
+    completion: Option<String>,
     input_tokens: i64,
     output_tokens: i64,
     cost_usd: f64,
     turns: i64,
-    result: Option<String>,
-    error: Option<String>,
     title: Option<String>,
     ending: Option<String>,
     created_at: String,
@@ -890,20 +878,24 @@ impl RunRow {
         self,
         corrupt: impl FnOnce(String) -> StoreError,
     ) -> Result<RunRecord> {
-        let Some(status) = parse_status(&self.status) else {
+        let (Ok(turns), Ok(completion)) = (
+            u32::try_from(self.turns),
+            self.completion
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose(),
+        ) else {
             return Err(corrupt(self.id));
         };
         Ok(RunRecord {
             id: self.id,
             agent: self.agent,
             model: self.model,
-            status,
+            completion,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
             cost_usd: self.cost_usd,
-            turns: self.turns,
-            result: self.result,
-            error: self.error,
+            turns,
             title: self.title,
             ending: self.ending,
             created_at: self.created_at,

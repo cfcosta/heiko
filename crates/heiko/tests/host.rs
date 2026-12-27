@@ -1866,7 +1866,10 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
         .block_on(inner.run(&recovered.id.0))
         .unwrap()
         .expect("recovered run persisted");
-    assert_eq!(record.status, heiko_store::Status::Done);
+    assert!(matches!(
+        record.completion,
+        Some(heiko_store::Completion::Done { .. })
+    ));
 
     host.cancel_all();
     host.detach();
@@ -1957,7 +1960,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
                     .unwrap()
                     .map(|r| r.turns)
                     .unwrap_or(0);
-                if turns >= target_turns as i64 && !host.is_running(&seed.id) {
+                if turns >= target_turns as u32 && !host.is_running(&seed.id) {
                     break;
                 }
             }
@@ -2000,8 +2003,11 @@ fn assert_sequential_say_burst(messages: &[String]) {
     );
 
     let record = host.block_on(store.run(&seed.id.0)).unwrap().unwrap();
-    assert_eq!(record.status, heiko_store::Status::Done);
-    assert_eq!(record.turns, target_turns as i64);
+    assert!(matches!(
+        record.completion,
+        Some(heiko_store::Completion::Done { .. })
+    ));
+    assert_eq!(record.turns, target_turns as u32);
 
     channels.closed.cancel();
     drop(channels);

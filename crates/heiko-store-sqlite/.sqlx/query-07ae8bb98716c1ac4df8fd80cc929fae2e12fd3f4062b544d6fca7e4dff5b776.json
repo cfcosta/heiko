@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO runs (id, agent, model, created_at, updated_at)\n             VALUES (?1, ?2, ?3,\n                     strftime('%Y-%m-%dT%H:%M:%fZ', ?4),\n                     strftime('%Y-%m-%dT%H:%M:%fZ', ?4))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "07ae8bb98716c1ac4df8fd80cc929fae2e12fd3f4062b544d6fca7e4dff5b776"
+}

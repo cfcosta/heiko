@@ -14,12 +14,13 @@ use std::{
 use async_trait::async_trait;
 use heiko_store::{
     Backend,
+    Completion,
     Entry,
     NewRun,
     PluginCost,
     Result,
+    ResumePoint,
     RunRecord,
-    Status,
     Store,
     StoreError,
     Table,
@@ -300,12 +301,11 @@ impl Backend for FaultyStore {
     async fn finish_run(
         &self,
         run: &str,
-        status: Status,
-        result: Option<&str>,
-        error: Option<&str>,
+        model: &str,
+        completion: &Completion,
     ) -> Result<()> {
         self.check(StoreOp::FinishRun)?;
-        self.inner.finish_run(run, status, result, error).await
+        self.inner.finish_run(run, model, completion).await
     }
 
     async fn interrupt_running(&self) -> Result<Vec<String>> {
@@ -323,7 +323,7 @@ impl Backend for FaultyStore {
         self.inner.set_ending(run, ending).await
     }
 
-    async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {
+    async fn reopen_run(&self, run: &str, model: &str) -> Result<ResumePoint> {
         self.check(StoreOp::ReopenRun)?;
         self.inner.reopen_run(run, model).await
     }

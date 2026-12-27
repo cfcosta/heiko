@@ -1,140 +1,87 @@
-//! A run's record in the store, from the run's side: `running` while it
-//! goes on, then ended once, with how it ended. However the run stops,
-//! its ending reaches the store: by [`crate::runner::Runner::end`], or,
-//! when the run fails on the way, as failed. An ending already stored is
-//! never written over.
+//! The runner and its supervisor share one successful terminal write.
+//! A failed write leaves the cell open so the supervisor can record the
+//! failure. A later error never overwrites an answer that reached disk.
 
 use std::sync::Arc;
 
-use heiko_store::{Status, Store, StoreError};
-use statig::{
-    Outcome::{self, Handled, Transition},
-    blocking::{IntoStateMachineExt as _, StateMachine},
-    state_machine,
-};
-use tokio::sync::Mutex;
+use heiko_store::{Completion, ResumePoint, Store, StoreError};
+use tokio::sync::OnceCell;
 
 use crate::{agent::AgentError, tool::RunId};
 
-/// How a run ended, as the store keeps it.
-#[derive(Clone)]
-pub(crate) struct Ending {
-    pub(crate) status: Status,
-    pub(crate) result: Option<String>,
-    pub(crate) error: Option<String>,
-}
-
-/// The record of one run: shared by the run's task and its runner,
-/// which the loop owns.
 #[derive(Clone)]
 pub(crate) struct RunRecord {
     store: Store,
     run: RunId,
-    /// How a resumed run had ended before it was reopened: what it is
-    /// put back to if it cannot start its turn.
-    before: Option<Ending>,
-    record: Arc<Mutex<StateMachine<Record>>>,
+    model: Arc<str>,
+    before: Option<Arc<ResumePoint>>,
+    stored: Arc<OnceCell<()>>,
 }
-
-/// What happens to a record.
-pub(crate) enum Input {
-    /// The run ended so.
-    End(Ending),
-    /// The ending the record asked for is stored.
-    Stored,
-}
-
-#[derive(Default)]
-pub(crate) struct Record;
 
 impl RunRecord {
-    /// The record of `run`, `running` in `store`.
-    pub(crate) fn running(store: Store, run: RunId) -> Self {
+    pub(crate) fn running(store: Store, run: RunId, model: &str) -> Self {
         Self {
             store,
             run,
+            model: model.into(),
             before: None,
-            record: Arc::new(Mutex::new(Record.state_machine())),
+            stored: Arc::default(),
         }
     }
 
-    /// The record of `run`, reopened in `store` after it had ended as
-    /// `before`.
-    pub(crate) fn reopened(store: Store, run: RunId, before: Ending) -> Self {
+    pub(crate) fn reopened(
+        store: Store,
+        run: RunId,
+        model: &str,
+        before: ResumePoint,
+    ) -> Self {
         Self {
-            before: Some(before),
-            ..Self::running(store, run)
+            before: Some(Arc::new(before)),
+            ..Self::running(store, run, model)
         }
     }
 
-    /// Stores how the run ended, unless an ending is stored already.
-    pub(crate) async fn end(&self, ending: Ending) -> Result<(), StoreError> {
-        let mut record = self.record.lock().await;
-        let mut write = None;
-        record.handle_with_context(&Input::End(ending), &mut write);
-        let Some(ending) = write else {
-            return Ok(());
-        };
-        self.store
-            .finish_run(
-                &self.run.0,
-                ending.status,
-                ending.result.as_deref(),
-                ending.error.as_deref(),
-            )
-            .await?;
-        record.handle_with_context(&Input::Stored, &mut None);
-        Ok(())
+    async fn write(
+        &self,
+        model: &str,
+        completion: &Completion,
+    ) -> Result<(), StoreError> {
+        self.stored
+            .get_or_try_init(|| {
+                self.store.finish_run(&self.run.0, model, completion)
+            })
+            .await
+            .map(|_| ())
     }
 
-    /// Ends the run as failed with `error`, unless it ended already, and
-    /// gives the error back. If even that write fails, the store's error
-    /// wins: the run is left `running`, for the next start of the app.
+    pub(crate) async fn end(
+        &self,
+        completion: Completion,
+    ) -> Result<(), StoreError> {
+        self.write(&self.model, &completion).await
+    }
+
     pub(crate) async fn fail(&self, error: AgentError) -> AgentError {
-        let ending = Ending {
-            status: Status::Failed,
-            result: None,
-            error: Some(error.to_string()),
+        let failed = Completion::Failed {
+            error: error.to_string(),
+            partial: None,
         };
-        self.end_with(ending, error).await
+        self.end(failed)
+            .await
+            .err()
+            .map_or(error, AgentError::Store)
     }
 
-    /// Ends a run that could not start its turn: a resumed one as it
-    /// had ended before, its result kept, a new one as failed. Gives
-    /// `error` back, or the store's if even that write fails.
+    /// A failed setup has not begun another turn. Restore the exact
+    /// completion and model that were claimed, if there was one.
     pub(crate) async fn fail_to_start(&self, error: AgentError) -> AgentError {
         match &self.before {
-            Some(before) => self.end_with(before.clone(), error).await,
+            Some(before) => self
+                .write(&before.model, &before.completion)
+                .await
+                .err()
+                .map_or(error, AgentError::Store),
             None => self.fail(error).await,
         }
-    }
-
-    async fn end_with(&self, ending: Ending, error: AgentError) -> AgentError {
-        match self.end(ending).await {
-            Ok(()) => error,
-            Err(store_error) => AgentError::Store(store_error),
-        }
-    }
-}
-
-#[state_machine(initial = "State::running()")]
-impl Record {
-    /// Going on, or its ending not stored yet: an ending is to be
-    /// written, in `context`.
-    #[state]
-    fn running(context: &mut Option<Ending>, event: &Input) -> Outcome<State> {
-        match event {
-            Input::End(ending) => {
-                *context = Some(ending.clone());
-                Handled
-            }
-            Input::Stored => Transition(State::ended()),
-        }
-    }
-
-    /// Its ending is stored: nothing is written again.
-    #[state]
-    fn ended() -> Outcome<State> {
-        Handled
     }
 }

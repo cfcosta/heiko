@@ -139,7 +139,10 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"));
     let (host, mut events) = disk.start(llm.clone());
-    assert_eq!(disk.record(&run).status, heiko_store::Status::Interrupted);
+    assert!(matches!(
+        disk.record(&run).completion,
+        Some(heiko_store::Completion::Interrupted { .. })
+    ));
     let view = host
         .block_on(host.history())
         .unwrap()
@@ -175,7 +178,10 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         told.contains("heiko closed while you were working"),
         "{told}"
     );
-    assert_eq!(disk.record(&run).status, heiko_store::Status::Done);
+    assert!(matches!(
+        disk.record(&run).completion,
+        Some(heiko_store::Completion::Done { .. })
+    ));
     assert!(
         host.block_on(host.resume_cut_off(&run)).is_err(),
         "not cut off any more"

@@ -420,7 +420,14 @@ impl Looped {
 async fn record(store: &heiko_store::Store, id: &str) -> Value {
     match store.run(id).await {
         Ok(Some(record)) => json!({
-            "status": format!("{:?}", record.status).to_lowercase(),
+            "status": match record.completion {
+                Some(heiko_store::Completion::Done { .. }) => "done",
+                Some(heiko_store::Completion::Failed { .. }) => "failed",
+                Some(heiko_store::Completion::Cancelled { .. }) => "cancelled",
+                Some(heiko_store::Completion::Limit { .. }) => "limit",
+                Some(heiko_store::Completion::Interrupted {}) => "interrupted",
+                None => "running",
+            },
             "turns": record.turns,
             "input_tokens": record.input_tokens,
             "output_tokens": record.output_tokens,

@@ -94,11 +94,12 @@ use heiko_ai::{
 };
 use heiko_store::{
     Backend,
+    Completion,
     Entry,
     NewRun,
     PluginCost,
+    ResumePoint,
     RunRecord,
-    Status,
     Store,
     StoreError,
     Table,
@@ -699,11 +700,10 @@ impl Backend for Flaky {
     async fn finish_run(
         &self,
         run: &str,
-        status: Status,
-        result: Option<&str>,
-        error: Option<&str>,
+        model: &str,
+        completion: &Completion,
     ) -> heiko_store::Result<()> {
-        self.track(self.inner.finish_run(run, status, result, error))
+        self.track(self.inner.finish_run(run, model, completion))
             .await
     }
     async fn interrupt_running(&self) -> heiko_store::Result<Vec<String>> {
@@ -727,7 +727,7 @@ impl Backend for Flaky {
         &self,
         run: &str,
         model: &str,
-    ) -> heiko_store::Result<RunRecord> {
+    ) -> heiko_store::Result<ResumePoint> {
         self.track(self.inner.reopen_run(run, model)).await
     }
     async fn run(&self, run: &str) -> heiko_store::Result<Option<RunRecord>> {
@@ -1754,7 +1754,7 @@ impl Machine {
                 .block_on(machine.store.inner.run(&machine.run.0))
                 .unwrap()
                 .expect("the run is stored");
-            (record.status, record.result, record.error)
+            (record.model, record.completion)
         };
         let before = stored(self);
         self.wire.lock().unwrap().refuse_open = true;
@@ -1828,14 +1828,18 @@ impl Machine {
             .block_on(self.store.inner.run(&self.run.0))
             .unwrap()
             .expect("the run is stored");
-        let want = match end {
-            End::Stop => Status::Done,
-            End::Cancelled => Status::Cancelled,
-            End::Error | End::Store => Status::Failed,
-        };
-        assert_eq!(
-            record.status, want,
-            "the stored status of a run that ended"
+        assert!(
+            matches!(
+                (end, &record.completion),
+                (End::Stop, Some(Completion::Done { .. }))
+                    | (End::Cancelled, Some(Completion::Cancelled { .. }))
+                    | (
+                        End::Error | End::Store,
+                        Some(Completion::Failed { .. })
+                    )
+            ),
+            "actual completion {:?} for {end:?}",
+            record.completion
         );
     }
 

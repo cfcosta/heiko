@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", agent, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs ORDER BY id",
+  "query": "SELECT id AS \"id!: String\", agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, ending, created_at\n               FROM runs ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -37,13 +37,13 @@
         }
       },
       {
-        "name": "status",
+        "name": "completion",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "runs",
-            "name": "status"
+            "name": "completion"
           }
         }
       },
@@ -92,30 +92,8 @@
         }
       },
       {
-        "name": "result",
-        "ordinal": 8,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "result"
-          }
-        }
-      },
-      {
-        "name": "error",
-        "ordinal": 9,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "error"
-          }
-        }
-      },
-      {
         "name": "title",
-        "ordinal": 10,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +104,7 @@
       },
       {
         "name": "ending",
-        "ordinal": 11,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +115,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 12,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -154,17 +132,15 @@
       false,
       false,
       false,
-      false,
-      false,
-      false,
-      false,
-      false,
       true,
-      true,
+      false,
+      false,
+      false,
+      false,
       true,
       true,
       false
     ]
   },
-  "hash": "05c9d08c13aa50a9a3b3d67a2afb331f2ad0a9c5c96271fd4e7b6220e1930960"
+  "hash": "e0c3e4e6602b042fd2a796cbe703915e6b34e4ffe7fd7105c47954b79381a7f0"
 }

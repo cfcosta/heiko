@@ -74,16 +74,14 @@ pub(super) async fn stored_view(
         .iter()
         .map(|cost| cost.cost_usd)
         .sum();
-    let stop = match record.status {
-        Status::Done => Some(StopReason::Stop),
-        Status::Cancelled => Some(StopReason::Cancelled),
-        Status::Failed => Some(StopReason::Error(
-            record.error.clone().unwrap_or_else(|| "failed".into()),
-        )),
-        Status::Limit => Some(StopReason::Error("stopped at a limit".into())),
-        // heiko closed while it ran; a run still `running` in the store
-        // is one this heiko does not run, so it was cut off too.
-        Status::Interrupted | Status::Running => None,
+    let stop = match &record.completion {
+        Some(Completion::Done { .. }) => Some(StopReason::Stop),
+        Some(Completion::Cancelled { .. }) => Some(StopReason::Cancelled),
+        Some(Completion::Failed { error, .. }) => {
+            Some(StopReason::Error(error.clone()))
+        }
+        Some(Completion::Limit { kind, .. }) => Some(StopReason::Limit(*kind)),
+        Some(Completion::Interrupted {}) | None => None,
     };
     match stop {
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
@@ -175,5 +173,41 @@ impl Host {
             view.outlived_its_work();
         }
         Ok(views)
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn history_preserves_which_limit_stopped_a_session() {
+    use heiko_agent::event::LimitKind;
+
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    for kind in LimitKind::ALL {
+        let id = kind.name();
+        store
+            .create_run(&heiko_store::NewRun {
+                id,
+                agent: "test",
+                model: "m",
+            })
+            .await
+            .unwrap();
+        store
+            .finish_run(
+                id,
+                "m",
+                &Completion::Limit {
+                    kind,
+                    text: "partial".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let record = store.run(id).await.unwrap().unwrap();
+        let view = stored_view(&store, &record).await.unwrap();
+        assert_eq!(
+            view.status,
+            crate::view::RunStatus::Finished(StopReason::Limit(kind))
+        );
     }
 }

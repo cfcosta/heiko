@@ -23,6 +23,8 @@ pub enum StoreError {
     UnknownRun(String),
     #[error("run {0} is still running")]
     StillRunning(String),
+    #[error("run {0} already finished")]
+    AlreadyFinished(String),
     #[error("retained run history is malformed: {0}")]
     CorruptHistory(String),
     #[error("run {0} is stored in a shape the store never writes")]
@@ -41,16 +43,63 @@ pub struct NewRun<'a> {
     pub model: &'a str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Status {
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-    Limit,
-    /// The process that ran it closed while it ran: it was left
-    /// `running`, and [`Backend::interrupt_running`] said so.
-    Interrupted,
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
+)]
+#[cbor(index_only)]
+#[derive(Serialize, Deserialize)]
+pub enum LimitKind {
+    #[n(0)]
+    Turns,
+    #[n(1)]
+    Tokens,
+    #[n(2)]
+    Time,
+}
+
+impl LimitKind {
+    /// Every limit.
+    pub const ALL: [Self; 3] = [Self::Turns, Self::Tokens, Self::Time];
+
+    /// Short name used in records and reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Turns => "turns",
+            Self::Tokens => "tokens",
+            Self::Time => "time",
+        }
+    }
+}
+
+/// The result of a completed session turn. An interrupted process left
+/// no result. A provider failure can preserve partial output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Completion {
+    Done {
+        text: String,
+    },
+    Failed {
+        error: String,
+        partial: Option<String>,
+    },
+    Cancelled {
+        text: String,
+    },
+    Limit {
+        kind: LimitKind,
+        text: String,
+    },
+    Interrupted {},
+}
+
+/// Captured while claiming a finished session. The caller can restore
+/// the previous answer and model if setup fails before the first turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumePoint {
+    pub model: String,
+    pub turns: u32,
+    pub completion: Completion,
 }
 
 /// One transcript entry. Its body is JSON text, which the store keeps
@@ -115,14 +164,13 @@ pub struct RunRecord {
     pub id: String,
     pub agent: String,
     pub model: String,
-    pub status: Status,
+    /// Absent while a runner holds the session.
+    pub completion: Option<Completion>,
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cost_usd: f64,
     /// Model turns so far, across every time the run was resumed.
-    pub turns: i64,
-    pub result: Option<String>,
-    pub error: Option<String>,
+    pub turns: u32,
     /// A model's short name for the run, once one is written.
     pub title: Option<String>,
     /// Terminal ending JSON once the run has ended for good (dropped,
@@ -249,13 +297,13 @@ pub trait Backend: Debug + Send + Sync {
             .collect())
     }
 
-    /// Sets a run's final status and result or error.
+    /// Finishes a running session once. Restoring a failed resume passes
+    /// the model and completion captured together by `reopen_run`.
     async fn finish_run(
         &self,
         run: &str,
-        status: Status,
-        result: Option<&str>,
-        error: Option<&str>,
+        model: &str,
+        completion: &Completion,
     ) -> Result<()>;
 
     /// Marks every run still `running` as `interrupted`, and returns
@@ -270,11 +318,9 @@ pub trait Backend: Debug + Send + Sync {
     /// Records the run's terminal ending JSON (dropped, landed, or merged).
     async fn set_ending(&self, run: &str, ending: &str) -> Result<()>;
 
-    /// Opens a finished run again, to go on from where it stopped on
-    /// `model`: it is `running` again, without its result or error, and
-    /// keeps its transcript, usage and turn count. Returns it as it now
-    /// is.
-    async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord>;
+    /// Claims a finished session for `model` and returns its prior result
+    /// from the same transaction. A second claimant sees `StillRunning`.
+    async fn reopen_run(&self, run: &str, model: &str) -> Result<ResumePoint>;
 
     /// The run `run`, if the store has it.
     async fn run(&self, run: &str) -> Result<Option<RunRecord>>;

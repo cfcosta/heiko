@@ -1116,7 +1116,10 @@ fn cancel_mid_batch() {
         // The run stopped: the model was asked only once.
         assert_eq!(llm.requests().len(), 1);
         let record = store.run(&id.0).await.unwrap().unwrap();
-        assert_eq!(record.status, heiko_store::Status::Cancelled);
+        assert!(matches!(
+            record.completion,
+            Some(heiko_store::Completion::Cancelled { .. })
+        ));
     });
 }
 

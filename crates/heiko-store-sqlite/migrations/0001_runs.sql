@@ -2,13 +2,11 @@ CREATE TABLE runs (
   id            TEXT PRIMARY KEY,           -- uuidv7
   agent         TEXT NOT NULL,              -- Agent::name
   model         TEXT NOT NULL,
-  status        TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'cancelled', 'limit', 'interrupted')),  -- interrupted: the process closed while it ran
+  completion    TEXT CHECK (completion IS NULL OR json_valid(completion)), -- NULL while running
   input_tokens  INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cost_usd      REAL    NOT NULL DEFAULT 0,
   turns         INTEGER NOT NULL DEFAULT 0 CHECK (turns BETWEEN 0 AND 4294967295),  -- model turns so far; a resumed run keeps counting
-  result        TEXT,                       -- final output; JSON when typed
-  error         TEXT,
   title         TEXT,                       -- a model's short name for the run, once written
   ending        TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
   created_at    TEXT NOT NULL,

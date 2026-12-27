@@ -42,7 +42,7 @@ use heiko_ai::{
     },
     responses::request::ReasoningEffort,
 };
-use heiko_store::{Status, Store};
+use heiko_store::{Completion, Store};
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -295,8 +295,13 @@ fn a_failed_start_fails_the_run() {
         assert!(later.log().is_empty(), "later plugins do not start");
         assert!(model.requests().is_empty());
         let record = store.run(&id.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Failed);
-        assert_eq!(record.error.as_deref(), Some(error.to_string().as_str()));
+        assert_eq!(
+            record.completion,
+            Some(Completion::Failed {
+                error: error.to_string(),
+                partial: None
+            })
+        );
     });
 }
 
@@ -1794,7 +1799,7 @@ fn an_idle_compaction_starts_only_the_plugins_that_take_part() {
             "{events:?}"
         );
         let record = store.run(&outcome.run.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Done);
+        assert!(matches!(record.completion, Some(Completion::Done { .. })));
         assert_eq!(record.cost_usd, outcome.usage.cost.total + 0.25);
 
         let mut going = agent.start("go on", &store);

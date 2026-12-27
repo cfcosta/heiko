@@ -455,11 +455,12 @@ impl Host {
         record: HostRecord,
     ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
+        let model = self.default_model();
         self.store
             .create_run(&heiko_store::NewRun {
                 id: &id,
                 agent: "coder",
-                model: &self.default_model(),
+                model: &model,
             })
             .await?;
         // Tagged with its repository, as a run's first turn would.
@@ -472,7 +473,15 @@ impl Host {
         self.store
             .append_turn(&id, &[tag], TurnUsage::default())
             .await?;
-        self.store.finish_run(&id, Status::Done, None, None).await?;
+        self.store
+            .finish_run(
+                &id,
+                &model,
+                &Completion::Done {
+                    text: String::new(),
+                },
+            )
+            .await?;
         let record = self
             .store
             .run(&id)

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE runs SET status = 'interrupted'\n               WHERE status = 'running'\n               RETURNING id AS \"id!: String\"",
+  "query": "UPDATE runs SET completion = ?1\n               WHERE completion IS NULL RETURNING id AS \"id!: String\"",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,11 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a7ed2b8ed9dc797957229485f960af3b96384e9a7206fb78bf0a75a2583644a4"
+  "hash": "693080c29c55d88fc8223b79a0ffe4a8b7345de8c014234e4340ee07f0a94f13"
 }

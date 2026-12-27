@@ -18,7 +18,7 @@ use heiko_agent::{
     tool::{ToolCtx, ToolOutput, TypedTool, typed},
 };
 use heiko_ai::message::{Message, UserContent};
-use heiko_store::Status;
+use heiko_store::Completion;
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -182,8 +182,12 @@ fn an_invalid_final_message_keeps_the_outcome() {
         assert_eq!(outcome.stop, StopReason::Stop);
         assert!(error.to_string().contains("not a valid output"), "{error}");
         let record = store.run(&outcome.run.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Done);
-        assert_eq!(record.result.as_deref(), Some("not json"));
+        assert_eq!(
+            record.completion,
+            Some(Completion::Done {
+                text: "not json".into()
+            })
+        );
     });
 }
 
@@ -311,11 +315,14 @@ fn limits_end_the_run_at_the_first_turn_that_reaches_one(tc: TestCase) {
             }
         }
         tc.event(format!("{:?}", outcome.stop));
-        // The store records how the run ended.
-        let status = if expected.is_some() {
-            heiko_store::Status::Limit
-        } else {
-            heiko_store::Status::Done
+        let completion = match &expected {
+            Some((StopReason::Limit(kind), _)) => Completion::Limit {
+                kind: *kind,
+                text: outcome.text.clone(),
+            },
+            _ => Completion::Done {
+                text: outcome.text.clone(),
+            },
         };
         match expected {
             Some((stop, turn)) => {
@@ -333,7 +340,7 @@ fn limits_end_the_run_at_the_first_turn_that_reaches_one(tc: TestCase) {
         }
         assert_eq!(outcome.usage.cost.total, total.cost.total);
         let record = store.run(&id.0).await.unwrap().unwrap();
-        assert_eq!(record.status, status);
+        assert_eq!(record.completion, Some(completion));
     });
 }
 
@@ -426,7 +433,7 @@ fn a_finished_run_resumes_like_a_chat() {
         assert_eq!(users(&asked[1]), ["hello", "now echo x"]);
 
         let record = store.run(&first.run.0).await.unwrap().unwrap();
-        assert_eq!(record.status, Status::Done);
+        assert!(matches!(record.completion, Some(Completion::Done { .. })));
         assert_eq!(record.turns, 3);
         assert_eq!(stored(&store, &first.run.0).await.len(), 6);
     });
@@ -481,7 +488,7 @@ fn turn_numbers_continue_across_resumes() {
             assert_eq!(turns, [expected]);
             assert_eq!(
                 store.run(&id.0).await.unwrap().unwrap().turns,
-                i64::from(expected)
+                expected
             );
         }
     });
