@@ -1,5 +1,7 @@
 //! Drive real HTTP framing and inference parsing with a paused clock.
 
+mod faults;
+
 use std::{io, sync::Mutex, time::Duration};
 
 use futures_util::{FutureExt, StreamExt};
@@ -216,6 +218,13 @@ impl Dialer for Peers {
         let (client, peer) = tokio::io::duplex(4096);
         self.0.send((url.clone(), peer)).unwrap();
         Ok(client)
+    }
+
+    async fn dial_with_alpn(
+        &self,
+        url: &Url,
+    ) -> io::Result<(Self::Stream, ::http::Version)> {
+        Ok((self.dial(url).await?, ::http::Version::HTTP_2))
     }
 }
 

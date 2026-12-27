@@ -45,6 +45,8 @@ tower-service = "0.3.3"
 webpki-roots.workspace = true
 
 [dev-dependencies]
+# Inject RST_STREAM and GOAWAY after the mock peer has read the full POST.
+h2 = "0.4.20"
 hyper = { version = "1.12.0", features = ["server"] }
 rcgen.workspace = true
 hegeltest.workspace = true
