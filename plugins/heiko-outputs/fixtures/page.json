@@ -151,7 +151,43 @@
   "project_data": {
     "nav": {
       "detail": "2"
-    }
+    },
+    "outputs": [
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/latency.md",
+          "id": "reports/latency.md",
+          "size_bytes": 3920
+        },
+        "first": 1791806400,
+        "name": "latency.md",
+        "note": "Added the cold-start table.",
+        "path": "reports/latency.md",
+        "run": "rerank-latency",
+        "size": 3920,
+        "state": "handed",
+        "title": "Latency report",
+        "version": 2
+      },
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/p99.png",
+          "id": "reports/p99.png",
+          "size_bytes": 48213
+        },
+        "first": 1791806400,
+        "name": "p99.png",
+        "path": "reports/p99.png",
+        "run": "rerank-latency",
+        "saved": "~/Downloads/p99.png",
+        "size": 48213,
+        "state": "saved",
+        "title": "p99 by stage",
+        "version": 1
+      }
+    ]
   },
   "store": {
     "output/rerank-latency/reports/latency.md": {
