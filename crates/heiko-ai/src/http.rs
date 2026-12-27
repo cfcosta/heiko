@@ -403,6 +403,12 @@ async fn open_once<D: Dialer>(
         .await
         .map_err(hyper_error)?;
     if let Some(budget) = budget {
+        if budget.expired() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "inference deadline exceeded",
+            ));
+        }
         budget.current(|attempt| {
             attempt.delivery = crate::retry::Delivery::Dispatched
         });

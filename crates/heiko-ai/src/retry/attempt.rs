@@ -2,9 +2,12 @@
 //! the same capacity as a delayed retry in the runner.
 
 use std::{
+    io,
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+use tokio::time::Instant;
 
 use super::{Class, RetryPolicy};
 use crate::refusal::Refusal;
@@ -91,6 +94,7 @@ impl Attempt {
 pub struct AttemptBudget {
     policy: RetryPolicy,
     observed: bool,
+    deadline: Option<Instant>,
     attempts: Arc<Mutex<Vec<Attempt>>>,
 }
 
@@ -105,6 +109,7 @@ impl AttemptBudget {
         Self {
             policy,
             observed: false,
+            deadline: None,
             attempts: Arc::new(Mutex::new(vec![Attempt::default()])),
         }
     }
@@ -114,6 +119,47 @@ impl AttemptBudget {
     pub fn observed(mut self) -> Self {
         self.observed = true;
         self
+    }
+
+    /// Set the absolute Tokio deadline of this input and all its attempts.
+    /// A subsequent call can only shorten it. Configure the budget before
+    /// passing clones to observers or transports.
+    pub fn with_deadline(mut self, at: Instant) -> Self {
+        self.deadline =
+            Some(self.deadline.map_or(at, |previous| previous.min(at)));
+        self
+    }
+
+    /// The absolute deadline shared by retries and transport recoveries.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// Has this input run out of time, including any wait between polls?
+    pub fn expired(&self) -> bool {
+        self.deadline.is_some_and(|at| at <= Instant::now())
+    }
+
+    /// Check again on entry. An already ready future (including one that
+    /// writes a request) must not win against a deadline in the past.
+    pub(crate) async fn until_deadline<F: Future>(
+        &self,
+        operation: F,
+    ) -> io::Result<F::Output> {
+        let Some(at) = self.deadline else {
+            return Ok(operation.await);
+        };
+        if Instant::now() < at {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(at) => {}
+                result = operation => return Ok(result),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "inference deadline exceeded",
+        ))
     }
 
     pub fn history(&self) -> Vec<Attempt> {
@@ -127,7 +173,8 @@ impl AttemptBudget {
     /// Whether a different input may be tried to repair an overflow.
     pub fn can_repair(&self) -> bool {
         self.current(|attempt| {
-            attempt.may_repeat()
+            !self.expired()
+                && attempt.may_repeat()
                 && (attempt.transport.is_none()
                     || attempt.class == Some(Class::ContextOverflow))
         })
@@ -158,6 +205,11 @@ impl AttemptBudget {
             return None;
         }
         let delay = self.policy.delay_with_hint(n, jitter, last.retry_after);
+        if self.deadline.is_some_and(|at| {
+            delay >= at.saturating_duration_since(Instant::now())
+        }) {
+            return None;
+        }
         attempts.push(Attempt {
             reason: AttemptReason::Backoff,
             ..Attempt::default()
@@ -168,6 +220,7 @@ impl AttemptBudget {
     fn immediate(&self, attempts: &[Attempt]) -> bool {
         let last = attempts.last().expect("initial attempt");
         !self.observed
+            && !self.expired()
             && self.policy.allows(attempts.len() as u32)
             && last.delivery == Delivery::Rejected
             && last.retry_after.is_none_or(|hint| hint.is_zero())
@@ -270,5 +323,28 @@ mod tests {
         assert!(!transport.recover(AttemptReason::FullResend));
         assert_eq!(budget.retry(Class::Retryable, 0.0), None);
         assert_eq!(budget.number(), 3);
+    }
+
+    #[test]
+    fn no_attempt_or_context_repair_outlives_the_deadline() {
+        heiko_testing::block_on(async {
+            let at = Instant::now() + Duration::from_secs(2);
+            let budget = AttemptBudget::default()
+                .with_deadline(at)
+                .with_deadline(at + Duration::from_secs(1));
+            assert_eq!(budget.deadline(), Some(at));
+            budget.current(|attempt| {
+                attempt.retry_after = Some(Duration::from_secs(2));
+                attempt.delivery = Delivery::Rejected;
+            });
+            assert_eq!(budget.retry(Class::Retryable, 0.), None);
+            budget.current(|attempt| attempt.retry_after = None);
+            assert!(budget.can_recover());
+            tokio::time::sleep_until(at).await;
+            assert!(!budget.recover(AttemptReason::FullResend));
+            assert_eq!(budget.retry(Class::Retryable, 0.), None);
+            assert!(!budget.can_repair());
+            assert_eq!(budget.number(), 1);
+        });
     }
 }

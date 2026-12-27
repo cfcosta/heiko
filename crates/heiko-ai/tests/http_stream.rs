@@ -8,8 +8,8 @@ use heiko_ai::{
     http::{self, Dialer, Request},
     llm::EventStream,
     openrouter::{SseResponsesParser, classify_http_error},
-    retry::Class,
-    sse::{SseLimits, SseTurn, drive_sse_turn},
+    retry::{AttemptBudget, Class, Delivery},
+    sse::{SseLimits, SseTurn, drive_sse_turn, drive_sse_with_client},
 };
 use heiko_testing::block_on;
 use tokio::{
@@ -644,4 +644,153 @@ fn a_cancelled_first_dial_yields_to_the_next_waiter_without_blocking_other_origi
         assert_eq!(waiting.await.unwrap().status, 204);
         server.await.unwrap();
     });
+}
+
+type Classifier =
+    fn(u16, &str) -> (Class, String, Option<heiko_ai::refusal::Refusal>);
+
+fn deadline_turn(
+    budget: &AttemptBudget,
+) -> SseTurn<SseResponsesParser, Classifier> {
+    SseTurn::new(
+        "m",
+        1,
+        SseResponsesParser::new("m", 1),
+        classify_http_error as Classifier,
+    )
+    .with_budget(budget)
+}
+
+fn expect_deadline(
+    events: &[AssistantEvent],
+    budget: &AttemptBudget,
+    delivery: Delivery,
+) {
+    assert!(
+        matches!(events, [
+        AssistantEvent::Start{..},AssistantEvent::Error{class:Class::Fatal,message,..}
+    ] if message.contains("deadline")),
+        "{events:?}"
+    );
+    let attempts = budget.history();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].delivery, delivery);
+    assert_eq!(attempts[0].class, Some(Class::Fatal));
+    assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+}
+
+#[test]
+fn an_absolute_deadline_includes_admission_and_preparation() {
+    for phase in ["expired", "queue", "credentials"] {
+        block_on(async move {
+            let (client, mut peers) = pool(http::Limits {
+                max_active: 1,
+                ..http::Limits::default()
+            });
+            let hold = if phase == "queue" {
+                let (held, _) = tokio::join!(client.open(request()), async {
+                    let (_, mut peer) = peers.recv().await.unwrap();
+                    head(&mut peer, HEAD).await;
+                });
+                Some(held.unwrap())
+            } else {
+                None
+            };
+            let start = Instant::now();
+            let limit = if phase == "expired" {
+                Duration::ZERO
+            } else {
+                Duration::from_secs(2)
+            };
+            let budget = AttemptBudget::default().with_deadline(start + limit);
+            let events = drive_sse_with_client(
+                client,
+                Default::default(),
+                deadline_turn(&budget),
+                "test",
+                move || async move {
+                    assert_eq!(phase, "credentials");
+                    sleep(Duration::from_secs(6)).await;
+                    panic!("the credential future was left running");
+                },
+            );
+            let events = events.collect::<Vec<_>>().await;
+            expect_deadline(&events, &budget, Delivery::Rejected);
+            assert!(
+                start.elapsed().abs_diff(limit) < Duration::from_millis(10)
+            );
+            if phase == "queue" {
+                assert!(budget.history()[0].queued_for >= limit);
+            }
+            assert!(peers.try_recv().is_err());
+            drop(hold);
+        });
+    }
+}
+
+#[test]
+fn an_absolute_deadline_survives_http_phase_changes_and_caller_pauses() {
+    for (phase, head_bytes, delivery) in [
+        ("headers", b"".as_slice(), Delivery::Ambiguous),
+        ("body", HEAD, Delivery::Ambiguous),
+        ("progress", HEAD, Delivery::Accepted),
+        ("paused", HEAD, Delivery::Accepted),
+        (
+            "rejection",
+            b"HTTP/1.1 503 Busy\r\nContent-Length: 200\r\n\r\n".as_slice(),
+            Delivery::Rejected,
+        ),
+    ] {
+        block_on(async move {
+            let (client, mut peers) = pool(http::Limits {
+                max_active: 1,
+                ..http::Limits::default()
+            });
+            let server = tokio::spawn(async move {
+                let (_, mut peer) = peers.recv().await.unwrap();
+                head(&mut peer, head_bytes).await;
+                if delivery == Delivery::Accepted {
+                    peer.write_all(START).await.unwrap();
+                }
+                let mut b = [0u8; 1];
+                assert_eq!(
+                    timeout(Duration::from_secs(10), peer.read(&mut b))
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    0
+                );
+                let (_, mut peer) = peers.recv().await.unwrap();
+                head(&mut peer, b"HTTP/1.1 204 No Content\r\n\r\n").await;
+            });
+            let start = Instant::now();
+            let budget = AttemptBudget::default()
+                .with_deadline(start + Duration::from_secs(4));
+            let mut stream = drive_sse_with_client(
+                client.clone(),
+                Default::default(),
+                deadline_turn(&budget),
+                "test",
+                || async {
+                    sleep(Duration::from_secs(2)).await;
+                    Ok(request())
+                },
+            );
+            let mut events = Vec::new();
+            if phase == "paused" {
+                events.push(stream.next().await.unwrap());
+                sleep(Duration::from_secs(3)).await;
+            }
+            events.extend(stream.collect::<Vec<_>>().await);
+            expect_deadline(&events, &budget, delivery);
+            let seconds = if phase == "paused" { 5 } else { 4 };
+            assert!(
+                start.elapsed().abs_diff(Duration::from_secs(seconds))
+                    < Duration::from_millis(10),
+                "{phase}"
+            );
+            assert_eq!(client.open(request()).await.unwrap().status, 204);
+            server.await.unwrap();
+        });
+    }
 }

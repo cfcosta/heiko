@@ -186,27 +186,29 @@ impl<D: Dialer> Client<D> {
         budget: &AttemptBudget,
     ) -> io::Result<OwnedSemaphorePermit> {
         let start = Instant::now();
-        let permit = within(
-            self.0.limits.admission_timeout,
-            "HTTP admission timed out",
-            async {
-                Ok(self
-                    .0
-                    .active
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("never closed"))
-            },
-        )
-        .await;
+        let permit = budget
+            .until_deadline(within(
+                self.0.limits.admission_timeout,
+                "HTTP admission timed out",
+                async {
+                    Ok(self
+                        .0
+                        .active
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("never closed"))
+                },
+            ))
+            .await
+            .flatten();
         budget.current(|record| record.queued_for = start.elapsed());
         permit
     }
 
     pub(crate) async fn submit(
         &self,
-        mut request: Request,
+        request: Request,
         lease: OwnedSemaphorePermit,
         budget: &AttemptBudget,
     ) -> io::Result<Streaming<D::Stream>> {
@@ -214,6 +216,18 @@ impl<D: Dialer> Client<D> {
         if request.body.len() > limits.max_request_bytes {
             return Err(invalid("HTTP request exceeded the byte limit"));
         }
+        budget
+            .until_deadline(self.send(request, lease, budget))
+            .await?
+    }
+
+    async fn send(
+        &self,
+        mut request: Request,
+        lease: OwnedSemaphorePermit,
+        budget: &AttemptBudget,
+    ) -> io::Result<Streaming<D::Stream>> {
+        let limits = self.0.limits;
         let body = Bytes::from(std::mem::take(&mut request.body));
         let pooled = limits.max_idle_per_host != 0;
         let req = request.build(body, pooled)?;

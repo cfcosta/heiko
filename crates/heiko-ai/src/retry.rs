@@ -1,8 +1,8 @@
 //! Retry classification and backoff for the OpenAI Responses API.
 //!
-//! Pure and deterministic: no I/O, no wall clock, no global RNG. Callers
-//! sample jitter themselves and inject [`SystemTime`] where a "now" is
-//! needed, so every function here is a plain, testable computation.
+//! Classification and delay calculation are pure. Callers supply jitter
+//! and can inject the wall clock for dated retry hints. Optional deadlines
+//! in the shared budget use Tokio’s monotonic clock.
 //!
 //! [`AttemptBudget`] tracks delivery, protocol recovery and backoff for
 //! one input. The caller reserves a fresh budget after a context rewrite.

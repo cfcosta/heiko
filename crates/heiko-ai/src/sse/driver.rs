@@ -87,17 +87,26 @@ where
                 return None;
             }
             let start = tokio::time::Instant::now();
-            let events = match tokio::time::timeout(
-                self.remaining,
-                self.streaming.as_mut()?.bytes(),
-            )
-            .await
-            {
-                _ if start.elapsed() >= self.remaining => self.timed_out(),
-                Err(_) => self.timed_out(),
-                Ok(Ok(Some(chunk))) => self.turn.chunk(&chunk),
-                Ok(Ok(None)) => self.turn.eof(),
-                Ok(Err(err)) => self.turn.transport_error(&err.to_string()),
+            // Only one timer per read. Progress time excludes pauses by
+            // the reader, while the absolute deadline includes them.
+            let wait = self.budget.deadline().map_or(self.remaining, |at| {
+                at.saturating_duration_since(start).min(self.remaining)
+            });
+            let events = if wait.is_zero() {
+                self.timed_out()
+            } else {
+                match tokio::time::timeout(
+                    wait,
+                    self.streaming.as_mut()?.bytes(),
+                )
+                .await
+                {
+                    _ if start.elapsed() >= wait => self.timed_out(),
+                    Err(_) => self.timed_out(),
+                    Ok(Ok(Some(chunk))) => self.turn.chunk(&chunk),
+                    Ok(Ok(None)) => self.turn.eof(),
+                    Ok(Err(err)) => self.turn.transport_error(&err.to_string()),
+                }
             };
             let acknowledged = !self.accepted && self.turn.parser.accepted();
             if acknowledged {
@@ -120,7 +129,9 @@ where
     }
 
     fn timed_out(&mut self) -> Vec<AssistantEvent> {
-        self.turn.transport_error(if self.first {
+        self.turn.transport_error(if self.budget.expired() {
+            "inference deadline exceeded"
+        } else if self.first {
             "SSE first event timed out"
         } else {
             "SSE progress timed out"
@@ -194,7 +205,12 @@ where
         *last_refusal.lock().expect("not poisoned") = None;
 
         let prepared = match client.admit(&budget).await {
-            Ok(lease) => prepare().await.map(|req| (req, lease)),
+            Ok(lease) => {
+                match budget.until_deadline(async { prepare().await }).await {
+                    Ok(result) => result.map(|req| (req, lease)),
+                    Err(err) => Err((err.to_string(), Class::Fatal, None)),
+                }
+            }
             Err(err) => Err((err.to_string(), Class::Fatal, None)),
         };
         let (req, lease) = match prepared {
@@ -225,7 +241,11 @@ where
                         Class::Fatal
                     } else {
                         attempt.delivery = Delivery::Rejected;
-                        crate::retry::connect_recovery(error.kind()).class()
+                        if budget.expired() {
+                            Class::Fatal
+                        } else {
+                            crate::retry::connect_recovery(error.kind()).class()
+                        }
                     };
                     attempt.class = Some(class);
                     class
@@ -253,9 +273,12 @@ where
         if !streaming.is_success() {
             let status = streaming.status;
             let request_id = streaming.request_id().map(str::to_owned);
-            let body = streaming
-                .read_limited(64 * 1024, Duration::from_secs(15))
+            let body = budget
+                .until_deadline(
+                    streaming.read_limited(64 * 1024, Duration::from_secs(15)),
+                )
                 .await
+                .flatten()
                 .and_then(|bytes| {
                     String::from_utf8(bytes).map_err(|_| {
                         std::io::Error::new(
