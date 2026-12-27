@@ -179,10 +179,8 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_agents(agents);
         }
-        let repo_kind = run
-            .services
-            .get::<heiko_ui_plugin::AgentRepo>()
-            .map(|_| "agent");
+        let actor = run.services.get::<heiko_ui_plugin::AgentName>();
+        let repo_kind = actor.map(|_| "agent");
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
@@ -192,6 +190,9 @@ impl HostHalf for LuauPluginsHost {
             repo_kind,
             &run.model,
         );
+        if let Some(actor) = actor {
+            info["agent"] = serde_json::json!(actor);
+        }
         if run.is_external_agent()
             && let Some(obj) = info.as_object_mut()
         {

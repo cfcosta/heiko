@@ -71,7 +71,7 @@ pub mod wire_dto;
 pub use declare::{Declaration, Reach, StoreReach};
 use heiko_agent::plugin::Plugin;
 pub use host::{
-    AgentRepo,
+    AgentName,
     By,
     ConfigDir,
     Conversations,

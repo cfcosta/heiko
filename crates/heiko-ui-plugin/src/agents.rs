@@ -1,79 +1,47 @@
-//! The `heiko.agents` host service (ADR 0071): exposes autonomous-agent
-//! runtime operations (overview, notices, async asks, agent-to-agent messages,
-//! schedules, hop checks, and UI actions) to Luau plugins with `uses.agents`
-//! while keeping OS sandboxing, streams, polls, and secrets in Rust.
+//! Commands available to a plugin with `uses.agents` in a named agent's turn.
+//! The caller comes from the host. An agent can address a peer only via `Send`.
 
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::registry::HostFuture;
+use crate::{AgentName, registry::HostFuture};
 
-/// Host control bridge for autonomous agents (`heiko.agents`).
-pub trait AgentsControl: Send + Sync {
-    /// Snapshot of all autonomous agents, triggers, notices, schedules, and settings.
-    fn overview<'a>(&'a self) -> HostFuture<'a, Value>;
-
-    /// Leave a notice for the person from `agent`.
-    fn notify<'a>(
-        &'a self,
-        agent: &'a str,
-        text: &'a str,
-    ) -> HostFuture<'a, Result<(), String>>;
-
-    /// Return the id of an already-waiting identical question, if any.
-    fn asked<'a>(
-        &'a self,
-        agent: &'a str,
-        question: &'a str,
-    ) -> HostFuture<'a, Option<String>>;
-
-    /// Record an async question from `agent` and return its id.
-    fn ask<'a>(
-        &'a self,
-        agent: &'a str,
-        question: &'a str,
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Notify {
+        text: String,
+    },
+    Asked {
+        question: String,
+    },
+    Ask {
+        question: String,
+        #[serde(default)]
         choices: Vec<String>,
-    ) -> HostFuture<'a, Result<String, String>>;
-
-    /// Unanswered questions and undismissed notes waiting for the person.
-    fn waiting<'a>(&'a self, agent: &'a str) -> HostFuture<'a, Value>;
-
-    /// Compute the next hop count for a run woken by `input`.
-    fn hops_of<'a>(
-        &'a self,
-        input: &'a str,
-    ) -> HostFuture<'a, Result<u64, String>>;
-
-    /// Enqueue a message from `from` to `to` at `hops`.
-    fn send_message<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-        text: &'a str,
+    },
+    Waiting {},
+    HopsOf {
+        input: String,
+    },
+    Send {
+        to: AgentName,
+        text: String,
         hops: u64,
-    ) -> HostFuture<'a, Result<(), String>>;
-
-    /// Create or replace an agent-created schedule from JSON plan arguments.
-    /// Returns `{ replaced, name, label, next_local }`.
-    fn schedule<'a>(
-        &'a self,
-        agent: &'a str,
+    },
+    Schedule {
         plan: Value,
+    },
+    Scheduled {},
+    Unschedule {
+        name: String,
+    },
+}
+
+pub trait AgentsControl: Send + Sync {
+    fn call<'a>(
+        &'a self,
+        actor: &'a AgentName,
+        command: Command,
     ) -> HostFuture<'a, Result<Value, String>>;
-
-    /// List upcoming agent-created schedules and host local time.
-    /// Returns `{ now_local, max_scheduled, items: [{ name, label, next_local, note }] }`.
-    fn scheduled<'a>(&'a self, agent: &'a str) -> HostFuture<'a, Value>;
-
-    /// Cancel an agent-created schedule by `name`; returns whether one existed.
-    fn unschedule<'a>(
-        &'a self,
-        agent: &'a str,
-        name: &'a str,
-    ) -> HostFuture<'a, bool>;
-
-    /// Carry out a UI/control action (`heiko_agents::Act` JSON).
-    fn act<'a>(
-        &'a self,
-        action: Value,
-    ) -> HostFuture<'a, Result<Option<Value>, String>>;
 }

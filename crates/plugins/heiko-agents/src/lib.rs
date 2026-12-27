@@ -115,11 +115,7 @@ pub const ENTRY: &str = "src/agent.luau";
 /// Whether `name` can name an agent, and so its repository: lower-case
 /// letters, digits and dashes, starting with a letter, at most 40.
 pub fn valid_name(name: &str) -> bool {
-    (1..=40).contains(&name.len())
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    heiko_ui_plugin::AgentName::try_from(name.to_owned()).is_ok()
 }
 
 /// The model a new agent starts on: the plan's newest `luna`, its small

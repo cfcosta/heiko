@@ -205,8 +205,9 @@ fn only_an_agents_runs_have_its_tools() {
         );
         if agent_repo {
             services = services.offer(
-                heiko_ui_plugin::services::names::AGENT_REPO,
-                heiko_ui_plugin::AgentRepo,
+                heiko_ui_plugin::services::names::AGENT_NAME,
+                heiko_ui_plugin::AgentName::try_from("triage".to_owned())
+                    .unwrap(),
             );
         }
         // An agent's repository is a project of that one repository.

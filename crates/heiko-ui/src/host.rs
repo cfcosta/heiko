@@ -1469,10 +1469,13 @@ impl Host {
         // How the run's commands start: through what the plugins give
         // them, an environment. An agent's commands run only in its
         // sandbox: without one, its runs have no commands (ADR 0037).
-        let agent_repo = self
+        let agent = self
             .config
             .kind_of(&repo.path)
-            .is_some_and(|(_, kind)| kind.sandboxed);
+            .filter(|(_, kind)| kind.sandboxed)
+            .map(|_| heiko_ui_plugin::AgentName::try_from(repo.name.clone()))
+            .transpose()
+            .map_err(anyhow::Error::msg)?;
         let commands = match self.launcher_of(repo).await {
             // A command at the project workspace's root starts as one in
             // its first repository's mount would (ADR 0076).
@@ -1483,7 +1486,7 @@ impl Host {
                     home: home_dir,
                 },
             )),
-            None if agent_repo => heiko_ui_plugin::RunCommands::Off,
+            None if agent.is_some() => heiko_ui_plugin::RunCommands::Off,
             None => heiko_ui_plugin::RunCommands::Direct,
         };
         // What a run's workspace offers its plugins: the turn hooks, its
@@ -1509,9 +1512,8 @@ impl Host {
                 .offer(names::ARTIFACTS, artifacts.clone())
                 .offer(names::RUN_REPOS, repos)
                 .offer(names::RUN_COMMANDS, commands.clone());
-            if agent_repo {
-                services = services
-                    .offer(names::AGENT_REPO, heiko_ui_plugin::AgentRepo);
+            if let Some(agent) = &agent {
+                services = services.offer(names::AGENT_NAME, agent.clone());
             }
             if external {
                 services = services

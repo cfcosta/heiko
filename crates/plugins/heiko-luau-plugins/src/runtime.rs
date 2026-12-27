@@ -1000,7 +1000,7 @@ pub(crate) async fn dispatch_host_command(
         name if crate::agents_bridge::handles(name) => Some(
             crate::agents_bridge::call(
                 agents,
-                place.home.as_deref(),
+                place.actor.as_ref(),
                 name,
                 &call.args,
             )

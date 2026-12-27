@@ -141,181 +141,88 @@ impl HostHalf for AgentsHost {
 }
 
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
-    fn overview<'a>(
+    fn call<'a>(
         &'a self,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Value::Null;
-            };
-            serde_json::to_value(Agents::overview(&agents).await)
-                .unwrap_or(Value::Null)
-        })
-    }
-
-    fn notify<'a>(
-        &'a self,
-        agent: &'a str,
-        text: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            Agents::notify(&agents, agent, text)
-                .await
-                .map(|_| ())
-                .map_err(|error| format!("{error:#}"))
-        })
-    }
-
-    fn asked<'a>(
-        &'a self,
-        agent: &'a str,
-        question: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Option<String>> {
-        Box::pin(async move {
-            let agents = self.upgrade()?;
-            Agents::asked(&agents, agent, question).await
-        })
-    }
-
-    fn ask<'a>(
-        &'a self,
-        agent: &'a str,
-        question: &'a str,
-        choices: Vec<String>,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<String, String>> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            Agents::ask(&agents, agent, question, choices)
-                .await
-                .map_err(|error| format!("{error:#}"))
-        })
-    }
-
-    fn waiting<'a>(
-        &'a self,
-        agent: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return serde_json::json!([]);
-            };
-            let waiting = Agents::waiting(&agents, agent).await;
-            serde_json::to_value(waiting)
-                .unwrap_or_else(|_| serde_json::json!([]))
-        })
-    }
-
-    fn hops_of<'a>(
-        &'a self,
-        input: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<u64, String>> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            Agents::hops_of(&agents, input)
-                .await
-                .map(|check| check.next_hops)
-        })
-    }
-
-    fn send_message<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-        text: &'a str,
-        hops: u64,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            Agents::send(&agents, from, to, text, hops).await
-        })
-    }
-
-    fn schedule<'a>(
-        &'a self,
-        agent: &'a str,
-        plan: Value,
+        actor: &'a heiko_ui_plugin::AgentName,
+        command: heiko_ui_plugin::agents::Command,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            let plan: crate::Plan = serde_json::from_value(plan)
-                .map_err(|error| error.to_string())?;
-            let made = Agents::schedule(&agents, agent, plan).await?;
-            let scheduled = &made.scheduled;
-            Ok(serde_json::json!({
-                "replaced": made.replaced,
-                "name": scheduled.name,
-                "label": scheduled.when.label(),
-                "next_local": agents.local_time(scheduled.next),
-            }))
-        })
-    }
-
-    fn scheduled<'a>(
-        &'a self,
-        agent: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return serde_json::json!({ "items": [] });
-            };
-            let list = Agents::scheduled(&agents, agent).await;
-            let items: Vec<Value> = list
-                .iter()
-                .map(|s| {
-                    serde_json::json!({
-                        "name": s.name,
-                        "label": s.when.label(),
-                        "next_local": agents.local_time(s.next),
-                        "note": s.note,
-                    })
-                })
-                .collect();
-            serde_json::json!({
-                "now_local": agents.local_time(agents.now()),
-                "max_scheduled": crate::MAX_SCHEDULED,
-                "items": items,
-            })
-        })
-    }
-
-    fn unschedule<'a>(
-        &'a self,
-        agent: &'a str,
-        name: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, bool> {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return false;
-            };
-            Agents::unschedule(&agents, agent, name).await
-        })
-    }
-
-    fn act<'a>(
-        &'a self,
-        action: Value,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Option<Value>, String>>
-    {
-        Box::pin(async move {
-            let Some(agents) = self.upgrade() else {
-                return Err("heiko is closing".into());
-            };
-            let act: Act = serde_json::from_value(action)
-                .map_err(|error| error.to_string())?;
-            Agents::act(&agents, act)
+            self.upgrade()
+                .ok_or("heiko is closing")?
+                .command(actor.as_str(), command)
                 .await
-                .map_err(|error| format!("{error:#}"))
+        })
+    }
+}
+
+impl Agents {
+    async fn command(
+        &self,
+        agent: &str,
+        command: heiko_ui_plugin::agents::Command,
+    ) -> Result<Value, String> {
+        use heiko_ui_plugin::agents::Command;
+        use serde_json::json;
+        Ok(match command {
+            Command::Notify { text } => {
+                self.notify(agent, &text)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                json!({"ok":true})
+            }
+            Command::Asked { question } => {
+                json!({"id":self.asked(agent,&question).await})
+            }
+            Command::Ask { question, choices } => {
+                let id = self
+                    .ask(agent, &question, choices)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                json!({"id":id})
+            }
+            Command::Waiting {} => json!(self.waiting(agent).await),
+            Command::HopsOf { input } => {
+                json!({"hops":self.hops_of(&input).await?.next_hops})
+            }
+            Command::Send { to, text, hops } => {
+                self.send(agent, to.as_str(), &text, hops).await?;
+                json!({"ok":true})
+            }
+            Command::Schedule { plan } => {
+                let plan =
+                    serde_json::from_value(plan).map_err(|e| e.to_string())?;
+                let made = self.schedule(agent, plan).await?;
+                let s = made.scheduled;
+                json!({
+                    "replaced":made.replaced,
+                    "name":s.name,
+                    "label":s.when.label(),
+                    "next_local":self.local_time(s.next),
+                })
+            }
+            Command::Scheduled {} => {
+                let items: Vec<_> = self
+                    .scheduled(agent)
+                    .await
+                    .into_iter()
+                    .map(|s| {
+                        json!({
+                            "name":s.name,
+                            "label":s.when.label(),
+                            "next_local":self.local_time(s.next),
+                            "note":s.note,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "now_local":self.local_time(self.now()),
+                    "max_scheduled":crate::MAX_SCHEDULED,
+                    "items":items,
+                })
+            }
+            Command::Unschedule { name } => {
+                json!({"removed":self.unschedule(agent,&name).await})
+            }
         })
     }
 }

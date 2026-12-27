@@ -115,14 +115,14 @@ pub fn project_of_run(run: &Value) -> Option<ProjectAt> {
     })
 }
 
-/// Where a hook's chats and agents go when it names no other place: its
-/// own project, and the repository it has there (a run's home, else the
-/// project's first).
+/// The location of a hook and the host identity allowed to act there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Place {
     pub project: Option<ProjectAt>,
     /// The hook's repository, by name.
     pub home: Option<String>,
+    /// Only the host can supply this. A checkout name grants no identity.
+    pub actor: Option<heiko_ui_plugin::AgentName>,
 }
 
 impl Place {
@@ -132,6 +132,7 @@ impl Place {
         Self {
             home: project.repos.first().map(|repo| repo.name.clone()),
             project: Some(project),
+            actor: None,
         }
     }
 
@@ -141,6 +142,9 @@ impl Place {
         Self {
             home: run["repos"][0]["name"].as_str().map(str::to_owned),
             project: project.or_else(|| project_of_run(run)),
+            actor: run
+                .get("agent")
+                .and_then(|a| serde_json::from_value(a.clone()).ok()),
         }
     }
 

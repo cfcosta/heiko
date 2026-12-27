@@ -10,7 +10,7 @@ use anyhow::Context as _;
 use heiko_agent::plugin::Plugin;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
 use heiko_ui_plugin::{
-    AgentRepo,
+    AgentName,
     HostHalf,
     HostRecord,
     NoHome,
@@ -141,7 +141,7 @@ impl HostHalf for ToolsHost {
         // Its project's other repositories are reached from the same
         // root (`path`), once the person allowed it in; an agent's
         // sandbox has none.
-        let root = if run.services.get::<AgentRepo>().is_some() {
+        let root = if run.services.get::<AgentName>().is_some() {
             Root::confined(dir.clone())
         } else {
             match run.services.get::<RunRepos>() {
@@ -179,9 +179,9 @@ impl HostHalf for ToolsHost {
         };
         // An agent's runs reach the network with `http`, its keys named
         // from its own secret store (ADR 0037); no other run does.
-        let tools = match (run.services.get::<AgentRepo>(), &host.config) {
-            (Some(AgentRepo), Some(config)) => {
-                tools.with_http(SecretStore::of_agent(config, &run.home().name))
+        let tools = match (run.services.get::<AgentName>(), &host.config) {
+            (Some(agent), Some(config)) => {
+                tools.with_http(SecretStore::of_agent(config, agent.as_str()))
             }
             _ => tools,
         };

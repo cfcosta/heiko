@@ -348,10 +348,46 @@ impl std::fmt::Debug for RunWake {
     }
 }
 
-/// Says the run works in an agent's repository (ADR 0037), which no
-/// person attends. The host puts it in [`RunCtx::services`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentRepo;
+/// Address supplied by the host for work on behalf of a named agent.
+/// Only a single path component can ever be used for an agent's state.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(try_from = "String")]
+pub struct AgentName(String);
+
+impl AgentName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for AgentName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if (1..=40).contains(&name.len())
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.bytes().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'
+            })
+        {
+            Ok(Self(name))
+        } else {
+            Err(
+                "An agent name starts with a letter and uses up to 40 lowercase letters, digits or dashes",
+            )
+        }
+    }
+}
 
 /// Says the run executes through an external CLI agent runtime (e.g. Claude
 /// Code, Antigravity CLI) that owns its own loop and tools, so in-process

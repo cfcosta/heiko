@@ -1552,6 +1552,7 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
             "project": "project",
             "repos": [{ "id": "greet", "name": "greet", "path": "" }],
             "repo_kind": "agent",
+            "agent": "greet",
             "model": "test",
         }),
         None,
