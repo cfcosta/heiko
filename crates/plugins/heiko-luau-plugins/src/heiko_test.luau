@@ -768,6 +768,8 @@ local AGENT_DEFAULTS = {
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,
 	send = function() return { ok = true } end,
+	handoff = function() return { recipient = "peer", status = { kind = "queued" } } end,
+	receipt = function() error("No such handoff") end,
 	schedule = function(args)
 		return { replaced = false, name = args.plan and args.plan.name or "s1", label = "once", next_local = "2026-10-12 09:30" }
 	end,

@@ -16,6 +16,12 @@ local function require_string(args, key)
 	return val
 end
 
+local KEY = {
+	type = "string",
+	description = "A stable key for one piece of work. Use the same key on retries.",
+	pattern = "^[a-zA-Z0-9_.-]{1,96}$",
+}
+
 return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true },
@@ -116,6 +122,47 @@ return heiko.plugin({
 					text = text,
 				}))
 				return "Sent to " .. to .. "."
+			end,
+		},
+
+		agent_handoff = {
+			description = "Send a named agent work for its local tracker. Share only the brief "
+				.. "and criteria you intend to send. Reusing a key for different work fails. "
+				.. "Use agent_receipt to check which local issue it received.",
+			parameters = {
+				type = "object",
+				properties = {
+					to = { type = "string", description = "Recipient's name." },
+					key = KEY,
+					brief = {
+						type = "object",
+						properties = {
+							title = { type = "string" },
+							description = { type = "string" },
+							criteria = { type = "array", items = { type = "string" } },
+						},
+						required = { "title" },
+						additionalProperties = false,
+					},
+				},
+				required = { "to", "key", "brief" },
+				additionalProperties = false,
+			},
+			call = function(args)
+				return heiko.await(cmd.agents.handoff(args))
+			end,
+		},
+
+		agent_receipt = {
+			description = "Look up your own handoff by key. Filed means the recipient has a local issue. It can still be unfinished.",
+			parameters = {
+				type = "object",
+				properties = { key = KEY },
+				required = { "key" },
+				additionalProperties = false,
+			},
+			call = function(args)
+				return heiko.await(cmd.agents.receipt(args))
 			end,
 		},
 

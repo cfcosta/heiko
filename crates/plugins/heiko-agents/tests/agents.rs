@@ -2021,3 +2021,38 @@ fn concurrent_agent_edits_preserve_a_daily_grant_and_survive_restart() {
         250_000
     );
 }
+
+#[test]
+fn handoff_tools_address_the_peer_and_report_a_missing_tracker() {
+    let f = Fixture::with(QUIET);
+    let recipient = block_on_io(f.agents.roster().create(
+        "ui".to_owned().try_into().unwrap(),
+        "Make the client accessible".to_owned().try_into().unwrap(),
+        vec![],
+        Settings::default(),
+    ))
+    .unwrap();
+    let result = call(
+        &f,
+        "agent_handoff",
+        json!({
+            "to":"ui", "key":"nav-22", "brief":{"title":"Fix navigation"}
+        }),
+    )
+    .unwrap();
+    let receipt: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(receipt["recipient"], json!(recipient.id));
+    assert_eq!(receipt["status"]["kind"], "queued");
+    f.tick();
+    let result = call(&f, "agent_receipt", json!({"key":"nav-22"})).unwrap();
+    let pending: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(pending["status"]["kind"], "retrying");
+    assert!(
+        pending["status"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Tracker")
+    );
+    assert_eq!(pending["status"]["at"], MONDAY_EIGHT + 30);
+    assert!(f.turns().is_empty());
+}

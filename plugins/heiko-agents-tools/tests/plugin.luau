@@ -93,3 +93,22 @@ t.case("schedule, scheduled, and unschedule format local times", function()
 	t.equal(run:tool("unschedule", { name = "recheck" }), "Cancelled `recheck`.")
 	t.equal(run:tool("unschedule", { name = "recheck" }), "Nothing is scheduled as `recheck`.")
 end)
+
+t.case("a handoff sends the explicit brief and reads the host receipt", function()
+	local brief = { title = "Fix login", criteria = { "Reject expired tokens" } }
+	local run = agent_run({
+		handoff = function(args)
+			t.equal(args, { to = "ui", key = "login-42", brief = brief })
+			return { recipient = "agent-id", status = { kind = "queued" } }
+		end,
+		receipt = function(args)
+			t.equal(args, { key = "login-42" })
+			return { recipient = "agent-id", status = { kind = "filed", issue = "is-abc1" } }
+		end,
+	})
+	local sent = run:tool("agent_handoff", { to = "ui", key = "login-42", brief = brief })
+	t.equal(sent.status.kind, "queued")
+	local received = run:tool("agent_receipt", { key = "login-42" })
+	t.equal(received.recipient, sent.recipient)
+	t.equal(received.status, { kind = "filed", issue = "is-abc1" })
+end)

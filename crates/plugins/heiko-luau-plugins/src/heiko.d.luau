@@ -447,6 +447,8 @@ type HeikoCmd = {
 		ask: (args: { question: string, choices: { string }? }) -> Command,
 		waiting: (args: {}) -> Command,
 		send: (args: { to: string, text: string }) -> Command,
+		handoff: (args: { to: string, key: string, brief: { title: string, description: string?, criteria: { string }? } }) -> Command,
+		receipt: (args: { key: string }) -> Command,
 		schedule: (args: { plan: { [string]: any } }) -> Command,
 		scheduled: (args: {}) -> Command,
 		unschedule: (args: { name: string }) -> Command,

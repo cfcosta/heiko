@@ -393,7 +393,7 @@ The commands, in `heiko.cmd`:
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
 | `cmd.projects()`, `cmd.stores(project)`, `cmd.searches(project)`, `cmd.chats.{wake, start, steer}`                             | with `uses.chats`: the ids of the projects with stores, another project's store or search index (`uses.search`), and waking, starting or steering chats (below)                                                                     |
-| `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                                             |
+| `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`                                                              | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
 | `cmd.interface(action, args)`                                                                                                  | asks the UI to perform a host/own action (`composer`, `send`, `steer`, `start`, `alert`, `copy`, `open`, `reveal`, `setup_done`, `details`, etc.); given                                                                            |
@@ -522,10 +522,13 @@ so far, to count steps without reading it.
 - `heiko.cmd.chats.start`, `heiko.cmd.chats.steer` and `heiko.cmd.allow`:
   typed Elm commands for starting/steering chats and asking human approval.
 - `heiko.cmd.agents`: typed Elm commands (`notify`,
-  `ask`, `waiting`, `send`, `schedule`, `scheduled`, `unschedule`)
+  `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`)
   for the current agent (`uses.agents`). The host supplies the sender.
   The `send` command takes `to` and `text`. The host tracks the
   chain across deliveries and stops it after eight messages.
+  `handoff` takes `to`, a sender-owned `key` and a `brief` containing
+  a title and optional description and acceptance criteria. Use
+  `receipt({ key = ... })` to read its delivery status.
   Declare `audience = "agent"` to load tools and hooks only for named
   agents, or `audience = "interactive"` for personal sessions. The
   default is `"all"`. `env.run.agent` holds the current display name.

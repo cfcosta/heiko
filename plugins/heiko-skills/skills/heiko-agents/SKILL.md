@@ -197,6 +197,16 @@ The person is usually not watching. These tools reach out:
   its own token budget. An agent without a package receives messages
   in its inbox. A package opts in with a `{ message = true }` trigger.
 
+- `agent_handoff { to, key, brief }` sends work for another agent's
+  local tracker. Choose a stable key such as `login-42-ui`. Include a
+  `title`, an optional `description` and an optional list of `criteria`
+  in the brief. Only this text travels with the request. Keep your own
+  issue open until its criteria are met.
+- `agent_receipt { key }` reads the status of a handoff you sent.
+  `queued` waits for delivery. `retrying` includes the failure and next
+  attempt. `filed` includes the recipient's local issue ID. The
+  recipient decides when to work on it.
+
 A chain ends after eight messages. When several messages reach a turn
 together, the longest chain sets the limit, even if a timer also fires.
 Finish the work or notify the person when you reach the limit.
