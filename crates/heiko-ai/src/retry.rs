@@ -70,6 +70,7 @@ use std::time::Duration;
 
 pub(crate) mod activity;
 mod attempt;
+pub(crate) use attempt::InFlight;
 pub use attempt::{
     Attempt,
     AttemptBudget,

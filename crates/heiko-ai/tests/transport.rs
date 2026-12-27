@@ -1497,7 +1497,8 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                 lite: true,
                 ..Default::default()
             };
-            let mut old = lane.request(
+            let interrupted = AttemptBudget::default();
+            let mut old = lane.request_with(
                 heiko_ai::responses::request::body_on(
                     &settings,
                     &wire,
@@ -1505,6 +1506,7 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
                 ),
                 settings.model.clone(),
                 0,
+                &interrupted,
             );
             assert!(matches!(
                 old.next().await,
@@ -1522,7 +1524,12 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
             assert_eq!(queued.history()[0].delivery, Delivery::Preparing);
             tokio::time::sleep(Duration::from_millis(50)).await;
             drop(abandoned);
-            transport.stats().await.unwrap();
+            tokio::time::timeout(
+                Duration::from_millis(50),
+                queued.wait_for_idle(),
+            )
+            .await
+            .unwrap();
             let record = &queued.history()[0];
             assert!(record.cancelled, "{record:?}");
             assert_eq!(record.delivery, Delivery::Rejected);
@@ -1538,7 +1545,34 @@ fn held_behind_a_lite_interrupt_a_turn_can_expire_without_a_send() {
             assert!(
                 budget.history()[0].queued_for >= Duration::from_millis(200)
             );
-            assert_eq!(collect(ask(&lane)).await.text(), "ok");
+            assert!(
+                futures_util::FutureExt::now_or_never(
+                    interrupted.wait_for_idle()
+                )
+                .is_none()
+            );
+            let (((), ()), next) =
+                tokio::time::timeout(Duration::from_secs(7), async {
+                    tokio::join!(
+                        async {
+                            tokio::join!(
+                                interrupted.wait_for_idle(),
+                                interrupted.wait_for_idle()
+                            )
+                        },
+                        collect(ask(&lane))
+                    )
+                })
+                .await
+                .unwrap();
+            assert_eq!(next.text(), "ok");
+            assert!(interrupted.history()[0].cancelled);
+            assert!(
+                futures_util::FutureExt::now_or_never(
+                    interrupted.wait_for_idle()
+                )
+                .is_some()
+            );
         },
     );
     assert_eq!(fake.received().len(), 2);
@@ -1667,7 +1701,12 @@ fn abandoning_acknowledged_work_preserves_its_attempt_evidence() {
                 Some(AssistantEvent::Start { .. })
             ));
             drop(first);
-            let _ = transport.stats().await.unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                budget.wait_for_idle(),
+            )
+            .await
+            .unwrap();
             let record = &budget.history()[0];
             assert!(record.cancelled);
             assert_eq!(record.delivery, Delivery::Accepted);

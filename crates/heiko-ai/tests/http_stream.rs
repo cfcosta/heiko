@@ -419,7 +419,14 @@ fn the_terminal_does_not_wait_for_a_short_trailer_or_a_stalled_tail() {
                 assert!(peers.try_recv().is_err());
             });
             let start = Instant::now();
-            let mut events = pooled_turn(client.clone());
+            let budget = AttemptBudget::default();
+            let mut events = drive_sse_with_client(
+                client.clone(),
+                Default::default(),
+                deadline_turn(&budget),
+                "test",
+                || async { Ok(request()) },
+            );
             assert!(matches!(
                 events.next().await,
                 Some(AssistantEvent::Start { .. })
@@ -430,6 +437,19 @@ fn the_terminal_does_not_wait_for_a_short_trailer_or_a_stalled_tail() {
             ));
             assert!(start.elapsed() < Duration::from_millis(20));
             // Deliberately retain the terminal stream without polling EOF.
+            // Both waiters should wake once the bounded drain releases
+            // its permit. Completion itself never waits for this.
+            assert!(budget.wait_for_idle().now_or_never().is_none());
+            tokio::time::timeout(Duration::from_millis(80), async {
+                tokio::join!(budget.wait_for_idle(), budget.wait_for_idle())
+            })
+            .await
+            .unwrap();
+            assert!(
+                start.elapsed()
+                    >= Duration::from_millis(if stalled { 50 } else { 20 })
+            );
+            assert!(budget.wait_for_idle().now_or_never().is_some());
             let next = client.open(request()).await.unwrap();
             assert_eq!(next.status, 204);
             assert!(start.elapsed() < Duration::from_millis(100));
@@ -836,7 +856,9 @@ fn an_in_flight_budget_cannot_authorize_a_second_http_send() {
         );
         assert_eq!(budget.history()[0].class, None);
         assert!(peers.try_recv().is_err());
+        assert!(budget.wait_for_idle().now_or_never().is_none());
         drop(active);
+        assert!(budget.wait_for_idle().now_or_never().is_some());
         assert_eq!(budget.retry(Class::Retryable, 0.0), None);
         assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
     });

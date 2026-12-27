@@ -10,6 +10,7 @@ use super::{
     AttemptReason,
     Class,
     Delivery,
+    InFlight,
     TransportKind,
 };
 use crate::event::AssistantEvent;
@@ -25,6 +26,7 @@ pub(crate) struct Activity {
     accepted: bool,
     output: bool,
     finished: bool,
+    work: Option<InFlight>,
 }
 
 impl Activity {
@@ -38,6 +40,7 @@ impl Activity {
 
     pub(super) fn new(budget: AttemptBudget, number: u32) -> Self {
         Self {
+            work: Some(budget.in_flight()),
             budget,
             number,
             started: Instant::now(),
@@ -56,6 +59,12 @@ impl Activity {
         }
         *self = Self::new(self.budget.clone(), self.number + 1);
         true
+    }
+
+    /// The tail takes ownership before a terminal event releases the
+    /// activity. Dropping either owner wakes waiters exactly once.
+    pub(crate) fn handoff(&mut self) -> InFlight {
+        self.work.take().expect("a single tail per attempt")
     }
 
     pub(crate) fn dispatch(&self) {

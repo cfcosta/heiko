@@ -140,8 +140,12 @@ where
             }
             if self.turn.is_finished() {
                 let stream = self.streaming.take()?;
+                let work = self.activity.handoff();
                 if matches!(events.last(), Some(AssistantEvent::Done { .. })) {
-                    stream.finish();
+                    stream.finish(work);
+                } else {
+                    drop(stream);
+                    drop(work);
                 }
             }
             self.pending = events.into_iter();

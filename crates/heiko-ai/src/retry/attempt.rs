@@ -3,11 +3,15 @@
 
 use std::{
     io,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 
 use super::{Class, Recovery, RetryPolicy, activity::Activity};
 use crate::refusal::Refusal;
@@ -113,7 +117,27 @@ pub struct AttemptBudget {
     policy: RetryPolicy,
     observed: bool,
     deadline: Option<Instant>,
-    attempts: Arc<Mutex<Vec<Attempt>>>,
+    shared: Arc<Shared>,
+}
+
+#[derive(Debug)]
+struct Shared {
+    attempts: Mutex<Vec<Attempt>>,
+    active: AtomicUsize,
+    idle: Notify,
+}
+
+/// Follows a request through the driver, including work that outlives
+/// the consumer (a Lite interrupt or a small HTTP/1.1 tail).
+#[derive(Debug)]
+pub(crate) struct InFlight(Arc<Shared>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if self.0.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.idle.notify_waiters();
+        }
+    }
 }
 
 impl Default for AttemptBudget {
@@ -128,7 +152,11 @@ impl AttemptBudget {
             policy,
             observed: false,
             deadline: None,
-            attempts: Arc::new(Mutex::new(vec![Attempt::default()])),
+            shared: Arc::new(Shared {
+                attempts: Mutex::new(vec![Attempt::default()]),
+                active: AtomicUsize::new(0),
+                idle: Notify::new(),
+            }),
         }
     }
 
@@ -180,12 +208,37 @@ impl AttemptBudget {
         ))
     }
 
+    pub(super) fn in_flight(&self) -> InFlight {
+        self.shared.active.fetch_add(1, Ordering::AcqRel);
+        InFlight(self.shared.clone())
+    }
+
+    /// After dropping or finishing a response, wait for the built-in
+    /// transports to release its local work. This includes an outstanding
+    /// Lite interrupt and the bounded HTTP/1.1 drain. It does not wait
+    /// for idle sockets to close or confirm that remote billing stopped.
+    ///
+    /// Drop the stream first. An unread HTTP stream can still own the
+    /// operation. An unused budget returns immediately. A later retry
+    /// or a custom adapter can start new work after this returns.
+    pub async fn wait_for_idle(&self) {
+        loop {
+            // Register before testing the count so the final drop cannot
+            // race this check. A waiter never holds a transport permit.
+            let idle = self.shared.idle.notified();
+            if self.shared.active.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            idle.await;
+        }
+    }
+
     pub fn history(&self) -> Vec<Attempt> {
-        self.attempts.lock().expect("not poisoned").clone()
+        self.shared.attempts.lock().expect("not poisoned").clone()
     }
 
     pub fn number(&self) -> u32 {
-        self.attempts.lock().expect("not poisoned").len() as u32
+        self.shared.attempts.lock().expect("not poisoned").len() as u32
     }
 
     /// Whether a different input may be tried to repair an overflow.
@@ -200,7 +253,7 @@ impl AttemptBudget {
 
     /// Claiming the slot and identifying its position are one operation.
     pub(super) fn claim(&self, kind: TransportKind) -> Option<u32> {
-        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let record = attempts.last_mut()?;
         if record.transport.is_some()
             || record.delivery != Delivery::Preparing
@@ -213,14 +266,14 @@ impl AttemptBudget {
     }
 
     pub(crate) fn current<T>(&self, f: impl FnOnce(&mut Attempt) -> T) -> T {
-        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         f(attempts.last_mut().expect("initial attempt"))
     }
 
     /// Reserve the next attempt, if safe and within policy. A server's
     /// minimum wait above the local cap stops automatic retry.
     pub fn retry(&self, class: Class, jitter: f64) -> Option<Duration> {
-        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
         let last = attempts.last_mut().expect("initial attempt");
         if last.transport.is_some()
@@ -265,7 +318,7 @@ impl AttemptBudget {
 
     /// Consume the proof and the next attempt in a single decision.
     pub(crate) fn http_fallback(&self, owner: u32) -> Option<(u64, Activity)> {
-        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let last = attempts.last()?;
         let generation = last.upgrade_generation?;
         if attempts.len() as u32 != owner
@@ -290,11 +343,11 @@ impl AttemptBudget {
     }
 
     pub(crate) fn can_recover(&self) -> bool {
-        self.immediate(&self.attempts.lock().expect("not poisoned"))
+        self.immediate(&self.shared.attempts.lock().expect("not poisoned"))
     }
 
     pub(crate) fn recover(&self, reason: AttemptReason) -> bool {
-        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         if !self.immediate(&attempts) {
             return false;
         }

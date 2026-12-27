@@ -78,6 +78,7 @@ pub(super) struct Effects {
 pub(super) struct Cut {
     pub(super) on: ConnectionId,
     pub(super) interrupt: Option<String>,
+    pub(super) work: crate::retry::InFlight,
 }
 
 impl Request {
@@ -318,6 +319,7 @@ impl Request {
             Input::Cancel | Input::Expire => {
                 context.cut = Some(Cut {
                     on: *on,
+                    work: self.activity.handoff(),
                     interrupt: attempt
                         .processor
                         .response_id()

@@ -524,7 +524,7 @@ impl<S> Streaming<S> {
     /// A terminal event may precede the final chunk or a short trailer.
     /// Only drain successful pooled turns. User cancellation, failures
     /// and long tails cause Hyper to discard the unfinished response.
-    pub(crate) fn finish(mut self) {
+    pub(crate) fn finish(mut self, work: crate::retry::InFlight) {
         use hyper::body::Body as _;
         if self.lease.is_none()
             || self._driver.is_some()
@@ -536,6 +536,7 @@ impl<S> Streaming<S> {
         let lease = self.lease.take();
         let mut body = self.body;
         tokio::spawn(async move {
+            let _work = work;
             let _lease = lease;
             let _ = tokio::time::timeout(Duration::from_millis(50), async {
                 let mut remaining = 16 * 1024;

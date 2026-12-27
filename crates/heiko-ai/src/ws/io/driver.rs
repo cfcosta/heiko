@@ -102,6 +102,7 @@ struct Interrupt {
     started: Instant,
     /// The next request. Kept off the socket until the old response ends.
     pending: Option<Command>,
+    _work: crate::retry::InFlight,
 }
 
 /// A handle on a running transport. Cloning shares the transport; it
@@ -629,6 +630,7 @@ impl<C: Connector> Driver<C> {
                     id,
                     started: Instant::now(),
                     pending: None,
+                    _work: cut.work,
                 },
             );
             return;
