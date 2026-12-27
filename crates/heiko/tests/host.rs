@@ -2063,3 +2063,44 @@ fn offline_say_burst_on_idle_chat_processes_all_messages_in_order(
         (0..count).map(|i| format!("offline-msg-{i}")).collect();
     assert_sequential_say_burst(&messages);
 }
+
+#[test]
+fn recursive_inference_reads_the_sessions_tree_without_a_writable_run() {
+    let root = tempfile::tempdir().unwrap();
+    git(root.path(), &["init", "--quiet"]);
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    std::fs::write(root.path().join("src/main.txt"), "orchard-417\n").unwrap();
+    git(root.path(), &["add", "src/main.txt"]);
+    git(root.path(), &["commit", "--quiet", "-m", "seed"]);
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("codemode", serde_json::json!({
+            "code": r#"return tools.infer({task="Read the first file in src", context={}, depth=1})"#,
+        })))
+        .turn(|t| t.tool_call("codemode", serde_json::json!({
+            "code": r#"
+local listed = tools.repo_list({prefix = "src/"})
+local file = tools.repo_read({path = listed.files[1]})
+assert(file.rev == listed.rev)
+return {path = file.path, content = file.content}"#,
+        })))
+        .turn(|t| t.text("inspected the file"))
+        .turn(|t| t.text("done"));
+    let (host, mut events) = host_on(llm.clone(), root.path());
+    let run = common::host::start_and_finish(
+        &host,
+        &mut events,
+        "Inspect this repository",
+    );
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 4);
+    let child = &requests[2];
+    let seen = serde_json::to_string(&child.transcript).unwrap();
+    assert!(seen.contains("orchard-417"), "{seen}");
+    assert!(seen.contains("src/main.txt"), "{seen}");
+    assert_eq!(child.settings.tools.len(), 1);
+    assert_eq!(child.settings.tools[0].name, "codemode");
+    let history = host.block_on(host.history()).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, run);
+    llm.assert_exhausted();
+}
