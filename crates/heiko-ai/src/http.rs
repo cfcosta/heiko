@@ -220,19 +220,18 @@ impl Request {
 
     /// A JSON POST.
     pub fn post_json(url: Url, body: &serde_json::Value) -> Self {
-        Self::post_serialized(url, body)
+        Self::json_bytes(
+            url,
+            serde_json::to_vec(body).expect("serializing a JSON value"),
+        )
     }
 
-    /// For internal payloads made only of JSON values and string keys.
-    pub(crate) fn post_serialized(
-        url: Url,
-        body: &impl serde::Serialize,
-    ) -> Self {
+    pub(crate) fn json_bytes(url: Url, body: Vec<u8>) -> Self {
         Self {
             method: "POST",
             url,
             headers: vec![("Content-Type".into(), "application/json".into())],
-            body: serde_json::to_vec(body).expect("serializing a JSON value"),
+            body,
         }
     }
 

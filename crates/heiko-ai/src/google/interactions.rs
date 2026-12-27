@@ -490,7 +490,7 @@ impl<D: Dialer + Clone> Llm for Google<D> {
                             )
                         })?;
                         Ok(body
-                            .request(url)
+                            .request(url, client.http.max_request_bytes())?
                             .bearer(&token)
                             .header("Api-Revision", API_REVISION))
                     },

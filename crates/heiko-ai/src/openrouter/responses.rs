@@ -301,7 +301,10 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
                                     None,
                                 )
                             })?;
-                        Ok(with_attribution(body.request(url).bearer(&api_key)))
+                        Ok(with_attribution(
+                            body.request(url, client.http.max_request_bytes())?
+                                .bearer(&api_key),
+                        ))
                     },
                 )
             },

@@ -5,8 +5,11 @@
 //! different tools, argument values or terminal statuses must never compete
 //! for the same field. Compare decoded keys, including escaped equivalents.
 
+mod encode;
+
 use std::fmt;
 
+pub(crate) use encode::encode;
 use serde::{
     Deserialize,
     Deserializer,

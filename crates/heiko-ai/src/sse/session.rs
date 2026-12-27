@@ -9,11 +9,12 @@ use crate::{
     http::Request,
     llm::{EventStream, LlmError, LlmSession},
     message::{Message, Timestamp},
+    refusal::Refusal,
     responses::{
         input::InputItems,
         request::{ReasoningEffort, Settings},
     },
-    retry::AttemptBudget,
+    retry::{AttemptBudget, Class},
 };
 
 #[derive(Clone, Copy)]
@@ -40,8 +41,28 @@ pub(crate) struct Payload<I = InputItems> {
 }
 
 impl<I: serde::Serialize> Payload<I> {
-    pub fn request(&self, url: Url) -> Request {
-        Request::post_serialized(url, self)
+    pub fn request(
+        &self,
+        url: Url,
+        limit: usize,
+    ) -> Result<Request, BuildError> {
+        crate::wire_json::encode(self, limit)
+            .map(|body| Request::json_bytes(url, body))
+            .map_err(BuildError)
+    }
+}
+
+pub(crate) struct BuildError(serde_json::Error);
+
+impl From<BuildError> for (String, Class, Option<Refusal>) {
+    fn from(error: BuildError) -> Self {
+        let message = match error.0.io_error_kind() {
+            Some(std::io::ErrorKind::FileTooLarge) => {
+                "HTTP request exceeded the byte limit"
+            }
+            _ => "HTTP request serialization failed",
+        };
+        (message.to_owned(), Class::Fatal, None)
     }
 }
 

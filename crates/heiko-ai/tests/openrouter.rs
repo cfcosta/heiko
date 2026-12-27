@@ -1013,3 +1013,49 @@ async fn a_redirect_cannot_forward_credentials_or_turn_a_post_into_a_get() {
     assert!(requests.iter().all(|r| r.method == "POST"
         && r.headers["authorization"] == "Bearer sk-or-v1-test"));
 }
+
+#[tokio::test]
+async fn only_an_exact_fit_reaches_the_http_peer_after_json_escaping() {
+    let (port, wire) = spawn_mock_server(vec![MockReply::sse(
+        String::from_utf8(sample_sse_payload()).unwrap(),
+    )])
+    .await;
+    let (_dir, client) = local_client(port).await;
+    let input = [user_msg(&"\0".repeat(1000), 1)];
+    let settings = sample_settings("model");
+    let expected = build_request_body(&settings, &input);
+    let size = serde_json::to_vec(&expected).unwrap().len();
+    assert!(size > 6000);
+    for exact in [false, true] {
+        let client = client.clone().with_limits(
+            heiko_ai::http::Limits {
+                max_request_bytes: size - usize::from(!exact),
+                ..Default::default()
+            },
+            Default::default(),
+        );
+        let mut session = client.open(settings.clone()).await.unwrap();
+        let budget = AttemptBudget::default();
+        let events: Vec<_> =
+            session.respond_with(&input, 2, &budget).collect().await;
+        if exact {
+            assert!(
+                matches!(events.last(), Some(AssistantEvent::Done { .. })),
+                "{events:?}"
+            );
+        } else {
+            assert!(
+                matches!(events.last(),Some(AssistantEvent::Error{class:Class::Fatal,message,..}) if message.contains("byte limit"))
+            );
+            assert_eq!(budget.history()[0].delivery, Delivery::Rejected);
+            assert!(wire.lock().unwrap().is_empty());
+        }
+    }
+    let requests = wire.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body.len(), size);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&requests[0].body).unwrap(),
+        expected
+    );
+}

@@ -412,3 +412,52 @@ fn cancelled_writes_cannot_be_flushed_by_the_close_handshake() {
         }
     });
 }
+
+#[test]
+fn the_request_limit_applies_to_escaped_frames_before_the_first_write() {
+    block_on(async {
+        let body = Body::new(
+            Default::default(),
+            vec![Arc::new(serde_json::json!({"text":"\0".repeat(100)}))],
+        );
+        let expected = body.to_frame();
+        assert!(expected.len() > 600);
+        for exact in [false, true] {
+            let max_request_bytes = expected.len() - usize::from(!exact);
+            let (client, server) = duplex(2048);
+            let (tx, mut events) = mpsc::channel(4);
+            let handle = Sockets::new(SocketLimits {
+                max_request_bytes,
+                ..limits()
+            })
+            .spawn(1, local(Some(client)), tx);
+            assert!(handle.send(Outgoing::Request(body.clone())));
+            let mut peer = accept_async(server).await.unwrap();
+            assert_eq!(
+                events.recv().await,
+                Some(ConnectionEvent::Opened { connection: 1 })
+            );
+            if exact {
+                assert_eq!(
+                    peer.next()
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .into_text()
+                        .unwrap()
+                        .as_str(),
+                    expected
+                );
+            } else {
+                assert_eq!(
+                    closed(&mut events, 1).await,
+                    Some(SocketError::RequestTooLarge)
+                );
+                assert!(!matches!(
+                    peer.next().await,
+                    Some(Ok(Message::Text(_)))
+                ));
+            }
+        }
+    });
+}

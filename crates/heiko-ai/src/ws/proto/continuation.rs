@@ -84,35 +84,29 @@ impl Body {
     /// The body serialized as a frame, without building it as one JSON
     /// value first.
     pub fn to_frame(&self) -> String {
-        let mut out = Vec::with_capacity(256);
-        out.push(b'{');
-        let mut first = true;
-        let mut key = |out: &mut Vec<u8>, key: &str| {
-            if !first {
-                out.push(b',');
-            }
-            first = false;
-            write_json(out, key);
-            out.push(b':');
-        };
+        serde_json::to_string(self).expect("JSON values serialize")
+    }
+}
+
+impl serde::Serialize for Body {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(
+            self.fields.len()
+                + 1
+                + usize::from(self.previous_response_id.is_some()),
+        ))?;
         for (name, value) in self.fields.iter() {
-            key(&mut out, name);
-            write_json(&mut out, value);
+            map.serialize_entry(name, value)?;
         }
         if let Some(id) = &self.previous_response_id {
-            key(&mut out, PREVIOUS_RESPONSE_ID);
-            write_json(&mut out, id);
+            map.serialize_entry(PREVIOUS_RESPONSE_ID, id)?;
         }
-        key(&mut out, INPUT);
-        out.push(b'[');
-        for (index, item) in self.input.iter().enumerate() {
-            if index > 0 {
-                out.push(b',');
-            }
-            write_json(&mut out, &**item);
-        }
-        out.extend_from_slice(b"]}");
-        String::from_utf8(out).expect("serde_json writes UTF-8")
+        map.serialize_entry(INPUT, &self.input)?;
+        map.end()
     }
 }
 
@@ -135,10 +129,6 @@ impl From<Map<String, Value>> for Body {
             previous_response_id,
         }
     }
-}
-
-fn write_json(out: &mut Vec<u8>, value: &(impl serde::Serialize + ?Sized)) {
-    serde_json::to_writer(out, value).expect("JSON values serialize");
 }
 
 /// What a lane remembers about its last completed response.

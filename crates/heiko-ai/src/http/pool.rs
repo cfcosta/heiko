@@ -208,6 +208,10 @@ impl<D: Dialer> Client<D> {
             .flatten()
     }
 
+    pub(crate) fn max_request_bytes(&self) -> usize {
+        self.0.limits.max_request_bytes
+    }
+
     pub(crate) async fn submit(
         &self,
         request: Request,

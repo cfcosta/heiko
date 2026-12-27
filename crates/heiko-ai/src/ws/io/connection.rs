@@ -133,11 +133,13 @@ impl From<Value> for Outgoing {
 }
 
 impl Outgoing {
-    fn into_text(self) -> String {
-        match self {
-            Self::Json(frame) => frame.to_string(),
-            Self::Request(body) => body.to_frame(),
+    fn into_text(self, limit: usize) -> Result<String, SocketError> {
+        let bytes = match self {
+            Self::Json(frame) => crate::wire_json::encode(&frame, limit),
+            Self::Request(body) => crate::wire_json::encode(&body, limit),
         }
+        .map_err(|_| SocketError::RequestTooLarge)?;
+        Ok(String::from_utf8(bytes).expect("serde_json writes UTF-8"))
     }
 }
 
@@ -341,10 +343,10 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(
             outgoing = frames.recv() => {
                 let (frame,deadline) = outgoing?;
                 if frames.is_closed() { return None; }
-                let text = frame.into_text();
-                if text.len() > limits.max_request_bytes {
-                    return Some(SocketError::RequestTooLarge);
-                }
+                let text = match frame.into_text(limits.max_request_bytes) {
+                    Ok(text)=> text,
+                    Err(error)=>return Some(error),
+                };
                 // Serialization and dialing may consume the remaining time.
                 // Check before polling send, even if it would be ready.
                 if frames.is_closed(){return None;}

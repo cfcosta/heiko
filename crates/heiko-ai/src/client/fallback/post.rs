@@ -15,7 +15,7 @@ use crate::{
     refusal::Refusal,
     responses::sse::SseResponsesParser,
     retry::Class,
-    sse::{Payload, Reservation, SseTurn, drive_sse_with_client},
+    sse::{BuildError, Payload, Reservation, SseTurn, drive_sse_with_client},
     ws::proto::continuation::Body,
 };
 
@@ -53,6 +53,7 @@ impl<D: Dialer> Endpoint for Plan<D> {
         let parser = SseResponsesParser::openai(model.clone(), timestamp);
         let turn = SseTurn::new(model, timestamp, parser, classify)
             .with_reservation(reservation);
+        let limit = self.client.max_request_bytes();
         drive_sse_with_client(
             self.client.clone(),
             self.refusal.clone(),
@@ -71,7 +72,7 @@ impl<D: Dialer> Endpoint for Plan<D> {
                         None,
                     ));
                 }
-                Ok(request(full).bearer(&token))
+                Ok(request(full, limit)?.bearer(&token))
             },
         )
     }
@@ -83,7 +84,7 @@ fn classify(status: u16, body: &str) -> (Class, String, Option<Refusal>) {
     (refusal.class(), refusal.message.clone(), Some(refusal))
 }
 
-fn request(full: Body) -> Request {
+fn request(full: Body, limit: usize) -> Result<Request, BuildError> {
     debug_assert!(full.previous_response_id.is_none());
     debug_assert!(!full.fields.contains_key("generate"));
     let mut fields = Arc::unwrap_or_clone(full.fields);
@@ -109,7 +110,7 @@ fn request(full: Body) -> Request {
         .collect();
     let url = Url::parse("https://api.openai.com/v1/responses")
         .expect("public plan endpoint");
-    Payload { fields, input }
-        .request(url)
-        .header("Accept", "text/event-stream")
+    Ok(Payload { fields, input }
+        .request(url, limit)?
+        .header("Accept", "text/event-stream"))
 }
