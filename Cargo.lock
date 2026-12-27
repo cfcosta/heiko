@@ -3405,6 +3405,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "futures-util",
+ "hegeltest",
+ "heiko-agent",
+ "heiko-codemode",
+ "heiko-luau",
+ "heiko-ui-data",
+ "heiko-ui-plugin",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "statig",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "which",
+]
+
+[[package]]
 name = "heiko-built-in-tests"
 version = "0.1.0"
 dependencies = [
