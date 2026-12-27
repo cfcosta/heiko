@@ -39,10 +39,12 @@ use heiko_ui::{
         dispatch_frontend_effect,
     },
     mirror::Mirrored,
+    notify::Notifier,
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 #[cfg(test)]
 use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::points::{self, AtApp};
 use heiko_ui_rune::{
     ComposerImage,
     DesktopAction,
@@ -215,6 +217,12 @@ fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
     Ok((w, h))
 }
 
+/// Clicks are handled on Rune's main thread, in order with host updates.
+enum DesktopInput {
+    Host(HostOut),
+    Open(Route),
+}
+
 /// Live host connection owned by the desktop Rune process.
 struct LiveBridge {
     host: Arc<Host>,
@@ -223,7 +231,8 @@ struct LiveBridge {
     /// workspace; then what the window publishes to phones (#85).
     mirrored: Option<Mirrored>,
     publisher: MirrorPublisher,
-    updates_rx: std_mpsc::Receiver<HostOut>,
+    updates_rx: std_mpsc::Receiver<DesktopInput>,
+    notifier: Notifier,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
     _instance_lock: Option<std::fs::File>,
@@ -241,10 +250,23 @@ impl LiveBridge {
             mirrored,
             closed,
         } = channels;
-        let (std_tx, std_rx) = std_mpsc::channel::<HostOut>();
+        let (std_tx, std_rx) = std_mpsc::channel();
         let waker_slot: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
         let wake_ref = Arc::clone(&waker_slot);
         let stop = closed.clone();
+        let deliver = move |input: DesktopInput| {
+            std_tx.send(input).ok()?;
+            if let Ok(slot) = wake_ref.lock()
+                && let Some(waker) = slot.as_ref()
+            {
+                waker();
+            }
+            Some(())
+        };
+        let clicked = deliver.clone();
+        let notifier = Notifier::new(host.slots(), move |route| {
+            let _ = clicked(DesktopInput::Open(route));
+        });
 
         // Forward async `HostOut` updates onto a non-blocking std channel and
         // wake Rune's event loop whenever a new update arrives.
@@ -258,13 +280,8 @@ impl LiveBridge {
                             break;
                         };
                         drop(guard);
-                        if std_tx.send(out).is_err() {
+                        if deliver(DesktopInput::Host(out)).is_none() {
                             break;
-                        }
-                        if let Ok(slot) = wake_ref.lock()
-                            && let Some(waker) = slot.as_ref()
-                        {
-                            waker();
                         }
                     }
                 }
@@ -277,6 +294,7 @@ impl LiveBridge {
             mirrored,
             publisher: MirrorPublisher::default(),
             updates_rx: std_rx,
+            notifier,
             waker_slot,
             closed,
             _instance_lock: instance_lock,
@@ -289,7 +307,7 @@ impl LiveBridge {
         }
     }
 
-    fn poll(&mut self, state: &mut RuneShellState) -> bool {
+    fn poll(&mut self, state: &mut RuneShellState, tx: &mut Tx) -> bool {
         if let Some(mirrored) = self.mirrored.take() {
             // Phones are answered from the window's own replica, as
             // `heiko serve` answers them from its own.
@@ -301,8 +319,22 @@ impl LiveBridge {
             );
         }
         let mut changed = false;
-        while let Ok(out) = self.updates_rx.try_recv() {
-            changed |= apply_host_out(state, &self.publisher, out);
+        while let Ok(input) = self.updates_rx.try_recv() {
+            match input {
+                DesktopInput::Host(out) => {
+                    changed |= apply_host_out(
+                        state,
+                        &self.publisher,
+                        &mut self.notifier,
+                        out,
+                    );
+                }
+                DesktopInput::Open(route) => {
+                    state.navigate_workspace(route);
+                    tx.focus_window("main");
+                    changed = true;
+                }
+            }
         }
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
@@ -541,7 +573,7 @@ fn poll_live_bridge(
     let mut changed = false;
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
-        && bridge.poll(state)
+        && bridge.poll(state, tx)
     {
         changed = true;
     }
@@ -710,6 +742,7 @@ impl FrontendEffects for DesktopEffects {
 fn apply_host_out(
     state: &mut RuneShellState,
     publisher: &MirrorPublisher,
+    notifier: &mut Notifier,
     out: HostOut,
 ) -> bool {
     let mut effects = DesktopEffects;
@@ -723,12 +756,35 @@ fn apply_host_out(
                 eprintln!("heiko: {title}: {message}");
             }
             let derived = state.apply_host_update(&update, now);
+            if matches!(
+                update,
+                HostUpdate::Catalog(_) | HostUpdate::Snapshot(_)
+            ) {
+                let waiting = heiko_ui_rune::plugins::contributions_by(
+                    state,
+                    points::WAITING,
+                    &AtApp,
+                );
+                notifier.waiting(&waiting);
+            }
             state.with_workspace(|ws| {
                 publisher.update(&ws.synced, &update, derived)
             });
             true
         }
         HostOut::Streamed(event) => {
+            notifier.event(&event, |run| {
+                state.with_workspace(|ws| {
+                    if ws.synced.closed.contains(run) {
+                        return None;
+                    }
+                    ws.synced
+                        .runs
+                        .iter()
+                        .find(|view| &view.id == run)
+                        .map(|view| view.title.clone())
+                })
+            });
             let derived = state.apply_run_event(&event);
             publisher.event(&event, derived);
             true
@@ -1365,6 +1421,13 @@ fn main() {
         .chrome(chrome)
         .init(move || initial_state)
         .args(rune_args)
+        .on_window_focus(|event| {
+            if let Ok(mut slot) = live_bridge_slot().lock()
+                && let Some(bridge) = slot.as_mut()
+            {
+                bridge.notifier.set_focused(event.focused());
+            }
+        })
         .on_quit(shutdown_live_bridge)
         .run();
 }
@@ -1902,7 +1965,103 @@ mod tests {
     }
 
     #[test]
+    fn desktop_notices_follow_live_updates_even_without_a_chat() {
+        use heiko_agent::event::{RunEvent, StopReason};
+        use heiko_ui_plugin::{
+            PluginValue,
+            notify::{self, NOTIFY, Notify},
+            slots::Fills,
+        };
+
+        struct Recorder(std_mpsc::Sender<notify::Notice>);
+        impl Notify for Recorder {
+            fn show(
+                &self,
+                notice: notify::Notice,
+                opened: Box<dyn FnOnce() + Send>,
+            ) {
+                self.0.send(notice).unwrap();
+                opened();
+            }
+        }
+
+        heiko::install();
+        let (shown, notices) = std_mpsc::channel();
+        let (clicked, routes) = std_mpsc::channel();
+        let mut slots = Fills::default();
+        slots.filling("recorder", &[NOTIFY.name().to_owned()]);
+        slots.fill(&NOTIFY, Arc::new(Recorder(shown)) as Arc<dyn Notify>);
+        let mut notifier =
+            Notifier::new(Arc::new(Mutex::new(slots)), move |route| {
+                clicked.send(route).unwrap()
+            });
+        let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
+        let mirror = MirrorPublisher::default();
+        let owner = heiko_agents::AgentId::allocate();
+        let catalog = |waiting: bool| {
+            let mut catalog = Catalog::default();
+            let inbox = if waiting {
+                vec![
+                    serde_json::json!({"id":"reminder","at":900,"text":"Stretch","choices":null}),
+                ]
+            } else {
+                vec![]
+            };
+            let overview: heiko_agents::Overview =
+                serde_json::from_value(serde_json::json!({"agents":[{
+                    "name":"triage","id":owner,"status":{"state":"waiting"},
+                    "purpose":"Review failures","versions":[],"triggers":[],
+                    "used_today":0,"cap_today":1000,"queued":0,"notices":inbox
+                }]}))
+                .unwrap();
+            catalog.plugin_data.insert(
+                heiko_agents::NAME.into(),
+                PluginValue::typed(overview),
+            );
+            HostOut::Update(HostUpdate::catalog(catalog))
+        };
+        let mut apply = |out, focused| {
+            notifier.set_focused(focused);
+            assert!(apply_host_out(&mut state, &mirror, &mut notifier, out));
+        };
+        apply(catalog(false), true);
+        apply(catalog(true), false);
+        apply(catalog(true), false);
+        assert_eq!(notices.try_recv().unwrap().body, "Stretch");
+        assert_eq!(
+            routes.try_recv().unwrap(),
+            Route::Plugin {
+                plugin: heiko_agents::NAME.into(),
+                page: "agents".into(),
+                params: [("agent".to_owned(), owner.to_string())].into(),
+            }
+        );
+        let run = AgentRunId("fix".into());
+        let view = heiko_ui_state::view::RunView::new(
+            run.clone(),
+            "Fix",
+            "coder",
+            "test",
+        );
+        apply(HostOut::Update(HostUpdate::Run(Box::new(view))), false);
+        apply(
+            HostOut::Streamed(RunEvent::RunEnd {
+                run: run.clone(),
+                stop: StopReason::Error("private".into()),
+                cost: 0.0,
+            }),
+            false,
+        );
+        assert_eq!(notices.try_recv().unwrap().title, "Fix failed");
+        assert_eq!(routes.try_recv().unwrap(), Route::Run(run));
+        assert!(notices.try_recv().is_err());
+        assert!(routes.try_recv().is_err());
+    }
+
+    #[test]
     fn applies_host_catalog_and_streamed_events_to_shell_state() {
+        let mut notifier =
+            Notifier::new(Default::default(), |_| panic!("unexpected notice"));
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
         catalog.projects.push(heiko_ui_state::catalog::Project::new(
@@ -1913,6 +2072,7 @@ mod tests {
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),
+            &mut notifier,
             HostOut::Update(HostUpdate::Catalog(Box::new(catalog))),
         ));
         assert_eq!(
@@ -1930,11 +2090,13 @@ mod tests {
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),
+            &mut notifier,
             HostOut::Update(HostUpdate::Run(Box::new(view))),
         ));
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),
+            &mut notifier,
             HostOut::Streamed(heiko_agent::event::RunEvent::TextDelta {
                 run: AgentRunId("run-live".into()),
                 delta: "Hello from live host".to_owned(),
