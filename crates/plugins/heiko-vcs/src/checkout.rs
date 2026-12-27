@@ -99,14 +99,14 @@ pub struct Layout {
 impl Layout {
     /// A repository heiko owns at `root`, as a clone, an import or
     /// [`CheckoutRepo::init`] makes it: `main/` is the repository and the
-    /// main workspace, `main_workspace`, and `runs/` holds the
+    /// main workspace, and `runs/` holds the
     /// runs' workspaces.
-    pub fn of_clone(root: &Path, main_workspace: impl Into<String>) -> Self {
+    fn of_clone(root: &Path) -> Self {
         let main = root.join("main");
         Self {
             repo_root: main.clone(),
             runs_dir: root.join("runs"),
-            main_workspace: main_workspace.into(),
+            main_workspace: MAIN_WORKSPACE.into(),
             main_dir: main,
             local: false,
         }
@@ -379,9 +379,7 @@ impl std::fmt::Debug for CheckoutRepo {
 impl CheckoutRepo {
     /// Whether `root` holds a checkout.
     pub fn exists(root: &Path) -> bool {
-        crate::workspace_init::is_made(
-            &Layout::of_clone(root, MAIN_WORKSPACE).repo_root,
-        )
+        crate::workspace_init::is_made(&Layout::of_clone(root).repo_root)
     }
 
     /// Opens the checkout at `root`, or makes it there from the local
@@ -572,14 +570,7 @@ impl CheckoutRepo {
         if !Self::exists(&root) {
             return Err(VcsError::NoCheckout(root));
         }
-        let mut checkout = Self::new(root, identity)?;
-        if checkout.name_main_workspace()? {
-            // Opened again, to load the workspace by its new name.
-            checkout = Self::new(
-                checkout.inner.root.clone(),
-                checkout.inner.identity.clone(),
-            )?;
-        }
+        let checkout = Self::new(root, identity)?;
         // At best: a workspace that cannot be mended now (one whose
         // making died before its working copy) does not keep the
         // checkout shut; its next use tries again, and says why.
@@ -937,21 +928,17 @@ impl CheckoutRepo {
         )
     }
 
-    /// The checkout at `root`, with the jj config its main workspace
-    /// loads, which need not exist yet. Its main workspace's name is the
-    /// one its working copy has, or [`MAIN_WORKSPACE`] for one to make.
-    /// Blocks.
+    /// A managed clone always has a distinct Heiko main workspace.
     fn new(root: PathBuf, identity: Identity) -> Result<Self, VcsError> {
-        let layout = Layout::of_clone(&root, MAIN_WORKSPACE);
+        let layout = Layout::of_clone(&root);
         Self::with_layout(root, layout, identity)
     }
 
-    /// The checkout at `root` laid out as `layout` says, with the jj
-    /// config its main workspace loads, and that workspace's name when
-    /// it exists. Blocks.
+    /// The layout supplies the name chosen by setup, including any
+    /// suffix needed to avoid a personal workspace in a local repo.
     fn with_layout(
         root: PathBuf,
-        mut layout: Layout,
+        layout: Layout,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let settings = crate::config::settings(
@@ -959,12 +946,6 @@ impl CheckoutRepo {
             &layout.main_dir,
             &layout.repo_path(),
         )?;
-        if layout.main_dir.join(".jj").is_dir()
-            && let Ok(main) =
-                crate::vcs::load_workspace(&settings, &layout.main_dir)
-        {
-            layout.main_workspace = main.workspace_name().as_str().to_owned();
-        }
         let trunk = if layout.local {
             crate::local::State::read(&layout.repo_root)?
                 .and_then(|state| state.trunk)
@@ -2082,71 +2063,6 @@ impl CheckoutRepo {
         Ok(sources)
     }
 
-    /// Makes the main workspace heiko's own in a checkout made
-    /// before it had one, where it was jj's `default` workspace: renames
-    /// it to [`main_workspace_name`]'s, as jj-cli 0.46.0's `jj workspace
-    /// rename` does, in the workspace store, the view (one operation,
-    /// `heiko: name the main chat's workspace`) and its working copy,
-    /// under the working copy's lock. Its working-copy commit, its files
-    /// and Git's `HEAD` and index in `main/` stay as they are, and so
-    /// does `.jj/heiko-moved-onto`. Each step is skipped once done, so a
-    /// rename cut off part way is finished by the next open; it applies
-    /// while the main directory's working copy is `default`'s. Returns
-    /// whether the name changed since `self` read it, by this rename or
-    /// another process's.
-    fn name_main_workspace(&self) -> Result<bool, VcsError> {
-        let old = WorkspaceName::DEFAULT;
-        if self.main_workspace() != old.as_str() {
-            return Ok(false);
-        }
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        // Read again under the lock: another process may have done it.
-        let mut main = self.main()?;
-        if main.workspace_name() != old {
-            return Ok(true);
-        }
-        let repo = block_on(main.repo_loader().load_at_head(None))?;
-        let store = repo.loader().workspace_store().clone();
-        let dir = self.main_dir().to_owned();
-        let view = repo.view();
-        let name = if view.get_wc_commit_id(old).is_some() {
-            WorkspaceNameBuf::from(main_workspace_name(|name| {
-                view.get_wc_commit_id(WorkspaceName::new(name)).is_some()
-            }))
-        } else {
-            // The view has the new name already: the store gave it to
-            // this directory first.
-            let mut named = None;
-            for name in view.wc_commit_ids().keys() {
-                if is_at(store.get_workspace_path(name)?, &dir) {
-                    named = Some(name.clone());
-                }
-            }
-            named.ok_or(VcsError::NoWorkingCopy)?
-        };
-        let mut locked = block_on(main.start_working_copy_mutation())?;
-        if !is_at(store.get_workspace_path(&name)?, &dir) {
-            if store.get_workspace_path(old)?.is_some() {
-                store.rename(old, &name)?;
-            } else {
-                store.add(&name, &dir)?;
-            }
-        }
-        let op = if view.get_wc_commit_id(old).is_some() {
-            let mut tx = repo.start_transaction();
-            tx.repo_mut().rename_workspace(old, name.clone())?;
-            crate::colocate::commit(tx, "name the main chat's workspace", &git)?
-                .op_id()
-                .clone()
-        } else {
-            locked.locked_wc().old_operation_id().clone()
-        };
-        locked.locked_wc().rename_workspace(name);
-        block_on(locked.finish(op))?;
-        Ok(true)
-    }
-
     /// Makes run `name`'s workspace a whole Git worktree of the
     /// checkout's Git store again, when it is not one: a workspace made
     /// before runs had worktrees, or one whose making was cut off, or
@@ -2205,12 +2121,15 @@ impl CheckoutRepo {
 
     fn main(&self) -> Result<Workspace, VcsError> {
         let settings = self.settings();
-        crate::vcs::load_workspace(&settings, self.main_dir()).map_err(
-            |source| VcsError::CheckoutLoad {
+        let main = crate::vcs::load_workspace(&settings, self.main_dir())
+            .map_err(|source| VcsError::CheckoutLoad {
                 root: self.inner.root.clone(),
                 source,
-            },
-        )
+            })?;
+        if main.workspace_name().as_str() != self.main_workspace() {
+            return Err(VcsError::UnownedWorkspace(self.main_dir().to_owned()));
+        }
+        Ok(main)
     }
 
     /// The repository's lock, which every write takes
@@ -2380,7 +2299,7 @@ fn range(
 /// Recognize only a real, marked main workspace with no sibling files
 /// or runs. A marker reached through a symlink cannot authorize recovery.
 fn interrupted_import(root: &Path) -> Result<bool, VcsError> {
-    let main = Layout::of_clone(root, MAIN_WORKSPACE).main_dir;
+    let main = Layout::of_clone(root).main_dir;
     let jj = main.join(".jj");
     if !crate::workspace_init::unfinished(&main)
         || root.is_symlink()

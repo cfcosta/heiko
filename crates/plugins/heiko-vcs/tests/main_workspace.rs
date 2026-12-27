@@ -403,3 +403,31 @@ fn forget_preserves_personal_workspaces(tc: TestCase) {
     }
     tc.event_value("persons", shared.persons.len() as f64);
 }
+
+#[test]
+fn opening_a_checkout_does_not_rename_someone_elses_workspace() {
+    let Some(jj) = jj_cli::matching_jj() else {
+        eprintln!("no jj CLI of jj-lib's version: did not compare");
+        return;
+    };
+    let world = World::new();
+    let checkout = world.import("renamed");
+    let main = checkout.main_dir();
+    world.jj(&jj, main, &["workspace", "rename", "default"]);
+    std::fs::write(main.join("draft"), "user edit").unwrap();
+    let before = world.view(main);
+    assert!(before.contains_key("default"));
+    assert!(matches!(
+        checkout.workspaces(),
+        Err(heiko_vcs::VcsError::UnownedWorkspace(_))
+    ));
+    assert!(matches!(
+        CheckoutRepo::open(checkout.root(), world.identity.clone()),
+        Err(heiko_vcs::VcsError::UnownedWorkspace(_))
+    ));
+    assert_eq!(world.view(main), before);
+    assert_eq!(
+        std::fs::read_to_string(main.join("draft")).unwrap(),
+        "user edit"
+    );
+}
