@@ -19,7 +19,6 @@ host = [
   "dep:tantivy",
   "dep:tokio",
   "dep:tokio-util",
-  "heiko-decide/host",
 ]
 
 [dependencies]

@@ -45,7 +45,6 @@ host = [
   "dep:tree-sitter-luau",
   "dep:uuid",
   "heiko-agent/serde",
-  "heiko-decide/host",
 ]
 
 [dependencies]
@@ -107,7 +106,9 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 # `ctx.desktop.notice`: desktop notifications over D-Bus, in Rust (zbus):
 # no libdbus.
-notify-rust = { version = "4.18", default-features = false, optional = true, features = ["z"] }
+notify-rust = { version = "4.18", default-features = false, optional = true, features = [
+  "z",
+] }
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
