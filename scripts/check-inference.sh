@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 packages=(
-  -p heiko-ai -p heiko-agent -p heiko-scripted -p heiko-testing
+  -p heiko-ai -p heiko-agent -p heiko-messages -p heiko-scripted -p heiko-testing
   -p heiko-chatgpt -p heiko-google -p heiko-openrouter
 )
 selection=(--locked --release --profile default "${packages[@]}")

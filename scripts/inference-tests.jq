@@ -3,11 +3,14 @@
 .["rust-suites"] as $suites |
 [
   ["heiko-ai", "^retry::attempt::"],
+  ["heiko-ai", "^admission::tests::"],
   ["heiko-ai::tests", "^transport::"],
   ["heiko-ai::tests", "^ws_connection::"],
   ["heiko-ai::tests", "^chatgpt_fallback::"],
+  ["heiko-ai::tests", "^http_stream::[^:]+$"],
   ["heiko-ai::tests", "^http_stream::faults::"],
-  ["heiko-ai::tests", "^sse_and_oauth::"],
+  ["heiko-ai::tests", "^sse_and_oauth::[^:]+$"],
+  ["heiko-ai::tests", "^sse_and_oauth::framing::"],
   ["heiko-ai::tests", "^google_interactions::"],
   ["heiko-ai::tests", "^openrouter::"],
   ["heiko-agent::tests", "^transport::[^:]+$"],
