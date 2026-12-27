@@ -4,7 +4,7 @@
 #![cfg(feature = "host")]
 #![allow(clippy::disallowed_methods)]
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -16,6 +16,7 @@ use heiko_browser::{
     browser::{LaunchConfig, WsCdpClient, find_browser_binary},
     plugin::BrowserPlugin,
 };
+use heiko_decide::{Answer, DecideUsage, Decider, Response, fake::FakeDecider};
 use heiko_luau::{
     CancellationToken,
     Host,
@@ -218,4 +219,186 @@ return {{ title = title, count = count.value, typed = typed.value, shot_len = #s
     assert_eq!(value["count"], "1");
     assert_eq!(value["typed"], "heiko");
     assert!(value["shot_len"].as_u64().unwrap_or(0) > 100);
+}
+
+#[tokio::test]
+async fn headless_chromium_luau_ref_ids_and_decider_mode() {
+    if find_browser_binary(None).is_err() {
+        eprintln!(
+            "skipping headless_chromium_luau_ref_ids_and_decider_mode: no Chromium binary found"
+        );
+        return;
+    }
+
+    let (url, server) = start_test_http_server().await;
+
+    // 1. Verify normal mode (no decider) exposes 13 tools and `[ref=eN]` works.
+    let normal_plugin = BrowserPlugin::from_factory(Box::new(|| {
+        Box::pin(async {
+            let client =
+                WsCdpClient::launch_or_connect(&LaunchConfig::default())
+                    .await?;
+            Ok(Arc::new(client) as Arc<dyn CdpClient>)
+        })
+    }));
+    let normal_source = normal_plugin.tool_source().expect("tool_source");
+    assert_eq!(normal_source.tools().len(), 13);
+    assert!(
+        !normal_source
+            .tools()
+            .iter()
+            .any(|t| t.name() == "browser_act")
+    );
+
+    let normal_host = Arc::new(TestLuauHost {
+        source: normal_source,
+    });
+    let normal_script = format!(
+        r##"
+local opened = tools.browser_open({{ url = {url:?} }})
+local tid = opened.target_id
+local snap = tools.browser_snap({{ target = tid }})
+local inc_ref = string.match(snap, "%[ref=(e%d+)%] button \"Increment\"")
+assert(inc_ref, "expected [ref=eN] for Increment button in:\n" .. snap)
+local name_ref = string.match(snap, "%[ref=(e%d+)%] textbox \"Your name\"")
+assert(name_ref, "expected [ref=eN] for Your name textbox in:\n" .. snap)
+
+tools.browser_click({{ target = tid, ref = inc_ref }})
+tools.browser_type({{ target = tid, ref = name_ref, text = "ref-mode" }})
+
+local count = tools.browser_eval({{ target = tid, expression = "document.getElementById('count').textContent" }})
+local typed = tools.browser_eval({{ target = tid, expression = "document.getElementById('name').value" }})
+tools.browser_close({{ browser = true }})
+return {{ count = count.value, typed = typed.value }}
+"##
+    );
+    let normal_outcome = heiko_luau::run(
+        normal_host,
+        Request {
+            call_id: "e2e-ref-mode".to_owned(),
+            source: Source {
+                options: Options::default(),
+                code: normal_script,
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    )
+    .await;
+    assert!(
+        normal_outcome.failure.is_none(),
+        "normal ref-mode script failed: {:?}",
+        normal_outcome.failure
+    );
+    let normal_val = normal_outcome
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Json(text) | Item::Text(text) => {
+                serde_json::from_str::<Value>(text).ok()
+            }
+            Item::Image(_) => None,
+        })
+        .expect("normal JSON summary");
+    assert_eq!(normal_val["count"], "1");
+    assert_eq!(normal_val["typed"], "ref-mode");
+
+    // 2. Verify decider mode exposes 16 tools and drives real Chromium via
+    //    `browser_act` + `browser_verify`.
+    let fixed_answers: BTreeMap<String, Answer> = BTreeMap::from([
+        ("exists".to_owned(), Answer::Predicate { predicate: 0.97 }),
+        (
+            "element".to_owned(),
+            Answer::Choice {
+                // In our test HTML: e1 = heading, e2 = button "Increment", e3 = textbox "Your name"
+                choice: "e2".into(),
+                probabilities: BTreeMap::from([
+                    ("e1".into(), 0.01),
+                    ("e2".into(), 0.97),
+                    ("e3".into(), 0.02),
+                ]),
+                confidence: 0.95,
+            },
+        ),
+        ("achieved".to_owned(), Answer::Predicate { predicate: 0.94 }),
+        (
+            "has_error".to_owned(),
+            Answer::Predicate { predicate: 0.02 },
+        ),
+        ("blocked".to_owned(), Answer::Predicate { predicate: 0.01 }),
+    ]);
+    let decider: Arc<dyn Decider> = Arc::new(FakeDecider::new(move |_req| {
+        Ok(Response {
+            model: "fake-decider".to_owned(),
+            answers: fixed_answers.clone(),
+            usage: DecideUsage::default(),
+        })
+    }));
+
+    let decide_plugin = BrowserPlugin::from_factory_with_decider(
+        Box::new(|| {
+            Box::pin(async {
+                let client =
+                    WsCdpClient::launch_or_connect(&LaunchConfig::default())
+                        .await?;
+                Ok(Arc::new(client) as Arc<dyn CdpClient>)
+            })
+        }),
+        Some(decider),
+    );
+    let decide_source = decide_plugin.tool_source().expect("tool_source");
+    assert_eq!(decide_source.tools().len(), 16);
+
+    let decide_host = Arc::new(TestLuauHost {
+        source: decide_source,
+    });
+    let decide_script = format!(
+        r##"
+local opened = tools.browser_open({{ url = {url:?} }})
+local tid = opened.target_id
+local acted = tools.browser_act({{ target = tid, intent = "click the increment button" }})
+assert(acted.status == "acted", "expected acted, got " .. tostring(acted.status))
+local count = tools.browser_eval({{ target = tid, expression = "document.getElementById('count').textContent" }})
+local verified = tools.browser_verify({{ target = tid, goal = "counter incremented to 1" }})
+assert(verified.status == "verified", "expected verified, got " .. tostring(verified.status))
+tools.browser_close({{ browser = true }})
+return {{ ref = acted.ref, count = count.value, verified = verified.status }}
+"##
+    );
+    let decide_outcome = heiko_luau::run(
+        decide_host,
+        Request {
+            call_id: "e2e-decide-mode".to_owned(),
+            source: Source {
+                options: Options::default(),
+                code: decide_script,
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    )
+    .await;
+
+    server.abort();
+
+    assert!(
+        decide_outcome.failure.is_none(),
+        "decide-mode script failed: {:?}",
+        decide_outcome.failure
+    );
+    let decide_val = decide_outcome
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Json(text) | Item::Text(text) => {
+                serde_json::from_str::<Value>(text).ok()
+            }
+            Item::Image(_) => None,
+        })
+        .expect("decide JSON summary");
+    assert_eq!(decide_val["ref"], "e2");
+    assert_eq!(decide_val["count"], "1");
+    assert_eq!(decide_val["verified"], "verified");
 }

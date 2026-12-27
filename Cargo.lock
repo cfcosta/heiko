@@ -3416,6 +3416,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-codemode",
+ "heiko-decide",
  "heiko-luau",
  "heiko-ui-data",
  "heiko-ui-plugin",

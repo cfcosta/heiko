@@ -13,6 +13,7 @@ host = [
   "dep:async-trait",
   "dep:futures-util",
   "dep:heiko-ai",
+  "dep:heiko-decide",
   "dep:statig",
   "dep:tempfile",
   "dep:tokio",
@@ -28,6 +29,7 @@ async-trait = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 heiko-agent.workspace = true
 heiko-ai = { workspace = true, optional = true }
+heiko-decide = { workspace = true, optional = true }
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 serde.workspace = true

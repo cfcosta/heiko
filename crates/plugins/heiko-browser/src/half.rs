@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use heiko_agent::plugin::Plugin;
+use heiko_decide::Decider;
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
     Group,
@@ -73,18 +74,23 @@ impl HostHalf for BrowserHost {
         if run.is_external_agent() {
             return Ok(Vec::new());
         }
+        let decider = run.services.get::<Arc<dyn Decider>>().cloned();
         let config = LaunchConfig {
             binary: settings.binary.clone(),
             debug_port: settings.debug_port,
             user_data_dir: None,
         };
-        let plugin = BrowserPlugin::from_factory(Box::new(move || {
-            let config = config.clone();
-            Box::pin(async move {
-                let client = WsCdpClient::launch_or_connect(&config).await?;
-                Ok(Arc::new(client) as Arc<dyn CdpClient>)
-            })
-        }));
+        let plugin = BrowserPlugin::from_factory_with_decider(
+            Box::new(move || {
+                let config = config.clone();
+                Box::pin(async move {
+                    let client =
+                        WsCdpClient::launch_or_connect(&config).await?;
+                    Ok(Arc::new(client) as Arc<dyn CdpClient>)
+                })
+            }),
+            decider,
+        );
         Ok(vec![Box::new(plugin)])
     }
 

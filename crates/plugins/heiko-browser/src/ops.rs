@@ -1,12 +1,58 @@
 //! High-level `chrome-cdp`-parity browser operations over [`crate::backend::CdpClient`].
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::backend::{CdpClient, Screenshot, TargetInfo};
+use crate::{
+    backend::{CdpClient, Screenshot, TargetInfo},
+    cdp::ax::{AxSnapshot, format_ax_tree_indexed},
+};
+
+/// Per-target cache mapping short AX ref IDs (`"e1"`, `"e2"`, ...) from the
+/// latest `browser_snap` to their CDP `backendDOMNodeId`.
+#[derive(Debug, Default)]
+pub struct RefStore {
+    by_target: Mutex<HashMap<String, HashMap<String, i64>>>,
+}
+
+impl RefStore {
+    /// Replaces the cached ref map for `target_id` with `snapshot`'s refs.
+    pub fn store(&self, target_id: &str, snapshot: &AxSnapshot) {
+        let map: HashMap<String, i64> = snapshot
+            .refs
+            .iter()
+            .map(|r| (r.id.clone(), r.backend_node_id))
+            .collect();
+        self.by_target
+            .lock()
+            .expect("RefStore lock poisoned")
+            .insert(target_id.to_owned(), map);
+    }
+
+    /// Looks up a `backendDOMNodeId` by `(target_id, ref_id)`.
+    pub fn resolve(&self, target_id: &str, ref_id: &str) -> Option<i64> {
+        let key = ref_id.trim();
+        self.by_target
+            .lock()
+            .expect("RefStore lock poisoned")
+            .get(target_id)
+            .and_then(|map| map.get(key).copied())
+    }
+
+    /// Clears all cached refs (e.g. when the browser closes).
+    pub fn clear(&self) {
+        self.by_target
+            .lock()
+            .expect("RefStore lock poisoned")
+            .clear();
+    }
+}
 
 /// Maximum number of lines emitted by [`format_ax_tree`] before truncating.
 const MAX_AX_LINES: usize = 500;
@@ -225,6 +271,169 @@ pub async fn snap(
         .await
         .context("Accessibility.getFullAXTree failed")?;
     Ok(format_ax_tree(&raw))
+}
+
+/// Captures an indexed accessibility tree with `[ref=eN]` tags on addressable
+/// DOM nodes, updating `refs` (when provided) so follow-up `click_ref`,
+/// `type_text`, and `html_ref` calls can target elements directly without CSS
+/// selectors.
+pub async fn snap_indexed(
+    client: &dyn CdpClient,
+    target: Option<&str>,
+    refs: Option<&RefStore>,
+) -> Result<(TargetInfo, AxSnapshot)> {
+    let (info, session_id) = attach_resolved(client, target).await?;
+    client
+        .send(Some(&session_id), "Accessibility.enable", json!({}))
+        .await
+        .context("Accessibility.enable failed")?;
+    let raw = client
+        .send(Some(&session_id), "Accessibility.getFullAXTree", json!({}))
+        .await
+        .context("Accessibility.getFullAXTree failed")?;
+    let snapshot = format_ax_tree_indexed(&raw);
+    if let Some(store) = refs {
+        store.store(&info.id, &snapshot);
+    }
+    Ok((info, snapshot))
+}
+
+/// Scrolls the element identified by an AX `ref_id` (e.g. `"e5"` from
+/// `browser_snap`) into view, computes its viewport center `(x, y)` via CDP
+/// `DOM.getBoxModel` (with `DOM.resolveNode` fallback), and dispatches mouse
+/// click events there.
+pub async fn click_ref(
+    client: &dyn CdpClient,
+    target: Option<&str>,
+    ref_id: &str,
+    refs: &RefStore,
+) -> Result<(f64, f64)> {
+    let (info, session_id) = attach_resolved(client, target).await?;
+    let backend_node_id = refs.resolve(&info.id, ref_id).ok_or_else(|| {
+        anyhow!(
+            "unknown ref `{ref_id}` for target `{}` — call browser_snap first",
+            info.id
+        )
+    })?;
+
+    let _ = client
+        .send(
+            Some(&session_id),
+            "DOM.scrollIntoViewIfNeeded",
+            json!({ "backendNodeId": backend_node_id }),
+        )
+        .await;
+
+    let (x, y) = resolve_node_center(client, &session_id, backend_node_id)
+        .await
+        .with_context(|| format!("failed to locate ref `{ref_id}`"))?;
+
+    dispatch_click(client, &session_id, x, y).await?;
+    Ok((x, y))
+}
+
+/// Returns the outer HTML of an element identified by an AX `ref_id`.
+pub async fn html_ref(
+    client: &dyn CdpClient,
+    target: Option<&str>,
+    ref_id: &str,
+    refs: &RefStore,
+) -> Result<String> {
+    let (info, session_id) = attach_resolved(client, target).await?;
+    let backend_node_id = refs.resolve(&info.id, ref_id).ok_or_else(|| {
+        anyhow!(
+            "unknown ref `{ref_id}` for target `{}` — call browser_snap first",
+            info.id
+        )
+    })?;
+    let res = client
+        .send(
+            Some(&session_id),
+            "DOM.getOuterHTML",
+            json!({ "backendNodeId": backend_node_id }),
+        )
+        .await
+        .with_context(|| format!("DOM.getOuterHTML failed for `{ref_id}`"))?;
+    res.get("outerHTML")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| anyhow!("DOM.getOuterHTML missing outerHTML"))
+}
+
+async fn resolve_node_center(
+    client: &dyn CdpClient,
+    session_id: &str,
+    backend_node_id: i64,
+) -> Result<(f64, f64)> {
+    if let Ok(box_res) = client
+        .send(
+            Some(session_id),
+            "DOM.getBoxModel",
+            json!({ "backendNodeId": backend_node_id }),
+        )
+        .await
+        && let Some(coords) = box_res
+            .get("model")
+            .and_then(|m| m.get("content").or_else(|| m.get("border")))
+            .and_then(Value::as_array)
+        && coords.len() >= 8
+    {
+        let xs: Vec<f64> = [0, 2, 4, 6]
+            .into_iter()
+            .filter_map(|i| coords[i].as_f64())
+            .collect();
+        let ys: Vec<f64> = [1, 3, 5, 7]
+            .into_iter()
+            .filter_map(|i| coords[i].as_f64())
+            .collect();
+        if xs.len() == 4 && ys.len() == 4 {
+            let cx = xs.iter().sum::<f64>() / 4.0;
+            let cy = ys.iter().sum::<f64>() / 4.0;
+            if cx.is_finite() && cy.is_finite() {
+                return Ok((cx, cy));
+            }
+        }
+    }
+
+    // Fallback: resolve to RemoteObject and read getBoundingClientRect().
+    let resolved = client
+        .send(
+            Some(session_id),
+            "DOM.resolveNode",
+            json!({ "backendNodeId": backend_node_id }),
+        )
+        .await
+        .context("DOM.resolveNode failed")?;
+    let object_id = resolved
+        .get("object")
+        .and_then(|o| o.get("objectId"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("DOM.resolveNode missing objectId"))?;
+    let call_res = client
+        .send(
+            Some(session_id),
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object_id,
+                "functionDeclaration": "function() { this.scrollIntoView({ block: 'center', inline: 'center' }); const r = this.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }",
+                "returnByValue": true
+            }),
+        )
+        .await
+        .context("Runtime.callFunctionOn failed")?;
+    let val = call_res
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .ok_or_else(|| anyhow!("Runtime.callFunctionOn missing value"))?;
+    let x = val
+        .get("x")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| anyhow!("bounding rect missing x"))?;
+    let y = val
+        .get("y")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| anyhow!("bounding rect missing y"))?;
+    Ok((x, y))
 }
 
 /// Captures a PNG screenshot and viewport metadata (`width`, `height`, `dpr`)

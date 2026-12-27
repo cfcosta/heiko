@@ -38,8 +38,10 @@ impl UiPlugin for BrowserUi {
 
     fn declaration(&self) -> Declaration {
         Declaration::new()
+            .after(&["heiko-decide"])
             .before(&["heiko-codemode"])
             .seams(&[Seam::Tools, Seam::Finish])
+            .services(&["heiko.decide"])
     }
 
     fn manifest(&self) -> Manifest<Self> {

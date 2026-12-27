@@ -12,6 +12,8 @@ pub mod browser;
 #[cfg(feature = "host")]
 pub mod cdp;
 #[cfg(feature = "host")]
+pub mod decide_ops;
+#[cfg(feature = "host")]
 mod half;
 #[cfg(feature = "host")]
 pub mod ops;

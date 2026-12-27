@@ -7,7 +7,51 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// A single interactive/addressable node captured in an indexed AX snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AxRef {
+    /// Short reference ID shown in the snapshot (e.g. `"e1"`, `"e2"`).
+    pub id: String,
+    /// CDP `backendDOMNodeId` used for direct DOM resolution (`DOM.getBoxModel`,
+    /// `DOM.scrollIntoViewIfNeeded`, `DOM.getOuterHTML`).
+    pub backend_node_id: i64,
+    /// Accessibility role (e.g. `"button"`, `"textbox"`, `"link"`).
+    pub role: String,
+    /// Accessible name, if present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Current value, if present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Interactive states (e.g. `focused`, `disabled`, `checked`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
+}
+
+impl AxRef {
+    /// Compact one-line description suitable for display or decider choice criteria.
+    pub fn describe(&self) -> String {
+        render_line(
+            0,
+            None,
+            &self.role,
+            self.name.as_deref(),
+            self.value.as_deref(),
+            &self.states,
+        )
+    }
+}
+
+/// An indexed accessibility tree snapshot with `[ref=eN]` annotations and the
+/// corresponding ref-to-`backendDOMNodeId` table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AxSnapshot {
+    pub tree: String,
+    pub refs: Vec<AxRef>,
+}
 
 /// Default maximum number of output lines before truncating a large AX tree.
 pub const DEFAULT_MAX_LINES: usize = 500;
@@ -41,16 +85,38 @@ pub fn format_ax_tree(raw: &Value) -> String {
 
 /// Formats a CDP `Accessibility.getFullAXTree` result with an explicit line cap.
 pub fn format_ax_tree_with_limit(raw: &Value, max_lines: usize) -> String {
+    format_ax_tree_impl(raw, max_lines, false).tree
+}
+
+/// Formats a CDP `Accessibility.getFullAXTree` result with `[ref=eN]` tags on
+/// addressable DOM nodes and returns both the formatted tree and the ref table.
+pub fn format_ax_tree_indexed(raw: &Value) -> AxSnapshot {
+    format_ax_tree_indexed_with_limit(raw, DEFAULT_MAX_LINES)
+}
+
+/// Indexed AX tree formatter with an explicit line cap.
+pub fn format_ax_tree_indexed_with_limit(
+    raw: &Value,
+    max_lines: usize,
+) -> AxSnapshot {
+    format_ax_tree_impl(raw, max_lines, true)
+}
+
+fn format_ax_tree_impl(
+    raw: &Value,
+    max_lines: usize,
+    assign_refs: bool,
+) -> AxSnapshot {
     let nodes = match raw.get("nodes").and_then(Value::as_array) {
         Some(arr) => arr,
         None => match raw.as_array() {
             Some(arr) => arr,
-            None => return String::new(),
+            None => return AxSnapshot::default(),
         },
     };
 
     if nodes.is_empty() {
-        return String::new();
+        return AxSnapshot::default();
     }
 
     let mut by_id: HashMap<&str, &Value> = HashMap::with_capacity(nodes.len());
@@ -81,6 +147,7 @@ pub fn format_ax_tree_with_limit(raw: &Value, max_lines: usize) -> String {
     }
 
     let mut lines = Vec::new();
+    let mut refs = Vec::new();
     let mut visited = HashSet::new();
     let mut truncated = false;
 
@@ -92,6 +159,7 @@ pub fn format_ax_tree_with_limit(raw: &Value, max_lines: usize) -> String {
             &by_id,
             &mut visited,
             &mut lines,
+            assign_refs.then_some(&mut refs),
             max_lines,
             &mut truncated,
         );
@@ -108,7 +176,17 @@ pub fn format_ax_tree_with_limit(raw: &Value, max_lines: usize) -> String {
         ));
     }
 
-    lines.join("\n")
+    AxSnapshot {
+        tree: lines.join("\n"),
+        refs,
+    }
+}
+
+fn is_ref_eligible(role: &str) -> bool {
+    !matches!(
+        role,
+        "RootWebArea" | "WebArea" | "StaticText" | "InlineTextBox"
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -119,6 +197,7 @@ fn walk<'a>(
     by_id: &HashMap<&'a str, &'a Value>,
     visited: &mut HashSet<&'a str>,
     lines: &mut Vec<String>,
+    mut refs: Option<&mut Vec<AxRef>>,
     max_lines: usize,
     truncated: &mut bool,
 ) {
@@ -165,8 +244,27 @@ fn walk<'a>(
             *truncated = true;
             return;
         }
+        let assigned_ref = if let (Some(ref_vec), Some(backend_node_id)) = (
+            refs.as_deref_mut(),
+            node.get("backendDOMNodeId").and_then(Value::as_i64),
+        ) && is_ref_eligible(role)
+        {
+            let id = format!("e{}", ref_vec.len() + 1);
+            ref_vec.push(AxRef {
+                id: id.clone(),
+                backend_node_id,
+                role: role.to_owned(),
+                name: name.clone(),
+                value: value.clone(),
+                states: states.clone(),
+            });
+            Some(id)
+        } else {
+            None
+        };
         lines.push(render_line(
             depth,
+            assigned_ref.as_deref(),
             role,
             name.as_deref(),
             value.as_deref(),
@@ -190,6 +288,7 @@ fn walk<'a>(
                 by_id,
                 visited,
                 lines,
+                refs.as_deref_mut(),
                 max_lines,
                 truncated,
             );
@@ -257,6 +356,7 @@ fn collect_states(node: &Value) -> Vec<String> {
 
 fn render_line(
     depth: usize,
+    ref_id: Option<&str>,
     role: &str,
     name: Option<&str>,
     value: Option<&str>,
@@ -265,6 +365,11 @@ fn render_line(
     let mut line = String::new();
     for _ in 0..depth {
         line.push_str("  ");
+    }
+    if let Some(id) = ref_id {
+        line.push_str("[ref=");
+        line.push_str(id);
+        line.push_str("] ");
     }
     line.push_str(role);
 

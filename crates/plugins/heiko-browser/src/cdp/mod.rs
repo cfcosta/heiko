@@ -6,8 +6,12 @@ pub mod net;
 pub mod wire;
 
 pub use ax::{
+    AxRef,
+    AxSnapshot,
     DEFAULT_MAX_LINES as DEFAULT_AX_MAX_LINES,
     format_ax_tree,
+    format_ax_tree_indexed,
+    format_ax_tree_indexed_with_limit,
     format_ax_tree_with_limit,
 };
 pub use machine::{
