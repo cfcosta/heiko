@@ -167,10 +167,6 @@ impl HostHalf for LuauPluginsHost {
                 dir.clone(),
             )));
         }
-        let kind = match run.kind {
-            heiko_ui_plugin::RunKind::Chat => "chat",
-            heiko_ui_plugin::RunKind::SubAgent => "sub_agent",
-        };
         if let Some(agents) = run
             .services
             .get::<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
@@ -183,7 +179,6 @@ impl HostHalf for LuauPluginsHost {
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
-            kind,
             run.project.id.as_str(),
             &run.repos,
             repo_kind,

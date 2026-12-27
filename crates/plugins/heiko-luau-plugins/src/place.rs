@@ -83,7 +83,6 @@ impl ProjectAt {
 /// repositories it works in (its home first), the kind of heiko's own
 /// repository it is in, and its model.
 pub fn run_info<R>(
-    kind: &str,
     project: &str,
     repos: &[R],
     repo_kind: Option<&str>,
@@ -93,7 +92,7 @@ where
     for<'a> &'a R: Into<RepoAt>,
 {
     json!({
-        "kind": kind,
+        "kind": "chat",
         "project": project,
         "repos": repos.iter().map(Into::into).collect::<Vec<RepoAt>>(),
         "repo_kind": repo_kind,

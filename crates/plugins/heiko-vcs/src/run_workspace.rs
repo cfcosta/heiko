@@ -48,11 +48,10 @@ use heiko_ai::{
     responses::request::Settings,
 };
 use heiko_ui_plugin::{
-    RunKind,
     TurnCommit,
     TurnHooks,
     registry::HostFuture,
-    vcs::{self as kernel, ChildWorkspace, Link, WORKSPACE_PLUGIN},
+    vcs::{self as kernel, Link, WORKSPACE_PLUGIN},
 };
 
 use crate::{
@@ -241,10 +240,6 @@ impl RunWorkspace {
     /// The run this workspace serves, once it has started.
     pub fn run(&self) -> Option<RunId> {
         self.run.lock().expect("not poisoned").clone()
-    }
-
-    pub(crate) fn checkout(&self) -> &Checkout {
-        &self.checkout
     }
 
     pub(crate) fn finalization_error(&self) -> Option<String> {
@@ -698,19 +693,12 @@ impl PluginRun for Turns {
     }
 }
 
-/// What `vcs_land` answers on a sub-agent, which lands as it ends.
-pub const SUB_AGENTS_DO_NOT_LAND: &str = "A sub-agent's commits land on its \
-    caller when it ends, so it has nothing to propose: commit with \
-    `vcs_commit`, then answer.";
-
 /// A run's workspace as the kernel asks it ([`kernel::RunWorkspace`]):
-/// its [`RunWorkspace`], for a run of its kind, whose turns its
+/// its [`RunWorkspace`], whose turns its
 /// [`TurnHooks`] hear. Clones share what they learn of the run.
 #[derive(Clone)]
 pub struct JjRunWorkspace {
     workspace: RunWorkspace,
-    kind: RunKind,
-    identity: Identity,
     turns: TurnHooks,
 }
 
@@ -718,25 +706,23 @@ impl fmt::Debug for JjRunWorkspace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("JjRunWorkspace")
             .field("workspace", &self.workspace)
-            .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
 }
 
 impl JjRunWorkspace {
-    /// The workspace `name` in `checkout`, for a run of `kind`, with
+    /// The workspace `name` in `checkout`, with
     /// commits by `identity`.
     pub fn new(
         checkout: Checkout,
         name: impl Into<String>,
-        kind: RunKind,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let turns = TurnHooks::default();
         let workspace = {
             let turns_on_turn = turns.clone();
             let turns_on_commit = turns.clone();
-            RunWorkspace::new(checkout, name, identity.clone())?
+            RunWorkspace::new(checkout, name, identity)?
                 .on_turn(move |turn| {
                     turns_on_turn.turned(&TurnCommit {
                         change_id: turn.change_id.clone(),
@@ -750,12 +736,7 @@ impl JjRunWorkspace {
                     })
                 })
         };
-        Ok(Self {
-            workspace,
-            kind,
-            identity,
-            turns,
-        })
+        Ok(Self { workspace, turns })
     }
 
     /// Starts the run on `commit` ([`RunWorkspace::with_base`]).
@@ -783,19 +764,12 @@ impl kernel::RunWorkspace for JjRunWorkspace {
         self.turns.clone()
     }
 
-    /// A chat proposes its landing with `vcs_land`; a sub-agent declares
-    /// it all the same, refusing, so every run's tools match and read
-    /// each other's prompt cache (ADR 0022).
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
         let turns = self.turns.clone();
         let tools = VcsPlugin::new(self.workspace.vcs().clone())
             .reaching(self.workspace.entered().clone())
             .claiming_run()
             .on_commit(move |commit| turns.committed(commit));
-        let tools = match self.kind {
-            RunKind::Chat => tools.landing(),
-            RunKind::SubAgent => tools.refusing_landing(SUB_AGENTS_DO_NOT_LAND),
-        };
         vec![Box::new(tools), Box::new(self.workspace.clone())]
     }
 
@@ -830,47 +804,6 @@ impl kernel::RunWorkspace for JjRunWorkspace {
         Box::pin(async move { Ok(self.workspace.vcs().conflicts().await?) })
     }
 
-    /// Refuses while `@` holds changes, or new files too large to keep:
-    /// the sub-agent could not see them.
-    fn fork_child(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, Result<ChildWorkspace, String>> {
-        Box::pin(async move {
-            let working_copy = self
-                .workspace
-                .vcs()
-                .working_copy()
-                .await
-                .map_err(|error| error.to_string())?;
-            if !working_copy.too_large.is_empty() {
-                return Err(VcsError::UntrackedLarge(too_large_paths(
-                    &working_copy.too_large,
-                ))
-                .to_string());
-            }
-            if !working_copy.paths.is_empty() {
-                return Err(VcsError::Uncommitted(
-                    working_copy.paths.join(", "),
-                )
-                .to_string());
-            }
-            let base = working_copy.head;
-            let child = Self::new(
-                self.workspace.checkout().clone(),
-                name,
-                RunKind::SubAgent,
-                self.identity.clone(),
-            )
-            .map_err(|error| error.to_string())?
-            .with_base(base.clone());
-            Ok(ChildWorkspace {
-                workspace: Arc::new(child),
-                base,
-            })
-        })
-    }
-
     /// A normal or limited outcome does not prove the finish hook
     /// committed everything, so it is checked through jj-lib before any
     /// landing, abandonment or workspace deletion.
@@ -888,63 +821,6 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                 )),
                 Err(error) => Some(error.to_string()),
             }
-        })
-    }
-
-    fn keep_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        Box::pin(async move {
-            let (base, name, head) = (
-                base.to_owned(),
-                self.workspace.name().to_owned(),
-                Head::Run(run.clone()),
-            );
-            let changes = self
-                .workspace
-                .checkout()
-                .run(move |p| {
-                    let changes = match p.head(&head)? {
-                        Some(head) => p.changes_between(&base, &head)?,
-                        None => Vec::new(),
-                    };
-                    if let Some(name) = crate::RunWorkspaceName::new(&name) {
-                        p.forget_workspace(&name)?;
-                    }
-                    Ok::<_, VcsError>(changes)
-                })
-                .await?;
-            Ok(changes.into_iter().map(|c| c.change_id).collect())
-        })
-    }
-
-    fn drop_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let (base, name, head) = (
-                base.to_owned(),
-                self.workspace.name().to_owned(),
-                Head::Run(run.clone()),
-            );
-            self.workspace
-                .checkout()
-                .run(move |p| {
-                    if let Some(wc) = p.workspace_head(&name)? {
-                        p.abandon_between(&base, &wc)?;
-                    }
-                    if let Some(name) = crate::RunWorkspaceName::new(&name) {
-                        p.forget_workspace(&name)?;
-                    }
-                    p.remove_head(&head)?;
-                    Ok::<_, VcsError>(())
-                })
-                .await?;
-            Ok(())
         })
     }
 

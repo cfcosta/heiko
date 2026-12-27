@@ -136,13 +136,8 @@ pub trait ErasedPlugin: Send + Sync {
         run: &'a heiko_agent::tool::RunId,
         body: &'a Value,
     ) -> HostFuture<'a, ()>;
-    /// What it adds to a run's prompt of `kind`.
-    fn prompt(
-        &self,
-        host: &HostState,
-        kind: crate::RunKind,
-        settings: &PluginValue,
-    ) -> crate::Prompt;
+    /// Stable instructions contributed by enabled plugins.
+    fn instructions(&self) -> Option<&'static str>;
     fn starting<'a>(
         &'a self,
         host: &'a HostState,
@@ -485,13 +480,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Box::pin(self.half.record_stored(self.host_of(host), run, body))
     }
 
-    fn prompt(
-        &self,
-        host: &HostState,
-        kind: crate::RunKind,
-        settings: &PluginValue,
-    ) -> crate::Prompt {
-        self.half.prompt(self.host_of(host), kind, settings.get())
+    fn instructions(&self) -> Option<&'static str> {
+        H::INSTRUCTIONS
     }
 
     fn starting<'a>(

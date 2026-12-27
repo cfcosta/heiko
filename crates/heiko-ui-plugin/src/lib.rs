@@ -89,7 +89,6 @@ pub use host::{
     Place,
     ProjectCtx,
     ProjectId,
-    Prompt,
     Push,
     RepoCtx,
     RepoId,
@@ -98,7 +97,6 @@ pub use host::{
     ResourceWatch,
     RunCommands,
     RunCtx,
-    RunKind,
     RunLanded,
     RunRepo,
     RunRepos,
@@ -660,17 +658,8 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(())
     }
 
-    /// What the plugin adds to a run's prompt of `kind`: the host joins
-    /// every plugin's instructions in the registry's order, between its
-    /// own first and last sentences.
-    fn prompt(
-        &self,
-        _host: &Self::Host,
-        _kind: RunKind,
-        _settings: &SettingsOf<Self>,
-    ) -> Prompt {
-        Prompt::default()
-    }
+    /// Stable instructions shared by sessions that enable this plugin.
+    const INSTRUCTIONS: Option<&'static str> = None;
 
     /// Records to fold into a run's state as it starts or goes on, before
     /// anything is published: whether the plugin is on, and why not.

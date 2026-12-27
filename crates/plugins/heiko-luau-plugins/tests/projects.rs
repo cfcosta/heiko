@@ -839,9 +839,7 @@ fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
     let stores = Arc::new(Stores::memory());
     let plugins = LuauPlugins::new(
         vec![Active { loaded, settings }],
-        heiko_luau_plugins::place::run_info(
-            "chat", "p-1", &works_in, None, "m",
-        ),
+        heiko_luau_plugins::place::run_info("p-1", &works_in, None, "m"),
         None,
     )
     .with_stores(stores.clone())

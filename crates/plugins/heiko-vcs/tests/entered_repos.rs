@@ -47,17 +47,12 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools::{path::Root, plugin::CodingTools};
-use heiko_ui_plugin::{
-    RunKind,
-    vcs::{
-        self,
-        Link,
-        Newest,
-        Repository as _,
-        RunSpec,
-        ShipVcs as _,
-        WORKSPACE_PLUGIN,
-    },
+use heiko_ui_plugin::vcs::{
+    Link,
+    Newest,
+    Repository as _,
+    ShipVcs as _,
+    WORKSPACE_PLUGIN,
 };
 use heiko_vcs::{
     COMMIT_THERE,
@@ -139,10 +134,7 @@ impl Project {
     /// The run's workspace in the checkout `at`, not made yet.
     async fn workspace(&self, at: usize) -> Workspace {
         self.repositories[at]
-            .run_workspace(RunSpec {
-                name: RUN.into(),
-                kind: RunKind::Chat,
-            })
+            .run_workspace(RUN.into())
             .await
             .unwrap()
     }
@@ -1030,10 +1022,7 @@ fn a_fork_starts_on_the_homes_link_not_an_entered_repositorys() {
         let (seq, at) = linked[2].clone();
         assert_eq!((at.turn, at.repo.as_deref()), (2, Some("repo-docs")));
         let fork = project.repositories[0]
-            .run_workspace(RunSpec {
-                name: "fork".into(),
-                kind: RunKind::Chat,
-            })
+            .run_workspace("fork".into())
             .await
             .unwrap();
         let fork_llm = ScriptedModel::new().turn(|t| t.dropped());
@@ -1052,10 +1041,8 @@ fn a_fork_starts_on_the_homes_link_not_an_entered_repositorys() {
     });
 }
 
-/// Every tool but `vcs_land` takes `repository`, optional, described the
-/// same; `vcs_land` takes none.
 #[test]
-fn every_tool_but_land_takes_a_repository() {
+fn every_tool_takes_a_repository() {
     let root = tempfile::tempdir().unwrap();
     let project = Project::new(root.path());
     let home = runtime().block_on(project.workspace(0));
@@ -1065,10 +1052,6 @@ fn every_tool_but_land_takes_a_repository() {
             seen += 1;
             let schema = tool.parameters();
             let property = &schema["properties"]["repository"];
-            if tool.name() == vcs::LAND {
-                assert!(property.is_null(), "{schema}");
-                continue;
-            }
             // A doc comment's line break stays in the description.
             let description = property["description"].as_str().unwrap();
             assert_eq!(
@@ -1086,7 +1069,7 @@ fn every_tool_but_land_takes_a_repository() {
             );
         }
     }
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 10);
 }
 
 /// Under ADR 0076 all project repositories are mounted uniformly, so

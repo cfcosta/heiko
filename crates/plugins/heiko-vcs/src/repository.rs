@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use heiko_agent::{event::LimitKind, tool::RunId};
+use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     PluginHost,
     ScopedHostCx,
@@ -30,9 +30,7 @@ use heiko_ui_plugin::{
         Remote,
         Replayed,
         ReplayedCommit,
-        RunSpec,
         SetupStep,
-        SpawnNotes,
         Updated,
     },
 };
@@ -48,7 +46,6 @@ use crate::{
     Vcs,
     error::VcsError,
     local,
-    sub_agents,
     sweep,
 };
 
@@ -197,27 +194,6 @@ impl vcs::Vcs for JjVcs {
                 std::panic::resume_unwind(error.into_panic())
             })
         })
-    }
-
-    fn landing_note(
-        &self,
-        landing: &Landing,
-        brought: &[String],
-        limit: Option<LimitKind>,
-    ) -> String {
-        sub_agents::landing_note(landing, brought, limit)
-    }
-
-    fn kept_note(
-        &self,
-        changes: &[String],
-        limit: Option<LimitKind>,
-    ) -> String {
-        sub_agents::kept_note(changes, limit)
-    }
-
-    fn spawn_notes(&self) -> SpawnNotes {
-        sub_agents::spawn_notes()
     }
 }
 
@@ -537,14 +513,12 @@ impl vcs::Repository for JjRepository {
 
     fn run_workspace(
         &self,
-        spec: RunSpec,
+        name: String,
     ) -> HostFuture<'_, anyhow::Result<Arc<dyn vcs::RunWorkspace>>> {
         Box::pin(async move {
-            let RunSpec { name, kind } = spec;
             let workspace = JjRunWorkspace::new(
                 self.checkout.clone(),
                 name,
-                kind,
                 self.identity.clone(),
             )?;
             Ok(Arc::new(workspace) as Arc<dyn vcs::RunWorkspace>)

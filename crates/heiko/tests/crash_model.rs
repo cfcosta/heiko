@@ -59,7 +59,6 @@ use heiko_ui_plugin::{
         Remote,
         Replayed,
         Repository,
-        RunSpec,
         RunWorkspace,
         ShipVcs,
         StackChange,
@@ -504,9 +503,9 @@ impl Repository for FusedRepository {
     // kernel and the checkout.
     fn run_workspace(
         &self,
-        spec: RunSpec,
+        name: String,
     ) -> HostFuture<'_, anyhow::Result<Arc<dyn RunWorkspace>>> {
-        self.inner.run_workspace(spec)
+        self.inner.run_workspace(name)
     }
 
     fn ready_workspace<'a>(

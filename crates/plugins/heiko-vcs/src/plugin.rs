@@ -34,7 +34,6 @@ use crate::{
         CommitCallback,
         Describe,
         Diff,
-        Land,
         Log,
         New,
         Resolve,
@@ -62,7 +61,6 @@ pub struct VcsPlugin {
     /// by name.
     entered: EnteredRepos,
     write: bool,
-    landing: LandTool,
     claims_run: bool,
     on_commit: Option<CommitCallback>,
 }
@@ -73,20 +71,10 @@ impl fmt::Debug for VcsPlugin {
             .field("vcs", &self.vcs)
             .field("entered", &self.entered)
             .field("write", &self.write)
-            .field("landing", &self.landing)
             .field("claims_run", &self.claims_run)
             .field("has_commit_hook", &self.on_commit.is_some())
             .finish()
     }
-}
-
-/// Whether the plugin declares `vcs_land`, and what a call does.
-#[derive(Debug, Clone)]
-enum LandTool {
-    Undeclared,
-    Proposes,
-    /// Declared, and every call fails with this.
-    Refused(Arc<str>),
 }
 
 impl VcsPlugin {
@@ -95,7 +83,6 @@ impl VcsPlugin {
             vcs,
             entered: EnteredRepos::default(),
             write: true,
-            landing: LandTool::Undeclared,
             claims_run: false,
             on_commit: None,
         }
@@ -127,21 +114,6 @@ impl VcsPlugin {
         self
     }
 
-    /// Adds `vcs_land`, for a run that lands on a parent or merges into
-    /// trunk when it finishes (ADR 0014).
-    pub fn landing(mut self) -> Self {
-        self.landing = LandTool::Proposes;
-        self
-    }
-
-    /// Adds `vcs_land` to a run that does not land, so its tools match
-    /// those of the runs that do and it can read their prompt cache
-    /// (ADR 0022). Every call fails with `refusal`, which says why.
-    pub fn refusing_landing(mut self, refusal: impl Into<Arc<str>>) -> Self {
-        self.landing = LandTool::Refused(refusal.into());
-        self
-    }
-
     /// Keeps only `vcs_status`, `vcs_diff`, `vcs_log` and `vcs_show`.
     pub fn read_only(mut self) -> Self {
         self.write = false;
@@ -160,8 +132,7 @@ impl Plugin for VcsPlugin {
     }
 
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
-        let vcs = &self.vcs;
-        let all = Workspaces::new(vcs.clone(), self.entered.clone())
+        let all = Workspaces::new(self.vcs.clone(), self.entered.clone())
             .with_commit_hook(self.claims_run, self.on_commit.clone());
         let mut tools = vec![
             tool(Status(all.clone())),
@@ -176,19 +147,8 @@ impl Plugin for VcsPlugin {
                 tool(New(all.clone())),
                 tool(Restore(all.clone())),
                 tool(Resolve(all.clone())),
-                tool(Undo(all.clone())),
+                tool(Undo(all)),
             ]);
-            let refusal = match &self.landing {
-                LandTool::Undeclared => None,
-                LandTool::Proposes => Some(None),
-                LandTool::Refused(refusal) => Some(Some(refusal.clone())),
-            };
-            if let Some(refusal) = refusal {
-                tools.push(tool(Land {
-                    vcs: vcs.clone(),
-                    refusal,
-                }));
-            }
         }
         tools
     }

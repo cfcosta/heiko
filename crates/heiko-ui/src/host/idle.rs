@@ -505,7 +505,6 @@ impl Host {
         let repo = self.slot_of_run(run).await?;
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
-        let kind = heiko_ui_plugin::RunKind::Chat;
         let registered = self.registered(&repo).await;
         let window = self
             .models()
@@ -514,13 +513,11 @@ impl Host {
             .or_else(|| find(&choice.model).map(|model| model.context_window));
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
-            let base = self
-                .base
-                .clone()
-                .instructions(registered.instructions(kind));
+            let base =
+                self.base.clone().instructions(registered.instructions());
             for_model(base, &choice, window, self.record_for(&repo.name), None)
         };
-        let ctx = registered.run(kind, &choice, Services::default(), &[]);
+        let ctx = registered.run(&choice, Services::default(), &[]);
         let agent = registered.agent_plugins(agent, &ctx).await?;
         // Its events go where a run's do; a stopped compaction's failures
         // are only that it stopped.

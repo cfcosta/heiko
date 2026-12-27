@@ -340,7 +340,7 @@ impl Looped {
         // In the project `project`, in its one repository `test`, whose
         // checkout is the workspace.
         let run = json!({
-            "kind": self.spec["kind"].as_str().unwrap_or("chat"),
+            "kind": "chat",
             "project": self.project,
             "repos": [{
                 "id": "test",

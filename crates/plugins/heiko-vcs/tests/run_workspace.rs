@@ -1,7 +1,4 @@
-//! A run's workspace as the kernel asks it ([`JjRunWorkspace`], through
-//! `Repository::run_workspace`): a main chat's commits move trunk, a
-//! chat proposes its landing with `vcs_land`, and a main chat's and a
-//! sub-agent's `vcs_land` refuse, in jj's words.
+//! A workspace keeps its own edits and reports its commits to the host.
 
 #![allow(
     clippy::disallowed_methods,
@@ -11,108 +8,68 @@
 use std::sync::{Arc, Mutex};
 
 use common::checkout_with;
-use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::{
-    RunKind,
-    vcs::{Repository as _, RunSpec},
-};
-use heiko_vcs::{Head, Identity, JjRepository, SUB_AGENTS_DO_NOT_LAND};
+use heiko_ui_plugin::vcs::Repository as _;
+use heiko_vcs::{Head, Identity, JjRepository};
 use serde_json::json;
 
 use crate::common::{self, coder_in as coder, runtime};
 
-/// What a tool result says, and whether it failed.
-fn result_of(message: Option<&Message>) -> (String, bool) {
-    let Some(Message::ToolResult(result)) = message else {
-        panic!("{message:?} is no tool result")
-    };
-    let text = result
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.as_str()),
-            InputBlock::Image(_) => None,
-        })
-        .collect();
-    (text, result.is_error)
-}
-
-/// Each kind of run writes a file, commits it and calls `vcs_land`: its
-/// commit stays on its own head and trunk does not move; a chat's
-/// `vcs_land` proposes the landing and a sub-agent's refuses. Every
-/// run's turn hooks hear the turn that wrote the file.
 #[test]
-fn a_run_workspace_commits_and_lands_as_its_kind_says() {
-    for kind in [RunKind::Chat, RunKind::SubAgent] {
-        let home = tempfile::tempdir().unwrap();
-        let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
-        let repository =
-            JjRepository::new(checkout.clone().into(), Identity::default());
-        let before = checkout.trunk().unwrap();
-        runtime().block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
-            let workspace = repository
-                .run_workspace(RunSpec {
-                    name: "run".into(),
-                    kind,
-                })
-                .await
-                .unwrap();
-            let heard = Arc::new(Mutex::new(Vec::new()));
-            {
-                let heard = heard.clone();
-                workspace.turns().on_turn(move |turn| {
-                    heard.lock().unwrap().extend(turn.paths.clone());
-                });
-            }
-            let llm = ScriptedModel::new()
-                .turn(|t| {
-                    t.tool_call(
-                        "write",
-                        json!({ "path": "new.txt", "content": "new\n" }),
-                    )
-                })
-                .turn(|t| {
-                    t.tool_call("vcs_commit", json!({ "message": "feat: new" }))
-                })
-                .turn(|t| t.tool_call("vcs_land", json!({})))
-                .turn(|t| t.text("done"));
-            let outcome = coder(llm.clone(), workspace.as_ref())
-                .run("write new.txt", &store)
-                .await
-                .unwrap();
-            assert_eq!(outcome.text, "done", "{kind:?}");
-            assert!(
-                heard.lock().unwrap().contains(&"new.txt".to_owned()),
-                "{kind:?}: {heard:?}"
-            );
+fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
+    let repository =
+        JjRepository::new(checkout.clone().into(), Identity::default());
+    let before = checkout.trunk().unwrap();
+    runtime().block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let workspace = repository.run_workspace("run".into()).await.unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        {
+            let heard = heard.clone();
+            workspace.turns().on_turn(move |turn| {
+                heard.lock().unwrap().extend(turn.paths.clone());
+            });
+        }
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "write",
+                    json!({ "path": "new.txt", "content": "new\n" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call("vcs_commit", json!({ "message": "feat: new" }))
+            })
+            .turn(|t| t.text("done"));
+        let agent = coder(llm.clone(), workspace.as_ref());
+        let outcome = agent.run("write new.txt", &store).await.unwrap();
+        assert_eq!(outcome.text, "done");
+        assert!(
+            heard.lock().unwrap().contains(&"new.txt".to_owned()),
+            "{heard:?}"
+        );
 
-            let (land, failed) = result_of(llm.requests()[3].transcript.last());
-            match kind {
-                RunKind::SubAgent => {
-                    assert!(failed, "{land}");
-                    assert!(land.contains(SUB_AGENTS_DO_NOT_LAND), "{land}");
-                }
-                RunKind::Chat => {
-                    assert!(!failed, "{land}");
-                    assert!(land.contains("Proposed landing"), "{land}");
-                }
-            }
-
-            let after = checkout.trunk().unwrap();
-            let own = checkout.head(&Head::Run(outcome.run.clone())).unwrap();
-            assert_eq!(after, before, "{kind:?}");
-            let own = own.expect("the run's own head");
-            let changed: Vec<String> = checkout
-                .diff(&before, &own)
-                .unwrap()
-                .into_iter()
-                .map(|file| file.path)
-                .collect();
-            assert_eq!(changed, ["new.txt"], "{kind:?}");
-        });
-    }
+        assert!(
+            llm.requests()[0]
+                .settings
+                .tools
+                .iter()
+                .all(|tool| tool.name != "vcs_land")
+        );
+        let after = checkout.trunk().unwrap();
+        let own = checkout.head(&Head::Run(outcome.run.clone())).unwrap();
+        assert_eq!(after, before);
+        let own = own.expect("the run's own head");
+        let changed: Vec<String> = checkout
+            .diff(&before, &own)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(changed, ["new.txt"]);
+    });
 }
 
 /// `TurnHooks::on_commit` fires when `vcs_commit` commits changes (in the
@@ -135,20 +92,9 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
 
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let workspace = repository
-            .run_workspace(RunSpec {
-                name: "run".into(),
-                kind: RunKind::Chat,
-            })
-            .await
-            .unwrap();
-        let docs_workspace = docs_repository
-            .run_workspace(RunSpec {
-                name: "run".into(),
-                kind: RunKind::Chat,
-            })
-            .await
-            .unwrap();
+        let workspace = repository.run_workspace("run".into()).await.unwrap();
+        let docs_workspace =
+            docs_repository.run_workspace("run".into()).await.unwrap();
         workspace.set_home_name("home");
         workspace
             .enter("repo-docs", "docs", docs_workspace.clone())
@@ -279,13 +225,8 @@ fn on_commit_fires_on_vcs_commit_and_commit_pending_but_not_uncommitted_turns()
 
         // 2. Also verify a run whose workspace is already clean at finish
         // does NOT fire a duplicate `on_commit` during `Turns::finish`.
-        let clean_workspace = repository
-            .run_workspace(RunSpec {
-                name: "clean-run".into(),
-                kind: RunKind::Chat,
-            })
-            .await
-            .unwrap();
+        let clean_workspace =
+            repository.run_workspace("clean-run".into()).await.unwrap();
         let clean_commits = Arc::new(Mutex::new(Vec::new()));
         {
             let clean_commits = clean_commits.clone();

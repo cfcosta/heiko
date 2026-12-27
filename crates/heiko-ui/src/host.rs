@@ -46,7 +46,6 @@ use heiko_ui_plugin::{
         Open,
         Remote,
         Repository,
-        RunSpec,
         RunWorkspace,
         Updated,
         WORKSPACE_PLUGIN,
@@ -325,7 +324,6 @@ mod going;
 mod history;
 mod hosted;
 pub mod idle;
-mod instructions;
 mod issues;
 mod onboarding;
 mod pull_request;
@@ -354,7 +352,6 @@ pub use self::{
 use self::{
     config::*,
     history::*,
-    instructions::PluginContext,
     pull_request::*,
     repos::*,
     run_table::{RunTable, SessionRun},
@@ -1131,7 +1128,6 @@ impl Host {
                  the Models screen and try again."
             );
         }
-        let kind = heiko_ui_plugin::RunKind::Chat;
         let registered = self.registered(repo).await;
         // Open the repository's shared artifact store once so both `Agent`'s
         // symbolic I/O (RLM Choice #1 + CLM zero-loss archival) and `codemode`
@@ -1149,22 +1145,14 @@ impl Host {
             You may inspect, prune, or condense `.heiko/context.md` directly \
             with file tools or scripts; edits are validated and synced at \
             turn end (supports `role=notes` for working ledgers).";
-        let existing_instructions = registered.instructions(kind);
         let is_external = self.is_external_model(&choice.model);
-        let instructions = if is_external {
-            existing_instructions
-        } else if existing_instructions.trim().is_empty() {
-            clm_notice.to_owned()
-        } else {
-            format!("{existing_instructions}\n\n{clm_notice}")
-        };
+        let mut instructions = registered.instructions();
+        if !is_external {
+            instructions.push_str("\n\n");
+            instructions.push_str(clm_notice);
+        }
         let repository = repo.repository().await?;
-        let home_ws = repository
-            .run_workspace(RunSpec {
-                name: name.clone(),
-                kind,
-            })
-            .await?;
+        let home_ws = repository.run_workspace(name.clone()).await?;
         home_ws.set_home_name(&repo.name);
         let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
         let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
@@ -1172,10 +1160,7 @@ impl Host {
             let entered = other
                 .repository()
                 .await?
-                .run_workspace(RunSpec {
-                    name: name.clone(),
-                    kind,
-                })
+                .run_workspace(name.clone())
                 .await?;
             home_ws
                 .enter(&other.id.0, &other.name, entered.clone())
@@ -1215,6 +1200,10 @@ impl Host {
         // What a run's workspace offers its plugins: the turn hooks, its
         // directory, how its commands start, and what wakes it.
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
+        if let Some(note) = entering::project_note(&repos) {
+            instructions.push_str("\n\n");
+            instructions.push_str(&note);
+        }
         let wake = {
             let (wakes, workspace) = (self.wakes.clone(), name.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
@@ -1273,15 +1262,10 @@ impl Host {
         };
         let entered: Vec<heiko_ui_plugin::RepoCtx> =
             others.iter().map(|other| self.repo_ctx(other)).collect();
-        let run = registered.run(kind, choice, services, &entered);
+        let run = registered.run(choice, services, &entered);
         let agent = registered
             .on_workspace(agent, workspace.as_ref(), &run)
             .await?;
-        let agent = registered.with_context(agent, kind, None);
-        let agent = match entering::project_note(&repos) {
-            Some(note) => agent.plugin(instructions::ExtraInstructions(note)),
-            None => agent,
-        };
         let agent = registered.agent_plugins(agent, &run).await?;
         Ok(entering::Built {
             agent,
@@ -1491,14 +1475,8 @@ impl Host {
             return Err(error);
         }
         naming.say(self.name_issue(&id, &repo, issue, &prompt.text).await);
-        let starting_records = self
-            .starting(&self.run_ctx(
-                heiko_ui_plugin::RunKind::Chat,
-                &repo,
-                choice,
-                &others,
-            ))
-            .await;
+        let starting_records =
+            self.starting(&self.run_ctx(&repo, choice, &others)).await;
         let mut view = self.view(id, &prompt, &repo).await;
         for hosted in &self.hosted {
             let name = hosted.plugin.name();
@@ -1979,8 +1957,7 @@ impl Host {
         }
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         // What plugins say as it starts.
-        let run =
-            self.run_ctx(heiko_ui_plugin::RunKind::Chat, repo, &choice, &[]);
+        let run = self.run_ctx(repo, &choice, &[]);
         for (plugin, body) in self.starting(&run).await {
             view.fold(&plugin, &body);
         }

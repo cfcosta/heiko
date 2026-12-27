@@ -10,7 +10,6 @@ use heiko_ui_plugin::{
     Push,
     RepoCtx,
     RunCtx,
-    RunKind,
     SavedSettings,
     Services,
     UnscopedHostCx,
@@ -315,11 +314,10 @@ impl Host {
             .find(|project| &project.id == id)
     }
 
-    /// The run (or sub-agent) `kind` on `choice`, as plugins see it:
+    /// The run on `choice`, as plugins see it:
     /// at home in `repo`, and working in `others` too.
     pub(super) fn run_ctx(
         &self,
-        kind: RunKind,
         repo: &RepoSlot,
         choice: &ModelChoice,
         others: &[RepoSlot],
@@ -328,7 +326,6 @@ impl Host {
             Services::default().offer(names::MODEL, self.plugin_model()),
         );
         RunCtx {
-            kind,
             project: self.project_ctx_of(repo),
             repos: std::iter::once(repo)
                 .chain(others)
@@ -677,8 +674,7 @@ impl Host {
             return Vec::new();
         };
         let others = self.others_of(run, &slot).await;
-        self.starting(&self.run_ctx(RunKind::Chat, &slot, choice, &others))
-            .await
+        self.starting(&self.run_ctx(&slot, choice, &others)).await
     }
 }
 
@@ -699,12 +695,11 @@ pub(super) struct Registered {
 }
 
 impl Registered {
-    /// The run (or sub-agent) `kind` on `choice`, with what its
+    /// The run on `choice`, with what its
     /// workspace offers (`services`), as plugins see it: at home in the
     /// repository, and working in `others` of its project too.
     pub(super) fn run(
         &self,
-        kind: RunKind,
         choice: &ModelChoice,
         mut services: Services,
         others: &[RepoCtx],
@@ -714,7 +709,6 @@ impl Registered {
             services = services.offer(names::REPO_LAUNCHER, launcher.clone());
         }
         RunCtx {
-            kind,
             project: self.project.clone(),
             repos: std::iter::once(&self.repo).chain(others).cloned().collect(),
             model: choice.model.clone(),
@@ -727,46 +721,17 @@ impl Registered {
         }
     }
 
-    /// A run's instructions: heiko's first sentence, each plugin's part
-    /// (`HostHalf::prompt`), then heiko's last. They do not hang on the
-    /// run's kind, so every run reads the others' prompt cache (ADR
-    /// 0022).
-    pub(super) fn instructions(&self, kind: RunKind) -> String {
-        let mut parts = vec![LEAD.to_owned()];
-        for (hosted, settings) in self.hosted.iter() {
-            parts.extend(
-                hosted
-                    .plugin
-                    .prompt(&hosted.state, kind, settings)
-                    .instructions,
-            );
-        }
-        parts.push(CLOSING.to_owned());
-        parts.join(" ")
-    }
-
-    /// `agent` with what plugins put before a run of `kind`'s first
-    /// message (`Prompt::context`), when any does, then `own`, the
-    /// host's.
-    pub(super) fn with_context(
-        &self,
-        agent: Agent,
-        kind: RunKind,
-        own: Option<String>,
-    ) -> Agent {
-        let context: Vec<String> = self
-            .hosted
-            .iter()
-            .filter_map(|(hosted, settings)| {
-                hosted.plugin.prompt(&hosted.state, kind, settings).context
-            })
-            .chain(own)
-            .collect();
-        if context.is_empty() {
-            agent
-        } else {
-            agent.plugin(PluginContext(context))
-        }
+    /// Give every run the same instructions for the same enabled plugins.
+    pub(super) fn instructions(&self) -> String {
+        std::iter::once(LEAD)
+            .chain(
+                self.hosted
+                    .iter()
+                    .filter_map(|(hosted, _)| hosted.plugin.instructions()),
+            )
+            .chain(std::iter::once(CLOSING))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// `agent` with what the workspace of `run` brings, in the order

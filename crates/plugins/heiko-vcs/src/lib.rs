@@ -50,8 +50,6 @@ mod session;
 #[cfg(feature = "host")]
 mod snapshot_config;
 #[cfg(feature = "host")]
-mod sub_agents;
-#[cfg(feature = "host")]
 pub mod sweep;
 #[cfg(feature = "host")]
 pub mod tools;
@@ -117,7 +115,6 @@ pub use run_workspace::{
     EnteredRepos,
     JjRunWorkspace,
     RunWorkspace,
-    SUB_AGENTS_DO_NOT_LAND,
 };
 #[cfg(feature = "host")]
 pub use session::MAX_NEW_FILE_SIZE;

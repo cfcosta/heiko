@@ -1,6 +1,5 @@
 //! The version-control tools (`docs/reference/vcs.md`, "Tools"). Each
-//! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time:
-//! all but `vcs_land` take the `repository` they act in.
+//! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time.
 
 use std::{fmt, path::Path, sync::Arc};
 
@@ -393,57 +392,6 @@ impl TypedTool for Commit {
         }
         let mut output = ToolOutput::text(report.text);
         output.details = Some(report.details);
-        Ok(output)
-    }
-}
-
-/// `vcs_land`'s arguments: none.
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct LandArgs {}
-
-/// Proposes landing the run's commits: on the run it was forked from, or
-/// into trunk for a top-level run (ADR 0014). The person confirms;
-/// nothing moves here.
-///
-/// A run that does not land declares it all the same, so its tools match
-/// those of the runs that do and it can read their prompt cache: then
-/// `refusal` says why, and every call fails with it.
-pub struct Land {
-    pub vcs: Vcs,
-    pub refusal: Option<Arc<str>>,
-}
-
-#[async_trait]
-impl TypedTool for Land {
-    type Args = LandArgs;
-    const NAME: &'static str = "vcs_land";
-    const DESCRIPTION: &'static str = "Only for a chat the person forked: when your work is finished and committed, propose landing it: your commits go onto the run you were forked from. The person sees what would land and confirms; nothing moves until they do. Call it last, with everything committed. A run started on its own never calls it: its work goes out as a pull request. A sub-agent never calls it either: its commits land on its caller when it answers.";
-
-    async fn call(
-        &self,
-        _args: LandArgs,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        if ctx.cancel.is_cancelled() {
-            return Err(ABORTED.into());
-        }
-        if let Some(refusal) = &self.refusal {
-            return Err(refusal.to_string().into());
-        }
-        let working_copy = self.vcs.working_copy().await?;
-        if !working_copy.paths.is_empty() {
-            return Err(
-                VcsError::Uncommitted(working_copy.paths.join(", ")).into()
-            );
-        }
-        let mut output = ToolOutput::text(
-            "Proposed landing your commits. The person sees what would land \
-             and confirms it; you can stop here.",
-        );
-        output.details = Some(serde_json::json!({
-            "proposed": true,
-            "head": working_copy.head,
-        }));
         Ok(output)
     }
 }

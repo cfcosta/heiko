@@ -10,10 +10,10 @@ use std::{
     sync::Arc,
 };
 
-use heiko_agent::{event::LimitKind, plugin::Plugin, tool::RunId};
+use heiko_agent::{plugin::Plugin, tool::RunId};
 use serde::{Deserialize, Serialize};
 
-use crate::{CallData, RunKind, TurnHooks, registry::HostFuture, slots::Slot};
+use crate::{CallData, TurnHooks, registry::HostFuture, slots::Slot};
 
 /// The tool a run proposes its landing with (ADR 0014).
 pub const LAND: &str = "vcs_land";
@@ -445,52 +445,6 @@ pub trait Vcs: Send + Sync {
     ) -> HostFuture<'a, anyhow::Result<Option<ExistingLocalSetup>>> {
         Box::pin(async { Ok(None) })
     }
-
-    /// What a caller reads about its sub-agent's landing, after the
-    /// sub-agent's answer: whether `limit` cut it short, how many changes
-    /// landed, and the paths it left in conflict (`brought`).
-    fn landing_note(
-        &self,
-        landing: &Landing,
-        brought: &[String],
-        limit: Option<LimitKind>,
-    ) -> String;
-
-    /// What a caller reads about a sub-agent kept off its work, after its
-    /// answer: whether `limit` cut it short, and its `changes`.
-    fn kept_note(&self, changes: &[String], limit: Option<LimitKind>)
-    -> String;
-
-    /// The VCS's words in the description of the kernel's `spawn` tool.
-    fn spawn_notes(&self) -> SpawnNotes;
-}
-
-/// What the description of `spawn` says in the VCS's words
-/// ([`Vcs::spawn_notes`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpawnNotes {
-    /// What the caller does before it spawns, such as "commit your work
-    /// with `vcs_commit` first".
-    pub commit_first: String,
-    /// What the caller does with the commits of a sub-agent spawned not
-    /// to land, and when they go.
-    pub kept: String,
-}
-
-/// A run to make a workspace for ([`Repository::run_workspace`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunSpec {
-    /// The workspace's name, which no other run's workspace has.
-    pub name: String,
-    pub kind: RunKind,
-}
-
-/// A sub-agent's workspace ([`RunWorkspace::fork_child`]), and the
-/// commit it starts on, in hex.
-#[derive(Clone)]
-pub struct ChildWorkspace {
-    pub workspace: Arc<dyn RunWorkspace>,
-    pub base: String,
 }
 
 /// A run's own workspace in a repository: where its files are, the
@@ -537,33 +491,9 @@ pub trait RunWorkspace: Send + Sync {
     /// The paths the workspace's working copy holds in conflict.
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
 
-    /// A workspace named `name` for a sub-agent of this run, on this
-    /// run's newest commit; or why the run cannot spawn now, in the
-    /// VCS's words.
-    fn fork_child(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, Result<ChildWorkspace, String>>;
-
     /// Why the run's work cannot land, if it cannot: its end did not
     /// commit everything.
     fn unlandable(&self) -> HostFuture<'_, Option<String>>;
-
-    /// Keeps `run`'s commits since `base` under its head and closes the
-    /// workspace. Returns its changes, oldest first, by change id.
-    fn keep_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>>;
-
-    /// Drops `run`'s own changes since `base`, and closes it: its
-    /// workspace and head go.
-    fn drop_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// Snapshot capability offered to recursive inference by a repository.
     fn tree_source(&self) -> Option<Arc<dyn RepoTreeSource>> {
@@ -934,7 +864,7 @@ pub trait Repository: ShipVcs {
     /// A new run's workspace, ready for its agent.
     fn run_workspace(
         &self,
-        spec: RunSpec,
+        name: String,
     ) -> HostFuture<'_, anyhow::Result<Arc<dyn RunWorkspace>>>;
 
     /// The paths `workspace`'s working copy holds in conflict.

@@ -13,19 +13,6 @@ use serde_json::Value;
 
 use crate::services::Services;
 
-/// Where a run sits (ADR 0076): a chat of its project, or a sub-agent
-/// of one.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, minicbor::Encode, minicbor::Decode,
-)]
-#[cbor(index_only)]
-pub enum RunKind {
-    #[n(0)]
-    Chat,
-    #[n(1)]
-    SubAgent,
-}
-
 /// A repository's own id: given once, when heiko lists it, and kept when
 /// its folder moves. A plugin keys what it keeps for a repository on
 /// it.
@@ -395,17 +382,6 @@ impl TryFrom<String> for AgentName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExternalRun;
 
-/// What a plugin adds to every run's prompt
-/// ([`crate::HostHalf::prompt`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Prompt {
-    /// A part of the instructions, which every run shares (ADR 0022):
-    /// it must not depend on the run's kind.
-    pub instructions: Option<String>,
-    /// Text put before the run's first message, which may.
-    pub context: Option<String>,
-}
-
 /// What the repository's own commands start through, besides a run's:
 /// the launcher plugins give it, joined, and the directory its servers
 /// start in, the main workspace. The host puts it in
@@ -428,14 +404,13 @@ impl std::fmt::Debug for RepoLauncher {
 /// The run a plugin is built for.
 #[derive(Debug, Clone)]
 pub struct RunCtx {
-    pub kind: RunKind,
     /// The project the run belongs to, with all its repositories.
     pub project: ProjectCtx,
     /// The repositories the run works in as it is built, its home
     /// first. One it is allowed into later shows in its
     /// [`RunRepos`].
     pub repos: Vec<RepoCtx>,
-    /// The model the run (or sub-agent) runs on.
+    /// The model for this run.
     pub model: String,
     /// Semantic capability tier of `model`, when known.
     pub tier: Option<crate::provider::ModelTier>,

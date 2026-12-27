@@ -64,7 +64,7 @@ type ProjectEnv = {
 
 type RunEnv = {
 	id: string?,
-	kind: ("main" | "chat" | "sub_agent" | "app")?,
+	kind: ("chat" | "app")?,
 	-- The project's id.
 	project: string?,
 	-- In a run, the repositories it works in, its home first; in a hook

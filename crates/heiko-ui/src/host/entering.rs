@@ -10,7 +10,7 @@ use heiko_ui_plugin::{
     RunRepos,
     TurnHooks,
     registry::HostFuture,
-    vcs::{ChildWorkspace, RunWorkspace},
+    vcs::RunWorkspace,
 };
 
 use super::*;
@@ -124,31 +124,8 @@ impl RunWorkspace for ProjectWorkspace {
         self.inner.conflicts()
     }
 
-    fn fork_child(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, Result<ChildWorkspace, String>> {
-        self.inner.fork_child(name)
-    }
-
     fn unlandable(&self) -> HostFuture<'_, Option<String>> {
         self.inner.unlandable()
-    }
-
-    fn keep_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        self.inner.keep_work(run, base)
-    }
-
-    fn drop_work<'a>(
-        &'a self,
-        run: &'a RunId,
-        base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.inner.drop_work(run, base)
     }
 }
 
@@ -179,7 +156,6 @@ impl heiko_agent::launch::Launcher for MountedLauncher {
 pub(super) struct PlainWorkspace {
     name: String,
     dir: PathBuf,
-    runs_root: PathBuf,
     turns: TurnHooks,
 }
 
@@ -193,7 +169,6 @@ impl PlainWorkspace {
         Ok(Self {
             name,
             dir,
-            runs_root,
             turns: TurnHooks::default(),
         })
     }
@@ -233,39 +208,8 @@ impl RunWorkspace for PlainWorkspace {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn fork_child(
-        &self,
-        name: String,
-    ) -> HostFuture<'_, Result<ChildWorkspace, String>> {
-        let runs_root = self.runs_root.clone();
-        Box::pin(async move {
-            let child = PlainWorkspace::new(runs_root, name.clone())
-                .map_err(|error| error.to_string())?;
-            Ok(ChildWorkspace {
-                workspace: Arc::new(child),
-                base: String::new(),
-            })
-        })
-    }
-
     fn unlandable(&self) -> HostFuture<'_, Option<String>> {
         Box::pin(async { None })
-    }
-
-    fn keep_work<'a>(
-        &'a self,
-        _run: &'a RunId,
-        _base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn drop_work<'a>(
-        &'a self,
-        _run: &'a RunId,
-        _base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
     }
 }
 

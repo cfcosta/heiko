@@ -14,7 +14,6 @@ use crate::{
     RepoCtx,
     RunCtx,
     RunCx,
-    RunKind,
     Services,
     UiPlugin,
 };
@@ -119,10 +118,9 @@ pub fn project_ctx(id: &str, repos: &[&str]) -> crate::ProjectCtx {
 
 /// A run of `kind` in the repository `repo` at `/tmp/repo`, the one
 /// repository of the project `repo`, on `gpt-5.5`, with no services.
-pub fn run_ctx(kind: RunKind) -> RunCtx {
+pub fn run_ctx() -> RunCtx {
     let project = project_ctx("repo", &["repo"]);
     RunCtx {
-        kind,
         repos: project.repos.clone(),
         project,
         model: "gpt-5.5".into(),

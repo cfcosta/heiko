@@ -21,7 +21,7 @@ use heiko_agents::{
 };
 use heiko_testing::block_on_io;
 use heiko_tools::artifact_grant::ArtifactMetadata;
-use heiko_ui_plugin::{HostHalf, RepoCtx, RunCtx, RunKind, Services, Turn};
+use heiko_ui_plugin::{HostHalf, RepoCtx, RunCtx, Services, Turn};
 use serde_json::{Value, json};
 
 use crate::common::{self, MONDAY_EIGHT as NOW, SimpleHost};
@@ -222,7 +222,6 @@ fn only_an_agents_runs_have_its_tools() {
             workspaces: f.home.path().join("workspaces"),
         });
         RunCtx {
-            kind: RunKind::Chat,
             repos: project.repos.clone(),
             project,
             model: "gpt-6-luna".into(),

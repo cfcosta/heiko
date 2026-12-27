@@ -31,10 +31,7 @@ impl HostHalf for DirenvHost {
         run: &RunCtx,
         _settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if !host.installed()
-            || run.kind == heiko_ui_plugin::RunKind::SubAgent
-            || run.repos.is_empty()
-        {
+        if !host.installed() || run.repos.is_empty() {
             return Ok(Vec::new());
         }
         let home = run.home();
