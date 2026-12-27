@@ -6,7 +6,7 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -80,6 +80,16 @@ struct Stats {
     h2: AtomicUsize,
     requests: AtomicUsize,
     invalid: AtomicUsize,
+    used: AtomicUsize,
+    active: AtomicUsize,
+}
+
+struct Serving(Arc<Stats>);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub struct Peer {
@@ -104,6 +114,16 @@ impl Peer {
             self.stats.h2.load(Ordering::Relaxed),
             self.stats.requests.load(Ordering::Relaxed),
         )
+    }
+
+    /// Connections that received a request, including closed connections.
+    pub fn used(&self) -> usize {
+        self.stats.used.load(Ordering::Relaxed)
+    }
+
+    /// Server tasks still serving an established TLS connection.
+    pub fn active(&self) -> usize {
+        self.stats.active.load(Ordering::Relaxed)
     }
 
     pub async fn start(
@@ -172,10 +192,16 @@ impl Peer {
                     };
                     let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
                     counts.connections.fetch_add(1, Ordering::Relaxed);
+                    counts.active.fetch_add(1, Ordering::Relaxed);
+                    let _serving = Serving(counts.clone());
                     if h2 {
                         counts.h2.fetch_add(1, Ordering::Relaxed);
                     }
+                    let fresh = AtomicBool::new(true);
                     let service = service_fn(move |req: Request<Incoming>| {
+                        if fresh.swap(false, Ordering::Relaxed) {
+                            counts.used.fetch_add(1, Ordering::Relaxed);
+                        }
                         let (counts, expected, response) = (
                             counts.clone(),
                             expected.clone(),

@@ -143,6 +143,7 @@ async fn measure() {
     assert_eq!(h2, if mode == "http2" { handshakes } else { 0 });
     if mode == "once" {
         assert_eq!(handshakes, requests);
+        assert_eq!(peer.used(), requests);
     } else if mode == "http2" {
         assert_eq!(handshakes, 1);
     }
@@ -153,6 +154,7 @@ async fn measure() {
         samples::report(
             json!({"mode":mode, "runs":runs,"turns":turns,"payload":payload,"deltas":deltas,
         "handshakes":handshakes,"h2":h2,"requests":requests,
+        "connections_used":peer.used(), "connections_live_at_finish":peer.active(),
         "turns_per_second": (requests as f64 / wall).round() as u64,
         "wall_ns":elapsed.as_nanos(), "request_bytes":serde_json::to_vec(&*body).unwrap().len()}),
             &measurements

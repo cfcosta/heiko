@@ -1,5 +1,6 @@
 //! Drive real HTTP framing and inference parsing with a paused clock.
 
+mod churn;
 mod faults;
 
 use std::{io, sync::Mutex, time::Duration};
