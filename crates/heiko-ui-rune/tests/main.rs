@@ -384,14 +384,11 @@ fn steering_delivery_state_machine_property() {
                 3 => {
                     if let Some(pos) = target {
                         let (request, text, _) = pending.remove(pos);
-                        state.apply_run_event(
-                            &RunEvent::Steered {
-                                run: run.clone(),
-                                text: text.clone(),
-                                request: Some(request.clone()),
-                            },
-                            at,
-                        );
+                        state.apply_run_event(&RunEvent::Steered {
+                            run: run.clone(),
+                            text: text.clone(),
+                            request: Some(request.clone()),
+                        });
                         state.apply_host_update(
                             &HostUpdate::Steered {
                                 run: run.clone(),
@@ -419,26 +416,20 @@ fn steering_delivery_state_machine_property() {
                     }
                 }
                 5 => {
-                    state.apply_run_event(
-                        &RunEvent::RunEnd {
-                            run: run.clone(),
-                            stop: StopReason::Cancelled,
-                            cost: Default::default(),
-                        },
-                        at,
-                    );
+                    state.apply_run_event(&RunEvent::RunEnd {
+                        run: run.clone(),
+                        stop: StopReason::Cancelled,
+                        cost: Default::default(),
+                    });
                     for (_, _, status) in pending.iter_mut() {
                         if *status == Queued {
                             *status = Cancelled;
                         }
                     }
-                    state.apply_run_event(
-                        &RunEvent::RunStart {
-                            run: run.clone(),
-                            agent: "coder".into(),
-                        },
-                        at + 1,
-                    );
+                    state.apply_run_event(&RunEvent::RunStart {
+                        run: run.clone(),
+                        agent: "coder".into(),
+                    });
                 }
                 6 => {
                     if let Some(pos) = target
@@ -533,14 +524,11 @@ fn steering_messages_unread_at_stop_follow_the_host() {
         (run_id, state)
     };
     let end = |state: &mut RuneShellState, run: &AgentRunId, stop| {
-        state.apply_run_event(
-            &RunEvent::RunEnd {
-                run: run.clone(),
-                stop,
-                cost: 0.0,
-            },
-            3,
-        );
+        state.apply_run_event(&RunEvent::RunEnd {
+            run: run.clone(),
+            stop,
+            cost: 0.0,
+        });
     };
 
     // Cancelled before either identical message is read: the host drops

@@ -8,10 +8,7 @@ use heiko_crdt::dot::{HlcClock, ReplicaId};
 use heiko_ui_plugin::app::{Feed, Sink};
 #[cfg(test)]
 use heiko_ui_state::class_a::ClassAState;
-use heiko_ui_state::{
-    update::HostUpdate,
-    workspace::{RunFlows, Synced, WorkspaceEvent},
-};
+use heiko_ui_state::{update::HostUpdate, workspace::Synced};
 use serde::Deserialize;
 
 const DEFAULT_PHONES_PLUGIN: &str = "phones";
@@ -65,7 +62,6 @@ impl Default for ServeConfig {
 #[cfg(test)]
 struct HeadlessMirrorTarget<'a> {
     synced: &'a mut Synced,
-    flows: &'a mut RunFlows,
     hlc: &'a mut HlcClock,
     now: u64,
 }
@@ -78,7 +74,6 @@ impl MirrorTarget for HeadlessMirrorTarget<'_> {
 
     fn apply_class_a(&mut self, state: Box<ClassAState>) {
         let _ = self.synced.apply_update(
-            self.flows,
             self.hlc,
             self.now,
             &HostUpdate::ClassADelta(state),
@@ -91,7 +86,6 @@ impl MirrorTarget for HeadlessMirrorTarget<'_> {
 /// connected phones.
 pub struct HeadlessState {
     synced: Synced,
-    flows: RunFlows,
     hlc: HlcClock,
     clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     /// Shared mirror reactor owning phone view subscriptions and Class B
@@ -114,7 +108,6 @@ impl HeadlessState {
     pub(crate) fn empty(replica: ReplicaId) -> Self {
         Self {
             synced: Synced::default(),
-            flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
             clock: None,
             reactor: MirrorReactor::new(),
@@ -141,7 +134,6 @@ impl HeadlessState {
         let now = self.now();
         let feeds = self.reactor.apply_update(
             &mut self.synced,
-            &mut self.flows,
             &mut self.hlc,
             now,
             update,
@@ -152,14 +144,7 @@ impl HeadlessState {
     }
 
     pub fn apply_streamed(&mut self, event: &RunEvent) {
-        let now = self.now();
-        let feeds = self.reactor.apply_event(
-            &mut self.synced,
-            &mut self.flows,
-            &mut self.hlc,
-            now,
-            event,
-        );
+        let feeds = self.reactor.apply_event(&mut self.synced, event);
         for feed in feeds {
             self.send_feed(feed);
         }
@@ -182,7 +167,6 @@ impl HeadlessState {
         let now = self.now();
         let mut target = HeadlessMirrorTarget {
             synced: &mut self.synced,
-            flows: &mut self.flows,
             hlc: &mut self.hlc,
             now,
         };
@@ -215,41 +199,6 @@ fn now_nanos() -> u64 {
 struct ServeEffects;
 
 impl crate::host::FrontendEffects for ServeEffects {
-    fn on_steer(
-        &mut self,
-        host: &Arc<Host>,
-        workspace: &Arc<
-            std::sync::Mutex<
-                heiko_ui_state::workspace::headless::HeadlessWorkspace,
-            >,
-        >,
-        events_tx: &crate::host::HostEventsTx,
-        run: heiko_agent::tool::RunId,
-        text: String,
-    ) -> anyhow::Result<()> {
-        let exists = workspace
-            .lock()
-            .expect("headless workspace lock")
-            .synced
-            .runs
-            .iter()
-            .any(|r| r.id == run);
-        if exists {
-            let model = host.choice_of(&run);
-            events_tx.send(WorkspaceEvent::Say {
-                run,
-                text,
-                model,
-                images: Vec::new(),
-                request: None,
-                class_a: None,
-            });
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!("That chat landed or was dropped"))
-        }
-    }
-
     fn open_url(&mut self, url: String) {
         println!("heiko serve: open in browser: {url}");
     }
@@ -594,19 +543,10 @@ mod tests {
         headless
     }
 
-    /// Pinned (the parity model found it): the server took the first
-    /// queued message out as the run read any steer, so heiko's word of
-    /// a command's end, never queued, took the person's message out of
-    /// the queue phones are sent, while the run had not read it.
     #[test]
-    fn a_steer_read_leaves_the_queue_by_its_words() {
+    fn a_background_call_end_is_not_displayed_as_a_message() {
         let run = RunId("main".into());
         let mut headless = headless_with(&run);
-        headless.apply(&HostUpdate::Steered {
-            run: run.clone(),
-            text: "and the docs".into(),
-            request: None,
-        });
         headless.apply(&HostUpdate::CallEnded {
             run: run.clone(),
             ended: heiko_ui_plugin::LaterEnd {
@@ -620,7 +560,6 @@ mod tests {
             text: "Process 3 ended".into(),
             request: None,
         }));
-        assert_eq!(headless.synced().queued[&run], ["and the docs"]);
         let items = &headless.synced().runs[0].items;
         assert!(items.is_empty(), "heiko's word draws nothing: {items:?}");
     }
@@ -999,10 +938,6 @@ mod tests {
         }
 
         fn apply_streamed(&mut self, label: &str, event: RunEvent) {
-            use std::sync::atomic::Ordering;
-
-            let now =
-                self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
             self.headless_feeds.lock().unwrap().clear();
 
             self.headless.apply_streamed(&event);
@@ -1010,7 +945,6 @@ mod tests {
                 &mut self.ws,
                 &self.ws_mirror,
                 &event,
-                now,
             );
             self.ws_feeds = feeds
                 .into_iter()
@@ -1647,9 +1581,7 @@ mod tests {
             },
         );
         assert!(!h.is_closed(&r1));
-        assert_eq!(h.headless.synced().queued[&r1], ["queued steer"]);
 
-        // Resumed moves r1 to index 0, sets Planning, and clears prior queued steers.
         h.apply_update(
             "resume r1",
             HostUpdate::Resumed(Box::new(Resumption {
@@ -1663,7 +1595,6 @@ mod tests {
         );
         assert_eq!(h.headless.synced().runs[0].id, r1);
         assert_eq!(h.headless.synced().runs[0].status, RunStatus::Planning);
-        assert!(!h.headless.synced().queued.contains_key(&r1));
 
         // CRDT-closed run stays closed on Steered and a background turn.
         let mut delta = ClassAState::new();

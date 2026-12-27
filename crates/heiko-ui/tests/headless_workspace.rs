@@ -203,43 +203,28 @@ impl NavigationModel {
             .find(|r| r.id == run_id)
             .map(|r| (self.ws.unread(r), r.turn + 1))
             .unwrap();
-        self.ws.apply_streamed(
-            &RunEvent::RunStart {
-                run: run_id.clone(),
-                agent: "coder".into(),
-            },
-            self.clock,
-        );
-        self.ws.apply_streamed(
-            &RunEvent::TurnStart {
-                run: run_id.clone(),
-                turn: next_turn,
-            },
-            self.clock + 1,
-        );
-        self.ws.apply_streamed(
-            &RunEvent::TextDelta {
-                run: run_id.clone(),
-                delta: "new reply".into(),
-            },
-            self.clock + 2,
-        );
-        self.ws.apply_streamed(
-            &RunEvent::TurnEnd {
-                run: run_id.clone(),
-                turn: next_turn,
-                usage: Default::default(),
-            },
-            self.clock + 3,
-        );
-        self.ws.apply_streamed(
-            &RunEvent::RunEnd {
-                run: run_id.clone(),
-                stop: StopReason::Stop,
-                cost: 0.0,
-            },
-            self.clock + 4,
-        );
+        self.ws.apply_streamed(&RunEvent::RunStart {
+            run: run_id.clone(),
+            agent: "coder".into(),
+        });
+        self.ws.apply_streamed(&RunEvent::TurnStart {
+            run: run_id.clone(),
+            turn: next_turn,
+        });
+        self.ws.apply_streamed(&RunEvent::TextDelta {
+            run: run_id.clone(),
+            delta: "new reply".into(),
+        });
+        self.ws.apply_streamed(&RunEvent::TurnEnd {
+            run: run_id.clone(),
+            turn: next_turn,
+            usage: Default::default(),
+        });
+        self.ws.apply_streamed(&RunEvent::RunEnd {
+            run: run_id.clone(),
+            stop: StopReason::Stop,
+            cost: 0.0,
+        });
         self.clock += 5;
         let run = self.ws.synced.runs.iter().find(|r| r.id == run_id).unwrap();
         if self.route == Route::Run(run_id) {

@@ -740,7 +740,6 @@ pub fn apply_plugin_request(
         }
         Request::Steer { run, text } => {
             state.update_workspace(|ws| {
-                ws.steer(run.clone(), text.clone());
                 let model = default_model_for_ws(ws);
                 ((), vec![say_event(run, text, model)])
             });

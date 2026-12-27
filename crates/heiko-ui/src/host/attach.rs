@@ -120,27 +120,6 @@ pub trait FrontendEffects: Send + 'static {
     ) {
     }
 
-    /// Handles a plugin's [`HostOut::Steer`] request. Defaults to steering the
-    /// live [`HeadlessWorkspace`].
-    fn on_steer(
-        &mut self,
-        _host: &Arc<Host>,
-        workspace: &Arc<Mutex<HeadlessWorkspace>>,
-        _events_tx: &HostEventsTx,
-        run: RunId,
-        text: String,
-    ) -> anyhow::Result<()> {
-        let said = workspace
-            .lock()
-            .expect("headless workspace lock")
-            .steer(run, text);
-        if said {
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!("This session is closed"))
-        }
-    }
-
     fn open_url(&mut self, _url: String) {}
 }
 
@@ -247,22 +226,19 @@ pub fn drive_host_channels(
                             Err(_) => break,
                         }
                     }
-                    let now = now_wall().as_nanos();
                     {
                         let mut ws =
                             ws_bg.lock().expect("headless workspace lock");
                         for ev in &batch {
-                            publisher.apply_event(&mut ws, ev, now);
+                            publisher.apply_event(&mut ws, ev);
                         }
                     }
                     drop(guards);
                 }
                 HostOut::Streamed(ev) => {
-                    let now = now_wall().as_nanos();
                     publisher.apply_event(
                         &mut ws_bg.lock().expect("headless workspace lock"),
                         &ev,
-                        now,
                     );
                     effects.on_state_changed(&host_bg, &ws_bg);
                 }
@@ -277,12 +253,6 @@ pub fn drive_host_channels(
                         events_bg.send(event);
                     }
                     effects.on_state_changed(&host_bg, &ws_bg);
-                }
-                HostOut::Steer { run, text, done } => {
-                    let _ = done.send(
-                        effects
-                            .on_steer(&host_bg, &ws_bg, &events_bg, run, text),
-                    );
                 }
                 HostOut::OpenUrl(_) => {
                     unreachable!()
@@ -418,17 +388,11 @@ impl MirrorPublisher {
 
     /// Applies streamed `event` to `ws` and publishes it
     /// ([`apply_and_publish_event`]).
-    pub fn apply_event(
-        &self,
-        ws: &mut HeadlessWorkspace,
-        event: &RunEvent,
-        now: u64,
-    ) {
+    pub fn apply_event(&self, ws: &mut HeadlessWorkspace, event: &RunEvent) {
         let feeds = apply_and_publish_event(
             ws,
             &self.reactor.lock().expect("mirror reactor"),
             event,
-            now,
         );
         self.send(feeds);
     }
@@ -465,9 +429,8 @@ pub fn apply_and_publish_event(
     ws: &mut HeadlessWorkspace,
     reactor: &MirrorReactor,
     event: &RunEvent,
-    now: u64,
 ) -> Vec<Feed> {
-    let applied = ws.apply_streamed(event, now);
+    let applied = ws.apply_streamed(event);
     reactor.publish_event(event, applied.mirror_updates)
 }
 

@@ -1002,7 +1002,7 @@ impl RuneSession {
                     serde_json::from_value(args["event"].clone()).map_err(
                         |error| format!("invalid RunEvent: {error}"),
                     )?;
-                self.runner.state_mut().apply_run_event(&event, 0);
+                self.runner.state_mut().apply_run_event(&event);
                 self.settle();
                 Ok(Value::Null)
             }

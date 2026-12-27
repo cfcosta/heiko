@@ -26,7 +26,6 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     class_a::ClassAState,
     class_b::{ClassBMerkle, ClassBMerkleIndex, ClassBMerkleMetrics},
-    workspace::RunFlows,
 };
 use tokio::sync::mpsc;
 
@@ -492,12 +491,11 @@ impl MirrorReactor {
     pub fn apply_update(
         &mut self,
         synced: &mut Synced,
-        flows: &mut RunFlows,
         hlc: &mut HlcClock,
         now: u64,
         update: &HostUpdate,
     ) -> Vec<heiko_ui_plugin::app::Feed> {
-        let out = synced.apply_update(flows, hlc, now, update);
+        let out = synced.apply_update(hlc, now, update);
         self.publish_update(synced, update, out.mirror_updates)
     }
 
@@ -506,12 +504,12 @@ impl MirrorReactor {
     pub fn apply_event(
         &self,
         synced: &mut Synced,
-        flows: &mut RunFlows,
-        hlc: &mut HlcClock,
-        now: u64,
         event: &RunEvent,
     ) -> Vec<heiko_ui_plugin::app::Feed> {
-        let out = synced.apply_event(flows, hlc, now, event);
+        let out = synced.apply_event(
+            event,
+            heiko_ui_state::workspace::ReplicaRole::Computer,
+        );
         self.publish_event(event, out.mirror_updates)
     }
 

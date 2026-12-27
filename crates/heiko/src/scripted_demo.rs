@@ -160,7 +160,7 @@ impl ScriptedDemoHost {
                     state.apply_host_update(&update, now_nanos);
                 }
                 DemoEffect::RunEvent(event) => {
-                    state.apply_run_event(&event, now_nanos);
+                    state.apply_run_event(&event);
                 }
                 DemoEffect::Navigate(route) => {
                     state.navigate_workspace(route);

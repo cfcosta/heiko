@@ -28,9 +28,8 @@ use heiko_ui_plugin::{
 
 use super::{
     AddTo,
-    AppliedEvent,
+    AppliedUpdate,
     ClassAStamp,
-    RunFlows,
     SetupGoal,
     Synced,
     WorkspaceEvent,
@@ -290,9 +289,6 @@ pub struct HeadlessWorkspace {
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
     pub views: BTreeMap<ViewKey, Built>,
-    /// Each run's resume and steering flow, which [`crate::workspace::Synced`]'s reducers
-    /// move.
-    flows: RunFlows,
     /// This device's hybrid logical clock, for its Class A edits.
     hlc: HlcClock,
     route: Route,
@@ -375,7 +371,6 @@ impl HeadlessWorkspace {
             client_peer: None,
             synced: Synced::default(),
             views: BTreeMap::new(),
-            flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
             route: Route::inbox(),
             back_stack: Vec::new(),
@@ -463,7 +458,6 @@ impl HeadlessWorkspace {
         } = replica;
         self.hlc = hlc;
         self.synced = Synced::default();
-        self.flows = RunFlows::default();
         self.views = views;
         self.seen_replies.clear();
         self.open_projects.clear();
@@ -498,7 +492,6 @@ impl HeadlessWorkspace {
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
         self.synced = Synced::default();
-        self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
         self.seen_replies.clear();
@@ -854,13 +847,7 @@ impl HeadlessWorkspace {
             session.live_stream_mutated = true;
         }
         let known_runs = self.synced.runs.len();
-        let out = self.synced.apply_as(
-            role,
-            &mut self.flows,
-            &mut self.hlc,
-            now,
-            update,
-        );
+        let out = self.synced.apply_as(role, &mut self.hlc, now, update);
         let mut events = Vec::new();
         match update {
             HostUpdate::Setup(SetupUpdate::CloneForProject {
@@ -1318,14 +1305,8 @@ impl HeadlessWorkspace {
     }
 
     /// Applies a run's event streamed on the computer that runs it.
-    pub fn apply_streamed(
-        &mut self,
-        event: &RunEvent,
-        now: u64,
-    ) -> AppliedEvent {
-        let out =
-            self.synced
-                .apply_event(&mut self.flows, &mut self.hlc, now, event);
+    pub fn apply_streamed(&mut self, event: &RunEvent) -> AppliedUpdate {
+        let out = self.synced.apply_event(event, super::ReplicaRole::Computer);
         self.mark_open_seen();
         out
     }
@@ -1345,21 +1326,6 @@ impl HeadlessWorkspace {
     }
 
     // Navigation.
-
-    /// Opens a screen, remembering the current one for [`Self::go_back`];
-    /// the screen on show already is no change.
-    /// Records a steered user message on an open run.
-    pub fn steer(&mut self, run: RunId, text: String) -> bool {
-        let open = self
-            .synced
-            .runs
-            .iter()
-            .any(|r| r.id == run && !self.synced.closed.contains(&r.id));
-        if open {
-            self.flows.steer(run, text);
-        }
-        open
-    }
 
     /// Takes what the phone's pairing driver says. A pairing that finishes
     /// while a pairing step is open shows the computer it paired with.

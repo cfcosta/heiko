@@ -1,4 +1,4 @@
-//! Toolkit-free workspace state, events, CRDT replica reducer, turn flows,
+//! Toolkit-free workspace state, events, CRDT replica reducer,
 //! and [`headless::HeadlessWorkspace`].
 
 use heiko_agent::{event::RunEvent, tool::RunId};
@@ -12,14 +12,12 @@ use crate::{
     view::RunView,
 };
 
-pub mod flow;
 pub mod headless;
 pub mod replica;
 pub mod synced;
 
-pub use flow::RunFlows;
 pub use replica::{RemoteApplied, ReplicaOutcome};
-pub use synced::{AppliedEvent, AppliedUpdate, Replica, ReplicaRole, Synced};
+pub use synced::{AppliedUpdate, ReplicaRole, Synced};
 
 /// Whether `event` is a pure streaming token delta (`TextDelta`,
 /// `ThinkingDelta`, or `ToolCallDelta`) that does not alter run lifecycle,

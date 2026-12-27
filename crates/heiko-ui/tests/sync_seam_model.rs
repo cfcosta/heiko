@@ -75,7 +75,6 @@ use heiko_ui_state::{
     view::RunView,
     workspace::{
         ClassAStamp,
-        RunFlows,
         Synced,
         WorkspaceEvent,
         headless::HeadlessWorkspace,
@@ -114,7 +113,6 @@ impl Clock for VirtualClock {
 
 struct HostSyncedTarget<'a> {
     synced: &'a mut Synced,
-    flows: &'a mut RunFlows,
     hlc: &'a mut HlcClock,
     now: u64,
 }
@@ -126,7 +124,6 @@ impl MirrorTarget for HostSyncedTarget<'_> {
 
     fn apply_class_a(&mut self, state: Box<ClassAState>) {
         let _ = self.synced.apply_update(
-            self.flows,
             self.hlc,
             self.now,
             &HostUpdate::ClassADelta(state),
@@ -172,7 +169,6 @@ struct SyncSeamHarness {
     devices: Devices,
     mirror: MirrorReactor,
     host_synced: Synced,
-    host_flows: RunFlows,
     host_hlc: HlcClock,
     device_id: Option<String>,
 
@@ -222,7 +218,6 @@ impl SyncSeamHarness {
         let host_replica = ReplicaId::from_bytes([1; 16]);
         let phone_replica = ReplicaId::from_bytes([2; 16]);
         let mut host_synced = Synced::default();
-        let mut host_flows = RunFlows::default();
         let mut host_hlc = HlcClock::new(host_replica);
 
         // Seed 3 projects so Class A hide/show edits have real targets.
@@ -240,7 +235,6 @@ impl SyncSeamHarness {
             catalog.repos.push(repo);
         }
         let _ = host_synced.apply_update(
-            &mut host_flows,
             &mut host_hlc,
             1_000,
             &HostUpdate::catalog(catalog),
@@ -279,7 +273,6 @@ impl SyncSeamHarness {
             devices,
             mirror,
             host_synced,
-            host_flows,
             host_hlc,
             device_id: None,
             persisted_devices_cbor,
@@ -552,7 +545,6 @@ impl SyncSeamHarness {
     fn apply_host_update(&mut self, now: u64, update: &HostUpdate) {
         let feeds = self.mirror.apply_update(
             &mut self.host_synced,
-            &mut self.host_flows,
             &mut self.host_hlc,
             now,
             update,
@@ -711,7 +703,6 @@ impl SyncSeamHarness {
                 let now = self.tick_hlc();
                 let mut target = HostSyncedTarget {
                     synced: &mut self.host_synced,
-                    flows: &mut self.host_flows,
                     hlc: &mut self.host_hlc,
                     now,
                 };
@@ -1664,7 +1655,6 @@ fn sync_class_a_converges_both_directions_even_when_host_is_ahead() {
     let host_delta = h.host_synced.crdt.hide_project("proj-2", host_replica);
     let now = h.tick_hlc();
     let _ = h.host_synced.apply_update(
-        &mut h.host_flows,
         &mut h.host_hlc,
         now,
         &HostUpdate::ClassADelta(Box::new(host_delta)),

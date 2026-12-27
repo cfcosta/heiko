@@ -506,45 +506,9 @@ pub(super) fn handle_workspace_event(
             {
                 ctx.send_crdt_and_save(delta, true, false);
             }
-            let mut said = Prompt::new(&text).images(images);
-            said.request.clone_from(&request);
-            if !ctx
-                .host
-                .begin_or_queue_say(&run, said.clone(), model.clone())
-            {
-                ctx.confirm_now();
-                return;
-            }
-            let (job_run, job_said) = (run.clone(), said.clone());
-            let (goer, err_host, err_run) =
-                (ctx.host.clone(), ctx.host.clone(), run.clone());
-            ctx.spawn_job(
-                async move |host| host.steer(&job_run, job_said).await,
-                move |delivery, out| match delivery {
-                    Delivery::Steered => {
-                        goer.finish_starting_say(&run);
-                        send_update(
-                            out,
-                            HostUpdate::Steered {
-                                run,
-                                text,
-                                request: said.request,
-                            },
-                        );
-                    }
-                    Delivery::GoOn => {
-                        go_on(&goer, &run, &said, &model, Vec::new(), out);
-                    }
-                },
-                move |error, out| {
-                    reject_follow_ups(&err_host, &err_run, out, &error);
-                    if let Some(request) = request {
-                        finish_say(out, &err_run, Some(&request), Some(error));
-                    } else {
-                        send_alert(out, "Could not send the message", error);
-                    }
-                },
-            );
+            let mut prompt = Prompt::new(text).images(images);
+            prompt.request = request;
+            submit(ctx.host, run, Say::client(prompt, model), ctx.out);
         }
         WorkspaceEvent::ResumeCutOff { run } => ctx
             .confirm_job("Could not resume the run", async move |host| {

@@ -1655,8 +1655,12 @@ impl Host {
             let id = run.id();
             let first = run.events().next().await;
             if let Some(start @ RunEvent::RunStart { .. }) = first {
-                run_table.lock().expect("not poisoned").entry(&id).session =
-                    session;
+                {
+                    let mut table = run_table.lock().expect("not poisoned");
+                    let entry = table.entry(&id);
+                    entry.session = session;
+                    entry.follow_up.finish_starting();
+                }
                 // One FIFO orders the previous end, the accepted input and
                 // the new stream, including automatically resumed turns.
                 if let Some(resume) = resume {
@@ -1800,67 +1804,17 @@ impl Host {
         self.refuse_ended(run).await?;
         // A run whose end went by reads nothing more.
         self.settle(run).await;
-        // Only a run still working reads what it is steered with.
-        let control = self
-            .run_table()
-            .get(run)
-            .and_then(|e| e.turn.steerable())
-            .cloned();
-        let Some(control) = control else {
-            return Ok(Delivery::GoOn);
-        };
         self.keep_uploads(&prompt.images).await;
         let mut table = self.run_table();
-        table.entry(run).unread.push(prompt.clone());
+        let Some(entry) = table.get_mut(run) else {
+            return Ok(Delivery::GoOn);
+        };
+        let Some(control) = entry.turn.steerable() else {
+            return Ok(Delivery::GoOn);
+        };
+        entry.unread.push(prompt.clone());
         control.steer(prompt);
         Ok(Delivery::Steered)
-    }
-
-    /// Decides whether `WorkspaceEvent::Say` should execute immediately or
-    /// queue behind an in-flight resume/burst for `run`.
-    ///
-    /// Returns `true` if the caller should proceed with `steer`/`resume`, or
-    /// `false` if `(prompt, model)` was enqueued to run sequentially once the
-    /// active turn finishes.
-    pub(super) fn begin_or_queue_say(
-        &self,
-        run: &RunId,
-        prompt: Prompt,
-        model: ModelChoice,
-    ) -> bool {
-        let mut rt = self.run_table();
-        let entry = rt.entry(run);
-        let is_running = entry.turn.control().is_some();
-        entry.follow_up.begin_or_queue(is_running, prompt, model)
-    }
-
-    /// Marks the startup phase of a `Say`-initiated resume as finished.
-    pub(super) fn finish_starting_say(&self, run: &RunId) {
-        if let Some(entry) = self.run_table().get_mut(run) {
-            entry.follow_up.finish_starting();
-        }
-    }
-
-    /// Pops the next queued sequential follow-up for `run`, marking `run` as
-    /// starting again so any further burst messages queue behind it.
-    pub(super) fn take_next_follow_up(
-        &self,
-        run: &RunId,
-    ) -> Option<(Prompt, ModelChoice)> {
-        self.run_table().get_mut(run)?.follow_up.take_next()
-    }
-
-    /// Drops any pending follow-ups for `run` (e.g., on user cancellation or
-    /// resume failure).
-    pub(super) fn clear_follow_ups(&self, run: &RunId) -> Vec<Prompt> {
-        let mut dropped = Vec::new();
-        if let Some(entry) = self.run_table().get_mut(run) {
-            while let Some((prompt, _)) = entry.follow_up.take_next() {
-                dropped.push(prompt);
-            }
-            entry.follow_up.clear();
-        }
-        dropped
     }
 
     /// `run` read `text` it was steered with: the message, with its images.

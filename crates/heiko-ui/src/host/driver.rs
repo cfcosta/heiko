@@ -25,12 +25,6 @@ use events::handle_workspace_event;
 pub enum HostOut {
     Update(HostUpdate),
     Streamed(RunEvent),
-    /// A plugin asked to steer an active run (`conversations::Ask::Steer`).
-    Steer {
-        run: RunId,
-        text: String,
-        done: oneshot::Sender<anyhow::Result<()>>,
-    },
     /// A plugin asked to open a URL in the system browser (e.g., OAuth).
     OpenUrl(String),
 }
@@ -328,68 +322,141 @@ fn finish_say(
     }
 }
 
-fn reject_follow_ups(host: &Host, run: &RunId, out: &OutTx, error: &str) {
-    for prompt in host.clear_follow_ups(run) {
-        finish_say(out, run, prompt.request.as_deref(), Some(error.to_owned()));
+/// A submission and its one completion path travel together in the FIFO.
+pub(super) struct Say {
+    prompt: Prompt,
+    model: ModelChoice,
+    reply: Reply,
+}
+
+enum Reply {
+    Interface(Vec<String>),
+    Plugin(oneshot::Sender<anyhow::Result<()>>),
+}
+
+impl Say {
+    fn client(prompt: Prompt, model: ModelChoice) -> Self {
+        let ids = prompt.request.iter().cloned().collect();
+        Self {
+            prompt,
+            model,
+            reply: Reply::Interface(ids),
+        }
+    }
+
+    fn unread(prompts: Vec<Prompt>, model: ModelChoice) -> Self {
+        let ids = prompts.iter().filter_map(|p| p.request.clone()).collect();
+        Self {
+            prompt: joined(prompts),
+            model,
+            reply: Reply::Interface(ids),
+        }
     }
 }
 
-/// Goes on with `run`, a finished chat, on `prompt`: it shows first,
-/// so it comes before what the run does, and is taken back if the run
-/// cannot go on.
-fn go_on(
-    host: &Arc<Host>,
-    run: &RunId,
-    prompt: &Prompt,
-    model: &ModelChoice,
-    mut requests: Vec<String>,
-    out: &OutTx,
-) {
-    let (job_run, job_prompt, job_model) =
-        (run.clone(), prompt.clone(), model.clone());
-    let (run, failed_run) = (run.clone(), run.clone());
-    let finisher = host.clone();
-    requests.extend(prompt.request.iter().cloned());
-    let failed_requests = requests.clone();
-    let starting_out = out.clone();
-    spawn_host_job(
-        host,
-        out,
-        async move |host| {
-            host.resume(&job_run, job_prompt, &job_model).await?;
-            for request in requests {
-                finish_say(&starting_out, &job_run, Some(&request), None);
+impl Reply {
+    fn finish(
+        self,
+        run: &RunId,
+        out: &OutTx,
+        result: anyhow::Result<Delivery>,
+    ) {
+        match self {
+            Self::Plugin(tx) => {
+                let _ = tx.send(result.map(|_| ()));
             }
-            host.finish_starting_say(&job_run);
-            // A message opens a closed conversation again unless a newer
-            // `CloseRun` won in the Class A CRDT.
-            if host.crdt_state().is_closed(&job_run) != Some(true) {
-                let _ = host.set_closed(&job_run, false).await;
+            Self::Interface(ids) => {
+                // A live steer has a separate acknowledgement when read.
+                if matches!(result, Ok(Delivery::Steered)) {
+                    return;
+                }
+                let error = result.err().map(|e| format!("{e:#}"));
+                if ids.is_empty() {
+                    if let Some(error) = error {
+                        send_alert(out, "Could not send the message", error);
+                    }
+                } else {
+                    for id in ids {
+                        finish_say(out, run, Some(&id), error.clone());
+                    }
+                }
             }
-            Ok(host.starting_of(&job_run, &job_model).await)
-        },
-        move |starting, out| {
-            for (plugin, body) in starting {
-                let run = run.clone();
-                send_update(out, HostUpdate::PluginFold { run, plugin, body });
+        }
+    }
+}
+
+fn reject_follow_ups(host: &Host, run: &RunId, out: &OutTx, error: &str) {
+    let waiting = host.run_table().entry(run).follow_up.clear();
+    for say in waiting {
+        say.reply
+            .finish(run, out, Err(anyhow::anyhow!(error.to_owned())));
+    }
+}
+
+fn submit(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
+    let next = {
+        let mut table = host.run_table();
+        let entry = table.entry(&run);
+        entry
+            .follow_up
+            .begin_or_queue(entry.turn.steerable().is_some(), say)
+    };
+    if let Some(say) = next {
+        deliver(host, run, say, out);
+    }
+}
+
+fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
+    let Say {
+        prompt,
+        model,
+        reply,
+    } = say;
+    let job_run = run.clone();
+    let sender = out.clone();
+    let job = host.job();
+    let delivery = host.spawn(async move |host| {
+        let where_to = host.steer(&job_run, prompt.clone()).await?;
+        match where_to {
+            Delivery::Steered => {
+                send_update(
+                    &sender,
+                    HostUpdate::Steered {
+                        run: job_run,
+                        text: prompt.text,
+                        request: prompt.request,
+                    },
+                );
             }
-        },
-        move |error, out| {
-            reject_follow_ups(&finisher, &failed_run, out, &error);
-            if failed_requests.is_empty() {
-                send_alert(out, "Could not go on with the run", error);
-            } else {
-                for request in failed_requests {
-                    finish_say(
-                        out,
-                        &failed_run,
-                        Some(&request),
-                        Some(error.clone()),
+            Delivery::GoOn => {
+                host.resume(&job_run, prompt, &model).await?;
+                if host.crdt_state().is_closed(&job_run) != Some(true) {
+                    let _ = host.set_closed(&job_run, false).await;
+                }
+                for (plugin, body) in host.starting_of(&job_run, &model).await {
+                    send_update(
+                        &sender,
+                        HostUpdate::PluginFold {
+                            run: job_run.clone(),
+                            plugin,
+                            body,
+                        },
                     );
                 }
             }
-        },
-    );
+        }
+        Ok::<_, anyhow::Error>(where_to)
+    });
+    let receiver = host.clone();
+    let out = out.clone();
+    host.runtime.spawn(async move {
+        let result = delivery.await.unwrap_or_else(|error| Err(error.into()));
+        if let Err(error) = &result {
+            reject_follow_ups(&receiver, &run, &out, &format!("{error:#}"));
+        }
+        reply.finish(&run, &out, result);
+        drop(job);
+    });
 }
 
 /// Has what fills the `heiko.title` slot write `run`'s title from
@@ -576,7 +643,17 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
             start_for_plugin(host, repo, text, issue, Answer::new(done), out);
         }
         conversations::Ask::Steer { run, text, done } => {
-            let _ = out.send(HostOut::Steer { run, text, done });
+            let model = host.choice_of(&run);
+            submit(
+                host,
+                run,
+                Say {
+                    prompt: Prompt::new(text),
+                    model,
+                    reply: Reply::Plugin(done),
+                },
+                out,
+            );
         }
     }
 }
@@ -1244,19 +1321,9 @@ impl Host {
                                 cancelled_steers = Some((run.clone(), unread));
                                 None
                             } else if !unread.is_empty() {
-                                let requests = unread.iter().filter_map(|prompt| prompt.request.clone()).collect();
-                                Some((
-                                    run.clone(),
-                                    joined(unread),
-                                    host_ref.choice_of(run),
-                                    requests,
-                                ))
+                                Some((run.clone(),Say::unread(unread,host_ref.choice_of(run))))
                             } else {
-                                host_ref.take_next_follow_up(run).map(
-                                    |(prompt, model)| {
-                                        (run.clone(), prompt, model, Vec::new())
-                                    },
-                                )
+                                host_ref.run_table().entry(run).follow_up.take_next().map(|say| (run.clone(),say))
                             }
                         }
                         _ => None,
@@ -1275,8 +1342,8 @@ impl Host {
                     if let Some(stopped) = stopped {
                         send_update(&out, HostUpdate::Stopped(stopped));
                     }
-                    if let Some((run, text, model, requests)) = unread {
-                        go_on(&host_ref, &run, &text, &model, requests, &out);
+                    if let Some((run,say)) = unread {
+                        deliver(&host_ref,run,say,&out);
                     }
                     if let Some((run, unread)) = cancelled_steers {
                         for prompt in unread {

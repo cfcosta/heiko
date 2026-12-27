@@ -955,7 +955,6 @@ mod tests {
             "agent",
             "model",
         ));
-        let mut flows = crate::workspace::RunFlows::default();
         let mut hlc = heiko_crdt::dot::HlcClock::new(replica(5));
 
         let updates_count =
@@ -999,12 +998,7 @@ mod tests {
                 },
             };
             let before = synced.clone();
-            synced.apply_update(
-                &mut flows,
-                &mut hlc,
-                1_000 + i as u64,
-                &update,
-            );
+            synced.apply_update(&mut hlc, 1_000 + i as u64, &update);
             if synced != before {
                 assert!(
                     persists_replica(&update),

@@ -729,16 +729,8 @@ fn apply_host_out(
             true
         }
         HostOut::Streamed(event) => {
-            let derived = state.apply_run_event(&event, now);
+            let derived = state.apply_run_event(&event);
             publisher.event(&event, derived);
-            true
-        }
-        HostOut::Steer { run, text, done } => {
-            state.update_workspace(|ws| {
-                ws.steer(run, text);
-                ((), Vec::new())
-            });
-            let _ = done.send(Ok(()));
             true
         }
         HostOut::OpenUrl(_) => unreachable!(),

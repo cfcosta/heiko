@@ -31,7 +31,7 @@ use crate::{
     class_a::ClassAState,
     pull_request::PullRequest,
     update::HostUpdate,
-    view::{Item, RunStatus, RunView},
+    view::{Item, RunView},
     workspace::Synced,
 };
 
@@ -122,8 +122,6 @@ fn encode_run_item_leaf(item: &Item) -> Vec<u8> {
 
 const KEY_CATALOG: &[u8] = b"catalog";
 const KEY_RUN_ORDER: &[u8] = b"run_order";
-const KEY_QUEUED: &[u8] = b"queued";
-const KEY_RESUMING: &[u8] = b"resuming";
 const KEY_CLOSED: &[u8] = b"closed";
 const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
@@ -221,12 +219,6 @@ impl ClassBMerkle {
         let run_order: Vec<&RunId> =
             phone_synced.runs.iter().map(|r| &r.id).collect();
         insert_cbor(&mut catalog, KEY_RUN_ORDER, &run_order);
-        let queued: BTreeMap<&RunId, &Vec<String>> =
-            phone_synced.queued.iter().collect();
-        insert_cbor(&mut catalog, KEY_QUEUED, &queued);
-        let resuming: BTreeMap<&RunId, &RunStatus> =
-            phone_synced.resuming.iter().collect();
-        insert_cbor(&mut catalog, KEY_RESUMING, &resuming);
         let closed: BTreeSet<&RunId> = phone_synced.closed.iter().collect();
         insert_cbor(&mut catalog, KEY_CLOSED, &closed);
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
@@ -262,10 +254,6 @@ impl ClassBMerkle {
         let catalog: Catalog = decode_or_default(&self.catalog, KEY_CATALOG)?;
         let run_order: Vec<RunId> =
             decode_or_default(&self.catalog, KEY_RUN_ORDER)?;
-        let queued: BTreeMap<RunId, Vec<String>> =
-            decode_or_default(&self.catalog, KEY_QUEUED)?;
-        let resuming: BTreeMap<RunId, RunStatus> =
-            decode_or_default(&self.catalog, KEY_RESUMING)?;
         let closed: BTreeSet<RunId> =
             decode_or_default(&self.catalog, KEY_CLOSED)?;
         let pull_requests: BTreeMap<RunId, PullRequest> =
@@ -348,8 +336,6 @@ impl ClassBMerkle {
         Ok(Synced {
             runs,
             catalog,
-            queued: queued.into_iter().collect::<HashMap<_, _>>(),
-            resuming: resuming.into_iter().collect::<HashMap<_, _>>(),
             closed: closed.into_iter().collect::<HashSet<_>>(),
             pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
             query_result,
@@ -557,8 +543,6 @@ struct RetainedGeneration {
 struct CachedCatalogFields {
     raw_catalog: Catalog,
     run_order: Vec<RunId>,
-    queued: BTreeMap<RunId, Vec<String>>,
-    resuming: BTreeMap<RunId, RunStatus>,
     closed: BTreeSet<RunId>,
     pull_requests: BTreeMap<RunId, PullRequest>,
     query_result: Option<Result<heiko_store::Table, String>>,
@@ -629,16 +613,6 @@ impl ClassBMerkleIndex {
         // 1. Incremental `catalog` domain update.
         let run_order: Vec<RunId> =
             synced.runs.iter().map(|r| r.id.clone()).collect();
-        let queued: BTreeMap<RunId, Vec<String>> = synced
-            .queued
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let resuming: BTreeMap<RunId, RunStatus> = synced
-            .resuming
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
         let closed: BTreeSet<RunId> = synced.closed.iter().cloned().collect();
         let pull_requests: BTreeMap<RunId, PullRequest> = synced
             .pull_requests
@@ -659,18 +633,6 @@ impl ClassBMerkleIndex {
                 insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
                 self.metrics.catalog_fields_encoded += 1;
                 prev.run_order = run_order;
-                changed = true;
-            }
-            if prev.queued != queued {
-                insert_cbor(&mut self.catalog, KEY_QUEUED, &queued);
-                self.metrics.catalog_fields_encoded += 1;
-                prev.queued = queued;
-                changed = true;
-            }
-            if prev.resuming != resuming {
-                insert_cbor(&mut self.catalog, KEY_RESUMING, &resuming);
-                self.metrics.catalog_fields_encoded += 1;
-                prev.resuming = resuming;
                 changed = true;
             }
             if prev.closed != closed {
@@ -712,8 +674,6 @@ impl ClassBMerkleIndex {
             stripped_catalog.strip_for_phones();
             insert_cbor(&mut self.catalog, KEY_CATALOG, &stripped_catalog);
             insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
-            insert_cbor(&mut self.catalog, KEY_QUEUED, &queued);
-            insert_cbor(&mut self.catalog, KEY_RESUMING, &resuming);
             insert_cbor(&mut self.catalog, KEY_CLOSED, &closed);
             insert_cbor(&mut self.catalog, KEY_PULL_REQUESTS, &pull_requests);
             insert_cbor(
@@ -728,8 +688,6 @@ impl ClassBMerkleIndex {
             self.cached_catalog = Some(CachedCatalogFields {
                 raw_catalog: synced.catalog.clone(),
                 run_order,
-                queued,
-                resuming,
                 closed,
                 pull_requests,
                 query_result: synced.query_result.clone(),

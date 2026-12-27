@@ -2201,3 +2201,40 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
     );
     finish_run(&host, &mut events, &id);
 }
+
+/// The plugin service must deliver messages even when nobody drains the UI.
+#[test]
+fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("seed"))
+        .turn(|t| t.delay(Duration::from_millis(600)).text("working"))
+        .turn(|t| t.text("done"));
+    let (host, mut events) = host(model.clone());
+    let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
+    host.take_unshown(&id);
+    let (host, channels) = host.drive(events);
+    let service = host.conversations();
+    host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            service.steer(&id.0, "idle input".into()).await.unwrap();
+            assert!(service.running(&id.0));
+            service.steer(&id.0, "live input".into()).await.unwrap();
+            assert!(
+                service.steer("missing", "refuse me".into()).await.is_err()
+            );
+        })
+        .await
+        .expect("steering waited for the frontend");
+    });
+    wait_until_done(&host, &id);
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let last =
+        serde_json::to_string(&requests.last().unwrap().transcript).unwrap();
+    for text in ["idle input", "live input"] {
+        assert_eq!(last.matches(text).count(), 1, "{text}");
+    }
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}

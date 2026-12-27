@@ -8,7 +8,7 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
 use serde::{Deserialize, Serialize};
 
-use super::{RunFlows, inherited_items, is_streaming_delta};
+use super::inherited_items;
 use crate::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
@@ -41,20 +41,6 @@ pub struct AppliedUpdate {
     pub runs_shape_changed: bool,
 }
 
-/// Follow-up messages and structural change metadata produced by
-/// [`Synced::apply_event`].
-#[derive(Debug, Default)]
-pub struct AppliedEvent {
-    /// Derived [`HostUpdate`]s (`PluginFolded`) to broadcast to
-    /// mirrored phones after the streamed event.
-    pub mirror_updates: Vec<HostUpdate>,
-    /// Whether `event` was a pure streaming delta (`TextDelta`, `ThinkingDelta`,
-    /// `ToolCallDelta`).
-    pub is_streaming_delta: bool,
-    /// Whether the structural run list or closed set changed.
-    pub runs_shape_changed: bool,
-}
-
 /// The part of a [`Workspace`] the host's updates decide. Two
 /// interfaces of one heiko that have had the same updates are equal here.
 #[derive(
@@ -72,10 +58,6 @@ pub struct Synced {
     pub runs: Vec<RunView>,
     #[n(1)]
     pub catalog: Catalog,
-    #[n(2)]
-    pub queued: HashMap<RunId, Vec<String>>,
-    #[n(3)]
-    pub resuming: HashMap<RunId, RunStatus>,
     #[n(4)]
     pub closed: HashSet<RunId>,
     #[n(7)]
@@ -91,112 +73,24 @@ pub struct Synced {
 }
 
 impl Synced {
-    /// Authoritative toolkit-free [`HostUpdate`] reducer over [`Synced`],
-    /// [`RunFlows`], and [`HlcClock`] for [`ReplicaRole::Computer`] (such as
-    /// `heiko serve`).
     pub fn apply_update(
         &mut self,
-        flows: &mut RunFlows,
         hlc: &mut HlcClock,
         now: u64,
         update: &HostUpdate,
     ) -> AppliedUpdate {
-        self.apply_as(ReplicaRole::Computer, flows, hlc, now, update)
+        self.apply_as(ReplicaRole::Computer, hlc, now, update)
     }
 
-    pub(super) fn apply_as(
-        &mut self,
-        role: ReplicaRole,
-        flows: &mut RunFlows,
-        hlc: &mut HlcClock,
-        now: u64,
-        update: &HostUpdate,
-    ) -> AppliedUpdate {
-        let is_streaming_delta = matches!(
-            update,
-            HostUpdate::Event(event) if is_streaming_delta(event)
-        );
-        let out = Replica {
-            runs: &mut self.runs,
-            catalog: &mut self.catalog,
-            flows,
-            closed: &mut self.closed,
-            pull_requests: &mut self.pull_requests,
-            query_result: &mut self.query_result,
-            ui_state: &mut self.ui_state,
-            crdt: &mut self.crdt,
-            hlc,
-            now,
-            role,
-        }
-        .apply_update(update);
-        if !is_streaming_delta {
-            let (queued, resuming) = flows.to_synced_maps();
-            self.queued = queued;
-            self.resuming = resuming;
-        }
-        out
-    }
-
-    /// Authoritative toolkit-free [`RunEvent`] reducer over [`Synced`],
-    /// [`RunFlows`], and [`HlcClock`] for [`ReplicaRole::Computer`] (such as
-    /// `heiko serve`).
-    pub fn apply_event(
-        &mut self,
-        flows: &mut RunFlows,
-        hlc: &mut HlcClock,
-        now: u64,
-        event: &RunEvent,
-    ) -> AppliedEvent {
-        let out = Replica {
-            runs: &mut self.runs,
-            catalog: &mut self.catalog,
-            flows,
-            closed: &mut self.closed,
-            pull_requests: &mut self.pull_requests,
-            query_result: &mut self.query_result,
-            ui_state: &mut self.ui_state,
-            crdt: &mut self.crdt,
-            hlc,
-            now,
-            role: ReplicaRole::Computer,
-        }
-        .apply_event(event);
-        if !out.is_streaming_delta {
-            let (queued, resuming) = flows.to_synced_maps();
-            self.queued = queued;
-            self.resuming = resuming;
-        }
-        out
-    }
-}
-
-/// Borrowed, toolkit-free view over the replicated core shared by [`super::headless::HeadlessWorkspace`]
-/// and [`Synced`].
-pub struct Replica<'a> {
-    pub runs: &'a mut Vec<RunView>,
-    pub catalog: &'a mut Catalog,
-    pub flows: &'a mut RunFlows,
-    pub closed: &'a mut HashSet<RunId>,
-    pub pull_requests: &'a mut HashMap<RunId, PullRequest>,
-    pub query_result: &'a mut Option<Result<heiko_store::Table, String>>,
-    pub ui_state: &'a mut heiko_ui_plugin::UiState,
-    pub crdt: &'a mut ClassAState,
-    pub hlc: &'a mut HlcClock,
-    pub now: u64,
-    pub role: ReplicaRole,
-}
-
-impl Replica<'_> {
-    pub fn project_class_a(&mut self) {
-        self.crdt.project_ui(self.ui_state);
-        self.crdt.project_closed(self.closed);
-        self.crdt.project_hidden(self.catalog);
+    fn project_class_a(&mut self) {
+        self.crdt.project_ui(&mut self.ui_state);
+        self.crdt.project_closed(&mut self.closed);
+        self.crdt.project_hidden(&mut self.catalog);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
     }
 
-    pub fn push_run(&mut self, mut run: RunView) {
+    fn push_run(&mut self, mut run: RunView) {
         if let Origin::Fork { from, turn } = &run.origin
             && let Some(parent) = self.runs.iter().find(|r| &r.id == from)
             && !run.items.iter().any(
@@ -220,7 +114,7 @@ impl Replica<'_> {
         self.runs.insert(0, run);
     }
 
-    pub fn add_history(&mut self, runs: Vec<RunView>) {
+    fn add_history(&mut self, runs: Vec<RunView>) {
         for run in runs {
             if !self.runs.iter().any(|r| r.id == run.id) {
                 self.runs.push(run);
@@ -228,27 +122,25 @@ impl Replica<'_> {
         }
     }
 
-    pub fn set_catalog(&mut self, catalog: Catalog) {
+    fn set_catalog(&mut self, catalog: Catalog) {
         self.closed.extend(catalog.closed_runs.iter().cloned());
         crate::plugins::know(&catalog.plugins);
-        *self.catalog = catalog;
+        self.catalog = catalog;
         self.catalog.settle_projects();
         self.project_class_a();
     }
 
-    pub fn replace_runs(&mut self, runs: Vec<RunView>) {
-        *self.runs = runs;
+    fn replace_runs(&mut self, runs: Vec<RunView>) {
+        self.runs = runs;
         let live: HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();
         self.pull_requests.retain(|id, _| live.contains(id));
     }
 
-    pub fn restore(&mut self, synced: Synced) {
+    fn restore(&mut self, hlc: &mut HlcClock, now: u64, synced: Synced) {
         let Synced {
             runs,
             catalog,
-            queued,
-            resuming,
             closed,
             pull_requests,
             query_result,
@@ -256,28 +148,28 @@ impl Replica<'_> {
             crdt,
         } = synced;
         if let Some(max) = crdt.max_hlc() {
-            self.hlc.receive(max, self.now);
+            hlc.receive(max, now);
         }
         self.crdt.join(crdt);
         crate::plugins::know(&catalog.plugins);
-        *self.catalog = catalog;
+        self.catalog = catalog;
         self.catalog.settle_projects();
-        *self.flows = RunFlows::from_synced_maps(queued, resuming);
-        *self.closed = closed;
-        *self.pull_requests = pull_requests;
-        *self.query_result = query_result;
-        *self.ui_state = ui_state;
+        self.closed = closed;
+        self.pull_requests = pull_requests;
+        self.query_result = query_result;
+        self.ui_state = ui_state;
         self.project_class_a();
         self.replace_runs(runs);
     }
 
-    pub fn add_repo(
+    fn add_repo(
         &mut self,
+        role: ReplicaRole,
         project: Project,
         repo: Repo,
     ) -> Option<ClassAState> {
         let id = project.id.clone();
-        let delta = if !project.hidden && self.role == ReplicaRole::Computer {
+        let delta = if !project.hidden && role == ReplicaRole::Computer {
             Some(self.crdt.show_project(id.as_str()))
         } else {
             None
@@ -306,7 +198,6 @@ impl Replica<'_> {
         if self.crdt.is_closed(run) != Some(true) {
             self.closed.remove(run);
         }
-        self.flows.run_ended(run);
         match &resume.input {
             Input::Person { prompt, pictures } => {
                 view.push_user(prompt.clone());
@@ -324,14 +215,7 @@ impl Replica<'_> {
         true
     }
 
-    pub fn steer(&mut self, run: RunId, text: String) -> bool {
-        let reopened =
-            self.crdt.is_closed(&run) != Some(true) && self.closed.remove(&run);
-        self.flows.steer(run, text);
-        reopened
-    }
-
-    pub fn retitle(&mut self, run: &RunId, title: &str) {
+    fn retitle(&mut self, run: &RunId, title: &str) {
         for view in self.runs.iter_mut() {
             if &view.id == run {
                 view.title = title.to_owned();
@@ -344,15 +228,11 @@ impl Replica<'_> {
         }
     }
 
-    pub fn set_pull_request(&mut self, run: &RunId, pr: PullRequest) {
+    fn set_pull_request(&mut self, run: &RunId, pr: PullRequest) {
         self.pull_requests.insert(run.clone(), pr);
     }
 
-    pub fn set_pull_request_state(
-        &mut self,
-        run: &RunId,
-        state: PrState,
-    ) -> bool {
+    fn set_pull_request_state(&mut self, run: &RunId, state: PrState) -> bool {
         if let Some(pr) = self.pull_requests.get_mut(run) {
             pr.state = state;
             true
@@ -361,7 +241,7 @@ impl Replica<'_> {
         }
     }
 
-    pub fn set_pull_request_merged(&mut self, run: &RunId, prs: usize) {
+    fn set_pull_request_merged(&mut self, run: &RunId, prs: usize) {
         if let Some(pr) = self.pull_requests.get_mut(run) {
             if let Some((number, url)) = pr.state.number_and_url() {
                 let url = url.to_owned();
@@ -379,21 +259,20 @@ impl Replica<'_> {
         }
     }
 
-    pub fn set_query_result(
-        &mut self,
-        result: Result<heiko_store::Table, String>,
-    ) {
-        *self.query_result = Some(result);
+    fn set_query_result(&mut self, result: Result<heiko_store::Table, String>) {
+        self.query_result = Some(result);
     }
 
-    pub fn apply_update(&mut self, update: &HostUpdate) -> AppliedUpdate {
+    pub(super) fn apply_as(
+        &mut self,
+        role: ReplicaRole,
+        hlc: &mut HlcClock,
+        now: u64,
+        update: &HostUpdate,
+    ) -> AppliedUpdate {
         let mut out = AppliedUpdate::default();
         match update {
-            HostUpdate::Event(event) => {
-                let ev_out = self.apply_event(event);
-                out.mirror_updates = ev_out.mirror_updates;
-                out.runs_shape_changed = ev_out.runs_shape_changed;
-            }
+            HostUpdate::Event(event) => return self.apply_event(event, role),
             HostUpdate::Reasoned {
                 run,
                 secs,
@@ -446,10 +325,9 @@ impl Replica<'_> {
                     view.call_ended(ended, text.clone());
                 }
             }
-            HostUpdate::Steered { run, text, .. } => {
-                if self.steer(run.clone(), text.clone()) {
-                    out.runs_shape_changed = true;
-                }
+            HostUpdate::Steered { run, .. } => {
+                out.runs_shape_changed = self.crdt.is_closed(run) != Some(true)
+                    && self.closed.remove(run);
             }
             HostUpdate::Pictures { run, pictures } => {
                 if let Some(view) =
@@ -460,7 +338,7 @@ impl Replica<'_> {
             }
             HostUpdate::PluginRecord { run, plugin, body }
             | HostUpdate::PluginFold { run, plugin, body } => {
-                if self.role == ReplicaRole::Computer
+                if role == ReplicaRole::Computer
                     && let Some(view) =
                         self.runs.iter_mut().find(|view| &view.id == run)
                     && let Some((state, effects)) =
@@ -480,7 +358,7 @@ impl Replica<'_> {
                 state,
                 effects,
             } => {
-                if self.role == ReplicaRole::Phone
+                if role == ReplicaRole::Phone
                     && let Some(view) =
                         self.runs.iter_mut().find(|view| &view.id == run)
                 {
@@ -492,26 +370,26 @@ impl Replica<'_> {
             }
             HostUpdate::Repo { project, repo } => {
                 if let Some(delta) =
-                    self.add_repo(project.clone(), (**repo).clone())
+                    self.add_repo(role, project.clone(), (**repo).clone())
                 {
                     out.mirror_updates
                         .push(HostUpdate::ClassADelta(Box::new(delta)));
                 }
             }
             HostUpdate::Snapshot(synced) => {
-                self.restore((**synced).clone());
+                self.restore(hlc, now, (**synced).clone());
                 out.runs_shape_changed = true;
             }
             HostUpdate::Ui(event) => {
                 self.ui_state.apply(event);
             }
             HostUpdate::UiState(state) => {
-                *self.ui_state = state.clone();
+                self.ui_state = state.clone();
                 self.project_class_a();
             }
             HostUpdate::ClassADelta(delta) => {
                 if let Some(max) = delta.max_hlc() {
-                    self.hlc.receive(max, self.now);
+                    hlc.receive(max, now);
                 }
                 out.runs_shape_changed = !delta.closed.is_empty();
                 self.crdt.join((**delta).clone());
@@ -538,9 +416,12 @@ impl Replica<'_> {
         out
     }
 
-    pub fn apply_event(&mut self, event: &RunEvent) -> AppliedEvent {
-        let mut out = AppliedEvent {
-            is_streaming_delta: is_streaming_delta(event),
+    pub fn apply_event(
+        &mut self,
+        event: &RunEvent,
+        role: ReplicaRole,
+    ) -> AppliedUpdate {
+        let mut out = AppliedUpdate {
             runs_shape_changed: matches!(
                 event,
                 RunEvent::RunStart { .. }
@@ -550,8 +431,8 @@ impl Replica<'_> {
             ..Default::default()
         };
         if let Some(view) = self.runs.iter_mut().find(|v| &v.id == event.run())
-            && let Some((plugin, state, effects)) = view
-                .apply_with_plugins(event, self.role == ReplicaRole::Computer)
+            && let Some((plugin, state, effects)) =
+                view.apply_with_plugins(event, role == ReplicaRole::Computer)
         {
             out.mirror_updates.push(HostUpdate::PluginFolded {
                 run: view.id.clone(),
@@ -559,16 +440,6 @@ impl Replica<'_> {
                 state,
                 effects,
             });
-        }
-        match event {
-            RunEvent::RunEnd { run, .. } => self.flows.run_ended(run),
-            RunEvent::Steered { run, text, .. } => {
-                self.flows.steered(run, text);
-            }
-            RunEvent::RunStart { run, .. } => {
-                self.flows.run_started(run);
-            }
-            _ => {}
         }
         out
     }
