@@ -257,15 +257,17 @@ impl Runner {
     ) -> Result<Turns, StoreError> {
         let started = Instant::now();
         let mut own = Usage::default();
-        let deadline = self.limits.deadline(started);
-        if self.warmup && !deadline.is_some_and(|at| at <= Instant::now()) {
+        if let Some(budget) =
+            self.warmup.then(|| self.inference_budget(started))
+            && !budget.expired()
+        {
             // A failed warm-up costs only its request: the first turn
             // then goes in full.
-            let warm_up = self.session.warm_up((self.clock)());
+            let warm_up = self.session.warm_up_with((self.clock)(), &budget);
             tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => {}
-                _ = respond::expire(deadline) => {}
+                _ = respond::expire(budget.deadline()) => {}
                 result = warm_up => {
                     if let Ok(usage) = result {
                         own += &usage;

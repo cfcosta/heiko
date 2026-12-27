@@ -359,3 +359,113 @@ fn the_run_deadline_interrupts_silence_text_and_uncommitted_tools() {
         });
     }
 }
+
+#[test]
+fn warmup_and_backoff_receive_the_same_absolute_inference_deadline() {
+    use std::sync::{Arc, Mutex};
+
+    use futures_util::{FutureExt, future::BoxFuture};
+    use heiko_ai::{
+        llm::{
+            EventStream,
+            Llm,
+            LlmError,
+            LlmSession,
+            ReasoningEffort,
+            Settings,
+        },
+        message::{Timestamp, Usage},
+        retry::AttemptBudget,
+    };
+
+    #[derive(Default)]
+    struct Log {
+        attempts: Mutex<Vec<(bool, u32, Option<Instant>)>>,
+    }
+
+    struct Observed(Arc<Log>, Box<dyn LlmSession>);
+
+    struct Provider(Arc<Log>);
+    impl Llm for Provider {
+        fn open(
+            &self,
+            settings: Settings,
+        ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+            let log = self.0.clone();
+            async move {
+                let model = ScriptedModel::new()
+                    .turn(|t| t.fails_before_start())
+                    .turn(|t| t.text("ok"));
+                Ok(Box::new(Observed(log, model.open(settings).await?))
+                    as Box<dyn LlmSession>)
+            }
+            .boxed()
+        }
+    }
+    impl LlmSession for Observed {
+        fn settings(&self) -> &Settings {
+            self.1.settings()
+        }
+        fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
+            self.1.set_reasoning(effort);
+        }
+        fn respond(&mut self, _: &[Message], _: Timestamp) -> EventStream {
+            panic!("the runner bypassed the budget")
+        }
+        fn respond_with(
+            &mut self,
+            input: &[Message],
+            time: Timestamp,
+            budget: &AttemptBudget,
+        ) -> EventStream {
+            self.0.attempts.lock().unwrap().push((
+                false,
+                budget.number(),
+                budget.deadline(),
+            ));
+            self.1.respond_with(input, time, budget)
+        }
+        fn warm_up_with(
+            &mut self,
+            time: Timestamp,
+            budget: &AttemptBudget,
+        ) -> BoxFuture<'static, Result<Usage, LlmError>> {
+            self.0.attempts.lock().unwrap().push((
+                true,
+                budget.number(),
+                budget.deadline(),
+            ));
+            self.1.warm_up(time)
+        }
+    }
+    heiko_testing::block_on_io(async {
+        let log = Arc::new(Log::default());
+        let store = memory_store().await;
+        let limit = Duration::from_secs(60);
+        let before = Instant::now();
+        let outcome = Agent::new(Provider(log.clone()))
+            .limits(heiko_agent::limits::Limits::default().timeout(limit))
+            .warmup(true)
+            .retry(RetryPolicy {
+                max_attempts: 2,
+                base: Duration::from_millis(1),
+                max_delay: Duration::from_millis(1),
+            })
+            .run("go", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "ok");
+        let trace = log.attempts.lock().unwrap();
+        assert_eq!(trace.len(), 3, "{trace:?}");
+        let at = trace[0].2.expect("warmup deadline");
+        assert!(at >= before + limit && at <= Instant::now() + limit);
+        assert_eq!(
+            &*trace,
+            &[
+                (true, 1, Some(at)),
+                (false, 1, Some(at)),
+                (false, 2, Some(at))
+            ]
+        );
+    });
+}

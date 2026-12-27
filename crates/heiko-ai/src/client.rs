@@ -265,12 +265,21 @@ impl Session {
     /// false`. It produces no output; the lane's next request continues
     /// from it.
     pub fn warm_up(&self, timestamp: Timestamp) -> SessionResponse {
+        self.warm_up_with(timestamp, &AttemptBudget::default())
+    }
+
+    /// Warm up with its own retry budget and the run's deadline.
+    pub fn warm_up_with(
+        &self,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> SessionResponse {
         let mut fields = (*self.fields).clone();
         fields.insert("generate".into(), false.into());
         self.send_body(
             Body::new(Arc::new(fields), Vec::new()),
             timestamp,
-            &AttemptBudget::default(),
+            budget,
         )
     }
 

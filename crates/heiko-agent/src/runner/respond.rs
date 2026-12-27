@@ -209,6 +209,16 @@ impl Ended {
 }
 
 impl Runner {
+    /// Give each new input independent attempts on the run's original
+    /// clock. The runner also keeps an outer timer for custom adapters.
+    pub(super) fn inference_budget(&self, started: Instant) -> AttemptBudget {
+        let budget = AttemptBudget::new(self.retry);
+        match self.limits.deadline(started) {
+            Some(deadline) => budget.with_deadline(deadline),
+            None => budget,
+        }
+    }
+
     /// Asks for a response, retrying failures classified as retryable
     /// with the run's policy. Returns the last response, what ended it,
     /// and what the attempts before it used: they are paid for too.
@@ -218,12 +228,11 @@ impl Runner {
         turn: u32,
         started: Instant,
     ) -> (AssistantMessage, Ended, Usage) {
-        let deadline = self.limits.deadline(started);
-        let budget = AttemptBudget::new(self.retry);
+        let budget = self.inference_budget(started);
         let mut spent = Usage::default();
         loop {
             let (message, mut ended) =
-                self.respond_once(transcript, &budget, deadline).await;
+                self.respond_once(transcript, &budget).await;
             let Some(delay) =
                 budget.retry(ended.class(), heiko_ai::retry::jitter())
             else {
@@ -247,7 +256,7 @@ impl Runner {
                 error: message.error_message.clone().unwrap_or_default(),
             })
             .await;
-            let retry = backoff(&self.cancel, delay, deadline).await;
+            let retry = backoff(&self.cancel, delay, budget.deadline()).await;
             if let Some((reason, ended)) = retry {
                 let model = self.session.settings().model.clone();
                 let aborted = finish(
@@ -264,14 +273,13 @@ impl Runner {
 
     /// Streams one response, emitting its deltas. A cancel drops the
     /// stream and ends the message as aborted.
-    pub(super) async fn respond_once(
+    async fn respond_once(
         &mut self,
         transcript: &Transcript,
         budget: &AttemptBudget,
-        deadline: Option<Instant>,
     ) -> (AssistantMessage, Ended) {
         let timestamp = (self.clock)();
-        if deadline.is_some_and(|at| at <= Instant::now()) {
+        if budget.expired() {
             return (
                 finish(
                     Accumulator::new(),
@@ -283,7 +291,7 @@ impl Runner {
                 Ended::Timeout,
             );
         }
-        let expired = expire(deadline);
+        let expired = expire(budget.deadline());
         tokio::pin!(expired);
         let stream =
             self.session.respond_history(transcript, timestamp, budget);

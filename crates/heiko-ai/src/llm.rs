@@ -116,6 +116,16 @@ pub trait LlmSession: Send + 'static {
         let _ = timestamp;
         async { Ok(Usage::default()) }.boxed()
     }
+
+    /// Prepare this session using a separate attempt budget with the
+    /// same run deadline. Existing adapters may rely on caller cancellation.
+    fn warm_up_with(
+        &mut self,
+        timestamp: Timestamp,
+        _budget: &AttemptBudget,
+    ) -> BoxFuture<'static, Result<Usage, LlmError>> {
+        self.warm_up(timestamp)
+    }
 }
 
 impl Llm for OpenAi {
@@ -191,7 +201,15 @@ impl LlmSession for Session {
         &mut self,
         timestamp: Timestamp,
     ) -> BoxFuture<'static, Result<Usage, LlmError>> {
-        let mut response = Session::warm_up(self, timestamp);
+        LlmSession::warm_up_with(self, timestamp, &AttemptBudget::default())
+    }
+
+    fn warm_up_with(
+        &mut self,
+        timestamp: Timestamp,
+        budget: &AttemptBudget,
+    ) -> BoxFuture<'static, Result<Usage, LlmError>> {
+        let mut response = Session::warm_up_with(self, timestamp, budget);
         async move {
             let mut failure = None;
             while let Some(event) = response.next().await {
