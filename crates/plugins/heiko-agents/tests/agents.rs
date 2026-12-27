@@ -445,7 +445,7 @@ impl Fixture {
 
 fn open(home: &Path, clock: &Arc<FakeClock>, host: &Arc<Host>) -> Agents {
     Agents::at(
-        home.join("agents"),
+        home.to_owned(),
         home.join("state"),
         host.clone(),
         clock.clone(),
@@ -1196,7 +1196,8 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     // The bytes are the event's data, whole.
     let whole = json!({ "args": long, "from": "run-1" }).to_string();
     assert_eq!(grant.artifact.size_bytes, whole.len() as u64);
-    let objects = f._home.path().join("agents/greet/artifacts");
+    let objects = heiko_agent::tool::RunId("chat-of-greet".into())
+        .artifact_dir(f._home.path());
     assert!(objects.exists(), "{}", objects.display());
 }
 

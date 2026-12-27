@@ -111,7 +111,9 @@ impl WeakAgents {
 }
 
 struct Inner {
-    /// Where the agents' repositories are: one directory each.
+    /// Application data shared by the host and its plugins.
+    data: PathBuf,
+    /// Where agent definitions are stored.
     root: PathBuf,
     registry: Registry,
     env: Arc<dyn Env>,
@@ -150,7 +152,7 @@ impl PluginHost for Agents {
         // Probe `bwrap` availability asynchronously via `tokio::process::Command`.
         let bwrap = crate::sandbox::usable_bwrap_async().await;
         let agents = Self::at_with_bwrap(
-            cx.dir.join(ROOT),
+            cx.dir.clone(),
             cx.plugin_dir(NAME),
             Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
@@ -244,17 +246,17 @@ impl Agents {
             "no active plugin fills heiko.agent-policy".to_owned()
         })
     }
-    /// The agents under `root`, keeping what it must in `dir`, reaching
+    /// The agents under `data/agents`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
     /// the registry's scans are called.
     pub fn at(
-        root: PathBuf,
+        data: PathBuf,
         dir: PathBuf,
         env: Arc<dyn Env>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self::at_with_bwrap(
-            root,
+            data,
             dir,
             env,
             clock,
@@ -263,12 +265,13 @@ impl Agents {
     }
 
     fn at_with_bwrap(
-        root: PathBuf,
+        data: PathBuf,
         dir: PathBuf,
         env: Arc<dyn Env>,
         clock: Arc<dyn Clock>,
         bwrap: Result<PathBuf, String>,
     ) -> Self {
+        let root = data.join(ROOT);
         let (tell, told) = mpsc::unbounded_channel();
         let refresher = env.clone();
         let registry = Registry::at(
@@ -283,6 +286,7 @@ impl Agents {
             },
         );
         Self(Arc::new(Inner {
+            data,
             root,
             registry,
             env,
@@ -627,14 +631,15 @@ impl Agents {
         mut events: Vec<Event>,
     ) -> Vec<Event> {
         let chat = chat.to_owned();
-        let repo = self.0.root.join(agent);
+        let dir = heiko_agent::tool::RunId(chat.as_str().into())
+            .artifact_dir(&self.0.data);
         for event in &mut events {
             if !crate::artifacts::too_large(&event.data) {
                 continue;
             }
             let env = self.0.env.clone();
             let kept =
-                crate::artifacts::keep(&repo, &chat, &event.data, |record| {
+                crate::artifacts::keep(&dir, &chat, &event.data, |record| {
                     let chat = chat.clone();
                     async move { env.grant(&chat, record).await }
                 })

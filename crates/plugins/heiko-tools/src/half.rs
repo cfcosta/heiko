@@ -12,8 +12,6 @@ use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
 use heiko_ui_plugin::{
     AgentName,
     HostHalf,
-    HostRecord,
-    NoHome,
     PluginHost,
     PluginInfo,
     Provide,
@@ -239,25 +237,6 @@ impl HostHalf for ToolsHost {
                 "base64" => Encoding::Base64,
                 _ => anyhow::bail!("unsupported encoding"),
             };
-            let starts = cx
-                .store
-                .plugin_entries(&run.0, heiko_ui_plugin::HOST_RECORD)
-                .await?;
-            // Its artifacts are kept in its home, whichever other
-            // repositories it entered since.
-            let home = match HostRecord::home_of(
-                starts.iter().map(|(_, body)| body.as_str()),
-            ) {
-                Ok(home) => home,
-                Err(NoHome::Missing) => anyhow::bail!("run has no repository"),
-                Err(NoHome::Malformed(error)) => return Err(error.into()),
-                Err(NoHome::Ambiguous) => anyhow::bail!("ambiguous repository"),
-            };
-            let repo = cx
-                .repos
-                .iter()
-                .find(|repo| repo.id == home)
-                .context("repository unavailable")?;
             let records: Vec<Value> = cx
                 .store
                 .records(&run.0, NAME)
@@ -272,7 +251,7 @@ impl HostHalf for ToolsHost {
             let artifact: Artifact =
                 serde_json::from_value(serde_json::to_value(&grant.artifact)?)?;
             // Files: read off the async workers (ADR 0028).
-            let dir = repo.dir.join("artifacts");
+            let dir = run.artifact_dir(&cx.dir);
             let range = tokio::task::spawn_blocking(move || {
                 Bytes::new(dir, Quotas::default())?.read_range(
                     &artifact,

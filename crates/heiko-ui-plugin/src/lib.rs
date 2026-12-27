@@ -84,7 +84,6 @@ pub use host::{
     IssueRecord,
     LeftOut,
     ModelPick,
-    NoHome,
     OutsideResources,
     OutsideTools,
     ProjectCtx,

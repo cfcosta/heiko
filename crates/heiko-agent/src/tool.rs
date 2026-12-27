@@ -120,6 +120,11 @@ pub enum ExecutionMode {
 pub struct RunId(pub Arc<str>);
 
 impl RunId {
+    /// Session bytes outlive both the active turn and any checkout.
+    pub fn artifact_dir(&self, data: &std::path::Path) -> std::path::PathBuf {
+        data.join("artifacts").join(self.storage_key())
+    }
+
     /// Stable across restarts, including for opaque identifiers received
     /// from other hosts. Never interpret an identifier as a path.
     pub fn storage_key(&self) -> String {

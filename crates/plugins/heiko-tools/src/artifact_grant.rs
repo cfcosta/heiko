@@ -43,8 +43,8 @@ impl ArtifactGrants {
         run: &RunId,
         grant: ArtifactGrant,
     ) -> anyhow::Result<()> {
-        if grant.owner_run_id.is_empty() || grant.source.is_empty() {
-            anyhow::bail!("artifact grant requires owner_run_id and source");
+        if grant.owner_run_id != run.0.as_ref() || grant.source.is_empty() {
+            anyhow::bail!("artifact grant needs a matching run and a source");
         }
         (self.grant)(run.clone(), grant).await
     }

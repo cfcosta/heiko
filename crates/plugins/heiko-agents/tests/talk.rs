@@ -58,7 +58,7 @@ impl Fixture {
         let clock = Arc::new(FakeClock::new(NOW, 0));
         let host = SimpleHost::new(&home.path().join("config"));
         let agents = Agents::at(
-            home.path().join("agents"),
+            home.path().to_owned(),
             home.path().join("state"),
             host.clone(),
             clock.clone(),

@@ -1097,7 +1097,7 @@ impl Host {
         &self,
         choice: &ModelChoice,
         target: &entering::Target,
-        name: String,
+        id: &RunId,
         issue: Option<String>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
@@ -1106,14 +1106,15 @@ impl Host {
                  the Models screen and try again."
             );
         }
+        let name = id.storage_key();
         let registered = self.registered(target);
         let entering::Resources {
             dir,
-            artifacts: artifacts_dir,
             mut services,
             plugins,
             permit,
         } = target.open(self, &name).await?;
+        let artifacts_dir = id.artifact_dir(&self.config.shared_dir());
         let artifacts = tokio::task::spawn_blocking(move || {
             heiko_artifacts::Bytes::new(
                 artifacts_dir,
@@ -1314,8 +1315,9 @@ impl Host {
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let session = NewSession::reserve();
-        let name = session.id().storage_key();
-        let built = self.agent_for_run(choice, &target, name, issue).await?;
+        let built = self
+            .agent_for_run(choice, &target, session.id(), issue)
+            .await?;
         let running = session.start(
             &built.agent,
             Input::new(&prompt.text).images(prompt.images.clone()),
@@ -1436,11 +1438,8 @@ impl Host {
         // workspace (ADR 0076).
         let target = self.target_of(run).await?;
         let choice = &self.models().fit(choice.clone());
-        let workspace = run.storage_key();
         let issue = self.issue_of(run).await;
-        let built = self
-            .agent_for_run(choice, &target, workspace, issue)
-            .await?;
+        let built = self.agent_for_run(choice, &target, run, issue).await?;
         let resumed = built
             .agent
             .resume(run)

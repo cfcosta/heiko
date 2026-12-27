@@ -17,18 +17,15 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
     use heiko_store::{Entry, NewRun, RunKind, TurnUsage};
     use heiko_tools::{Tools, ToolsHost};
     use heiko_ui_plugin::{
-        HOST_RECORD,
         HostHalf as _,
-        HostRecord,
         PluginHost as _,
-        RepoCtx,
         Services,
         UnscopedHostCx,
     };
     use tokio_util::sync::CancellationToken;
 
     let dir = tempfile::tempdir().unwrap();
-    let project = dir.path().join("project");
+    let allowed = RunId("allowed".into());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -36,8 +33,8 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
     let store = runtime
         .block_on(heiko_store_sqlite::open(dir.path().join("runs.db")))
         .unwrap();
-    let bytes =
-        Bytes::new(project.join("artifacts"), Quotas::default()).unwrap();
+    let bytes = Bytes::new(allowed.artifact_dir(dir.path()), Quotas::default())
+        .unwrap();
     let artifact = bytes
         .publish_reader(
             Cursor::new(b"preview after restart"),
@@ -58,24 +55,6 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
                 })
                 .await
                 .unwrap();
-            store
-                .append_turn(
-                    id,
-                    &[Entry::Plugin {
-                        plugin: HOST_RECORD.into(),
-                        body: json!(HostRecord {
-                            project: heiko_ui_plugin::ProjectId(
-                                "project".into()
-                            ),
-                            repos: vec![heiko_ui_plugin::RepoId("repo".into())],
-                            ..HostRecord::default()
-                        })
-                        .to_string(),
-                    }],
-                    TurnUsage::default(),
-                )
-                .await
-                .unwrap();
         });
     }
     runtime.block_on(store.append_turn("allowed", &[Entry::Plugin { plugin: heiko_tools::ui::NAME.into(),
@@ -86,16 +65,7 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
         runtime.handle().clone(),
         Services::default(),
         dir.path().into(),
-        vec![heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
-            id: heiko_ui_plugin::RepoId("repo".into()),
-            project: heiko_ui_plugin::ProjectId("project".into()),
-            remote: None,
-            folder: None,
-            name: "repo".into(),
-            checkout: project.clone(),
-            workspaces: project.clone(),
-            dir: project,
-        })],
+        vec![],
         Arc::new(|_| {}),
     )
     .scoped(heiko_tools::ui::NAME, &[]);
@@ -190,6 +160,11 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     runtime.block_on(grants.grant(&run, valid.clone())).unwrap();
 
     // Empty owner or source is rejected.
+    assert!(
+        runtime
+            .block_on(grants.grant(&RunId("another".into()), valid.clone()))
+            .is_err()
+    );
     let mut bad = valid.clone();
     bad.source = String::new();
     assert!(runtime.block_on(grants.grant(&run, bad)).is_err());

@@ -38,7 +38,6 @@ pub(super) struct Built {
 /// repository launcher. Its files and artifacts are still persistent.
 pub(super) struct Resources {
     pub(super) dir: PathBuf,
-    pub(super) artifacts: PathBuf,
     pub(super) services: Services,
     pub(super) plugins: Vec<Box<dyn Plugin>>,
     pub(super) permit: Option<tokio::sync::OwnedMutexGuard<()>>,
@@ -55,11 +54,6 @@ impl Target {
             tokio::fs::create_dir_all(&dir).await?;
             return Ok(Resources {
                 dir,
-                artifacts: host
-                    .config
-                    .shared_dir()
-                    .join("artifacts")
-                    .join(name),
                 services: Services::default().offer(
                     names::RUN_COMMANDS,
                     heiko_ui_plugin::RunCommands::Off,
@@ -144,7 +138,6 @@ impl Target {
             services,
             plugins: workspace.agent_plugins(),
             permit: Some(permit),
-            artifacts: host.repo_ctx(repo).dir.join("artifacts"),
         })
     }
 }

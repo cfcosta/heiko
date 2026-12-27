@@ -53,7 +53,7 @@ impl Fixture {
             .unwrap();
         let host = SimpleHost::immediate(&config_dir);
         let agents = Agents::at(
-            home.path().join("agents"),
+            home.path().to_owned(),
             home.path().join("state"),
             host.clone(),
             Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),

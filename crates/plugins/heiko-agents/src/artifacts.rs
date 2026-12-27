@@ -1,7 +1,5 @@
-//! An event's data too large for its message (ADR 0037): kept whole as
-//! a codemode artifact of the agent's repository, granted to the chat
-//! it talks in, and named in the message in its place. Its runs read it with
-//! `artifact_read`, a page at a time, from a script.
+//! A large event becomes a session artifact. Only its recipient gets
+//! the grant needed to read the rest of the event.
 
 use std::{io::Cursor, path::Path};
 
@@ -11,10 +9,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::event::INLINE_DATA;
-
-/// The directory of an agent's artifacts, beside its workspaces: where
-/// its runs' artifacts are too.
-pub const DIR: &str = "artifacts";
 
 /// How much of the data the message keeps, ahead of the reference, so
 /// the agent sees what it is before it reads it.
@@ -38,11 +32,11 @@ pub fn too_large(data: &Value) -> bool {
     data.to_string().len() > INLINE_DATA
 }
 
-/// Keeps `data` as an artifact in the agent's `repo`, granted to the run
+/// Keeps `data` as an artifact in this session, granted to the run
 /// `run` as heiko-tools' record (what `artifact_read` reads grants from),
 /// written by `grant`. What its message holds instead.
 pub async fn keep<F, Fut>(
-    repo: &Path,
+    dir: &Path,
     run: &str,
     data: &Value,
     grant: F,
@@ -53,7 +47,7 @@ where
 {
     let text = data.to_string();
     let bytes = text.clone().into_bytes();
-    let dir = repo.join(DIR);
+    let dir = dir.to_owned();
     let published = tokio::task::spawn_blocking(move || {
         let store = Bytes::new(&dir, Quotas::default())?;
         store.publish_leased_reader(
