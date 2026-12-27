@@ -99,24 +99,19 @@ impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
     }
 }
 
-/// The versions one run has active, with the person's settings: trunk's,
-/// or for a run in the plugins repository, its workspace's where they
-/// may be.
+/// The published versions available to this session and its owner.
 struct RunVersions {
     registry: crate::registry::Registry,
     settings: LuauSettings,
-    workspace: Option<std::path::PathBuf>,
     actor: Option<heiko_ui_plugin::agents::Actor>,
 }
 
 #[async_trait::async_trait]
 impl crate::agent::Versions for RunVersions {
     async fn now(&self) -> Vec<crate::agent::Active> {
-        let active = match &self.workspace {
-            Some(dir) => self.registry.in_workspace(dir).await,
-            None => self.registry.active().await,
-        };
-        active
+        self.registry
+            .active()
+            .await
             .into_iter()
             .filter(|active| match active.loaded.declaration.audience {
                 crate::Audience::All => true,
@@ -149,14 +144,13 @@ impl HostHalf for LuauPluginsHost {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
         host.knows_project(&run.project);
         let checkout = run.checkout.as_ref();
-        // A run in the plugins repository tests plugins as its workspace
-        // has them, and runs them from there as soon as they pass.
-        let workspace = checkout
-            .is_some_and(|repo| repo.name == crate::REPO)
-            .then(|| run.services.get::<heiko_ui_plugin::WorkspaceDir>())
-            .flatten()
+        let workspace = run
+            .services
+            .get::<heiko_ui_plugin::WorkspaceDir>()
             .map(|dir| dir.0.clone());
-        if let Some(dir) = &workspace {
+        if let Some(dir) = &workspace
+            && checkout.is_some_and(|repo| host.is_source(repo))
+        {
             plugins.push(Box::new(crate::testing::PluginTesting::new(
                 dir.clone(),
             )));
@@ -191,7 +185,6 @@ impl HostHalf for LuauPluginsHost {
         let versions = RunVersions {
             registry: host.clone(),
             settings: settings.clone(),
-            workspace,
             actor: actor.map(|a| a.actor()),
         };
         let luau = crate::agent::LuauPlugins::live(
@@ -212,10 +205,6 @@ impl HostHalf for LuauPluginsHost {
             );
         // What their tools read, relative to the run's workspace, and
         // the blobs they keep (`uses.files`).
-        let workspace = run
-            .services
-            .get::<heiko_ui_plugin::WorkspaceDir>()
-            .map(|dir| dir.0.clone());
         let luau = luau
             .with_files(workspace, host.blobs())
             .with_skills(
@@ -590,7 +579,7 @@ impl HostHalf for LuauPluginsHost {
         overview.own_project = cx
             .repos
             .iter()
-            .find(|repo| repo.name == crate::REPO)
+            .find(|repo| host.is_source(repo))
             .map(|repo| repo.project.0.clone());
         overview
     }

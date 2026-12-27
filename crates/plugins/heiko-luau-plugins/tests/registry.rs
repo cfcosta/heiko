@@ -219,64 +219,46 @@ fn write_greet(dir: &std::path::Path, plugin: &str, test: Option<&str>) {
     write_plugin_folder(dir, "greet", described(plugin), plugin, test);
 }
 
-/// A run in the plugins repository runs a plugin as its workspace has
-/// it, as soon as that version passes its tests and reaches nothing it
-/// was not allowed: before the plugin lands on trunk, and before trunk
-/// has any plugin at all. A failing or further-reaching version leaves
-/// the run as trunk has it.
 #[test]
-fn a_workspace_runs_its_own_passing_versions() {
-    let home = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    // Trunk has no plugins yet.
-    let registry = open_registry(home.path());
-    let names = |registry: &Registry| -> Vec<String> {
-        block_on_io(registry.in_workspace(workspace.path()))
-            .iter()
-            .map(|active| active.loaded.declaration.description.clone())
-            .collect()
+fn checkout_files_cannot_grant_themselves_tools() {
+    use heiko_luau_plugins::{LuauPluginsHost, LuauSettings, REPO};
+    use heiko_ui_plugin::{
+        HostHalf as _,
+        WorkspaceDir,
+        services::names,
+        testing::run_ctx,
     };
-    assert!(names(&registry).is_empty());
 
-    write_greet(workspace.path(), TOOL_ONLY, Some(PASSING));
-    assert_eq!(names(&registry), ["Says hello."], "a new plugin runs");
-
-    write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
-    assert!(names(&registry).is_empty(), "a failing version does not");
-
-    // A version with hooks runs as soon as its tests pass.
-    write_greet(workspace.path(), BLOCKING, None);
-    assert_eq!(names(&registry), ["Says hello, and blocks rm."]);
-
-    // Other runs go by trunk alone.
-    write_greet(workspace.path(), TOOL_ONLY, Some(PASSING));
-    assert_eq!(names(&registry), ["Says hello."]);
-    assert!(block_on_io(registry.active()).is_empty());
-}
-
-/// A workspace's plugins may land by themselves when what they change
-/// passes and reaches nothing new (ADR 0034). A plugin the same as
-/// trunk's does not count, even when trunk's fails: the workspace did
-/// not break it.
-#[test]
-fn a_workspace_is_ready_when_what_it_changes_passes() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let ready = || block_on_io(registry.ready(workspace.path()));
-    assert!(ready(), "no plugins, nothing to check");
-
     write_greet(workspace.path(), TOOL_ONLY, Some(PASSING));
-    assert!(ready(), "a new plugin that passes");
-    write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
-    assert!(!ready(), "one whose tests fail");
-    write_greet(workspace.path(), BLOCKING, Some(PASSING));
-    assert!(ready(), "one with hooks whose tests pass");
-
-    // Trunk's failing version, unchanged in the workspace.
-    reload_greet(home.path(), &registry, 1, TOOL_ONLY, Some(FAILING));
-    write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
-    assert!(ready(), "trunk's own version");
+    let registry = open_registry(home.path());
+    let mut run = run_ctx();
+    run.services = run.services.offer(
+        names::WORKSPACE_DIR,
+        WorkspaceDir(workspace.path().to_owned()),
+    );
+    for (name, folder, expected) in [
+        (REPO, "plugins", vec!["plugin_test"]),
+        (REPO, "other", vec![]),
+        ("renamed", "plugins", vec!["plugin_test"]),
+    ] {
+        let repo = run.checkout.as_mut().unwrap();
+        repo.name = name.into();
+        repo.checkout = home.path().join(folder);
+        let plugins = block_on_io(LuauPluginsHost.agent_plugins(
+            &registry,
+            &run,
+            &LuauSettings::default(),
+        ))
+        .unwrap();
+        let tools = plugins
+            .iter()
+            .flat_map(|p| p.tools())
+            .map(|t| t.name().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(tools, expected, "{name} at {folder}");
+    }
 }
 
 /// A button's action runs on the state the run has, under the person's
@@ -1442,11 +1424,10 @@ const OVERRIDE_SHIPPED: [&str; 2] = ["Shipped alpha.", "Shipped beta."];
 
 /// Real `#[hegel::state_machine]` model (ADR 0066): arbitrary sequences of
 /// fork, revert, disable, enable, trunk commits (valid/growing/failing/broken),
-/// allow, and workspace checks must match the fail-closed reference model
+/// allow checks must match the fail-closed reference model
 /// and preserve built-in slot ordering at every step.
 struct OverrideRegistryMachine {
     _home: tempfile::TempDir,
-    broken_ws: tempfile::TempDir,
     checkout: Checkout,
     jj: JjRepository,
     registry: Registry,
@@ -1480,20 +1461,8 @@ impl OverrideRegistryMachine {
             ]);
         block_on_io(registry.load_built_in());
 
-        let broken_ws = tempfile::tempdir().unwrap();
-        for name in OVERRIDE_NAMES {
-            write_plugin_folder(
-                broken_ws.path(),
-                name,
-                "Broken ws.",
-                BROKEN,
-                None,
-            );
-        }
-
         Self {
             _home: home,
-            broken_ws,
             checkout,
             jj,
             registry,
@@ -1670,13 +1639,6 @@ impl OverrideRegistryMachine {
             })
             .collect();
         assert_eq!(actual_active, expected_active);
-
-        let ws_owned =
-            block_on_io(self.registry.in_workspace(self.broken_ws.path()));
-        assert!(
-            ws_owned.is_empty(),
-            "broken workspace overrides fail closed"
-        );
     }
 }
 

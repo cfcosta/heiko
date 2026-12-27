@@ -15,10 +15,9 @@ pub fn first_files() -> Vec<(String, String)> {
 
 const README: &str = "# heiko's plugins\n\n\
     Plugins written in Luau, one folder each: `heiko.toml`, `src/plugin.luau` \
-    with modules beside it, tests under `tests/`, and a README. A plugin works in the chat \
-    that writes it as soon as its tests pass, and everywhere once it lands \
-    on `main`; one that reaches further than the version you allowed \
-    waits for you on the Plugins screen.\n";
+    with modules beside it, tests under `tests/`, and a README. Run `plugin_test` \
+    to check a draft. Publish it to `main` to make it available after the \
+    registry runs its checks.\n";
 
 const AGENTS: &str = "# Writing heiko's plugins\n\n\
     This repository holds heiko's Luau plugins. Load the `heiko-plugins` skill \

@@ -1,17 +1,7 @@
-//! The plugins the host has active, read from the plugins repository's
-//! trunk (ADR 0027).
-//!
-//! The registry watches trunk. When it moves, each plugin's folder at
-//! the new commit is loaded and tested, and activates by itself unless
-//! its tests fail or it reaches further than the version the person
-//! allowed; then the version before stays active, and the Plugins
-//! screen says why. A run takes the plugins active before each of its
-//! model requests, so a change reaches runs already going.
-//!
-//! A run in the plugins repository has its own workspace's versions
-//! too ([`Registry::in_workspace`]): a plugin it wrote or changed works
-//! for it as soon as that version's tests pass, before it lands, and for
-//! every other run once it lands on trunk.
+//! Only published versions can contribute plugins. The registry watches
+//! the configured plugin repository and tests each new revision. A
+//! failing user plugin keeps its earlier working version. A broken
+//! override disables its built-in until it is repaired or reverted.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -77,11 +67,6 @@ struct Shared {
     state: RwLock<State>,
     title_policy: RwLock<Option<String>>,
     title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
-    /// Versions read from runs' workspaces, by their files' digest: how
-    /// loading and testing them went, which their files alone decide.
-    /// Each is loaded and tested once; what it may reach is weighed
-    /// against what is allowed as it is each time.
-    tried: std::sync::Mutex<BTreeMap<String, Tried>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
     /// The person's settings, as they are now.
@@ -177,23 +162,12 @@ impl Drop for BackgroundTasks {
     }
 }
 
-/// How loading and testing a workspace's version went.
-#[derive(Clone)]
-enum Tried {
-    /// It does not load, or its tests fail.
-    Broken,
-    Passed(Box<Loaded>),
-}
-
 #[derive(Default)]
 struct State {
     overview: Overview,
     active: Vec<Active>,
     /// Versions on trunk whose tests fail, kept so settings pages still render.
     failing: BTreeMap<String, Loaded>,
-    /// Each plugin's files on trunk, by their digest, whatever its
-    /// standing: what a workspace's plugins are told apart from.
-    trunk: BTreeMap<String, String>,
     /// The Luau plugins heiko comes with, loaded.
     built_in: Vec<(Entry, Active)>,
     /// Plugins the person disabled, by name (ADR 0066).
@@ -344,7 +318,6 @@ impl Registry {
             state: RwLock::default(),
             title_policy: RwLock::default(),
             title_policy_settings: None,
-            tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
             default_disabled: BTreeSet::new(),
             refresh: Box::new(refresh),
@@ -1701,136 +1674,9 @@ impl Registry {
         self.0.state.read().expect("not poisoned").active.clone()
     }
 
-    /// The plugins a run whose workspace is `dir`, in the plugins
-    /// repository, has active: trunk's, each in its version in `dir`
-    /// instead when that version loads, passes its tests and reaches no
-    /// further than the person allowed; else trunk's stays for user
-    /// plugins, while an approved built-in override fails closed (ADR 0066).
-    /// A disabled plugin never runs, and an unapproved built-in folder
-    /// cannot shadow the shipped built-in. A plugin `dir` lacks keeps
-    /// trunk's version: removing one takes effect when the removal lands.
-    pub async fn in_workspace(&self, dir: &Path) -> Vec<Active> {
-        let mut active = self.active().await;
-        let disabled = match read_disabled(&self.0.disabled_path).await {
-            DisabledPrefs::Missing => self.0.default_disabled.clone(),
-            DisabledPrefs::Loaded(set) => set,
-            DisabledPrefs::Failed(_) => {
-                let state = self.0.state.read().expect("not poisoned");
-                if state.disabled_confirmed {
-                    state.disabled.clone()
-                } else {
-                    return Vec::new();
-                }
-            }
-        };
-        active.retain(|item| !disabled.contains(&item.loaded.declaration.name));
-        let dir = dir.to_owned();
-        let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
-            .await
-            .unwrap_or_default();
-        if folders.is_empty() {
-            return active;
-        }
-        let built_in: Vec<&str> = self
-            .0
-            .built_in
-            .iter()
-            .map(|built_in| built_in.declaration.name.as_str())
-            .collect();
-        for (name, files) in folders {
-            if disabled.contains(&name) {
-                continue;
-            }
-            let is_built_in = built_in.contains(&name.as_str());
-            let digest = files.digest();
-            let at = active
-                .iter()
-                .position(|active| active.loaded.declaration.name == name);
-            if at.is_some_and(|at| active[at].loaded.digest == digest) {
-                continue;
-            }
-            let Some(loaded) = self.try_version(&name, files).await else {
-                if is_built_in && let Some(at) = at {
-                    active.remove(at);
-                }
-                continue;
-            };
-            let settings = loaded.declaration.default_settings();
-            let version = Active { loaded, settings };
-            match at {
-                Some(at) => active[at] = version,
-                None if is_built_in => {
-                    insert_built_in_order(&mut active, &built_in, version);
-                }
-                None => active.push(version),
-            }
-        }
-        active
-    }
-
-    /// Whether what `dir`, a workspace of the plugins repository,
-    /// changes in its plugins may land on trunk as it is: each plugin
-    /// whose files differ from trunk's loads and passes its tests
-    /// (ADR 0034, ADR 0066).
-    /// One that is the same as trunk's does not count, even when trunk's
-    /// fails.
-    pub async fn ready(&self, dir: &Path) -> bool {
-        let trunk = self.0.state.read().expect("not poisoned").trunk.clone();
-        let dir = dir.to_owned();
-        let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
-            .await
-            .unwrap_or_default();
-        for (name, files) in folders {
-            if trunk.get(&name) == Some(&files.digest()) {
-                continue;
-            }
-            if self.try_version(&name, files).await.is_none() {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// `name` in `files`, when it may be active: it loads and its tests pass.
-    async fn try_version(&self, name: &str, files: Files) -> Option<Loaded> {
-        const MAX_TRIED: usize = 64;
-        let digest = files.digest();
-        let cached = self
-            .0
-            .tried
-            .lock()
-            .expect("not poisoned")
-            .get(&digest)
-            .cloned();
-        let tried = match cached {
-            Some(known) => known,
-            None => {
-                // Load and test outside the `tried` mutex so concurrent
-                // lookups for other digests do not stall behind one plugin's
-                // test suite.
-                let known = match load(name, files).await {
-                    Ok(loaded) => {
-                        let tests = loaded.test(CancellationToken::new()).await;
-                        if tests.iter().all(|test| test.passed) {
-                            Tried::Passed(Box::new(loaded))
-                        } else {
-                            Tried::Broken
-                        }
-                    }
-                    Err(_) => Tried::Broken,
-                };
-                let mut tried = self.0.tried.lock().expect("not poisoned");
-                if tried.len() >= MAX_TRIED && !tried.contains_key(&digest) {
-                    tried.pop_first();
-                }
-                tried.insert(digest, known.clone());
-                known
-            }
-        };
-        match tried {
-            Tried::Passed(loaded) => Some(*loaded),
-            Tried::Broken => None,
-        }
+    /// The configured plugin source can be edited under any display name.
+    pub(crate) fn is_source(&self, repo: &heiko_ui_plugin::RepoCtx) -> bool {
+        repo.checkout == self.0.root
     }
 
     /// The repository as last read, for the Plugins screen.
@@ -1969,13 +1815,10 @@ impl Registry {
             if prefs_unconfirmed || disabled.contains(&name) {
                 let (description, version) =
                     match Files::from_paths(&paths, crate::runtime::PLUGIN) {
-                        Ok(files) => {
-                            state.trunk.insert(name.clone(), files.digest());
-                            (
-                                files.manifest.description.clone(),
-                                files.manifest.version.clone(),
-                            )
-                        }
+                        Ok(files) => (
+                            files.manifest.description.clone(),
+                            files.manifest.version.clone(),
+                        ),
                         Err(_) => (String::new(), String::new()),
                     };
                 state.overview.plugins.push(Entry {
@@ -2000,10 +1843,7 @@ impl Registry {
             };
             let loaded = match Files::from_paths(&paths, crate::runtime::PLUGIN)
             {
-                Ok(files) => {
-                    state.trunk.insert(name.clone(), files.digest());
-                    load(&name, files).await
-                }
+                Ok(files) => load(&name, files).await,
                 Err(error) => Err(error),
             };
             let loaded = match loaded {
@@ -2521,30 +2361,6 @@ impl Registry {
     }
 }
 
-/// The plugin folders in a workspace `dir`: each top-level folder with a
-/// `heiko.toml`, as its files.
-fn plugin_folders(dir: &Path) -> Vec<(String, Files)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut folders: Vec<(String, Files)> = entries
-        .flatten()
-        .filter(|entry| entry.path().join(crate::runtime::MANIFEST).is_file())
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_owned();
-            if name.starts_with('.') {
-                return None;
-            }
-            Some((
-                name,
-                Files::read(&entry.path(), crate::runtime::PLUGIN).ok()?,
-            ))
-        })
-        .collect();
-    folders.sort_by(|a, b| a.0.cmp(&b.0));
-    folders
-}
-
 enum DisabledPrefs {
     Missing,
     Loaded(BTreeSet<String>),
@@ -2606,28 +2422,6 @@ async fn write_disabled(
         })
 }
 
-/// Inserts an active built-in override at its shipped slot order in `active`.
-fn insert_built_in_order(
-    active: &mut Vec<Active>,
-    built_in: &[&str],
-    version: Active,
-) {
-    let target = built_in
-        .iter()
-        .position(|name| *name == version.loaded.declaration.name)
-        .unwrap_or(built_in.len());
-    let at = active
-        .iter()
-        .position(|item| {
-            built_in
-                .iter()
-                .position(|name| *name == item.loaded.declaration.name)
-                .is_none_or(|pos| pos > target)
-        })
-        .unwrap_or(active.len());
-    active.insert(at, version);
-}
-
 /// Merges built-in plugins and trunk overrides in canonical order: built-ins
 /// first (in `built-in.toml` order), then user plugins. Overrides replace
 /// their built-in in-place and fail closed (if Waiting, Failing, Broken, or
@@ -2663,9 +2457,7 @@ fn merge_built_in(state: &mut State) {
                 new_active.push(active);
             }
             new_plugins.push(entry);
-        } else if !state.trunk.contains_key(name) {
-            // A staged presentation override can claim this name before
-            // its overview entry has been evaluated.
+        } else {
             let mut entry = shipped_entry.clone();
             if is_disabled {
                 entry.disable();
