@@ -39,8 +39,9 @@ pub fn websocket_request(
     bearer.set_sensitive(true);
     headers.insert(header::AUTHORIZATION, bearer);
     if !session_id.is_empty()
-        && let Ok(session) = HeaderValue::from_str(session_id)
+        && let Ok(mut session) = HeaderValue::from_str(session_id)
     {
+        session.set_sensitive(true);
         headers.insert(SESSION_ID_HEADER, session);
     }
     if let Ok(agent) = HeaderValue::from_str(&user_agent()) {
@@ -62,10 +63,7 @@ pub struct ChatGptConnector<D: Dialer = Tls> {
 
 impl<D: Dialer> fmt::Debug for ChatGptConnector<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChatGptConnector")
-            .field("account", &self.account)
-            .field("session_id", &self.session_id)
-            .finish_non_exhaustive()
+        f.debug_struct("ChatGptConnector").finish_non_exhaustive()
     }
 }
 
@@ -120,6 +118,8 @@ mod tests {
         assert_eq!(request.headers()["authorization"], "Bearer tok");
         assert!(request.headers()["authorization"].is_sensitive());
         assert_eq!(request.headers()["session_id"], session_id);
+        assert!(request.headers()["session_id"].is_sensitive());
+        assert!(!format!("{request:?}").contains(session_id));
     }
 
     #[test]
@@ -134,6 +134,7 @@ mod tests {
         assert_eq!(parsed.get_version_num(), 4);
         assert_ne!(first.session_id, second.session_id);
 
+        assert!(!format!("{first:?}").contains(&first.session_id));
         let req_a = first.request("before-refresh");
         let req_b = first.request("after-refresh");
         assert_eq!(req_a.headers()["authorization"], "Bearer before-refresh");

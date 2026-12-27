@@ -45,7 +45,7 @@ pub fn is_context_overflow(msg: &str) -> bool {
         .any(|pattern| lower.contains(pattern))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Refusal {
     pub recovery: Recovery,
     /// The HTTP status, when the refusal came as an HTTP response or a
@@ -184,6 +184,17 @@ impl Refusal {
             body: frame.to_string(),
             message: format!("{code}: {message}"),
         })
+    }
+}
+
+// Refusals live on shared clients. Debugging the client should never
+// print the contents of another session's failure.
+impl fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Refusal")
+            .field("status", &self.status)
+            .field("recovery", &self.recovery)
+            .finish_non_exhaustive()
     }
 }
 

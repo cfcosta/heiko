@@ -86,12 +86,20 @@ pub fn unavailable_model(model: &str) -> String {
 
 /// A failed request to `api.openai.com`, kept as it came: status, body,
 /// request id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ApiError {
     pub status: u16,
     pub request_id: Option<String>,
     pub body: String,
     pub parsed: ErrorBody,
+}
+
+impl fmt::Debug for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApiError")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ApiError {
@@ -152,12 +160,20 @@ impl fmt::Display for ApiError {
 }
 
 /// An error from the OAuth token or revocation endpoint.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OAuthError {
     pub status: u16,
     /// `error`, or `error.code` when `error` is an object.
     pub code: Option<String>,
     pub description: Option<String>,
+}
+
+impl fmt::Debug for OAuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthError")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OAuthError {

@@ -181,10 +181,10 @@ pub struct Request {
 
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Headers and bodies carry tokens: only the target.
+        // The URL path, credentials and query can also contain secrets.
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("url", &self.url.as_str())
+            .field("origin", &self.url.origin().ascii_serialization())
             .finish_non_exhaustive()
     }
 }
@@ -322,7 +322,15 @@ impl Request {
             {
                 return Err(invalid("reserved HTTP framing header"));
             }
-            if header_name == http::header::AUTHORIZATION {
+            if matches!(
+                header_name.as_str(),
+                "authorization"
+                    | "proxy-authorization"
+                    | "cookie"
+                    | "dpop"
+                    | "x-api-key"
+                    | "x-goog-api-key"
+            ) {
                 header_value.set_sensitive(true);
             }
             headers.append(header_name, header_value);
@@ -332,12 +340,21 @@ impl Request {
 }
 
 /// A whole response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
     /// Response headers (lowercase names).
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for Response {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("bytes", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Response {
@@ -675,6 +692,64 @@ mod tests {
         assert_eq!(got.url, expected.url);
         assert_eq!(got.headers, expected.headers);
         assert_eq!(got.body, expected.body);
+    }
+
+    #[test]
+    fn transport_debug_omits_url_secrets_headers_bodies_and_error_details() {
+        use crate::{chatgpt::ApiError, refusal::Refusal};
+        let url=Url::parse("https://private:private@host.test:9443/private?token=private#private").unwrap();
+        let request =
+            Request::post_json(url, &serde_json::json!({"token":"private"}))
+                .bearer("private");
+        let response=Response {
+            status: 429,
+            headers:vec![("x-request-id".into(),"private".into())],
+            body:br#"{"error":{"code":"rate_limit_exceeded","message":"private"}}"#.to_vec(),
+        };
+        let api = ApiError::from_response(&response);
+        let oauth = crate::chatgpt::OAuthError::from_response(&response);
+        assert_eq!(oauth.description.as_deref(), Some("private"));
+        let refusal = Refusal::from_api(&api);
+        assert!(format!("{request:?}").contains("https://host.test:9443"));
+        let raw = format!("{:?}", response.body);
+        for text in [
+            format!("{request:?}"),
+            format!("{response:?}"),
+            format!("{api:?}"),
+            format!("{oauth:?}"),
+            format!("{refusal:?}"),
+        ] {
+            assert!(
+                !text.contains("private") && !text.contains(&raw),
+                "leaked raw data"
+            );
+        }
+        assert_eq!(refusal.status, Some(429));
+        assert_eq!(refusal.request_id.as_deref(), Some("private"));
+        assert_eq!(refusal.body.as_bytes(), response.body);
+        assert_eq!(refusal.code.as_deref(), Some("rate_limit_exceeded"));
+    }
+
+    #[test]
+    fn transport_headers_mark_credentials_sensitive_on_both_http_paths() {
+        for pooled in [true, false] {
+            for name in [
+                "Authorization",
+                "DPoP",
+                "X-Api-Key",
+                "x-goog-api-key",
+                "Cookie",
+                "Proxy-Authorization",
+            ] {
+                let request =
+                    Request::get(Url::parse("https://host.test/").unwrap())
+                        .header(name, "private");
+                let built = request.build(Bytes::new(), pooled).unwrap();
+                assert_eq!(built.headers()[name], "private");
+                assert!(built.headers()[name].is_sensitive(), "{name}");
+                assert!(!format!("{:?}", built.headers()).contains("private"));
+            }
+        }
     }
 
     /// A stream that hands out its response bytes `step` at a time once
