@@ -792,10 +792,22 @@ return { read = slice.data }
 fn recursive_worker_can_list_and_read_repo_tree() {
     use heiko_ui_plugin::{
         registry::HostFuture,
-        vcs::{RepoFileList, RepoFileSlice, RepoTreeReader},
+        vcs::{RepoFileList, RepoFileSlice, RepoTreeReader, RepoTreeSource},
     };
 
+    struct Source(std::sync::atomic::AtomicUsize);
     struct StubTree;
+
+    impl RepoTreeSource for Source {
+        fn snapshot(
+            &self,
+        ) -> HostFuture<'_, Result<Arc<dyn RepoTreeReader>, String>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::pin(async {
+                Ok(Arc::new(StubTree) as Arc<dyn RepoTreeReader>)
+            })
+        }
+    }
 
     impl RepoTreeReader for StubTree {
         fn list_files<'a>(
@@ -804,7 +816,7 @@ fn recursive_worker_can_list_and_read_repo_tree() {
             rev: Option<&'a str>,
             _limit: usize,
         ) -> HostFuture<'a, Result<RepoFileList, String>> {
-            let rev = rev.unwrap_or("k000").to_owned();
+            let rev = rev.unwrap_or("abcd").to_owned();
             let prefix = prefix.unwrap_or("").to_owned();
             Box::pin(async move {
                 let all =
@@ -828,7 +840,7 @@ fn recursive_worker_can_list_and_read_repo_tree() {
             end_line: Option<usize>,
             rev: Option<&'a str>,
         ) -> HostFuture<'a, Result<RepoFileSlice, String>> {
-            let rev = rev.unwrap_or("k000").to_owned();
+            let rev = rev.unwrap_or("abcd").to_owned();
             let path = path.to_owned();
             Box::pin(async move {
                 Ok(RepoFileSlice {
@@ -846,13 +858,16 @@ fn recursive_worker_can_list_and_read_repo_tree() {
 
     block_on(async {
         let parent_script = r#"
+local leaf = tools.infer({task="triage", context={}, depth=0})
+assert(leaf.ok)
 local res = tools.infer({
-    task = "List src/ and read src/main.txt at rev k123",
-    context = { rev = "k123" },
-    depth = 1,
+    task = "List src/ and read src/main.txt at rev abcd",
+    context = { rev = "abcd" },
+    depth = 2,
 })
 return { ok = res.ok, value = res.value }
 "#;
+        let delegate = r#"return tools.infer({task="Read it", context=load("context"), depth=1})"#;
         let child_code = r#"
 local ctx = load("context")
 local listed = tools.repo_list({ prefix = "src/", rev = ctx.rev })
@@ -861,23 +876,28 @@ return { rev = listed.rev, files = listed.files, content = file.content }
 "#;
         let model = ScriptedModel::new()
             .turn(outer_call(parent_script))
+            .turn(|t| t.text("triaged"))
+            .turn(outer_call(delegate))
             .turn(move |t| {
                 t.tool_call("codemode", json!({ "code": child_code }))
             })
+            .turn(|t| t.text("inner_answer"))
             .turn(|t| t.text("verified_tree"))
             .turn(|t| t.text("done"));
+        let source = Arc::new(Source(Default::default()));
         let agent = Agent::new(model.clone())
-            .plugin(Codemode::new(None).with_repo_tree(Arc::new(StubTree)));
+            .plugin(Codemode::new(None).with_repo_tree(source.clone()));
         let res = go(&agent).await;
         let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "verified_tree");
 
         let calls = model.requests();
-        let child_turn2 = format!("{:?}", calls[2].transcript);
+        let child_turn2 = format!("{:?}", calls[4].transcript);
         assert!(child_turn2.contains("src/main.txt"), "{child_turn2}");
         assert!(child_turn2.contains("hello_from_tree"), "{child_turn2}");
-        assert!(child_turn2.contains("k123"), "{child_turn2}");
+        assert!(child_turn2.contains("abcd"), "{child_turn2}");
+        assert_eq!(source.0.load(std::sync::atomic::Ordering::Relaxed), 1);
         model.assert_exhausted();
     });
 }

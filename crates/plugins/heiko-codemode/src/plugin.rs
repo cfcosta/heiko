@@ -75,7 +75,7 @@ pub struct Codemode {
     inference_model: Option<String>,
     fast_model: Option<String>,
     keep_direct: Vec<String>,
-    repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeSource>>,
     workspace_dir: Option<PathBuf>,
 }
 
@@ -94,13 +94,13 @@ impl Codemode {
         }
     }
 
-    /// Expose zero-copy read-only VCS tree reads (`tools.repo_list`,
+    /// Offer snapshot reads (`tools.repo_list`,
     /// `tools.repo_read`) inside recursive (`depth > 0`) `tools.infer` runs.
     pub fn with_repo_tree(
         mut self,
-        reader: Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>,
+        source: Arc<dyn heiko_ui_plugin::vcs::RepoTreeSource>,
     ) -> Self {
-        self.repo_tree = Some(reader);
+        self.repo_tree = Some(source);
         self
     }
 

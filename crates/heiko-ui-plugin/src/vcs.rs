@@ -565,10 +565,8 @@ pub trait RunWorkspace: Send + Sync {
         base: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 
-    /// Zero-copy read-only tree reader over this workspace's VCS object store
-    /// (for recursive RLM subsessions that inspect repo files without checking
-    /// out a workspace).
-    fn tree_reader(&self) -> Option<Arc<dyn RepoTreeReader>> {
+    /// Snapshot capability offered to recursive inference by a repository.
+    fn tree_source(&self) -> Option<Arc<dyn RepoTreeSource>> {
         None
     }
 }
@@ -585,7 +583,7 @@ pub trait RunWorkspace: Send + Sync {
     minicbor::Decode,
 )]
 pub struct RepoFileList {
-    /// Resolved change ID of the revision that was read.
+    /// Immutable commit ID of the revision that was read.
     #[n(0)]
     pub rev: String,
     /// Sorted repository-relative paths matching the requested prefix.
@@ -608,7 +606,7 @@ pub struct RepoFileList {
     minicbor::Decode,
 )]
 pub struct RepoFileSlice {
-    /// Resolved change ID of the revision that was read.
+    /// Immutable commit ID of the revision that was read.
     #[n(0)]
     pub rev: String,
     /// Repository-relative path that was read.
@@ -631,10 +629,18 @@ pub struct RepoFileSlice {
     pub truncated: bool,
 }
 
-/// Zero-copy, read-only view of a repository's committed/working VCS tree
-/// (no workspace checkout required).
+/// Pin a repository view once for an inference call. A helper gets only
+/// the resulting reader, so a nested call cannot refresh the snapshot.
+pub trait RepoTreeSource: Send + Sync {
+    fn snapshot(
+        &self,
+    ) -> HostFuture<'_, Result<Arc<dyn RepoTreeReader>, String>>;
+}
+
+/// An immutable view of one repository. Explicit revisions resolve in
+/// the same view as the captured working copy.
 pub trait RepoTreeReader: Send + Sync {
-    /// Lists tracked file paths at `rev` (or the caller's workspace `@` when
+    /// Lists tracked file paths at `rev` (or the captured working copy when
     /// `None`), optionally filtered by path `prefix`, up to `limit` entries.
     fn list_files<'a>(
         &'a self,
@@ -643,7 +649,7 @@ pub trait RepoTreeReader: Send + Sync {
         limit: usize,
     ) -> HostFuture<'a, Result<RepoFileList, String>>;
 
-    /// Reads a UTF-8 text slice of `path` at `rev` (or `@` when `None`),
+    /// Reads a UTF-8 text slice of `path` at `rev` (or the captured working copy when `None`),
     /// using 1-based inclusive `start_line..=end_line`.
     fn read_file<'a>(
         &'a self,

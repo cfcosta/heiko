@@ -1238,8 +1238,8 @@ impl Host {
             services = services
                 .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
         }
-        if let Some(reader) = workspace.tree_reader() {
-            services = services.offer(names::REPO_TREE, reader);
+        if let Some(source) = workspace.tree_source() {
+            services = services.offer(names::REPO_TREE, source);
         }
         let models = self.models();
         let window = models

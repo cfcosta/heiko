@@ -41,6 +41,7 @@ use heiko_ai::{
     responses::request::{ReasoningEffort, Settings, ToolDefinition},
 };
 use heiko_decide::Decider;
+use heiko_ui_plugin::vcs::{RepoTreeReader, RepoTreeSource};
 pub use parse::{
     BatchInferRequest,
     InferInput,
@@ -471,7 +472,7 @@ struct InferEngine {
     max_depth: u8,
     guardrail: Arc<BatchGuardrail>,
     artifacts: Option<heiko_artifacts::Bytes>,
-    repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    repo_tree: Option<Arc<dyn RepoTreeReader>>,
     workspace_dir: Option<std::path::PathBuf>,
 }
 
@@ -493,16 +494,8 @@ impl InferEngine {
 
     fn child(&self, child_max_depth: u8) -> Arc<Self> {
         Arc::new(Self {
-            budget: self.budget.clone(),
-            host_model: self.host_model.clone(),
-            inference_model: self.inference_model.clone(),
-            fast_model: self.fast_model.clone(),
-            reasoning: self.reasoning,
             max_depth: child_max_depth,
-            guardrail: self.guardrail.clone(),
-            artifacts: self.artifacts.clone(),
-            repo_tree: self.repo_tree.clone(),
-            workspace_dir: self.workspace_dir.clone(),
+            ..self.clone()
         })
     }
 
@@ -1243,7 +1236,7 @@ fn recursive_codemode_tool_def(
         ""
     };
     let repo_note = if has_repo_tree {
-        " Read-only repository tree tools `tools.repo_list` and `tools.repo_read` are also available (pass `rev` for any change/commit ID, or omit for `@`)."
+        " Read-only repository tree tools `tools.repo_list` and `tools.repo_read` are also available (pass `rev` for any change/commit ID, or omit for the pinned snapshot)."
     } else {
         ""
     };
@@ -1310,7 +1303,7 @@ fn recursive_instructions(
         "When finished, return only the final answer."
     };
     let repo_note = if has_repo_tree {
-        ", plus read-only `tools.repo_list` and `tools.repo_read` (pass `rev` for any change/commit ID, or omit for `@`)"
+        ", plus read-only `tools.repo_list` and `tools.repo_read` (pass `rev` for any change/commit ID, or omit for the pinned snapshot)"
     } else {
         ""
     };
@@ -1391,7 +1384,6 @@ async fn run_recursive_codemode(
             updates: updates.clone(),
             child_usage: child_usage.clone(),
             child_complete: child_complete.clone(),
-            repo_tree: child_engine.repo_tree.clone(),
         },
         artifacts.clone(),
     ));
@@ -1465,7 +1457,6 @@ struct RecursiveHost {
     updates: ToolUpdates,
     child_usage: Arc<Mutex<Usage>>,
     child_complete: Arc<Mutex<bool>>,
-    repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
 }
 
 const DEFAULT_REPO_LIST_LIMIT: usize = 200;
@@ -1480,7 +1471,7 @@ fn repo_list_schema() -> Value {
             },
             "rev": {
                 "type": "string",
-                "description": "Optional jj change ID or commit ID to read from (defaults to the caller's workspace `@`)."
+                "description": "Optional jj change or commit ID within this call's snapshot. Defaults to the captured working copy."
             },
             "limit": {
                 "type": "integer",
@@ -1513,7 +1504,7 @@ fn repo_read_schema() -> Value {
             },
             "rev": {
                 "type": "string",
-                "description": "Optional jj change ID or commit ID to read from (defaults to the caller's workspace `@`)."
+                "description": "Optional jj change or commit ID within this call's snapshot. Defaults to the captured working copy."
             }
         },
         "required": ["path"],
@@ -1532,7 +1523,7 @@ impl Host for RecursiveHost {
             namespace: None,
             sequential: false,
         }];
-        if self.repo_tree.is_some() {
+        if self.engine.repo_tree.is_some() {
             tools.push(ToolEntry {
                 name: "repo_list".into(),
                 description: "List tracked repository files directly from the VCS tree (zero workspace checkout). Returns {rev, files, truncated}.".into(),
@@ -1558,55 +1549,61 @@ impl Host for RecursiveHost {
     }
 
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
-        if call.name == "repo_list" {
-            let Some(reader) = &self.repo_tree else {
-                return Err("repository tree reader is not configured".into());
-            };
-            let prefix = call.args["prefix"].as_str();
-            let rev = call.args["rev"].as_str();
-            let limit = call.args["limit"]
-                .as_u64()
-                .map(|n| n as usize)
-                .unwrap_or(DEFAULT_REPO_LIST_LIMIT);
-            let list = reader.list_files(prefix, rev, limit).await?;
-            let value = serde_json::to_value(&list)
-                .map_err(|e| format!("encode repo_list: {e}"))?;
-            return Ok(ToolReply {
-                value,
-                error: None,
-                usage: None,
-                usage_complete: None,
-                returned: None,
-            });
-        }
-        if call.name == "repo_read" {
-            let Some(reader) = &self.repo_tree else {
-                return Err("repository tree reader is not configured".into());
-            };
-            let Some(path) = call.args["path"].as_str() else {
-                return Err("repo_read requires a string `path`".into());
-            };
-            let start_line =
-                call.args["start_line"].as_u64().map(|n| n as usize);
-            let end_line = call.args["end_line"].as_u64().map(|n| n as usize);
-            let rev = call.args["rev"].as_str();
-            let slice =
-                reader.read_file(path, start_line, end_line, rev).await?;
-            let value = serde_json::to_value(&slice)
-                .map_err(|e| format!("encode repo_read: {e}"))?;
-            return Ok(ToolReply {
-                value,
-                error: None,
-                usage: None,
-                usage_complete: None,
-                returned: None,
-            });
-        }
-        if call.name != "infer" {
-            return Err(format!(
-                "tool `{}` is not available in recursive inference",
-                call.name
-            ));
+        match (call.name.as_str(), &self.engine.repo_tree) {
+            ("repo_list", Some(reader)) => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct List {
+                    prefix: Option<String>,
+                    rev: Option<String>,
+                    limit: Option<std::num::NonZeroUsize>,
+                }
+                let List { prefix, rev, limit } =
+                    serde_json::from_value(call.args)
+                        .map_err(|err| format!("repo_list: {err}"))?;
+                let files = reader
+                    .list_files(
+                        prefix.as_deref(),
+                        rev.as_deref(),
+                        limit.map_or(
+                            DEFAULT_REPO_LIST_LIMIT,
+                            std::num::NonZeroUsize::get,
+                        ),
+                    )
+                    .await?;
+                return serde_json::to_value(files)
+                    .map(ToolReply::success)
+                    .map_err(|err| format!("encode repo_list: {err}"));
+            }
+            ("repo_read", Some(reader)) => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Read {
+                    path: String,
+                    rev: Option<String>,
+                    start_line: Option<usize>,
+                    end_line: Option<usize>,
+                }
+                let Read {
+                    path,
+                    rev,
+                    start_line,
+                    end_line,
+                } = serde_json::from_value(call.args)
+                    .map_err(|err| format!("repo_read: {err}"))?;
+                let slice = reader
+                    .read_file(&path, start_line, end_line, rev.as_deref())
+                    .await?;
+                return serde_json::to_value(slice)
+                    .map(ToolReply::success)
+                    .map_err(|err| format!("encode repo_read: {err}"));
+            }
+            ("infer", _) => {}
+            (name, _) => {
+                return Err(format!(
+                    "tool `{name}` is not available in recursive inference"
+                ));
+            }
         }
         let parsed = parse_infer_input(call.args);
         let result = match parsed {
@@ -1684,7 +1681,7 @@ pub(crate) struct InferToolConfig {
     pub(crate) fast_model: Option<String>,
     pub(crate) reasoning: Option<ReasoningEffort>,
     pub(crate) artifacts: Option<heiko_artifacts::Bytes>,
-    pub(crate) repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    pub(crate) repo_tree: Option<Arc<dyn RepoTreeSource>>,
     pub(crate) workspace_dir: Option<std::path::PathBuf>,
 }
 
@@ -1692,6 +1689,7 @@ pub(crate) struct InferToolConfig {
 /// fan-out, and recursive RLM (`depth > 0`, capped at [`MAX_DEPTH`]).
 pub(crate) struct InferTool {
     engine: Arc<InferEngine>,
+    source: Option<Arc<dyn RepoTreeSource>>,
     parameters: Value,
     output_schema: Value,
 }
@@ -1703,8 +1701,37 @@ impl InferTool {
          for single calls or {ok, results, usage, error} for batches. A recursive call whose worker \
          used final_artifact also returns artifact = {handle, id, digest, size_bytes}.";
 
+    /// A batch and all of its descendants share one view. A leaf has no
+    /// repository tools and should never have to touch the checkout.
+    async fn prepare(
+        &self,
+        args: Value,
+    ) -> Result<(Arc<InferEngine>, InferInput), String> {
+        let input = parse_infer_input(args)?;
+        let recursive = match &input {
+            InferInput::Single(item) => item.depth > 0,
+            InferInput::Batch(batch) => {
+                batch.items.iter().any(|item| item.depth > 0)
+            }
+        };
+        let engine = if recursive && let Some(source) = &self.source {
+            let tree = source
+                .snapshot()
+                .await
+                .map_err(|err| format!("cannot snapshot repository: {err}"))?;
+            Arc::new(InferEngine {
+                repo_tree: Some(tree),
+                ..(*self.engine).clone()
+            })
+        } else {
+            self.engine.clone()
+        };
+        Ok((engine, input))
+    }
+
     pub(crate) fn new(config: InferToolConfig) -> Self {
         Self {
+            source: config.repo_tree,
             engine: Arc::new(InferEngine {
                 budget: HierarchicalBudget::root(config.budget),
                 host_model: config.host_model,
@@ -1714,7 +1741,7 @@ impl InferTool {
                 max_depth: MAX_DEPTH,
                 guardrail: Arc::new(BatchGuardrail::default()),
                 artifacts: config.artifacts,
-                repo_tree: config.repo_tree,
+                repo_tree: None,
                 workspace_dir: config.workspace_dir,
             }),
             parameters: infer_parameters(),
@@ -1766,7 +1793,7 @@ impl AgentTool for InferTool {
             .into_tool_output();
         };
 
-        match parse_infer_input(args) {
+        match self.prepare(args).await {
             Err(error) => {
                 // Record a zero-attempt failed trace to preserve durable
                 // provenance for invalid tool calls.
@@ -1856,8 +1883,7 @@ impl AgentTool for InferTool {
                 }
                 .into_tool_output()
             }
-            Ok(InferInput::Single(single)) => self
-                .engine
+            Ok((engine, InferInput::Single(single))) => engine
                 .execute_single(
                     single,
                     &plugin,
@@ -1867,8 +1893,8 @@ impl AgentTool for InferTool {
                 )
                 .await
                 .into_tool_output(),
-            Ok(InferInput::Batch(batch)) => {
-                self.engine
+            Ok((engine, InferInput::Batch(batch))) => {
+                engine
                     .execute_batch(batch, &plugin, &ctx.cancel, &ctx.updates)
                     .await
             }

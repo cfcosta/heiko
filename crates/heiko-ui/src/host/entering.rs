@@ -79,10 +79,10 @@ impl ProjectWorkspace {
 }
 
 impl RunWorkspace for ProjectWorkspace {
-    fn tree_reader(
+    fn tree_source(
         &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>> {
-        self.inner.tree_reader()
+    ) -> Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeSource>> {
+        self.inner.tree_source()
     }
 
     fn name(&self) -> &str {

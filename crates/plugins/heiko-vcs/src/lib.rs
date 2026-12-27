@@ -56,6 +56,8 @@ pub mod sweep;
 #[cfg(feature = "host")]
 pub mod tools;
 #[cfg(feature = "host")]
+mod tree;
+#[cfg(feature = "host")]
 pub mod types;
 pub mod ui;
 #[cfg(feature = "host")]

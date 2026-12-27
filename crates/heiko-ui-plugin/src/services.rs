@@ -66,7 +66,7 @@ pub mod names {
     /// Shared per-repository artifact byte store (`heiko_artifacts::Bytes`).
     pub const ARTIFACTS: &str = "heiko.artifacts";
     /// Zero-copy read-only repository tree reader
-    /// (`Arc<dyn crate::vcs::RepoTreeReader>`).
+    /// (`Arc<dyn crate::vcs::RepoTreeSource>`).
     pub const REPO_TREE: &str = "heiko.repo-tree";
     /// Active plugins declaring `uses.infer = true` ([`crate::model::InferPlugins`]).
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";

@@ -57,11 +57,11 @@ impl HostHalf for CodemodeHost {
         if let Some(dir) = run.services.get::<WorkspaceDir>() {
             codemode = codemode.with_workspace(dir.0.clone());
         }
-        if let Some(reader) = run
+        if let Some(source) = run
             .services
-            .get::<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>()
+            .get::<Arc<dyn heiko_ui_plugin::vcs::RepoTreeSource>>()
         {
-            codemode = codemode.with_repo_tree(reader.clone());
+            codemode = codemode.with_repo_tree(source.clone());
         }
         if let Some(fast_model) = run
             .services
