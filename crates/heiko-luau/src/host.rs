@@ -158,16 +158,9 @@ pub trait Host: Send + Sync + 'static {
     /// the codemode call's `ToolUpdate`s.
     fn update(&self, _details: Value) {}
 
-    /// Whether this host has an artifact store backing `artifacts.*`,
-    /// `final_artifact`, and transparent `store`/`load` spilling.
-    fn has_artifact_store(&self) -> bool {
-        false
-    }
-
-    /// Inline JSON byte threshold for `store(key, value)` before spilling into
-    /// `heiko-artifacts`. Defaults to `heiko_codemode::store::INLINE_VALUE_BYTES`.
-    fn store_inline_threshold(&self) -> usize {
-        crate::store::INLINE_VALUE_BYTES
+    /// The inline byte limit when the host can publish a spill.
+    fn store_inline_threshold(&self) -> Option<usize> {
+        None
     }
 
     /// Publishes `bytes` to `heiko-artifacts` and grants it to the current run.

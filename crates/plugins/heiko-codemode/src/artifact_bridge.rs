@@ -126,15 +126,10 @@ impl<H: Host> Host for ArtifactHost<H> {
         self.inner.update(details)
     }
 
-    fn has_artifact_store(&self) -> bool {
-        self.artifacts.is_some()
-    }
-
-    fn store_inline_threshold(&self) -> usize {
-        self.artifacts.as_ref().map_or(
-            heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
-            ArtifactBridge::store_inline_threshold,
-        )
+    fn store_inline_threshold(&self) -> Option<usize> {
+        self.artifacts
+            .as_ref()
+            .map(|bridge| bridge.store_inline_threshold)
     }
 
     async fn write_artifact(
@@ -203,10 +198,6 @@ impl ArtifactBridge {
             store_inline_threshold,
             local: Arc::new(Mutex::new(HashMap::new())),
         }
-    }
-
-    pub fn store_inline_threshold(&self) -> usize {
-        self.store_inline_threshold
     }
 
     /// Publishes `data` to `heiko-artifacts`, records a durable grant on the

@@ -161,7 +161,7 @@ async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
     );
     assert!(outputs1[0].0.text_content().contains("stored_and_verified"));
 
-    // Persisted store record must be compact and carry `$heiko_artifact_store_ref`.
+    // Only a typed reference should appear in the compact store record.
     let records = store.records(&outcome1.run.0, PLUGIN).await.unwrap();
     let store_record = records
         .iter()
@@ -172,7 +172,13 @@ async fn store_and_load_spill_over_one_megabyte_and_inherit_across_forks() {
         "store record should be compact, was {} bytes",
         store_record.len()
     );
-    assert!(store_record.contains("$heiko_artifact_store_ref"));
+    let record: serde_json::Value = serde_json::from_str(store_record).unwrap();
+    assert!(
+        record["changes"]["huge_data"]["artifact"]["size_bytes"]
+            .as_u64()
+            .unwrap()
+            > 1_000_000
+    );
 
     // Fork from checkpoint and load("huge_data") in a fresh run!
     let script2 = r#"

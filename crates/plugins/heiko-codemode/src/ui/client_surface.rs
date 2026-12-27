@@ -481,12 +481,19 @@ fn extract_store_summary(details: Option<&Value>) -> Option<String> {
     let writes: Writes =
         serde_json::from_value(details?.get("store")?.clone()).ok()?;
     let mut parts = Vec::new();
-    if !writes.set.is_empty() {
-        let keys: Vec<&str> = writes.set.keys().map(String::as_str).collect();
-        parts.push(format!("stored {}", keys.join(", ")));
+    let (mut stored, mut deleted) = (Vec::new(), Vec::new());
+    for (key, change) in &writes.changes {
+        if change.is_some() {
+            stored.push(key.as_str())
+        } else {
+            deleted.push(key.as_str())
+        }
     }
-    if !writes.delete.is_empty() {
-        parts.push(format!("deleted {}", writes.delete.join(", ")));
+    if !stored.is_empty() {
+        parts.push(format!("stored {}", stored.join(", ")));
+    }
+    if !deleted.is_empty() {
+        parts.push(format!("deleted {}", deleted.join(", ")));
     }
     (!parts.is_empty()).then(|| display(&parts.join(" · "), MAX_LABEL_BYTES))
 }

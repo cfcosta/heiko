@@ -16,7 +16,7 @@ use heiko_codemode::{
     CancellationToken,
     Failure,
     Item,
-    store::Snapshot,
+    store::{Snapshot, Stored},
 };
 use serde_json::json;
 
@@ -328,7 +328,10 @@ async fn exit_keeps_output_and_writes() {
             .await;
     assert_eq!(outcome.failure, None);
     assert_eq!(texts(&outcome), ["a"]);
-    assert_eq!(outcome.store.unwrap().set["k"], json!(1));
+    assert_eq!(
+        outcome.store.unwrap().changes["k"],
+        Some(Stored::Inline(json!(1)))
+    );
 }
 
 #[tokio::test]
@@ -365,7 +368,8 @@ async fn a_return_value_json_cannot_hold_fails_the_script() {
 
 #[tokio::test]
 async fn the_store_loads_copies_and_checks_sizes() {
-    let snapshot: Snapshot = [("k".to_owned(), json!({ "a": 1 }))].into();
+    let snapshot: Snapshot =
+        [("k".to_owned(), Stored::Inline(json!({ "a": 1 })))].into();
     let outcome = script_with(
         &host(),
         "local v = load('k')\nv.a = 2\n\
@@ -377,8 +381,11 @@ async fn the_store_loads_copies_and_checks_sizes() {
     .await;
     assert_eq!(texts(&outcome), ["true", r#"{"list":[]}"#, "true"]);
     let writes = outcome.store.unwrap();
-    assert_eq!(writes.set["n"], json!({ "list": [] }));
-    assert_eq!(writes.delete, ["k"]);
+    assert_eq!(
+        writes.changes["n"],
+        Some(Stored::Inline(json!({ "list": [] })))
+    );
+    assert_eq!(writes.changes["k"], None);
 
     let outcome =
         script(&host(), "store('big', string.rep('x', 300 * 1024))").await;
@@ -545,4 +552,29 @@ async fn rows_stop_at_the_cap() {
             .unwrap()
             .contains("echo (ok), and 44 more")
     );
+}
+
+#[tokio::test]
+async fn storing_a_record_shaped_table_round_trips_it_as_data() {
+    let outcome = script(
+        &host(),
+        r#"
+        local ordinary = {
+            ["$heiko_artifact_store_ref"] = true,
+            handle = "user data",
+            artifact = {
+                id = "0199b283-f06a-722b-8c75-476700ee3488",
+                digest = string.rep("a", 64),
+                size_bytes = 50
+            }
+        }
+        store("kind", ordinary)
+        local copy = load("kind")
+        assert(copy.handle == "user data")
+        assert(copy.artifact.size_bytes == 50)
+        return "ok"
+        "#,
+    )
+    .await;
+    assert_eq!(outcome.failure, None);
 }

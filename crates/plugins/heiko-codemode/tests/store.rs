@@ -11,7 +11,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_codemode::{
     CodemodeUi,
     PLUGIN,
-    store::{self, Store, Writes},
+    store::{self, Store, Stored, Writes},
     ui::State,
 };
 use serde_json::{Value, json};
@@ -40,17 +40,25 @@ fn op(tc: &TestCase) -> Op {
     }
 }
 
+fn snapshot(model: &BTreeMap<String, Value>) -> store::Snapshot {
+    model
+        .iter()
+        .map(|(k, v)| (k.clone(), Stored::Inline(v.clone())))
+        .collect()
+}
+
 fn assert_store_prefix_matches_model(
     records: &[Value],
     ui_value: &heiko_ui_plugin::PluginValue,
     model: &BTreeMap<String, Value>,
     valid_store_records: usize,
 ) {
+    let expected = snapshot(model);
     let folded = store::fold(records);
-    assert_eq!(&folded, model);
+    assert_eq!(folded, expected);
 
     let state = ui_value.get::<State>();
-    assert_eq!(&state.store, model);
+    assert_eq!(state.store, expected);
     assert_eq!(state.writes, valid_store_records);
 }
 
@@ -82,15 +90,15 @@ fn store_and_ui_folds_match_the_operation_model_at_each_prefix(tc: TestCase) {
 
     for (i, batch) in batches.iter().enumerate() {
         // Each batch is one successful script.
-        let mut store = Store::new(model.clone());
+        let mut store = Store::new(snapshot(&model));
         for op in batch {
             match op {
                 Op::Set(key, n) => {
-                    store.store(key, Some(json!(n))).unwrap();
+                    store.store(key, Some(json!(n)), None).unwrap();
                     model.insert(key.clone(), json!(n));
                 }
                 Op::Delete(key) => {
-                    store.store(key, None).unwrap();
+                    store.store(key, None, None).unwrap();
                     model.remove(key);
                 }
             }
@@ -147,11 +155,11 @@ fn store_and_ui_folds_match_the_operation_model_at_each_prefix(tc: TestCase) {
 #[test]
 fn malformed_store_records_are_skipped() {
     let records = [
-        json!({ "kind": "store", "set": { "a": 1 } }),
-        json!({ "kind": "store", "set": 3 }),
-        json!({ "kind": "store", "delete": [1] }),
+        json!({ "kind": "store", "changes": { "a": {"inline":1} } }),
+        json!({ "kind": "store", "changes": 3 }),
+        json!({ "kind": "store", "changes":{"a":{"artifact":{}}} }),
         json!("text"),
-        json!({ "kind": "store", "set": { "b": 2 }, "delete": ["a"] }),
+        json!({ "kind": "store", "changes": { "b": {"inline":2},"a":null } }),
     ];
     let registry = heiko_ui_plugin::Registry::new().with(CodemodeUi);
     let plugin = registry.get(PLUGIN).unwrap();

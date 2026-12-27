@@ -6,7 +6,6 @@ mod budget;
 mod parse;
 
 use std::{
-    collections::BTreeMap,
     sync::{
         Arc,
         Mutex,
@@ -695,8 +694,10 @@ impl InferEngine {
             )
         });
         self.mirror_crew(&session.trace_id, &transcript).await;
-        let mut local_store: BTreeMap<String, Value> = BTreeMap::new();
-        local_store.insert("context".into(), request.context.clone());
+        let mut local_store = crate::store::Snapshot::from([(
+            "context".into(),
+            crate::store::Stored::Inline(request.context.clone()),
+        )]);
 
         let mut final_raw_output: Option<String> = None;
         let mut final_artifact: Option<heiko_artifacts::Artifact> = None;
@@ -1343,7 +1344,7 @@ fn recursive_instructions(
 async fn run_recursive_codemode(
     call_id: &str,
     arguments: &Map<String, Value>,
-    local_store: &mut BTreeMap<String, Value>,
+    local_store: &mut crate::store::Snapshot,
     final_artifact: &mut Option<heiko_artifacts::Artifact>,
     child_engine: &Arc<InferEngine>,
     plugin: &PluginCtx,

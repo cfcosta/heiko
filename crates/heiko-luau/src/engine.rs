@@ -72,7 +72,7 @@ use crate::{
     },
     search::{self, Index},
     signature,
-    store::{Snapshot, Store},
+    store::{Save, Snapshot, Store, Stored},
     value::{display, from_lua, item, to_lua},
     vm::{
         Budget,
@@ -1086,12 +1086,11 @@ async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
                     return OpResult::Values(Err(format!("store(): {error}")));
                 }
             };
-            let ref_val = crate::store::make_artifact_ref(&handle.artifact);
             state
                 .store
                 .lock()
                 .expect("not poisoned")
-                .store_artifact_ref(&key, ref_val);
+                .spilled(key, handle.artifact);
             OpResult::Values(Ok(Vec::new()))
         }
         Op::LoadArtifact { artifact } => {
@@ -1935,45 +1934,16 @@ fn install(
                             }
                         },
                     };
-                    let Some(json) = value else {
-                        return match s
-                            .store
-                            .lock()
-                            .expect("not poisoned")
-                            .store(&key, None)
-                        {
-                            Ok(()) => Ok(ok([])),
-                            Err(error) => fail(lua, error),
-                        };
-                    };
-                    if s.host.has_artifact_store() {
-                        let bytes = match serde_json::to_vec(&json) {
-                            Ok(bytes) => bytes,
-                            Err(error) => {
-                                return fail(lua, format!("store(): {error}"));
-                            }
-                        };
-                        let should_spill = bytes.len()
-                            > s.host.store_inline_threshold()
-                            || s.store
-                                .lock()
-                                .expect("not poisoned")
-                                .would_exceed_total(&key, bytes.len());
-                        if should_spill {
-                            return yield_op(
-                                lua,
-                                &t,
-                                Op::StoreSpill { key, bytes },
-                            );
+                    let change = s.store.lock().expect("not poisoned").store(
+                        &key,
+                        value,
+                        s.host.store_inline_threshold(),
+                    );
+                    match change {
+                        Ok(Save::Done) => Ok(ok([])),
+                        Ok(Save::Spill(bytes)) => {
+                            yield_op(lua, &t, Op::StoreSpill { key, bytes })
                         }
-                    }
-                    match s
-                        .store
-                        .lock()
-                        .expect("not poisoned")
-                        .store(&key, Some(json))
-                    {
-                        Ok(()) => Ok(ok([])),
                         Err(error) => fail(lua, error),
                     }
                 },
@@ -1997,17 +1967,15 @@ fn install(
                     .expect("not poisoned")
                     .load(&key_str)
                     .cloned();
-                let Some(value) = value else {
-                    return Ok(ok([LuaValue::Nil]));
-                };
-                if let Some(meta) = crate::store::parse_artifact_ref(&value) {
-                    return yield_op(
-                        lua,
-                        &t,
-                        Op::LoadArtifact { artifact: meta },
-                    );
+                match value {
+                    None => Ok(ok([LuaValue::Nil])),
+                    Some(Stored::Inline(value)) => {
+                        Ok(ok([to_lua(lua, &value)?]))
+                    }
+                    Some(Stored::Artifact(artifact)) => {
+                        yield_op(lua, &t, Op::LoadArtifact { artifact })
+                    }
                 }
-                Ok(ok([to_lua(lua, &value)?]))
             })?,
             AT_CALLER,
         )?,
