@@ -18,14 +18,14 @@ local function seed_projects()
 			name = "alpha",
 			repos = empty,
 			hidden = false,
-			plugins = { ["heiko-agents"] = { agent = "alpha" } },
+
 		},
 		{
 			id = fixtures.scope("beta"),
 			name = "beta",
 			repos = empty,
 			hidden = false,
-			plugins = { ["heiko-agents"] = { agent = "beta" } },
+
 		},
 	}
 end

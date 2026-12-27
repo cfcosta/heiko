@@ -74,11 +74,7 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 	}
 end
 
-local function publish_catalog(app, agents, project_agent)
-	local agent_plugins = {}
-	if project_agent ~= nil then
-		agent_plugins["heiko-agents"] = { agent = project_agent }
-	end
+local function publish_catalog(app, agents)
 	app:host_update(fixtures.catalog({
 		projects = {
 			{
@@ -86,7 +82,6 @@ local function publish_catalog(app, agents, project_agent)
 				name = "pr-triage",
 				repos = empty,
 				hidden = false,
-				plugins = agent_plugins,
 			},
 			{
 				id = "proj-home",
@@ -120,7 +115,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					1000000,
 					"Sandbox disabled.\n" .. DIAGNOSTIC_CANARY
 				),
-			}, "pr-triage")
+			})
 			app:host_update({
 				Run = fixtures.run({
 					id = "run-agent-1",
@@ -157,7 +152,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- Switch to paused -> Resume emits exact PluginAct.
 			publish_catalog(app, {
 				agent_entry("pr-triage", "run-agent-1", { state = "paused" }, 400000, 1000000, nil),
-			}, "pr-triage")
+			})
 			app:take_events()
 			app:assert_layout_clean()
 
@@ -177,7 +172,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- Switch to at_cap -> AllowMore emits exact PluginAct.
 			publish_catalog(app, {
 				agent_entry("pr-triage", "run-agent-1", { state = "at_cap" }, 1000000, 1000000, nil),
-			}, "pr-triage")
+			})
 			app:take_events()
 			app:assert_layout_clean()
 

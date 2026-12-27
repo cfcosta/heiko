@@ -54,22 +54,6 @@ impl HostHalf for AgentsHost {
         host.overview().await
     }
 
-    async fn project_data(
-        &self,
-        host: &Agents,
-        project: &heiko_ui_plugin::ProjectCtx,
-        _cx: &ScopedHostCx,
-    ) -> crate::OfProject {
-        use heiko_ui_plugin::agents::Directory;
-        let agent = host
-            .roster()
-            .list()
-            .into_iter()
-            .find(|profile| profile.id.scope() == project.id)
-            .map(|profile| profile.name.as_str().to_owned());
-        crate::OfProject { agent }
-    }
-
     async fn resume(&self, host: &Agents, cx: &ScopedHostCx) {
         host.bind(cx).await;
     }

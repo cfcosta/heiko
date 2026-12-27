@@ -70,26 +70,6 @@ fn every_command_trigger_is_a_composer_command() {
 }
 
 #[test]
-fn an_agent_is_the_chat_it_talks_in_only() {
-    let overview = Overview {
-        agents: vec![Agent {
-            chat: Some("its-chat".into()),
-            ..agent("pr-triage", Vec::new())
-        }],
-        ..Overview::default()
-    };
-    assert!(overview.agent_of_chat("pr-triage", "its-chat").is_some());
-    // A sub-agent or chat in its repository is not the agent.
-    assert!(overview.agent_of_chat("pr-triage", "a-sub-agent").is_none());
-    // Before its first turn made its chat, no run is the agent.
-    let unnamed = Overview {
-        agents: vec![agent("pr-triage", Vec::new())],
-        ..Overview::default()
-    };
-    assert!(unnamed.agent_of_chat("pr-triage", "its-chat").is_none());
-}
-
-#[test]
 fn the_form_offers_the_person_s_mcp_servers_that_are_on() {
     use heiko_agents::ui::mcp_servers;
     let data = serde_json::json!({
@@ -147,24 +127,30 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
     assert!(empty.act().is_err());
 }
 
-/// An agent's rows open the Agents page for its project, by the
-/// project's id: an agent's repository is a project of one repository
-/// under an id of its own, which is not the agent's name.
 #[test]
-fn an_agents_rows_name_its_project_not_its_name() {
-    let greet = agent("greet", Vec::new());
-    let entry = heiko_agents::ui::wakes_entry(&greet, "p-7f3a");
-    assert_eq!(entry.to.params["project"], "p-7f3a");
+fn rename_keeps_inbox_links_stable_and_a_reused_name_has_its_own_inbox() {
+    let original = agent("greet", Vec::new());
+    let scope = original.id.scope();
+    let entry = heiko_agents::ui::wakes_entry(&original);
+    assert_eq!(entry.to.params["project"], scope.as_str());
     assert_eq!(entry.to.params[heiko_agents::ui::SECTION], "wakes");
-    assert!(!entry.to.params.contains_key("repo"));
-    // What the host says of the project finds the agent in the overview.
-    let of = heiko_agents::OfProject {
-        agent: Some("greet".into()),
+    let next = Agent {
+        name: "review".into(),
+        ..original
     };
+    let reused = agent("greet", Vec::new());
+    assert_ne!(
+        heiko_agents::ui::wakes_entry(&reused).to.params,
+        entry.to.params
+    );
+    assert_eq!(
+        heiko_agents::ui::wakes_entry(&next).to.params,
+        entry.to.params
+    );
     let overview = Overview {
-        agents: vec![greet],
+        agents: vec![next, reused],
         ..Overview::default()
     };
-    assert!(overview.agent(of.agent.as_deref().unwrap()).is_some());
-    assert!(overview.agent("p-7f3a").is_none());
+    assert_eq!(overview.owner(scope.as_str()).unwrap().name, "review");
+    assert!(overview.owner("greet").is_none());
 }

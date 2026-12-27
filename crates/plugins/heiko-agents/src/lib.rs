@@ -1,14 +1,10 @@
-//! heiko-agents: agents, each a conversation that never ends in a
-//! repository of its own, woken by the events it declares
-//! ([ADR 0037](../../../docs/decisions/0037-agents.md)). The interface half
-//! is always compiled; loading an agent's `src/agent.luau`, firing its
-//! triggers and starting its turns are behind the `host` feature (enabled
-//! by default, ADR 0030).
+//! Agents have a stable identity, an inbox and optional Luau code.
+//! Sessions are opened on demand. The host keeps the roster, packages
+//! and timer state independently of any checkout or chat.
 //!
 //! - [`Overview`], [`Agent`], [`Trigger`], [`Version`]: the agents as
 //!   the host last read them, for every interface.
-//! - [`Settings`]: what the person set for an agent, outside its
-//!   repository: its model and the most it may use a day.
+//! - [`Settings`] holds a model choice, delivery window and token budget.
 //! - [`Act`]: what the interface asks the host.
 //! - [`event`]: the message an agent's events reach it as.
 
@@ -289,9 +285,9 @@ pub struct Last {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub id: AgentId,
-    /// Its name, which is its repository's.
+    /// A mutable display name.
     pub name: String,
-    /// What it is for, from its first message or its `AGENTS.md`.
+    /// Instructions in the registered profile.
     pub purpose: String,
     pub status: Status,
     /// What wakes it, as its live version declares.
@@ -397,30 +393,19 @@ impl Overview {
         self.default_model.clone().unwrap_or_else(default_model)
     }
 
+    /// Identity is shared by all of an agent's sessions.
+    pub fn owner(&self, scope: &str) -> Option<&Agent> {
+        self.agents
+            .iter()
+            .find(|agent| agent.id.scope().as_str() == scope)
+    }
+
     pub fn agent(&self, name: &str) -> Option<&Agent> {
         self.agents.iter().find(|agent| agent.name == name)
     }
-
-    /// The agent named `name` whose conversation the run `run` is: the
-    /// chat it talks in, not a chat or sub-agent beside it.
-    pub fn agent_of_chat(&self, name: &str, run: &str) -> Option<&Agent> {
-        self.agent(name)
-            .filter(|agent| agent.chat.as_deref() == Some(run))
-    }
 }
 
-/// What the host knows of one project: the agent it is, by name, when
-/// it is an agent's. An agent's repository is a project of that one
-/// repository, under an id of its own; the name finds the agent in the
-/// [`Overview`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfProject {
-    pub agent: Option<String>,
-}
-
-/// What the person set for an agent: heiko-agents' settings, each agent's
-/// a repository's copy (ADR 0029), kept in heiko's data and not in the
-/// agent's repository, so the agent cannot change them.
+/// The agent’s model, delivery window and daily allowance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {

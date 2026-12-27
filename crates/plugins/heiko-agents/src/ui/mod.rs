@@ -239,7 +239,7 @@ impl Form {
     }
 }
 
-/// Clears the form once its agent's conversation opened.
+/// Clear a submitted draft after registration.
 pub(crate) fn reset(handle: &Handle) {
     for key in [
         draft_key(NAME_INPUT),
@@ -380,7 +380,7 @@ pub(crate) fn on_action(
 impl UiPlugin for AgentsUi {
     type State = ();
     type Data = Overview;
-    type ProjectData = crate::OfProject;
+    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
@@ -503,11 +503,11 @@ impl UiPlugin for AgentsUi {
             // are listed: what wakes it, and the keys it needs.
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
                 let project = at.project.as_str();
-                Some(wakes_entry(agent_of(project, view)?, project))
+                Some(wakes_entry(agent_of(project, view)?))
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
                 let project = at.project.as_str();
-                keys_entry(agent_of(project, view)?, project)
+                keys_entry(agent_of(project, view)?)
             })
             // What of the agent itself waits on the person, in its own
             // project's inbox. What it left them is under WAITING.
@@ -544,43 +544,41 @@ pub(crate) fn agent_of<'a>(
     project: &str,
     view: &ViewCx<'a, AgentsUi>,
 ) -> Option<&'a Agent> {
-    view.data.agent(view.project(project)?.agent.as_deref()?)
+    view.data.owner(project)
 }
 
-/// The agent whose conversation `run` is: the chat the agent its
-/// project is talks in, not a chat or sub-agent beside it.
+/// Every work session has the same owner as the inbox it was opened from.
 pub(crate) fn agent_of_run<'a>(
     run: &heiko_ui_plugin::RunInfo,
     view: &ViewCx<'a, AgentsUi>,
 ) -> Option<&'a Agent> {
-    let name = view.project(run.project.as_str())?.agent.as_deref()?;
-    view.data.agent_of_chat(name, &run.id.to_string())
+    view.data.owner(run.project.as_str())
 }
 
 /// The Agents page, opened for `section` of the agent whose project
 /// has the id `project`.
-fn section_link(project: &str, section: &str) -> Link {
+fn section_link(agent: &Agent, section: &str) -> Link {
     Link::page(OVERVIEW)
-        .param("project", project)
+        .param("project", agent.id.scope().0)
         .param(SECTION, section)
 }
 
 /// An agent's entry for what wakes it: how many triggers its live
 /// version declares and schedules it made itself.
-pub fn wakes_entry(agent: &Agent, project: &str) -> NavEntry {
-    NavEntry::new("What wakes it", Icon::Clock, section_link(project, WAKES))
+pub fn wakes_entry(agent: &Agent) -> NavEntry {
+    NavEntry::new("What wakes it", Icon::Clock, section_link(agent, WAKES))
         .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
 /// An agent's entry for the keys its triggers name, with how many
 /// they are; none for an agent that names no key. The keys the store
 /// lacks are an item of its inbox ([`inbox_items`]).
-pub fn keys_entry(agent: &Agent, project: &str) -> Option<NavEntry> {
+pub fn keys_entry(agent: &Agent) -> Option<NavEntry> {
     if agent.secrets.is_empty() {
         return None;
     }
     Some(
-        NavEntry::new("Keys", Icon::Key, section_link(project, KEYS))
+        NavEntry::new("Keys", Icon::Key, section_link(agent, KEYS))
             .detail(agent.secrets.len().to_string()),
     )
 }
@@ -597,19 +595,16 @@ pub fn inbox(
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Vec<InboxItem> {
     let project = at.project.as_str();
-    agent_of(project, view)
-        .map(|agent| inbox_items(agent, project))
-        .unwrap_or_default()
+    agent_of(project, view).map(inbox_items).unwrap_or_default()
 }
 
-/// What of `agent` waits on the person, for the inbox of the project
-/// with the id `project`, which is its own: the keys its triggers name
+/// The inbox lists the keys its triggers name
 /// that the store lacks, as one item that leads to where they are set;
 /// and that nothing wakes it, with why. Neither has an answer to give
 /// in place: the first goes once the keys are saved, the second once a
 /// version of the agent loads. Its notes, its questions and its spent
 /// day are [`points::WAITING`]'s.
-pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
+pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
     let item = |id: &str, mark, line: String, detail, open| InboxItem {
         id: id.to_owned(),
         mark,
@@ -652,7 +647,7 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
             Node::card(rows),
             InboxOpen {
                 label: "Keys".into(),
-                link: section_link(project, KEYS),
+                link: section_link(agent, KEYS),
             },
         ));
     }

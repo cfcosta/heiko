@@ -42,14 +42,14 @@ local function publish_agents(app, triage_secrets, release_secrets)
 				name = "triage-bot",
 				repos = empty,
 				hidden = false,
-				plugins = { ["heiko-agents"] = { agent = "triage-bot" } },
+
 			},
 			{
 				id = fixtures.scope("release-bot"),
 				name = "release-bot",
 				repos = empty,
 				hidden = false,
-				plugins = { ["heiko-agents"] = { agent = "release-bot" } },
+
 			},
 		},
 		plugin_data = {

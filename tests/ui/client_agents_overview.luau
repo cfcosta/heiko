@@ -75,21 +75,21 @@ local function seed_projects()
 			name = "triage-bot-alpha",
 			repos = empty,
 			hidden = false,
-			plugins = { ["heiko-agents"] = { agent = "triage-bot-alpha" } },
+
 		},
 		{
 			id = fixtures.scope("triage-bot-beta"),
 			name = "triage-bot-beta",
 			repos = empty,
 			hidden = false,
-			plugins = { ["heiko-agents"] = { agent = "triage-bot-beta" } },
+
 		},
 		{
 			id = fixtures.scope("triage-bot-pending"),
 			name = "triage-bot-pending",
 			repos = empty,
 			hidden = false,
-			plugins = { ["heiko-agents"] = { agent = "triage-bot-pending" } },
+
 		},
 	}
 end

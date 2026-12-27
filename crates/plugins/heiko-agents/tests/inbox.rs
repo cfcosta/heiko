@@ -9,7 +9,6 @@ use heiko_agent::tool::RunId;
 use heiko_agents::{
     Agent,
     NAME,
-    OfProject,
     Overview,
     SecretState,
     Settings,
@@ -88,18 +87,13 @@ fn missing(look: &Look) -> Vec<&'static str> {
 
 /// The inbox of `project`, as the plugin gives it: `agents` are the
 /// overview's, and `projects` say which project is which agent's.
-fn inbox_of(
-    project: &str,
-    agents: &[Agent],
-    projects: &BTreeMap<String, OfProject>,
-) -> Vec<InboxItem> {
+fn inbox_of(project: &str, agents: &[Agent]) -> Vec<InboxItem> {
     let overview = Overview {
         agents: agents.to_vec(),
         ..Overview::default()
     };
     let settings = Settings::default();
-    let values = heiko_ui_plugin::testing::ProjectValues::new(projects);
-    let values = values.refs();
+    let values = BTreeMap::new();
     let params = BTreeMap::new();
     let runs = Vec::new;
     let cards = |_: &RunId| Vec::new();
@@ -142,29 +136,15 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
             .min_size(1)
             .max_size(6),
     );
-    let projects = BTreeMap::from([
-        (
-            "p-triage".to_owned(),
-            OfProject {
-                agent: Some("triage".into()),
-            },
-        ),
-        (
-            "p-deps".to_owned(),
-            OfProject {
-                agent: Some("deps".into()),
-            },
-        ),
-        ("p-code".to_owned(), OfProject { agent: None }),
-    ]);
     for (triage, deps) in &looks {
         let agents = [shown("triage", triage), shown("deps", deps)];
-        assert!(inbox_of("p-code", &agents, &projects).is_empty());
-        assert!(inbox_of("p-unknown", &agents, &projects).is_empty());
-        for (project, name, look) in
-            [("p-triage", "triage", triage), ("p-deps", "deps", deps)]
-        {
-            let items = inbox_of(project, &agents, &projects);
+        assert!(inbox_of("p-code", &agents).is_empty());
+        assert!(inbox_of("p-unknown", &agents).is_empty());
+        for (agent, look) in agents.iter().zip([triage, deps]) {
+            let name = agent.name.as_str();
+            let scope = agent.id.scope();
+            let project = scope.as_str();
+            let items = inbox_of(project, &agents);
             let missing = missing(look);
             let mut expected = Vec::new();
             if !missing.is_empty() {
@@ -211,7 +191,10 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
                 let at = KEY_NAMES.iter().position(|key| key == saved).unwrap();
                 let mut next = look.clone();
                 next.keys[at] = Some(true);
-                let after = ui::inbox_items(&shown(name, &next), project);
+                let after = ui::inbox_items(&Agent {
+                    id: agent.id,
+                    ..shown(name, &next)
+                });
                 let left: Vec<InboxItem> = items
                     .iter()
                     .filter(|item| item.id != KEYS_ITEM || missing.len() > 1)
