@@ -21,7 +21,7 @@ pub async fn stored(store: &Store, run: &str) -> Vec<Message> {
         .unwrap()
         .into_iter()
         .map(|entry| match entry {
-            Entry::Message { body, .. } => serde_json::from_str(&body).unwrap(),
+            Entry::Message(message) => message,
             other => panic!("only messages in these runs: {other:?}"),
         })
         .collect()

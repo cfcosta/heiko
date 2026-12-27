@@ -31,7 +31,7 @@ use heiko_agent::{
     plugin::{Plugin, PluginCtx, PluginRun, RunPlan},
     tool::RunId,
 };
-use heiko_ai::{message::Message, model::find};
+use heiko_ai::model::find;
 use heiko_store::{Completion, Entry, Store, TurnUsage};
 use heiko_ui_plugin::{
     HOST_RECORD,

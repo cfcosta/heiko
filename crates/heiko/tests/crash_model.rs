@@ -190,7 +190,9 @@ impl Backend for FusedStore {
     ) -> heiko_store::Result<i64> {
         let what = match entries {
             [Entry::Plugin { plugin, .. }, ..] => format!("record {plugin}"),
-            [Entry::Message { role, .. }, ..] => format!("message {role}"),
+            [Entry::Message(message), ..] => {
+                format!("message {}", message.role())
+            }
             _ => "entries".to_owned(),
         };
         self.write(&what)?;
@@ -240,7 +242,7 @@ impl Backend for FusedStore {
     async fn first_prompt(
         &self,
         run: &str,
-    ) -> heiko_store::Result<Option<String>> {
+    ) -> heiko_store::Result<Option<heiko_store::UserMessage>> {
         self.inner.first_prompt(run).await
     }
 
@@ -929,7 +931,7 @@ impl Life {
         let messages: Vec<Message> = transcript
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Message { body, .. } => serde_json::from_str(body).ok(),
+                Entry::Message(message) => Some(message.clone()),
                 _ => None,
             })
             .collect();
@@ -962,11 +964,8 @@ impl Life {
         timeline
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Message { role, body } if role == "user" => {
-                    match serde_json::from_str::<Message>(body) {
-                        Ok(Message::User(user)) => Some(user.content.text()),
-                        _ => None,
-                    }
+                Entry::Message(Message::User(user)) => {
+                    Some(user.content.text())
                 }
                 _ => None,
             })
@@ -1386,8 +1385,9 @@ impl Machine {
                 life.host
                     .block_on(life.raw.first_prompt(&record.id))
                     .unwrap()
-                    .as_deref()
-                    == Some(text.as_str())
+                    .is_some_and(|user| {
+                        heiko_ui_state::view::user_words(&user.content) == text
+                    })
             });
             if let Some(record) = found {
                 self.chats.push(Chat {

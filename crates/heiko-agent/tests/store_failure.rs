@@ -123,7 +123,7 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
         let roles: Vec<&str> = entries
             .iter()
             .map(|e| match e {
-                Entry::Message { role, .. } => role.as_str(),
+                Entry::Message(message) => message.role(),
                 other => panic!("only messages here: {other:?}"),
             })
             .collect();
@@ -139,18 +139,11 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
         let input: u64 = entries
             .iter()
             .filter_map(|e| match e {
-                Entry::Message { role, body } if role == "assistant" => {
-                    let Message::Assistant(reply) =
-                        serde_json::from_str(body).unwrap()
-                    else {
-                        unreachable!("an assistant entry")
-                    };
-                    Some(
-                        reply.usage.input
-                            + reply.usage.cache_read
-                            + reply.usage.cache_write,
-                    )
-                }
+                Entry::Message(Message::Assistant(reply)) => Some(
+                    reply.usage.input
+                        + reply.usage.cache_read
+                        + reply.usage.cache_write,
+                ),
                 _ => None,
             })
             .sum();
@@ -236,7 +229,7 @@ fn assert_whole_turns(entries: &[Entry], tool_widths: &[usize]) -> usize {
     let roles: Vec<&str> = entries
         .iter()
         .map(|e| match e {
-            Entry::Message { role, .. } => role.as_str(),
+            Entry::Message(message) => message.role(),
             other => panic!("unexpected non-message entry: {other:?}"),
         })
         .collect();

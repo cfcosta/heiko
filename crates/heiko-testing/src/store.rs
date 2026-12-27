@@ -283,7 +283,10 @@ impl Backend for FaultyStore {
         self.inner.transcript(run).await
     }
 
-    async fn first_prompt(&self, run: &str) -> Result<Option<String>> {
+    async fn first_prompt(
+        &self,
+        run: &str,
+    ) -> Result<Option<heiko_store::UserMessage>> {
         self.check(StoreOp::FirstPrompt)?;
         self.inner.first_prompt(run).await
     }

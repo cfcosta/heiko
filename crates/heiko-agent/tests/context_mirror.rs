@@ -112,8 +112,8 @@ fn model_edit_syncs_via_context_rewritten_and_keeps_lossless_store() {
         // `Entry::Context` rewrite with `trigger == "model"`.
         let timeline = store.timeline(&outcome.run.0).await.unwrap();
         let has_original = timeline.iter().any(|entry| match entry {
-            Entry::Message { body, .. } => {
-                body.contains("very verbose original task")
+            Entry::Message(Message::User(user)) => {
+                user.content.text().contains("very verbose original task")
             }
             _ => false,
         });
@@ -341,12 +341,7 @@ fn early_mirror_edit_surfaces_re_prefill_in_next_turn_meter() {
         let meters: Vec<String> = entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Message { body, .. } => {
-                    match serde_json::from_str::<Message>(body).ok()? {
-                        Message::ToolResult(tr) => tr.meter,
-                        _ => None,
-                    }
-                }
+                Entry::Message(Message::ToolResult(tr)) => tr.meter.clone(),
                 _ => None,
             })
             .collect();

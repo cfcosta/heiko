@@ -132,7 +132,7 @@ impl Model {
             let wanted = layout.iter().filter(|slot| slot.is_none()).count();
             let made: Vec<Entry> = entries[at..]
                 .iter()
-                .take_while(|e| matches!(e, Entry::Message { .. }))
+                .take_while(|e| matches!(e, Entry::Message(_)))
                 .take(wanted)
                 .cloned()
                 .collect();
@@ -161,7 +161,7 @@ impl Model {
                 Entry::Context { layout, .. } => {
                     made = layout.iter().filter(|slot| slot.is_none()).count();
                 }
-                Entry::Message { .. } if made > 0 => {
+                Entry::Message(_) if made > 0 => {
                     made -= 1;
                     continue;
                 }
@@ -227,16 +227,39 @@ fn entry_unprinted(tc: &TestCase) -> Entry {
             body: json!({ "note": text }).to_string(),
         },
         _ => {
-            let role = tc.draw(gs::sampled_from(vec![
-                "user".to_owned(),
-                "assistant".to_owned(),
-                "toolResult".to_owned(),
-            ]));
-            Entry::Message {
-                body: json!({ "role": role.clone(), "text": text, "n": 1.5 })
-                    .to_string(),
-                role,
-            }
+            use heiko_messages::{
+                AssistantMessage,
+                InputBlock,
+                Message,
+                StopReason,
+                ToolResultMessage,
+                UserContent,
+                UserMessage,
+            };
+            Entry::Message(match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => Message::User(UserMessage {
+                    content: UserContent::Text(text),
+                    timestamp: 5,
+                }),
+                1 => Message::Assistant(AssistantMessage {
+                    content: vec![],
+                    model: text,
+                    response_id: None,
+                    usage: Default::default(),
+                    stop_reason: StopReason::Stop,
+                    error_message: None,
+                    timestamp: 8,
+                }),
+                _ => Message::ToolResult(ToolResultMessage {
+                    tool_call_id: "call".into(),
+                    tool_name: "tool".into(),
+                    content: vec![InputBlock::text(text)],
+                    details: Some(serde_json::Value::Null),
+                    meter: None,
+                    is_error: false,
+                    timestamp: 9,
+                }),
+            })
         }
     }
 }
@@ -879,8 +902,8 @@ impl StoreMachine {
                 "plugin costs of {id}"
             );
             let first = m.own.iter().find_map(|entry| match entry {
-                Entry::Message { role, body } if role == "user" => {
-                    Some(body.clone())
+                Entry::Message(heiko_store::Message::User(user)) => {
+                    Some(user.clone())
                 }
                 _ => None,
             });
@@ -1070,6 +1093,34 @@ fn a_run_row_the_store_never_writes_is_refused() {
         ))
         .await
         .unwrap();
+        // The schema enforces who may attach plugin metadata, and JSON
+        // decoding at the boundary refuses an incomplete user message.
+        let insert = r#"INSERT INTO messages VALUES
+                ('odd',0,'message',?1,'{"role":"user"}','now')"#;
+        assert!(
+            sqlx::query(insert)
+                .bind("pretend")
+                .execute(&mut raw)
+                .await
+                .is_err()
+        );
+        sqlx::query(insert)
+            .bind(None::<String>)
+            .execute(&mut raw)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.timeline("odd").await,
+            Err(StoreError::Json(_))
+        ));
+        assert!(matches!(
+            store.transcript("odd").await,
+            Err(StoreError::Json(_))
+        ));
+        assert!(matches!(
+            store.first_prompt("odd").await,
+            Err(StoreError::Json(_))
+        ));
         sqlx::query("PRAGMA ignore_check_constraints = ON")
             .execute(&mut raw)
             .await

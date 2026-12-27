@@ -62,9 +62,7 @@ impl Host {
             .await?
             .into_iter()
             .filter_map(|entry| match entry {
-                Entry::Message { body, .. } => {
-                    serde_json::from_str::<Message>(&body).ok()
-                }
+                Entry::Message(message) => Some(message),
                 _ => None,
             })
             .flat_map(|message| match message {

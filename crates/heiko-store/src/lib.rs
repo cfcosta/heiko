@@ -4,13 +4,11 @@
 //! See `docs/reference/storage.md`. The desktop's backend is SQLite
 //! (`heiko-store-sqlite`); this crate holds only the shapes and the
 //! interface, so what uses a store builds without a database driver.
-//!
-//! Message bodies are opaque JSON here: a store keeps what the agent loop
-//! gives it and knows nothing about message shapes beyond their role.
 
 use std::{error::Error, fmt::Debug, sync::Arc};
 
 use async_trait::async_trait;
+pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -102,15 +100,11 @@ pub struct ResumePoint {
     pub completion: Completion,
 }
 
-/// One transcript entry. Its body is JSON text, which the store keeps
-/// as given: callers serialize straight to text and parse straight from
-/// it, with no `Value` in between.
+/// One append to the run log. Only plugin records and their rewrite
+/// details have a plugin-defined JSON shape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
-    Message {
-        role: String,
-        body: String,
-    },
+    Message(Message),
     /// A context rewrite by `plugin`, with its details in `body`. The
     /// transcript it leaves is `layout`, in order: `Some(i)` keeps the
     /// message at index `i` of the transcript before it, by reference;
@@ -281,7 +275,7 @@ pub trait Backend: Debug + Send + Sync {
     async fn transcript(&self, run: &str) -> Result<Vec<Entry>>;
 
     /// The original first user message, including after compaction.
-    async fn first_prompt(&self, run: &str) -> Result<Option<String>>;
+    async fn first_prompt(&self, run: &str) -> Result<Option<UserMessage>>;
 
     /// What happened, in order. Show the rewrite marker in place of its
     /// synthetic messages and keep the plugin records.

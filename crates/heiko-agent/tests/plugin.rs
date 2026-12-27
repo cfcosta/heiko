@@ -919,8 +919,8 @@ fn a_rewrite_replaces_the_transcript() {
         let steered = timeline
             .iter()
             .filter(|entry| {
-                matches!(entry, heiko_store::Entry::Message { body, .. }
-                    if body.contains("then this"))
+                matches!(entry, heiko_store::Entry::Message(Message::User(user))
+                    if user.content.text().contains("then this"))
             })
             .count();
         assert_eq!(steered, 1, "{timeline:?}");
@@ -972,7 +972,7 @@ fn a_bad_rewrite_is_rejected() {
         assert!(
             entries
                 .iter()
-                .all(|e| matches!(e, heiko_store::Entry::Message { .. }))
+                .all(|e| matches!(e, heiko_store::Entry::Message(_)))
         );
     });
 }
@@ -1655,9 +1655,7 @@ fn plugins_see_what_a_run_inherits() {
         let messages: Vec<heiko_ai::message::Message> = transcript
             .into_iter()
             .filter_map(|entry| match entry {
-                heiko_store::Entry::Message { body, .. } => {
-                    serde_json::from_str(&body).ok()
-                }
+                heiko_store::Entry::Message(message) => Some(message),
                 _ => None,
             })
             .collect();
@@ -1974,9 +1972,7 @@ fn run_with_image_editor(
             .unwrap();
         let transcript = store.transcript(&outcome.run.0).await.unwrap();
         let first: Message = match transcript.first() {
-            Some(heiko_store::Entry::Message { body, .. }) => {
-                serde_json::from_str(body).unwrap()
-            }
+            Some(heiko_store::Entry::Message(message)) => message.clone(),
             other => panic!("expected first user message, got {other:?}"),
         };
         let sent: Vec<String> = match first {

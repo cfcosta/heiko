@@ -559,7 +559,7 @@ impl Runner {
                 .iter()
                 .zip(&layout)
                 .filter(|(_, slot)| slot.is_none())
-                .map(|(message, _)| entry(message)),
+                .map(|(message, _)| Entry::Message(message.clone())),
         );
         self.persist_entries(entries, &Usage::default(), 0).await?;
         // Every plugin sees what the rewrite dropped before it is gone.

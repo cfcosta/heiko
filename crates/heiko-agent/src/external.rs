@@ -43,13 +43,7 @@ use crate::{
     event::{RunEvent, StopReason},
     plugin::{Charged, Reports},
     record::RunRecord,
-    runner::{
-        ActivePlugin,
-        CANCELLED,
-        Clock,
-        RunResult,
-        sink::{RunSink, message_entry},
-    },
+    runner::{ActivePlugin, CANCELLED, Clock, RunResult, sink::RunSink},
     tool::{RunId, ToolOutput},
 };
 
@@ -220,7 +214,7 @@ impl ExternalRunSession {
             content: self.input.clone(),
             timestamp: started_at,
         });
-        let mut entries = vec![message_entry(&first)];
+        let mut entries = vec![Entry::Message(first.clone())];
         entries.extend(std::mem::take(&mut self.with_input));
         let (record, agent) = (self.record.clone(), self.agent.clone());
         self.sink()
@@ -476,7 +470,7 @@ impl ExternalRunSession {
             .extend(active.results.into_iter().map(Message::ToolResult));
         self.own += &usage;
         let entries: Vec<Entry> =
-            new_messages.iter().map(message_entry).collect();
+            new_messages.iter().cloned().map(Entry::Message).collect();
         self.persist_entries(entries, &usage, 1).await?;
         self.transcript.extend(new_messages);
         self.emit(RunEvent::TurnEnd {
@@ -501,7 +495,7 @@ impl ExternalRunSession {
             timestamp: (self.clock)(),
         });
         self.persist_entries(
-            vec![message_entry(&message)],
+            vec![Entry::Message(message.clone())],
             &Usage::default(),
             0,
         )
@@ -548,7 +542,7 @@ impl ExternalRunSession {
             timestamp: (self.clock)(),
         });
         self.persist_entries(
-            vec![message_entry(&message)],
+            vec![Entry::Message(message.clone())],
             &Usage::default(),
             0,
         )

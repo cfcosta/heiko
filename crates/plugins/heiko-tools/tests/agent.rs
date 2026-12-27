@@ -85,13 +85,7 @@ fn a_run_uses_every_tool() {
     let results: Vec<(String, bool, String)> = entries
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                serde_json::from_str::<Message>(&body).ok()
-            }
-            _ => None,
-        })
-        .filter_map(|message| match message {
-            Message::ToolResult(result) => {
+            Entry::Message(Message::ToolResult(result)) => {
                 let text = result
                     .content
                     .iter()

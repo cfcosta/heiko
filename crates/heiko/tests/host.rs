@@ -1879,7 +1879,7 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 /// queued `Outbox` `Say` events on reconnect), and asserts every message
 /// completes sequentially with one accepted input and stream per message.
 fn assert_sequential_say_burst(messages: &[String]) {
-    use heiko_ai::message::{Message, UserContent};
+    use heiko_ai::message::Message;
     use heiko_store::Entry;
     use heiko_ui::host::HostOut;
     use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
@@ -1970,21 +1970,8 @@ fn assert_sequential_say_burst(messages: &[String]) {
     let user_texts: Vec<String> = entries
         .iter()
         .filter_map(|e| match e {
-            Entry::Message { role, body } if role == "user" => {
-                match serde_json::from_str::<Message>(body).unwrap() {
-                    Message::User(u) => match u.content {
-                        UserContent::Text(t) => Some(t),
-                        UserContent::Blocks(blocks) => {
-                            blocks.into_iter().find_map(|b| match b {
-                                heiko_ai::message::InputBlock::Text(t) => {
-                                    Some(t.text)
-                                }
-                                _ => None,
-                            })
-                        }
-                    },
-                    _ => None,
-                }
+            Entry::Message(Message::User(user)) => {
+                Some(heiko_ui_state::view::user_words(&user.content))
             }
             _ => None,
         })

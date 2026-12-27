@@ -4,10 +4,6 @@
 //! See `docs/reference/storage.md`. Every query goes through sqlx's
 //! compile-time-checked macros; the offline metadata in `.sqlx/` lets the
 //! crate build without a database.
-//!
-//! Message bodies are opaque JSON here: this crate stores what the agent
-//! loop gives it and knows nothing about message shapes beyond the `role`
-//! column that queries may filter on.
 
 #[cfg(feature = "plugin")]
 pub mod plugin;
@@ -232,12 +228,11 @@ impl SqliteStore {
 
         for (offset, entry) in entries.iter().enumerate() {
             let seq = next + offset as i64;
-            let (kind, role, plugin, body) = match entry {
-                Entry::Message { role, body } => (
+            let (kind, plugin, body) = match entry {
+                Entry::Message(message) => (
                     "message",
-                    Some(role.as_str()),
                     None,
-                    Cow::Borrowed(body.as_str()),
+                    Cow::Owned(serde_json::to_string(message)?),
                 ),
                 Entry::Context {
                     plugin,
@@ -246,25 +241,22 @@ impl SqliteStore {
                     stats,
                 } => (
                     "context",
-                    None,
                     Some(plugin.as_str()),
                     Cow::Owned(context_row(body, layout, stats.as_ref())?),
                 ),
                 Entry::Plugin { plugin, body } => (
                     "plugin",
-                    None,
                     Some(plugin.as_str()),
                     Cow::Borrowed(body.as_str()),
                 ),
             };
             let body: &str = &body;
             sqlx::query!(
-                "INSERT INTO messages (run_id, seq, kind, role, plugin, body, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ', ?7))",
+                "INSERT INTO messages (run_id, seq, kind, plugin, body, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', ?6))",
                 run,
                 seq,
                 kind,
-                role,
                 plugin,
                 body,
                 now,
@@ -420,7 +412,7 @@ impl SqliteStore {
 
     async fn entries(&self, run: &str, records: bool) -> Result<Vec<Entry>> {
         let rows = sqlx::query!(
-            r#"SELECT kind, role, plugin, body
+            r#"SELECT kind, plugin, body
                FROM messages WHERE run_id = ?1 AND (kind != 'plugin' OR ?2)
                ORDER BY seq"#,
             run,
@@ -430,28 +422,30 @@ impl SqliteStore {
         .await
         .map_err(database)?;
 
-        let entries = rows.into_iter().map(|row| match row.kind.as_str() {
-            "context" => {
-                let (body, layout, stats) = read_context(&row.body)?;
-                Ok(Entry::Context {
-                    // The loop sets a plugin on every context row.
-                    plugin: row.plugin.unwrap_or_default(),
-                    body,
-                    layout,
-                    stats,
-                })
-            }
-            "plugin" => Ok(Entry::Plugin {
-                // The schema sets a plugin on every plugin row.
-                plugin: row.plugin.unwrap_or_default(),
-                body: row.body,
-            }),
-            _ => Ok(Entry::Message {
-                // The schema sets a role on every message row.
-                role: row.role.unwrap_or_default(),
-                body: row.body,
-            }),
-        });
+        let entries =
+            rows.into_iter()
+                .map(|row| match (row.kind.as_str(), row.plugin) {
+                    ("context", Some(plugin)) => {
+                        let (body, layout, stats) = read_context(&row.body)?;
+                        Ok(Entry::Context {
+                            plugin,
+                            body,
+                            layout,
+                            stats,
+                        })
+                    }
+                    ("plugin", Some(plugin)) => Ok(Entry::Plugin {
+                        plugin,
+                        body: row.body,
+                    }),
+                    ("message", None) => {
+                        Ok(Entry::Message(serde_json::from_str(&row.body)?))
+                    }
+                    _ => Err(StoreError::CorruptHistory(format!(
+                        "invalid {} entry in {run}",
+                        row.kind
+                    ))),
+                });
         let entries = entries.collect::<Result<Vec<_>>>()?;
         if records {
             Ok(happened(entries))
@@ -605,17 +599,20 @@ impl Backend for SqliteStore {
         self.entries(run, false).await
     }
 
-    async fn first_prompt(&self, run: &str) -> Result<Option<String>> {
+    async fn first_prompt(
+        &self,
+        run: &str,
+    ) -> Result<Option<heiko_store::UserMessage>> {
         let row = sqlx::query_scalar!(
             "SELECT body FROM messages
-             WHERE run_id = ?1 AND kind = 'message' AND role = 'user'
+             WHERE run_id = ?1 AND kind = 'message' AND body ->> '$.role' = 'user'
              ORDER BY seq LIMIT 1",
             run
         )
         .fetch_optional(&self.reader)
         .await
         .map_err(database)?;
-        Ok(row)
+        Ok(row.as_deref().map(serde_json::from_str).transpose()?)
     }
 
     async fn timeline(&self, run: &str) -> Result<Vec<Entry>> {
@@ -1004,7 +1001,7 @@ fn happened(entries: Vec<Entry>) -> Vec<Entry> {
                 made = layout.iter().filter(|slot| slot.is_none()).count();
                 true
             }
-            Entry::Message { .. } if made > 0 => {
+            Entry::Message(_) if made > 0 => {
                 made -= 1;
                 false
             }

@@ -21,10 +21,10 @@ CREATE TABLE messages (
   run_id     TEXT    NOT NULL REFERENCES runs (id),
   seq        INTEGER NOT NULL,
   kind       TEXT    NOT NULL CHECK (kind IN ('message', 'context', 'plugin')),
-  role       TEXT,                          -- user | assistant | toolResult
   plugin     TEXT,                          -- the plugin of a context or plugin entry
   body       TEXT    NOT NULL CHECK (json_valid(body)),
   created_at TEXT    NOT NULL,
+  CHECK ((kind = 'message') = (plugin IS NULL)),
   PRIMARY KEY (run_id, seq)
 ) STRICT;
 

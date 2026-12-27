@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT body FROM messages\n             WHERE run_id = ?1 AND kind = 'message' AND role = 'user'\n             ORDER BY seq LIMIT 1",
+  "query": "SELECT body FROM messages\n             WHERE run_id = ?1 AND kind = 'message' AND body ->> '$.role' = 'user'\n             ORDER BY seq LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "f21ddf636ff55d11bd730d357aa511e4bf9a35cf87d1b5b221e325bd43746dc0"
+  "hash": "f692af7fea58411f5a6f5b3b8cd49941e4c886fe2775375e714837bb8c258938"
 }

@@ -684,7 +684,7 @@ impl Backend for Flaky {
     async fn first_prompt(
         &self,
         run: &str,
-    ) -> heiko_store::Result<Option<String>> {
+    ) -> heiko_store::Result<Option<heiko_store::UserMessage>> {
         self.track(self.inner.first_prompt(run)).await
     }
     async fn timeline(&self, run: &str) -> heiko_store::Result<Vec<Entry>> {
@@ -1440,9 +1440,7 @@ impl Machine {
             .unwrap()
             .into_iter()
             .filter_map(|entry| match entry {
-                Entry::Message { body, .. } => {
-                    Some(serde_json::from_str(&body).unwrap())
-                }
+                Entry::Message(message) => Some(message),
                 _ => None,
             })
             .collect()
@@ -2059,9 +2057,7 @@ impl Machine {
         let said_stored: Vec<String> = timeline
             .into_iter()
             .filter_map(|entry| match entry {
-                Entry::Message { role, body } if role == "user" => {
-                    said(&serde_json::from_str(&body).unwrap())
-                }
+                Entry::Message(message) => said(&message),
                 _ => None,
             })
             .filter(|text| !text.starts_with("start "))

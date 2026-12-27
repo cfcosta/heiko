@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT kind, role, plugin, body\n               FROM messages WHERE run_id = ?1 AND (kind != 'plugin' OR ?2)\n               ORDER BY seq",
+  "query": "SELECT kind, plugin, body\n               FROM messages WHERE run_id = ?1 AND (kind != 'plugin' OR ?2)\n               ORDER BY seq",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "role",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "messages",
-            "name": "role"
-          }
-        }
-      },
-      {
         "name": "plugin",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "body",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -54,9 +43,8 @@
     "nullable": [
       false,
       true,
-      true,
       false
     ]
   },
-  "hash": "6cb3124b08f23765f23ef46299e4731c402cfebbd3aadb2e09be357344ee3490"
+  "hash": "732a9784670f239eb8c459543c149ce4bc3d88d0a3c5f1d3773e64ed5510aeb9"
 }

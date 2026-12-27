@@ -14,9 +14,7 @@ pub(super) async fn stored_view(
         .await?
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                serde_json::from_str(&body).ok().map(Stored::Message)
-            }
+            Entry::Message(message) => Some(Stored::Message(message)),
             Entry::Plugin { plugin, body }
                 if plugin == crate::view::HEIKO_MESSAGE_RECORD
                     || crate::plugins::registry().get(&plugin).is_some() =>
@@ -109,14 +107,11 @@ pub(super) async fn first_prompt(
     store: &Store,
     run: &str,
 ) -> anyhow::Result<String> {
-    let body = store.first_prompt(run).await?;
-    let words = body
-        .and_then(|body| serde_json::from_str::<Message>(&body).ok())
-        .and_then(|message| match message {
-            Message::User(user) => Some(crate::view::user_words(&user.content)),
-            _ => None,
-        });
-    Ok(words.unwrap_or_default())
+    Ok(store
+        .first_prompt(run)
+        .await?
+        .map(|user| crate::view::user_words(&user.content))
+        .unwrap_or_default())
 }
 
 /// Past runs, rebuilt from their stored transcripts, each under the

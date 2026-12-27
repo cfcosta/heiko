@@ -1102,9 +1102,7 @@ fn messages(
     let mut messages = Vec::with_capacity(entries.len());
     for entry in entries {
         match entry {
-            Entry::Message { body, .. } => {
-                messages.push(serde_json::from_str(&body)?);
-            }
+            Entry::Message(message) => messages.push(message),
             Entry::Context { plugin, body, .. } => {
                 rewrite = Some((plugin, serde_json::from_str(&body)?));
             }

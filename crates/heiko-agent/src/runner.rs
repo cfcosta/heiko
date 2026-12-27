@@ -117,7 +117,7 @@ mod seams;
 pub(crate) mod sink;
 mod toolbox;
 
-use self::sink::{RunSink, message_entry as entry};
+use self::sink::RunSink;
 pub(crate) use self::toolbox::{LoopTool, Toolbox};
 
 /// The text of a tool call's result when the response was cut off by the
@@ -292,7 +292,7 @@ impl Runner {
             content: input,
             timestamp: started_at,
         });
-        let mut entries = vec![entry(&first)];
+        let mut entries = vec![Entry::Message(first.clone())];
         entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
         entries.extend(std::mem::take(&mut self.with_input));
         let (record, agent) = (self.record.clone(), self.agent.clone());
@@ -464,7 +464,8 @@ impl Runner {
         if symbolic_handles.is_empty() {
             self.persist_turn(&new, &paid).await?;
         } else {
-            let mut entries: Vec<Entry> = new.iter().map(entry).collect();
+            let mut entries: Vec<Entry> =
+                new.iter().cloned().map(Entry::Message).collect();
             entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
             self.persist_entries(entries, &paid, 1).await?;
         }
@@ -519,10 +520,10 @@ impl Runner {
                     )
                     .await;
                 user.content = content;
-                entries.push(entry(&message));
+                entries.push(Entry::Message(message.clone()));
                 entries.extend(handles.iter().map(symbolic_handle_entry));
             } else {
-                entries.push(entry(&message));
+                entries.push(Entry::Message(message.clone()));
             }
             self.persist_entries(entries, &Usage::default(), 0).await?;
             self.emit(RunEvent::Steered {
@@ -765,8 +766,12 @@ impl Runner {
         messages: &[Message],
         usage: &Usage,
     ) -> Result<(), StoreError> {
-        self.persist_entries(messages.iter().map(entry).collect(), usage, 0)
-            .await
+        self.persist_entries(
+            messages.iter().cloned().map(Entry::Message).collect(),
+            usage,
+            0,
+        )
+        .await
     }
 
     /// Stores a turn's reply and tool results, counting the turn.
@@ -775,8 +780,12 @@ impl Runner {
         messages: &[Message],
         usage: &Usage,
     ) -> Result<(), StoreError> {
-        self.persist_entries(messages.iter().map(entry).collect(), usage, 1)
-            .await
+        self.persist_entries(
+            messages.iter().cloned().map(Entry::Message).collect(),
+            usage,
+            1,
+        )
+        .await
     }
 
     /// Stores entries and the usage they cost in one write, with what

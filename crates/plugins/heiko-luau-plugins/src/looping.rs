@@ -459,10 +459,10 @@ async fn transcript(store: &heiko_store::Store, id: &str) -> Value {
                 "plugin": plugin,
                 "body": serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
             }),
-            heiko_store::Entry::Message { role, body } => json!({
+            heiko_store::Entry::Message(message) => json!({
                 "kind": "message",
-                "role": role,
-                "message": serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
+                "role": message.role(),
+                "message": message,
             }),
         })
         .collect()

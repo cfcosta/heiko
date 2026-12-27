@@ -392,16 +392,11 @@ fn codemode_plugin_loads_workspace_modules_end_to_end() {
             .unwrap()
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Message { body, .. } => {
-                    match serde_json::from_str::<Message>(&body).unwrap() {
-                        Message::ToolResult(ToolResultMessage {
-                            content,
-                            is_error,
-                            ..
-                        }) => Some((content, is_error)),
-                        _ => None,
-                    }
-                }
+                Entry::Message(Message::ToolResult(ToolResultMessage {
+                    content,
+                    is_error,
+                    ..
+                })) => Some((content, is_error)),
                 _ => None,
             })
             .expect("tool result");

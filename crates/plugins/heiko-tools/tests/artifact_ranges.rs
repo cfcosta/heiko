@@ -481,7 +481,7 @@ fn publication_requires_coding_tools_and_owned_storage_is_explicit() {
                 .is_empty()
         );
         assert!(store.transcript(&wrong_run.run.0).await.unwrap().iter().any(|entry| {
-            matches!(entry, Entry::Message { body, .. } if body.contains("requires CodingTools"))
+            matches!(entry, Entry::Message(heiko_store::Message::ToolResult(result)) if result.content.iter().any(|block| block.as_text().is_some_and(|text| text.contains("requires CodingTools"))))
         }));
 
         let no_storage = FixtureCodingTools {

@@ -304,12 +304,7 @@ pub async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
         .unwrap()
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                match serde_json::from_str::<Message>(&body).unwrap() {
-                    Message::ToolResult(result) => Some(result),
-                    _ => None,
-                }
-            }
+            Entry::Message(Message::ToolResult(result)) => Some(result),
             _ => None,
         })
         .collect()

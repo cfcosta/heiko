@@ -21,14 +21,6 @@ use crate::{
     tool::RunId,
 };
 
-/// Serializes a transcript [`Message`] into a store [`Entry::Message`].
-pub(crate) fn message_entry(message: &Message) -> Entry {
-    Entry::Message {
-        role: message.role().to_owned(),
-        body: serde_json::to_string(message).expect("messages serialize"),
-    }
-}
-
 /// Borrowed view of the run lifecycle fields shared by [`super::Runner`] and
 /// [`crate::external::ExternalRunSession`].
 pub(crate) struct RunSink<'a> {
