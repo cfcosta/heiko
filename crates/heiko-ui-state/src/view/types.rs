@@ -8,7 +8,6 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_ai::message::{InputBlock, Message, UserContent};
-use heiko_ui_data::diff::ChangeKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -380,7 +379,7 @@ pub struct PluginNote {
     pub tone: Tone,
 }
 
-use heiko_ui_data::{diff::DiffLine, theme::Tone};
+use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{Dropped, PlanField, PluginStatus};
 
 #[derive(
@@ -579,155 +578,6 @@ pub enum ChildKind {
     SubAgent,
     #[n(1)]
     Fork,
-}
-
-/// How [`FileStat`] writes its kind. It had a kind of its own once,
-/// written as a variant with no fields (`[index, []]` in CBOR, `Added`
-/// in serde) where [`ChangeKind`] writes a bare index and `added`.
-/// What is stored and what a paired phone sends still reads, so the
-/// field keeps that form.
-mod stat_kind {
-    use heiko_ui_data::diff::ChangeKind;
-    use minicbor::{Decoder, Encoder};
-    use serde::{Deserialize, Serialize};
-
-    /// The serde form, by serde's remote derive: `Serde::serialize`
-    /// and `Serde::deserialize` read and write a [`ChangeKind`].
-    #[derive(Serialize, Deserialize)]
-    #[serde(remote = "ChangeKind", rename = "FileKind")]
-    pub(super) enum Serde {
-        Added,
-        Modified,
-        Removed,
-    }
-
-    pub(super) fn encode<C, W: minicbor::encode::Write>(
-        kind: &ChangeKind,
-        e: &mut Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        let index: u32 = match kind {
-            ChangeKind::Added => 0,
-            ChangeKind::Modified => 1,
-            ChangeKind::Removed => 2,
-        };
-        e.array(2)?.u32(index)?.array(0)?;
-        Ok(())
-    }
-
-    pub(super) fn decode<C>(
-        d: &mut Decoder<'_>,
-        _: &mut C,
-    ) -> Result<ChangeKind, minicbor::decode::Error> {
-        if d.array()? != Some(2) {
-            return Err(minicbor::decode::Error::message(
-                "a file's kind is an index and its fields",
-            ));
-        }
-        let kind = match d.u32()? {
-            0 => ChangeKind::Added,
-            1 => ChangeKind::Modified,
-            2 => ChangeKind::Removed,
-            other => {
-                return Err(minicbor::decode::Error::unknown_variant(
-                    other.into(),
-                ));
-            }
-        };
-        d.skip()?;
-        Ok(kind)
-    }
-}
-
-/// A changed file, with its line counts.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct FileStat {
-    #[n(0)]
-    pub path: String,
-    #[cbor(n(1), with = "stat_kind")]
-    #[serde(with = "stat_kind::Serde")]
-    pub kind: ChangeKind,
-    #[n(2)]
-    pub added: usize,
-    #[n(3)]
-    pub removed: usize,
-}
-
-/// A changed file and its diff.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct FileChange {
-    #[n(0)]
-    pub stat: FileStat,
-    #[n(1)]
-    pub lines: Vec<DiffLine>,
-    /// Each line's number in its own version of the file; none when
-    /// whoever sent it did not say.
-    #[n(2)]
-    #[serde(default)]
-    pub numbers: Vec<u32>,
-}
-
-/// The code of a run and one of its forks, side by side.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct BranchCode {
-    /// What the run changed after the fork point.
-    #[n(0)]
-    pub main: Vec<FileStat>,
-    /// What the fork changed after the fork point.
-    #[n(1)]
-    pub fork: Vec<FileStat>,
-    /// How the fork's code differs from the run's now, file by file.
-    #[n(2)]
-    pub between: Vec<FileChange>,
-}
-
-/// Where the code of a comparison is.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum CodeState {
-    #[n(0)]
-    Loading,
-    #[n(1)]
-    Ready(#[n(0)] BranchCode),
-    /// The host cannot say: no checkout, or the diff failed.
-    #[n(2)]
-    Unavailable(#[n(0)] String),
 }
 
 /// Anything that changes a [`RunView`]: a run event, or what the host

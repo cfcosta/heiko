@@ -111,18 +111,6 @@ pub struct LandingTarget {
     pub home: bool,
 }
 
-/// The latest link in `entries`, up to `seq` when given.
-pub(super) fn last_link(
-    entries: &[(i64, String)],
-    seq: Option<i64>,
-) -> Option<Link> {
-    entries
-        .iter()
-        .filter(|(at, _)| seq.is_none_or(|seq| *at <= seq))
-        .filter_map(|(_, body)| home_link(body))
-        .next_back()
-}
-
 /// The link `body` holds, when it is of the run's home: one of a
 /// repository the run entered since says where that repository's
 /// commits are, not where the run's conversation forks.

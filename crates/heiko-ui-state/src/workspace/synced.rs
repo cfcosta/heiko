@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ClassAStamp,
-    MAX_BRANCH_CODE,
     RunFlows,
     WorkspaceEvent,
     inherited_items,
@@ -30,7 +29,6 @@ use crate::{
     view::{
         ChildKind,
         ChildRun,
-        CodeState,
         Ending,
         Item,
         LandedCard,
@@ -119,8 +117,6 @@ pub struct Synced {
     pub proposed: HashSet<RunId>,
     #[n(7)]
     pub pull_requests: HashMap<RunId, PullRequest>,
-    #[n(8)]
-    pub branch_code: HashMap<(RunId, RunId), CodeState>,
     #[n(9)]
     pub query_result: Option<Result<heiko_store::Table, String>>,
     #[n(10)]
@@ -154,7 +150,6 @@ impl Synced {
             kept_branch: &mut self.kept_branch,
             proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
-            branch_code: &mut self.branch_code,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
             crdt: &mut self.crdt,
@@ -189,7 +184,6 @@ impl Synced {
             kept_branch: &mut self.kept_branch,
             proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
-            branch_code: &mut self.branch_code,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
             crdt: &mut self.crdt,
@@ -217,7 +211,6 @@ pub struct Replica<'a> {
     pub kept_branch: &'a mut Option<RunId>,
     pub proposed: &'a mut HashSet<RunId>,
     pub pull_requests: &'a mut HashMap<RunId, PullRequest>,
-    pub branch_code: &'a mut HashMap<(RunId, RunId), CodeState>,
     pub query_result: &'a mut Option<Result<heiko_store::Table, String>>,
     pub ui_state: &'a mut heiko_ui_plugin::UiState,
     pub crdt: &'a mut ClassAState,
@@ -308,8 +301,6 @@ impl Replica<'_> {
             self.runs.iter().map(|run| &run.id).collect();
         self.pull_requests.retain(|id, _| live.contains(id));
         self.proposed.retain(|id| live.contains(id));
-        self.branch_code
-            .retain(|(a, b), _| live.contains(a) && live.contains(b));
     }
 
     pub fn restore(&mut self, synced: Synced) {
@@ -322,7 +313,6 @@ impl Replica<'_> {
             kept_branch,
             proposed,
             pull_requests,
-            branch_code,
             query_result,
             ui_state,
             crdt,
@@ -339,7 +329,6 @@ impl Replica<'_> {
         *self.kept_branch = kept_branch;
         *self.proposed = proposed;
         *self.pull_requests = pull_requests;
-        *self.branch_code = branch_code;
         *self.query_result = query_result;
         *self.ui_state = ui_state;
         self.project_class_a();
@@ -464,30 +453,6 @@ impl Replica<'_> {
                 }
             }
         }
-    }
-
-    pub fn set_branch_code(
-        &mut self,
-        main: &RunId,
-        fork: &RunId,
-        code: CodeState,
-    ) {
-        let key = (main.clone(), fork.clone());
-        while self.branch_code.len() >= MAX_BRANCH_CODE
-            && !self.branch_code.contains_key(&key)
-        {
-            let Some(victim) = self
-                .branch_code
-                .keys()
-                .filter(|k| *k != &key)
-                .min()
-                .cloned()
-            else {
-                break;
-            };
-            self.branch_code.remove(&victim);
-        }
-        self.branch_code.insert(key, code);
     }
 
     pub fn set_pull_request(&mut self, run: &RunId, pr: PullRequest) {
@@ -805,9 +770,6 @@ impl Replica<'_> {
                 if self.call_ended(run, ended, text.clone(), *turn) {
                     out.runs_shape_changed = true;
                 }
-            }
-            HostUpdate::BranchCode { main, fork, code } => {
-                self.set_branch_code(main, fork, code.clone());
             }
             HostUpdate::Steered { run, text, .. } => {
                 if self.steer(run.clone(), text.clone()) {

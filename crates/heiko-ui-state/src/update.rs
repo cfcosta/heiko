@@ -15,7 +15,7 @@ use crate::{
     models::ModelChoice,
     pull_request::{PrState, PullRequest},
     setup::SetupUpdate,
-    view::{CodeState, RunView},
+    view::RunView,
 };
 
 #[derive(
@@ -209,16 +209,6 @@ pub enum HostUpdate {
         text: Option<String>,
         #[n(3)]
         turn: bool,
-    },
-    /// The code of a run and one of its forks, to compare.
-    #[n(24)]
-    BranchCode {
-        #[n(0)]
-        main: RunId,
-        #[n(1)]
-        fork: RunId,
-        #[n(2)]
-        code: CodeState,
     },
     /// The host took a message for a live run, which reads it as its
     /// next turn starts.
@@ -513,7 +503,6 @@ impl HostUpdate {
             Self::LandedItself(..) => "landed itself",
             Self::HeikoTurn { .. } => "heiko turn",
             Self::CallEnded { .. } => "call ended",
-            Self::BranchCode { .. } => "branch code",
             Self::Steered { .. } => "steered",
             Self::SayFinished { .. } => "message delivery finished",
             Self::Resumed { .. } => "resumed",

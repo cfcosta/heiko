@@ -1177,7 +1177,7 @@ mod tests {
                 Review,
             },
             queue::{MainConflicts, Waiting},
-            view::{CodeState, Picture, RunUpdate},
+            view::{Picture, RunUpdate},
         };
 
         let mut h = ParityHarness::new();
@@ -1739,17 +1739,9 @@ mod tests {
                         },
                     );
                 }
-                // 16: BranchCode + BranchKept + QueryResult.
+                // 16: BranchKept + QueryResult.
                 16 => {
                     let fork = RunId(format!("cmp-{}", step % 20).into());
-                    h.apply_update(
-                        "branch code",
-                        HostUpdate::BranchCode {
-                            main: main_id.clone(),
-                            fork: fork.clone(),
-                            code: CodeState::Unavailable("none".into()),
-                        },
-                    );
                     h.apply_update("branch kept", HostUpdate::BranchKept(fork));
                     h.apply_update(
                         "query result",

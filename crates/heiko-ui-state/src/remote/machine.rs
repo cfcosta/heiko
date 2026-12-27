@@ -211,7 +211,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::LandedItself(_)
         | HostUpdate::HeikoTurn { .. }
         | HostUpdate::CallEnded { .. }
-        | HostUpdate::BranchCode { .. }
         | HostUpdate::Steered { .. }
         | HostUpdate::Resumed { .. }
         | HostUpdate::Pictures { .. }

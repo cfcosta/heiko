@@ -21,9 +21,6 @@ pub use flow::RunFlows;
 pub use replica::{RemoteApplied, ReplicaOutcome};
 pub use synced::{AppliedEvent, AppliedUpdate, Replica, ReplicaRole, Synced};
 
-/// Maximum number of cached branch-comparison diffs held in memory.
-pub const MAX_BRANCH_CODE: usize = 16;
-
 /// Whether `event` is a pure streaming token delta (`TextDelta`,
 /// `ThinkingDelta`, or `ToolCallDelta`) that does not alter run lifecycle,
 /// composer placeholder, reply counts, or remote plugin views.
@@ -534,11 +531,6 @@ define_workspace_events! {
         /// Write a pull request draft from the run.
         37 => PreparePullRequest {
             0 => run: RunId,
-        },
-        /// Diff the code of a run and its fork.
-        38 => CompareCode {
-            0 => main: RunId,
-            1 => fork: RunId,
         },
         /// Push the run's branch(es) and open the pull request set (or ship
         /// local bookmarks).

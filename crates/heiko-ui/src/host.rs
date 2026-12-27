@@ -81,14 +81,10 @@ use crate::{
     setup::{CloneState, RepoClone, SetupUpdate},
     update::HostUpdate,
     view::{
-        BranchCode,
         ChildKind,
-        CodeState,
         ContextWindow,
         DROPPED_RECORD,
         Ending,
-        FileChange,
-        FileStat,
         HEIKO_MESSAGE_RECORD,
         LANDING_RECORD,
         LandingRecord,
@@ -377,7 +373,6 @@ impl Drop for OwnedRuntime {
 }
 
 pub(crate) mod attach;
-mod compare;
 mod config;
 mod conversations;
 mod crdt;

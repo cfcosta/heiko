@@ -615,20 +615,6 @@ pub(super) fn handle_workspace_event(
                 ctx.take_commit(),
             );
         }
-        WorkspaceEvent::CompareCode { main, fork } => {
-            let (job_main, job_fork) = (main.clone(), fork.clone());
-            ctx.spawn_result(
-                async move |host| host.branch_code(&job_main, &job_fork).await,
-                move |res| HostUpdate::BranchCode {
-                    main,
-                    fork,
-                    code: match res {
-                        Ok(ready) => CodeState::Ready(ready),
-                        Err(error) => CodeState::Unavailable(error),
-                    },
-                },
-            );
-        }
         WorkspaceEvent::PreviewLanding { run } => {
             let job_run = run.clone();
             ctx.spawn_result(

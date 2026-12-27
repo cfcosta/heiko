@@ -31,7 +31,7 @@ use crate::{
     class_a::ClassAState,
     pull_request::PullRequest,
     update::HostUpdate,
-    view::{CodeState, Item, RunStatus, RunView},
+    view::{Item, RunStatus, RunView},
     workspace::Synced,
 };
 
@@ -128,7 +128,6 @@ const KEY_CLOSED: &[u8] = b"closed";
 const KEY_KEPT_BRANCH: &[u8] = b"kept_branch";
 const KEY_PROPOSED: &[u8] = b"proposed";
 const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
-const KEY_BRANCH_CODE: &[u8] = b"branch_code";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
 
@@ -238,9 +237,6 @@ impl ClassBMerkle {
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
             phone_synced.pull_requests.iter().collect();
         insert_cbor(&mut catalog, KEY_PULL_REQUESTS, &pull_requests);
-        let branch_code: BTreeMap<&(RunId, RunId), &CodeState> =
-            phone_synced.branch_code.iter().collect();
-        insert_cbor(&mut catalog, KEY_BRANCH_CODE, &branch_code);
         insert_cbor(&mut catalog, KEY_QUERY_RESULT, &phone_synced.query_result);
         insert_cbor(&mut catalog, KEY_UI_STATE, &phone_synced.ui_state);
 
@@ -283,8 +279,6 @@ impl ClassBMerkle {
             decode_or_default(&self.catalog, KEY_PROPOSED)?;
         let pull_requests: BTreeMap<RunId, PullRequest> =
             decode_or_default(&self.catalog, KEY_PULL_REQUESTS)?;
-        let branch_code: BTreeMap<(RunId, RunId), CodeState> =
-            decode_or_default(&self.catalog, KEY_BRANCH_CODE)?;
         let query_result: Option<Result<heiko_store::Table, String>> =
             decode_or_default(&self.catalog, KEY_QUERY_RESULT)?;
         let ui_state: UiState = decode_or_default(&self.catalog, KEY_UI_STATE)?;
@@ -369,7 +363,6 @@ impl ClassBMerkle {
             kept_branch,
             proposed: proposed.into_iter().collect::<HashSet<_>>(),
             pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
-            branch_code: branch_code.into_iter().collect::<HashMap<_, _>>(),
             query_result,
             ui_state,
             crdt,
@@ -581,7 +574,6 @@ struct CachedCatalogFields {
     kept_branch: Option<RunId>,
     proposed: BTreeSet<RunId>,
     pull_requests: BTreeMap<RunId, PullRequest>,
-    branch_code: BTreeMap<(RunId, RunId), CodeState>,
     query_result: Option<Result<heiko_store::Table, String>>,
     raw_ui_state: UiState,
 }
@@ -668,11 +660,6 @@ impl ClassBMerkleIndex {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let branch_code: BTreeMap<(RunId, RunId), CodeState> = synced
-            .branch_code
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
 
         if let Some(prev) = &mut self.cached_catalog {
             if prev.raw_catalog != synced.catalog {
@@ -733,12 +720,6 @@ impl ClassBMerkleIndex {
                 prev.pull_requests = pull_requests;
                 changed = true;
             }
-            if prev.branch_code != branch_code {
-                insert_cbor(&mut self.catalog, KEY_BRANCH_CODE, &branch_code);
-                self.metrics.catalog_fields_encoded += 1;
-                prev.branch_code = branch_code;
-                changed = true;
-            }
             if prev.query_result != synced.query_result {
                 insert_cbor(
                     &mut self.catalog,
@@ -772,7 +753,6 @@ impl ClassBMerkleIndex {
             );
             insert_cbor(&mut self.catalog, KEY_PROPOSED, &proposed);
             insert_cbor(&mut self.catalog, KEY_PULL_REQUESTS, &pull_requests);
-            insert_cbor(&mut self.catalog, KEY_BRANCH_CODE, &branch_code);
             insert_cbor(
                 &mut self.catalog,
                 KEY_QUERY_RESULT,
@@ -791,7 +771,6 @@ impl ClassBMerkleIndex {
                 kept_branch: synced.kept_branch.clone(),
                 proposed,
                 pull_requests,
-                branch_code,
                 query_result: synced.query_result.clone(),
                 raw_ui_state: synced.ui_state.clone(),
             });
