@@ -225,7 +225,8 @@ impl<D: Dialer> Client<D> {
         &self.0.quota
     }
 
-    pub(crate) fn max_request_bytes(&self) -> usize {
+    /// Encoded body limit for this client. Use with [`Request::post_json_limited`].
+    pub fn max_request_bytes(&self) -> usize {
         self.0.limits.max_request_bytes
     }
 

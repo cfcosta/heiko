@@ -46,9 +46,7 @@ impl<I: serde::Serialize> Payload<I> {
         url: Url,
         limit: usize,
     ) -> Result<Request, BuildError> {
-        crate::wire_json::encode(self, limit)
-            .map(|body| Request::json_bytes(url, body))
-            .map_err(BuildError)
+        Request::post_json_limited(url, self, limit).map_err(BuildError)
     }
 }
 

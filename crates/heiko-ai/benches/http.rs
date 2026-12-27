@@ -88,12 +88,16 @@ async fn measure() {
                 )
                 .with_budget(&budget);
                 let (url, body) = (url.clone(), body.clone());
+                let limit = client.max_request_bytes();
                 let mut events = drive_sse_with_client(
                     client.clone(),
                     Default::default(),
                     turn,
                     "local",
-                    move || async move { Ok(Request::post_json(url, &body)) },
+                    move || async move {
+                        Ok(Request::post_json_limited(url, &*body, limit)
+                            .unwrap())
+                    },
                 );
                 let mut acc = Accumulator::new();
                 let mut first = None;

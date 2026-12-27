@@ -218,7 +218,8 @@ impl Request {
         }
     }
 
-    /// A JSON POST.
+    /// A JSON POST. For large inputs, use [`Self::post_json_limited`]
+    /// to enforce a limit during serialization.
     pub fn post_json(url: Url, body: &serde_json::Value) -> Self {
         Self::json_bytes(
             url,
@@ -226,7 +227,19 @@ impl Request {
         )
     }
 
-    pub(crate) fn json_bytes(url: Url, body: Vec<u8>) -> Self {
+    /// Encode once and stop at the first write beyond `limit`, including
+    /// JSON escapes. A size error has [`io::ErrorKind::FileTooLarge`].
+    /// Pass [`Client::max_request_bytes`] for the connection pool's limit.
+    pub fn post_json_limited(
+        url: Url,
+        body: &impl serde::Serialize,
+        limit: usize,
+    ) -> serde_json::Result<Self> {
+        crate::wire_json::encode(body, limit)
+            .map(|bytes| Self::json_bytes(url, bytes))
+    }
+
+    fn json_bytes(url: Url, body: Vec<u8>) -> Self {
         Self {
             method: "POST",
             url,
@@ -647,6 +660,22 @@ mod tests {
     use std::{sync::Mutex, task::Waker};
 
     use super::*;
+
+    #[test]
+    fn a_limited_json_request_matches_the_original_wire_body_at_the_boundary() {
+        let url = Url::parse("https://example.test/responses").unwrap();
+        let value = serde_json::json!({"prompt":["🎯", "\0".repeat(4000)]});
+        let expected = Request::post_json(url.clone(), &value);
+        let limit = expected.body.len();
+        let error = Request::post_json_limited(url.clone(), &value, limit - 1)
+            .unwrap_err();
+        assert_eq!(error.io_error_kind(), Some(io::ErrorKind::FileTooLarge));
+        let got = Request::post_json_limited(url, &value, limit).unwrap();
+        assert_eq!(got.method, expected.method);
+        assert_eq!(got.url, expected.url);
+        assert_eq!(got.headers, expected.headers);
+        assert_eq!(got.body, expected.body);
+    }
 
     /// A stream that hands out its response bytes `step` at a time once
     /// the request has been written, and optionally ends with
