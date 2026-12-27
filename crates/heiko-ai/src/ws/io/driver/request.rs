@@ -15,7 +15,7 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::{input::response_items, stream::StreamProcessor},
-    retry::{AttemptBudget, AttemptReason, Class, Delivery, TransportKind},
+    retry::{AttemptReason, Class, Delivery, activity::Activity},
     ws::{
         io::connection::SocketError,
         proto::{lane, pool::ConnectionId},
@@ -24,8 +24,7 @@ use crate::{
 
 /// What a request keeps across its attempts.
 pub(super) struct Request {
-    budget: AttemptBudget,
-    submitted: Instant,
+    activity: Activity,
     remaining: usize,
     events: Events,
     model: String,
@@ -43,8 +42,6 @@ pub(super) struct Attempt {
     /// The stream as the caller saw it, so a `Done` it could not take
     /// never reaches the caller.
     accumulator: Accumulator,
-    /// Whether the lane knows output has started.
-    output_reported: bool,
 }
 
 /// What happens to a request.
@@ -89,12 +86,10 @@ impl Request {
         model: String,
         timestamp: Timestamp,
         lite: bool,
-        budget: AttemptBudget,
-        submitted: Instant,
+        activity: Activity,
     ) -> Self {
         Self {
-            budget,
-            submitted,
+            activity,
             remaining: events.max_turn_bytes,
             events,
             model,
@@ -105,7 +100,7 @@ impl Request {
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.budget.deadline()
+        self.activity.budget.deadline()
     }
 
     /// Whether its caller dropped the response.
@@ -114,15 +109,10 @@ impl Request {
     }
 
     fn attempt(&mut self) -> Attempt {
-        self.budget.current(|attempt| {
-            attempt.transport = Some(TransportKind::WebSocket);
-            attempt.delivery = Delivery::Dispatched;
-            attempt.queued_for = self.submitted.elapsed();
-        });
+        self.activity.dispatch();
         Attempt {
             processor: StreamProcessor::new(self.model.clone(), self.timestamp),
             accumulator: Accumulator::new(),
-            output_reported: false,
         }
     }
 
@@ -169,11 +159,11 @@ impl Request {
         reason: &'static str,
         usage: Usage,
     ) -> Outcome<State> {
-        self.budget.current(|record| {
+        self.activity.finish(|record| {
             record.class = Some(Class::Fatal);
             if record.delivery == Delivery::Preparing {
                 record.delivery = Delivery::Rejected;
-                record.queued_for = self.submitted.elapsed();
+                record.queued_for = record.elapsed.unwrap_or_default();
             } else if record.delivery == Delivery::Dispatched {
                 record.delivery = Delivery::Ambiguous;
             }
@@ -200,7 +190,7 @@ impl Request {
         retry_after: Option<std::time::Duration>,
         generation: Option<u64>,
     ) {
-        self.budget.current(|attempt| {
+        self.activity.finish(|attempt| {
             attempt.delivery = Delivery::Rejected;
             attempt.refusal(refusal);
             attempt.retry_after = retry_after;
@@ -224,12 +214,10 @@ impl Request {
 
     /// Ends the request as `attempt`'s stream stands.
     fn close(&mut self, attempt: &mut Attempt, error: Option<SocketError>) {
-        self.budget.current(|record| {
-            record.delivery = if attempt.output_reported {
-                Delivery::Accepted
-            } else {
-                Delivery::Ambiguous
-            };
+        self.activity.finish(|record| {
+            if record.delivery != Delivery::Accepted {
+                record.delivery = Delivery::Ambiguous;
+            }
             record.class = Some(Class::Fatal);
         });
         let events = match error {
@@ -283,6 +271,7 @@ impl Request {
             }
             Input::Frames(frames) => {
                 for (frame, bytes) in *frames {
+                    self.activity.received(*bytes);
                     let Some(remaining) = self.remaining.checked_sub(*bytes)
                     else {
                         return self.abort(
@@ -354,7 +343,7 @@ impl Request {
     ) -> Outcome<State> {
         match event {
             Input::Sent(on) => {
-                let reason = self.budget.current(|record| {
+                let reason = self.activity.budget.current(|record| {
                     if record.code.as_deref()
                         == Some(lane::CONNECTION_LIMIT_REACHED)
                     {
@@ -363,7 +352,7 @@ impl Request {
                         AttemptReason::FullResend
                     }
                 });
-                if self.budget.recover(reason) {
+                if self.activity.recover(reason) {
                     Transition(State::sent(*on, self.attempt()))
                 } else {
                     self.send(error.clone());
@@ -399,13 +388,10 @@ impl Request {
         frame: &Value,
     ) -> Outcome<State> {
         let events = attempt.processor.push(frame);
-        if !attempt.output_reported && attempt.processor.accepted() {
-            // The provider acknowledged this creation. A later error may
-            // not be treated as a pre-dispatch rejection.
-            attempt.output_reported = true;
-            self.budget
-                .current(|record| record.delivery = Delivery::Accepted);
+        if attempt.processor.accepted() && self.activity.acknowledge() {
+            // An acknowledgement disallows replay, even without content.
             context.lane.push(lane::Event::Output);
+            context.progress = true;
         }
         for event in events {
             if let AssistantEvent::Error { usage, .. }
@@ -419,13 +405,14 @@ impl Request {
             match event {
                 AssistantEvent::Error { class, .. } => {
                     let code = attempt.processor.error_code();
-                    self.submitted = Instant::now();
-                    self.budget.current(|record| {
-                        record.delivery = if attempt.output_reported {
-                            Delivery::Accepted
-                        } else {
-                            Delivery::Rejected
-                        };
+                    self.activity.finish(|record| {
+                        if record.delivery != Delivery::Accepted {
+                            record.delivery = Delivery::Rejected;
+                        }
+                        record.recovery = context
+                            .refusal
+                            .as_ref()
+                            .map(|refusal| refusal.recovery);
                         record.class = Some(class);
                         record.code = code.map(str::to_owned);
                         record.status = frame["status"]
@@ -436,7 +423,7 @@ impl Request {
                     });
                     context.lane.push(lane::Event::ServerError {
                         code: code
-                            .filter(|_| self.budget.can_recover())
+                            .filter(|_| self.activity.budget.can_recover())
                             .map(str::to_owned),
                     });
                     return Transition(State::held(event));
@@ -454,6 +441,12 @@ impl Request {
                         // done: the request fails as the server's answer
                         // would.
                         Err(error) => {
+                            self.activity.finish(|record| {
+                                record.class = Some(Class::Fatal);
+                                if record.delivery != Delivery::Accepted {
+                                    record.delivery = Delivery::Ambiguous;
+                                }
+                            });
                             context
                                 .lane
                                 .push(lane::Event::ServerError { code: None });
@@ -469,9 +462,8 @@ impl Request {
                             ));
                         }
                     };
-                    self.budget.current(|record| {
-                        record.delivery = Delivery::Completed
-                    });
+                    self.activity
+                        .finish(|record| record.delivery = Delivery::Completed);
                     self.send(event);
                     context.lane.push(lane::Event::Completed {
                         response_id: message
@@ -484,15 +476,11 @@ impl Request {
                 }
                 _ => {
                     let start = matches!(event, AssistantEvent::Start { .. });
-                    context.progress |=
-                        !start || frame["type"] == "response.created";
-                    if !start && !attempt.output_reported {
-                        attempt.output_reported = true;
-                        self.budget.current(|record| {
-                            record.delivery = Delivery::Accepted
-                        });
+                    if !start && self.activity.acknowledge() {
                         context.lane.push(lane::Event::Output);
+                        context.progress = true;
                     }
+                    context.progress |= self.activity.observe(&event);
                     if let Err(reason) = self.forward(attempt, event, context) {
                         return self.abort(context, reason, Usage::default());
                     }

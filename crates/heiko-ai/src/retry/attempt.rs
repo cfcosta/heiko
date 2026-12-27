@@ -209,7 +209,9 @@ impl AttemptBudget {
         let mut attempts = self.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
         let last = attempts.last_mut().expect("initial attempt");
-        if last.transport.is_some() && !last.may_repeat() {
+        if last.transport.is_some()
+            && (last.elapsed.is_none() || !last.may_repeat())
+        {
             return None;
         }
         if last.class.is_none() && last.delivery != Delivery::Completed {
@@ -275,7 +277,9 @@ impl AttemptBudget {
         if !self.immediate(&attempts) {
             return false;
         }
+        let transport = attempts.last().and_then(|previous| previous.transport);
         attempts.push(Attempt {
+            transport,
             reason,
             ..Attempt::default()
         });

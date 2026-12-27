@@ -61,7 +61,14 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::request::LITE_MARKER,
-    retry::{AttemptBudget, Class, Delivery, Recovery, TransportKind},
+    retry::{
+        AttemptBudget,
+        Class,
+        Delivery,
+        Recovery,
+        TransportKind,
+        activity::{Activity, IN_USE},
+    },
     ws::proto::{
         continuation::Body,
         lane::Event,
@@ -154,8 +161,7 @@ enum Command {
         model: String,
         timestamp: Timestamp,
         events: Events,
-        submitted: Instant,
-        budget: AttemptBudget,
+        activity: Activity,
     },
     /// Cancels the lane's request, if its caller dropped the response.
     Cancel(LaneId),
@@ -339,22 +345,28 @@ impl LaneHandle {
         timestamp: Timestamp,
         budget: &AttemptBudget,
     ) -> Response {
-        budget.current(|attempt| {
-            attempt.transport = Some(TransportKind::WebSocket);
-            attempt.upgrade_generation = None;
-        });
         let slot = self.commands.clone().try_reserve_owned().ok();
         let admitted = slot.is_some();
         let cancel = Arc::new(Mutex::new(slot));
         let (events, receiver) = self.queues.channel(&cancel);
+        let response = Response {
+            lane: self.lane,
+            events: receiver,
+            cancel,
+        };
+        let Some(activity) =
+            Activity::claim(budget.clone(), TransportKind::WebSocket)
+        else {
+            events.reject(model, timestamp, IN_USE);
+            return response;
+        };
         let command = Command::Request {
             lane: self.lane,
             body,
             model,
             timestamp,
             events,
-            submitted: Instant::now(),
-            budget: budget.clone(),
+            activity,
         };
         if !admitted {
             command.reject("WebSocket transport is busy or stopped");
@@ -363,11 +375,7 @@ impl LaneHandle {
                 .into_inner()
                 .reject("WebSocket transport is busy or stopped");
         }
-        Response {
-            lane: self.lane,
-            events: receiver,
-            cancel,
-        }
+        response
     }
 }
 
@@ -458,14 +466,14 @@ impl<C: Connector> Driver<C> {
         if let Command::Request {
             lane,
             events,
-            budget,
+            activity,
             ..
         } = &command
         {
             if events.is_closed() {
                 return;
             }
-            if let Some(at) = budget.deadline() {
+            if let Some(at) = activity.budget.deadline() {
                 if at <= Instant::now() {
                     command.reject(deadline::EXPIRED);
                     return;
@@ -540,8 +548,7 @@ impl<C: Connector> Driver<C> {
                 model,
                 timestamp,
                 events,
-                budget,
-                submitted,
+                activity,
             } => {
                 let lite = body
                     .fields
@@ -550,10 +557,8 @@ impl<C: Connector> Driver<C> {
                     .is_some();
                 self.lanes.insert(
                     lane,
-                    Request::new(
-                        events, model, timestamp, lite, budget, submitted,
-                    )
-                    .state_machine(),
+                    Request::new(events, model, timestamp, lite, activity)
+                        .state_machine(),
                 );
                 match self.pool.submit(lane, body) {
                     Ok(actions) => self.apply(actions),
@@ -871,27 +876,32 @@ impl Command {
             events,
             model,
             timestamp,
-            budget,
-            submitted,
+            mut activity,
             ..
         } = self
         {
-            budget.current(|attempt| {
-                attempt.queued_for = submitted.elapsed();
+            activity.finish(|attempt| {
+                attempt.queued_for = attempt.elapsed.unwrap_or_default();
                 attempt.delivery = Delivery::Rejected;
                 attempt.class = Some(Class::Fatal);
             });
-            events.send(AssistantEvent::Start {
-                model,
-                timestamp,
-                response_id: None,
-            });
-            events.send(AssistantEvent::Error {
-                reason: ErrorReason::Error,
-                class: Class::Fatal,
-                message: reason.to_owned(),
-                usage: Usage::default(),
-            });
+            events.reject(model, timestamp, reason);
         }
+    }
+}
+
+impl Events {
+    fn reject(&self, model: String, timestamp: Timestamp, reason: &str) {
+        self.send(AssistantEvent::Start {
+            model,
+            timestamp,
+            response_id: None,
+        });
+        self.send(AssistantEvent::Error {
+            reason: ErrorReason::Error,
+            class: Class::Fatal,
+            message: reason.to_owned(),
+            usage: Usage::default(),
+        });
     }
 }

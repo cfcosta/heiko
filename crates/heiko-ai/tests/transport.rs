@@ -1590,3 +1590,80 @@ fn stale_deadlines_cannot_cut_a_successor_or_hide_a_siblings_timeout() {
     );
     assert_eq!(fake.received().len(), 4);
 }
+
+#[test]
+fn a_socket_attempt_cannot_be_spent_by_another_lane_or_after_completion() {
+    use std::time::Duration;
+
+    use heiko_ai::retry::{AttemptBudget, Delivery};
+    let (fake, ()) = run_transport(
+        vec![
+            Reply::Delay(
+                Duration::from_millis(200),
+                Box::new(short_reply("first", "ok")),
+            ),
+            short_reply("extra", "unexpected"),
+        ],
+        limits(),
+        |transport| async move {
+            let a = transport.open_lane(Affinity::default()).await.unwrap();
+            let b = transport.reserve_lane(Affinity::default()).await.unwrap();
+            let budget = AttemptBudget::default();
+            let first = deadline_request(&a, &budget);
+            let duplicate = collect(deadline_request(&b, &budget)).await;
+            assert_eq!(duplicate.stop_reason, StopReason::Error);
+            assert!(duplicate.error_message.unwrap().contains("budget"));
+            assert_eq!(collect(first).await.text(), "ok");
+            let history = budget.history();
+            assert_eq!(history.len(), 1);
+            let record = &history[0];
+            assert_eq!(record.delivery, Delivery::Completed);
+            assert!(!record.cancelled);
+            let accepted = record.accepted_after.unwrap();
+            let first = record.first_output_after.unwrap();
+            assert!(accepted >= Duration::from_millis(200));
+            assert!(accepted <= first && first <= record.elapsed.unwrap());
+            let bytes: usize = one_message("first", "ok", Some("message"))
+                .into_iter()
+                .map(|v| v.to_string().len())
+                .sum();
+            assert_eq!(record.response_bytes, bytes);
+            assert_eq!(
+                collect(deadline_request(&a, &budget)).await.stop_reason,
+                StopReason::Error
+            );
+            assert_eq!(budget.history(), history);
+        },
+    );
+    assert_eq!(fake.received().len(), 1);
+}
+
+#[test]
+fn abandoning_acknowledged_work_preserves_its_attempt_evidence() {
+    use heiko_ai::retry::{AttemptBudget, Class, Delivery};
+    let frames = one_message("first", "hi", Some("message"));
+    let (fake, ()) = run_transport(
+        vec![Reply::StallAfter { frames, after: 1 }],
+        limits(),
+        |transport| async move {
+            let a = transport.open_lane(Affinity::default()).await.unwrap();
+            let budget = AttemptBudget::default();
+            let mut first = deadline_request(&a, &budget);
+            assert!(matches!(
+                first.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            drop(first);
+            let _ = transport.stats().await.unwrap();
+            let record = &budget.history()[0];
+            assert!(record.cancelled);
+            assert_eq!(record.delivery, Delivery::Accepted);
+            assert!(
+                record.accepted_after.is_some() && record.elapsed.is_some()
+            );
+            assert!(record.first_output_after.is_none());
+            assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+        },
+    );
+    assert_eq!(fake.received().len(), 1);
+}

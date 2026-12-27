@@ -4,7 +4,14 @@
 
 use tokio::time::Instant;
 
-use super::{Attempt, AttemptBudget, Class, Delivery, TransportKind};
+use super::{
+    Attempt,
+    AttemptBudget,
+    AttemptReason,
+    Class,
+    Delivery,
+    TransportKind,
+};
 use crate::event::AssistantEvent;
 
 pub(crate) const IN_USE: &str = "inference attempt budget already used";
@@ -34,14 +41,35 @@ impl Activity {
             record.transport = Some(kind);
             true
         });
-        claimed.then(|| Self {
+        claimed.then(|| Self::new(budget))
+    }
+
+    fn new(budget: AttemptBudget) -> Self {
+        Self {
             budget,
             started: Instant::now(),
             bytes: 0,
             accepted: false,
             output: false,
             finished: false,
-        })
+        }
+    }
+
+    /// A recoverable refusal ended one attempt. Start the clock for
+    /// its replacement only when the budget authorized the resend.
+    pub(crate) fn recover(&mut self, reason: AttemptReason) -> bool {
+        if !self.finished || !self.budget.recover(reason) {
+            return false;
+        }
+        *self = Self::new(self.budget.clone());
+        true
+    }
+
+    pub(crate) fn dispatch(&self) {
+        self.budget.current(|record| {
+            record.queued_for = self.started.elapsed();
+            record.delivery = Delivery::Dispatched;
+        });
     }
 
     pub(crate) fn received(&mut self, len: usize) {
@@ -61,14 +89,16 @@ impl Activity {
         true
     }
 
-    pub(crate) fn observe(&mut self, event: &AssistantEvent) {
-        if !self.output && is_output(event) {
+    pub(crate) fn observe(&mut self, event: &AssistantEvent) -> bool {
+        let progress = is_output(event);
+        if !self.output && progress {
             self.acknowledge();
             self.output = true;
             self.budget.current(|record| {
                 record.first_output_after = Some(self.started.elapsed());
             });
         }
+        progress
     }
 
     pub(crate) fn finish<T>(
@@ -101,7 +131,7 @@ impl Drop for Activity {
     }
 }
 
-pub(crate) fn is_output(event: &AssistantEvent) -> bool {
+fn is_output(event: &AssistantEvent) -> bool {
     match event {
         AssistantEvent::TextDelta { delta, .. }
         | AssistantEvent::ThinkingDelta { delta, .. }

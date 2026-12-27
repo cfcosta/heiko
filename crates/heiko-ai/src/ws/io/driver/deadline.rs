@@ -36,8 +36,8 @@ impl<C: Connector> Driver<C> {
             }
         }
         for state in self.interrupting.values_mut() {
-            if let Some(Command::Request { budget, .. }) = &state.pending
-                && let Some(at) = budget.deadline()
+            if let Some(Command::Request { activity, .. }) = &state.pending
+                && let Some(at) = activity.budget.deadline()
             {
                 if at <= now {
                     state

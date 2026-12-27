@@ -21,7 +21,7 @@ use crate::{
         Class,
         Delivery,
         TransportKind,
-        activity::{Activity, IN_USE, is_output},
+        activity::{Activity, IN_USE},
         parse_retry_after,
     },
 };
@@ -56,12 +56,9 @@ where
                         refusal.request_id.clone_from(&attempt.request_id);
                         attempt.refusal(refusal);
                     }
-                    attempt.code = self
-                        .turn
-                        .parser
-                        .error_code()
-                        .map(str::to_owned)
-                        .or_else(|| attempt.code.take());
+                    if let Some(code) = self.turn.parser.error_code() {
+                        attempt.code = Some(code.to_owned());
+                    }
                     attempt.class = Some(*class);
                     if attempt.delivery != Delivery::Accepted {
                         attempt.delivery = if *class == Class::Fatal {
@@ -80,8 +77,7 @@ where
             } => {}
             _ => {
                 let first = self.activity.acknowledge();
-                self.activity.observe(event);
-                return first || is_output(event);
+                return self.activity.observe(event) || first;
             }
         }
         false
