@@ -829,7 +829,11 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     let f = Fixture::new();
     let tool = "mcp__github__list_pull_requests";
     f.host.answer(tool, pulls(&[1, 2]));
+    let initial = f.agents.kept_writes();
     f.tick();
+    // One transaction installs all four timed triggers. One more
+    // transaction per poll records its first result.
+    assert_eq!(f.agents.kept_writes() - initial, 3);
     // The first poll ran at once, with its args, in the agent's checkout;
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();

@@ -382,7 +382,7 @@ impl Agents {
         for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {
-                match agents.tick_agent(&name, &read, now).await {
+                match agents.tick_agent(&name, read, now).await {
                     Ok(true) => agents.0.env.refresh(),
                     Ok(false) => {}
                     Err(e) => eprintln!("{NAME}: {name}: {e:#}"),
@@ -397,28 +397,39 @@ impl Agents {
     async fn tick_agent(
         &self,
         name: &str,
-        read: &Read,
+        read: Read,
         now: i64,
     ) -> anyhow::Result<bool> {
-        let mut changed = self.fire_schedules(name, read, now).await?;
-        changed |= self.start_polls(name, read, now).await?;
         let mut streams = BTreeMap::new();
         let mut resources = BTreeMap::new();
-        for trigger in read.live.iter().flat_map(|live| &live.declared.triggers)
+        let mut schedules = BTreeMap::new();
+        let mut polls = BTreeMap::new();
+        for trigger in read
+            .live
+            .into_iter()
+            .flat_map(|live| live.declared.triggers)
         {
-            match &trigger.kind {
+            match trigger.kind {
                 TriggerKind::Stream(stream) => {
-                    streams.insert(trigger.name.clone(), stream.clone());
+                    streams.insert(trigger.name, stream);
                 }
                 TriggerKind::Mcp(resource) => {
-                    resources.insert(trigger.name.clone(), resource.clone());
+                    resources.insert(trigger.name, resource);
                 }
-                _ => {}
+                TriggerKind::Poll(poll) => {
+                    polls.insert(trigger.name, poll);
+                }
+                TriggerKind::Schedule(cadence) => {
+                    schedules.insert(trigger.name, cadence);
+                }
+                TriggerKind::Command { .. } | TriggerKind::Message => {}
             }
         }
-        self.0
+        let (due, mut changed) = self
+            .0
             .store
-            .update(name, |kept| {
+            .commit(name, |kept| {
+                kept.fire_due(name, self.0.clock.as_ref(), now, schedules)?;
                 watchers::sync(
                     &mut kept.streams,
                     &streams,
@@ -431,8 +442,22 @@ impl Agents {
                     |w| &w.kind,
                     crate::resource::Watched::new,
                 );
+                watchers::sync(
+                    &mut kept.polls,
+                    &polls,
+                    |p| &p.kind,
+                    Polled::new,
+                );
+                Ok(polls
+                    .into_iter()
+                    .filter(|(name, _)| {
+                        kept.polls[name].next.is_none_or(|next| next <= now)
+                    })
+                    .collect::<Vec<_>>())
             })
             .await?;
+
+        self.start_polls(name, due).await;
         changed |=
             self.0
                 .streams
@@ -484,47 +509,7 @@ impl Agents {
         while tasks.join_next().await.is_some() {}
     }
 
-    /// Keeps `agent`'s polls as its live version declares them, and
-    /// starts those that are due and not going. Whether anything
-    /// changed.
-    async fn start_polls(
-        &self,
-        agent: &str,
-        read: &Read,
-        now: i64,
-    ) -> anyhow::Result<bool> {
-        let declared: std::collections::BTreeMap<_, _> = read
-            .live
-            .iter()
-            .flat_map(|live| &live.declared.triggers)
-            .filter_map(|trigger| match &trigger.kind {
-                TriggerKind::Poll(poll) => Some((trigger.name.as_str(), poll)),
-                _ => None,
-            })
-            .collect();
-        let (changed, due) = self
-            .0
-            .store
-            .update(agent, |kept| {
-                let before = kept.polls.len();
-                kept.polls.retain(|name, state| {
-                    declared.get(name.as_str()) == Some(&&state.kind)
-                });
-                let changed =
-                    kept.polls.len() != before || declared.len() != before;
-                let mut due = Vec::new();
-                for (name, poll) in declared {
-                    let state = kept
-                        .polls
-                        .entry(name.to_owned())
-                        .or_insert_with(|| Polled::new(poll.clone()));
-                    if state.next.is_none_or(|next| next <= now) {
-                        due.push((name.to_owned(), poll.clone()));
-                    }
-                }
-                (changed, due)
-            })
-            .await?;
+    async fn start_polls(&self, agent: &str, due: Vec<(String, crate::Poll)>) {
         if !due.is_empty() {
             let mut tasks = self.0.tasks.lock().await;
             for (trigger, kind) in due {
@@ -545,7 +530,6 @@ impl Agents {
                 );
             }
         }
-        Ok(changed)
     }
 
     /// Polls `agent`'s `trigger` once: queues what it found that is new,

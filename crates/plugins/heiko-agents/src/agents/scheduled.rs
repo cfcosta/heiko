@@ -9,12 +9,10 @@ use crate::{
     ScheduleCadence,
     Scheduled,
     TimerAction,
-    TriggerKind,
     Weekday,
     When,
     clock,
     event::{Event, Kind},
-    registry::Read,
     state::Due,
 };
 
@@ -259,63 +257,28 @@ impl Agents {
     pub fn local_time(&self, at: i64) -> String {
         clock::local(self.0.clock.as_ref(), at)
     }
-
-    /// Commit the next occurrence and its effect together. No suspension
-    /// between checking the deadline and consuming a timer.
-    pub(super) async fn fire_schedules(
-        &self,
-        agent: &str,
-        read: &Read,
-        now: i64,
-    ) -> anyhow::Result<bool> {
-        let clock = self.0.clock.as_ref();
-        let declared: std::collections::BTreeMap<_, _> = read
-            .live
-            .iter()
-            .flat_map(|live| &live.declared.triggers)
-            .filter_map(|trigger| match &trigger.kind {
-                TriggerKind::Schedule(cadence) => {
-                    Some((trigger.name.as_str(), cadence))
-                }
-                _ => None,
-            })
-            .collect();
-
-        self.0
-            .store
-            .transact(agent, |kept| kept.fire_due(agent, clock, now, declared))
-            .await
-    }
 }
 
 impl crate::state::Kept {
-    fn fire_due(
+    /// Advance timers together with their effects in the tick transaction.
+    pub(super) fn fire_due(
         &mut self,
         agent: &str,
         clock: &dyn clock::Clock,
         now: i64,
-        declared: std::collections::BTreeMap<&str, &ScheduleCadence>,
-    ) -> anyhow::Result<bool> {
-        let before = self.schedules.len();
+        declared: std::collections::BTreeMap<String, ScheduleCadence>,
+    ) -> anyhow::Result<()> {
         self.schedules.retain(|name, due| {
             declared
                 .get(name.as_str())
-                .is_some_and(|&c| c == &due.cadence)
+                .is_some_and(|c| c == &due.cadence)
         });
-        let mut changed = self.schedules.len() != before;
         let mut events = Vec::new();
         for (name, cadence) in declared {
-            let Some(timer) = self.schedules.get_mut(name) else {
+            let Some(timer) = self.schedules.get_mut(&name) else {
                 match cadence.next(clock, now, now) {
                     Ok(next) => {
-                        self.schedules.insert(
-                            name.to_owned(),
-                            Due {
-                                cadence: cadence.clone(),
-                                next,
-                            },
-                        );
-                        changed = true;
+                        self.schedules.insert(name, Due { cadence, next });
                     }
                     Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
                 }
@@ -375,13 +338,12 @@ impl crate::state::Kept {
             }
             repeats
         });
-        changed |= !events.is_empty() || !notes.is_empty();
         for event in events {
             self.enqueue(event);
         }
         for note in notes {
             self.leave(now, &note, None)?;
         }
-        Ok(changed)
+        Ok(())
     }
 }

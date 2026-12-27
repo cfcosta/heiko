@@ -173,13 +173,23 @@ impl Store {
         agent: &str,
         change: impl FnOnce(&mut Kept) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
+        self.commit(agent, change).await.map(|(out, _)| out)
+    }
+
+    /// Only the store can tell whether the transaction changed durable state.
+    pub(crate) async fn commit<T>(
+        &self,
+        agent: &str,
+        change: impl FnOnce(&mut Kept) -> anyhow::Result<T>,
+    ) -> anyhow::Result<(T, bool)> {
         let current = self.open(agent).await?.lock_owned().await;
         let mut next = current.data.clone();
         let result = change(&mut next)?;
-        if next != current.data {
+        let changed = next != current.data;
+        if changed {
             Self::write(current, Some(next)).await?;
         }
-        Ok(result)
+        Ok((result, changed))
     }
 
     /// Only replayable stream frames may wait. The cursor and its events
