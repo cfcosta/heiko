@@ -11,7 +11,14 @@ use async_trait::async_trait;
 mod transcript;
 pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
-pub use transcript::{LastEdit, MessageId, Positions, Revision, Transcript};
+pub use transcript::{
+    LastEdit,
+    MessageId,
+    Positions,
+    Revision,
+    Transcript,
+    project,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -25,6 +32,8 @@ pub enum StoreError {
     StillRunning(String),
     #[error("run {0} already finished")]
     AlreadyFinished(String),
+    #[error("run {0} changed while preparing a context edit")]
+    StaleContext(String),
     #[error("retained run history is malformed: {0}")]
     CorruptHistory(String),
     #[error("run {0} is stored in a shape the store never writes")]
@@ -140,6 +149,8 @@ impl Slot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextEdit {
+    /// The effective log revision this edit addresses.
+    pub base: Revision,
     pub slots: Vec<Slot>,
     pub details: serde_json::Value,
     pub tokens_before: u64,

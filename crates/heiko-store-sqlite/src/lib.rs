@@ -223,6 +223,28 @@ impl SqliteStore {
         .await
         .map_err(database)?;
 
+        // The writer lock covers the check and the append. A run can
+        // resume and finish again while an idle compactor is working.
+        if entries.iter().any(|e| matches!(e, Entry::Context { .. })) {
+            let count = sqlx::query_scalar!(
+                r#"SELECT COUNT(*) AS "count!: i64" FROM messages
+                   WHERE run_id = ?1 AND kind != 'plugin'"#,
+                run
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database)?;
+            let mut revision = heiko_store::Revision(count as usize);
+            for entry in entries {
+                match entry {
+                    Entry::Plugin { .. } => continue,
+                    Entry::Context { edit, .. } if edit.base != revision => {
+                        return Err(StoreError::StaleContext(run.to_owned()));
+                    }
+                    _ => revision.0 += 1,
+                }
+            }
+        }
         for (offset, entry) in entries.iter().enumerate() {
             let seq = next + offset as i64;
             let (kind, plugin, body) = match entry {

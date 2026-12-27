@@ -53,45 +53,44 @@ impl Positions {
         self.issued += count;
     }
 
-    /// Consume originals in order. Replay can move the retained messages,
-    /// and a live run can borrow the originals until storage acknowledges
-    /// the edit. Both allocate exactly the same IDs for insertions.
-    pub fn project(
-        &self,
-        mut before: impl ExactSizeIterator<Item = Message>,
-        slots: &[Slot],
-    ) -> Result<(Vec<Message>, Self)> {
-        if before.len() != self.ids.len() {
-            return Err(StoreError::CorruptHistory(
-                "message count changed during rewrite".into(),
-            ));
-        }
-        let mut after = Self {
+    pub fn revised(&self, slots: &[Slot]) -> Result<Self> {
+        let mut issued = self.issued;
+        let ids = project(slots, self.ids.iter().copied(), |_| {
+            issued += 1;
+            MessageId(issued)
+        })?;
+        Ok(Self {
             revision: Revision(self.revision.0 + 1),
-            issued: self.issued,
-            ids: Vec::with_capacity(slots.len()),
-        };
-        let mut messages = Vec::with_capacity(slots.len());
-        let mut first = 0;
-        for slot in slots {
-            match slot {
-                Slot::Keep(i) => {
-                    let message=i.checked_sub(first)
-                        .and_then(|skip|before.nth(skip))
-                        .ok_or_else(|| StoreError::CorruptHistory(format!("rewrite cannot keep message {i} starting at {first}")))?;
-                    after.ids.push(self.ids[*i]);
-                    messages.push(message);
-                    first = *i + 1;
-                }
-                Slot::Insert(message) => {
-                    after.issued += 1;
-                    after.ids.push(MessageId(after.issued));
-                    messages.push((**message).clone());
-                }
-            }
-        }
-        Ok((messages, after))
+            issued,
+            ids,
+        })
     }
+}
+
+/// Retained indices must move forward. The same operation selects
+/// message identities, model input and the origins of composed edits.
+pub fn project<T>(
+    slots: &[Slot],
+    mut before: impl Iterator<Item = T>,
+    mut insert: impl FnMut(&Message) -> T,
+) -> Result<Vec<T>> {
+    let mut first = 0;
+    let mut next = Vec::with_capacity(slots.len());
+    for slot in slots {
+        match slot {
+            Slot::Keep(index) => {
+                let message=index.checked_sub(first).and_then(|skip|before.nth(skip)).ok_or_else(|| {
+                    StoreError::CorruptHistory(format!(
+                        "rewrite cannot keep message {index} starting at {first}"
+                    ))
+                })?;
+                first = *index + 1;
+                next.push(message);
+            }
+            Slot::Insert(message) => next.push(insert(message)),
+        }
+    }
+    Ok(next)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,9 +118,17 @@ impl Transcript {
                     view.messages.push(message);
                 }
                 Entry::Context { plugin, edit } => {
-                    (view.messages, view.positions) = view
-                        .positions
-                        .project(view.messages.into_iter(), &edit.slots)?;
+                    if edit.base != view.positions.revision() {
+                        return Err(StoreError::CorruptHistory(
+                            "context edit targets a different revision".into(),
+                        ));
+                    }
+                    view.positions = view.positions.revised(&edit.slots)?;
+                    view.messages = project(
+                        &edit.slots,
+                        view.messages.into_iter(),
+                        Message::clone,
+                    )?;
                     view.latest = Some(LastEdit {
                         plugin,
                         details: edit.details,
@@ -170,9 +177,10 @@ mod tests {
 
     #[test]
     fn identical_messages_keep_distinct_ids_across_edits() {
-        let edit = |slots| Entry::Context {
+        let edit = |base, slots| Entry::Context {
             plugin: "tools".into(),
             edit: ContextEdit {
+                base: Revision(base),
                 slots,
                 details: serde_json::Value::Null,
                 tokens_before: 1,
@@ -187,8 +195,8 @@ mod tests {
                 plugin: "effort".into(),
                 body: "{}".into(),
             },
-            edit(vec![Slot::Keep(1), Slot::insert(message())]),
-            edit(vec![Slot::insert(message()), Slot::Keep(0)]),
+            edit(2, vec![Slot::Keep(1), Slot::insert(message())]),
+            edit(3, vec![Slot::insert(message()), Slot::Keep(0)]),
             Entry::Message(message()),
         ])
         .unwrap();
@@ -206,10 +214,7 @@ mod tests {
         pos.append(2);
         for indices in [vec![0, 0], vec![1, 0], vec![2], vec![usize::MAX]] {
             let slots = indices.into_iter().map(Slot::Keep).collect::<Vec<_>>();
-            assert!(
-                pos.project([message(), message()].into_iter(), &slots)
-                    .is_err()
-            );
+            assert!(pos.revised(&slots).is_err());
             assert_eq!(pos.ids(), [MessageId(1), MessageId(2)]);
         }
     }

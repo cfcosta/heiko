@@ -543,7 +543,7 @@ impl Runner {
             }
         }
         let tokens_after = tokens_after(tokens, transcript, &rewrite.messages);
-        let slots = layout
+        let slots: Vec<_> = layout
             .into_iter()
             .zip(&rewrite.messages)
             .map(|(index, message)| match index {
@@ -551,10 +551,12 @@ impl Runner {
                 None => Slot::insert(message.clone()),
             })
             .collect();
+        let positions = transcript.positions.revised(&slots)?;
         self.persist_entries(
             vec![Entry::Context {
                 plugin: plugin.to_string(),
                 edit: ContextEdit {
+                    base: transcript.positions.revision(),
                     details: rewrite.details.clone(),
                     slots,
                     tokens_before: tokens,
@@ -576,7 +578,7 @@ impl Runner {
             }
         }
         self.report_failures(&failures).await;
-        transcript.replace(rewrite.messages);
+        transcript.replace(rewrite.messages, positions);
         self.emit(RunEvent::ContextRewritten {
             run: self.run.clone(),
             plugin,

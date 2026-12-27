@@ -212,6 +212,7 @@ fn entry_unprinted(tc: &TestCase) -> Entry {
         0 => Entry::Context {
             plugin: plugin(),
             edit: ContextEdit {
+                base: Revision(0),
                 details: json!({"ledger":text}),
                 slots: tc
                     .draw(
@@ -485,6 +486,26 @@ impl StoreMachine {
     }
 }
 
+impl StoreMachine {
+    fn batch(&self, run: &str, tc: &TestCase, max: usize) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = tc.draw(gs::vecs(entry()).max_size(max));
+        let mut n = self.model.runs[run]
+            .own
+            .iter()
+            .filter(|row| !matches!(row, Entry::Plugin { .. }))
+            .count();
+        for row in &mut entries {
+            match row {
+                Entry::Plugin { .. } => continue,
+                Entry::Context { edit, .. } => edit.base = Revision(n),
+                Entry::Message(_) => {}
+            }
+            n += 1;
+        }
+        entries
+    }
+}
+
 #[hegel::state_machine]
 impl StoreMachine {
     #[rule]
@@ -496,7 +517,7 @@ impl StoreMachine {
     #[rule]
     fn append(&mut self, tc: TestCase) {
         let run = self.pick(&tc);
-        let entries: Vec<Entry> = tc.draw(gs::vecs(entry()).max_size(3));
+        let entries = self.batch(&run, &tc, 3);
         let usage = tc.draw(usage());
         self.later(&tc);
         let last = self
@@ -525,7 +546,7 @@ impl StoreMachine {
     #[rule]
     fn append_idle(&mut self, tc: TestCase) {
         let run = self.pick(&tc);
-        let entries: Vec<Entry> = tc.draw(gs::vecs(entry()).max_size(2));
+        let entries = self.batch(&run, &tc, 2);
         let total = tc.draw(usage());
         let plugins: Vec<(&'static str, TurnUsage)> = tc.draw(
             gs::vecs(hegel::tuples!(
@@ -588,7 +609,7 @@ impl StoreMachine {
     #[rule]
     fn append_charged(&mut self, tc: TestCase) {
         let run = self.pick(&tc);
-        let entries: Vec<Entry> = tc.draw(gs::vecs(entry()).max_size(2));
+        let entries = self.batch(&run, &tc, 2);
         let total = tc.draw(usage());
         let plugins: Vec<(&'static str, TurnUsage)> = tc.draw(
             gs::vecs(hegel::tuples!(
@@ -1426,5 +1447,75 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
         let claimed = store.run("r1").await.unwrap().unwrap();
         assert!(claimed.completion.is_none());
         assert_eq!(claimed.model, winners[0]);
+    });
+}
+
+#[test]
+fn a_stale_idle_edit_cannot_hide_a_completed_resume() {
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        store.create_run(&new_run("chat")).await.unwrap();
+        let prompt = |text: &str| {
+            Entry::Message(Message::User(heiko_store::UserMessage {
+                content: heiko_messages::UserContent::Text(text.to_owned()),
+                timestamp: 42,
+            }))
+        };
+        let done = Completion::Done {
+            text: "done".into(),
+        };
+        store
+            .append_turn("chat", &[prompt("original")], TurnUsage::default())
+            .await
+            .unwrap();
+        store.finish_run("chat", "m", &done).await.unwrap();
+        let base = store
+            .transcript("chat")
+            .await
+            .unwrap()
+            .positions()
+            .revision();
+        let edit = Entry::Context {
+            plugin: "compact".into(),
+            edit: ContextEdit {
+                base,
+                slots: vec![Slot::Keep(0)],
+                trigger: Trigger::Idle,
+                tokens_before: 10,
+                tokens_after: 1,
+                details: json!({}),
+            },
+        };
+        store.reopen_run("chat", "m").await.unwrap();
+        store
+            .append_turn("chat", &[prompt("later")], TurnUsage::default())
+            .await
+            .unwrap();
+        store.finish_run("chat", "m", &done).await.unwrap();
+        let later = store.transcript("chat").await.unwrap();
+        let record = store.run("chat").await.unwrap();
+        let receipt = Entry::Plugin {
+            plugin: "archive".into(),
+            body: "{}".into(),
+        };
+        let result = store
+            .append_idle(
+                "chat",
+                &[receipt, edit],
+                TurnUsage {
+                    input_tokens: 88,
+                    ..Default::default()
+                },
+                &[],
+            )
+            .await;
+        assert!(
+            matches!(result, Err(StoreError::StaleContext(_))),
+            "{result:?}"
+        );
+        assert_eq!(store.transcript("chat").await.unwrap(), later);
+        assert_eq!(later.len(), 2);
+        assert_eq!(store.run("chat").await.unwrap(), record);
+        assert!(store.records("chat", "archive").await.unwrap().is_empty());
     });
 }

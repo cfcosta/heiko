@@ -109,7 +109,7 @@ use crate::{
 mod batch;
 pub mod driver;
 mod history;
-use history::History;
+pub(crate) use history::History;
 pub(crate) mod respond;
 
 use respond::Ended;
@@ -163,7 +163,7 @@ pub(crate) struct Runner {
     pub cancel: CancellationToken,
     pub clock: Clock,
     /// Session history before this input.
-    pub history: Vec<Message>,
+    pub history: History,
     /// Plugin records stored in the same write as the input
     /// ([`crate::plugin::RunPlan::record_with_input`]).
     pub with_input: Vec<Entry>,
@@ -297,7 +297,7 @@ impl Runner {
         entries.extend(std::mem::take(&mut self.with_input));
         let (record, agent) = (self.record.clone(), self.agent.clone());
         self.sink().begin(record, agent, entries, &own).await?;
-        let mut transcript = History::from(std::mem::take(&mut self.history));
+        let mut transcript = std::mem::take(&mut self.history);
         let inherited = !transcript.is_empty();
         transcript.push(first);
         if inherited {
@@ -597,7 +597,7 @@ impl Runner {
     pub(crate) async fn compact_idle(
         mut self,
     ) -> Result<Option<Compacted>, StoreError> {
-        let mut transcript = History::from(std::mem::take(&mut self.history));
+        let mut transcript = std::mem::take(&mut self.history);
         if transcript.is_empty() {
             return Ok(None);
         }

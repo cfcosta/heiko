@@ -11,7 +11,6 @@ use futures_util::{Stream, stream};
 use heiko_ai::{
     llm::{Llm, LlmError},
     message::{
-        AssistantBlock,
         ImageContent,
         InputBlock,
         Message,
@@ -586,9 +585,10 @@ impl Resumed {
         if record.completion.is_none() {
             return Err(StoreError::StillRunning(id.0.to_string()).into());
         }
-        let (mut history, _, last_rewrite) =
-            store.transcript(&id.0).await?.into_parts();
-        keep_own_reasoning(&mut history, &request.model);
+        let (history, last_rewrite) = crate::runner::History::load(
+            store.transcript(&id.0).await?,
+            &request.model,
+        );
         let shared = agent.run_shared(id.clone(), store, cancel.clone());
         let mut plan = RunPlan::new(
             String::new(),
@@ -816,15 +816,14 @@ async fn run_task(
         }
     };
     let shared = agent.run_shared(id.clone(), &store, cancel.clone());
-    let (mut history, _, last_rewrite) = if resumed {
+    let (history, last_rewrite) = if resumed {
         match store.transcript(&id.0).await {
-            Ok(loaded) => loaded.into_parts(),
+            Ok(loaded) => crate::runner::History::load(loaded, &agent.0.model),
             Err(error) => return Err(record.fail(error.into()).await),
         }
     } else {
         Default::default()
     };
-    keep_own_reasoning(&mut history, &agent.0.model);
     let mut plan = RunPlan::new(
         input.text,
         input.images,
@@ -920,7 +919,7 @@ async fn run_task(
                 steering,
                 cancel,
                 clock: agent.0.clock.clone(),
-                history,
+                history: history.into_messages(),
                 with_input,
                 reports: shared.reports,
                 charged: shared.charged,
@@ -1071,19 +1070,6 @@ fn first_message(
         context.into_iter().chain(std::iter::once(input)).collect(),
         images,
     )
-}
-
-/// Only the model that generated reasoning can receive it on resume.
-fn keep_own_reasoning(messages: &mut [Message], model: &str) {
-    for message in messages {
-        if let Message::Assistant(assistant) = message
-            && assistant.model != model
-        {
-            assistant
-                .content
-                .retain(|block| !matches!(block, AssistantBlock::Thinking(_)));
-        }
-    }
 }
 
 /// One execution of an agent.
