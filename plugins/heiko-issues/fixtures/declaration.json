@@ -453,6 +453,7 @@
     "notify": false,
     "project_data": true,
     "recover": true,
+    "receive_work": true,
     "run_started": true,
     "run_landed": true,
     "run_end": true,

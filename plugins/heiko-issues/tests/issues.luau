@@ -1319,3 +1319,19 @@ t.property("issue_link_github and link_github actions maintain a unique (repo, n
 		t.equal(count, expected_count)
 	end
 end, { cases = 40 })
+
+t.case("retrying a handoff preserves the recipient's later edits", function()
+	local run = t.run({ id = "recipient" })
+	local work = {
+		request = { sender = "sender", key = "login" },
+		brief = { title = "Fix login", criteria = { "Test expired tokens" } },
+	}
+	local id = run:receive_work(work)
+	run:tool("issue_update", { id = id, title = "Scope agreed with reviewer" })
+	local rev = run.store.rev
+	local retry = t.run({ id = "later", store = run.store })
+	t.equal(retry:receive_work(work), id)
+	t.equal(retry.store.rev, rev)
+	t.equal(retry.store["issue/" .. id].title, "Scope agreed with reviewer")
+	t.equal(ids(retry:tool("issue_ready", {}).ready), { id })
+end)
