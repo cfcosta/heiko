@@ -106,11 +106,7 @@ struct RunVersions {
     registry: crate::registry::Registry,
     settings: LuauSettings,
     workspace: Option<std::path::PathBuf>,
-    /// The plugins the run's repository leaves out, by name.
-    left_out: &'static [&'static str],
-    /// Repository kind (`Some("agent")` for autonomous agent repos), used to
-    /// filter plugins declaring `repo_kinds` (ADR 0071).
-    repo_kind: Option<&'static str>,
+    actor: Option<heiko_ui_plugin::agents::AgentId>,
 }
 
 #[async_trait::async_trait]
@@ -122,13 +118,10 @@ impl crate::agent::Versions for RunVersions {
         };
         active
             .into_iter()
-            .filter(|active| {
-                let decl = &active.loaded.declaration;
-                !self.left_out.contains(&decl.name.as_str())
-                    && (decl.repo_kinds.is_empty()
-                        || self.repo_kind.is_some_and(|rk| {
-                            decl.repo_kinds.iter().any(|k| k == rk)
-                        }))
+            .filter(|active| match active.loaded.declaration.audience {
+                crate::Audience::All => true,
+                crate::Audience::Agent => self.actor.is_some(),
+                crate::Audience::Interactive => self.actor.is_none(),
             })
             .map(|mut active| {
                 let name = &active.loaded.declaration.name;
@@ -176,18 +169,14 @@ impl HostHalf for LuauPluginsHost {
             host.bind_agents(agents);
         }
         let actor = run.services.get::<heiko_ui_plugin::agents::Identity>();
-        let repo_kind = actor.map(|_| "agent");
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
             run.project.id.as_str(),
             &run.repos,
-            repo_kind,
+            actor.map(|a| a.name.as_str()),
             &run.model,
         );
-        if let Some(actor) = actor {
-            info["agent"] = serde_json::json!(actor.name);
-        }
         if run.is_external_agent()
             && let Some(obj) = info.as_object_mut()
         {
@@ -203,16 +192,7 @@ impl HostHalf for LuauPluginsHost {
             registry: host.clone(),
             settings: settings.clone(),
             workspace,
-            // An agent's runs ask through heiko-agents' own `ask`, not
-            // heiko-ask's (ADR 0037).
-            left_out: if actor.is_some() {
-                &[crate::names::ASK, crate::names::SCHEDULE]
-            } else {
-                run.services
-                    .get::<heiko_ui_plugin::LeftOut>()
-                    .map_or(&[][..], |left_out| left_out.0)
-            },
-            repo_kind,
+            actor: actor.map(|a| a.id),
         };
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),

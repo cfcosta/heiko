@@ -822,7 +822,7 @@ return heiko.plugin({
 "#;
 
 /// ADR 0075, a run's context: `env.run` is `{ id, kind, project, repos,
-/// repo_kind, model, turn }`, `project` its project's id and `repos` the
+/// agent, model, turn }`, `project` its project's id and `repos` the
 /// repositories it works in, its home first; `env.project` is the whole
 /// project, with the repositories the run does not work in too. Its
 /// store is its project's, by id, and never one named by its home; its

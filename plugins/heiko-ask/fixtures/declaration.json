@@ -106,6 +106,7 @@
     "models": false
   },
   "actions": ["choose", "decline", "go", "key", "next", "note-done", "note-open", "own", "send"],
+  "audience": "interactive",
   "events": [],
   "fills": [],
   "forge": null,

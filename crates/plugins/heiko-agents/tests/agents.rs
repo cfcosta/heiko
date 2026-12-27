@@ -1460,10 +1460,9 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
     let plugin = LuauPlugins::new(
         vec![active],
         json!({
-            "kind": "main",
+            "kind": "chat",
             "project": "project",
             "repos": [],
-            "repo_kind": "agent",
             "agent": "greet",
             "model": "test",
         }),

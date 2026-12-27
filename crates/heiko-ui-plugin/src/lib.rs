@@ -81,7 +81,6 @@ pub use host::{
     HostRecord,
     Interrupted,
     IssueLink,
-    LeftOut,
     ModelPick,
     OutsideResources,
     OutsideTools,

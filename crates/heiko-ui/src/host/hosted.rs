@@ -393,28 +393,15 @@ impl Host {
             .collect()
     }
 
-    /// What commands in `repo` start through: every plugin's launcher,
-    /// joined in the registry's order; none when no plugin gives one.
-    /// An agent's repository takes heiko-agents' alone, its sandbox (ADR
-    /// 0037): nothing of another plugin's (direnv's `.envrc`) runs
-    /// outside it, and none means its runs have no `bash`.
+    /// Combine the personal checkout's launchers in registration order.
     pub(super) async fn launcher_of(
         &self,
         repo: &RepoSlot,
     ) -> Option<Arc<dyn heiko_agent::launch::Launcher>> {
         let ctx = self.repo_ctx(repo);
-        // A kept-in kind's runs start only through its own plugin's.
-        let only = self
-            .config
-            .kind_of(&repo.path)
-            .filter(|(_, kind)| kind.sandboxed)
-            .map(|(plugin, _)| plugin);
         let mut launchers: Vec<Arc<dyn heiko_agent::launch::Launcher>> =
             Vec::new();
         for hosted in &self.hosted {
-            if only.is_some_and(|plugin| hosted.plugin.name() != plugin) {
-                continue;
-            }
             let settings = self
                 .plugin_settings(hosted.plugin.as_ref(), Some(&ctx.project.0));
             launchers.extend(
@@ -430,18 +417,13 @@ impl Host {
 
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
-        let (project, without, repos) = match target {
-            entering::Target::Agent(profile) => {
-                (profile.context(), &[][..], Vec::new())
-            }
+        let (project, repos) = match target {
+            entering::Target::Agent(profile) => (profile.context(), Vec::new()),
             entering::Target::Directory(project) => {
-                (project.clone(), &[][..], Vec::new())
+                (project.clone(), Vec::new())
             }
             entering::Target::Checkout { repo, others } => (
                 self.project_ctx_of(repo),
-                self.config
-                    .kind_of(&repo.path)
-                    .map_or(&[][..], |(_, kind)| kind.without),
                 std::iter::once(repo)
                     .chain(others)
                     .map(|slot| self.repo_ctx(slot))
@@ -453,7 +435,6 @@ impl Host {
             let project_plugins = settings.project_plugins.get(&project.id.0);
             self.hosted
                 .iter()
-                .filter(|hosted| !without.contains(&hosted.plugin.name()))
                 .map(|hosted| {
                     let name = hosted.plugin.name();
                     let value = project_plugins
@@ -471,13 +452,9 @@ impl Host {
             project,
             repos,
             models: self.models(),
-            // A plugin that runs others leaves out those the kind names.
-            provided: self
-                .provided(
-                    Services::default()
-                        .offer(names::MODEL, self.plugin_model()),
-                )
-                .with(heiko_ui_plugin::LeftOut(without)),
+            provided: self.provided(
+                Services::default().offer(names::MODEL, self.plugin_model()),
+            ),
         }
     }
 

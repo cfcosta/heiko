@@ -14,11 +14,6 @@ pub struct KindHost {
     pub list: KindList,
     /// What a repository of the kind starts with, made the first time.
     pub first_files: fn() -> Vec<(String, String)>,
-    /// Whether its runs are kept in: only its own plugin's launcher, and
-    /// with none, no commands at all.
-    pub sandboxed: bool,
-    /// The plugins left out of its runs.
-    pub without: &'static [&'static str],
 }
 
 /// How many repositories of a kind there are.

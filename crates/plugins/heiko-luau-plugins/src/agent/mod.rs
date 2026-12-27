@@ -89,7 +89,7 @@ struct Inner {
     versions: Arc<dyn Versions>,
     /// The versions as last taken, in the order they are active.
     active: Arc<Mutex<Arc<Vec<Active>>>>,
-    /// `{ kind, project, repos, repo_kind, model }`
+    /// `{ kind, project, repos, agent, model }`
     /// ([`crate::place::run_info`]): what `env.run` says besides the
     /// run's id and turn. `project` is its project's id, which keys each
     /// plugin's store and blobs; `repos` the repositories it works in,
@@ -194,7 +194,7 @@ pub struct Dispatch {
 
 impl LuauPlugins {
     /// The plugins `active`, always. `run` is `{ kind, project, repos,
-    /// repo_kind, model }` ([`crate::place::run_info`]); `decide` is what
+    /// agent, model }` ([`crate::place::run_info`]); `decide` is what
     /// plugins that use the decider ask.
     pub fn new(
         active: Vec<Active>,

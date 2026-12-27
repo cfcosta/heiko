@@ -1054,8 +1054,8 @@ function test.run(spec)
 		secrets = secrets, notices = notices, logs = {},
 		data = {
 			run = {
-				id = spec.id or "test", kind = spec.kind or "main", project = project,
-				repos = run_repos, repo_kind = spec.repo_kind, model = spec.model or "test",
+				id = spec.id or "test", kind = "chat", project = project,
+				repos = run_repos, agent = spec.agent, model = spec.model or "test",
 				external = if spec.external == true then true else nil, turn = 1,
 				live = spec.live == true, decide = spec.decide ~= nil,
 			},

@@ -434,6 +434,7 @@ local function wake_due(store, now, model)
 end
 
 return heiko.plugin({
+	audience = "interactive",
 	uses = { store = true, chats = true },
 	-- The person's form's inputs reach its actions as `args.drafts`.
 	drafts = { wake.NOTE_INPUT, wake.WHEN_INPUT },

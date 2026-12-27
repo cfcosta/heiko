@@ -365,8 +365,6 @@ impl UiPlugin for LuauPluginsUi {
             root: crate::repository::ROOT,
             list: heiko_ui_plugin::kinds::KindList::One { name: crate::REPO },
             first_files: crate::repository::first_files,
-            sandboxed: false,
-            without: &[],
         }]
     }
 

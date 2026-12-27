@@ -528,8 +528,9 @@ so far, to count steps without reading it.
   `ask`, `waiting`, `hops_of`, `send`, `schedule`, `scheduled`, `unschedule`)
   for the current agent (`uses.agents`). The host supplies the sender.
   The `send` command takes a peer name in `to`.
-  Plugins may also declare `repo_kinds = { "agent" }` and inspect
-  `env.run.repo_kind` (`"agent"` vs `nil`).
+  Declare `audience = "agent"` to load tools and hooks only for named
+  agents, or `audience = "interactive"` for personal sessions. The
+  default is `"all"`. `env.run.agent` holds the current display name.
 - `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
   and action answers.
 - `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to

@@ -1332,7 +1332,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 		listed_commands = plugin.listed ~= nil,
 		actions = actions,
 		events = plugin.events or array({}),
-		repo_kinds = if plugin.repo_kinds then heiko._strings(plugin.repo_kinds, "repo_kinds") else array({}),
+		audience = plugin.audience,
 		commands = heiko._commands(plugin.commands),
 		jobs = heiko._jobs(plugin.jobs),
 		pages = heiko._names(plugin.pages),

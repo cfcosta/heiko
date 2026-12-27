@@ -220,6 +220,7 @@ local function text_of(args)
 end
 
 return heiko.plugin({
+	audience = "interactive",
 	tools = {
 		ask = {
 			kind = "people",

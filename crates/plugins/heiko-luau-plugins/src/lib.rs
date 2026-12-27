@@ -685,6 +685,25 @@ pub struct ForgeFill {
     pub hooks: Vec<String>,
 }
 
+/// Which sessions load the plugin's hooks and tools. The host resolves
+/// the owner before Luau receives the run description.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    #[default]
+    All,
+    Interactive,
+    Agent,
+}
+
+impl Audience {
+    fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+}
+
 /// What a plugin declares, read without running its hooks.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Declaration {
@@ -707,10 +726,8 @@ pub struct Declaration {
     /// The run's events `on_event` hears, of [`EVENTS`].
     #[serde(default)]
     pub events: Vec<String>,
-    /// If non-empty, only activate in runs whose repository kind matches
-    /// (e.g. `["agent"]`, ADR 0071).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub repo_kinds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Audience::is_all")]
+    pub audience: Audience,
     /// The slots it fills, of [`SLOTS`].
     #[serde(default)]
     pub fills: Vec<String>,
@@ -1731,7 +1748,7 @@ mod tests {
             },
             actions: Vec::new(),
             events: Vec::new(),
-            repo_kinds: Vec::new(),
+            audience: Default::default(),
             fills: Vec::new(),
             forge: None,
             nav: None,

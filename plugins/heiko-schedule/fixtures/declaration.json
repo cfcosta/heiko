@@ -97,6 +97,7 @@
     "models": false
   },
   "actions": ["cancel", "close_form", "compose", "create", "reschedule", "reschedule_open"],
+  "audience": "interactive",
   "events": [],
   "fills": [],
   "forge": null,

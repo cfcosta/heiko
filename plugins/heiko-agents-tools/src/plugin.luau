@@ -1,7 +1,4 @@
--- heiko-agents-tools (ADR 0037, ADR 0071): the seven tools exposed only
--- inside autonomous-agent repositories (`repo_kinds = { "agent" }`):
--- `notify`, `ask`, `pending_asks`, `agent_send`, `schedule`, `scheduled`,
--- and `unschedule`.
+-- Messaging, reminders and questions for named agents.
 local heiko = require("heiko")
 local cmd = heiko.cmd
 
@@ -20,7 +17,7 @@ local function require_string(args, key)
 end
 
 return heiko.plugin({
-	repo_kinds = { "agent" },
+	audience = "agent",
 	uses = { agents = true },
 
 	-- Reads what woke the run so `agent_send` advances the hop count;

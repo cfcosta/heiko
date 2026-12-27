@@ -79,13 +79,12 @@ impl ProjectAt {
     }
 }
 
-/// `env.run`'s part a run's host gives: its kind, its project's id, the
-/// repositories it works in (its home first), the kind of heiko's own
-/// repository it is in, and its model.
+/// Public session information. The optional agent name is descriptive.
+/// Authority travels separately with the host-provided agent ID.
 pub fn run_info<R>(
     project: &str,
     repos: &[R],
-    repo_kind: Option<&str>,
+    agent: Option<&str>,
     model: &str,
 ) -> Value
 where
@@ -95,7 +94,7 @@ where
         "kind": "chat",
         "project": project,
         "repos": repos.iter().map(Into::into).collect::<Vec<RepoAt>>(),
-        "repo_kind": repo_kind,
+        "agent": agent,
         "model": model,
     })
 }

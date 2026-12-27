@@ -1,17 +1,8 @@
 local heiko = require("heiko")
 local t = heiko.test
 
--- An agent's repository is a project of that one repository, under an
--- id heiko gave it: never its name.
-local AGENT = "p-5c1e09d2"
-
 local function agent_run(agents)
-	return t.run({
-		project = AGENT,
-		run_repos = { { id = "triage", name = "triage" } },
-		repo_kind = "agent",
-		agents = agents,
-	})
+	return t.run({ agent = "triage", agents = agents })
 end
 
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()

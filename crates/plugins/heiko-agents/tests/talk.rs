@@ -7,7 +7,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use heiko_agents::{
     Act,
@@ -206,29 +206,32 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
 #[test]
 fn only_an_agents_runs_have_its_tools() {
     let f = Fixture::new();
-    let run_in = |checkout: &Path, agent_repo: bool| {
+    let run_in = |named: bool| {
         let mut services = Services::default().offer(
             heiko_ui_plugin::services::names::AGENTS,
             Arc::new(f.agents.downgrade())
                 as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
-        if agent_repo {
+        if named {
             services = services.offer(
                 heiko_ui_plugin::services::names::ACTOR,
                 f.agents.identity("triage").unwrap(),
             );
         }
-        // An agent's repository is a project of that one repository.
-        let project = heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
-            id: heiko_ui_plugin::RepoId("repo".into()),
-            project: heiko_ui_plugin::ProjectId("project".into()),
-            remote: None,
-            folder: None,
-            name: checkout.file_name().unwrap().to_str().unwrap().into(),
-            checkout: checkout.to_owned(),
-            dir: f.home.path().join("dir"),
-            workspaces: f.home.path().join("workspaces"),
-        });
+        let project = if named {
+            f.agents.identity("triage").unwrap().context()
+        } else {
+            heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
+                id: heiko_ui_plugin::RepoId("repo".into()),
+                project: heiko_ui_plugin::ProjectId("project".into()),
+                remote: None,
+                folder: None,
+                name: "triage".into(),
+                checkout: f.home.path().join("agents/triage"),
+                dir: f.home.path().join("dir"),
+                workspaces: f.home.path().join("workspaces"),
+            })
+        };
         RunCtx {
             repos: project.repos.clone(),
             project,
@@ -247,11 +250,11 @@ fn only_an_agents_runs_have_its_tools() {
     )
     .with_built_in(built_in);
     block_on_io(registry.load_built_in());
-    let tools = |checkout: &Path, agent_repo: bool| -> Vec<String> {
+    let tools = |named: bool| -> Vec<String> {
         let mut names: Vec<String> =
             block_on_io(heiko_luau_plugins::LuauPluginsHost.agent_plugins(
                 &registry,
-                &run_in(checkout, agent_repo),
+                &run_in(named),
                 &heiko_luau_plugins::LuauSettings::default(),
             ))
             .unwrap()
@@ -262,7 +265,7 @@ fn only_an_agents_runs_have_its_tools() {
         names.sort();
         names
     };
-    let agent_tools = tools(&f.home.path().join("agents/triage"), true);
+    let agent_tools = tools(true);
     for expected in [
         "notify",
         "ask",
@@ -273,11 +276,18 @@ fn only_an_agents_runs_have_its_tools() {
         "unschedule",
     ] {
         assert!(
-            agent_tools.iter().any(|name| name == expected),
-            "agent run missing tool `{expected}`: {agent_tools:?}"
+            agent_tools.iter().filter(|name| *name == expected).count() == 1,
+            "agent needs exactly one `{expected}`: {agent_tools:?}"
         );
     }
-    let repo_tools = tools(Path::new("/src/heiko-agent"), false);
+    let repo_tools = tools(false);
+    for tool in ["ask", "schedule"] {
+        assert_eq!(
+            repo_tools.iter().filter(|name| *name == tool).count(),
+            1,
+            "{repo_tools:?}"
+        );
+    }
     for agent_only in ["notify", "pending_asks", "agent_send"] {
         assert!(
             !repo_tools.iter().any(|name| name == agent_only),
