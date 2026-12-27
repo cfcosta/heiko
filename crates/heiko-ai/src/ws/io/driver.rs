@@ -132,6 +132,8 @@ pub enum Stopped {
     Closed,
     #[error("timed out waiting for WebSocket capacity")]
     AdmissionTimeout,
+    #[error("the ChatGPT plan cannot enforce an output token limit")]
+    UnsupportedOutputLimit,
 }
 
 #[derive(Debug)]
@@ -226,6 +228,10 @@ impl Transport {
     /// code, such as a usage limit.
     pub fn refusal(&self) -> Option<Refusal> {
         self.refusal.lock().expect("not poisoned").clone()
+    }
+
+    pub(crate) fn refusal_slot(&self) -> Arc<Mutex<Option<Refusal>>> {
+        self.refusal.clone()
     }
 
     async fn ask<T>(
@@ -332,7 +338,8 @@ impl LaneHandle {
         budget: &AttemptBudget,
     ) -> Response {
         budget.current(|attempt| {
-            attempt.transport = Some(TransportKind::WebSocket)
+            attempt.transport = Some(TransportKind::WebSocket);
+            attempt.upgrade_generation = None;
         });
         let slot = self.commands.clone().try_reserve_owned().ok();
         let admitted = slot.is_some();

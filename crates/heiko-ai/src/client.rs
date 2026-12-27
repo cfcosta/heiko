@@ -10,7 +10,13 @@
 //! completes, its usage gets its cost from the model table: the plan's
 //! equivalent at API prices.
 
-use std::sync::Arc;
+mod fallback;
+
+use std::{fmt, sync::Arc};
+
+use fallback::Fallback;
+pub use fallback::HttpFallback;
+use futures_util::StreamExt as _;
 
 use crate::{
     chatgpt::{AccountId, ChatGpt, ChatGptConnector, UNSUPPORTED_FIELDS},
@@ -18,6 +24,7 @@ use crate::{
     event::AssistantEvent,
     history::Transcript,
     http::Dialer,
+    llm::EventStream,
     message::{Message, Timestamp},
     model::{Model, ServiceTier, find},
     refusal::Refusal,
@@ -51,6 +58,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct OpenAi {
     transport: Transport,
+    fallback: Option<Arc<Fallback>>,
 }
 
 impl OpenAi {
@@ -70,6 +78,7 @@ impl OpenAi {
     pub fn with_connector<C: Connector>(connector: C, limits: Limits) -> Self {
         Self {
             transport: Transport::start(connector, limits),
+            fallback: None,
         }
     }
 
@@ -81,6 +90,7 @@ impl OpenAi {
         queues: QueueLimits,
     ) -> Self {
         Self {
+            fallback: None,
             transport: Transport::start_with_limits(
                 connector, pool, sockets, queues,
             ),
@@ -106,6 +116,9 @@ impl OpenAi {
         settings: Settings,
         wire: impl FnOnce(&Settings) -> Wire,
     ) -> Result<Session, Stopped> {
+        if self.fallback.is_some() && settings.max_output_tokens.is_some() {
+            return Err(Stopped::UnsupportedOutputLimit);
+        }
         let model = find(&settings.model);
         let wire = wire(&settings);
         let affinity = match &settings.lineage {
@@ -115,8 +128,19 @@ impl OpenAi {
             ),
             None => Affinity::default(),
         };
+        let fallback = self
+            .fallback
+            .as_ref()
+            .filter(|route| route.eligible(wire.lite))
+            .cloned();
+        let lane = if self.fallback.is_some() {
+            self.transport.reserve_lane(affinity).await?
+        } else {
+            self.transport.open_lane(affinity).await?
+        };
         Ok(Session {
-            lane: self.transport.open_lane(affinity).await?,
+            lane,
+            fallback,
             fields: Arc::new(session_fields(&settings, &wire)),
             settings,
             wire,
@@ -162,6 +186,7 @@ fn session_fields(settings: &Settings, wire: &Wire) -> Fields {
 #[derive(Debug)]
 pub struct Session {
     lane: LaneHandle,
+    fallback: Option<Arc<Fallback>>,
     settings: Settings,
     /// What the route needs beyond them, from the model.
     wire: Wire,
@@ -179,13 +204,20 @@ impl Session {
         timestamp: Timestamp,
         budget: &AttemptBudget,
     ) -> SessionResponse {
-        SessionResponse {
-            response: self.lane.request_with(
-                request,
-                self.settings.model.clone(),
-                timestamp,
-                budget,
+        let model = self.settings.model.clone();
+        let response = match &self.fallback {
+            Some(route) if !request.fields.contains_key("generate") => {
+                Reply::Routed(
+                    route
+                        .respond(&self.lane, model, timestamp, request, budget),
+                )
+            }
+            _ => Reply::Socket(
+                self.lane.request_with(request, model, timestamp, budget),
             ),
+        };
+        SessionResponse {
+            response,
             model: self.model,
             tier: service_tier(self.wire.service_tier.as_deref()),
         }
@@ -267,9 +299,23 @@ impl Session {
 /// event.
 #[derive(Debug)]
 pub struct SessionResponse {
-    response: Response,
+    response: Reply,
     model: Option<&'static Model>,
     tier: ServiceTier,
+}
+
+enum Reply {
+    Socket(Response),
+    Routed(EventStream),
+}
+
+impl fmt::Debug for Reply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Socket(_) => "Socket",
+            Self::Routed(_) => "Routed",
+        })
+    }
 }
 
 impl SessionResponse {
@@ -277,7 +323,10 @@ impl SessionResponse {
     /// event's usage carries its cost when the model is in the model
     /// table: an `Error` after the model ran was billed as a `Done` is.
     pub async fn next(&mut self) -> Option<AssistantEvent> {
-        let mut event = self.response.next().await?;
+        let mut event = match &mut self.response {
+            Reply::Socket(socket) => socket.next().await?,
+            Reply::Routed(stream) => stream.next().await?,
+        };
         if let (
             AssistantEvent::Done { usage, .. }
             | AssistantEvent::Error { usage, .. },

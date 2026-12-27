@@ -110,6 +110,7 @@ impl Dialer for PlainTcp {
 /// An HTTP request captured by a local mock TCP server.
 #[derive(Debug, Clone)]
 pub struct RecordedRequest {
+    pub method: String,
     pub path: String,
     pub headers: HashMap<String, String>,
     pub body: String,
@@ -203,6 +204,7 @@ pub async fn read_http_request(socket: &mut TcpStream) -> RecordedRequest {
     let head = String::from_utf8_lossy(&buf[..header_end - 4]);
     let mut lines = head.lines();
     let request_line = lines.next().unwrap();
+    let method = request_line.split_whitespace().next().unwrap().to_owned();
     let path = request_line
         .split_whitespace()
         .nth(1)
@@ -229,6 +231,7 @@ pub async fn read_http_request(socket: &mut TcpStream) -> RecordedRequest {
         body.extend_from_slice(&chunk[..n]);
     }
     RecordedRequest {
+        method,
         path,
         headers,
         body: String::from_utf8_lossy(&body[..content_len]).into_owned(),

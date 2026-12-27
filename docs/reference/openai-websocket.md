@@ -270,6 +270,12 @@ Events that force a full resend:
 
 ## Recovery ladder
 
+The following table describes the default client. The library also offers
+an [opt-in HTTP route](../decisions/0090-chatgpt-http-fallback.md)
+for an explicitly unsupported handshake. The ChatGPT plugin retains the
+default. Once a turn is acknowledged or its delivery becomes ambiguous,
+neither route may replay it. Every recovery uses the same turn budget.
+
 | Condition                                   | Action                                                                                                                                                                                                                                                                                                              |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `previous_response_not_found`               | Clear the lane's continuation, then resend in full on the same connection.                                                                                                                                                                                                                                          |

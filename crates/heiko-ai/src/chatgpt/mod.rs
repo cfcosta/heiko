@@ -331,7 +331,7 @@ impl<D: Dialer> fmt::Debug for ChatGpt<D> {
 }
 
 struct Inner<D> {
-    dialer: D,
+    dialer: Arc<D>,
     config: Config,
     store: Store,
     discovery: tokio::sync::OnceCell<Discovery>,
@@ -352,7 +352,7 @@ impl<D: Dialer> ChatGpt<D> {
     pub fn with_dialer(store: Store, dialer: D, config: Config) -> Self {
         Self {
             inner: Arc::new(Inner {
-                dialer,
+                dialer: Arc::new(dialer),
                 config,
                 store,
                 discovery: tokio::sync::OnceCell::new(),
@@ -370,6 +370,10 @@ impl<D: Dialer> ChatGpt<D> {
         &self.inner.config
     }
 
+    pub(crate) fn shared_dialer(&self) -> Arc<D> {
+        self.inner.dialer.clone()
+    }
+
     pub fn dialer(&self) -> &D {
         &self.inner.dialer
     }
@@ -382,7 +386,7 @@ impl<D: Dialer> ChatGpt<D> {
         &self,
         request: &Request,
     ) -> Result<http::Response, ChatGptError> {
-        http::send(&self.inner.dialer, request)
+        http::send(self.dialer(), request)
             .await
             .map_err(ChatGptError::Network)
     }

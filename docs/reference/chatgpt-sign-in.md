@@ -248,12 +248,17 @@ fatal, so the run stops once without retrying.
 `ChatGptConnector` gets the inference token before each connection
 (refreshing it; clones of one `ChatGpt` share a refresh, and the lock
 file makes other processes wait) and upgrades
-`wss://api.openai.com/v1/responses` with only `Authorization: Bearer`
-and `User-Agent`. Checked live on 2026-09-29 with a Plus/Pro account:
+`wss://api.openai.com/v1/responses` with `Authorization: Bearer`,
+`session_id` and `User-Agent`. Checked live on 2026-09-29 with a Plus/Pro account:
 the upgrade answers 101, a request completes, a second one continuing
 with `previous_response_id` on the same connection completes, and plain
 top-level `{"type": "function"}` tools work (so do `namespace` and
-`additional_tools`). heiko stays WebSocket only (0002).
+`additional_tools`). The plugin keeps the WebSocket default.
+
+Library callers choosing `OpenAi::chatgpt_with_http_fallback` can recover
+from two explicit upgrade refusals on the same public plan endpoint.
+[Decision 0090](../decisions/0090-chatgpt-http-fallback.md) covers the
+attempt budget, full HTTP input, tools and Lite cancellation policy.
 
 What the route asks, and how heiko keeps it:
 
@@ -267,7 +272,8 @@ What the route asks, and how heiko keeps it:
 - No `system` input items: instructions go in `instructions`, and
   heiko's input never has system items.
 - Continuation only within the connection that produced the response:
-  that is how lanes work already; a lost connection means a full resend.
+  a new connection starts with full input. A lost response after
+  dispatch fails the turn without automatic replay.
 - `stream_id`: unverified on this route, so heiko never sends it. Each
   run gets a connection of its own, with one response in flight, and
   frames go to the run of the connection they came on.
@@ -277,8 +283,9 @@ What the route asks, and how heiko keeps it:
 A failure the server or the sign-in explains is a `heiko_ai::refusal::Refusal`
 (recovery, HTTP status, code, `x-request-id`, body verbatim):
 
-- **At the upgrade.** An HTTP status instead of 101 (the body and
-  `x-request-id` come with it) goes through `ApiError::recovery`. A
+- **At the upgrade.** An HTTP status instead of 101 goes through
+  `ApiError::recovery`. Keep `x-request-id` and any body bytes the codec
+  received alongside the headers. A
   sign-in that cannot give a token (`SignInRequired`,
   `PlanUsageDisabled`, …) is a refusal too; a network failure is not.
 - **Mid-stream.** A `response.failed` or `error` frame with a documented

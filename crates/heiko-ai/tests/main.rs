@@ -3,6 +3,7 @@
 //! costs (docs/reference/testing.md, "One binary per crate").
 
 mod chatgpt;
+mod chatgpt_fallback;
 mod chatgpt_properties;
 mod chatgpt_store;
 mod chatgpt_transport;

@@ -33,13 +33,13 @@ impl<'a> Source<'a> {
 
 /// Serialize the selected items by reference once admission succeeds.
 #[derive(serde::Serialize)]
-pub(crate) struct Payload {
+pub(crate) struct Payload<I = InputItems> {
     #[serde(flatten)]
     pub fields: Map<String, Value>,
-    pub input: InputItems,
+    pub input: I,
 }
 
-impl Payload {
+impl<I: serde::Serialize> Payload<I> {
     pub fn request(&self, url: Url) -> Request {
         Request::post_serialized(url, self)
     }

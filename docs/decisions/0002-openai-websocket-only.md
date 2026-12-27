@@ -1,7 +1,8 @@
 # 0002: OpenAI only, Responses over WebSocket
 
 - Status: accepted. Its authentication is superseded by
-  [0012](0012-chatgpt-sign-in-only.md).
+  [0012](0012-chatgpt-sign-in-only.md). [0090](0090-chatgpt-http-fallback.md)
+  adds an opt-in HTTP exception for a refused ChatGPT upgrade.
 - Date: 2026-09-26
 
 ## Context

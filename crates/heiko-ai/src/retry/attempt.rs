@@ -43,6 +43,10 @@ pub enum AttemptReason {
     Backoff,
     FullResend,
     Reconnect,
+    /// The server explicitly refused the WebSocket handshake.
+    HttpFallback,
+    /// An earlier fallback succeeded on the same account and credential.
+    HttpCooldown,
 }
 
 /// Metadata for one reserved attempt. These records deliberately omit
@@ -167,6 +171,25 @@ impl AttemptBudget {
             && self.policy.allows(attempts.len() as u32)
             && last.delivery == Delivery::Rejected
             && last.retry_after.is_none_or(|hint| hint.is_zero())
+    }
+
+    /// Consume the proof and the next attempt in a single decision.
+    pub(crate) fn http_fallback(&self) -> Option<u64> {
+        let mut attempts = self.attempts.lock().expect("not poisoned");
+        let last = attempts.last()?;
+        let generation = last.upgrade_generation?;
+        if !self.immediate(&attempts)
+            || last.transport != Some(TransportKind::WebSocket)
+            || last.code.is_some()
+            || last.retry_after.is_some()
+        {
+            return None;
+        }
+        attempts.push(Attempt {
+            reason: AttemptReason::HttpFallback,
+            ..Attempt::default()
+        });
+        Some(generation)
     }
 
     pub(crate) fn can_recover(&self) -> bool {
