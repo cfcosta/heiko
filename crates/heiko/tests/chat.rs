@@ -9,18 +9,16 @@ use std::time::Duration;
 
 use heiko_agent::tool::RunId;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui::host::HostOut;
 use heiko_ui_state::{
     WorkspaceEvent,
     route::Route,
-    update::HostUpdate,
     view::{Item, Picture},
 };
 use rune::{ClipboardContent, clipboard::ClipboardImage};
 
 use crate::common::{
-    host::{host_on, start_and_finish, wait_until_done},
-    screen::{HostScreen, click_button, shows_text, type_into},
+    host::{host_on, start_and_finish},
+    screen::{HostScreen, shows_text, type_into},
 };
 
 fn finished_chat(
@@ -33,65 +31,6 @@ fn finished_chat(
     let mut ui = HostScreen::new(host, events, Route::Run(run.clone()));
     ui.screen.state_mut().take_workspace_events();
     (root, ui, run)
-}
-
-#[test]
-fn forking_without_a_prompt_opens_the_new_chat_without_a_blank_message() {
-    let model = ScriptedModel::new()
-        .turn(|t| t.text("seed reply"))
-        .turn(|t| t.text("fork reply"));
-    let (_root, mut ui, parent) = finished_chat(model, "seed prompt");
-
-    click_button(&mut ui.screen, "Fork from turn 1");
-    let outgoing = ui.screen.state_mut().take_workspace_events();
-    let request = outgoing
-        .iter()
-        .find_map(|event| match event {
-            WorkspaceEvent::Fork {
-                run,
-                prompt,
-                request,
-                images,
-                ..
-            } if run == &parent && prompt.is_empty() && images.is_empty() => {
-                request.clone()
-            }
-            _ => None,
-        })
-        .expect(
-            "Fork targets the parent with an empty prompt and a request ID",
-        );
-    ui.send(outgoing);
-
-    let fork = ui.wait_for(|screen, output| {
-        let HostOut::Update(HostUpdate::Run(view)) = output else {
-            return None;
-        };
-        if view.fork_request.as_deref() != Some(request.as_str()) {
-            return None;
-        }
-        assert_eq!(screen.state().route(), Route::Run(view.id.clone()));
-        assert!(shows_text(screen, "seed prompt"));
-        assert!(!view.items.iter().any(|item| matches!(item, Item::User(_))));
-        Some(view.id.clone())
-    });
-
-    wait_until_done(&ui.host, &fork);
-    let history = ui.host.block_on(ui.host.history()).unwrap();
-    let stored = history
-        .iter()
-        .find(|view| view.id == fork)
-        .expect("fork in history");
-    let messages: Vec<_> = stored
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::User(words) => Some(words.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(messages, ["seed prompt"]);
-    assert!(stored.fork_request.is_none());
 }
 
 #[test]

@@ -364,9 +364,6 @@ impl Host {
     /// lapses, unless it goes on first. A later turn's end starts a new
     /// watch.
     pub fn watch_idle(self: &Arc<Self>, run: &RunId) {
-        if self.is_sub_agent(run) {
-            return;
-        }
         let generation = {
             let mut rt = self.run_table();
             evict_idle_if_full(&mut rt, run);

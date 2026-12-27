@@ -433,32 +433,6 @@ impl RichDemoBridge {
                     );
                     changed = true;
                 }
-                WorkspaceEvent::PreviewLanding { run } => {
-                    state.apply_host_update(
-                        &HostUpdate::LandingPreview {
-                            run,
-                            preview: Ok(heiko_demo::landing_preview(false)),
-                        },
-                        now_nanos,
-                    );
-                    changed = true;
-                }
-                WorkspaceEvent::Land { run } => {
-                    self.host.landed();
-                    state.apply_host_update(
-                        &HostUpdate::Landed {
-                            run,
-                            landing: Ok(heiko_demo::landing_preview(false)),
-                        },
-                        now_nanos,
-                    );
-                    let catalog = self.host.catalog(heiko_demo::catalog());
-                    state.apply_host_update(
-                        &HostUpdate::Catalog(Box::new(catalog)),
-                        now_nanos,
-                    );
-                    changed = true;
-                }
                 WorkspaceEvent::NewRun {
                     prompt,
                     model,
@@ -769,7 +743,7 @@ fn apply_host_out(
             let _ = done.send(Ok(()));
             true
         }
-        HostOut::OpenUrl(_) | HostOut::ConflictsOnMain { .. } => unreachable!(),
+        HostOut::OpenUrl(_) => unreachable!(),
     }
 }
 

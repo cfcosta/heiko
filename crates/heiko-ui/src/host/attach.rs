@@ -1,7 +1,7 @@
 //! Pure-Tokio frontend adapter bridging a [`HeadlessWorkspace`] to
 //! [`Host::drive`]'s event loop (ADR 0028), with zero UI-toolkit coupling.
 //!
-//! Wires [`Host::drive`], landing forecasts ([`ForecastPlanner`]), phone
+//! Wires [`Host::drive`], phone
 //! mirroring ([`Mirrored`]), and notifications ([`Notifier`]) directly on
 //! [`HeadlessWorkspace`] and Tokio channels.
 
@@ -24,7 +24,7 @@ use heiko_ui_state::{
     attention::{Attention, Facts, Status as AttentionStatus},
     class_a::ClassAState,
     class_b::ClassBMerkle,
-    view::{Origin, RunView},
+    view::RunView,
     workspace::{Synced, headless::HeadlessWorkspace, is_streaming_delta},
 };
 use tokio::sync::mpsc;
@@ -33,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Host,
     driver::{HostChannels, HostEventsTx, HostOut, recv_until_closed},
-    forecast::{ForecastPlanner, RunShape},
 };
 use crate::{
     mirror::{
@@ -138,19 +137,11 @@ pub trait FrontendEffects: Send + 'static {
         if said {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("That chat landed or was dropped"))
+            Err(anyhow::anyhow!("This session is closed"))
         }
     }
 
     fn open_url(&mut self, _url: String) {}
-
-    fn conflicts_on_main(
-        &mut self,
-        _main: RunId,
-        _repo: String,
-        _files: Vec<String>,
-    ) {
-    }
 }
 
 /// Hydrates a newly created [`HeadlessWorkspace`] with `host`'s initial
@@ -171,10 +162,6 @@ pub fn dispatch_frontend_effect(
     match out {
         HostOut::OpenUrl(url) => {
             effects.open_url(url);
-            None
-        }
-        HostOut::ConflictsOnMain { main, repo, files } => {
-            effects.conflicts_on_main(main, repo, files);
             None
         }
         other => Some(other),
@@ -306,7 +293,7 @@ pub fn drive_host_channels(
                             .on_steer(&host_bg, &ws_bg, &events_bg, run, text),
                     );
                 }
-                HostOut::OpenUrl(_) | HostOut::ConflictsOnMain { .. } => {
+                HostOut::OpenUrl(_) => {
                     unreachable!()
                 }
             }
@@ -316,32 +303,9 @@ pub fn drive_host_channels(
     (workspace, events_tx, closed, handle)
 }
 
-struct HeadlessEffects {
-    planner: Arc<Mutex<ForecastPlanner>>,
-    shape_version: Arc<std::sync::atomic::AtomicU64>,
-    conflicts_hook: Option<super::lanes::ConflictsHook>,
-}
+struct HeadlessEffects;
 
-impl FrontendEffects for HeadlessEffects {
-    fn on_state_changed(
-        &mut self,
-        host: &Arc<Host>,
-        workspace: &Arc<Mutex<HeadlessWorkspace>>,
-    ) {
-        schedule_forecasts(host, workspace, &self.planner, &self.shape_version);
-    }
-
-    fn conflicts_on_main(
-        &mut self,
-        main: RunId,
-        repo: String,
-        files: Vec<String>,
-    ) {
-        if let Some(hook) = self.conflicts_hook.as_ref() {
-            hook(&main, &repo, &files);
-        }
-    }
-}
+impl FrontendEffects for HeadlessEffects {}
 
 impl Host {
     /// Answers phones from a window's own `workspace` (the desktop app):
@@ -369,11 +333,7 @@ impl Host {
         events: mpsc::UnboundedReceiver<RunEvent>,
     ) -> HeadlessHost {
         let (host, channels) = self.drive(events);
-        let effects = HeadlessEffects {
-            planner: Arc::new(Mutex::new(ForecastPlanner::default())),
-            shape_version: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            conflicts_hook: host.conflicts_hook.clone(),
-        };
+        let effects = HeadlessEffects;
         let (workspace, events_tx, closed, _handle) =
             drive_host_channels(Arc::clone(&host), channels, effects);
         HeadlessHost {
@@ -385,93 +345,12 @@ impl Host {
     }
 }
 
-fn schedule_forecasts(
-    host: &Arc<Host>,
-    workspace: &Arc<Mutex<HeadlessWorkspace>>,
-    planner: &Arc<Mutex<ForecastPlanner>>,
-    shape_version: &Arc<std::sync::atomic::AtomicU64>,
-) {
-    let version = shape_version.fetch_add(1, Ordering::Relaxed) + 1;
-    let jobs = {
-        let ws = workspace.lock().expect("headless workspace lock");
-        let repos: Vec<String> = ws
-            .synced
-            .catalog
-            .repos
-            .iter()
-            .map(|repo| repo.name.clone())
-            .collect();
-        planner.lock().expect("forecast planner").plan(
-            version,
-            &repos,
-            || run_shapes(&ws.synced),
-            |repo| finished_forks(&ws.synced, repo),
-        )
-    };
-    for job in jobs {
-        host.ask_forecast(&job.repo, job.generation);
-        if job.forks.is_empty() {
-            continue;
-        }
-        let counted = host.job();
-        let worker = Arc::clone(host);
-        let planner = Arc::clone(planner);
-        let workspace = Arc::clone(workspace);
-        host.runtime.spawn(async move {
-            let _counted = counted;
-            let found = worker
-                .forecast_forks(&job.repo, job.generation, job.forks)
-                .await;
-            if !planner
-                .lock()
-                .expect("forecast planner")
-                .finish(&job.repo, job.generation)
-            {
-                return;
-            }
-            let now = now_wall().as_nanos();
-            let mut ws = workspace.lock().expect("headless workspace lock");
-            for update in found.into_updates() {
-                ws.apply(&update, now);
-            }
-        });
-    }
-}
-
 fn repo_of(synced: &Synced, run: &RunView) -> String {
     run.repos
         .first()
         .map(|r| r.0.clone())
         .or_else(|| synced.catalog.repos.first().map(|r| r.name.clone()))
         .unwrap_or_default()
-}
-
-fn run_shapes(synced: &Synced) -> Vec<RunShape> {
-    synced
-        .runs
-        .iter()
-        .map(|run| RunShape {
-            repo: repo_of(synced, run),
-            run: run.id.clone(),
-            live: run.status.is_live(),
-            closed: synced.closed.contains(&run.id),
-            turn: run.turn,
-        })
-        .collect()
-}
-
-fn finished_forks(synced: &Synced, repo: &str) -> Vec<RunId> {
-    synced
-        .runs
-        .iter()
-        .filter(|run| {
-            repo_of(synced, run) == repo
-                && !run.status.is_live()
-                && !synced.closed.contains(&run.id)
-                && matches!(run.origin, Origin::Fork { .. })
-        })
-        .map(|run| run.id.clone())
-        .collect()
 }
 
 struct WorkspaceMirrorTarget<'a> {
@@ -813,13 +692,6 @@ impl NotificationHub {
         let mut sink = self.sink.lock().expect("notice sink");
         notifier.observe(&sightings, quiet, sink.as_mut());
     }
-
-    pub fn conflicts_left(&self, main: &RunId, repo: &str, files: &[String]) {
-        let quiet = self.focused.load(Ordering::Relaxed);
-        let mut notifier = self.notifier.lock().expect("notifier");
-        let mut sink = self.sink.lock().expect("notice sink");
-        notifier.conflicts_left(main, repo, files.len(), quiet, sink.as_mut());
-    }
 }
 
 /// Creates a toolkit-free [`NotificationHub`] for `slots`.
@@ -827,16 +699,6 @@ pub fn follow(
     slots: Arc<Mutex<Fills>>,
 ) -> (Arc<NotificationHub>, mpsc::UnboundedReceiver<RunId>) {
     NotificationHub::new(slots)
-}
-
-/// Reports conflicts left on `main` to `hub`.
-pub fn conflicts_on_main(
-    hub: &NotificationHub,
-    main: &RunId,
-    repo: &str,
-    files: &[String],
-) {
-    hub.conflicts_left(main, repo, files);
 }
 
 fn sightings(synced: &Synced) -> Vec<Sighting> {

@@ -1,30 +1,9 @@
-//! An issue is work that changes code (ADR 0075).
-//!
-//! The host knows an issue as an id on the run. As a run starts, it asks
-//! the plugins for the rest ([`heiko_ui_plugin::HostHalf::run_started`]):
-//! the one that keeps the project's issues adds the run to the issue it
-//! was started on, or its parent's, and answers its id; a run started on
-//! none has none. While a run has none, the host asks again as each of
-//! its steps ends ([`Asker`]): once its agent opened its issue, the
-//! answer is that issue. The run records the id itself
-//! ([`heiko_ui_plugin::IssueRecord`], by [`repos::TagOnce`]), so it
-//! names the same issue after a restart, and what it knows of its own
-//! entries stays whole; it reports it too, so every interface's view of
-//! the run has it at once. A fork works on its parent's issue, whatever
-//! a plugin answers. A repository's main chat is a conversation, not
-//! work: it has no issue, and its sub-agents have none from it.
+//! Record the local issue a session starts on or chooses while working.
+//! Hosts forward changes in pull request status to the tracking plugin.
 
 use heiko_ui_plugin::{RunLanded, RunStarted};
 
 use super::*;
-
-/// What a run that starts works on.
-pub(super) enum On {
-    /// The issue with this id, or none.
-    Issue(Option<String>),
-    /// The issue the run it is a fork of works on.
-    ForkOf(RunId),
-}
 
 /// How long a run that ended waits for the host to say its issue.
 const NAMING: std::time::Duration = std::time::Duration::from_secs(15);
@@ -139,27 +118,19 @@ impl Host {
         }
     }
 
-    /// Tells the plugins that `run` started in `repo` on `text`, and
-    /// answers the issue it works on: its parent's when it is a fork of
-    /// a run that has one, else the one the first plugin answers, else
-    /// the one it was started on. None when no plugin keeps issues and
-    /// it was started on none. The run records it ([`Naming::say`]).
+    /// A plugin may attach work during startup. Preserve any explicit
+    /// issue if no plugin answers.
     pub(super) async fn name_issue(
         &self,
         run: &RunId,
         repo: &RepoSlot,
-        on: On,
+        given: Option<String>,
         text: &str,
     ) -> Option<String> {
-        let (given, parent) = match on {
-            On::Issue(issue) => (issue, None),
-            On::ForkOf(parent) => (self.issue_of(&parent).await, Some(parent)),
-        };
-        let forked = parent.is_some() && given.is_some();
         let started = RunStarted {
             run: run.clone(),
             issue: given.clone(),
-            parent,
+            parent: None,
             text: text.to_owned(),
             repo: repo.name.clone(),
         };
@@ -171,69 +142,11 @@ impl Host {
             &self.host_cx(),
         )
         .await;
-        // A fork works on its parent's issue, whatever a plugin says.
-        let issue = match (forked, answered) {
-            (false, Some(answered)) => Some(answered),
-            _ => given,
-        }?;
+        let issue = answered.or(given)?;
         self.session(run, |session| session.issue = Some(issue.clone()));
         // What the plugin keeps of the project changed.
         self.catalog_changed();
         Some(issue)
-    }
-
-    /// Keeps that `run` landed in the repository named `repo`, for
-    /// [`Host::tell_landed`]. A sub-agent's landing is its caller's
-    /// work: the plugins do not hear it.
-    pub(super) async fn note_landed(&self, run: &RunId, repo: &str) {
-        let sub_agent = matches!(
-            self.store.run(&run.0).await,
-            Ok(Some(record)) if matches!(record.kind, RunKind::Subagent { .. })
-        );
-        if sub_agent {
-            return;
-        }
-        let mut landed = self.landed.lock().expect("not poisoned");
-        match landed.iter_mut().find(|(known, _)| known == run) {
-            Some((_, repos)) => {
-                if !repos.iter().any(|known| known == repo) {
-                    repos.push(repo.to_owned());
-                }
-            }
-            None => landed.push((run.clone(), vec![repo.to_owned()])),
-        }
-    }
-
-    /// Tells the plugins of each run that landed since it last did
-    /// ([`heiko_ui_plugin::HostHalf::run_landed`]), once per run with
-    /// every repository it landed in.
-    pub(super) async fn tell_landed(&self) {
-        let landed =
-            std::mem::take(&mut *self.landed.lock().expect("not poisoned"));
-        if landed.is_empty() {
-            return;
-        }
-        for (run, repos) in landed {
-            let Ok(home) = self.slot_of_run(&run).await else {
-                continue;
-            };
-            let project = self.project_ctx_of(&home);
-            let landed = RunLanded {
-                run,
-                repos,
-                prs: Vec::new(),
-                stage: None,
-            };
-            crate::hosted::run_landed(
-                &self.hosted,
-                &project,
-                &landed,
-                &self.host_cx(),
-            )
-            .await;
-        }
-        // What the plugins keep of the project changed.
-        self.catalog_changed();
     }
 
     /// Fails unless `project`'s issues (as its plugins keep them) have

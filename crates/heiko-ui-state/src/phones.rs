@@ -116,22 +116,9 @@ impl PhoneEvent {
             Self::NewRun { prompt, .. } => {
                 (format!("New run {}", quoted(prompt)), None)
             }
-            Self::Fork { run, prompt, .. } => {
-                (format!("Fork {}", quoted(prompt)), Some(run.clone()))
-            }
             Self::CloseRun { run, .. } => on("Close the run", run),
             Self::Cancel { run } => on("Stop the run", run),
-            Self::Land { run } => on("Land the run", run),
-            Self::DropChild { run } => on("Drop the run", run),
-            Self::KeepBranch { run } => on("Keep this branch", run),
-            Self::Unqueue { run } => on("Leave the landing queue", run),
             Self::ResumeCutOff { run } => on("Resume the run", run),
-            Self::ResolveAgain { main } => {
-                on("Resolve the conflicts again", main)
-            }
-            Self::DismissConflicts { main } => {
-                on("Resolve the conflicts by hand", main)
-            }
             Self::MergePullRequest { run } => {
                 on("Merge the pull requests", run)
             }

@@ -351,23 +351,6 @@ pub(crate) fn resume_and_finish(
     finish_run(host, events, run);
 }
 
-/// Forks `parent` at `turn` with `prompt` (default model choice) and waits for
-/// the fork to finish.
-pub(crate) fn fork_and_finish(
-    host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
-    parent: &RunId,
-    turn: Option<u32>,
-    prompt: &str,
-) -> RunId {
-    let id = host
-        .block_on(host.fork(parent, turn, prompt, &ModelChoice::default()))
-        .unwrap()
-        .id;
-    finish_run(host, events, &id);
-    id
-}
-
 /// A host keeping its files in `dir` with all built-in Luau plugins enabled,
 /// `checkout` registered as [`REPO`], and an optional decider service.
 pub(crate) fn host_with_luau_plugins(

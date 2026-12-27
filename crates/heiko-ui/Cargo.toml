@@ -32,8 +32,6 @@ heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-crdt.workspace = true
 heiko-store.workspace = true
-heiko-store-sqlite.workspace = true
-heiko-sub-agents.workspace = true
 heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
@@ -48,7 +46,6 @@ tokio = { workspace = true, features = [
   "signal",
   "time",
 ] }
-# A sub-agent's stop, as its plugins get it.
 tokio-util.workspace = true
 anyhow.workspace = true
 uuid.workspace = true

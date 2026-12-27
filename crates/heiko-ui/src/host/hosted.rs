@@ -435,26 +435,6 @@ impl Host {
         }
     }
 
-    /// Whether a plugin lets a chat in `repo`, working in `workspace`,
-    /// land by itself (ADR 0034).
-    pub(super) async fn lands_itself(
-        &self,
-        repo: &RepoSlot,
-        workspace: &Path,
-    ) -> bool {
-        let ctx = self.repo_ctx(repo);
-        for hosted in &self.hosted {
-            if hosted
-                .plugin
-                .lands_itself(&hosted.state, &ctx, workspace)
-                .await
-            {
-                return true;
-            }
-        }
-        false
-    }
-
     /// Each plugin's part of the agents in `repo`, with its settings in
     /// the repository's project: what builds a run's agent, and its
     /// sub-agents'.

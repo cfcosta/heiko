@@ -1,6 +1,6 @@
 //! Shared durable multi-repository operation primitives:
 //! - [`StoreJournal`]: SQLite `Entry::Plugin` WAL / latest-record reader (used
-//!   by landing intents, landing records, and PR shipping records).
+//!   by PR shipping records).
 //! - [`MultiRepoPermit`]: typed guard returned by sorted multi-repo lifecycle
 //!   locking so concurrent multi-repository operations never AB/BA deadlock.
 //! - Shared `WORKSPACE_PLUGIN` [`Link`] entry construction and batch appending.
@@ -9,10 +9,7 @@ use std::marker::PhantomData;
 
 use heiko_agent::tool::RunId;
 use heiko_store::{Entry, Store, TurnUsage};
-use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
 use serde::{Serialize, de::DeserializeOwned};
-
-use crate::view::{LANDING_RECORD, LandingRecord};
 
 /// Guard holding lifecycle locks across a sorted, deduplicated set of
 /// repositories acquired via [`super::Host::lock_repos_sorted`].
@@ -66,19 +63,6 @@ impl<T: Serialize> StoreJournal<T> {
 }
 
 impl<T: DeserializeOwned> StoreJournal<T> {
-    pub(super) async fn all_for(
-        &self,
-        store: &Store,
-        run: &RunId,
-    ) -> anyhow::Result<Vec<T>> {
-        Ok(store
-            .plugin_entries(&run.0, self.plugin)
-            .await?
-            .into_iter()
-            .filter_map(|(_, body)| serde_json::from_str::<T>(&body).ok())
-            .collect())
-    }
-
     pub(super) async fn latest_for(
         &self,
         store: &Store,
@@ -114,54 +98,6 @@ impl<T: DeserializeOwned> StoreJournal<T> {
             .map(|(run, _, value)| (run, value))
             .collect())
     }
-}
-
-/// Encodes a [`Link`] as a [`WORKSPACE_PLUGIN`] store entry.
-pub(super) fn workspace_link_entry(link: &Link) -> anyhow::Result<Entry> {
-    Ok(Entry::Plugin {
-        plugin: WORKSPACE_PLUGIN.to_owned(),
-        body: serde_json::to_string(link)?,
-    })
-}
-
-/// Appends a landing's [`WORKSPACE_PLUGIN`] links (oldest first) together with
-/// its [`LANDING_RECORD`] in a single durable store write on `parent`.
-pub(super) async fn append_landing_links_and_record(
-    store: &Store,
-    parent: &RunId,
-    turn: u32,
-    parent_workspace: &str,
-    link_from: Option<&str>,
-    repo_id: Option<&str>,
-    record: &LandingRecord,
-) -> anyhow::Result<()> {
-    let mut entries = record
-        .landing
-        .changes
-        .iter()
-        .rev()
-        .map(|change| {
-            let link = Link {
-                turn,
-                workspace: parent_workspace.to_owned(),
-                commit_id: change.commit_id.clone(),
-                change_id: change.change_id.clone(),
-                changed: true,
-                from: link_from.map(ToOwned::to_owned),
-                snapshot: false,
-                repo: repo_id.map(ToOwned::to_owned),
-            };
-            workspace_link_entry(&link)
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    entries.push(Entry::Plugin {
-        plugin: LANDING_RECORD.to_owned(),
-        body: serde_json::to_string(record)?,
-    });
-    store
-        .append_turn(&parent.0, &entries, TurnUsage::default())
-        .await?;
-    Ok(())
 }
 
 #[cfg(test)]

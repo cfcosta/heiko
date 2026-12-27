@@ -1,31 +1,6 @@
-//! An issue is work that changes code (ADR 0075): the host knows the
-//! issue as an id on the run, and asks the plugin that keeps the
-//! project's issues for the rest as a run starts, and again as each of
-//! its steps ends while it has none.
-//!
-//! The model is a host with one repository and a plugin that keeps
-//! issues in memory, with a tool that opens a run's issue, under the
-//! person's and heiko's messages to the main chat, new runs on no issue
-//! or a named one, runs that only read, runs whose agent opens their
-//! issue or joins one, forks, and restarts. The plugin answers a start
-//! as the contract says, or as one that breaks it would: another issue
-//! than the one named, or nothing.
-//!
-//! The laws, after every step:
-//!
-//! - the main chat is a conversation, not work: it never has an issue,
-//!   whatever is said in it and by whom, and the plugin never hears it;
-//! - the plugin hears of each run that started exactly once, with the
-//!   issue it was started on, the run it is a fork of, what it was asked
-//!   and where;
-//! - a run started on no issue has none until its agent opens one; one
-//!   started on an issue, or a fork of a run that has one, has it from
-//!   the start, when the plugin keeps to the contract;
-//! - a fork works on its parent's issue, whatever the plugin answers;
-//! - a run whose agent opens its issue, or joins one, works on that
-//!   issue from that step on; one that only reads never gets one;
-//! - the issue a run names is the same in its view, in the host and in
-//!   history, and the same again after a restart.
+//! Check local issue association after starts, edits, messages and restarts.
+//! An unassigned session can open or join an issue mid-turn. The store,
+//! host and UI must agree on that association after every generated step.
 
 #![allow(
     clippy::disallowed_methods,
@@ -55,7 +30,6 @@ use heiko_ui_plugin::{
     ProjectCtx,
     ProjectId,
     RunCtx,
-    RunLanded,
     RunStarted,
     ScopedHostCx,
     UiPlugin,
@@ -106,7 +80,6 @@ struct Book {
     mode: Mode,
     made: u32,
     started: Vec<Heard>,
-    landed: Vec<(ProjectId, RunLanded)>,
     /// The issue of each run the tracker gave one: by its start, or as
     /// its agent opened one.
     issues: BTreeMap<RunId, String>,
@@ -118,7 +91,6 @@ static BOOK: Mutex<Book> = Mutex::new(Book {
     mode: Mode::Kept,
     made: 0,
     started: Vec::new(),
-    landed: Vec::new(),
     issues: BTreeMap::new(),
     asked: 0,
 });
@@ -270,16 +242,6 @@ impl HostHalf for TrackerHost {
         });
         answered
     }
-
-    async fn run_landed(
-        &self,
-        _: &(),
-        project: &ProjectCtx,
-        landed: &RunLanded,
-        _: &ScopedHostCx,
-    ) {
-        book().landed.push((project.id.clone(), landed.clone()));
-    }
 }
 
 /// The app's plugins and the tracker: a process has one registry.
@@ -387,8 +349,6 @@ struct Hosts {
     events: Option<UnboundedReceiver<RunEvent>>,
     /// The main chat: never an issue, never heard.
     main: Known,
-    /// Whether the main chat has a turn to fork from.
-    main_spoke: bool,
     chats: Vec<Known>,
     said: u32,
 }
@@ -399,8 +359,6 @@ impl Hosts {
         let disk = Disk::new();
         let llm = ScriptedModel::new();
         let (host, events) = disk.start(Agent::new(llm.clone()).name("coder"));
-        // A top-level chat with nothing said in it yet, the one the
-        // others fork from.
         let main = host.block_on(host.new_conversation(REPO)).unwrap().id;
         Self {
             disk,
@@ -412,7 +370,6 @@ impl Hosts {
                 issue: None,
                 heard: 0,
             },
-            main_spoke: false,
             chats: Vec::new(),
             said: 0,
         }
@@ -443,7 +400,7 @@ impl Hosts {
     }
 
     /// `who` writes `text` to the main chat, which writes a file and
-    /// commits it: a turn to fork from. No plugin hears of it, and it
+    /// commits it: No plugin hears of it, and it
     /// gets no issue, however the plugin answers.
     fn write_to_main(&mut self, mode: Mode, who: Writer, text: &str) {
         book().mode = mode;
@@ -469,7 +426,6 @@ impl Hosts {
         }
         .unwrap();
         self.wait(&main);
-        self.main_spoke = true;
         assert_eq!(book().started.len(), heard, "no plugin hears it");
         let host = self.host();
         assert_eq!(host.block_on(host.issue_of(&main)), None);
@@ -597,61 +553,6 @@ impl Hosts {
         }
     }
 
-    /// The person forks the main chat.
-    fn fork_main(&mut self, mode: Mode) {
-        book().mode = mode;
-        let text = self.words();
-        let main = self.main.id.clone();
-        if !self.main_spoke {
-            // Nothing to fork from: no run starts, and no plugin hears.
-            let heard = book().started.len();
-            let host = self.host();
-            let refused = host.block_on(host.fork(
-                &main,
-                None,
-                text.as_str(),
-                &ModelChoice::default(),
-            ));
-            assert!(refused.is_err());
-            assert_eq!(book().started.len(), heard);
-            return;
-        }
-        let _ = self.llm.clone().turn(|t| t.text("done"));
-        let host = self.host();
-        let view = host
-            .block_on(host.fork(
-                &main,
-                None,
-                text.as_str(),
-                &ModelChoice::default(),
-            ))
-            .unwrap();
-        self.wait(&view.id);
-        let heard = self.last_heard(&view.id);
-        assert_eq!(
-            heard.started,
-            RunStarted {
-                run: view.id.clone(),
-                issue: None,
-                parent: Some(main),
-                text,
-                repo: REPO.to_owned(),
-            }
-        );
-        // The main chat has no issue to give it: the plugin's answer,
-        // none when it keeps to the contract.
-        let issue = heard.answered;
-        if mode == Mode::Kept {
-            assert_eq!(issue, None, "a fork of a run with no issue has none");
-        }
-        assert_eq!(view.issue, issue, "the view it starts with says so");
-        self.chats.push(Known {
-            id: view.id,
-            issue,
-            heard: 1,
-        });
-    }
-
     /// heiko closes and starts again.
     fn restart(&mut self) {
         drop(self.events.take());
@@ -763,12 +664,6 @@ impl Hosts {
         self.go_on(at, opens);
     }
 
-    #[rule(weight = 3)]
-    fn the_person_forks_main(&mut self, tc: TestCase) {
-        let mode = draw_mode(&tc);
-        self.fork_main(mode);
-    }
-
     #[rule(weight = 2)]
     fn close_and_start_again(&mut self, _tc: TestCase) {
         self.restart();
@@ -802,7 +697,7 @@ fn every_run_works_on_one_issue_nightly(tc: TestCase) {
 
 /// The whole of it once, by hand, with a plugin that keeps to the
 /// contract: the main chat gets no issue at its messages; a new run gets
-/// none, or the one it names; a fork of the main chat none; and each
+/// none, or the one it names; and each
 /// names the same issue after a restart, when no plugin hears of them
 /// again.
 #[test]
@@ -815,7 +710,7 @@ fn runs_name_their_issues_across_a_restart() {
     hosts.start_run(Mode::Kept, None, None);
     hosts.start_run(Mode::Kept, Some("is-1".into()), None);
     hosts.start_run(Mode::Kept, Some("is-elsewhere".into()), None);
-    hosts.fork_main(Mode::Kept);
+    hosts.start_run(Mode::Kept, None, None);
     let issues = |hosts: &Hosts| -> Vec<Option<String>> {
         hosts.chats.iter().map(|chat| chat.issue.clone()).collect()
     };
@@ -828,7 +723,7 @@ fn runs_name_their_issues_across_a_restart() {
     hosts.restart();
     hosts.check();
     hosts.say_to_main(Mode::Kept);
-    hosts.fork_main(Mode::Kept);
+    hosts.start_run(Mode::Kept, None, None);
     assert_eq!(hosts.chats.last().unwrap().issue, None);
     hosts.check();
     assert_eq!(book().started.len(), 5);
@@ -865,60 +760,6 @@ fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
     hosts.check();
 }
 
-/// A fork of a run that has an issue works on it from the start: the
-/// plugin hears it named, with the run it is a fork of.
-#[test]
-fn a_fork_of_a_run_with_an_issue_has_it_from_the_start() {
-    let mut hosts = Hosts::new();
-    book().mode = Mode::Kept;
-    let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = crate::common::vcs_commit("feat: a.txt");
-    let _ = hosts
-        .llm
-        .clone()
-        .turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("codemode", commit))
-        .turn(|t| t.text("done"));
-    let host = hosts.host();
-    let parent = host
-        .block_on(host.start_on(
-            "write a",
-            &ModelChoice::default(),
-            REPO,
-            Some("is-7".into()),
-        ))
-        .unwrap();
-    hosts.wait(&parent.id);
-    hosts.chats.push(Known {
-        id: parent.id.clone(),
-        issue: Some("is-7".into()),
-        heard: 1,
-    });
-    let _ = hosts.llm.clone().turn(|t| t.text("tried"));
-    let host = hosts.host();
-    let fork = host
-        .block_on(host.fork(
-            &parent.id,
-            None,
-            "try it another way",
-            &ModelChoice::default(),
-        ))
-        .unwrap();
-    hosts.wait(&fork.id);
-    let heard = hosts.last_heard(&fork.id);
-    assert_eq!(heard.started.issue.as_deref(), Some("is-7"));
-    assert_eq!(heard.started.parent.as_ref(), Some(&parent.id));
-    assert_eq!(fork.issue.as_deref(), Some("is-7"), "from the start");
-    hosts.chats.push(Known {
-        id: fork.id,
-        issue: Some("is-7".into()),
-        heard: 1,
-    });
-    hosts.check();
-    hosts.restart();
-    hosts.check();
-}
-
 /// The case the person found: their first message in the project's main
 /// chat made it an issue, titled with the message. The main chat is a
 /// conversation: no plugin hears of it, and it has no issue, now, in
@@ -941,25 +782,6 @@ fn the_first_message_in_the_main_chat_makes_no_issue() {
     assert!(book().started.is_empty());
 }
 
-/// A fork of the main chat, which has no issue to give it, works on the
-/// plugin's answer: a new issue, or none from a plugin that keeps none.
-/// A run the plugin answers another issue for than the one it named
-/// works on the plugin's: the plugin keeps the issues.
-#[test]
-fn a_fork_of_the_main_chat_works_on_the_plugins_answer() {
-    let mut hosts = Hosts::new();
-    hosts.say_to_main(Mode::Kept);
-    hosts.fork_main(Mode::Other);
-    assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
-    hosts.fork_main(Mode::Nothing);
-    assert_eq!(hosts.chats[1].issue, None);
-    hosts.start_run(Mode::Other, Some("is-1".into()), None);
-    assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-2"));
-    hosts.check();
-    hosts.restart();
-    hosts.check();
-}
-
 /// With no plugin that keeps issues, a run works on the issue it was
 /// started on, or on none.
 #[test]
@@ -968,7 +790,7 @@ fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     hosts.say_to_main(Mode::Nothing);
     hosts.start_run(Mode::Nothing, None, None);
     hosts.start_run(Mode::Nothing, Some("is-7a20".into()), None);
-    hosts.fork_main(Mode::Nothing);
+    hosts.start_run(Mode::Nothing, None, None);
     let issues: Vec<Option<&str>> = hosts
         .chats
         .iter()
@@ -981,114 +803,6 @@ fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     hosts.say_to_main(Mode::Kept);
     assert_eq!(hosts.main.issue, None);
     hosts.check();
-}
-
-/// A fork that lands tells the plugins once, with the repository it
-/// landed in, in its project.
-#[test]
-fn a_landing_tells_the_plugins_once() {
-    let mut hosts = Hosts::new();
-    book().mode = Mode::Kept;
-    let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = crate::common::vcs_commit("feat: a.txt");
-    let _ = hosts
-        .llm
-        .clone()
-        .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("codemode", commit))
-        .turn(|t| t.text("done"));
-    let host = hosts.host();
-    let parent = host
-        .block_on(host.start("start", &ModelChoice::default(), REPO))
-        .unwrap()
-        .id;
-    hosts.wait(&parent);
-    let host = hosts.host();
-    let view = host
-        .block_on(host.fork(&parent, None, "write a", &ModelChoice::default()))
-        .unwrap();
-    let run = view.id.clone();
-    hosts.wait(&run);
-    assert!(book().landed.is_empty());
-    let host = hosts.host();
-    let landed = host.block_on(host.land(&run)).unwrap();
-    assert_eq!(landed.changes.len(), 1);
-    let heard = book().landed.clone();
-    assert_eq!(
-        heard,
-        [(
-            view.project.clone(),
-            RunLanded {
-                run,
-                repos: vec![REPO.to_owned()],
-                prs: Vec::new(),
-                stage: None,
-            }
-        )]
-    );
-}
-
-/// A sub-agent is the main chat's, which works on no issue: it works on
-/// none either, and no plugin hears it start, now and after a restart.
-#[test]
-fn a_sub_agent_of_the_main_chat_works_on_no_issue() {
-    *book() = Book::default();
-    let disk = Disk::new();
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                crate::common::spawn(
-                    serde_json::json!({ "task": "look around" }),
-                ),
-            )
-        })
-        .turn(|t| t.text("it looks around"));
-    let child_llm = ScriptedModel::new().turn(|t| t.text("nothing to see"));
-    let agent = || {
-        Agent::new(crate::host::Routed {
-            main: main_llm.clone(),
-            child: child_llm.clone(),
-        })
-        .name("coder")
-    };
-    let (host, mut events) = disk.start(agent());
-    let main = host.block_on(host.new_conversation(REPO)).unwrap().id;
-    host.block_on(host.resume(&main, "hand it off", &ModelChoice::default()))
-        .unwrap();
-    // Both end: main without waiting, the sub-agent once it is done.
-    let deadline = Instant::now() + WAIT;
-    let mut ended = Vec::new();
-    while ended.len() < 2 {
-        assert!(Instant::now() < deadline, "only {ended:?} ended");
-        match events.try_recv() {
-            Ok(RunEvent::RunEnd { run, .. }) => ended.push(run),
-            Ok(_) => {}
-            Err(_) => std::thread::sleep(Duration::from_millis(2)),
-        }
-    }
-    let child = ended.into_iter().find(|run| *run != main).unwrap();
-    assert!(host.is_sub_agent(&child));
-    let issues = |host: &Host| {
-        let history = host.block_on(host.history()).unwrap();
-        let stored = |run: &RunId| {
-            let view = history.iter().find(|view| &view.id == run).unwrap();
-            view.issue.clone()
-        };
-        [
-            host.block_on(host.issue_of(&main)),
-            host.block_on(host.issue_of(&child)),
-            stored(&main),
-            stored(&child),
-        ]
-    };
-    assert_eq!(issues(&host), [None, None, None, None]);
-    assert!(book().started.is_empty(), "the plugin hears neither");
-    drop(events);
-    drop(host);
-    let (host, _events) = disk.start(agent());
-    assert_eq!(issues(&host), [None, None, None, None]);
 }
 
 #[test]

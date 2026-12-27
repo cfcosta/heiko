@@ -23,7 +23,6 @@ use super::{
     Turn,
     idle,
     pull_request::{OpenPr, RepoShipProgress},
-    queue,
 };
 
 /// Snapshot of `(repo_name -> run_head commit_id)` taken when a PR draft is
@@ -578,10 +577,6 @@ pub(super) struct RunEntry {
     pub(super) unread: Vec<Prompt>,
     /// Updates buffered before the interface has received this run's view.
     pub(super) unshown: Option<Vec<Unshown>>,
-    /// Main chat's landing queue (ADR 0024).
-    pub(super) lane: Option<queue::Lane>,
-    /// Latest landing preview per parent `RunId`.
-    pub(super) previews: HashMap<RunId, queue::Preview>,
     /// Idle-compaction tracking after the run's last turn.
     pub(super) idle: Option<idle::Idle>,
 }
@@ -652,8 +647,6 @@ impl RunTable {
         entry.follow_up.clear();
         entry.unread.clear();
         entry.unshown = None;
-        entry.lane = None;
-        entry.previews.clear();
         if !compacting {
             entry.idle = None;
         }
@@ -661,12 +654,6 @@ impl RunTable {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&RunId, &RunEntry)> {
         self.entries.iter()
-    }
-
-    pub(super) fn iter_mut(
-        &mut self,
-    ) -> impl Iterator<Item = (&RunId, &mut RunEntry)> {
-        self.entries.iter_mut()
     }
 
     pub(super) fn unshown_len(&self) -> usize {
@@ -681,13 +668,6 @@ impl RunTable {
             .values()
             .filter(|entry| entry.idle.is_some())
             .count()
-    }
-
-    pub(super) fn preview_count(&self) -> usize {
-        self.entries
-            .values()
-            .map(|entry| entry.previews.len())
-            .sum()
     }
 }
 

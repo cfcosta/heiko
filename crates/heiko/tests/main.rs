@@ -12,7 +12,6 @@ mod direnv;
 mod host;
 mod issues_model;
 mod kernel;
-mod landings_at_once_model;
 mod launch;
 mod mcp;
 mod notify;

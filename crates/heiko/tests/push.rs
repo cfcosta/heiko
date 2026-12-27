@@ -20,7 +20,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::common::{
     self,
     forge::{FakeForge, bare_branch, bare_has, make_bare},
-    host::{finish_run, fork_and_finish, host_in_memory, resume_and_finish},
+    host::{finish_run, host_in_memory, resume_and_finish},
 };
 
 /// A host signed in to GitHub, reaching it at `github` through `forge`,
@@ -60,7 +60,7 @@ fn listed(host: &Host, name: &str) -> heiko_ui_state::catalog::Repo {
 /// - Ships PRs across both GitHub repos (cross-linking sibling PRs!) and
 ///   creates `ship/<issue>` bookmark in `notes` without ever mutating local
 ///   `main` in any repository.
-/// - Resumes the `In review` run AND folds a stacked fork into it, verifying
+/// - Resumes the `In review` run twice, verifying
 ///   both advance the open PR branches without touching `main`.
 /// - Merges the PR set via `merge_pull_requests`, verifying `origin/main` is
 ///   fetched into local `main`, the run becomes `Ending::Merged`, and
@@ -154,7 +154,7 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
             t.tool_call("codemode", commit_in("api", "fix(api): refresh token"))
         })
         .turn(|t| t.text("Added token refresh."))
-        // Stacked fork turn:
+        // Another turn:
         .turn(|t| {
             t.tool_call(
                 "write",
@@ -164,7 +164,7 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
         .turn(|t| {
             t.tool_call("codemode", commit_in("web", "feat(web): add logout"))
         })
-        .turn(|t| t.text("Added logout in fork."));
+        .turn(|t| t.text("Added logout."));
 
     let data = tempfile::tempdir().unwrap();
     let (host, mut events) = host(llm, forge.clone(), data.path());
@@ -289,14 +289,9 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     let api_pr_head = bare_branch(&api_bare, &draft.head);
     assert!(bare_has(&api_bare, &api_pr_head, "refresh.rs"));
 
-    // Stacked fork folds into `run` across repos AND pushes to `web`'s open PR!
-    let fork_id =
-        fork_and_finish(&host, &mut events, &run.id, None, "add logout");
-    host.block_on(host.land_all_atomic(&fork_id, &[])).unwrap();
-    assert!(matches!(
-        host.block_on(host.ending_of(&fork_id)).unwrap(),
-        Some(Ending::Landed { ref on, .. }) if on == &run.id
-    ));
+    // A later turn of the same run updates the existing pull request.
+    go_on(&host, &mut events, &run.id, "add logout");
+    assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
     let web_pr_head = bare_branch(&web_bare, &draft.siblings[0].head);
     assert!(bare_has(&web_bare, &web_pr_head, "logout.ts"));
     // Local `main` STILL untouched before merge!

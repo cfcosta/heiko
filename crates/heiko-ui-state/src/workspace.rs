@@ -439,20 +439,6 @@ define_workspace_events! {
         20 => Cancel {
             0 => run: RunId,
         },
-        /// Fork the run after `turn` (its latest turn when `None`): a new
-        /// run on `prompt`, from that turn's conversation and code.
-        21 => Fork {
-            0 => run: RunId,
-            1 => turn: Option<u32>,
-            /// Identifies the requesting interface's fork, if it wants to open it.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            2 => request: Option<String>,
-            3 => prompt: String,
-            4 => model: ModelChoice,
-            /// Images that go with the prompt.
-            #[serde(default)]
-            5 => images: Vec<heiko_ai::message::ImageContent>,
-        },
         /// Make `choice` `agent`'s model when a run does not pick one.
         22 => SetDefaultModel {
             0 => agent: String,
@@ -469,38 +455,6 @@ define_workspace_events! {
             1 => hidden: bool,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             2 => class_a: Option<ClassAStamp>,
-        },
-        /// Keep this branch of a fork and drop the others.
-        24 => KeepBranch {
-            0 => run: RunId,
-        },
-        /// Say what landing this child run on its parent would do.
-        25 => PreviewLanding {
-            0 => run: RunId,
-        },
-        /// Land this child run on its parent, then close it (ADR 0009):
-        /// one that works in several repositories lands in each at once
-        /// (ADR 0076).
-        26 => Land {
-            0 => run: RunId,
-        },
-        /// Drop this child run: abandon its own changes and close it.
-        27 => DropChild {
-            0 => run: RunId,
-        },
-        /// Take this chat out of its parent's landing queue.
-        28 => Unqueue {
-            0 => run: RunId,
-        },
-        /// Start heiko's turn on this main chat again, to resolve what its
-        /// last turn left in conflict.
-        29 => ResolveAgain {
-            0 => main: RunId,
-        },
-        /// The person will resolve this main chat's conflicts themselves:
-        /// the card goes, and the mark stays until main is clean.
-        30 => DismissConflicts {
-            0 => main: RunId,
         },
         /// Run a query against the store.
         31 => Query {

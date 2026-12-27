@@ -700,20 +700,6 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(None)
     }
 
-    /// Whether a chat in `repo`, working in `workspace`, may land its
-    /// work on the repository's main by itself once a turn of it ends,
-    /// and go on (ADR 0034): a repository whose work the plugin checks
-    /// itself, as heiko-luau-plugins does its own. The host lands it when
-    /// any plugin says so.
-    fn lands_itself(
-        &self,
-        _host: &Self::Host,
-        _repo: &RepoCtx,
-        _workspace: &std::path::Path,
-    ) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
-
     /// The model and effort the person's messages in `repo` go to unless
     /// they pick others, when the plugin sets them: an agent's own (ADR
     /// 0037). The first plugin that answers sets them.

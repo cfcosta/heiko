@@ -236,7 +236,7 @@ pub(super) struct CatalogState {
 }
 
 /// Proof that the caller holds a repository's lifecycle lock
-/// (`RepoState::starting`), serializing run starts, landings, drops, and
+/// (`RepoState::starting`), serializing run starts and
 /// sweeps on that repository.
 pub(super) struct RepoPermit<'a> {
     _guard: tokio::sync::MutexGuard<'a, ()>,
@@ -246,17 +246,7 @@ pub(super) struct RepoPermit<'a> {
 /// so work in another repository never waits on it.
 #[derive(Default)]
 pub(super) struct RepoState {
-    /// Held while a run starts, a landing rewrites the stack, a run is
-    /// dropped, or a sweep reads who owns what: a main chat's turn must
-    /// not start on a stack a landing is rewriting, and a run cannot be
-    /// landed and dropped concurrently.
     starting: Arc<tokio::sync::Mutex<()>>,
-    /// Held while a main chat's landing queue changes or drains.
-    pub(super) draining: tokio::sync::Mutex<()>,
-    /// Latest landing forecast generation for this repository (lock-free).
-    pub(super) forecast_seq: std::sync::atomic::AtomicU64,
-    /// Sub-agents of this repository's runs, initialized once on first use.
-    pub(super) sub_agents: std::sync::OnceLock<SubAgents>,
 }
 
 impl RepoState {
@@ -621,24 +611,6 @@ impl Host {
             .clone()
     }
 
-    /// Resolves a repository's [`RepoState`] by listed name, falling back to a
-    /// synthetic `RepoId` if the name is not currently listed.
-    pub(super) fn repo_state_by_name(&self, name: &str) -> Arc<RepoState> {
-        let id = self
-            .slot(name)
-            .map(|slot| slot.id)
-            .unwrap_or_else(|| RepoId(name.to_owned()));
-        self.repo_state(&id)
-    }
-
-    /// The locks of the repository `run` works in.
-    pub(super) async fn repo_state_of(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Arc<RepoState>> {
-        Ok(self.repo_state(&self.slot_of_run(run).await?.id))
-    }
-
     /// Acquires lifecycle locks across `repo_ids` in deterministic sorted
     /// [`RepoId`] order (deduplicated) so concurrent multi-repository
     /// operations (`sweep`, `land_all_atomic`) never
@@ -663,22 +635,6 @@ impl Host {
             .cloned()
     }
 
-    pub(super) fn slot_by_id(&self, id: &str) -> Option<RepoSlot> {
-        self.catalog_state()
-            .repos
-            .iter()
-            .find(|slot| slot.id.0 == id)
-            .cloned()
-    }
-
-    pub(super) fn listed_repo_ids(&self) -> std::collections::HashSet<String> {
-        self.catalog_state()
-            .repos
-            .iter()
-            .map(|slot| slot.id.0.to_string())
-            .collect()
-    }
-
     /// The repository `run` works in: as this session started it, or as
     /// the store recorded it.
     pub(super) async fn slot_of_run(
@@ -687,28 +643,13 @@ impl Host {
     ) -> anyhow::Result<RepoSlot> {
         let name = match self.session_of(run).repo {
             Some(name) => Some(name),
-            None => match stored_repo(&self.store, &run.0).await {
-                Some(id) => self.name_of(&id),
-                None => self.repo_of_parent(run).await,
-            },
+            None => stored_repo(&self.store, &run.0)
+                .await
+                .and_then(|id| self.name_of(&id)),
         };
         name.and_then(|name| self.slot(&name)).ok_or_else(|| {
             anyhow::anyhow!("{} works in no listed repository", run.0)
         })
-    }
-
-    /// The repository of the run `run` was forked from or called by, for
-    /// a run heiko closed under before its first turn recorded where it
-    /// works: a fork or a sub-agent works where its parent does.
-    async fn repo_of_parent(&self, run: &RunId) -> Option<String> {
-        let record = self.store.run(&run.0).await.ok()??;
-        let (RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. }) =
-            record.kind
-        else {
-            return None;
-        };
-        let id = stored_repo(&self.store, &parent).await?;
-        self.name_of(&id)
     }
 
     /// The id of the project the repository listed as `repo` is in.

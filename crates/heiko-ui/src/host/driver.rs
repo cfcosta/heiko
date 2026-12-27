@@ -33,12 +33,6 @@ pub enum HostOut {
     },
     /// A plugin asked to open a URL in the system browser (e.g., OAuth).
     OpenUrl(String),
-    /// A landing left conflicts on `main` (desktop may show an OS notice).
-    ConflictsOnMain {
-        main: RunId,
-        repo: String,
-        files: Vec<String>,
-    },
 }
 
 /// Cloneable sender for feeding [`WorkspaceEvent`]s into a running
@@ -467,60 +461,6 @@ pub(super) fn title_in_background(
     });
 }
 
-/// Emits what a drain of a run's landing queue did (ADR 0024).
-pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
-    let DrainReport {
-        main,
-        repo,
-        landed,
-        failed,
-        resolve,
-        notify,
-        queue,
-        conflicts,
-    } = report;
-    let has_landed = !landed.is_empty();
-    for (run, landing) in landed {
-        send_update(
-            out,
-            HostUpdate::Landed {
-                run,
-                landing: Ok(landing),
-            },
-        );
-    }
-    for (run, error) in failed {
-        send_update(
-            out,
-            HostUpdate::Landed {
-                run,
-                landing: Err(error),
-            },
-        );
-    }
-    send_update(
-        out,
-        HostUpdate::LandingQueue {
-            main: main.clone(),
-            queue,
-            conflicts,
-        },
-    );
-    if has_landed {
-        host.catalog_changed();
-    }
-    if let Some(files) = notify {
-        let _ = out.send(HostOut::ConflictsOnMain {
-            main: main.clone(),
-            repo,
-            files,
-        });
-    }
-    if let Some(prompt) = resolve {
-        resolve_main(host, &main, prompt, out);
-    }
-}
-
 /// Tells `run` that a command it left running ended: read in its turn if
 /// one is going, else in one heiko starts. The message is heiko's: stored
 /// so before the run reads it. When it tells of a call's later end, the
@@ -601,57 +541,11 @@ fn wake(
                         );
                     }
                 }
-                // A run that landed or was dropped hears nothing.
-                Delivery::ToCaller { .. } => {}
             }
             Ok(())
         },
         |(), _| {},
         |_, _| {},
-    );
-}
-
-/// Runs `job`, which drains a main chat's queue, on the host, then emits
-/// what it did; a failure is an alert titled `failed`.
-fn drain_on_host<F>(
-    host: &Arc<Host>,
-    out: &OutTx,
-    job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-    failed: &'static str,
-) where
-    F: Future<Output = anyhow::Result<DrainReport>> + Send + 'static,
-{
-    let shower = host.clone();
-    spawn_host_job(
-        host,
-        out,
-        job,
-        move |report, out| show_drain(&shower, report, out),
-        alert_handler(failed),
-    );
-}
-
-/// Starts heiko's turn on `main` resolving its conflicts with `prompt`.
-fn resolve_main(host: &Arc<Host>, main: &RunId, prompt: String, out: &OutTx) {
-    let shower = host.clone();
-    let failed_main = main.clone();
-    heiko_turn(
-        host,
-        main,
-        prompt,
-        async move |host, run, prompt| {
-            host.start_resolving(&run, &prompt).await
-        },
-        "Could not start resolving the conflicts",
-        move |out| {
-            drain_on_host(
-                &shower,
-                out,
-                async move |host| host.resolving_failed(&failed_main).await,
-                "Could not check main for conflicts",
-            );
-        },
-        out,
     );
 }
 
@@ -1126,24 +1020,6 @@ fn modify_repo_in_background(
     );
 }
 
-/// Drains every main chat's queue on the host, as heiko starts, and shows
-/// each.
-fn drain_all_in_background(host: &Arc<Host>, out: &OutTx) {
-    let counted = host.job();
-    let job = host.spawn(async move |drainer| drainer.drain_all().await);
-    let host_ref = host.clone();
-    let out = out.clone();
-    host.runtime.spawn(async move {
-        let _counted = counted;
-        let Ok(reports) = job.await else {
-            return;
-        };
-        for report in reports {
-            show_drain(&host_ref, report, &out);
-        }
-    });
-}
-
 /// Finishes what the last heiko left as it closed (`Host::recover`) on
 /// the host, then brings in what changed upstream while it was closed.
 fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
@@ -1156,21 +1032,15 @@ fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
     let out = out.clone();
     host.runtime.spawn(async move {
         let _counted = counted;
-        let finished = match job.await {
-            Ok(Ok(finished)) => finished,
+        match job.await {
+            Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                eprintln!("heiko-ui: cannot finish what heiko left: {error:#}");
-                Vec::new()
+                eprintln!("heiko-ui: cannot recover workspaces: {error:#}")
             }
             Err(error) => {
-                eprintln!("heiko-ui: cannot finish what heiko left: {error}");
-                Vec::new()
+                eprintln!("heiko-ui: cannot finish recovery: {error}")
             }
-        };
-        for record in finished {
-            send_update(&out, HostUpdate::LandingFinished(record));
         }
-        drain_all_in_background(&host_ref, &out);
         for slot in slots.iter().filter(|slot| slot.local.is_none()) {
             update_in_background(&host_ref, &slot.name, false, None, &out);
         }
@@ -1535,27 +1405,8 @@ impl Host {
                             }),
                         _ => None,
                     };
-                    let (is_sub_agent, has_lane) = match &event {
-                        RunEvent::RunEnd { run, .. } => {
-                            let sub = host_ref.is_sub_agent(run);
-                            let lane = !sub && host_ref.has_lane(run);
-                            (sub, lane)
-                        }
-                        _ => (false, false),
-                    };
-                    let sub_agent_ended = match &event {
-                        RunEvent::RunEnd { run, stop, .. } if is_sub_agent => {
-                            Some((
-                                run.clone(),
-                                host_ref.take_unread(run),
-                                *stop == StopReason::Cancelled,
-                            ))
-                        }
-                        _ => None,
-                    };
                     let mut cancelled_steers = None;
                     let unread = match &event {
-                        RunEvent::RunEnd { .. } if is_sub_agent => None,
                         RunEvent::RunEnd { run, stop, .. } => {
                             let unread = host_ref.take_unread(run);
                             if *stop == StopReason::Cancelled {
@@ -1580,59 +1431,13 @@ impl Host {
                         }
                         _ => None,
                     };
-                    // A run whose sub-agents wait in its queue lands them
-                    // once its turn ends (ADR 0026).
-                    let main_ended = match &event {
-                        RunEvent::RunEnd { run, stop, .. } if has_lane => {
-                            Some((run.clone(), *stop == StopReason::Cancelled))
-                        }
-                        _ => None,
-                    };
                     if let RunEvent::RunEnd { run, .. } = &event
-                        && !is_sub_agent
                     {
                         host_ref.watch_idle(run);
                     }
-                    let chat_ended = match &event {
-                        RunEvent::RunEnd {
-                            run,
-                            stop: StopReason::Stop,
-                            ..
-                        } if !is_sub_agent => Some(run.clone()),
-                        _ => None,
-                    };
-                    let sub_agent_started = match &event {
-                        RunEvent::RunStart {
-                            run,
-                            parent: Some(_),
-                            ..
-                        } => host_ref
-                            .sub_agent_initial_title(run)
-                            .map(|(title, explicit)| {
-                                (run.clone(), title, explicit)
-                            }),
-                        _ => None,
-                    };
                     let held = host_ref.hold_unshown(&event);
                     if !held && out.send(HostOut::Streamed(event)).is_err() {
                         break;
-                    }
-                    if let Some((run, title, explicit)) = sub_agent_started {
-                        if !held {
-                            send_update(
-                                &out,
-                                HostUpdate::Titled {
-                                    run: run.clone(),
-                                    title: title.clone(),
-                                },
-                            );
-                        }
-                        if explicit {
-                            host_ref.spawn(async move |writer| {
-                                let _ =
-                                    writer.store.set_title(&run.0, &title).await;
-                            });
-                        }
                     }
                     if let Some(pictures) = steered {
                         send_update(&out, pictures);
@@ -1647,78 +1452,6 @@ impl Host {
                         for prompt in unread {
                             finish_say(&out, &run, prompt.request.as_deref(), Some("The run stopped before reading this message".into()));
                         }
-                    }
-                    if let Some((child, unread, cancelled)) = sub_agent_ended {
-                        let (requests, texts): (Vec<_>, Vec<_>) = unread.into_iter()
-                            .map(|prompt| (prompt.request, prompt.text)).unzip();
-                        let requests: Vec<String> = requests.into_iter().flatten().collect();
-                        if cancelled {
-                            for request in &requests {
-                                finish_say(&out, &child, Some(request), Some("The run stopped before reading this message".into()));
-                            }
-                        }
-                        let job_child = child.clone();
-                        let failed_child = child.clone();
-                        let failed_requests = requests.clone();
-                        let shower = host_ref.clone();
-                        spawn_host_job(
-                            &host_ref,
-                            &out,
-                            async move |host| host.sub_agent_ended(&job_child, texts).await,
-                            move |report, out| {
-                                show_drain(&shower, report, out);
-                                if !cancelled {
-                                    for request in requests {
-                                        finish_say(out, &child, Some(&request), None);
-                                    }
-                                }
-                            },
-                            move |error, out| {
-                                if !cancelled {
-                                    for request in failed_requests {
-                                        finish_say(out, &failed_child, Some(&request), Some(error.clone()));
-                                    }
-                                }
-                                send_alert(out, "Could not land the sub-agent's work", error);
-                            },
-                        );
-                    }
-                    if let Some((main, stopped)) = main_ended {
-                        drain_on_host(
-                            &host_ref,
-                            &out,
-                            async move |host| {
-                                if stopped {
-                                    host.main_turn_stopped(&main).await
-                                } else {
-                                    host.main_turn_ended(&main).await
-                                }
-                            },
-                            "Could not land what waits on the run",
-                        );
-                    }
-                    if let Some(chat) = chat_ended {
-                        let shower = host_ref.clone();
-                        spawn_host_job(
-                            &host_ref,
-                            &out,
-                            async move |host| host.land_itself(&chat).await,
-                            move |record, out| {
-                                if let Some(record) = record {
-                                    send_update(
-                                        out,
-                                        HostUpdate::LandedItself(record),
-                                    );
-                                    shower.catalog_changed();
-                                }
-                            },
-                            |error, _| {
-                                eprintln!(
-                                    "heiko-ui: a chat could not land by \
-                                     itself: {error}"
-                                );
-                            },
-                        );
                     }
                 }
             });
@@ -2174,35 +1907,6 @@ mod tests {
             HostUpdate::plugin_action_error(&luau_reply).as_deref(),
             Some("cannot save")
         );
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn fork_failure_echoes_its_request_without_alerting_other_runs() {
-        let (_dir, host) = test_host();
-        let (out, mut rx) = out_channel(&host);
-        let request = "fork-from-missing-run";
-        let event = WorkspaceEvent::Fork {
-            run: RunId("missing".into()),
-            turn: Some(2),
-            request: Some(request.into()),
-            prompt: "preserve this".into(),
-            model: ModelChoice::default(),
-            images: Vec::new(),
-        };
-        let jobs = || host.jobs.load(std::sync::atomic::Ordering::SeqCst);
-        let before = jobs();
-        handle_workspace_event(&host, event.clone(), &out, None);
-        handle_workspace_event(&host, event.clone(), &out, None);
-        assert_eq!(jobs(), before + 1, "one host job for the request");
-        assert!(matches!(
-            recv_out(&host, &mut rx),
-            HostOut::Update(HostUpdate::LaunchFailed { request: id, error })
-                if id == request && !error.is_empty()
-        ));
-        let before = jobs();
-        handle_workspace_event(&host, event, &out, None);
-        assert_eq!(jobs(), before, "a rejected request is already answered");
         assert!(rx.try_recv().is_err());
     }
 

@@ -10,11 +10,11 @@
 //! - Untouched repositories never receive pushed branches, PRs, or
 //!   `ship/*` bookmarks.
 //! - Local `main` (`trunk()`) NEVER moves during edits, follow-ups,
-//!   stacked fork folds, PR shipping, restarts, or failed merges — it
+//!   PR shipping, restarts, or failed merges — it
 //!   only advances via `fetch` from `origin/main` after a PR merges.
 //! - A shipped run with live PRs keeps `ending == None` across restarts
 //!   (`heiko-shipped` restored from SQLite) and accepts follow-up turns
-//!   and folded forks onto its open PR branches.
+//!   onto its open PR branches.
 //! - A stale head SHA on the remote causes `merge_pull_requests` to
 //!   refuse without marking the run `Ending::Merged` or moving `main`.
 //! - Once all PRs in the set merge, `ending == Some(Ending::Merged { prs })`,
@@ -404,68 +404,6 @@ impl PrShippingMachine {
             assert!(
                 bare_has(&self.bares[repo_idx], &head, &file),
                 "follow-up file {file} missing on remote PR branch"
-            );
-        }
-        self.check_invariants();
-    }
-
-    /// Forks the run, commits a file in one repo, and folds the fork back
-    /// into the root run via `land_all_atomic`.
-    #[rule(weight = 3)]
-    fn fork_and_fold(&mut self, tc: TestCase) {
-        if self.merged
-            || !self.touched.iter().any(|&t| t)
-            || (self.shipped && self.open_prs.is_empty())
-        {
-            return;
-        }
-        let repo_idx = tc.draw(gs::integers::<usize>().max_value(2));
-        let repo_name = REPO_NAMES[repo_idx];
-        self.seq += 1;
-        let file = format!("fork_{}.txt", self.seq);
-        queue_repo_commit(
-            &self.llm,
-            repo_name,
-            &file,
-            "fork\n",
-            format!("feat({repo_name}): fork {file}"),
-        );
-
-        let run = self.run.clone();
-        let fork = self
-            .host()
-            .block_on(self.host().fork(
-                &run,
-                None,
-                "fork work",
-                &ModelChoice::default(),
-            ))
-            .unwrap();
-        let host = self.host.as_ref().unwrap();
-        finish_run(host, &mut self.events, &fork.id);
-
-        self.host()
-            .block_on(self.host().land_all_atomic(&fork.id, &[]))
-            .unwrap();
-        assert!(matches!(
-            self.host().block_on(self.host().ending_of(&fork.id)).unwrap(),
-            Some(Ending::Landed { ref on, .. }) if on == &run
-        ));
-
-        self.touched[repo_idx] = true;
-        self.expected_files[repo_idx].insert(file.clone());
-
-        if self.shipped
-            && let Some(open) =
-                self.open_prs.iter().find(|p| p.repo_idx == repo_idx)
-        {
-            let head = git(
-                &self.bares[repo_idx],
-                &["rev-parse", &format!("refs/heads/{}", open.branch)],
-            );
-            assert!(
-                bare_has(&self.bares[repo_idx], &head, &file),
-                "folded fork file {file} missing on remote PR branch"
             );
         }
         self.check_invariants();

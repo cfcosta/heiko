@@ -3,14 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::vcs::{Held, Keep, Owner, Standing};
-use heiko_ui_state::queue::{SubAgentEnd, Waiting};
+use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 
-use super::{
-    landing::Reading,
-    queue::{Lane, Record},
-    *,
-};
+use super::*;
 
 /// Whether `dir` is a project workspace whose repository mounts all
 /// lead nowhere: it mounts at least one, and each one's workspace is
@@ -43,10 +38,9 @@ struct Runs {
     tags: HashMap<String, HostRecord>,
     /// The workspaces each run's own links name, by id.
     linked: HashMap<String, BTreeSet<String>>,
-    endings: HashMap<String, Ending>,
 }
 
-async fn runs(store: &Store, listed: &HashSet<String>) -> anyhow::Result<Runs> {
+async fn runs(store: &Store) -> anyhow::Result<Runs> {
     // How each started, with every repository it works in by now.
     let tags = stored_tags(store).await?;
     let mut linked: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -60,47 +54,7 @@ async fn runs(store: &Store, listed: &HashSet<String>) -> anyhow::Result<Runs> {
         records: store.retained_runs().await?,
         tags,
         linked,
-        endings: endings(store, Some(listed)).await?,
     })
-}
-
-/// Where a run stands for a sweep (`Repository::sweep`):
-///
-/// - a run going on in this process, or under one that is, keeps what
-///   it has;
-/// - a chat that landed lets its workspaces and head go, and one
-///   that was dropped its commits too;
-/// - any other chat is open, whatever its status, and keeps them: a
-///   chat that finished but has not landed, failed, or was cut off can
-///   go on;
-/// - a sub-agent that failed, was cancelled or was cut off by heiko
-///   closing is discarded, as its call would have done; one that
-///   finished keeps what it has, as a call keeps a workspace it could
-///   not finalize for recovery.
-fn standing(
-    kind: &RunKind,
-    status: Status,
-    ending: Option<&Ending>,
-    live: bool,
-) -> Standing {
-    if live {
-        return Standing::Kept;
-    }
-    match (ending, kind, status) {
-        (Some(Ending::Landed { .. } | Ending::Merged { .. }), _, _) => {
-            Standing::Landed
-        }
-        (Some(Ending::Dropped), _, _) => Standing::Discarded,
-        (
-            None,
-            RunKind::Subagent { .. },
-            Status::Failed
-            | Status::Cancelled
-            | Status::Running
-            | Status::Interrupted,
-        ) => Standing::Discarded,
-        (None, _, _) => Standing::Kept,
-    }
 }
 
 /// What heiko tells a run it resumes after heiko closed in its middle, as
@@ -123,110 +77,21 @@ impl Host {
         if record.status != Status::Interrupted {
             anyhow::bail!("{} was not cut off by heiko closing", run.0);
         }
-        // Its call is gone: a sub-agent cut off is dropped at start.
-        if let RunKind::Subagent { .. } = record.kind {
-            anyhow::bail!(
-                "A sub-agent cut off by heiko closing does not go on; its \
-                 caller can spawn another"
-            );
-        }
         let choice = self.session_of(run).choice.unwrap_or_else(|| {
             ModelChoice::new(record.model.clone(), Effort::Medium)
         });
         self.resume_by_heiko(run, CUT_OFF, &choice).await
     }
 
-    /// Finishes what the last heiko left as it closed, before updates move
-    /// trunk.
-    ///
-    /// Landings cut off are finished first, then the sweep takes what
-    /// no open run owns, and the sub-agents that finished unheard join
-    /// their caller's queue. Returns the landings finished, for their
-    /// cards.
-    pub async fn recover(&self) -> anyhow::Result<Vec<LandingRecord>> {
-        let finished = self.finish_landings().await?;
-        self.sweep().await?;
-        self.queue_unheard_sub_agents().await?;
-        Ok(finished)
+    /// Sweep abandoned workspaces before refreshing the checkout.
+    pub async fn recover(&self) -> anyhow::Result<()> {
+        self.sweep().await
     }
 
-    /// Puts in each caller's queue the sub-agents that finished before
-    /// heiko closed but whose end it never took (ADR 0026): as if heiko had
-    /// not closed, they land as the queue drains, and heiko's turn on the
-    /// caller reports them. One the queue ever held, one that landed or
-    /// was dropped, and one this session follows are left alone.
-    pub(super) async fn queue_unheard_sub_agents(&self) -> anyhow::Result<()> {
-        // Every run the store keeps, sub-agents with them: the latest
-        // runs leave sub-agents out.
-        let mut callers: Vec<RunId> = Vec::new();
-        for record in self.store.retained_runs().await? {
-            if let RunKind::Subagent { parent, .. } = record.kind {
-                let parent = RunId(parent.into());
-                if !callers.contains(&parent) {
-                    callers.push(parent);
-                }
-            }
-        }
-        for main in callers {
-            let state = self.repo_state_of(&main).await?;
-            let _draining = state.draining.lock().await;
-            let heard: HashSet<String> =
-                self.store
-                    .plugin_entries(&main.0, QUEUE_PLUGIN)
-                    .await?
-                    .iter()
-                    .filter_map(|(_, body)| serde_json::from_str(body).ok())
-                    .filter_map(|record: Record| match record {
-                        Record::Queued(waiting) => Some(waiting.run),
-                        Record::Previewed { run, .. }
-                        | Record::Left { run } => Some(run),
-                        _ => None,
-                    })
-                    .collect();
-            for record in self.store.subagents(&main.0).await? {
-                let child = RunId(record.id.as_str().into());
-                let finished =
-                    matches!(record.status, Status::Done | Status::Limit);
-                if !finished
-                    || heard.contains(&record.id)
-                    || self.is_sub_agent(&child)
-                    || self.ending_of(&child).await?.is_some()
-                {
-                    continue;
-                }
-                let title = self.title_of(&child).await?;
-                let (changes, conflicts) = self
-                    .land_dry(&child, Reading::Forecast)
-                    .await
-                    .map(|landing| (landing.changes.len(), landing.conflicts))
-                    .unwrap_or_default();
-                let actions = self
-                    .with_lane(&main, |lane: &mut Lane| {
-                        lane.queue(Waiting {
-                            run: child.0.to_string(),
-                            title,
-                            changes,
-                            conflicts,
-                            confirmed: Vec::new(),
-                            sub_agent: Some(SubAgentEnd::default()),
-                        })
-                    })
-                    .await?;
-                self.perform(&main, actions).await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Sweeps every listed repository's checkout of the workspaces and
-    /// heads no open run owns (`Repository::sweep`): those of runs
-    /// gone, landed, dropped, or of sub-agents that failed or were cut
-    /// off, whose commits go too. The default workspace and the
-    /// workspaces of open chats stay.
     pub async fn sweep(&self) -> anyhow::Result<()> {
         // No run starts while the sweep reads what the checkouts hold and
         // who owns it: every repository's, locked in deterministic sorted
-        // RepoId order so multi-repo landings and sweeps never deadlock.
+        // RepoId order to avoid deadlocking concurrent starts.
         let slots = self.catalog_state().repos.clone();
         let slot_ids: Vec<RepoId> =
             slots.iter().map(|slot| slot.id.clone()).collect();
@@ -243,7 +108,7 @@ impl Host {
                 Err(error) => eprintln!("heiko-ui: cannot sweep: {error:#}"),
             }
         }
-        let runs = runs(&self.store, &self.listed_repo_ids()).await?;
+        let runs = runs(&self.store).await?;
         // The runs of this session, and the workspaces they work in,
         // which the store may not name yet.
         let (live, live_workspaces): (HashSet<String>, Vec<String>) = {
@@ -274,13 +139,6 @@ impl Host {
                 workspaces: live_workspaces.clone(),
                 keep: Keep::Workspace(main.to_owned()),
             });
-            let holds = Held {
-                workspaces: sweepable_workspaces(
-                    holds.workspaces,
-                    &live_workspaces,
-                ),
-                heads: holds.heads,
-            };
             repository.sweep(owners, holds).await?;
         }
         // A project workspace (ADR 0076) whose every mount the sweeps
@@ -326,69 +184,22 @@ impl Host {
             };
             // A run owns a workspace and a head in each repository it
             // works in.
-            let home = tag.repos.first() == Some(repo);
             if !tag.repos.contains(repo) {
                 continue;
             }
-            let parent = match &record.kind {
-                RunKind::Fork { parent, .. }
-                | RunKind::Subagent { parent, .. } => Some(parent.clone()),
-                RunKind::Root => None,
-            };
-            // A sub-agent of a run going on is that run's.
-            let live = live.contains(&record.id)
-                || parent.as_ref().is_some_and(|parent| live.contains(parent));
-            // A fork or sub-agent stands on its parent's work at home;
-            // elsewhere, and a top-level run, on the default workspace.
-            let keep = match &parent {
-                Some(parent) if home => {
-                    Keep::Run(RunId(parent.as_str().into()))
-                }
-                _ => Keep::Workspace(main.to_owned()),
-            };
             owners.push(Owner {
                 run: record.id.clone(),
-                standing: standing(
-                    &record.kind,
-                    record.status,
-                    runs.endings.get(&record.id),
-                    live,
-                ),
+                standing: if record.ending.is_some()
+                    && !live.contains(&record.id)
+                {
+                    Standing::Landed
+                } else {
+                    Standing::Kept
+                },
                 workspaces: workspaces_of(&record.id),
-                keep,
+                keep: Keep::Workspace(main.to_owned()),
             });
         }
         owners
-    }
-}
-
-/// Filters `held_workspaces` before handing [`Held`] to `Repository::sweep`,
-/// protecting children of live runs during checkout creation.
-fn sweepable_workspaces(
-    held_workspaces: Vec<String>,
-    live_workspaces: &[String],
-) -> Vec<String> {
-    held_workspaces
-        .into_iter()
-        .filter(|name| {
-            !live_workspaces
-                .iter()
-                .any(|live| name.starts_with(&format!("{live}-sub-")))
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preserve_unregistered_children_of_live_runs() {
-        let live = vec!["fix-auth-1a2b".to_owned()];
-        let held = vec![
-            "fix-auth-1a2b-sub-0".to_owned(),
-            "old-finished-ws-9f8e".to_owned(),
-        ];
-        assert_eq!(sweepable_workspaces(held, &live), ["old-finished-ws-9f8e"]);
     }
 }

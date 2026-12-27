@@ -29,7 +29,6 @@ host = [
   "dep:heiko-scripted",
   "dep:heiko-store",
   "dep:heiko-store-sqlite",
-  "dep:heiko-ui-client-luau",
   "dep:image",
   "dep:mlua",
   "dep:notify-rust",
@@ -83,7 +82,6 @@ base64 = { workspace = true, optional = true }
 # `ctx.files.frontmatter` (ADR 0050, gap K): a skill's descriptions are often
 # YAML block scalars.
 saphyr = { workspace = true, optional = true }
-heiko-ui-client-luau = { workspace = true, optional = true }
 # A forge's repository from a Git URL in any form Git takes. gix is
 # built without default features, and gix-hash refuses to build
 # without a hash, so this crate names one itself.

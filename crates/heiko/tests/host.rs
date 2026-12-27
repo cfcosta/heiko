@@ -1,6 +1,4 @@
-//! The host runs agents and reports their events; the view folds them.
-//! With a checkout, each run works in a workspace of its own, forks
-//! start from a turn's code, and past runs come back as history.
+//! Run sessions on the host, fold live updates and reopen stored history.
 
 #![allow(
     clippy::disallowed_methods,
@@ -22,10 +20,9 @@ use heiko_ui::{
 use heiko_ui_plugin::RepoId;
 use heiko_ui_state::{
     models::{Effort, ModelChoice},
-    view::{Item, Origin, RunStatus, ToolState},
+    view::{Item, Origin, RunStatus},
 };
 use heiko_vcs::{Checkout, Identity};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     self,
@@ -53,7 +50,6 @@ use crate::common::{
         until_end,
         wait_until_done,
     },
-    spawn,
     vcs_commit,
 };
 
@@ -61,28 +57,8 @@ fn write_x(path: &str) -> serde_json::Value {
     serde_json::json!({ "path": path, "content": "x\n" })
 }
 
-/// A host whose sub-agents ask `child` and every other run `main`
-/// ([`Routed`]).
-fn routed_host(
-    main: &ScriptedModel,
-    child: &ScriptedModel,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    let rt = runtime();
-    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
-    let agent = Agent::new(Routed {
-        main: main.clone(),
-        child: child.clone(),
-    })
-    .name("coder");
-    host_of(rt, store, agent, &own_dir())
-}
-
-/// A repository has no main chat (ADR 0076): a new chat is a top-level
-/// run of its own, a fork forks the run chosen and sees its
-/// conversation, and a top-level run lands nowhere: it ships a pull
-/// request instead (ADR 0077), and trunk stays where it was.
 #[test]
-fn chats_are_top_level_and_forks_fork_the_run_chosen() {
+fn sessions_share_neither_their_conversations_nor_their_edits() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("first"))
         .turn(|t| t.text("hello back"))
@@ -102,7 +78,6 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
     assert_eq!(first.origin, Origin::Root);
     finish_run(&host, &mut events, &first.id);
 
-    // Forking forks from the chosen run and inherits its conversation.
     host.block_on(host.resume(
         &first.id,
         "hello first",
@@ -111,29 +86,18 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
     .unwrap();
     finish_run(&host, &mut events, &first.id);
     let second = host
-        .block_on(host.fork(&first.id, None, "two", &ModelChoice::default()))
+        .block_on(host.start("two", &ModelChoice::default(), REPO))
         .unwrap();
-    assert_eq!(
-        second.origin,
-        Origin::Fork {
-            from: first.id.clone(),
-            turn: 2
-        }
-    );
     finish_run(&host, &mut events, &second.id);
     let asked = llm.requests().pop().unwrap();
     assert!(
-        format!("{:?}", asked.transcript).contains("hello first"),
-        "the fork saw its parent's conversation"
+        !format!("{:?}", asked.transcript).contains("hello first"),
+        "a session leaked the previous conversation"
     );
-
-    // A top-level chat's work does not land: trunk stays as it was.
     let third = host
         .block_on(host.start("three", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &third.id);
-    let refused = host.block_on(host.land(&third.id)).unwrap_err();
-    assert!(format!("{refused:#}").contains("top-level"), "{refused:#}");
     let checkout = common::checkout(&host, REPO);
     let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(checkout.blocking().file_at(&trunk, "a.txt").unwrap(), None);
@@ -471,954 +435,6 @@ fn a_chat_of_a_project_with_no_repository_goes_on() {
     assert_eq!(stored.project, project);
     assert!(stored.repos.is_empty());
     assert!(stored.items.contains(&Item::User("and more".into())));
-}
-
-#[test]
-fn forks_start_from_a_turn_and_come_back_in_history() {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-
-    let write = |content: &str| serde_json::json!({ "path": format!("{REPO}/a.txt"), "content": content });
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("one\n")))
-        .turn(|t| t.tool_call("write", write("two\n")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a.txt says two")))
-        .turn(|t| t.text("done"))
-        // The fork starts on turn 1's files, uncommitted, and keeps them.
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a.txt says one")))
-        .turn(|t| t.text("forked"));
-    let (host, mut events) = host_on(llm.clone(), src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout));
-
-    let main = top_level(&host, "write a.txt twice");
-    finish_run(&host, &mut events, &main);
-    let main_dir = host.block_on(host.workspace(&main)).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(main_dir.join(REPO).join("a.txt")).unwrap(),
-        "two\n"
-    );
-    // The user's clone is untouched.
-    assert!(!src.path().join("a.txt").exists());
-
-    let other = ModelChoice::new("gpt-6-sol", Effort::High);
-    let fork = host
-        .block_on(host.fork(&main, Some(1), "try it another way", &other))
-        .unwrap();
-    assert_eq!(fork.model, "gpt-6-sol");
-    assert_eq!(
-        fork.origin,
-        Origin::Fork {
-            from: main.clone(),
-            turn: 1
-        }
-    );
-    finish_run(&host, &mut events, &fork.id);
-    let fork_dir = host.block_on(host.workspace(&fork.id)).unwrap();
-    // The fork asked its own model, at its own effort.
-    let asked = llm.requests();
-    let last = &asked.last().unwrap().settings;
-    assert_eq!(last.model, "gpt-6-sol");
-    assert_eq!(
-        last.reasoning,
-        Some(heiko_ai::responses::request::ReasoningEffort::High)
-    );
-    // Main named no model: it took the coder's default, the model the
-    // host was given.
-    assert_eq!(asked[0].settings.model, "gpt-6-luna");
-    assert_eq!(
-        std::fs::read_to_string(fork_dir.join(REPO).join("a.txt")).unwrap(),
-        "one\n"
-    );
-
-    let history = host.block_on(host.history()).unwrap();
-    let ids: Vec<_> = history.iter().map(|view| view.id.clone()).collect();
-    assert_eq!(ids, [fork.id.clone(), main.clone()]);
-    assert_eq!(history[0].title, "try it another way");
-    assert_eq!(history[0].origin, fork.origin);
-    assert_eq!(history[0].status, RunStatus::Finished(StopReason::Stop));
-    assert!(history.iter().all(|view| home_of(&host, view) == REPO));
-    let old_main = &history[1];
-    assert_eq!(old_main.children.len(), 1);
-    assert_eq!(old_main.turn, 4);
-    let writes = old_main
-        .items
-        .iter()
-        .filter(|item| {
-            matches!(item, Item::Tool(card)
-                if card.tool == "write" && matches!(card.state, ToolState::Done { .. }))
-        })
-        .count();
-    assert_eq!(writes, 2);
-
-    // Under ADR 0076 stacked forking is allowed: a fork can itself be
-    // forked from any of its turns.
-    let stacked = host
-        .block_on(host.fork(
-            &fork.id,
-            None,
-            "a third way",
-            &ModelChoice::default(),
-        ))
-        .unwrap();
-    assert!(
-        matches!(&stacked.origin, Origin::Fork { from, .. } if *from == fork.id),
-        "{:?}",
-        stacked.origin
-    );
-    finish_run(&host, &mut events, &stacked.id);
-
-    // Keeping the fork keeps the main chat's clone: it is the main
-    // workspace, which never goes.
-    host.block_on(host.keep_branch(&fork.id)).unwrap();
-    assert!(main_dir.exists());
-    assert!(fork_dir.exists());
-}
-
-/// A fork lands on the run it forked (ADR 0009): its change restacks
-/// onto the run's newest turn, and the fork closes.
-#[test]
-fn a_fork_lands_on_its_parent_and_closes() {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
-        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a and b")))
-        .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a and c")))
-        .turn(|t| t.text("forked"));
-    let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
-
-    let main = top_level(&host, "write two files");
-    finish_run(&host, &mut events, &main);
-    let main_dir = host.block_on(host.workspace(&main)).unwrap();
-    let fork = host
-        .block_on(host.fork(
-            &main,
-            Some(1),
-            "write c instead",
-            &ModelChoice::default(),
-        ))
-        .unwrap();
-    finish_run(&host, &mut events, &fork.id);
-    let fork_dir = host.block_on(host.workspace(&fork.id)).unwrap();
-    assert!(fork_dir.join(REPO).join("c.txt").exists());
-    assert!(
-        !fork_dir.join(REPO).join("b.txt").exists(),
-        "forked before turn 2"
-    );
-
-    // A top-level run has nothing to land on.
-    assert!(host.block_on(host.land(&main)).is_err());
-    // From history, the finished fork waits in the main run's chat.
-    let waiting = |host: &Host| {
-        host.block_on(host.history())
-            .unwrap()
-            .iter()
-            .find(|view| view.id == main)
-            .unwrap()
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::ForkReady { fork: f } if *f == fork.id))
-    };
-    assert!(waiting(&host));
-
-    let preview = host.block_on(host.preview_landing(&fork.id)).unwrap();
-    assert_eq!(preview.changes.len(), 1);
-    assert!(preview.conflicts.is_empty());
-    assert!(
-        !main_dir.join(REPO).join("c.txt").exists(),
-        "a preview changes nothing"
-    );
-
-    let landed = host.block_on(host.land(&fork.id)).unwrap();
-    assert_eq!(landed.changes.len(), 1);
-    // The main run has both its own files and the fork's.
-    for file in ["a.txt", "b.txt", "c.txt"] {
-        assert!(main_dir.join(REPO).join(file).exists(), "{file}");
-    }
-    // The fork is closed: no workspace, no head.
-    assert!(!fork_dir.exists());
-    let fork_head = heiko_vcs::Head::Run(fork.id.clone());
-    assert_eq!(checkout.blocking().head(&fork_head).unwrap(), None);
-    // Landing moved the parent's head, and only it: trunk stays.
-    let main_head = heiko_vcs::Head::Run(main.clone());
-    assert_eq!(
-        checkout.blocking().head(&main_head).unwrap(),
-        Some(landed.head.clone())
-    );
-    assert_eq!(
-        checkout.blocking().run_heads().unwrap(),
-        [main_head.to_string()]
-    );
-    assert_ne!(checkout.blocking().trunk().unwrap(), landed.head);
-    // Landing again finds nothing to land.
-    assert!(host.block_on(host.land(&fork.id)).is_err());
-
-    // Back from history, the main run shows the landing where it
-    // happened: after its last turn, before its stop.
-    let history = host.block_on(host.history()).unwrap();
-    let items = &history.iter().find(|view| view.id == main).unwrap().items;
-    let [.., turn_end, Item::Landed(card), Item::Stop { .. }] =
-        items.as_slice()
-    else {
-        panic!("no landed card before the stop: {items:?}");
-    };
-    assert!(
-        matches!(turn_end, Item::TurnEnd { turn: 4 }),
-        "{turn_end:?}"
-    );
-    assert_eq!(card.from, fork.id);
-    assert_eq!(card.title, "write c instead");
-    assert!(!waiting(&host), "landed, it no longer waits");
-    assert_eq!(card.changes.len(), 1);
-}
-
-/// Asking where a top-level run lands, many times at once, makes no
-/// run. Landing checks used to make the repository's "main" run the
-/// first time one asked, with nothing to keep two from making it, and
-/// nine raced into being at once in a live session (ADR 0076: there are
-/// no "main" runs). A top-level run lands nowhere: it ships a pull
-/// request instead (ADR 0077).
-#[test]
-fn asking_where_a_top_level_run_lands_makes_no_run() {
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
-        .turn(|t| t.text("done"));
-    let (host, mut events) = host(llm.clone());
-    let run = top_level(&host, "write a");
-    finish_run(&host, &mut events, &run);
-    let rounds = (0..9).map(|_| async {
-        tokio::join!(
-            host.preview_landing(&run),
-            host.landing_targets(&run),
-            host.forecast_landing(&run),
-            host.forecast_landings(&run),
-            host.land(&run),
-        )
-    });
-    for (preview, targets, _, _, landed) in
-        host.block_on(futures_util::future::join_all(rounds))
-    {
-        for refused in [preview.err(), targets.err(), landed.err()] {
-            let refused = refused.expect("refused");
-            assert!(
-                format!("{refused:#}").contains("top-level"),
-                "{refused:#}"
-            );
-        }
-    }
-    let history = host.block_on(host.history()).unwrap();
-    assert_eq!(
-        history.iter().map(|view| &view.id).collect::<Vec<_>>(),
-        [&run],
-        "no run was made"
-    );
-    llm.assert_exhausted();
-}
-
-/// A fork landed while its parent runs waits in the parent's queue, and
-/// lands once the parent's turn ends (ADR 0076: queuing while the parent
-/// runs). Only main took a queued landing before there were no "main"
-/// runs; a fork of any other run was refused while it ran.
-#[test]
-fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
-        .turn(|t| t.text("done"))
-        // The parent goes on, slowly, so the landing finds it going.
-        .turn(|t| t.text("still at it").delay(Duration::from_millis(800)));
-    let (host, mut events) = host(llm.clone());
-    let main = top_level(&host, "start");
-    finish_run(&host, &mut events, &main);
-    let fork = host
-        .block_on(host.fork(&main, None, "write c", &ModelChoice::default()))
-        .unwrap()
-        .id;
-    finish_run(&host, &mut events, &fork);
-    assert!(!host.block_on(host.lands_by_queue(&fork)).unwrap(), "idle");
-
-    host.block_on(host.resume(&main, "go on", &ModelChoice::default()))
-        .unwrap();
-    assert!(host.is_running(&main));
-    assert!(host.block_on(host.lands_by_queue(&fork)).unwrap());
-    let queued = host.block_on(host.queue_landing(&fork)).unwrap();
-    assert!(queued.landed.is_empty(), "{queued:?}");
-    assert_eq!(
-        queued.queue.iter().map(|w| &*w.run).collect::<Vec<_>>(),
-        [&*fork.0]
-    );
-    assert_eq!(host.block_on(host.ending_of(&fork)).unwrap(), None);
-
-    finish_run(&host, &mut events, &main);
-    let drained = host.block_on(host.main_turn_ended(&main)).unwrap();
-    assert_eq!(
-        drained
-            .landed
-            .iter()
-            .map(|(run, _)| run)
-            .collect::<Vec<_>>(),
-        [&fork]
-    );
-    assert!(drained.queue.is_empty(), "{:?}", drained.queue);
-    assert!(matches!(
-        host.block_on(host.ending_of(&fork)).unwrap(),
-        Some(heiko_ui_state::view::Ending::Landed { .. })
-    ));
-    llm.assert_exhausted();
-}
-
-/// A sub-agent's chat stops on its own: it is dropped, nothing reports
-/// it, and the main chat it runs beside goes on.
-#[test]
-fn a_sub_agent_stops_and_its_main_chat_goes_on() {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "wait" })),
-            )
-        })
-        .turn(|t| t.text("it works on it"));
-    // The sub-agent's answer would take a minute.
-    let child_llm = ScriptedModel::new()
-        .turn(|t| t.text("too late").delay(Duration::from_secs(60)));
-    let (host, mut events) = routed_host(&main_llm, &child_llm);
-    let main = top_level(&host, "hand it off");
-    // Main may end before the sub-agent starts: what comes first is kept.
-    let mut seen = Vec::new();
-    let deadline = std::time::Instant::now() + WAIT;
-    let child = loop {
-        assert!(std::time::Instant::now() < deadline, "no sub-agent started");
-        match events.try_recv() {
-            Ok(RunEvent::RunStart {
-                run,
-                parent: Some(_),
-                ..
-            }) => break run,
-            Ok(event) => seen.push(event),
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    };
-    host.cancel(&child);
-    let ended = |seen: &[RunEvent], run: &heiko_agent::tool::RunId| {
-        seen.iter().find_map(|event| match event {
-            RunEvent::RunEnd {
-                run: ended, stop, ..
-            } if ended == run => Some(stop.clone()),
-            _ => None,
-        })
-    };
-    while ended(&seen, &main).is_none() || ended(&seen, &child).is_none() {
-        seen.extend(until_end(&mut events));
-    }
-    assert_eq!(ended(&seen, &child), Some(StopReason::Cancelled));
-    assert_eq!(ended(&seen, &main), Some(StopReason::Stop), "main goes on");
-    wait_until_done(&host, &main);
-    // The person stopped it: nothing lands, and heiko starts no turn.
-    let report = host
-        .block_on(host.sub_agent_ended(&child, Vec::new()))
-        .unwrap();
-    assert!(report.landed.is_empty(), "{report:?}");
-    assert!(report.resolve.is_none(), "{report:?}");
-    main_llm.assert_exhausted();
-}
-
-/// Answers a sub-agent's requests from `child`, every other from
-/// `main`: a sub-agent nobody waits for runs beside main, so one script
-/// cannot say whose request comes next.
-#[derive(Clone)]
-pub(crate) struct Routed {
-    pub(crate) main: ScriptedModel,
-    pub(crate) child: ScriptedModel,
-}
-
-impl heiko_ai::llm::Llm for Routed {
-    fn open(
-        &self,
-        settings: heiko_ai::responses::request::Settings,
-    ) -> futures_util::future::BoxFuture<
-        'static,
-        Result<Box<dyn heiko_ai::llm::LlmSession>, heiko_ai::llm::LlmError>,
-    > {
-        use futures_util::FutureExt as _;
-        let main = self.main.open(settings.clone());
-        let child = self.child.open(settings);
-        async move {
-            Ok(Box::new(RoutedSession {
-                main: main.await?,
-                child: child.await?,
-            }) as Box<dyn heiko_ai::llm::LlmSession>)
-        }
-        .boxed()
-    }
-}
-
-struct RoutedSession {
-    main: Box<dyn heiko_ai::llm::LlmSession>,
-    child: Box<dyn heiko_ai::llm::LlmSession>,
-}
-
-impl heiko_ai::llm::LlmSession for RoutedSession {
-    fn settings(&self) -> &heiko_ai::responses::request::Settings {
-        self.main.settings()
-    }
-
-    fn set_reasoning(
-        &mut self,
-        effort: Option<heiko_ai::responses::request::ReasoningEffort>,
-    ) {
-        self.main.set_reasoning(effort);
-        self.child.set_reasoning(effort);
-    }
-
-    fn respond(
-        &mut self,
-        transcript: &[heiko_ai::message::Message],
-        timestamp: heiko_ai::message::Timestamp,
-    ) -> heiko_ai::llm::EventStream {
-        // A sub-agent's transcript says which call it runs.
-        let sub_agent = format!("{transcript:?}")
-            .contains("You are a sub-agent this call started");
-        let session = if sub_agent {
-            &mut self.child
-        } else {
-            &mut self.main
-        };
-        session.respond(transcript, timestamp)
-    }
-}
-
-/// A sub-agent nobody waits for (ADR 0026): main's turn ends at once,
-/// the sub-agent works on, and once it ends, its work lands on main
-/// through main's queue, and heiko's turn on main reports what it said
-/// and what landed.
-#[test]
-fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "write c.txt" })),
-            )
-        })
-        .turn(|t| t.text("it works on c.txt"))
-        // heiko's turn with the report.
-        .turn(|t| t.text("c.txt is in"));
-    let child_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "c.txt", "content": "c\n" }),
-            )
-            .tool_call("codemode", vcs_commit("feat: add c.txt"))
-        })
-        .turn(|t| t.text("wrote c.txt"));
-    let runtime = runtime();
-    // On disk, so the test reads the queue's records back itself.
-    let db = tempfile::tempdir().unwrap();
-    let store = runtime
-        .block_on(heiko_store_sqlite::open(db.path().join("runs.db")))
-        .unwrap();
-    let agent = Agent::new(Routed {
-        main: main_llm.clone(),
-        child: child_llm.clone(),
-    })
-    .name("coder");
-    let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
-    let main = top_level(&host, "hand c.txt off");
-    // Both end: main without waiting, the sub-agent once it is done.
-    let mut ended = Vec::new();
-    while ended.len() < 2 {
-        for event in until_end(&mut events) {
-            if let RunEvent::RunEnd { run, stop, .. } = event {
-                assert_eq!(stop, StopReason::Stop, "{run}");
-                ended.push(run);
-            }
-        }
-    }
-    wait_until_done(&host, &main);
-    let child = ended.into_iter().find(|run| *run != main).unwrap();
-    assert!(host.is_sub_agent(&child));
-    let dir = host.block_on(host.workspace(&main)).unwrap();
-    // The coordinator hears both end, in either order: main's turn
-    // ended, then the sub-agent's work lands on main, idle.
-    let before = host.block_on(host.main_turn_ended(&main)).unwrap();
-    assert!(before.landed.is_empty(), "nothing waited yet");
-    let report = host
-        .block_on(host.sub_agent_ended(&child, Vec::new()))
-        .unwrap();
-    assert_eq!(report.landed.len(), 1, "{report:?}");
-    assert_eq!(report.landed[0].0, child);
-    assert_eq!(
-        std::fs::read_to_string(dir.join(REPO).join("c.txt")).unwrap(),
-        "c\n"
-    );
-    assert!(report.queue.is_empty(), "{:?}", report.queue);
-    // From history, the sub-agent's chat comes back under main.
-    let history = host.block_on(host.history()).unwrap();
-    let main_view = history.iter().find(|view| view.id == main).unwrap();
-    assert!(main_view.children.iter().any(|kid| kid.id == child));
-    let child_view = history.iter().find(|view| view.id == child).unwrap();
-    assert_eq!(
-        child_view.origin,
-        Origin::SubAgent {
-            parent: main.clone()
-        }
-    );
-    // It joined the queue with the change it brings, not none.
-    let queued = tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let store = heiko_store_sqlite::open(db.path().join("runs.db"))
-            .await
-            .unwrap();
-        store
-            .plugin_entries(&main.0, heiko_ui::host::QUEUE_PLUGIN)
-            .await
-            .unwrap()
-    });
-    let joined = queued
-        .iter()
-        .find(|(_, body)| body.contains("\"queued\""))
-        .expect("it queued");
-    assert!(joined.1.contains("\"changes\":1"), "{}", joined.1);
-    let prompt = report.resolve.expect("heiko's turn reports it");
-    assert!(prompt.contains("wrote c.txt"), "{prompt}");
-    assert!(
-        prompt.contains("Its 1 change landed on top of yours."),
-        "{prompt}"
-    );
-    // The sub-agent is closed, landed on main: only main's workspace and
-    // head are left.
-    let main_workspace = dir.file_name().unwrap().to_str().unwrap().to_owned();
-    assert_eq!(checkout.blocking().workspaces().unwrap(), [main_workspace]);
-    assert_eq!(
-        checkout.blocking().run_heads().unwrap(),
-        [heiko_vcs::Head::Run(main.clone()).to_string()]
-    );
-    assert!(checkout.blocking().bookmarks("heiko/").unwrap().is_empty());
-    assert!(matches!(
-        host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_state::view::Ending::Landed { .. })
-    ));
-    // heiko's turn reports it to main.
-    host.block_on(host.start_resolving(&main, &prompt)).unwrap();
-    finish_run(&host, &mut events, &main);
-    let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
-    assert!(asked.contains("wrote c.txt"), "{asked}");
-    main_llm.assert_exhausted();
-    child_llm.assert_exhausted();
-}
-
-/// A main chat that hands "write c.txt" to a sub-agent nobody waits
-/// for, with `main_llm` and the sub-agent's model, both ended: the host,
-/// its events, main, the sub-agent, and the directories that must
-/// outlive the host.
-fn detached_sub_agent(
-    main_llm: &ScriptedModel,
-    child_llm: &ScriptedModel,
-) -> (
-    Host,
-    UnboundedReceiver<RunEvent>,
-    heiko_agent::tool::RunId,
-    heiko_agent::tool::RunId,
-    [tempfile::TempDir; 2],
-) {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-    let runtime = runtime();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let agent = Agent::new(Routed {
-        main: main_llm.clone(),
-        child: child_llm.clone(),
-    })
-    .name("coder");
-    let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout));
-    let main = top_level(&host, "hand c.txt off");
-    let mut ended = Vec::new();
-    while ended.len() < 2 {
-        for event in until_end(&mut events) {
-            if let RunEvent::RunEnd { run, .. } = event {
-                ended.push(run);
-            }
-        }
-    }
-    wait_until_done(&host, &main);
-    let child = ended.into_iter().find(|run| *run != main).unwrap();
-    assert!(host.is_sub_agent(&child));
-    (host, events, main, child, [src, repos])
-}
-
-/// The two turns of a main chat that hands "write c.txt" off and goes
-/// on, and the two of a sub-agent that writes and commits it.
-fn hand_off() -> (ScriptedModel, ScriptedModel) {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "write c.txt" })),
-            )
-        })
-        .turn(|t| t.text("it works on c.txt"));
-    let child_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "c.txt", "content": "c\n" }),
-            )
-            .tool_call("codemode", vcs_commit("feat: add c.txt"))
-        })
-        .turn(|t| t.text("wrote c.txt"));
-    (main_llm, child_llm)
-}
-
-/// A sub-agent spawned not to land is reported and never lands: main
-/// has none of its work, the report names its change for main to read
-/// and take files from, and it is recorded as dropped, so heiko's next
-/// start sweeps what it kept.
-#[test]
-fn a_sub_agent_not_to_land_is_reported_and_kept_off_main() {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(
-                    serde_json::json!({ "task": "write c.txt", "land": false }),
-                ),
-            )
-        })
-        .turn(|t| t.text("it works on c.txt"));
-    let (_, child_llm) = hand_off();
-    let (host, _events, main, child, _dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-    host.block_on(host.main_turn_ended(&main)).unwrap();
-    let report = host
-        .block_on(host.sub_agent_ended(&child, Vec::new()))
-        .unwrap();
-    assert!(report.landed.is_empty(), "{report:?}");
-    assert!(report.queue.is_empty(), "{:?}", report.queue);
-    let dir = host.block_on(host.workspace(&main)).unwrap();
-    assert!(!dir.join("c.txt").exists());
-    let prompt = report.resolve.expect("heiko's turn reports it");
-    assert!(prompt.contains("wrote c.txt"), "{prompt}");
-    assert!(
-        prompt.contains("was kept beside yours, not landed"),
-        "{prompt}"
-    );
-    assert!(matches!(
-        host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_state::view::Ending::Dropped)
-    ));
-}
-
-/// What the person wrote to a sub-agent that it ended before reading is
-/// not lost: main's report turn quotes it, as main's to act on now.
-#[test]
-fn what_a_sub_agent_never_read_goes_to_main_with_its_report() {
-    let (main_llm, child_llm) = hand_off();
-    let (host, _events, main, child, _dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-    host.block_on(host.main_turn_ended(&main)).unwrap();
-    let report = host
-        .block_on(host.sub_agent_ended(
-            &child,
-            vec!["also add d.txt".into(), "two\nlines".into()],
-        ))
-        .unwrap();
-    assert_eq!(report.landed.len(), 1, "{report:?}");
-    let prompt = report.resolve.expect("heiko's turn reports it");
-    assert!(prompt.contains("wrote c.txt"), "{prompt}");
-    assert!(
-        prompt.contains(
-            "The person also wrote to it after its last turn, so it never \
-             read this. Its work is yours now: take it as written to you.\n\n\
-             > also add d.txt\n\n> two\n> lines"
-        ),
-        "{prompt}"
-    );
-    // Nothing unread, nothing more said.
-    let (main_llm, child_llm) = hand_off();
-    let (host, _events, main, child, _dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-    host.block_on(host.main_turn_ended(&main)).unwrap();
-    let report = host
-        .block_on(host.sub_agent_ended(&child, Vec::new()))
-        .unwrap();
-    assert!(!report.resolve.unwrap().contains("also wrote to it"));
-}
-
-/// A message for a sub-agent that ended, and has not landed yet, goes
-/// to main rather than starting the sub-agent again (ADR 0026): with
-/// main idle, as the text of a turn on it; with main going, into its
-/// turn, which reads it.
-#[test]
-fn a_message_for_a_sub_agent_that_ended_goes_to_main() {
-    let (main_llm, child_llm) = hand_off();
-    let main_llm = main_llm
-        // Main goes on, slowly, so the next message finds it going.
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                common::script_call(
-                    "read",
-                    &serde_json::json!({ "path": "README.md" }),
-                ),
-            )
-            .delay(Duration::from_millis(500))
-        })
-        .turn(|t| t.text("on it"));
-    let (host, mut events, main, child, _dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-    let delivery = host.block_on(host.steer(&child, "and d.txt")).unwrap();
-    let Delivery::ToCaller {
-        caller: to,
-        text,
-        steered: false,
-    } = delivery
-    else {
-        panic!("{delivery:?}")
-    };
-    assert_eq!(to, main);
-    assert!(text.contains("after its last turn"), "{text}");
-    assert!(text.ends_with("\n\n> and d.txt"), "{text}");
-    assert!(!host.is_running(&child), "the sub-agent did not go on");
-    // Main going: the message joins its turn.
-    host.block_on(host.resume(&main, "go on", &ModelChoice::default()))
-        .unwrap();
-    let delivery = host.block_on(host.steer(&child, "and e.txt")).unwrap();
-    let Delivery::ToCaller {
-        caller: to,
-        text,
-        steered: true,
-    } = delivery
-    else {
-        panic!("{delivery:?}")
-    };
-    assert_eq!(to, main);
-    assert!(text.ends_with("\n\n> and e.txt"), "{text}");
-    finish_run(&host, &mut events, &main);
-    let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
-    assert!(asked.contains("> and e.txt"), "{asked}");
-    main_llm.assert_exhausted();
-    child_llm.assert_exhausted();
-}
-
-/// A sub-agent nobody waits for that changes no files still lands: its
-/// answer reaches main, with a note that it changed nothing, and it
-/// closes like one that brought changes.
-#[test]
-fn a_sub_agent_that_changes_nothing_is_reported_with_its_answer() {
-    changes_nothing_and_is_reported(false);
-}
-
-/// The same with no head left, as when no turn of it ended with a
-/// snapshot: it lands from its working copy.
-#[test]
-fn a_sub_agent_without_a_head_is_reported_with_its_answer() {
-    changes_nothing_and_is_reported(true);
-}
-
-fn changes_nothing_and_is_reported(without_head: bool) {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(
-                    serde_json::json!({ "task": "what does README.md say?" }),
-                ),
-            )
-        })
-        .turn(|t| t.text("it reads README.md"))
-        // heiko's turn with the report.
-        .turn(|t| t.text("README.md says hello"));
-    let child_llm =
-        ScriptedModel::new().turn(|t| t.text("README.md says hello"));
-    let (host, mut events, main, child, dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-    if without_head {
-        let checkout = heiko_vcs::CheckoutRepo::open(
-            dirs[1].path().join("p"),
-            Identity::default(),
-        )
-        .unwrap();
-        let head = heiko_vcs::Head::Run(child.clone());
-        checkout.remove_head(&head).unwrap();
-        assert_eq!(checkout.head(&head).unwrap(), None);
-    }
-    host.block_on(host.main_turn_ended(&main)).unwrap();
-    let report = host
-        .block_on(host.sub_agent_ended(&child, Vec::new()))
-        .unwrap();
-    assert!(report.failed.is_empty(), "{report:?}");
-    assert_eq!(report.landed.len(), 1, "{report:?}");
-    assert!(report.landed[0].1.changes.is_empty(), "{report:?}");
-    assert!(matches!(
-        host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_state::view::Ending::Landed { .. })
-    ));
-    let prompt = report.resolve.expect("heiko's turn reports it");
-    assert!(prompt.contains("README.md says hello"), "{prompt}");
-    assert!(prompt.contains("[It changed no files.]"), "{prompt}");
-    host.block_on(host.start_resolving(&main, &prompt)).unwrap();
-    finish_run(&host, &mut events, &main);
-    let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
-    assert!(asked.contains("[It changed no files.]"), "{asked}");
-    main_llm.assert_exhausted();
-    child_llm.assert_exhausted();
-}
-
-/// Plugins that finish a run slowly, as one that asks a model does: its
-/// end went by, and main is still not done for longer than any wait.
-struct SlowFinish(Duration);
-
-#[async_trait::async_trait]
-impl heiko_agent::plugin::Plugin for SlowFinish {
-    fn name(&self) -> &str {
-        "slow-finish"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut heiko_agent::plugin::RunPlan,
-        _ctx: &heiko_agent::plugin::PluginCtx,
-    ) -> Result<
-        Box<dyn heiko_agent::plugin::PluginRun>,
-        heiko_agent::plugin::PluginError,
-    > {
-        Ok(Box::new(SlowFinishRun(self.0)))
-    }
-}
-
-struct SlowFinishRun(Duration);
-
-#[async_trait::async_trait]
-impl heiko_agent::plugin::PluginRun for SlowFinishRun {
-    async fn finish(
-        &mut self,
-        run: &heiko_agent::plugin::FinishedRun<'_>,
-        _ctx: &heiko_agent::plugin::PluginCtx,
-    ) {
-        // Only heiko's turn reporting a sub-agent is slow.
-        if format!("{:?}", run.transcript).contains("your sub-agents came back")
-        {
-            tokio::time::sleep(self.0).await;
-        }
-    }
-}
-
-/// heiko's turn reporting a sub-agent ends, but its plugins take their
-/// time finishing it: what waited meanwhile still lands, and is reported,
-/// after it.
-#[test]
-fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "read one" })),
-            )
-            .tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "read two" })),
-            )
-        })
-        .turn(|t| t.text("they read"))
-        // heiko's turns with the reports.
-        .turn(|t| t.text("first is in"))
-        .turn(|t| t.text("second is in"));
-    let child_llm = ScriptedModel::new()
-        .turn(|t| t.text("answer one"))
-        .turn(|t| t.text("answer two"));
-    let runtime = runtime();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let agent = Agent::new(Routed {
-        main: main_llm.clone(),
-        child: child_llm.clone(),
-    })
-    .plugin(SlowFinish(Duration::from_secs(7)))
-    .name("coder");
-    let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout));
-    let main = top_level(&host, "read both");
-    let mut ended = Vec::new();
-    while ended.len() < 3 {
-        for event in until_end(&mut events) {
-            if let RunEvent::RunEnd { run, .. } = event {
-                ended.push(run);
-            }
-        }
-    }
-    wait_until_done(&host, &main);
-    let children: Vec<_> =
-        ended.into_iter().filter(|run| *run != main).collect();
-    assert_eq!(children.len(), 2);
-    host.block_on(host.main_turn_ended(&main)).unwrap();
-    let first = host
-        .block_on(host.sub_agent_ended(&children[0], Vec::new()))
-        .unwrap();
-    let prompt = first.resolve.expect("heiko's turn reports the first");
-    assert!(
-        prompt.contains("[sub-agent] model ") && prompt.contains(" out tokens"),
-        "expected token/turn receipt in sub-agent report: {prompt}"
-    );
-    assert!(!prompt.contains('$'), "{prompt}");
-    let second = host
-        .block_on(host.sub_agent_ended(&children[1], Vec::new()))
-        .unwrap();
-    assert_eq!(second.queue.len(), 1, "{second:?}");
-    host.block_on(host.start_resolving(&main, &prompt)).unwrap();
-    until_end(&mut events);
-    // Its end went by; its plugins are still finishing it.
-    let after = host.block_on(host.main_turn_ended(&main)).unwrap();
-    assert!(after.queue.is_empty(), "{after:?}");
-    assert!(after.resolve.is_some(), "the second is reported: {after:?}");
-}
-
-/// A sub-agent that fails still comes back from history, under the run
-/// that called it, with how it ended.
-#[test]
-fn a_failed_sub_agent_comes_back_from_history() {
-    let (main_llm, _) = hand_off();
-    let child_llm = ScriptedModel::new().turn(|t| t.dropped());
-    let (host, _events, main, _child, _dirs) =
-        detached_sub_agent(&main_llm, &child_llm);
-
-    let history = host.block_on(host.history()).unwrap();
-    let main_view = history.iter().find(|view| view.id == main).unwrap();
-    let child = main_view
-        .children
-        .iter()
-        .find(|child| child.kind == heiko_ui_state::view::ChildKind::SubAgent)
-        .expect("the sub-agent under its parent");
-    let view = history.iter().find(|view| view.id == child.id).unwrap();
-    assert_eq!(
-        view.origin,
-        Origin::SubAgent {
-            parent: main.clone()
-        }
-    );
-    assert_eq!(view.title, "write c.txt");
-    assert!(
-        matches!(&view.status, RunStatus::Finished(StopReason::Error(_))),
-        "{:?}",
-        view.status
-    );
 }
 
 #[test]
@@ -1830,7 +846,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     finish_run(&host, &mut events, &chat.id);
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
 
-    // The chat goes on on another model, without a fork.
+    // The same session continues on another model.
     let other = ModelChoice::new("gpt-6-sol", Effort::Auto);
     host.block_on(host.resume(&chat.id, "now b.txt", &other))
         .unwrap();
@@ -2038,12 +1054,9 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     }
 }
 
-/// A done chat is not necessarily finalized: an unusable commit-message
-/// answer must not let manual landing delete its remaining edits.
 #[test]
-fn landing_keeps_a_chat_whose_final_commit_failed() {
+fn workspace_survives_an_unusable_final_commit_message() {
     let llm = ScriptedModel::new()
-        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: committed")))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
@@ -2051,28 +1064,12 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
         .turn(|t| t.text("still done"))
         .turn(|t| t.text(""));
     let (host, mut events) = host(llm.clone());
-    let main = top_level(&host, "start");
-    finish_run(&host, &mut events, &main);
     let chat = host
-        .block_on(host.fork(
-            &main,
-            None,
-            "write both files",
-            &ModelChoice::default(),
-        ))
+        .block_on(host.start("write both files", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &chat.id);
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
     let checkout = common::checkout(&host, REPO);
-    let trunk = checkout.blocking().trunk().unwrap();
-    for action in [
-        host.block_on(host.preview_landing(&chat.id)),
-        host.block_on(host.land(&chat.id)),
-    ] {
-        let error = action.unwrap_err().to_string();
-        assert!(error.contains("workspace is retained"), "{error}");
-    }
-    assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
     assert_eq!(
         std::fs::read(dir.join(REPO).join("pending.txt")).unwrap(),
         b"pending\n"
@@ -2090,47 +1087,6 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     );
     llm.assert_exhausted();
 }
-
-/// Runs nest one level: the main chat can spawn sub-agents, and a chat
-/// under it, which could only nest a sub-agent under itself, has the
-/// tool only so its tools match main's: a call is refused, saying why.
-#[test]
-fn only_the_main_chat_spawns() {
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("main"))
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "nest" })),
-            )
-        })
-        .turn(|t| t.text("chat"));
-    let (host, mut events) = host(llm.clone());
-    let main = top_level(&host, "hello main");
-    finish_run(&host, &mut events, &main);
-    let chat = host
-        .block_on(host.start("hello chat", &ModelChoice::default(), REPO))
-        .unwrap();
-    finish_run(&host, &mut events, &chat.id);
-    // Under ADR 0076 any non-sub-agent run (Root or Fork) can spawn
-    // sub-agents; the spawn succeeds instead of being refused.
-    let requests = llm.requests();
-    assert!(requests.len() >= 3, "sub-agent ran");
-    let result = requests
-        .iter()
-        .flat_map(|r| r.transcript.iter())
-        .find_map(|message| match message {
-            heiko_ai::message::Message::ToolResult(result)
-                if result.tool_name == "codemode" =>
-            {
-                Some(result.clone())
-            }
-            _ => None,
-        })
-        .expect("the spawn call's result");
-    assert!(!result.is_error, "{:?}", result.content);
-}
-
 /// A CLI named `name` in `dir` that answers `--version`.
 #[cfg(unix)]
 fn fake_cli(dir: &Path, name: &str) {
@@ -2357,334 +1313,17 @@ fn a_run_reads_the_repository_s_agents_file() {
     assert!(!asked[4].contains("make check"), "{}", asked[4]);
 }
 
-/// A fork can land and go on (ADR 0034): its work joins its parent, and
-/// it keeps its workspace and head and takes messages as before; its
-/// next landing brings only what it did since. Each landing's card is in
-/// the parent and in the fork, and none ends it. A landing heiko closed in the
-/// middle of is finished at start without closing the chat, once.
-#[test]
-fn a_chat_lands_and_goes_on() {
-    use heiko_ui::host::LandingStep;
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
-        .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
-        .turn(|t| t.text("wrote b"))
-        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
-        .turn(|t| t.text("wrote c"));
-    let src = tempfile::tempdir().unwrap();
-    let (host, mut events) = host_on(llm.clone(), src.path());
-    let checkout = common::checkout(&host, REPO);
-    let main = top_level(&host, "main");
-    finish_run(&host, &mut events, &main);
-    let chat = host
-        .block_on(host.fork(&main, None, "write a", &ModelChoice::default()))
-        .unwrap()
-        .id;
-    finish_run(&host, &mut events, &chat);
-    let main_head = || {
-        checkout
-            .blocking()
-            .head(&heiko_vcs::Head::Run(main.clone()))
-            .unwrap()
-            .expect("main's head")
-    };
-    let on_main = |file: &str| {
-        let checkout = checkout.blocking();
-        checkout
-            .files_under(&main_head(), "")
-            .unwrap()
-            .iter()
-            .any(|(path, _)| path == file)
-    };
-    let mut go_on = |prompt: &str| {
-        host.block_on(host.resume(&chat, prompt, &ModelChoice::default()))
-            .unwrap();
-        finish_run(&host, &mut events, &chat);
-    };
-
-    // No plugin lets a chat here land by itself.
-    assert_eq!(host.block_on(host.land_itself(&chat)).unwrap(), None);
-
-    let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
-    assert_eq!(landed.changes.len(), 1);
-    assert_eq!(main_head(), landed.head);
-    assert!(on_main("a.txt"));
-    // It goes on: no ending, its head and workspace stay.
-    let head = heiko_vcs::Head::Run(chat.clone());
-    assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
-    assert!(checkout.blocking().head(&head).unwrap().is_some());
-    let dir = host.block_on(host.workspace(&chat)).unwrap();
-    assert!(dir.join(REPO).join("a.txt").exists());
-
-    // Its next turn works on top of main, and lands only what is new.
-    go_on("and b");
-    assert!(
-        dir.join(REPO).join("a.txt").exists()
-            && dir.join(REPO).join("b.txt").exists()
-    );
-    let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
-    assert_eq!(landed.changes.len(), 1, "only b");
-    assert!(on_main("b.txt"));
-    assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
-
-    // Cut off after its restack, the landing finishes at start, and the
-    // chat still goes on; a second start has nothing to finish.
-    go_on("and c");
-    host.cut_landing_after(Some(LandingStep::Restack));
-    assert!(host.block_on(host.land_and_go_on(&chat)).is_err());
-    host.cut_landing_after(None);
-    let finished = host.block_on(host.finish_landings()).unwrap();
-    assert_eq!(finished.len(), 1);
-    assert!(finished[0].kept && finished[0].recovered);
-    assert!(on_main("c.txt"));
-    assert!(host.block_on(host.finish_landings()).unwrap().is_empty());
-    assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
-    assert!(checkout.blocking().head(&head).unwrap().is_some());
-
-    // From history, main and the chat each show the three landings, and
-    // the chat has not ended.
-    let history = host.block_on(host.history()).unwrap();
-    let kept = |run: &heiko_agent::tool::RunId| -> usize {
-        history
-            .iter()
-            .find(|view| view.id == *run)
-            .unwrap()
-            .items
-            .iter()
-            .filter(|item| matches!(item, Item::Landed(card) if card.kept))
-            .count()
-    };
-    assert_eq!(kept(&main), 3);
-    assert_eq!(kept(&chat), 3);
-    let view = history.iter().find(|view| view.id == chat).unwrap();
-    assert_eq!(view.ending, None);
-}
-
-/// A chat that landed or was dropped takes no more messages: the host
-/// refuses to resume or steer it, saying why, and makes it no new
-/// workspace or head, that nothing would land. History still
-/// loads both, with how they ended.
-#[test]
-fn a_landed_or_dropped_chat_takes_no_more_messages() {
-    use heiko_ui_state::view::Ending;
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
-        .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
-        .turn(|t| t.text("wrote b"));
-    let src = tempfile::tempdir().unwrap();
-    let (host, mut events) = host_on(llm.clone(), src.path());
-    let checkout = common::checkout(&host, REPO);
-    let main = top_level(&host, "main");
-    finish_run(&host, &mut events, &main);
-    let mut chat = |prompt: &str| {
-        let view = host
-            .block_on(host.fork(&main, None, prompt, &ModelChoice::default()))
-            .unwrap();
-        finish_run(&host, &mut events, &view.id);
-        view.id
-    };
-    let landed = chat("write a");
-    let dropped = chat("write b");
-    host.block_on(host.land(&landed)).unwrap();
-    host.block_on(host.drop_child(&dropped)).unwrap();
-    assert_eq!(
-        host.block_on(host.ending_of(&landed)).unwrap(),
-        Some(Ending::Landed {
-            on: main.clone(),
-            changes: 1
-        })
-    );
-    assert_eq!(
-        host.block_on(host.ending_of(&dropped)).unwrap(),
-        Some(Ending::Dropped)
-    );
-
-    let workspaces = checkout.blocking().workspaces().unwrap();
-    for (run, why) in [(&landed, "landed on main"), (&dropped, "was dropped")] {
-        let refused = host
-            .block_on(host.resume(
-                run,
-                "one more thing",
-                &ModelChoice::default(),
-            ))
-            .unwrap_err()
-            .to_string();
-        assert!(refused.contains(why), "{refused}");
-        assert!(refused.contains("no longer takes messages"), "{refused}");
-        let refused = host
-            .block_on(host.steer(run, "one more thing"))
-            .unwrap_err()
-            .to_string();
-        assert!(refused.contains(why), "{refused}");
-        assert!(!host.is_running(run));
-        assert_eq!(
-            checkout
-                .blocking()
-                .head(&heiko_vcs::Head::Run(run.clone()))
-                .unwrap(),
-            None
-        );
-        // A dropped chat cannot land, nor a landed one be dropped.
-        assert!(host.block_on(host.land(run)).is_err());
-    }
-    assert!(host.block_on(host.drop_child(&landed)).is_err());
-    assert_eq!(
-        checkout.blocking().workspaces().unwrap(),
-        workspaces,
-        "none made"
-    );
-    llm.assert_exhausted();
-
-    let history = host.block_on(host.history()).unwrap();
-    let ending = |run: &heiko_agent::tool::RunId| {
-        history
-            .iter()
-            .find(|view| view.id == *run)
-            .expect("in history")
-            .ending
-            .clone()
-    };
-    assert_eq!(
-        ending(&landed),
-        Some(Ending::Landed {
-            on: main.clone(),
-            changes: 1
-        })
-    );
-    assert_eq!(ending(&dropped), Some(Ending::Dropped));
-    assert_eq!(ending(&main), None);
-}
-
-/// Main, a chat and a sub-agent of one repository send byte-identical
-/// instructions and tools, in the same order, so each can read the
-/// others' prompt cache: `spawn` and `vcs_land` are on every run, and
-/// say why where they do not apply. Kind-specific guidance goes in the
-/// first message instead.
-#[test]
-fn main_chats_and_sub_agents_send_the_same_prefix() {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "look around" })),
-            )
-        })
-        .turn(|t| t.text("main done"))
-        .turn(|t| t.text("chat done"));
-    let child_llm = ScriptedModel::new().turn(|t| t.text("looked"));
-    let (host, mut events) = routed_host(&main_llm, &child_llm);
-    let main = top_level(&host, "hand something off");
-    let mut ended = 0;
-    while ended < 2 {
-        ended += until_end(&mut events)
-            .iter()
-            .filter(|event| matches!(event, RunEvent::RunEnd { .. }))
-            .count();
-    }
-    wait_until_done(&host, &main);
-    let chat = host
-        .block_on(host.start("hello chat", &ModelChoice::default(), REPO))
-        .unwrap();
-    finish_run(&host, &mut events, &chat.id);
-
-    let requests = main_llm.requests();
-    assert_eq!(requests.len(), 3);
-    let sub_agents = child_llm.requests();
-    assert_eq!(sub_agents.len(), 1);
-    let (main, sub_agent, chat) = (&requests[0], &sub_agents[0], &requests[2]);
-    let names = |request: &heiko_testing::scripted::Request| -> Vec<String> {
-        request
-            .settings
-            .tools
-            .iter()
-            .map(|t| t.name.clone())
-            .collect()
-    };
-    // `spawn` goes through codemode: the catalog names it.
-    assert!(!names(main).iter().any(|name| name == "spawn"));
-    assert!(names(main).iter().any(|name| name == "edit"));
-    assert!(names(main).iter().any(|name| name == "write"));
-    assert!(names(main).iter().any(|name| name == "codemode"));
-    assert!(!names(main).iter().any(|name| name == "wait"));
-    assert!(!names(main).iter().any(|name| name == "vcs_land"));
-    let first = |request: &heiko_testing::scripted::Request| {
-        format!("{:?}", request.transcript.first())
-    };
-    // The first message without the prompt, which is each run's own.
-    let catalog = |request: &heiko_testing::scripted::Request| {
-        let first = first(request);
-        let (_, catalog) = first.split_once("```luau").expect("a catalog");
-        catalog.split_once("```").expect("its end").0.to_owned()
-    };
-    assert!(
-        first(main).contains("vcs_land"),
-        "main's codemode catalog should mention vcs_land"
-    );
-    assert!(first(main).contains("spawn"));
-    // What the prompt calls top-level only is declared to the model.
-    let tools = &main.settings.tools;
-    let codemode = tools.iter().find(|tool| tool.name == "codemode").unwrap();
-    let listed = codemode
-        .description
-        .lines()
-        .find(|line| line.contains("are top-level only"))
-        .unwrap();
-    let (listed, _) = listed.split_once(" are ").unwrap();
-    for name in listed.split('`').skip(1).step_by(2) {
-        assert!(names(main).iter().any(|tool| tool == name), "{name}");
-    }
-    for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
-        assert_eq!(names(other), names(main), "{kind}'s tool order");
-        assert_eq!(other.settings.tools, main.settings.tools, "{kind}'s tools");
-        assert!(
-            first(other).contains("vcs_land"),
-            "{kind}'s codemode catalog"
-        );
-        assert_eq!(catalog(other), catalog(main), "{kind}'s catalog text");
-        assert_eq!(
-            other.settings.instructions, main.settings.instructions,
-            "{kind}'s instructions"
-        );
-    }
-}
-
 #[test]
 fn fast_tier_runs_keep_direct_read_and_search_tools() {
-    let main_llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                spawn(serde_json::json!({ "task": "quick check" })),
-            )
-        })
-        .turn(|t| t.text("fast done"));
-    let child_llm = ScriptedModel::new().turn(|t| t.text("child done"));
-    let (host, mut events) = routed_host(&main_llm, &child_llm);
+    let main_llm = ScriptedModel::new().turn(|t| t.text("done"));
+    let (host, mut events) = host(main_llm.clone());
     let fast_choice =
         ModelChoice::new("gpt-6.2-luna", heiko_ui_state::models::Effort::Auto);
     let started = host
         .block_on(host.start("inspect files", &fast_choice, REPO))
         .unwrap();
-    let mut ended = 0;
-    while ended < 2 {
-        ended += until_end(&mut events)
-            .iter()
-            .filter(|event| matches!(event, RunEvent::RunEnd { .. }))
-            .count();
-    }
-    wait_until_done(&host, &started.id);
-
+    finish_run(&host, &mut events, &started.id);
     let main = &main_llm.requests()[0];
-    let sub_agent = &child_llm.requests()[0];
     let names = |request: &heiko_testing::scripted::Request| -> Vec<String> {
         request
             .settings
@@ -2701,16 +1340,22 @@ fn fast_tier_runs_keep_direct_read_and_search_tools() {
             names(main)
         );
     }
-    assert!(!names(main).iter().any(|name| name == "exec_command"));
-    assert!(!names(main).iter().any(|name| name == "vcs_land"));
-    assert_eq!(sub_agent.settings.tools, main.settings.tools);
+    for removed in [
+        "exec_command",
+        "vcs_land",
+        "spawn",
+        "await_subagents",
+        "subagent_poll",
+        "subagent_steer",
+        "intercom",
+    ] {
+        assert!(
+            !names(main).iter().any(|name| name == removed),
+            "{removed} should not be offered"
+        );
+    }
 }
 
-/// Over OpenAI's transport, against a fake whose prompt cache lives on
-/// the connection: a main chat resumed within the idle window goes back
-/// to its connection and reads its whole prefix; a chat forked from it
-/// takes that connection for its first request and reads main's prefix;
-/// and main, resumed again, takes back the connection it served.
 #[test]
 fn conversations_go_back_to_their_connections() {
     use heiko_ai::{client::OpenAi, ws::proto::pool::Limits};
@@ -2740,7 +1385,7 @@ fn conversations_go_back_to_their_connections() {
         .unwrap();
     finish_run(&host, &mut events, &main);
     let chat = host
-        .block_on(host.fork(&main, None, "a chat", &ModelChoice::default()))
+        .block_on(host.start("a chat", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &chat.id);
     host.block_on(host.resume(
@@ -2762,14 +1407,10 @@ fn conversations_go_back_to_their_connections() {
     assert_eq!(received[1].connection, received[0].connection);
     assert!(received[1].body.get("previous_response_id").is_some());
     assert!(received[1].cached_tokens >= received[0].input_tokens);
-    // The chat's first request: main's connection and main's prefix.
-    assert_eq!(received[2].connection, received[0].connection);
-    assert!(received[2].cached_tokens >= received[1].input_tokens);
-    // Main again: the connection it served before the chat took it.
     assert_eq!(received[3].connection, received[0].connection);
-    let stats = host.block_on(client.stats()).unwrap();
-    assert_eq!(stats.connections_opened, 1);
-    assert_eq!(stats.handoffs, 1);
+    assert!(received[2].body.get("previous_response_id").is_none());
+    assert!(!received[2].body["input"].to_string().contains("and again"));
+    assert!(received[3].cached_tokens >= received[1].input_tokens);
 }
 
 /// Unless the person turned it off, memory saves what each run taught as

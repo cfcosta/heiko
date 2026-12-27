@@ -10,7 +10,7 @@
 //! added from the person's folders: the VCS (`heiko.vcs`'s plugin) makes
 //! each a checkout under `$XDG_DATA_HOME/heiko/v2/repos`, and
 //! each run gets a workspace there from the VCS ([`RunWorkspace`]) with
-//! a commit per turn, so a fork starts from a turn's conversation and code. The
+//! a commit per turn. The
 //! repositories heiko lists, and which the sidebar shows open, are kept in
 //! `projects.json`; each run records its repository ([`RunTag`]), so past
 //! runs come back from the store under theirs.
@@ -24,7 +24,7 @@ use std::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use heiko_agent::{
-    agent::{Agent, Checkpoint, Input, Prompt, RunControl},
+    agent::{Agent, Input, Prompt, RunControl},
     error::PluginError,
     event::{RunEvent, StopReason},
     limits::Limits,
@@ -33,19 +33,6 @@ use heiko_agent::{
 };
 use heiko_ai::{message::Message, model::find};
 use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
-use heiko_sub_agents::{
-    AwaitSubAgents,
-    ChildAgent,
-    ChildModel,
-    IntercomTool,
-    PollSubAgents,
-    RefusingTool,
-    ResumeSubAgent,
-    Spawn,
-    SteerSubAgent,
-    StopSubAgent,
-    SubAgents,
-};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
@@ -54,13 +41,8 @@ use heiko_ui_plugin::{
     Services,
     services::names,
     vcs::{
-        Discard,
-        Land,
-        Landing,
         Link,
         LocalFolder,
-        Newest,
-        Onto,
         Open,
         Remote,
         Repository,
@@ -81,13 +63,9 @@ use crate::{
     setup::{CloneState, RepoClone, SetupUpdate},
     update::HostUpdate,
     view::{
-        ChildKind,
         ContextWindow,
-        DROPPED_RECORD,
         Ending,
         HEIKO_MESSAGE_RECORD,
-        LANDING_RECORD,
-        LandingRecord,
         Origin,
         Picture,
         RunView,
@@ -163,32 +141,6 @@ fn for_model(
     ))
 }
 
-/// The model and effort a sub-agent runs on: what its call asked for,
-/// else its caller's. An effort the model does not take is refused;
-/// the caller's, on another model that does not take it, goes to auto.
-fn child_choice(
-    models: &Models,
-    caller: &ModelChoice,
-    asked: &ChildModel,
-) -> Result<ModelChoice, heiko_agent::tool::ToolError> {
-    let model = asked.model.clone().unwrap_or_else(|| caller.model.clone());
-    let Some(effort) = asked.effort else {
-        return Ok(models.fit(ModelChoice::new(model, caller.effort)));
-    };
-    let effort = Effort::of(effort);
-    let offered = models.efforts(&model);
-    if !offered.contains(&effort) {
-        let offered: Vec<&str> = offered.iter().map(|e| e.label()).collect();
-        return Err(format!(
-            "{model} does not take effort {}; it takes {}",
-            effort.label(),
-            offered.join(", ")
-        )
-        .into());
-    }
-    Ok(ModelChoice::new(model, effort))
-}
-
 pub struct Host {
     /// The agent every run starts from; each run adds its own tools.
     base: Agent,
@@ -228,8 +180,6 @@ pub struct Host {
     /// `run_table`'s lock so [`Host::hold_unshown`] skips the mutex on the
     /// hot streaming path whenever no new chat is awaiting its initial view.
     unshown_count: std::sync::atomic::AtomicUsize,
-    /// How long a forecast waits for more changes before it starts.
-    forecast_wait: std::time::Duration,
     /// Jobs the host is doing off the interface's thread, until what
     /// they did is shown.
     jobs: Arc<std::sync::atomic::AtomicUsize>,
@@ -276,7 +226,7 @@ pub struct Host {
     // Durable namespace for effects from a locally installed workflow.
     effect_host: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
-    /// Each repository's own locks, forecast counter, and sub-agents, by id
+    /// Lifecycle locks for each repository, by id
     /// (ADR 0028).
     repo_states: Mutex<HashMap<RepoId, Arc<RepoState>>>,
     /// Runs/workspaces with new commits awaiting a coalesced keep-pushing pass
@@ -294,9 +244,6 @@ pub struct Host {
     pr_poll_fast: std::time::Duration,
     /// Idle PR poll interval while PRs are open/draft/closed (issue #17).
     pr_poll_idle: std::time::Duration,
-    /// The runs that landed and the plugins have not heard of yet, each
-    /// with the repositories it landed in ([`Host::tell_landed`]).
-    landed: Mutex<Vec<(RunId, Vec<String>)>>,
     /// Asks the catalog's builder for a new one ([`Host::catalog_changed`]).
     catalog_wanted: Arc<tokio::sync::Notify>,
     /// Monotonic sequence bumped on every [`Host::catalog_changed`] and
@@ -305,11 +252,6 @@ pub struct Host {
     catalog_done: std::sync::atomic::AtomicU64,
     /// The latest catalog the builder made, for the interface to show.
     catalog_feed: tokio::sync::watch::Sender<Option<Catalog>>,
-    /// The step after which landings stop, as if heiko closed there: for
-    /// tests ([`Host::cut_landing_after`]). Encoded via `LandingStep::to_u8`.
-    cut_landing: std::sync::atomic::AtomicU8,
-    /// Hears of conflicts still on a main chat after its turn.
-    conflicts_hook: Option<lanes::ConflictsHook>,
     /// What plugins' host halves tell the interface, and its receiving
     /// end until [`Self::attach`] takes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
@@ -379,23 +321,18 @@ mod crdt;
 mod driver;
 mod durable_op;
 mod entering;
-mod forecast;
 mod going;
 mod history;
 mod hosted;
 pub mod idle;
 mod instructions;
 mod issues;
-mod landing;
-mod lanes;
 mod onboarding;
 mod pull_request;
-pub mod queue;
 mod repos;
 mod run_table;
 pub mod shipping_coordinator;
 mod startup;
-mod sub_agents;
 mod ui_state;
 mod uploads;
 
@@ -409,10 +346,7 @@ pub use self::{
     },
     config::HostConfig,
     driver::{HostChannels, HostEventsTx, HostOut},
-    forecast::RepoForecast,
     history::history,
-    landing::{LANDING_INTENT, LandingStep, LandingTarget},
-    lanes::{ConflictsHook, DrainReport, QUEUE_PLUGIN},
     repos::NotAdded,
     run_table::Unshown,
     startup::CUT_OFF,
@@ -599,7 +533,7 @@ impl Host {
         self.detach_token.cancel();
     }
 
-    /// Cancels every live run and sub-agent on this host so background run
+    /// Cancels every live run on this host so background run
     /// tasks and their plugin threads exit promptly during teardown.
     pub fn cancel_all(&self) {
         let runs: Vec<RunId> = self
@@ -610,11 +544,6 @@ impl Host {
             .collect();
         for run in runs {
             self.cancel(&run);
-        }
-        for agents in self.all_sub_agents() {
-            for child in agents.running() {
-                agents.stop(&child);
-            }
         }
     }
 
@@ -688,7 +617,6 @@ impl Host {
             catalog_state,
             run_table: Arc::default(),
             unshown_count: std::sync::atomic::AtomicUsize::new(0),
-            forecast_wait: forecast::SETTLE,
             jobs: Arc::default(),
             plugin_jobs,
             background_jobs: true,
@@ -713,13 +641,10 @@ impl Host {
             pr_update_tx,
             pr_poll_fast: std::time::Duration::from_secs(15),
             pr_poll_idle: std::time::Duration::from_secs(60),
-            landed: Mutex::default(),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
             catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
-            cut_landing: std::sync::atomic::AtomicU8::new(0),
-            conflicts_hook: None,
             pushes,
             pushed: Some(pushed),
             wakes,
@@ -971,7 +896,7 @@ impl Host {
             .await
     }
 
-    /// `plugin`'s records for `run`, along its fork chain, as stored.
+    /// `plugin`'s records for `run`, as stored.
     pub async fn plugin_records(
         &self,
         run: &RunId,
@@ -986,11 +911,8 @@ impl Host {
             .collect()
     }
 
-    /// Waits for a run whose `RunEnd` went by to finish: storing its
-    /// outcome and its plugins' finishing, which may call a model and
-    /// take longer than any fixed wait; or a sub-agent's work to be
-    /// checked. The marks that say so go with the run, so the wait ends
-    /// with it. A run still working is not waited on.
+    /// Wait for any finishing hooks and the final store write. A turn
+    /// still handling a request can accept steering immediately.
     async fn settle(&self, run: &RunId) {
         loop {
             // Register the waiter before inspecting `self.runs` so a
@@ -1004,15 +926,12 @@ impl Host {
                 notified.await;
                 continue;
             }
-            if self.settle_sub_agent(run).await {
-                continue;
-            }
             return;
         }
     }
 
     /// Whether the host is still doing something it was asked, or that
-    /// a run's end set off: a landing, a forecast, an update.
+    /// a run's end set off: for example, a repository update.
     pub fn busy(&self) -> bool {
         self.jobs.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
@@ -1027,8 +946,7 @@ impl Host {
     /// still going.
     fn claim(&self, run: &RunId) -> anyhow::Result<Claim> {
         let number = going::number();
-        let claimed = !self.sub_agent_running(run)
-            && self.run_table().entry(run).turn.claim(number);
+        let claimed = self.run_table().entry(run).turn.claim(number);
         if !claimed {
             anyhow::bail!("The run is still going; steer it instead");
         }
@@ -1043,7 +961,6 @@ impl Host {
         self.run_table()
             .get(run)
             .is_some_and(|entry| entry.turn.control().is_some())
-            || self.sub_agent_running(run)
     }
 
     /// The directory holding per-run project workspaces (`<data>/runs`).
@@ -1063,7 +980,7 @@ impl Host {
         let mut plugins = vec![PluginInfo {
             name: "workspace".into(),
             description: "Gives each run an isolated workspace and a commit \
-                          per turn so you can fork from any step."
+                          per turn."
                 .into(),
             reach: heiko_ui_plugin::Reach {
                 seams: vec![Seam::Start],
@@ -1199,16 +1116,11 @@ impl Host {
     ///
     /// `finding` says its issue once the host or, as it works, the
     /// plugins know it, for a run that has none yet (ADR 0075).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one run's whole making, in one place"
-    )]
     async fn agent_for_run(
         &self,
         choice: &ModelChoice,
         repo: &RepoSlot,
         name: String,
-        resolving: bool,
         others: &[RepoSlot],
         finding: Option<issues::Finding>,
         _permit: &repos::RepoPermit<'_>,
@@ -1238,82 +1150,15 @@ impl Host {
             with file tools or scripts; edits are validated and synced at \
             turn end (supports `role=notes` for working ledgers).";
         let existing_instructions = registered.instructions(kind);
-        let native_instructions = if existing_instructions.trim().is_empty() {
+        let is_external = self.is_external_model(&choice.model);
+        let instructions = if is_external {
+            existing_instructions
+        } else if existing_instructions.trim().is_empty() {
             clm_notice.to_owned()
         } else {
             format!("{existing_instructions}\n\n{clm_notice}")
         };
-        let is_external = self.is_external_model(&choice.model);
-        let external_providers: Vec<
-            Arc<dyn heiko_ui_plugin::provider::Provider>,
-        > = self
-            .providers()
-            .into_iter()
-            .map(|(_, provider)| provider)
-            .filter(|provider| provider.external_agent().is_some())
-            .collect();
-        // What hangs on the model: its effort, context window, and
-        // provider label. A sub-agent can run on another model than its
-        // caller.
-        let for_model = {
-            let base_native =
-                self.base.clone().instructions(native_instructions);
-            let base_external =
-                self.base.clone().instructions(existing_instructions);
-            let models = self.models();
-            let mut record = self.record_for(&repo.name);
-            record
-                .repos
-                .extend(others.iter().map(|other| other.id.clone()));
-            let symbolic_io = heiko_agent::symbolic_io::SymbolicIoConfig::new(
-                artifacts.clone(),
-            );
-            let external_providers = external_providers.clone();
-            move |choice: &ModelChoice,
-                  workspace: &dyn RunWorkspace,
-                  finding: Option<issues::Finding>| {
-                let external = external_providers
-                    .iter()
-                    .any(|provider| provider.owns_model(&choice.model));
-                let window = models
-                    .find(&choice.model)
-                    .map(|option| option.context)
-                    .or_else(|| find(&choice.model).map(|m| m.context_window));
-                let start = HostRecord {
-                    access: Some(
-                        models.provider_label_for(&choice.model).to_owned(),
-                    ),
-                    workspace: Some(workspace.dir().display().to_string()),
-                    ..record.clone()
-                };
-                let base = if external {
-                    base_external.clone()
-                } else {
-                    base_native.clone()
-                };
-                let agent = for_model(base, choice, window, start, finding)
-                    .working_dir(workspace.dir());
-                if external {
-                    agent
-                } else {
-                    agent
-                        .context_mirror_dir(workspace.dir())
-                        .symbolic_io(symbolic_io.clone())
-                        .plugin(
-                            heiko_agent::context_rewind::ContextRewindPlugin::new(),
-                        )
-                }
-            }
-        };
         let repository = repo.repository().await?;
-        let notes = self.vcs().ok_or_else(no_vcs)?.spawn_notes();
-        // A run and its sub-agents work the same way, each in its own
-        // workspace: `spawn`, the plugins' tools, then the VCS's parts,
-        // then what plugins add, which hear each turn's commit. Every run
-        // declares the same tools, in the same order, so each reads the
-        // others' prompt cache (ADR 0022): sub-agents do not nest, so
-        // theirs `spawn` refuses, as the VCS's landing tool does on the
-        // runs that do not propose their landing (ADR 0014).
         let home_ws = repository
             .run_workspace(RunSpec {
                 name: name.clone(),
@@ -1369,179 +1214,69 @@ impl Host {
         };
         // What a run's workspace offers its plugins: the turn hooks, its
         // directory, how its commands start, and what wakes it.
-        let home_ctx = self.repo_ctx(repo);
-        let services_of = move |workspace: &dyn RunWorkspace,
-                                wake: Option<heiko_ui_plugin::RunWake>,
-                                repos: Option<heiko_ui_plugin::RunRepos>,
-                                external: bool| {
-            // A sub-agent keeps to its caller's home.
-            let repos = repos.unwrap_or_else(|| {
-                heiko_ui_plugin::RunRepos::mounted([(
-                    home_ctx.clone(),
-                    workspace.dir(),
-                )])
-            });
-            let mut services = Services::default()
-                .offer(names::TURN_HOOKS, workspace.turns())
-                .offer(
-                    names::WORKSPACE_DIR,
-                    heiko_ui_plugin::WorkspaceDir(workspace.dir()),
-                )
-                .offer(names::ARTIFACTS, artifacts.clone())
-                .offer(names::RUN_REPOS, repos)
-                .offer(names::RUN_COMMANDS, commands.clone());
-            if let Some(agent) = &agent {
-                services = services.offer(names::AGENT_NAME, agent.clone());
-            }
-            if external {
-                services = services
-                    .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
-            }
-            if let Some(wake) = wake {
-                services = services.offer(names::RUN_WAKE, wake);
-            }
-            if let Some(reader) = workspace.tree_reader() {
-                services = services.offer(names::REPO_TREE, reader);
-            }
-            services
-        };
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
-        // Its own issue is recorded once the run has one
-        // ([`Host::name_issue`]).
-        let agent = for_model(choice, workspace.as_ref(), finding);
-        let offered = self.models();
-        let models: Vec<String> = offered
-            .options
-            .iter()
-            .map(|model| model.id.clone())
-            .collect();
-        // Any non-sub-agent run (top-level or forked) can spawn sub-agents
-        // (ADR 0076); sub-agents still get a refusing `spawn` so they cannot nest.
-        let sub_policy = self.sub_agent_policy();
-        let agents = self.sub_agents_of(&repo.id);
-        let child_agents = agents.clone();
-        let child_intercom = self.intercom_of(&repo.id);
-        let child_services = services_of.clone();
-        let registered_for_spawn = registered.clone();
-        let caller = choice.clone();
-        let offered = offered.clone();
-        let refused = models.clone();
-        let child_notes = notes.clone();
-        let child_policy = sub_policy.clone();
-        let child_project_note = entering::project_note(&repos);
-        let parent_workspace_dir = workspace.dir();
-        let child_external_providers = external_providers;
-        let child_agent: ChildAgent = Arc::new(move |child, asked| {
-            let choice = match child_choice(&offered, &caller, asked) {
-                Ok(choice) => choice,
-                Err(error) => {
-                    return Box::pin(std::future::ready(Err(error)));
-                }
-            };
-            let child_is_external = child_external_providers
-                .iter()
-                .any(|provider| provider.owns_model(&choice.model));
-            let agent = for_model(&choice, child.as_ref(), None);
-            let agent = if child_is_external {
-                agent
-            } else {
-                agent
-                    .crew_mirror_dir(parent_workspace_dir.clone())
-                    .tool(RefusingTool::spawn(
-                        &child_notes,
-                        &refused,
-                        &child_policy,
-                    ))
-                    .tool(RefusingTool::await_subagents(&child_policy))
-                    .tool(RefusingTool::poll(&child_policy))
-                    .tool(RefusingTool::steer(&child_policy))
-                    .tool(RefusingTool::stop(&child_policy))
-                    .tool(RefusingTool::resume(&child_policy))
-                    .tool(IntercomTool::new(
-                        child_agents.clone(),
-                        child_intercom.clone(),
-                    ))
-            };
-            // A sub-agent is not woken: it ends and lands.
-            let services =
-                child_services(child.as_ref(), None, None, child_is_external);
-            let registered = registered_for_spawn.clone();
-            let child_project_note = child_project_note.clone();
-            Box::pin(async move {
-                let kind = heiko_ui_plugin::RunKind::SubAgent;
-                let built = async {
-                    let run = registered.run(kind, &choice, services, &[]);
-                    let agent = registered
-                        .on_workspace(agent, child.as_ref(), &run)
-                        .await?;
-                    let agent = registered.with_context(agent, kind, None);
-                    let agent = match child_project_note {
-                        Some(note) => {
-                            agent.plugin(instructions::ExtraInstructions(note))
-                        }
-                        None => agent,
-                    };
-                    registered.agent_plugins(agent, &run).await
-                };
-                built.await.map_err(|error| format!("{error:#}").into())
-            })
-        });
-        let spawn_child = child_agent.clone();
-        let spawn = Spawn::with_policy(
-            workspace.clone(),
-            agents.clone(),
-            &notes,
-            &models,
-            &sub_policy,
-            move |child, asked| spawn_child(child, asked),
-        );
-        let resume_child = child_agent;
-        let resume = ResumeSubAgent::with_policy(
-            agents.clone(),
-            &sub_policy,
-            move |child, asked| resume_child(child, asked),
-        );
-        let agent = if is_external {
-            agent
-        } else {
-            agent
-                .tool(spawn)
-                .tool(AwaitSubAgents::new(agents.clone()))
-                .tool(PollSubAgents::new(agents.clone()))
-                .tool(SteerSubAgent::new(agents.clone()))
-                .tool(StopSubAgent::new(agents))
-                .tool(resume)
-                .tool(RefusingTool::intercom())
-        };
-        // heiko's turn resolving a landing's conflicts stops only once
-        // they are resolved, or after one more try (ADR 0024).
-        let hold = resolving.then(|| lanes::ResolveHold {
-            workspace: workspace.clone(),
-        });
-        // What wakes the run with heiko's message, as a command it left
-        // running ends: a turn of it, by its workspace's name.
         let wake = {
             let (wakes, workspace) = (self.wakes.clone(), name.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
                 let _ = wakes.send((workspace.clone(), wake));
             }))
         };
-        let services = services_of(
-            workspace.as_ref(),
-            Some(wake),
-            Some(repos.clone()),
-            is_external,
-        );
+        let mut services = Services::default()
+            .offer(names::TURN_HOOKS, workspace.turns())
+            .offer(
+                names::WORKSPACE_DIR,
+                heiko_ui_plugin::WorkspaceDir(workspace.dir()),
+            )
+            .offer(names::ARTIFACTS, artifacts.clone())
+            .offer(names::RUN_REPOS, repos.clone())
+            .offer(names::RUN_COMMANDS, commands)
+            .offer(names::RUN_WAKE, wake);
+        if let Some(agent) = agent {
+            services = services.offer(names::AGENT_NAME, agent);
+        }
+        if is_external {
+            services = services
+                .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
+        }
+        if let Some(reader) = workspace.tree_reader() {
+            services = services.offer(names::REPO_TREE, reader);
+        }
+        let models = self.models();
+        let window = models
+            .find(&choice.model)
+            .map(|option| option.context)
+            .or_else(|| find(&choice.model).map(|model| model.context_window));
+        let mut start = self.record_for(&repo.name);
+        start
+            .repos
+            .extend(others.iter().map(|other| other.id.clone()));
+        start.access =
+            Some(models.provider_label_for(&choice.model).to_owned());
+        start.workspace = Some(workspace.dir().display().to_string());
+        let agent = for_model(
+            self.base.clone().instructions(instructions),
+            choice,
+            window,
+            start,
+            finding,
+        )
+        .working_dir(workspace.dir());
+        let agent = if is_external {
+            agent
+        } else {
+            agent
+                .context_mirror_dir(workspace.dir())
+                .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
+                    artifacts,
+                ))
+                .plugin(heiko_agent::context_rewind::ContextRewindPlugin::new())
+        };
         let entered: Vec<heiko_ui_plugin::RepoCtx> =
             others.iter().map(|other| self.repo_ctx(other)).collect();
         let run = registered.run(kind, choice, services, &entered);
         let agent = registered
             .on_workspace(agent, workspace.as_ref(), &run)
             .await?;
-        let agent = match hold {
-            Some(hold) => agent.plugin(hold),
-            None => agent,
-        };
         let agent = registered.with_context(agent, kind, None);
         let agent = match entering::project_note(&repos) {
             Some(note) => agent.plugin(instructions::ExtraInstructions(note)),
@@ -1733,7 +1468,6 @@ impl Host {
                 choice,
                 &repo,
                 name,
-                false,
                 &others,
                 Some(finding),
                 &starting,
@@ -1756,10 +1490,7 @@ impl Host {
             self.take_unshown(&id);
             return Err(error);
         }
-        naming.say(
-            self.name_issue(&id, &repo, issues::On::Issue(issue), &prompt.text)
-                .await,
-        );
+        naming.say(self.name_issue(&id, &repo, issue, &prompt.text).await);
         let starting_records = self
             .starting(&self.run_ctx(
                 heiko_ui_plugin::RunKind::Chat,
@@ -1781,201 +1512,6 @@ impl Host {
             }
         }
         Ok(view)
-    }
-
-    /// Forks `run` after `turn` (its latest turn when `None`): any
-    /// non-sub-agent run (top-level or forked) can be forked (ADR 0076).
-    pub async fn fork(
-        &self,
-        run: &RunId,
-        turn: Option<u32>,
-        prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-    ) -> anyhow::Result<RunView> {
-        let prompt = prompt.into();
-        let repo = self.slot_of_run(run).await?;
-        if self.is_sub_agent(run)
-            || matches!(
-                self.store.run(&run.0).await?.map(|record| record.kind),
-                Some(heiko_store::RunKind::Subagent { .. })
-            )
-        {
-            anyhow::bail!("A sub-agent cannot be forked");
-        }
-        self.refuse_fork_of(run).await?;
-        let (source, seq, link) = self
-            .fork_point(run, turn)
-            .await?
-            .ok_or_else(|| match turn {
-                Some(turn) => {
-                    anyhow::anyhow!("Turn {turn} has no commit to fork from")
-                }
-                None => anyhow::anyhow!(
-                    "The run has no finished turn to fork from yet"
-                ),
-            })?;
-        let on = issues::On::ForkOf(run.clone());
-        self.fork_at(&repo, source, seq, link.turn, &prompt, choice, on)
-            .await
-    }
-
-    /// Starts a run on `prompt` that continues `source` from its entry
-    /// `seq`, after its turn `turn`, in a workspace of its own in `repo`,
-    /// on the issue `on` says.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "where a fork starts, and on what"
-    )]
-    async fn fork_at(
-        &self,
-        repo: &RepoSlot,
-        source: RunId,
-        seq: i64,
-        turn: u32,
-        prompt: &Prompt,
-        choice: &ModelChoice,
-        on: issues::On,
-    ) -> anyhow::Result<RunView> {
-        self.keep_uploads(&prompt.images).await;
-        let state = self.repo_state(&repo.id);
-        let starting = state.lock_lifecycle().await;
-        // No model named takes the default; an effort the model does not
-        // take falls back to auto.
-        let choice = &self.models().fit(choice.clone());
-        // Named after what it was asked, so the workspace says what it is
-        // for.
-        let name = workspace_name(&branch_slug(&prompt.text));
-        // Mount all other listed repositories of the project beside `repo`
-        // (ADR 0076).
-        let others: Vec<RepoSlot> = self
-            .project_ctx_of(repo)
-            .repos
-            .into_iter()
-            .filter(|other| other.id != repo.id)
-            .filter_map(|other| self.slot(&other.name))
-            .collect();
-        let (naming, named) = issues::Naming::new();
-        let finding = issues::Finding {
-            named: Some(named),
-            asker: self.asker(repo),
-        };
-        let built = self
-            .agent_for_run(
-                choice,
-                repo,
-                name,
-                false,
-                &others,
-                Some(finding),
-                &starting,
-            )
-            .await?;
-        let forked = built
-            .agent
-            .fork(&Checkpoint::at(source.clone(), seq))
-            .after_turn(turn)
-            .start(
-                Input::new(&prompt.text).images(prompt.images.clone()),
-                &self.store,
-            );
-        // The interface holds its events until it has its view, which
-        // comes once the message is stored ([`Host::take_unshown`]).
-        {
-            let mut rt = self.run_table();
-            rt.entry(&forked.id()).unshown = Some(Vec::new());
-            self.unshown_count
-                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        }
-        let (id, mut started) =
-            self.track(forked, built.tracked(), choice, &repo.name);
-        // It started: a landing may go on while its first turn stores
-        // what it was asked.
-        drop(starting);
-        if let Err(error) = started.stored().await {
-            self.take_unshown(&id);
-            return Err(error);
-        }
-        // Its issue, now that it is stored: the one it was started on,
-        // its parent's, or a new one (ADR 0075).
-        naming.say(self.name_issue(&id, repo, on, &prompt.text).await);
-        // What each plugin's state is as the fork inherits it: a goal set
-        // in the main chat, which heiko-goal goes on checking; then what it
-        // says as the fork starts.
-        let starting = self
-            .starting(&self.run_ctx(
-                heiko_ui_plugin::RunKind::Chat,
-                repo,
-                choice,
-                &[],
-            ))
-            .await;
-        let mut inherited: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
-        for hosted in &self.hosted {
-            let name = hosted.plugin.name();
-            let mut records = self.plugin_records_at(&source, seq, name).await;
-            records.extend(
-                starting
-                    .iter()
-                    .filter(|(plugin, _)| plugin == name)
-                    .map(|(_, body)| body.clone()),
-            );
-            inherited.push((name.to_owned(), records));
-        }
-        let mut view = self
-            .view(id, prompt, repo)
-            .await
-            .with_origin(Origin::Fork { from: source, turn });
-        for (plugin, records) in inherited {
-            view.restate(&plugin, &records);
-        }
-        Ok(view)
-    }
-
-    /// `plugin`'s records a fork of `source` at `seq` inherits: along
-    /// `source`'s chain, without what `source` stored after `seq`.
-    async fn plugin_records_at(
-        &self,
-        source: &RunId,
-        seq: i64,
-        plugin: &str,
-    ) -> Vec<serde_json::Value> {
-        let all = self.plugin_records(source, plugin).await;
-        let after = self
-            .store
-            .plugin_entries(&source.0, plugin)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .filter(|(at, _)| *at > seq)
-            .count();
-        let keep = all.len().saturating_sub(after);
-        all.into_iter().take(keep).collect()
-    }
-
-    /// Where forking `run` after `turn` starts: the run that took the
-    /// turn, which for a turn a fork inherited is an ancestor, with the
-    /// `seq` and link of that turn.
-    async fn fork_point(
-        &self,
-        run: &RunId,
-        turn: Option<u32>,
-    ) -> anyhow::Result<Option<(RunId, i64, Link)>> {
-        let mut run = run.clone();
-        loop {
-            if let Some((seq, link)) = self.link(&run, turn).await? {
-                return Ok(Some((run, seq, link)));
-            }
-            if turn.is_none() {
-                return Ok(None);
-            }
-            let record = self.store.run(&run.0).await?;
-            match record.map(|record| record.kind) {
-                Some(RunKind::Fork { parent, .. }) => {
-                    run = RunId(parent.into());
-                }
-                _ => return Ok(None),
-            }
-        }
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -2056,7 +1592,6 @@ impl Host {
         choice: &ModelChoice,
         resumer: Resumer,
     ) -> anyhow::Result<()> {
-        let resolving = resumer == Resumer::Resolving;
         self.keep_uploads(&prompt.images).await;
         // A run whose `RunEnd` already went by may still be finishing its
         // teardown in `self.runs`; wait for it to settle before checking
@@ -2068,7 +1603,7 @@ impl Host {
         self.refuse_ended(run).await?;
         // Its message is heiko's: the record says so before the turn
         // stores it.
-        if matches!(resumer, Resumer::Heiko | Resumer::Resolving) {
+        if matches!(resumer, Resumer::Heiko) {
             self.record_heiko_message(run, Some(&prompt.text), None)
                 .await?;
         }
@@ -2093,18 +1628,7 @@ impl Host {
         let repo = self.slot_of_run(run).await?;
         let state = self.repo_state(&repo.id);
         let starting = state.lock_lifecycle().await;
-        // The workspace its last turn worked in, which still has its
-        // files.
-        let known = self.session_of(run).workspace;
-        // A run cut off in its first turn has no link yet: the workspace
-        // it recorded as it started.
-        let workspace = match known {
-            Some(name) => Some(name),
-            None => match self.link(run, None).await? {
-                Some((_, link)) => Some(link.workspace),
-                None => self.started_in(run).await,
-            },
-        };
+        let workspace = self.workspace_name_for_run(run).await?;
         // No model named takes the default; an effort the model does not
         // take falls back to auto.
         let choice = &self.models().fit(choice.clone());
@@ -2125,8 +1649,7 @@ impl Host {
         });
         let built = self
             .agent_for_run(
-                choice, &repo, workspace, resolving, &others, finding,
-                &starting,
+                choice, &repo, workspace, &others, finding, &starting,
             )
             .await?;
         let resumed = built
@@ -2139,9 +1662,6 @@ impl Host {
         drop(starting);
         started.stored().await?;
         // Nothing lands on a run while it works.
-        if self.has_lane(run) {
-            self.main_started(run).await;
-        }
         Ok(())
     }
 
@@ -2158,26 +1678,33 @@ impl Host {
             .map(|name| name.to_string_lossy().into_owned())
     }
 
-    /// The link of `turn` in `run` (the latest when `None`), with the
-    /// `seq` to fork at.
-    async fn link(
+    /// A started turn has no commit yet. Fall back to the name
+    /// recorded at creation until the first home link is durable.
+    async fn workspace_name_for_run(
         &self,
         run: &RunId,
-        turn: Option<u32>,
-    ) -> anyhow::Result<Option<(i64, Link)>> {
-        let entries =
-            self.store.plugin_entries(&run.0, WORKSPACE_PLUGIN).await?;
-        let mut links = entries.iter().filter_map(|(seq, body)| {
-            landing::home_link(body).map(|link| (*seq, link))
-        });
-        Ok(match turn {
-            Some(turn) => links.find(|(_, link)| link.turn == turn),
-            None => links.next_back(),
-        })
+    ) -> anyhow::Result<Option<String>> {
+        if let Some(name) = self.session_of(run).workspace {
+            return Ok(Some(name));
+        }
+        let links = self.store.plugin_entries(&run.0, WORKSPACE_PLUGIN).await?;
+        if let Some(link) = links
+            .iter()
+            .rev()
+            .filter_map(|(_, body)| Link::parse(body))
+            .find(|link| link.repo.is_none())
+        {
+            return Ok(Some(link.workspace));
+        }
+        Ok(self.started_in(run).await)
     }
 
-    /// `run`'s title: the one a model wrote, or until then the
-    /// placeholder for the words it started with.
+    async fn workspace_of(&self, run: &RunId) -> anyhow::Result<String> {
+        self.workspace_name_for_run(run)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("{} has no workspace", run.0))
+    }
+
     pub(crate) async fn title_of(&self, run: &RunId) -> anyhow::Result<String> {
         let written = self
             .store
@@ -2187,9 +1714,6 @@ impl Host {
         match written {
             Some(title) => Ok(title),
             None => {
-                if let Some(title) = self.sub_agent_title(run) {
-                    return Ok(title);
-                }
                 Ok(crate::titles::placeholder(&self.stored_prompt(run).await?))
             }
         }
@@ -2483,12 +2007,7 @@ impl Host {
         view
     }
 
-    /// Steers `run` with `text` if it is going: it reads it before its
-    /// next turn. One that is not goes on with the message instead
-    /// ([`Host::resume`]), except a sub-agent, which never goes on (ADR
-    /// 0026): what it would have read goes to its main chat, whose work
-    /// it is now. A chat that landed or was dropped is refused: it takes
-    /// no more messages.
+    /// Deliver to a live turn or tell the caller to resume the session.
     pub async fn steer(
         &self,
         run: &RunId,
@@ -2504,20 +2023,8 @@ impl Host {
             .get(run)
             .and_then(|e| e.turn.steerable())
             .cloned();
-        let Some(control) = control.or_else(|| self.sub_agent_control(run))
-        else {
-            if !self.is_sub_agent(run) {
-                return Ok(Delivery::GoOn);
-            }
-            let caller = self.parent_of(run).await?;
-            let unread = [prompt.text.clone()];
-            let sub_agents::Forwarded { text, steered } =
-                Box::pin(self.forward_unread(&caller, run, &unread)).await?;
-            return Ok(Delivery::ToCaller {
-                caller,
-                text,
-                steered,
-            });
+        let Some(control) = control else {
+            return Ok(Delivery::GoOn);
         };
         self.keep_uploads(&prompt.images).await;
         let mut table = self.run_table();
@@ -2617,23 +2124,25 @@ impl Host {
         })
     }
 
-    /// How `run` ended for good, if it did: landed on its parent, or
-    /// dropped. Such a chat takes no more messages.
-    /// Whether `run` takes a message now: it is stored, and it neither
-    /// landed nor was dropped.
     pub async fn wakeable(&self, run: &RunId) -> anyhow::Result<bool> {
-        if self.store.run(&run.0).await?.is_none() {
-            return Ok(false);
-        }
-        Ok(self.ending_of(run).await?.is_none())
+        Ok(self
+            .store
+            .run(&run.0)
+            .await?
+            .is_some_and(|record| record.ending.is_none()))
     }
 
     pub async fn ending_of(
         &self,
         run: &RunId,
     ) -> anyhow::Result<Option<Ending>> {
-        let listed = self.listed_repo_ids();
-        stored_ending(&self.store, &run.0, Some(&listed)).await
+        self.store
+            .run(&run.0)
+            .await?
+            .and_then(|record| record.ending)
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Persists `run`'s terminal [`Ending`] directly on the `runs.ending`
@@ -2649,46 +2158,11 @@ impl Host {
         Ok(())
     }
 
-    /// Fails, saying why, when `run` landed or was dropped: going on
-    /// would rebuild its workspace and a new head, `refs/heiko/runs/<run>`,
-    /// that nothing lands.
     async fn refuse_ended(&self, run: &RunId) -> anyhow::Result<()> {
-        match self.ending_of(run).await? {
-            // One that works in several repositories and landed in
-            // some has no workspace left there to go on in.
-            None => {
-                let several = stored_start(&self.store, &run.0)
-                    .await
-                    .is_some_and(|start| start.repos.len() > 1);
-                if several
-                    && !history::stored_landings(&self.store, &run.0)
-                        .await?
-                        .is_empty()
-                {
-                    anyhow::bail!(
-                        "This chat landed in some of its repositories, so \
-                         it no longer takes messages. Land it in the \
-                         others, or drop what is left."
-                    );
-                }
-                Ok(())
-            }
-            Some(Ending::Landed { on, .. }) => {
-                let on = self.title_of(&on).await?;
-                anyhow::bail!(
-                    "This chat landed on {on}, so it no longer takes \
-                     messages. Its work is on {on}: start a new chat from it."
-                )
-            }
-            Some(Ending::Merged { .. }) => anyhow::bail!(
-                "This chat's pull requests merged, so it no longer takes \
-                 messages. Start a new run."
-            ),
-            Some(Ending::Dropped) => anyhow::bail!(
-                "This chat was dropped, so it no longer takes messages. \
-                 Start a new chat from main."
-            ),
+        if self.ending_of(run).await?.is_some() {
+            anyhow::bail!("This change is closed. Start a new run.");
         }
+        Ok(())
     }
 
     /// Keeps `event` for the interface until it has the view of the new
@@ -2753,7 +2227,7 @@ impl Host {
         items
     }
 
-    /// Stops `run`: one of the host's, or a sub-agent going on.
+    /// Stops an active run.
     pub fn cancel(&self, run: &RunId) {
         if let Some(control) =
             self.run_table().get(run).and_then(|e| e.turn.control())
@@ -2761,7 +2235,6 @@ impl Host {
             control.cancel();
             return;
         }
-        self.stop_sub_agent(run);
     }
 }
 
@@ -2822,14 +2295,6 @@ pub enum Delivery {
     Steered,
     /// The run stopped: it goes on with the message ([`Host::resume`]).
     GoOn,
-    /// The run is a sub-agent that ended before reading it: the run
-    /// that called it got `text`, which quotes it. Steered into the
-    /// caller's turn, or, when it was idle, for a turn to start with.
-    ToCaller {
-        caller: RunId,
-        text: String,
-        steered: bool,
-    },
 }
 
 /// A branch name's words from the prompt: its first four, or its
@@ -3312,99 +2777,6 @@ mod tests {
             .run(tc);
     }
 
-    #[hegel::test(test_cases = 300)]
-    fn a_sub_agent_runs_on_what_its_call_asked(tc: hegel::TestCase) {
-        use hegel::generators::{self as gs, Generator as _};
-        use heiko_ai::responses::request::ReasoningEffort;
-        let models = Models {
-            options: vec![
-                heiko_ui_state::models::ModelOption {
-                    id: "model-full".into(),
-                    name: Some("Full".into()),
-                    context: 200_000,
-                    reasoning: true,
-                    speeds: Vec::new(),
-                    efforts: vec![
-                        ReasoningEffort::Low,
-                        ReasoningEffort::Medium,
-                        ReasoningEffort::High,
-                        ReasoningEffort::Xhigh,
-                    ],
-                    provider: String::new(),
-                    provider_label: String::new(),
-                    tier: None,
-                },
-                heiko_ui_state::models::ModelOption {
-                    id: "model-mid".into(),
-                    name: Some("Mid".into()),
-                    context: 128_000,
-                    reasoning: true,
-                    speeds: Vec::new(),
-                    efforts: vec![
-                        ReasoningEffort::Low,
-                        ReasoningEffort::Medium,
-                        ReasoningEffort::High,
-                    ],
-                    provider: String::new(),
-                    provider_label: String::new(),
-                    tier: None,
-                },
-                heiko_ui_state::models::ModelOption {
-                    id: "model-flat".into(),
-                    name: Some("Flat".into()),
-                    context: 128_000,
-                    reasoning: false,
-                    speeds: Vec::new(),
-                    efforts: Vec::new(),
-                    provider: String::new(),
-                    provider_label: String::new(),
-                    tier: None,
-                },
-            ],
-            ..Models::default()
-        };
-        let ids: Vec<String> = models
-            .options
-            .iter()
-            .map(|model| model.id.clone())
-            .collect();
-        let caller_model: String = tc.draw(gs::sampled_from(ids.clone()));
-        let caller_effort = tc.draw(
-            gs::sampled_from(models.efforts(&caller_model)).print_as_debug(),
-        );
-        let caller = ModelChoice::new(caller_model, caller_effort);
-        let asked = ChildModel {
-            model: tc.draw(gs::optional(gs::sampled_from(ids))),
-            effort: tc.draw(gs::optional(
-                gs::sampled_from(ReasoningEffort::ALL.to_vec())
-                    .print_as_debug(),
-            )),
-        };
-        let model = asked.model.clone().unwrap_or(caller.model.clone());
-        let offered = models.efforts(&model);
-        match (child_choice(&models, &caller, &asked), asked.effort) {
-            (Ok(choice), Some(effort)) => {
-                assert_eq!(choice.model, model);
-                assert_eq!(choice.effort, Effort::of(effort));
-                assert!(offered.contains(&choice.effort));
-            }
-            (Err(error), Some(effort)) => {
-                assert!(!offered.contains(&Effort::of(effort)));
-                assert!(error.to_string().contains(&model), "{error}");
-            }
-            (Ok(choice), None) => {
-                assert_eq!(choice.model, model);
-                let kept = if offered.contains(&caller.effort) {
-                    caller.effort
-                } else {
-                    Effort::Auto
-                };
-                assert_eq!(choice.effort, kept);
-            }
-            (Err(error), None) => panic!("refused without an effort: {error}"),
-        }
-    }
-
     /// A name is the slug, a dash and the creation time in hex: parsing
     /// the hex gives a time inside the window the call happened in, so
     /// names sort by when they were made. (The slug is only put in
@@ -3591,7 +2963,4 @@ enum Resumer {
     Heiko,
     /// heiko, with a message whose record is stored already.
     Recorded,
-    /// heiko's turn resolving what a landing left in conflict on a main
-    /// chat, whose stop is held once while conflicts remain.
-    Resolving,
 }

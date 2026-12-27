@@ -1,39 +1,8 @@
-//! heiko closing at any point of a multi-step write (ADR 0009, 0024, 0026),
-//! against a model of what the person did: chats fork from main, a
-//! top-level run (ADR 0076), take messages, land on it or are dropped,
-//! main commits and hands work to sub-agents that land on it as they
-//! end, and trunk takes what came upstream.
-//!
-//! Its `crash` rule closes heiko in the middle of one of those: the store
-//! and the checkout stand behind a [`Fuse`] that lets a drawn number of
-//! writes through, then fails that one and every write after it, as if
-//! the process had died there. The host is dropped with its runtime, and
-//! a new one opens the same store, checkout and plugin directories, and
-//! starts as heiko does: it finishes what it can, lands what waits, and
-//! brings in what came upstream. jj's operations are atomic, so the fuse
-//! sits between them: after a landing's restack and before its record,
-//! between forgetting a workspace and removing a head, and so on.
-//! [`every_write_is_a_place_to_close`] walks every write of each step
-//! the same way, one after the other.
-//!
-//! What a start must leave, whatever was cut:
-//! - every message the person sent that a turn took is in its chat;
-//! - every chat is open, landed or dropped, and the store's word on it
-//!   and the checkout agree: a landed chat's commits are on main's line
-//!   once (main's head), and its head is gone; a dropped one's are
-//!   nowhere; an open one keeps its head;
-//! - nothing lands twice, and no workspace serves two runs;
-//! - a sub-agent that finished lands on main, or waits in its queue;
-//! - the queue is what its records give, and a second start finds
-//!   nothing to finish and shows the same;
-//! - every chat open takes a message again, its tools working;
-//! - the projects are what they were (ADR 0075): heiko lists two or
-//!   three, of one to three repositories each, beside the one the
-//!   chats land in, the person hides and renames them, removes a
-//!   repository and moves one, and starts chats in any of them; after
-//!   any close and start every repository is in exactly one project,
-//!   the list is as the last change left it, and every run is still at
-//!   home in the repository it started in.
+//! Interrupt the store or checkout at a chosen write and reopen twice.
+//! Independent sessions must retain accepted messages and commits, never
+//! exchange files or workspace identities, and remain resumable. Upstream
+//! updates and changes in the repository list can interleave with edits.
+//! `every_write_is_a_place_to_close` walks the writes exhaustively.
 
 #![allow(
     clippy::disallowed_methods,
@@ -65,7 +34,6 @@ use heiko_store::{
     Entry,
     NewRun,
     PluginCost,
-    RunKind,
     RunRecord,
     Status,
     Store,
@@ -74,13 +42,7 @@ use heiko_store::{
     TurnUsage,
 };
 use heiko_testing::{files::copy_dir_all, git::git, scripted::ScriptedModel};
-use heiko_ui::host::{
-    DrainReport,
-    Host,
-    HostConfig,
-    QUEUE_PLUGIN,
-    queue::{Lane, Record},
-};
+use heiko_ui::host::{Host, HostConfig};
 use heiko_ui_plugin::{
     ProjectId,
     registry::HostFuture,
@@ -91,7 +53,6 @@ use heiko_ui_plugin::{
         Held,
         Land,
         Landing,
-        LandingRecord,
         Link,
         Newest,
         Owner,
@@ -105,10 +66,7 @@ use heiko_ui_plugin::{
         Updated,
     },
 };
-use heiko_ui_state::{
-    models::ModelChoice,
-    view::{Ending, LANDING_RECORD},
-};
+use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -664,19 +622,14 @@ impl Repository for FusedRepository {
     }
 }
 
-/// What the model answers, read from the turn's message: `«write f»`
-/// writes and commits `f` in [`REPO`], `«write f in r»` in `r`, `«spawn
-/// f»` hands writing `f` to a sub-agent; anything else, heiko's own
-/// messages included, is answered in words. A file is written by its
-/// repository's name (`@r/f`): a chat has every repository of its
-/// project mounted (ADR 0076), main and sub-agents work in theirs.
+/// A marker names a file to write and commit, optionally in a
+/// particular repository. Other messages get a text response.
 #[derive(Debug, Clone, PartialEq)]
 enum Reply {
     Text,
     /// The file, and the repository it goes in.
     Write(String, String),
     Commit(String),
-    Spawn(String),
 }
 
 /// The marker `«verb arg»` in `text`.
@@ -703,10 +656,6 @@ fn reply(transcript: &[Message]) -> Reply {
         .iter()
         .filter(|message| matches!(message, Message::Assistant(_)))
         .count();
-    // heiko's reports quote the sub-agents' tasks.
-    if text.contains("from heiko") {
-        return Reply::Text;
-    }
     // Held for files a turn cut off left: committed.
     if let Some((_, files)) = text.split_once("Uncommitted: ") {
         return match step {
@@ -723,13 +672,12 @@ fn reply(transcript: &[Message]) -> Reply {
             let (file, _) = file.split_once(" in ").unwrap_or((file, REPO));
             Reply::Commit(file.to_owned())
         }
-        (Some(("spawn", file)), 0) => Reply::Spawn(file.to_owned()),
         _ => Reply::Text,
     }
 }
 
 /// A model that answers every request as [`reply`] says, whichever run
-/// asks and in whatever order: runs and sub-agents go side by side.
+/// asks and in whatever order: sessions run concurrently.
 #[derive(Clone, Default)]
 struct Coder {
     model: ScriptedModel,
@@ -794,12 +742,6 @@ impl LlmSession for Session {
             Reply::Commit(file) => turn.tool_call(
                 "codemode",
                 crate::common::vcs_commit(&format!("feat: {file}")),
-            ),
-            Reply::Spawn(file) => turn.tool_call(
-                "codemode",
-                crate::common::spawn(
-                    serde_json::json!({ "task": format!("«write {file}»") }),
-                ),
             ),
         });
         self.inner.respond(transcript, timestamp)
@@ -1065,71 +1007,13 @@ impl Life {
         }
     }
 
-    /// The sub-agents main started since the mark.
-    fn sub_agents(&mut self, main: &RunId) -> Vec<RunId> {
-        self.take_events();
-        self.seen
-            .iter()
-            .filter_map(|event| match event {
-                RunEvent::RunStart {
-                    run,
-                    parent: Some(parent),
-                    ..
-                } if parent == main => Some(run.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Does what the interface does with a drain: heiko's turn on main
-    /// with what it reports, then main's turn's end, until nothing more
-    /// is reported. `None` when heiko closed in between.
-    fn follow(&mut self, report: anyhow::Result<DrainReport>) -> Option<()> {
-        let mut report = match report {
-            Ok(report) => report,
-            Err(_) if self.fuse.blown().is_some() => return None,
-            Err(error) => panic!("a drain failed: {error:#}"),
-        };
-        for _ in 0..8 {
-            let Some(prompt) = report.resolve.take() else {
-                return Some(());
-            };
-            let main = report.main.clone();
-            self.mark();
-            match self
-                .host
-                .block_on(self.host.start_resolving(&main, &prompt))
-            {
-                Ok(()) => {}
-                Err(_) if self.fuse.blown().is_some() => return None,
-                Err(error) => panic!("heiko's turn did not start: {error:#}"),
-            }
-            if !self.wait(&main) {
-                return None;
-            }
-            report = match self.host.block_on(self.host.main_turn_ended(&main))
-            {
-                Ok(report) => report,
-                Err(_) if self.fuse.blown().is_some() => return None,
-                Err(error) => panic!("main's end failed: {error:#}"),
-            };
-        }
-        panic!("heiko kept reporting to main");
-    }
-
-    /// Starts as heiko does: finishes what the last heiko left, lands what
-    /// waits, and brings in what came upstream. The landings it
-    /// finished.
-    fn start(&mut self, disk: &Disk) -> Vec<LandingRecord> {
-        let finished = self.host.block_on(self.host.recover()).unwrap();
+    /// Recover local workspaces before refreshing upstream state.
+    fn start(&mut self, disk: &Disk) {
+        self.host.block_on(self.host.recover()).unwrap();
         self.mark();
-        for report in self.host.block_on(self.host.drain_all()) {
-            self.follow(Ok(report)).unwrap();
-        }
         self.host
             .block_on(self.repository.update(disk.remote()))
             .unwrap();
-        finished
     }
 
     /// The tool results `run` got in its last turn that failed.
@@ -1162,37 +1046,6 @@ impl Life {
             .collect()
     }
 
-    /// The sub-agent `spawn` started in `run`'s turn on `text`.
-    fn spawned(&self, run: &RunId, text: &str) -> Option<RunId> {
-        let transcript =
-            self.host.block_on(self.raw.transcript(&run.0)).unwrap();
-        let messages: Vec<Message> = transcript
-            .iter()
-            .filter_map(|entry| match entry {
-                Entry::Message { body, .. } => serde_json::from_str(body).ok(),
-                _ => None,
-            })
-            .collect();
-        let at = messages.iter().rposition(|message| match message {
-            Message::User(user) => user.content.text().contains(text),
-            _ => false,
-        })?;
-        messages[at..].iter().find_map(|message| match message {
-            Message::ToolResult(result)
-                if result.tool_name == "codemode" && !result.is_error =>
-            {
-                let details = result.details.as_ref()?;
-                let spawn = details["calls"]
-                    .as_array()?
-                    .iter()
-                    .find(|call| call["name"] == "spawn")?;
-                let run = &spawn["result"]["details"]["run"];
-                Some(RunId(run.as_str()?.into()))
-            }
-            _ => None,
-        })
-    }
-
     /// The person's messages stored in `run`.
     fn said(&self, run: &RunId) -> Vec<String> {
         // A run never stored has said nothing.
@@ -1221,38 +1074,21 @@ impl Life {
             .map(|record| record.status)
     }
 
-    /// What the person sees of heiko's state, as stored: every run's view
-    /// and main's queue.
-    fn shown(&self, main: &RunId) -> String {
+    fn shown(&self) -> String {
         let mut views = self.host.block_on(self.host.history()).unwrap();
         views.sort_by(|a, b| a.id.0.cmp(&b.id.0));
-        let queue = self.host.block_on(self.host.landing_queue(main)).unwrap();
-        format!("{views:#?}\n{queue:#?}")
+        format!("{views:#?}")
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fate {
-    Open,
-    Landed,
-    Dropped,
 }
 
 #[derive(Debug, Clone)]
 struct Chat {
     id: RunId,
-    fate: Fate,
     /// The files its turns committed.
     files: Vec<String>,
     /// Files a turn heiko's closing cut off was writing: in its last
     /// commit or not.
     maybe: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct SubAgent {
-    id: RunId,
-    file: String,
 }
 
 /// What the person does, each with a drawn place for heiko to close.
@@ -1261,22 +1097,13 @@ enum Step {
     StartChat,
     WriteToChat,
     WriteToMain,
-    Spawn,
-    Land,
-    Drop,
     Upstream,
 }
 
-/// The steps heiko closes in, landings twice as often: they have the
-/// most steps of their own.
 const STEPS: &[Step] = &[
     Step::StartChat,
     Step::WriteToChat,
     Step::WriteToMain,
-    Step::Spawn,
-    Step::Land,
-    Step::Land,
-    Step::Drop,
     Step::Upstream,
 ];
 
@@ -1285,12 +1112,10 @@ struct Machine {
     life: Option<Life>,
     main: RunId,
     chats: Vec<Chat>,
-    /// Files on main's line for sure ([`main_line`]): main's, landed
-    /// chats' and sub-agents', upstream's.
+    /// Files committed on the first session's branch or upstream.
     on_trunk: BTreeSet<String>,
     /// Files a step heiko's closing cut off was bringing to main's line.
     maybe_on_trunk: BTreeSet<String>,
-    sub_agents: Vec<SubAgent>,
     /// Each message a turn took, by run.
     said: Vec<(RunId, String)>,
     /// Each workspace name with the run that worked in it first.
@@ -1298,8 +1123,6 @@ struct Machine {
     /// Chats heiko closed while starting, before the host answered, by
     /// message and file: found once it starts again, or never made.
     pending_starts: Vec<(String, String)>,
-    /// Chats heiko closed while landing or dropping.
-    unsure: BTreeSet<RunId>,
     /// A turn of main's heiko's closing cut off may have left files in its
     /// working copy.
     main_dirty: bool,
@@ -1336,16 +1159,13 @@ impl Machine {
             chats: Vec::new(),
             on_trunk: BTreeSet::new(),
             maybe_on_trunk: BTreeSet::new(),
-            sub_agents: Vec::new(),
             said: Vec::new(),
             workspaces: BTreeMap::new(),
             pending_starts: Vec::new(),
-            unsure: BTreeSet::new(),
             main_dirty: false,
             next: 0,
         };
-        // Main, the top-level run chats fork from: its first turn commits
-        // a file, which forks start on.
+        // The first session records changes independently of the others.
         let file = machine.file("m");
         let text = format!("«write {file}»");
         let life = machine.life();
@@ -1381,17 +1201,7 @@ impl Machine {
     /// A chat to act on: an open one, mostly; sometimes one that ended,
     /// which must refuse.
     fn pick(&self, tc: &TestCase) -> RunId {
-        let open: Vec<&Chat> = self
-            .chats
-            .iter()
-            .filter(|chat| chat.fate == Fate::Open)
-            .collect();
-        let any = tc.draw(gs::integers::<u8>().max_value(4)) == 0;
-        let from: Vec<&Chat> = match open.is_empty() || any {
-            true => self.chats.iter().collect(),
-            false => open,
-        };
-        from[tc.draw(gs::integers().max_value(from.len() - 1))]
+        self.chats[tc.draw(gs::integers().max_value(self.chats.len() - 1))]
             .id
             .clone()
     }
@@ -1431,14 +1241,12 @@ impl Machine {
     fn start_chat(&mut self) {
         let file = self.file("c");
         let text = format!("«write {file}»");
-        let main = self.main.clone();
         let life = self.life();
         life.mark();
-        let started = life.host.block_on(life.host.fork(
-            &main,
-            None,
+        let started = life.host.block_on(life.host.start(
             text.as_str(),
             &ModelChoice::default(),
+            REPO,
         ));
         let id = match started {
             Ok(view) => view.id,
@@ -1454,7 +1262,6 @@ impl Machine {
             self.turn_whole(&id, &text);
             self.chats.push(Chat {
                 id,
-                fate: Fate::Open,
                 files: vec![file],
                 maybe: Vec::new(),
             });
@@ -1464,15 +1271,13 @@ impl Machine {
             self.sent(&id, &text);
             self.chats.push(Chat {
                 id,
-                fate: Fate::Open,
                 files: Vec::new(),
                 maybe: vec![file],
             });
         }
     }
 
-    /// A chat starts in `repo`, another repository than the one chats
-    /// land in, writes a file there and ends.
+    /// Make an independent edit in another repository.
     fn start_elsewhere(&mut self, repo: &str) {
         let file = self.file("e");
         let text = format!("«write {file} in {repo}»");
@@ -1491,10 +1296,8 @@ impl Machine {
         self.elsewhere.push((view.id, repo.to_owned()));
     }
 
-    /// The person hides a project, renames one, removes a repository or
-    /// moves one: the list is saved before the host answers, so heiko
-    /// closing after it keeps it. The project the chats land in is not
-    /// hidden, nor its repository removed: landing there goes on.
+    /// Change the listed repositories while keeping the primary one
+    /// available to the generated sessions.
     fn change_projects(&mut self, tc: &TestCase) {
         let life = self.life.as_ref().unwrap();
         let host = &life.host;
@@ -1560,7 +1363,6 @@ impl Machine {
     /// The person writes to the chat `id`: it writes and commits a file.
     fn write_to(&mut self, id: &RunId) {
         let id = id.clone();
-        let fate = self.chat_mut(&id).fate;
         let file = self.file("c");
         let text = format!("«write {file}»");
         let life = self.life();
@@ -1570,17 +1372,12 @@ impl Machine {
             text.as_str(),
             &ModelChoice::default(),
         ));
-        match (resumed, fate) {
-            // A chat that ended for good takes no more messages.
-            (Ok(()), Fate::Landed | Fate::Dropped) => {
-                panic!("{} took a message after it ended", id.0)
-            }
-            (Err(_), Fate::Landed | Fate::Dropped) => return,
-            (Err(_), Fate::Open) if self.blown() => return,
-            (Err(error), Fate::Open) => {
+        match resumed {
+            Err(_) if self.blown() => return,
+            Err(error) => {
                 panic!("an open chat refused a message: {error:#}")
             }
-            (Ok(()), Fate::Open) => {}
+            Ok(()) => {}
         }
         let ended = self.life().wait(&id);
         if ended && !self.blown() {
@@ -1623,131 +1420,15 @@ impl Machine {
         true
     }
 
-    /// Main's turn ended: what waits lands.
-    fn main_ended(&mut self) -> bool {
-        let main = self.main.clone();
-        let life = self.life();
-        let report = life.host.block_on(life.host.main_turn_ended(&main));
-        life.follow(report).is_some()
-    }
-
     fn write_to_main(&mut self) {
         let file = self.file("m");
         let text = format!("«write {file}»");
-        if self.main_turn(&text) && self.main_ended() {
+        if self.main_turn(&text) {
             // Its commit took whatever a cut turn left.
             self.main_dirty = false;
             self.on_trunk.insert(file);
         } else {
             self.maybe_on_trunk.insert(file);
-        }
-    }
-
-    fn spawn(&mut self) {
-        let file = self.file("s");
-        let text = format!("«spawn {file}»");
-        let whole = self.main_turn(&text);
-        let main = self.main.clone();
-        // A whole turn says what `spawn` started; a cut one, maybe the
-        // sub-agent's own start.
-        let started = match whole {
-            true => self.life().spawned(&main, &text).into_iter().collect(),
-            false => self.life().sub_agents(&main),
-        };
-        assert!(started.len() <= 1, "{started:?}");
-        let Some(child) = started.first().cloned() else {
-            assert!(!whole || self.main_dirty, "main spawned no sub-agent");
-            // Its turn ended all the same: what waits on main may land.
-            if whole && !self.blown() {
-                self.main_ended();
-            }
-            self.maybe_on_trunk.insert(file);
-            return;
-        };
-        self.sub_agents.push(SubAgent {
-            id: child.clone(),
-            file: file.clone(),
-        });
-        // The interface's order: main's end, then the sub-agent's. Main's
-        // turn ended whatever its sub-agent does: the interface says so
-        // as it does, and what waits on main's queue may land then.
-        let main_ended = whole && !self.blown() && self.main_ended();
-        let ended = self.life().wait(&child);
-        let landed = main_ended && ended && !self.blown() && {
-            let life = self.life();
-            let report = life
-                .host
-                .block_on(life.host.sub_agent_ended(&child, Vec::new()));
-            life.follow(report).is_some()
-        };
-        if landed {
-            self.on_trunk.insert(file);
-        } else {
-            self.maybe_on_trunk.insert(file);
-        }
-    }
-
-    fn land(&mut self, tc: &TestCase) {
-        if self.chats.is_empty() {
-            tc.reject();
-        }
-        let id = self.pick(tc);
-        self.land_now(&id);
-    }
-
-    /// Lands `id` on main, as the person lands a fork.
-    fn land_now(&mut self, id: &RunId) {
-        let chat = self.chat_mut(id).clone();
-        let life = self.life();
-        let landed = life.host.block_on(life.host.land(id));
-        match (landed, chat.fate) {
-            (Ok(_), Fate::Landed | Fate::Dropped) => {
-                panic!("{} landed after it ended", id.0)
-            }
-            (Err(_), Fate::Landed | Fate::Dropped) => {}
-            (Err(_), Fate::Open) if self.blown() => self.cut_landing(id),
-            // Only a chat a crash cut off can have work it never
-            // committed.
-            (Err(error), Fate::Open) => assert!(
-                !chat.maybe.is_empty(),
-                "{} could not land: {error:#}",
-                id.0
-            ),
-            (Ok(_), Fate::Open) => self.chat_mut(id).fate = Fate::Landed,
-        }
-    }
-
-    /// heiko closed while `id` was landing: it landed, or it did not.
-    fn cut_landing(&mut self, id: &RunId) {
-        self.unsure.insert(id.clone());
-    }
-
-    fn drop_chat(&mut self, tc: &TestCase) {
-        if self.chats.is_empty() {
-            tc.reject();
-        }
-        let id = self.pick(tc);
-        self.drop_one(&id);
-    }
-
-    /// Drops `id`.
-    fn drop_one(&mut self, id: &RunId) {
-        let id = id.clone();
-        let fate = self.chat_mut(&id).fate;
-        let life = self.life();
-        let dropped = life.host.block_on(life.host.drop_child(&id));
-        match (dropped, fate) {
-            (Ok(()), Fate::Landed) => {
-                panic!("{} dropped after it landed", id.0)
-            }
-            (Err(_), Fate::Landed) => {}
-            // Dropping again finds nothing left to drop.
-            (_, Fate::Dropped) => {}
-            (Err(_), Fate::Open) if self.blown() => {
-                self.unsure.insert(id);
-            }
-            (Err(error), Fate::Open) => panic!("dropping failed: {error:#}"),
-            (Ok(()), Fate::Open) => self.chat_mut(&id).fate = Fate::Dropped,
         }
     }
 
@@ -1774,20 +1455,16 @@ impl Machine {
             Step::StartChat => self.start_chat(),
             Step::WriteToChat => self.write_to_chat(tc),
             Step::WriteToMain => self.write_to_main(),
-            Step::Spawn => self.spawn(),
-            Step::Land => self.land(tc),
-            Step::Drop => self.drop_chat(tc),
             Step::Upstream => self.upstream(),
         }
     }
 
     /// heiko closes, and starts again on what it left.
-    fn reopen(&mut self) -> Vec<LandingRecord> {
+    fn reopen(&mut self) {
         drop(self.life.take());
         let mut life = Life::open(&self.disk);
-        let finished = life.start(&self.disk);
+        life.start(&self.disk);
         self.life = Some(life);
-        finished
     }
 
     /// After heiko started again, what the steps it cut off came to.
@@ -1797,60 +1474,18 @@ impl Machine {
         let runs = life.host.block_on(life.raw.retained_runs()).unwrap();
         for (text, file) in std::mem::take(&mut self.pending_starts) {
             let found = runs.iter().find(|record| {
-                matches!(&record.kind, RunKind::Fork { parent, .. } if *parent == *self.main.0)
-                    && life
-                        .host
-                        .block_on(life.raw.first_prompt(&record.id))
-                        .unwrap()
-                        .as_deref()
-                        == Some(text.as_str())
+                life.host
+                    .block_on(life.raw.first_prompt(&record.id))
+                    .unwrap()
+                    .as_deref()
+                    == Some(text.as_str())
             });
             if let Some(record) = found {
                 self.chats.push(Chat {
                     id: RunId(record.id.as_str().into()),
-                    fate: Fate::Open,
                     files: Vec::new(),
                     maybe: vec![file],
                 });
-            }
-        }
-        // A landing or a drop cut off happened, or did not: the store
-        // says which, and the checks hold it to the checkout.
-        for id in std::mem::take(&mut self.unsure) {
-            let ending = life.host.block_on(life.host.ending_of(&id)).unwrap();
-            let fate = match ending {
-                None => Fate::Open,
-                Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
-                    Fate::Landed
-                }
-                Some(Ending::Dropped) => Fate::Dropped,
-            };
-            if let Some(chat) = self.chats.iter_mut().find(|chat| chat.id == id)
-            {
-                chat.fate = fate;
-            }
-        }
-        // Sub-agents a cut turn of main's started, by their task.
-        let life = self.life.as_ref().unwrap();
-        let called = life
-            .host
-            .block_on(life.raw.subagents(&self.main.0))
-            .unwrap();
-        for record in called {
-            if self.sub_agents.iter().any(|sub| *sub.id.0 == record.id) {
-                continue;
-            }
-            let task = life
-                .host
-                .block_on(life.raw.first_prompt(&record.id))
-                .unwrap()
-                .unwrap_or_default();
-            if let Some(("write", file)) = marker(&task) {
-                self.sub_agents.push(SubAgent {
-                    id: RunId(record.id.as_str().into()),
-                    file: file.to_owned(),
-                });
-                self.maybe_on_trunk.insert(file.to_owned());
             }
         }
         // What a cut step brought to trunk is there for good, or never.
@@ -1874,17 +1509,12 @@ impl Machine {
         let most = match step {
             Step::StartChat | Step::WriteToChat => 11,
             Step::WriteToMain => 14,
-            Step::Spawn => 44,
-            Step::Land => 13,
-            Step::Drop => 4,
             Step::Upstream => 2,
         };
         let writes: usize = tc.draw(gs::integers().max_value(most));
         // A step that has nothing to act on is rejected before the fuse
         // is armed.
-        if matches!(step, Step::WriteToChat | Step::Land | Step::Drop)
-            && self.chats.is_empty()
-        {
+        if matches!(step, Step::WriteToChat) && self.chats.is_empty() {
             tc.reject();
         }
         tc.note(&format!("heiko closes in {step:?} after {writes} writes"));
@@ -1906,22 +1536,10 @@ impl Machine {
     fn closed(&mut self) {
         self.reopen();
         self.settle_cut();
-        let shown = self.life.as_ref().unwrap().shown(&self.main);
-        let finished = self.reopen();
-        assert!(finished.is_empty(), "a second start finished {finished:?}");
-        assert_eq!(self.life.as_ref().unwrap().shown(&self.main), shown);
+        let shown = self.life.as_ref().unwrap().shown();
+        self.reopen();
+        assert_eq!(self.life.as_ref().unwrap().shown(), shown);
     }
-}
-
-/// The runs waiting in `main`'s queue.
-fn queued(life: &Life, main: &RunId) -> Vec<String> {
-    life.host
-        .block_on(life.host.landing_queue(main))
-        .unwrap()
-        .0
-        .into_iter()
-        .map(|waiting| waiting.run)
-        .collect()
 }
 
 #[hegel::state_machine]
@@ -1942,21 +1560,6 @@ impl Machine {
     }
 
     #[rule]
-    fn hand_work_to_a_sub_agent(&mut self, tc: TestCase) {
-        self.step(&tc, Step::Spawn);
-    }
-
-    #[rule(weight = 2)]
-    fn land_a_chat(&mut self, tc: TestCase) {
-        self.step(&tc, Step::Land);
-    }
-
-    #[rule]
-    fn drop_a_chat(&mut self, tc: TestCase) {
-        self.step(&tc, Step::Drop);
-    }
-
-    #[rule]
     fn bring_in_upstream(&mut self, tc: TestCase) {
         self.step(&tc, Step::Upstream);
     }
@@ -1971,8 +1574,7 @@ impl Machine {
     /// heiko closes between steps, and starts again.
     #[rule]
     fn restart(&mut self, _tc: TestCase) {
-        let finished = self.reopen();
-        assert!(finished.is_empty(), "{finished:?}");
+        self.reopen();
     }
 
     /// A chat starts in one of the other repositories, of any project.
@@ -2006,7 +1608,7 @@ impl Machine {
 }
 
 /// Main's line: trunk, which takes what came upstream, and main's head,
-/// which takes its commits and what lands on it, and the changes either
+/// which takes its commits, and the changes either
 /// has since `base`, each once.
 fn main_line(
     checkout: &CheckoutRepo,
@@ -2077,8 +1679,6 @@ fn check(machine: &mut Machine) {
         descriptions.len(),
         "a change is on main's line twice"
     );
-    // On trunk (upstream's) or at main's head (main's, and what landed
-    // on it).
     let on_trunk = |file: &str| {
         tips.iter()
             .any(|tip| checkout.file_at(tip, file).unwrap().is_some())
@@ -2091,74 +1691,22 @@ fn check(machine: &mut Machine) {
         assert!(on_trunk(file), "{file} is not on main's line");
     }
 
-    let records: Vec<LandingRecord> = host
-        .block_on(life.raw.plugin_entries(&main.0, LANDING_RECORD))
-        .unwrap()
-        .iter()
-        .filter_map(|(_, body)| serde_json::from_str(body).ok())
-        .collect();
     for chat in &machine.chats {
         let id = &chat.id;
         let ending = host.block_on(host.ending_of(id)).unwrap();
-        let landings = records
-            .iter()
-            .filter(|record| *record.from == *id.0)
-            .count();
         let head = checkout.head(&Head::Run(id.clone())).unwrap();
-        match chat.fate {
-            Fate::Open => {
-                assert_eq!(ending, None, "{}", id.0);
-                assert_eq!(landings, 0, "{} has a landing's record", id.0);
-                for file in &chat.files {
-                    assert!(!on_trunk(file), "{file} of open {} landed", id.0);
-                }
-                // It keeps the head its commits are on.
-                if !chat.files.is_empty() {
-                    assert!(head.is_some(), "open {} lost its head", id.0);
-                }
-            }
-            Fate::Landed => {
-                assert!(
-                    matches!(ending, Some(Ending::Landed { ref on, .. }) if on == main),
-                    "{}: {ending:?}",
-                    id.0
-                );
-                assert_eq!(landings, 1, "{} landed {landings} times", id.0);
-                for file in &chat.files {
-                    assert!(
-                        on_trunk(file),
-                        "{file} of landed {} is gone",
-                        id.0
-                    );
-                }
-                assert_eq!(head, None, "landed {} keeps its head", id.0);
-            }
-            Fate::Dropped => {
-                assert_eq!(ending, Some(Ending::Dropped), "{}", id.0);
-                assert_eq!(landings, 0, "dropped {} landed", id.0);
-                for file in chat.files.iter().chain(&chat.maybe) {
-                    assert!(!on_trunk(file), "{file} of dropped {}", id.0);
-                }
-            }
+        assert_eq!(ending, None, "{}", id.0);
+        for file in chat.files.iter().chain(&chat.maybe) {
+            assert!(!on_trunk(file), "{file} of open {} landed", id.0);
         }
-    }
-
-    // The queue is what its records give, and holds only what may land.
-    let stored: Vec<Record> = host
-        .block_on(life.raw.plugin_entries(&main.0, QUEUE_PLUGIN))
-        .unwrap()
-        .iter()
-        .filter_map(|(_, body)| serde_json::from_str(body).ok())
-        .collect();
-    let lane = host.block_on(host.landing_queue(main)).unwrap();
-    assert_eq!(Lane::restore(&stored).waiting(), lane.0.as_slice());
-    for waiting in &lane.0 {
-        let chat = machine.chats.iter().find(|chat| *chat.id.0 == waiting.run);
-        assert!(
-            chat.is_none_or(|chat| chat.fate == Fate::Open),
-            "{} waits after it ended",
-            waiting.run
-        );
+        for file in &chat.files {
+            let tip = head.as_deref().expect("active session lost its head");
+            assert!(
+                checkout.file_at(tip, file).unwrap().is_some(),
+                "session {} lost {file}",
+                id.0
+            );
+        }
     }
 
     // Each message a turn took is in its chat.
@@ -2224,21 +1772,35 @@ fn check(machine: &mut Machine) {
     for chat in &machine.chats {
         assert_eq!(home_of(&chat.id).as_deref(), Some(REPO), "{}", chat.id.0);
     }
-    // Every top-level run is one the person started: main, and the
-    // chats of other repositories. Nothing heiko does makes one of its
-    // own: a repository has no "main" run (ADR 0076), and landing
-    // checks once made one on first use, several at once in a race.
-    let top_level: BTreeSet<String> = host
-        .block_on(life.raw.retained_runs())
-        .unwrap()
-        .into_iter()
-        .filter(|record| matches!(record.kind, RunKind::Root))
-        .map(|record| record.id)
-        .collect();
+    // Recovery must not create extra sessions.
+    // A crash during plugin startup may leave a storage row without
+    // the atomic first message and host record. It must never surface.
+    let visible: BTreeSet<String> =
+        views.iter().map(|view| view.id.0.to_string()).collect();
+    for record in &runs {
+        if !visible.contains(&record.id) {
+            assert!(
+                host.block_on(life.raw.first_prompt(&record.id))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                host.block_on(
+                    life.raw.plugin_entries(
+                        &record.id,
+                        heiko_ui_plugin::HOST_RECORD
+                    )
+                )
+                .unwrap()
+                .is_empty()
+            );
+        }
+    }
     let started: BTreeSet<String> = std::iter::once(main.0.to_string())
+        .chain(machine.chats.iter().map(|chat| chat.id.0.to_string()))
         .chain(machine.elsewhere.iter().map(|(run, _)| run.0.to_string()))
         .collect();
-    assert_eq!(top_level, started, "a top-level run nobody started");
+    assert_eq!(visible, started, "history differs from admitted sessions");
     for view in &views {
         let home = view.repos.first().expect("a run has a home");
         let repo = catalog.repo_by_id(home).expect("its home is listed");
@@ -2248,17 +1810,6 @@ fn check(machine: &mut Machine) {
             "{} is of no project",
             view.id.0
         );
-    }
-
-    // A sub-agent that finished lands on main, or waits to.
-    let queued = queued(life, main);
-    for sub in &machine.sub_agents {
-        if life.status(&sub.id) == Some(Status::Done)
-            && !queued.contains(&sub.id.0.to_string())
-            && !machine.maybe_on_trunk.contains(&sub.file)
-        {
-            assert!(on_trunk(&sub.file), "sub-agent {} is stranded", sub.id.0);
-        }
     }
 }
 
@@ -2281,22 +1832,6 @@ fn a_crash_anywhere_loses_nothing(tc: TestCase) {
 #[hegel::test(profile = "nightly_slow")]
 fn a_crash_anywhere_loses_nothing_nightly(tc: TestCase) {
     run_machine(tc, 30);
-}
-
-/// A sub-agent finished, and heiko closed as main's turn ended, before it
-/// took the sub-agent's end (found by `a_crash_anywhere_loses_nothing`).
-/// Started again, heiko puts it in main's queue as if it had never closed,
-/// and it lands.
-#[test]
-fn a_sub_agent_that_finished_as_heiko_closed_lands_at_start() {
-    let mut machine = Machine::new();
-    // Main's turn catches up as it starts, then again as it ends.
-    machine.life().fuse.arm_at("catch_up", 1);
-    machine.spawn();
-    assert!(machine.blown());
-    machine.reopen();
-    machine.settle_cut();
-    check(&mut machine);
 }
 
 /// heiko closed as a chat started, right after its message and before
@@ -2336,20 +1871,6 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
         "at home where it started, and in its project's other repository"
     );
     assert_eq!(view.project, home.project, "and of its project");
-}
-
-/// A chat in a project of two repositories lands where it worked, and
-/// that ends it: the other repository, mounted (ADR 0076) and never
-/// touched, has nothing to land (found by
-/// `a_crash_anywhere_loses_nothing`: the chat stayed open).
-#[test]
-fn a_chat_that_changed_one_of_two_repositories_ends_once_landed_there() {
-    let mut machine =
-        Machine::in_layout(vec![vec![REPO.to_owned(), "repo-b".to_owned()]]);
-    machine.start_chat();
-    let chat = machine.chats[0].id.clone();
-    machine.land_now(&chat);
-    check(&mut machine);
 }
 
 /// The host answers a new chat, or a message to one, only once the
@@ -2432,18 +1953,6 @@ fn a_chat_cut_off_before_its_first_turn_takes_a_message() {
     check(&mut machine);
 }
 
-/// What [`every_write_is_a_place_to_close`] cuts off.
-#[derive(Debug, Clone, Copy)]
-enum Cut {
-    StartChat,
-    WriteToChat,
-    WriteToMain,
-    Spawn,
-    LandNow,
-    Drop,
-    Upstream,
-}
-
 /// Each step, with heiko closing before each of its writes in turn, from
 /// the first to the last: what the drawn crashes of
 /// [`a_crash_anywhere_loses_nothing`] reach by chance, walked whole.
@@ -2451,34 +1960,21 @@ enum Cut {
 /// a message again.
 #[test]
 fn every_write_is_a_place_to_close() {
-    let cuts = [
-        Cut::StartChat,
-        Cut::WriteToChat,
-        Cut::WriteToMain,
-        Cut::Spawn,
-        Cut::LandNow,
-        Cut::Drop,
-        Cut::Upstream,
-    ];
-    fn run_cut(cut: Cut, machine: &mut Machine, chat: &RunId) {
+    fn run_cut(cut: Step, machine: &mut Machine, chat: &RunId) {
         match cut {
-            Cut::StartChat => machine.start_chat(),
-            Cut::WriteToChat => machine.write_to(chat),
-            Cut::WriteToMain => machine.write_to_main(),
-            Cut::Spawn => machine.spawn(),
-            Cut::LandNow => machine.land_now(chat),
-            Cut::Drop => machine.drop_one(chat),
-            Cut::Upstream => machine.upstream(),
+            Step::StartChat => machine.start_chat(),
+            Step::WriteToChat => machine.write_to(chat),
+            Step::WriteToMain => machine.write_to_main(),
+            Step::Upstream => machine.upstream(),
         }
     }
 
-    // Measure how many writes each cut performs (in parallel) so every
-    // `(cut, writes)` boundary can be distributed evenly across workers —
-    // otherwise the longest cut (`Spawn`, ~50+ writes) dominates wall time.
-    let mut work: Vec<(Cut, usize)> = Vec::new();
-    let counts: Vec<(Cut, usize)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = cuts
-            .into_iter()
+    // Count each step's writes to spread the restart checks across workers.
+    let mut work: Vec<(Step, usize)> = Vec::new();
+    let counts: Vec<(Step, usize)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = STEPS
+            .iter()
+            .copied()
             .map(|cut| {
                 scope.spawn(move || {
                     let mut machine = Machine::new();
@@ -2534,7 +2030,6 @@ fn every_write_is_a_place_to_close() {
                     let open: Vec<RunId> = machine
                         .chats
                         .iter()
-                        .filter(|chat| chat.fate == Fate::Open)
                         .map(|chat| chat.id.clone())
                         .collect();
                     for chat in open {
@@ -2684,166 +2179,4 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     assert_eq!(added.name, "local-repo");
     drop(handle2);
     drop(restarted);
-}
-
-/// Issue #53: Simulate a crash after VCS landing restack but before SQLite
-/// commits `LANDING_RECORD`, then perform 1,001 unrelated describe operations
-/// in another workspace AND create a merged concurrent operation. Restarting
-/// `Host` must find the durable receipt and finalize exactly once without
-/// re-landing, then clear the receipt only after SQLite commits the record.
-#[test]
-fn landing_recovery_survives_1001_unrelated_ops_and_merged_concurrent_op() {
-    use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
-    use heiko_ui::host::LandingStep;
-
-    let mut machine = Machine::new();
-    machine.start_chat();
-    let main = machine.main.clone();
-    let child = machine.chats[0].id.clone();
-    let fork_file = machine.chats[0].files[0].clone();
-
-    let child_head = {
-        let life = machine.life();
-        life.host
-            .block_on(life.repository.run_head(&child))
-            .unwrap()
-            .expect("fork committed")
-    };
-
-    // Simulate a crash right after VCS restack (before SQLite LANDING_RECORD).
-    {
-        let life = machine.life();
-        life.host.cut_landing_after(Some(LandingStep::Restack));
-        assert!(
-            life.host.block_on(life.host.land(&child)).is_err(),
-            "landing should simulate crash after Restack"
-        );
-    }
-
-    // Durable receipt must exist on disk before SQLite commits LANDING_RECORD.
-    let checkout_path = machine.disk.dir.path().join("p");
-    let checkout =
-        CheckoutRepo::open(&checkout_path, Identity::default()).unwrap();
-    let receipt_path = checkout
-        .layout()
-        .repo_path()
-        .join("heiko")
-        .join("landings")
-        .join(format!("{child_head}.json"));
-    assert!(
-        receipt_path.exists(),
-        "durable landing receipt must exist after Restack: {}",
-        receipt_path.display()
-    );
-
-    // Perform 1,001 unrelated describe operations in another workspace of the
-    // same repository, AND create a merged concurrent operation via `jj`.
-    let trunk = checkout.trunk().unwrap();
-    let other_ws = checkout.add_workspace("other-unrelated", &trunk).unwrap();
-    let describe_tool = heiko_vcs::VcsPlugin::new(other_ws.clone())
-        .tools()
-        .into_iter()
-        .find(|t| t.name() == "vcs_describe")
-        .expect("vcs_describe tool");
-    for i in 0..1001 {
-        heiko_testing::block_on(describe_tool.call(
-            serde_json::json!({ "message": format!("unrelated {i}") }),
-            ToolCtx::detached(),
-        ))
-        .unwrap();
-    }
-    if let Ok(jj) = std::env::var("HEIKO_TEST_JJ") {
-        let base_op = String::from_utf8(
-            std::process::Command::new(&jj)
-                .current_dir(other_ws.root())
-                .args([
-                    "--no-pager",
-                    "--color=never",
-                    "op",
-                    "log",
-                    "--no-graph",
-                    "-n",
-                    "1",
-                    "-T",
-                    "id",
-                ])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .unwrap();
-        let base_op = base_op.trim().to_owned();
-        for side in ["concurrent-a", "concurrent-b"] {
-            let out = std::process::Command::new(&jj)
-                .current_dir(other_ws.root())
-                .args([
-                    "--ignore-working-copy",
-                    "--at-op",
-                    &base_op,
-                    "describe",
-                    "-m",
-                    side,
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "jj concurrent describe failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-        let out = std::process::Command::new(&jj)
-            .current_dir(other_ws.root())
-            .args(["--ignore-working-copy", "describe", "-m", "merged"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "jj merge describe failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    drop(describe_tool);
-    drop(other_ws);
-    drop(checkout);
-
-    // Drop the crashed Host and restart a fresh Host on the same Disk.
-    machine.life.take();
-    let restarted = Life::open(&machine.disk);
-    let finished = restarted
-        .host
-        .block_on(restarted.host.finish_landings())
-        .unwrap();
-    assert_eq!(
-        finished.len(),
-        1,
-        "expected exactly one recovered landing, got {finished:?}"
-    );
-    assert!(finished[0].recovered);
-    assert_eq!(finished[0].from, child.0.as_ref());
-    assert!(
-        !receipt_path.exists(),
-        "durable landing receipt must be cleared after SQLite commits LANDING_RECORD"
-    );
-
-    // Landed bytes remain intact on the parent's head and a second call finds
-    // nothing left to finish.
-    let checkout =
-        CheckoutRepo::open(&checkout_path, Identity::default()).unwrap();
-    let parent_head = checkout
-        .head(&Head::Run(main))
-        .unwrap()
-        .expect("parent has landed head");
-    assert_eq!(
-        checkout.file_at(&parent_head, &fork_file).unwrap(),
-        Some((format!("{fork_file}\n").into_bytes(), false))
-    );
-    assert!(
-        restarted
-            .host
-            .block_on(restarted.host.finish_landings())
-            .unwrap()
-            .is_empty(),
-        "subsequent finish_landings must not re-land"
-    );
 }

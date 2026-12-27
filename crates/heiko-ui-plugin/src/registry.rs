@@ -188,12 +188,6 @@ pub trait ErasedPlugin: Send + Sync {
         landed: &'a crate::RunLanded,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
-    fn lands_itself<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-        workspace: &'a std::path::Path,
-    ) -> HostFuture<'a, bool>;
     fn conversation_model<'a>(
         &'a self,
         host: &'a HostState,
@@ -614,15 +608,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                 .run_landed(self.host_of(host), project, landed, &cx)
                 .await
         })
-    }
-
-    fn lands_itself<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-        workspace: &'a std::path::Path,
-    ) -> HostFuture<'a, bool> {
-        Box::pin(self.half.lands_itself(self.host_of(host), repo, workspace))
     }
 
     fn conversation_model<'a>(

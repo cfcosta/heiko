@@ -273,19 +273,6 @@ impl crate::host::FrontendEffects for ServeEffects {
     fn open_url(&mut self, url: String) {
         println!("heiko serve: open in browser: {url}");
     }
-
-    fn conflicts_on_main(
-        &mut self,
-        main: heiko_agent::tool::RunId,
-        repo: String,
-        files: Vec<String>,
-    ) {
-        eprintln!(
-            "heiko serve: conflicts on {repo} ({}): {}",
-            main.0,
-            files.join(", ")
-        );
-    }
 }
 
 /// Spawns the pure-Tokio headless mirror loop driving `channels` and

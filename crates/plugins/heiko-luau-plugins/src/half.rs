@@ -7,7 +7,6 @@ use heiko_ui_plugin::{
     Link,
     PluginInfo,
     ProjectCtx,
-    RepoCtx,
     RunCtx,
     ScopedHostCx,
 };
@@ -548,17 +547,6 @@ impl HostHalf for LuauPluginsHost {
                     dyn heiko_ui_plugin::sub_agent_policy::SubAgentPolicy,
                 >,
         );
-    }
-
-    /// A chat in the plugins repository lands by itself once its
-    /// plugins pass and want nothing new (ADR 0034).
-    async fn lands_itself(
-        &self,
-        host: &Self::Host,
-        repo: &RepoCtx,
-        workspace: &std::path::Path,
-    ) -> bool {
-        repo.name == crate::REPO && host.ready(workspace).await
     }
 
     async fn catalog(
