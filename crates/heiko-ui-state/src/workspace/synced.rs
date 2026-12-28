@@ -279,8 +279,7 @@ impl Synced {
                     view.push_pictures(pictures.clone());
                 }
             }
-            HostUpdate::PluginRecord { run, plugin, body }
-            | HostUpdate::PluginFold { run, plugin, body } => {
+            HostUpdate::PluginRecord { run, plugin, body } => {
                 if role == ReplicaRole::Computer
                     && let Some(view) =
                         self.runs.iter_mut().find(|view| &view.id == run)

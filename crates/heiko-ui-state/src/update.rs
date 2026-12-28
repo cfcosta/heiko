@@ -233,17 +233,6 @@ pub enum HostUpdate {
         #[cbor(n(2), with = "heiko_cbor_json")]
         body: serde_json::Value,
     },
-    /// A body to fold into a run's view without storing it: what a plugin
-    /// says as the run starts or goes on.
-    #[n(33)]
-    PluginFold {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        plugin: String,
-        #[cbor(n(2), with = "heiko_cbor_json")]
-        body: serde_json::Value,
-    },
     /// The folded state and structural [`crate::view::FoldEffect`]s the
     /// computer produced when folding a plugin's report/record/restate into
     /// `run`. Applied by pluginless phones so live transcript items, card
@@ -442,7 +431,6 @@ impl HostUpdate {
             Self::Picture { .. } => "picture",
             Self::LaunchFailed { .. } => "launch failed",
             Self::PluginRecord { .. } => "plugin record",
-            Self::PluginFold { .. } => "plugin fold",
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
             Self::PluginActionFinished { .. } => "plugin action finished",
@@ -506,7 +494,6 @@ impl HostUpdate {
                 }
             }
             Self::PluginRecord { plugin, .. }
-            | Self::PluginFold { plugin, .. }
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
             | Self::PluginActionFinished { plugin, .. }
@@ -645,7 +632,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 24;
+    const KINDS: u8 = 23;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -736,7 +723,15 @@ mod tests {
                 )],
             },
             6 => HostUpdate::PluginRecord { run, plugin, body },
-            7 => HostUpdate::PluginFold { run, plugin, body },
+            7 => HostUpdate::PluginFolded {
+                run,
+                plugin,
+                state: Some(value()),
+                effects: vec![crate::view::FoldEffect::Transcript {
+                    key: secret.into(),
+                    by: None,
+                }],
+            },
             8 => HostUpdate::PluginFolded {
                 run,
                 plugin,
@@ -819,15 +814,6 @@ mod tests {
                 catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
-            22 => HostUpdate::PluginFolded {
-                run,
-                plugin,
-                state: Some(value()),
-                effects: vec![crate::view::FoldEffect::Transcript {
-                    key: secret.into(),
-                    by: None,
-                }],
-            },
             _ => HostUpdate::Views {
                 answers: vec![(
                     ViewKey {

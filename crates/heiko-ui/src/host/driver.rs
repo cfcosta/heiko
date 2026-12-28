@@ -381,16 +381,6 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
             }
             Delivery::GoOn => {
                 host.resume(&job_run, prompt, &model).await?;
-                for (plugin, body) in host.starting_of(&job_run, &model).await {
-                    send_update(
-                        &sender,
-                        HostUpdate::PluginFold {
-                            run: job_run.clone(),
-                            plugin,
-                            body,
-                        },
-                    );
-                }
             }
         }
         Ok::<_, anyhow::Error>(where_to)

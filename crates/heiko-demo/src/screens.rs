@@ -516,7 +516,7 @@ fn apply_luau_folds(
 ) {
     for body in bodies {
         let _ = ws.apply(
-            &HostUpdate::PluginFold {
+            &HostUpdate::PluginRecord {
                 run: run.clone(),
                 plugin: heiko_luau_plugins::NAME.into(),
                 body,

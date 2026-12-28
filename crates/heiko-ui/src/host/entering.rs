@@ -25,7 +25,6 @@ enum Owner {
 pub(super) struct Built {
     pub(super) agent: Agent,
     pub(super) run: heiko_ui_plugin::RunCtx,
-    pub(super) registered: hosted::Registered,
     pub(super) workspace: PathBuf,
     pub(super) issue: Option<IssueId>,
     pub(super) plan: SessionPlan,

@@ -16,7 +16,6 @@ use crate::{
     PluginHost,
     PluginInfo,
     PluginValue,
-    RecordOf,
     SettingsOf,
     UiPlugin,
     host::{RepoCtx, RunCtx, ScopedHostCx, UnscopedHostCx},
@@ -130,12 +129,6 @@ pub trait ErasedPlugin: Send + Sync {
     ) -> HostFuture<'a, ()>;
     /// Stable instructions contributed by enabled plugins.
     fn checkout_instructions(&self) -> Option<&'static str>;
-    fn starting<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, Vec<Value>>;
     fn catalog<'a>(
         &'a self,
         host: &'a HostState,
@@ -430,28 +423,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 
     fn checkout_instructions(&self) -> Option<&'static str> {
         H::CHECKOUT_INSTRUCTIONS
-    }
-
-    fn starting<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, Vec<Value>> {
-        Box::pin(async move {
-            let run = self.scope_run(run);
-            let records: Vec<RecordOf<P>> = self
-                .half
-                .starting(self.host_of(host), &run, settings.get())
-                .await;
-            records
-                .iter()
-                .map(|record| {
-                    serde_json::to_value(record)
-                        .expect("a plugin's record serializes")
-                })
-                .collect()
-        })
     }
 
     fn catalog<'a>(

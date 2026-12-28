@@ -244,9 +244,6 @@ impl<T: Default + Send + Sync + 'static> PluginHost for T {
     }
 }
 
-/// A plugin's record, the record type of its state's fold.
-pub type RecordOf<P> = <<P as UiPlugin>::State as Fold>::Record;
-
 /// The seams a plugin can use, in the order the loop reaches them: each
 /// a hook of `heiko_agent::Plugin` or `PluginRun`. The host calls only
 /// those a plugin declares ([`Declaration::seams`]); `start` itself is
@@ -626,17 +623,6 @@ pub trait HostHalf: Send + Sync + 'static {
 
     /// Instructions for a session working in a checkout.
     const CHECKOUT_INSTRUCTIONS: Option<&'static str> = None;
-
-    /// Records to fold into a run's state as it starts or goes on, before
-    /// anything is published: whether the plugin is on, and why not.
-    fn starting(
-        &self,
-        _host: &Self::Host,
-        _run: &RunCtx,
-        _settings: &SettingsOf<Self>,
-    ) -> impl Future<Output = Vec<RecordOf<Self::Plugin>>> + Send {
-        std::future::ready(Vec::new())
-    }
 
     /// What agent commands in `repo` start through, when the plugin
     /// gives them an environment: `bash`'s commands, and the

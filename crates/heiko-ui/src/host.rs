@@ -1033,7 +1033,6 @@ impl Host {
         };
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
-            registered,
             agent,
             run,
             workspace: dir,
@@ -1175,8 +1174,7 @@ impl Host {
             self.take_unshown(&id);
             return Err(error);
         }
-        let initial = built.registered.starting(&built.run).await;
-        Ok(self.view(id, &prompt, &built.run, &built.plan, initial))
+        Ok(self.view(id, &prompt, &built.run, &built.plan))
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1541,7 +1539,6 @@ impl Host {
         prompt: &Prompt,
         run: &heiko_ui_plugin::RunCtx,
         plan: &SessionPlan,
-        initial: Vec<(String, serde_json::Value)>,
     ) -> RunView {
         let mut view = RunView::new(
             id,
@@ -1557,9 +1554,6 @@ impl Host {
             view.push_user(prompt.text.clone());
         }
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
-        for (plugin, body) in initial {
-            view.fold(&plugin, &body);
-        }
         view.set_base_plan(plan);
         view
     }

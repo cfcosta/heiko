@@ -505,21 +505,6 @@ impl Host {
         })
         .await
     }
-
-    /// What plugins say as `run` goes on, on `choice`.
-    pub async fn starting_of(
-        &self,
-        run: &RunId,
-        choice: &ModelChoice,
-    ) -> Vec<(String, Value)> {
-        let Ok(target) = self.target_of(run).await else {
-            return Vec::new();
-        };
-        let registered = self.registered(&target);
-        registered
-            .starting(&registered.run(choice, Services::default()))
-            .await
-    }
 }
 
 /// The active plugin set is the same during preparation, tool
@@ -533,23 +518,6 @@ pub(super) struct Registered {
 }
 
 impl Registered {
-    /// What plugins say as `run` starts or goes on, by plugin, to fold
-    /// into its view.
-    pub(super) async fn starting(&self, run: &RunCtx) -> Vec<(String, Value)> {
-        let mut said = Vec::new();
-        for (hosted, settings) in &self.hosted {
-            said.extend(
-                hosted
-                    .plugin
-                    .starting(&hosted.state, run, settings)
-                    .await
-                    .into_iter()
-                    .map(|body| (hosted.plugin.name().to_owned(), body)),
-            );
-        }
-        said
-    }
-
     pub(super) fn run(
         &self,
         choice: &ModelChoice,

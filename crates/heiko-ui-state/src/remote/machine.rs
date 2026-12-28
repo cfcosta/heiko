@@ -208,7 +208,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Resumed(_)
         | HostUpdate::Pictures { .. }
         | HostUpdate::PluginRecord { .. }
-        | HostUpdate::PluginFold { .. }
         | HostUpdate::PluginFolded { .. }
         | HostUpdate::Views { .. }
         | HostUpdate::Titled { .. }
