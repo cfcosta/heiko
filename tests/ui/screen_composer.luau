@@ -334,7 +334,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 		project = "personal",
 		title = "A previous turn",
 		model = "gpt-6.2-luna",
-		phase = "Done",
+		status = "done",
 	})
 	app:desktop()
 	app:open("inbox")

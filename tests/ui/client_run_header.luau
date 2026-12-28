@@ -48,7 +48,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		title = "Unrelated beta run",
 		project = "personal",
 		checkout = "alpha-code",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Other prompt",
 	})
 	app:seed_run({
@@ -56,7 +56,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		title = "Initial alpha run",
 		project = "personal",
 		checkout = "alpha-code",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Long transcript prompt content",
 	})
 
@@ -120,7 +120,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		title = "Waiting work",
 		project = "personal",
 		checkout = "alpha-code",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Waiting prompt",
 	})
 	click_button(app, "Waiting work", 244)
@@ -141,7 +141,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		title = "Soon replaced run",
 		project = "personal",
 		checkout = "alpha-code",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Prompt",
 	})
 	click_button(app, "Soon replaced run", 244)

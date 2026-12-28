@@ -55,7 +55,7 @@ local function open_run(app, id, title)
 		id = id,
 		title = title,
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = title,
 	})
 	click_button(app, title, 244)

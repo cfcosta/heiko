@@ -35,7 +35,6 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 		project = fixtures.scope("beta"),
 		checkout = "beta-repo",
 		status = "done",
-		inbox_status = "done",
 	})
 	app:take_events()
 

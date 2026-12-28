@@ -111,7 +111,7 @@ local function inbox_catalog(app, closed)
 end
 
 local function seed(app, id, title, status, prompt)
-	app:seed_run({id = id, title = title, project = "personal", inbox_status = status, prompt = prompt})
+	app:seed_run({id = id, title = title, project = "personal", status = status, prompt = prompt})
 end
 
 local function inbox_row(app, label, desktop)

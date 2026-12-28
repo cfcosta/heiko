@@ -170,7 +170,7 @@ function fixtures.seed_waiting(app, id, title, prompt)
 		id = id,
 		title = title,
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = prompt,
 	})
 end
@@ -178,7 +178,7 @@ end
 -- The host's answer to a New run request: the run it asked for.
 function fixtures.answer_new_run(app, ask)
 	app:seed_run({
-		id = "reply-" .. ask.prompt, title = ask.prompt, project = "personal",
+		id = "reply-" .. ask.prompt, title = ask.prompt, project = ask.project, checkout = ask.checkout,
 		model = ask.model.model, prompt = ask.prompt, request = ask.request,
 	})
 end

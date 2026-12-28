@@ -1004,14 +1004,10 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "seed_run" => {
-                let view = build_seeded_run(&args["spec"])?;
-                self.runner.state_mut().apply_host_update(
-                    &HostUpdate::started(
-                        view,
-                        args["spec"]["request"].as_str().map(str::to_owned),
-                    ),
-                    0,
-                );
+                let seed: crate::fixtures::SessionSeed =
+                    serde::Deserialize::deserialize(&args["spec"])
+                        .map_err(|err| format!("invalid seed_run: {err}"))?;
+                self.runner.state_mut().apply_host_update(&seed.into(), 0);
                 self.settle();
                 Ok(Value::Null)
             }
@@ -1275,40 +1271,6 @@ fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
         other => return Err(format!("Unsupported screen key {other:?}")),
     };
     Ok(KeyEvent { key, mods })
-}
-
-fn build_seeded_run(
-    spec: &Value,
-) -> Result<heiko_ui_state::view::RunView, String> {
-    let mut view = heiko_ui_state::view::RunView::new(
-        heiko_agent::tool::RunId(spec["id"].as_str().unwrap_or("run-1").into()),
-        spec["title"].as_str().unwrap_or("Scripted run"),
-        spec["agent"].as_str().unwrap_or("coder"),
-        spec["model"].as_str().unwrap_or("gpt-6.2-sol"),
-    );
-    crate::fixtures::set_origin(&mut view, spec)?;
-    if matches!(spec["inbox_status"].as_str(), Some("waiting" | "done")) {
-        view.status = heiko_ui_state::view::RunStatus::Finished(
-            heiko_agent::event::StopReason::Stop,
-        );
-    }
-    if !spec["ending"].is_null() {
-        view.ending = serde_json::from_value(spec["ending"].clone())
-            .map_err(|err| format!("invalid seed_run ending: {err}"))?;
-    }
-    if let Some(prompt) = spec["prompt"].as_str() {
-        view.items
-            .push(heiko_ui_state::view::Item::User(prompt.to_owned()));
-    }
-    if spec["inbox_status"].as_str() == Some("waiting") {
-        view.items
-            .push(heiko_ui_state::view::Item::Text("Unread reply".into()));
-        // This simulated reply has already ended. New deltas start a
-        // separate text item, just as they do after a replayed turn.
-        view.items
-            .push(heiko_ui_state::view::Item::TurnEnd { turn: 0 });
-    }
-    Ok(view)
 }
 
 #[cfg(test)]

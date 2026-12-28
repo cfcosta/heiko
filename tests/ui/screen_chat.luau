@@ -108,7 +108,7 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 		checkout = "repo-1",
 		title = "Audit valuations",
 		model = "gpt-6.2-sol",
-		phase = "Done",
+		status = "done",
 	})
 	app:run_event({
 		TextDelta = {

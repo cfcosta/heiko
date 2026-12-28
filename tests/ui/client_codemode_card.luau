@@ -22,7 +22,7 @@ local function setup_run(app, run_id, title)
 		id = run_id,
 		title = title,
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Run codemode script",
 	})
 	click_button(app, title, 244)

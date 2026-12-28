@@ -17,7 +17,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 		id = "run-a",
 		title = "Alpha run",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Initial prompt",
 	})
 	app:open("client-inbox")

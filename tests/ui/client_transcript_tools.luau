@@ -46,7 +46,7 @@ local function seed_background_run(app)
 		id = "run-bg",
 		title = "Background builds",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Start builds",
 	})
 	click_button(app, "Background builds", 244)
@@ -112,7 +112,7 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 		id = "run-dup",
 		title = "Duplicate tool calls",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Run two identical commands",
 	})
 	click_button(app, "Duplicate tool calls", 244)
@@ -205,14 +205,14 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 		id = "run-one",
 		title = "Run One Tools",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Run one prompt",
 	})
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two Tools",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Run two prompt",
 	})
 

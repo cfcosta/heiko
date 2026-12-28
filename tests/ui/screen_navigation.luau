@@ -222,7 +222,7 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 		checkout = "repo-1",
 		title = "Review input",
 		model = "gpt-6.2-sol",
-		phase = "Done",
+		status = "done",
 	})
 	app:seed_run({
 		id = "run-issue",
@@ -230,7 +230,7 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 		checkout = "repo-1",
 		title = "Test project issue creation",
 		model = "gpt-6.2-sol",
-		phase = "Done",
+		status = "done",
 	})
 	app:resize(1440, 1400)
 	app:open("inbox")

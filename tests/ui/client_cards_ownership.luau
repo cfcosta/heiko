@@ -73,7 +73,7 @@ local function seed_audit_run(app, run_id)
 		id = run_id,
 		title = "Adapter audit run",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Exercise Tools, VCS, Codemode, and MCP cards",
 	})
 	app:click("Adapter audit run")

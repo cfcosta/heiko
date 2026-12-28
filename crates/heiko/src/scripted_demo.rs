@@ -11,17 +11,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use heiko_agent::{
-    event::{RunEvent, StopReason},
-    tool::RunId,
-};
+use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_ui_rune::RuneShellState;
-use heiko_ui_state::{
-    route::Route,
-    setup::SetupStep,
-    update::HostUpdate,
-    view::{RunStatus, RunView},
-};
+use heiko_ui_state::{route::Route, setup::SetupStep, update::HostUpdate};
 use mlua::{Lua, LuaSerdeExt, RegistryKey, Table, Value as LuaValue};
 use serde_json::Value;
 
@@ -207,14 +199,9 @@ fn build_demo_api(
     api.set(
         "seed_run",
         lua.create_function(move |lua, spec_val: LuaValue| {
-            let spec: Value = lua.from_value(spec_val)?;
-            push_effect(
-                &q,
-                DemoEffect::HostUpdate(Box::new(HostUpdate::started(
-                    run_from_spec(&spec).map_err(mlua::Error::external)?,
-                    spec["request"].as_str().map(str::to_owned),
-                ))),
-            );
+            let seed: heiko_demo::fixtures::SessionSeed =
+                lua.from_value(spec_val)?;
+            push_effect(&q, DemoEffect::HostUpdate(Box::new(seed.into())));
             Ok(())
         })?,
     )?;
@@ -274,35 +261,6 @@ fn build_demo_api(
     )?;
 
     Ok(api)
-}
-
-fn run_from_spec(spec: &Value) -> Result<RunView, String> {
-    let id = spec["id"].as_str().unwrap_or("demo-1");
-    let title = spec["title"].as_str().unwrap_or("Demo run");
-    let agent = spec["agent"].as_str().unwrap_or("coder");
-    let model = spec["model"].as_str().unwrap_or("gpt-6.2-sol");
-    let prompt = spec["prompt"].as_str().unwrap_or(title);
-    let messages = vec![heiko_ai::message::Message::User(
-        heiko_ai::message::UserMessage::new(
-            heiko_ai::message::UserContent::Text(prompt.to_owned()),
-            0,
-        ),
-    )];
-    let mut view = RunView::from_messages(
-        RunId(id.into()),
-        title,
-        agent,
-        model,
-        &messages,
-    );
-    heiko_demo::fixtures::set_origin(&mut view, spec)?;
-    // The launch request the run answers (issue #102).
-    view.status = match spec["status"].as_str() {
-        Some("done") => RunStatus::Finished(StopReason::Stop),
-        Some("cancelled") => RunStatus::Finished(StopReason::Cancelled),
-        _ => RunStatus::Running,
-    };
-    Ok(view)
 }
 
 #[cfg(test)]

@@ -40,7 +40,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				title = "Live steering run",
 				project = "personal",
 				status = "running",
-				inbox_status = "running",
 				prompt = "Work in progress",
 			})
 			if mode == "phone" then
@@ -122,7 +121,6 @@ t.screen(
 			title = "Alpha live",
 			project = "personal",
 			status = "running",
-			inbox_status = "running",
 			prompt = "Alpha work",
 		})
 		app:seed_run({
@@ -130,7 +128,6 @@ t.screen(
 			title = "Beta live",
 			project = fixtures.scope("beta"),
 			status = "running",
-			inbox_status = "running",
 			prompt = "Beta work",
 		})
 
@@ -158,7 +155,7 @@ t.screen(
 			title = "Merged change",
 			project = "personal",
 			ending = "Merged",
-			inbox_status = "waiting",
+			status = "waiting",
 			prompt = "Finished work",
 		})
 		click_button(app, "Alpha")

@@ -68,7 +68,7 @@ t.screen(
 			id = "run-rich-md",
 			title = "Rich Markdown Run",
 			project = "personal",
-			inbox_status = "waiting",
+			status = "waiting",
 			prompt = "Audit the markdown renderer",
 		})
 
@@ -119,7 +119,7 @@ t.screen(
 			id = "run-rich-md",
 			title = "Rich Markdown Run",
 			project = "personal",
-			inbox_status = "waiting",
+			status = "waiting",
 			prompt = "Reordered prompt target",
 		})
 		t.equal(has_text(app, "Reordered prompt target", 244), true, "updated user message renders")
@@ -138,7 +138,7 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 		id = "run-unsafe-links",
 		title = "Unsafe Links Run",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Check link scheme filtering",
 	})
 
@@ -173,7 +173,7 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 		id = "run-unsafe-links",
 		title = "Unsafe Links Run",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Revised run content",
 	})
 	t.equal(find_text_containing(app, "Bad JS Link", 244), nil, "stale content removed after revision")

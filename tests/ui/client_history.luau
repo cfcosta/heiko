@@ -16,21 +16,21 @@ local function seed_projects_and_runs(app)
 		title = "Repeated title",
 		project = "personal",
 		checkout = "alpha-repo",
-		inbox_status = "done",
+		status = "done",
 	})
 	app:seed_run({
 		id = "hist-alpha-2",
 		title = "Repeated title",
 		project = "personal",
 		checkout = "alpha-repo",
-		inbox_status = "done",
+		status = "done",
 	})
 	app:seed_run({
 		id = "hist-beta-1",
 		title = "Beta-only run",
 		project = fixtures.scope("beta"),
 		checkout = "beta-repo",
-		inbox_status = "done",
+		status = "done",
 	})
 	app:take_events()
 end

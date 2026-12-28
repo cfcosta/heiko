@@ -1,5 +1,7 @@
-//! The scripted host and screen tests share one catalog format.
+//! The scripted host and screen tests share typed catalog and session inputs.
+use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ai::responses::request::{ReasoningEffort as RE, Speed};
+use heiko_ui_plugin::{OwnerId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, OwnerCatalog, Repo},
     models::{
@@ -9,10 +11,10 @@ use heiko_ui_state::{
         ProviderAccess,
         UnreadyProvider,
     },
-    view::RunView,
+    update::HostUpdate,
+    view::{Ending, Item, RunStatus, RunView},
 };
 use serde::Deserialize;
-use serde_json::Value;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -99,7 +101,7 @@ impl From<CatalogSeed> for Catalog {
         for checkout in seed.repos {
             let mut repo = Repo::new(checkout.name, "");
             if let Some(id) = checkout.id {
-                repo.id = heiko_ui_plugin::RepoId(id);
+                repo.id = RepoId(id);
             }
             repo.trunk = checkout.branch;
             catalog.repos.push(repo);
@@ -108,13 +110,56 @@ impl From<CatalogSeed> for Catalog {
     }
 }
 
-pub fn set_origin(view: &mut RunView, spec: &Value) -> Result<(), String> {
-    if let Some(owner) = spec.get("project") {
-        view.project = heiko_ui_plugin::OwnerId::deserialize(owner)
-            .map_err(|e| format!("invalid session owner: {e}"))?;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSeed {
+    id: RunId,
+    title: String,
+    project: OwnerId,
+    checkout: Option<RepoId>,
+    agent: Option<String>,
+    model: Option<String>,
+    prompt: Option<String>,
+    #[serde(default)]
+    status: Status,
+    ending: Option<Ending>,
+    request: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    #[default]
+    Running,
+    Waiting,
+    Done,
+    Cancelled,
+}
+
+impl From<SessionSeed> for HostUpdate {
+    fn from(seed: SessionSeed) -> Self {
+        let mut view = RunView::new(
+            seed.id,
+            seed.title,
+            seed.agent.unwrap_or_else(|| "coder".into()),
+            seed.model.unwrap_or_else(|| "gpt-6.2-sol".into()),
+        );
+        view.project = seed.project;
+        view.checkout = seed.checkout;
+        view.ending = seed.ending;
+        if let Some(prompt) = seed.prompt {
+            view.items.push(Item::User(prompt));
+        }
+        view.status = match seed.status {
+            Status::Running => RunStatus::Running,
+            Status::Waiting => {
+                view.items.push(Item::Text("Unread reply".into()));
+                view.items.push(Item::TurnEnd { turn: 0 });
+                RunStatus::Finished(StopReason::Stop)
+            }
+            Status::Done => RunStatus::Finished(StopReason::Stop),
+            Status::Cancelled => RunStatus::Finished(StopReason::Cancelled),
+        };
+        Self::started(view, seed.request)
     }
-    view.checkout = spec["checkout"]
-        .as_str()
-        .map(|id| heiko_ui_plugin::RepoId(id.to_owned()));
-    Ok(())
 }

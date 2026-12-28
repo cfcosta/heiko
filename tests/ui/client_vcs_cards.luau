@@ -33,7 +33,7 @@ local function seed_vcs_run(app, mode, run_id)
 		id = run_id,
 		title = "VCS cards run",
 		project = "personal",
-		inbox_status = "waiting",
+		status = "waiting",
 		prompt = "Inspect repo diff and log",
 	})
 	if mode == "phone" then
