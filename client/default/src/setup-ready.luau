@@ -20,20 +20,9 @@ local function clone_row(repo: any): heiko.Piece
 	return kit.row(row, "normal")
 end
 
-local function render(ready: any, viewport: heiko.VirtualViewport?, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local title: {heiko.Piece} = {
-		kit.heading("Start your first run"),
-	}
-	local details: {heiko.Piece} = {}
-	local prompt = children["native/setup-first-task"]
-	if prompt then table.insert(details, prompt) end
-	table.insert(details, kit.caption("with " .. ready.model))
-	if type(ready.waiting) == "string" and #ready.waiting > 0 then
-		table.insert(details, kit.caption(ready.waiting))
-	end
-	local start = ui.style(ui.button("Start run", kit.dispatch({kind = "setup_ready_start"}), "first-run"), {disabled = not ready.can_start})
+local function render(ready: any, viewport: heiko.VirtualViewport?): heiko.Piece
+	local title = kit.heading("Repository setup")
 	local skip = ui.button("Skip to app", kit.dispatch({kind = "setup_ready_skip"}), "skip")
-	table.insert(details, kit.row({start, skip}, "normal"))
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = ready.count,
@@ -57,7 +46,7 @@ local function render(ready: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 		end,
 	}
 	local area = if ready.count > 0 then ui.virtual_list(source, viewport) else ui.text("")
-	return ui.with_header(ui.stack(title), ui.with_footer(area, ui.stack(details)))
+	return ui.with_header(title, ui.with_footer(area, skip))
 end
 
 return table.freeze({render = render})

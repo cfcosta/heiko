@@ -14,13 +14,7 @@ pub mod text_buffer;
 pub use heiko_ui_kit_rune as kit;
 pub use heiko_ui_state::route::Route;
 pub use heiko_ui_tree_rune as tree;
-pub use machines::{
-    ComposerPopover,
-    EditBuffers,
-    ShellOverlay,
-    SyncedEdit,
-    SyncedField,
-};
+pub use machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 pub use screen_runner::RuneScreenRunner;
 pub use shell::{handle_key, view};
 pub use state::{

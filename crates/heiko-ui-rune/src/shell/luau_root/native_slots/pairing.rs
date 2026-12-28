@@ -250,31 +250,25 @@ fn pairing_body(
                 );
             }
             Progress::Idle | Progress::Scanning | Progress::Failed(_) => {
-                let address_input = text_input(
-                    &s.synced_edit(crate::SyncedField::PairAddress).edit,
-                    text_style(Type::BODY),
-                )
-                .key("input-pair-address")
-                .color(t.text)
-                .placeholder("192.168.1.10:7443", t.dim)
-                .w_full()
-                .min_w(0.0)
-                .on_edit(edit_access(
-                    |st: &mut RuneShellState| {
-                        &mut st
-                            .synced_edit_mut(crate::SyncedField::PairAddress)
-                            .edit
-                    },
-                ));
+                let address_input =
+                    text_input(&s.pair_address.edit, text_style(Type::BODY))
+                        .key("input-pair-address")
+                        .color(t.text)
+                        .placeholder("192.168.1.10:7443", t.dim)
+                        .w_full()
+                        .min_w(0.0)
+                        .on_edit(edit_access(|st: &mut RuneShellState| {
+                            &mut st.pair_address.edit
+                        }));
                 let code_input =
-                    text_input(s.pair_code(), text_style(Type::BODY))
+                    text_input(&s.pair_code, text_style(Type::BODY))
                         .key("input-pair-code")
                         .color(t.text)
                         .placeholder("Pairing code", t.dim)
                         .w_full()
                         .min_w(0.0)
                         .on_edit(edit_access(|st: &mut RuneShellState| {
-                            st.pair_code_mut()
+                            &mut st.pair_code
                         }));
 
                 card = card
@@ -299,13 +293,13 @@ fn pairing_body(
                             return;
                         }
                         let address = state
-                            .synced_edit(crate::SyncedField::PairAddress)
+                            .pair_address
                             .text()
                             .trim()
                             .to_owned();
                         let request = PairRequest::parse_typed(
                             &address,
-                            state.pair_code().text.trim(),
+                            state.pair_code.text.trim(),
                         );
                         state.update_workspace(|ws| {
                             if ws.route() != &Route::Pair(PairStep::Address)
@@ -345,10 +339,7 @@ fn pairing_body(
                     summary = summary.child(summary_row("Connection", via, t));
                 }
             } else {
-                let typed = s
-                    .synced_edit(crate::SyncedField::PairAddress)
-                    .text()
-                    .trim();
+                let typed = s.pair_address.text().trim();
                 if !typed.is_empty() {
                     summary = summary.child(summary_row("Address", typed, t));
                 }

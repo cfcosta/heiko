@@ -34,10 +34,7 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
-    workspace::{
-        AddTo,
-        headless::{FirstRunWait, HeadlessWorkspace},
-    },
+    workspace::{AddTo, headless::HeadlessWorkspace},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -62,7 +59,6 @@ const SETUP_PROVIDER_SLOT: &str = "native/setup-provider";
 const SETTINGS_SLOT: &str = "native/plugin-settings";
 
 pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
-    let model = state.active_model_choice();
     let (
         route,
         setup_repos,
@@ -76,7 +72,7 @@ pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
         (
             route,
             capture_setup_repos(state, ws),
-            capture_setup_ready(state, ws, &model),
+            capture_setup_ready(state, ws),
             capture_pair_flow(ws),
             capture_phones_management(state, ws),
             capture_repository_rows(state, ws),
@@ -175,13 +171,8 @@ fn capture_setup_repos(
     {
         return None;
     }
-    let filter = state
-        .synced_edit(crate::SyncedField::SetupRepoFilter)
-        .text();
-    let name = state
-        .synced_edit(crate::SyncedField::SetupProjectName)
-        .text()
-        .trim();
+    let filter = state.repo_filter.text();
+    let name = state.setup_project_name.text().trim();
     let (choices, hidden) = workspace.setup.shown(filter, state.repos_expanded);
     let selected = workspace.setup.selected().collect::<Vec<_>>();
     let total = workspace
@@ -300,12 +291,10 @@ fn capture_setup_repos(
 fn capture_setup_ready(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-    model: &heiko_ui_state::models::ModelChoice,
 ) -> Option<SetupReadyState> {
     if workspace.route() != &Route::Setup(SetupStep::Ready) {
         return None;
     }
-    let prompt = state.synced_edit(crate::SyncedField::SetupFirstTask).text();
     let into = workspace
         .adding_into()
         .unwrap_or_else(|| workspace.adding_to.clone());
@@ -336,24 +325,11 @@ fn capture_setup_ready(
             state: phase,
         });
     }
-    let waiting = workspace
-        .first_run_wait()
-        .map(|wait| capped(&first_run_wait_text(wait), 220));
-    let model_label = if workspace.synced.catalog.models.access.signed_in
-        && !model.model.is_empty()
-    {
-        capped(&model.model, 128)
-    } else {
-        "no model yet".into()
-    };
     Some(SetupReadyState {
         count: clones.len(),
         clone_revision: digest(&clone_ids),
         start: 0,
         clones,
-        model: model_label,
-        waiting,
-        can_start: !prompt.trim().is_empty(),
     })
 }
 
@@ -729,19 +705,4 @@ fn provider_name(view: &heiko_ui_plugin::points::SetupView) -> String {
         .clone()
         .filter(|tab| !tab.is_empty())
         .unwrap_or_else(|| view.title.clone())
-}
-
-fn first_run_wait_text(wait: FirstRunWait) -> String {
-    match wait {
-        FirstRunWait::Project => {
-            "Starts once the new project is created.".to_owned()
-        }
-        FirstRunWait::Cloning(name) => {
-            format!("Starts once {name} finishes cloning.")
-        }
-        FirstRunWait::CloneFailed(name, _) => format!(
-            "Waiting: {name} did not clone. Retry the clone; your task \
-             is kept."
-        ),
-    }
 }

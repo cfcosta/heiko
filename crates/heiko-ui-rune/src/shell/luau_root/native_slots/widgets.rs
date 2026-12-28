@@ -22,7 +22,6 @@ pub(crate) const NEW_RUN_COMPOSER_SLOT: &str = "native/new-run-composer";
 pub(crate) const RUN_BANNERS_SLOT: &str = "native/run-banners";
 pub(crate) const ISSUE_TRIAGE_REASON_SLOT: &str = "native/issue-triage-reason";
 pub(crate) const PAIR_FLOW_CONTROLS_SLOT: &str = "native/pairing-controls";
-pub(crate) const SETUP_READY_TASK_SLOT: &str = "native/setup-first-task";
 pub(crate) const SETUP_REPOS_NAME_SLOT: &str = "native/setup-project-name";
 pub(crate) const SETUP_REPOS_FILTER_SLOT: &str =
     "native/setup-repository-filter";

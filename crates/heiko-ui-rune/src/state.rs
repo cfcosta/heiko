@@ -41,14 +41,7 @@ use heiko_ui_state::{
 };
 use rune::TextEdit;
 
-use crate::machines::{
-    ComposerPopover,
-    EditBuffers,
-    ShellOverlay,
-    SyncedEdit,
-    SyncedField,
-    local_field,
-};
+use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 
 pub(crate) type PrInput = heiko_ui_shell::PrInput<crate::text_buffer::RuneEdit>;
 
@@ -160,8 +153,11 @@ pub struct RuneShellState {
     pub(crate) pair_revision: u64,
     /// Runs for which a `Cancel` request is currently in flight.
     pub cancelling_runs: HashSet<RunId>,
-    /// Unified keyed store for workspace-synced and local text edit buffers.
-    pub edit_buffers: EditBuffers,
+    pub(crate) setup_project_name: SyncedEdit,
+    pub(crate) repo_filter: SyncedEdit,
+    pub(crate) pair_address: SyncedEdit,
+    pub(crate) pair_code: TextEdit,
+    pub search_input: TextEdit,
     pub(crate) local_plugin_ui: HashMap<
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -292,7 +288,11 @@ impl RuneShellState {
             pair_scope: None,
             pair_revision: 0,
             cancelling_runs: HashSet::new(),
-            edit_buffers: EditBuffers::default(),
+            setup_project_name: SyncedEdit::default(),
+            repo_filter: SyncedEdit::default(),
+            pair_address: SyncedEdit::default(),
+            pair_code: TextEdit::new("").secure(),
+            search_input: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
             transient_plugin_ui: HashMap::new(),
             transient_plugin_settings: HashMap::new(),
@@ -356,36 +356,6 @@ impl RuneShellState {
             self.window_size.0
         };
         ShellLayout::from_width(effective)
-    }
-
-    /// Read-only access to a workspace-synchronized edit buffer.
-    pub fn synced_edit(&self, key: SyncedField) -> &SyncedEdit {
-        self.edit_buffers.synced(key)
-    }
-
-    /// Mutable access to a workspace-synchronized edit buffer.
-    pub fn synced_edit_mut(&mut self, key: SyncedField) -> &mut SyncedEdit {
-        self.edit_buffers.synced_mut(key)
-    }
-
-    /// Read-only access to the search palette input buffer.
-    pub fn search_input(&self) -> &TextEdit {
-        self.edit_buffers.local(local_field::SEARCH)
-    }
-
-    /// Mutable access to the search palette input buffer.
-    pub fn search_input_mut(&mut self) -> &mut TextEdit {
-        self.edit_buffers.local_mut(local_field::SEARCH)
-    }
-
-    /// Read-only access to the pairing code input buffer.
-    pub fn pair_code(&self) -> &TextEdit {
-        self.edit_buffers.local(local_field::PAIR_CODE)
-    }
-
-    /// Mutable access to the pairing code input buffer.
-    pub fn pair_code_mut(&mut self) -> &mut TextEdit {
-        self.edit_buffers.local_mut(local_field::PAIR_CODE)
     }
 
     /// Pastes a small synthetic PNG into the active composer draft via
@@ -556,17 +526,11 @@ impl RuneShellState {
             // Push any local Rune TextEdit edits into `ws.fields` before
             // running `f` so workspace actions (like `toggle_repo` or
             // `clone_selected`) see what the user typed and never clobber it.
-            self.edit_buffers
-                .synced_mut(SyncedField::SetupProjectName)
+            self.setup_project_name
                 .push_to_workspace(|v| ws.fields.project_name.set_text(v));
-            self.edit_buffers
-                .synced_mut(SyncedField::SetupRepoFilter)
+            self.repo_filter
                 .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
-            self.edit_buffers
-                .synced_mut(SyncedField::SetupFirstTask)
-                .push_to_workspace(|v| ws.edit_first_task(v));
-            self.edit_buffers
-                .synced_mut(SyncedField::PairAddress)
+            self.pair_address
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             f(&mut ws)
         };
@@ -634,9 +598,6 @@ impl RuneShellState {
             if has_draft_media {
                 ws.keep_composing();
             }
-            self.edit_buffers
-                .synced_mut(SyncedField::SetupFirstTask)
-                .push_to_workspace(|v| ws.edit_first_task(v));
             use heiko_ui_state::workspace::ReplicaRole;
             let role = if self.remote_connection.is_some() {
                 ReplicaRole::Phone
@@ -817,7 +778,7 @@ impl RuneShellState {
             ws.route(),
             Route::Pair(heiko_ui_state::pairing::PairStep::Address)
         ) {
-            self.edit_buffers.local_clear(local_field::PAIR_CODE);
+            self.pair_code.clear();
         }
         self.repository_operations
             .reconcile(&ws.synced.catalog, ws.route());
@@ -867,15 +828,10 @@ impl RuneShellState {
             ws.composer_draft_key(),
             ws.fields.composer.text(),
         );
-        self.edit_buffers
-            .synced_mut(SyncedField::SetupProjectName)
+        self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
-        self.edit_buffers
-            .synced_mut(SyncedField::SetupRepoFilter)
+        self.repo_filter
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
-        self.edit_buffers
-            .synced_mut(SyncedField::SetupFirstTask)
-            .pull_from_workspace(ws.fields.first_task.text().to_owned());
         self.ship_requests.retain(|run, flow| {
             if let Some(pr) = ws.synced.pull_requests.get(run) {
                 if pr.is_open() {
@@ -916,8 +872,7 @@ impl RuneShellState {
             }
             true
         });
-        self.edit_buffers
-            .synced_mut(SyncedField::PairAddress)
+        self.pair_address
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
         for (field_key, (plugin, key)) in &self.synced_plugin_inputs {
             if let Some(edit) = self.plugin_inputs.get_mut(field_key) {
@@ -1510,7 +1465,7 @@ impl RuneShellState {
                             ShellEvent::PhoneDrawerChanged { open: false }
                         });
                     }
-                    self.edit_buffers.local_clear(local_field::SEARCH);
+                    self.search_input.clear();
                     self.search_revision = self.search_revision.wrapping_add(1);
                     self.observation
                         .record(|| ShellEvent::SearchChanged { open: true });

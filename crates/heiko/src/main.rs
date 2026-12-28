@@ -858,7 +858,7 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
     match screen {
         "search" => {
             state.apply(ShellAction::OpenSearch);
-            *state.search_input_mut() = TextEdit::new("re".to_owned());
+            state.search_input = TextEdit::new("re".to_owned());
             true
         }
         "slash" => {
@@ -1055,7 +1055,7 @@ fn open_rich_demo_screen(
         "search" => {
             state.navigate_workspace(Route::Run(heiko_demo::run_id()));
             state.apply(ShellAction::OpenSearch);
-            *state.search_input_mut() = TextEdit::new("re".to_owned());
+            state.search_input = TextEdit::new("re".to_owned());
             return Ok(());
         }
         "slash" => {

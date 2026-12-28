@@ -187,6 +187,4 @@ impl Launches {
 }
 
 #[cfg(test)]
-mod first_run;
-#[cfg(test)]
 mod tests;

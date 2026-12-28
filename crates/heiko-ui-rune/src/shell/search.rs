@@ -116,13 +116,13 @@ impl Snapshot {
             view: View {
                 revision: state.search_revision.to_string(),
                 query: crate::shell::luau_root::display_capped(
-                    state.search_input().text.trim(),
+                    state.search_input.text.trim(),
                     200,
                 ),
                 selected: None,
                 rows,
             },
-            query: state.search_input().text.clone(),
+            query: state.search_input.text.clone(),
             targets,
         })
     }
@@ -158,7 +158,7 @@ pub(super) fn input(
 ) -> El {
     let live = Arc::downgrade(live);
     let theme = Theme::heiko();
-    text_input(state.search_input(), text_style(Type::BODY))
+    text_input(&state.search_input, text_style(Type::BODY))
         .key("search-input")
         .label(label)
         .single_line()
@@ -169,7 +169,7 @@ pub(super) fn input(
         .placeholder("Jump to a screen, run, or issue", theme.dim)
         .active_descendant(active.unwrap_or_default())
         .on_edit(edit_access(|state: &mut RuneShellState| {
-            state.search_input_mut()
+            &mut state.search_input
         }))
         .on_input_change(|state: &mut RuneShellState, tx| {
             state.search_revision = state.search_revision.wrapping_add(1);
@@ -177,7 +177,7 @@ pub(super) fn input(
         })
         .on_submit(move |state: &mut RuneShellState, tx| {
             if !tx.key_repeat()
-                && state.search_input().preedit().is_none()
+                && state.search_input.preedit().is_none()
                 && let Some(live) = live.upgrade()
             {
                 live.lock()
@@ -210,7 +210,7 @@ pub(super) fn dialog(
         .on_key_preview(
             move |state: &mut RuneShellState, event: &KeyEvent, tx: &mut Tx| {
                 if !matches!(event.key, Key::Up | Key::Down)
-                    || state.search_input().preedit().is_some()
+                    || state.search_input.preedit().is_some()
                 {
                     return false;
                 }
@@ -282,7 +282,7 @@ struct Entry {
 }
 
 fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
-    let query = s.search_input().text.trim().to_ascii_lowercase();
+    let query = s.search_input.text.trim().to_ascii_lowercase();
     let matches = |haystack: &str| {
         query.is_empty() || haystack.to_ascii_lowercase().contains(&query)
     };
@@ -434,7 +434,7 @@ mod tests {
     fn client_search_rejects_results_from_an_earlier_query() {
         let mut state = RuneShellState::sample();
         state.apply(ShellAction::OpenSearch);
-        state.search_input_mut().text = "History".into();
+        state.search_input.text = "History".into();
         let shown = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         let id = shown
             .view
@@ -453,7 +453,7 @@ mod tests {
             Some(Some(SearchTarget::Route(Route::History)))
         );
 
-        state.search_input_mut().text = "history".into();
+        state.search_input.text = "history".into();
         state.search_revision += 1;
         let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         assert!(newer.view.contains(&id));

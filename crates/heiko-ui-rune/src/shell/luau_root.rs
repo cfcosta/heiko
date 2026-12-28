@@ -587,7 +587,6 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
         "setup_repos",
         native_slots::widgets::SETUP_REPOS_FILTER_SLOT,
     ),
-    ("setup_ready", native_slots::widgets::SETUP_READY_TASK_SLOT),
     ("repository_rows", ui_state::setup_helpers::REPO_ADD_SLOT),
 ];
 
@@ -1499,8 +1498,6 @@ impl Live {
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
         child_frame: &ContentFrame<'_>,
-        controller: &Arc<Mutex<Self>>,
-        current_mount: MountId,
     ) -> Option<El> {
         let input = self.input.as_ref();
         macro_rules! draw_input_slot {
@@ -1612,23 +1609,6 @@ impl Live {
             }
             native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT => {
                 native_slots::pairing::draw_pair_flow(state, child_frame)
-            }
-            native_slots::widgets::SETUP_READY_TASK_SLOT => {
-                let window = Arc::downgrade(controller);
-                Some(native_slots::setup::first_task_field(
-                    state,
-                    frame.layout.is_phone(),
-                    frame.theme,
-                    move |state, tx| {
-                        if let Some(window) = window.upgrade() {
-                            window
-                                .lock()
-                                .expect("client first task")
-                                .submit_setup_task(state, current_mount);
-                            tx.instant();
-                        }
-                    },
-                ))
             }
             native_slots::widgets::SETUP_REPOS_NAME_SLOT => Some(
                 native_slots::setup::setup_project_name(state, frame.theme),
@@ -1777,8 +1757,6 @@ impl Live {
                         state,
                         &frame,
                         &child_frame,
-                        &controller,
-                        current.mount,
                     );
                 }
                 self.mounts.draw_dynamic_mount(
@@ -2217,48 +2195,6 @@ impl Live {
         }
     }
 
-    fn submit_unique_exposed(
-        &mut self,
-        state: &mut RuneShellState,
-        expected_owner: Option<MountId>,
-        matches_effect: impl Fn(&Effect) -> bool,
-    ) {
-        let Some(current) = self.rendered.as_ref().filter(|current| {
-            expected_owner.is_none_or(|owner| current.mount == owner)
-        }) else {
-            return;
-        };
-        let exposed = current.overlays.exposed(&current.frame);
-        let mut controls = exposed.iter().filter(|control| {
-            current
-                .frame
-                .targets
-                .get(*control)
-                .is_some_and(&matches_effect)
-        });
-        if let Some(control) = controls.next()
-            && controls.next().is_none()
-            && let Some(handle) = self.registry.handle(current.mount, control)
-        {
-            self.activate(state, handle, Source::Keyboard);
-        }
-    }
-
-    fn submit_setup_task(
-        &mut self,
-        state: &mut RuneShellState,
-        owner: MountId,
-    ) {
-        self.submit_unique_exposed(state, Some(owner), |effect| {
-            matches!(
-                effect,
-                Effect::Dispatch(value)
-                    if value.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("setup_ready_start")
-            )
-        });
-    }
-
     fn activate_direct(
         &mut self,
         owner: &Owner,
@@ -2276,6 +2212,7 @@ impl Live {
             .is_ok()
     }
 
+    #[cfg(test)]
     fn activate(
         &mut self,
         state: &mut RuneShellState,

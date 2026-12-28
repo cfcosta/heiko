@@ -100,10 +100,6 @@ pub struct SetupReadyState {
     pub clone_revision: String,
     pub start: usize,
     pub clones: Vec<SetupCloneRow>,
-    pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting: Option<String>,
-    pub can_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

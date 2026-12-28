@@ -4,8 +4,6 @@
 //! and bidirectional edit-buffer ↔ `HeadlessWorkspace` field synchronization
 //! (`SyncedEdit`) representable only in valid states.
 
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::text_buffer::{EditBuffer, TextBuffer};
@@ -211,88 +209,6 @@ impl<E: EditBuffer> SyncedEdit<E> {
     pub fn clear(&mut self) {
         self.edit.clear();
         self.last_synced.clear();
-    }
-}
-
-/// Stable keys for workspace-synchronized [`SyncedEdit`] buffers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SyncedField {
-    SetupProjectName,
-    SetupRepoFilter,
-    SetupFirstTask,
-    PairAddress,
-}
-
-/// Stable string keys for well-known local (non-CRDT) edit buffers.
-pub mod local_field {
-    pub const PAIR_CODE: &str = "pair:code";
-    pub const SEARCH: &str = "search";
-}
-
-/// Unified keyed store for [`SyncedEdit`] and local edit buffers.
-#[derive(Debug, Clone)]
-pub struct EditBuffers<E: EditBuffer = TextBuffer> {
-    synced: HashMap<SyncedField, SyncedEdit<E>>,
-    local: HashMap<String, E>,
-}
-
-impl<E: EditBuffer> Default for EditBuffers<E> {
-    fn default() -> Self {
-        let mut synced = HashMap::with_capacity(5);
-        for key in [
-            SyncedField::SetupProjectName,
-            SyncedField::SetupRepoFilter,
-            SyncedField::SetupFirstTask,
-            SyncedField::PairAddress,
-        ] {
-            synced.insert(key, SyncedEdit::default());
-        }
-        let mut local = HashMap::with_capacity(2);
-        local.insert(local_field::PAIR_CODE.to_owned(), E::new("").secure());
-        local.insert(local_field::SEARCH.to_owned(), E::default());
-        Self { synced, local }
-    }
-}
-
-impl<E: EditBuffer> EditBuffers<E> {
-    pub fn synced(&self, key: SyncedField) -> &SyncedEdit<E> {
-        self.synced.get(&key).expect("known synced field")
-    }
-
-    pub fn synced_mut(&mut self, key: SyncedField) -> &mut SyncedEdit<E> {
-        self.synced.entry(key).or_default()
-    }
-
-    pub fn local(&self, key: &str) -> &E {
-        self.local.get(key).expect("known local field")
-    }
-
-    pub fn local_get(&self, key: &str) -> Option<&E> {
-        self.local.get(key)
-    }
-
-    pub fn local_get_mut(&mut self, key: &str) -> Option<&mut E> {
-        self.local.get_mut(key)
-    }
-
-    pub fn local_mut(&mut self, key: impl Into<String>) -> &mut E {
-        self.local.entry(key.into()).or_default()
-    }
-
-    pub fn local_clear(&mut self, key: &str) {
-        if let Some(edit) = self.local.get_mut(key) {
-            edit.clear();
-        }
-    }
-
-    pub fn local_insert(&mut self, key: impl Into<String>, edit: E) {
-        self.local.insert(key.into(), edit);
-    }
-
-    pub fn local_retain(&mut self, mut f: impl FnMut(&String, &mut E) -> bool) {
-        self.local.retain(|k, v| {
-            k == local_field::PAIR_CODE || k == local_field::SEARCH || f(k, v)
-        });
     }
 }
 
