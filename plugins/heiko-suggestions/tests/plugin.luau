@@ -45,7 +45,7 @@ t.case("a run that ends keeps a request and asks no model", function()
 	r:run_end({ stop = "Stop", text = "done" })
 	t.equal(asked.n, 0)
 	t.equal(r.store.request.digest.asks, { "why does the sync test fail?" })
-	t.equal(r:project_data().composer, nil, "the composer keeps its words meanwhile")
+	t.equal(r:owner_data().composer, nil, "the composer keeps its words meanwhile")
 end)
 
 t.case("the tick asks, and the composer says the newest", function()
@@ -55,7 +55,7 @@ t.case("the tick asks, and the composer says the newest", function()
 	t.equal(asked.last.effort, "low")
 	t.equal(r.store.request, nil, "asked once")
 	t.equal(r.job_state.answered, 1, "its state changed, so the interface draws again")
-	local data = r:project_data()
+	local data = r:owner_data()
 	t.equal(data.composer, {
 		placeholder = "Check the other clock users",
 		prompt = "Find other tests that read the wall clock.",
@@ -73,7 +73,7 @@ t.case("a run that starts with a suggestion's prompt took it", function()
 	local r = run()
 	finish_and_suggest(r)
 	r:start({ input = "Find other tests that read the wall clock." })
-	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
+	t.equal(r:owner_data().composer.placeholder, "Add a regression test for the race")
 	-- Taken, it is turned down for the next request.
 	finish_and_suggest(r)
 	t.equal(r.store.suggestions[1].status, "taken")
@@ -87,7 +87,7 @@ t.case("the page dismisses one, and asks again from the last run", function()
 	t.contains(page, "heiko.composer")
 	local newest = r.store.suggestions[2].id
 	r:action("dismiss", { id = newest })
-	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
+	t.equal(r:owner_data().composer.placeholder, "Add a regression test for the race")
 	t.equal(pcall(r.action, r, "dismiss", { id = newest }), false, "dismissed already")
 	r:action("again", {})
 	r:job("suggest")
@@ -109,7 +109,7 @@ t.case("a cancelled run and the switch off keep nothing", function()
 	local off = run({ settings = { on = false, count = 3 } })
 	off:run_end({ stop = "Stop", text = "done" })
 	t.equal(off.store.request, nil)
-	t.equal(off:project_data(), {})
+	t.equal(off:owner_data(), {})
 end)
 
 t.case("a refused request keeps the list, and is not asked again", function()
@@ -121,7 +121,7 @@ t.case("a refused request keeps the list, and is not asked again", function()
 	})
 	finish_and_suggest(r)
 	t.equal(r.store.request, nil)
-	t.equal(r:project_data().composer.placeholder, "Older")
+	t.equal(r:owner_data().composer.placeholder, "Older")
 	t.equal(r.job_state.answered, nil)
 end)
 
@@ -163,13 +163,13 @@ local function demo_run()
 end
 
 t.case("the demo's composer says the newest suggestion", function()
-	t.equal(demo_run():project_data().composer.placeholder, "Add jitter on top of the Retry-After hint")
+	t.equal(demo_run():owner_data().composer.placeholder, "Add jitter on top of the Retry-After hint")
 end)
 
 t.fixture("demo", function()
 	local r = demo_run()
 	return {
-		project_data = { ["personal"] = r:project_data() },
+		owner_data = { ["personal"] = r:owner_data() },
 		pages = { ["personal"] = r:page("suggested", {}) },
 	}
 end)

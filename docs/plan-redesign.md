@@ -140,7 +140,7 @@ mark, display titles.
   phone's replica speak of projects.
 - Extension points: `AtRepo` → `AtProject`, `SIDEBAR_REPO` →
   `SIDEBAR_PROJECT`, and so on; Luau `repo_nav` / `repo_data` →
-  `project_nav` / `project_data`; a plugin's store is per project.
+  `owner_nav` / `owner_data`; a plugin's store is per project.
 - A run belongs to a project and holds a set of repositories:
   `HostRecord.repos`, one `RunWorkspace` per repository, made when the
   run is allowed into it. Tools resolve paths per repository. Landing,

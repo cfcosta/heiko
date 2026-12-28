@@ -285,7 +285,7 @@ fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
             local store = heiko.cmd.store
             return heiko.plugin({
                 uses = {store=true},
-                project_data = function(_,_,env)
+                owner_data = function(_,_,env)
                     return {label=env.project.name, memo=heiko.await(store.get("memo"))}
                 end,
                 actions = { save=function(args) heiko.give(store.put("memo", args.memo)) end }
@@ -319,7 +319,7 @@ fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
             )
             .await
             .unwrap();
-        let before = registry.project_data(id).await;
+        let before = registry.owner_data(id).await;
         assert_eq!(
             before.0["notes"],
             json!({"label":"greet","memo":"private"})
@@ -329,12 +329,12 @@ fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
             .await
             .unwrap();
         let replacement = register().await.unwrap();
-        let renamed = registry.project_data(id).await;
+        let renamed = registry.owner_data(id).await;
         assert_eq!(
             renamed.0["notes"],
             json!({"label":"welcome","memo":"private"})
         );
-        let fresh = registry.project_data(replacement.id.scope()).await;
+        let fresh = registry.owner_data(replacement.id.scope()).await;
         assert_eq!(fresh.0["notes"]["label"], "greet");
         assert!(fresh.0["notes"]["memo"].is_null());
     });

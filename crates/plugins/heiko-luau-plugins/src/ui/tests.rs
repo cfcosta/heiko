@@ -1173,17 +1173,12 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
     );
 }
 
-/// A plugin's pages of the app (ADR 0050, gap L): its sidebar entry
-/// opens the one `nav.page` names; its entry in a project's menu
-/// opens its page of that project, and what `app` keeps as `menu`
-/// follows it. A setup contribution renders its own configuration
-/// and each graph node opens its linked page.
+/// App navigation, setup and graph links use the same app scope.
 #[test]
 fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let app = crate::AppView {
         value: json!({
             "nav": { "detail": "3 notes" },
-            "menu": { "piece": "button", "label": "Import", "action": "import", "args": {}, "kind": "plain" },
         }),
         ..crate::AppView::default()
     };
@@ -1202,11 +1197,6 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
                         label: "Your notes".into(),
                         icon: "memory".into(),
                         page: Some("notes".into()),
-                    }),
-                    project_menu: Some(crate::ProjectNav {
-                        label: "Memory".into(),
-                        page: "notes".into(),
-                        icon: "memory".into(),
                     }),
                     pages: vec!["notes".into()],
                     ..Declaration::named("heiko-memory")

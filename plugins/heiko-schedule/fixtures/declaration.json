@@ -86,7 +86,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "project_data": false,
+    "owner_data": false,
     "recover": false,
     "run_end": false,
     "view": true,
@@ -111,7 +111,7 @@
     }
   ],
   "pages": [],
-  "project_nav": null,
+  "owner_nav": null,
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,

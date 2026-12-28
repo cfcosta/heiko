@@ -9,7 +9,7 @@ local function test_api()
 end
 
 function H.book(run)
-	return run:project_data().issues
+	return run:owner_data().issues
 end
 
 function H.ids(list)

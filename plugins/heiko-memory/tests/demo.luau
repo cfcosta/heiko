@@ -228,12 +228,12 @@ local function build_demo()
 		populate(user, YOU, false)
 	end)
 
-	local pages, project_data = {}, {}
+	local pages, owner_data = {}, {}
 	for project, budget in pairs(PROJECTS) do
 		with_project(project, function(scope)
 			local meta = scope:meta()
 			pages[project] = ui_notes.page(scope, budget, NOW, { project = project }, {})
-			project_data[project] = {
+			owner_data[project] = {
 				nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 				notes = meta.count,
 				edited = meta.updated,
@@ -271,7 +271,7 @@ local function build_demo()
 	})
 	return {
 		pages = pages,
-		project_data = project_data,
+		owner_data = owner_data,
 		app = app,
 		settings = settings,
 		run = { run_mark({ RECALLED }), run_mark({ RECALLED, SAVED }) },
@@ -282,7 +282,7 @@ t.fixture("demo", build_demo)
 
 t.case("the demo fixture showcases both hierarchical summary blocks and verbatim memories", function()
 	local built = build_demo()
-	t.equal(built.project_data["personal"].notes, 8)
+	t.equal(built.owner_data["personal"].notes, 8)
 	t.equal(t.ui.has_text(built.pages["personal"], "#0-3"), true, "Wake view shows compressed #0-3 block")
 	t.equal(t.ui.has_text(built.pages["personal"], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
 	t.equal(t.ui.has_text(built.pages["personal/0"], "Attempts recorded"), true)

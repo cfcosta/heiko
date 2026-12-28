@@ -10,12 +10,12 @@ local H = require("test_helpers")
 
 t.case("the count beside Issues is the ready ones, and the list of them is the book's", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
-	t.equal(run:project_data().nav, { detail = "0" })
+	t.equal(run:owner_data().nav, { detail = "0" })
 	local a = run:tool("issue_create", { title = "fix the sync", priority = "P1" }).issue.id
 	run:at("2026-11-05T10:00:00Z")
 	run:tool("issue_create", { title = "draw the board", priority = "P0" })
 	run:tool("issue_create", { title = "write the docs", blocked_by = { a } })
-	local data = run:project_data()
+	local data = run:owner_data()
 	t.equal(data.ready, 2)
 	t.equal(data.nav, { detail = "2" })
 	-- Home is gone: heiko lists what is ready from the book, in the inbox.
@@ -102,7 +102,7 @@ local function lines(book)
 end
 
 t.case("the demo's book is the boards', id for id", function()
-	local data = demo_run():project_data()
+	local data = demo_run():owner_data()
 	local book = data.issues
 	t.equal(lines(book), {
 		"ready is-14cd P2 person ",
@@ -167,7 +167,7 @@ t.case("an id that is given is taken as it is, once", function()
 		end)
 	end
 	make("is-14cd")
-	t.equal(run:project_data().issues.issues[1].id, "is-14cd")
+	t.equal(run:owner_data().issues.issues[1].id, "is-14cd")
 	t.errors(function()
 		make("is-14cd")
 	end, "there is an issue is-14cd already")
@@ -178,7 +178,7 @@ end)
 t.fixture("demo", function()
 	local run = demo_run()
 	return {
-		project_data = { ["personal"] = run:project_data() },
+		owner_data = { ["personal"] = run:owner_data() },
 		pages = { ["personal"] = run:page("board", { view = "graph" }) },
 	}
 end)

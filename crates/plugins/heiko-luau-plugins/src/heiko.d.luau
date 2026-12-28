@@ -537,7 +537,7 @@ export type InboxAction = {
 }
 
 -- What a plugin puts in a project's inbox: an entry of the `inbox` list
--- `project_data` returns (of the project) or `app` returns (of the app,
+-- `owner_data` returns (of the project) or `app` returns (of the app,
 -- in every project's inbox). `id` stays the same while the thing waits;
 -- `icon` names one of the interface's icons, or `status` a state's;
 -- `run` makes it that run's one item; `detail` is drawn beside the
@@ -557,7 +557,7 @@ export type InboxItem = {
 	open: { label: string, page: string, params: { [string]: string }? }?,
 }
 
--- What a sidebar entry shows (`project_data().nav`, `app().nav`): a
+-- What a sidebar entry shows (`owner_data().nav`, `app().nav`): a
 -- count, drawn as a quiet number. What needs the person is an
 -- `InboxItem`, never a mark on the row.
 export type NavData = {

@@ -719,8 +719,7 @@ local plugin = heiko.plugin({
 	end,
 
 	nav = { label = "Your notes", icon = "memory", page = "notes" },
-	project_nav = { label = "Memory", page = "notes", icon = "memory" },
-	project_menu = { label = "Memory", page = "notes", icon = "memory" },
+	owner_nav = { label = "Memory", page = "notes", icon = "memory" },
 	drafts = { ui_notes.SEARCH },
 	tabs = { ui_notes.TABS },
 
@@ -733,7 +732,7 @@ local plugin = heiko.plugin({
 		}
 	end,
 
-	project_data = function(_: any, _model: PluginModel, env: MemoryEnv): { [string]: any }
+	owner_data = function(_: any, _model: PluginModel, env: MemoryEnv): { [string]: any }
 		local scopes = memory.scopes(env)
 		local meta = if scopes.project ~= nil then scopes.project:meta() else { count = 0 }
 		return {

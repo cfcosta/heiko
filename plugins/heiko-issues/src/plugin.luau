@@ -4,7 +4,7 @@
 -- and an issue keeps the runs that worked on it. A run has beads' tool set but moves
 -- no issue: it proposes a move, and the person confirms it. heiko draws
 -- the board, the list and an issue's page from the book this gives as
--- `project_data().issues`; the plugin draws the graph and the band over a run's composer.
+-- `owner_data().issues`; the plugin draws the graph and the band over a run's composer.
 local heiko = require("heiko")
 local ui = heiko.ui
 local graph = require("graph")
@@ -1053,8 +1053,8 @@ return heiko.plugin({
 	tools = tools,
 	actions = actions,
 	pages = { board = views.board_page },
-	project_nav = { label = "Issues", page = "board", icon = "list" },
-	project_data = function(_, model, env)
+	owner_nav = { label = "Issues", page = "board", icon = "list" },
+	owner_data = function(_, model, env)
 		local ok, all = pcall(issues.all, heiko.store)
 		if not ok then
 			return {}

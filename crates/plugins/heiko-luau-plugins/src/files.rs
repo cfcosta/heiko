@@ -126,7 +126,7 @@ impl Files {
     }
 
     /// Calls `changed` after any file write, removal, rename, or directory
-    /// creation succeeds so host caches (`project_data`, `app_views`) stay fresh.
+    /// creation succeeds so host caches (`owner_data`, `app_views`) stay fresh.
     pub fn with_changed(
         mut self,
         changed: std::sync::Arc<dyn Fn() + Send + Sync>,

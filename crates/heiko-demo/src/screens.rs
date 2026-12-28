@@ -359,7 +359,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         use heiko_ui_state::workspace::issue_form::Form;
         let data = luau_fixture(luau_names::ISSUES, "demo");
         let book: heiko_ui_plugin::points::IssueBook = serde_json::from_value(
-            data["project_data"]["personal"]["issues"].clone(),
+            data["owner_data"]["personal"]["issues"].clone(),
         )
         .expect("demo issue book");
         let issue = book.issue("is-3f2a").expect("retry issue");

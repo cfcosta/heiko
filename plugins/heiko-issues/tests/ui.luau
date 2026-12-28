@@ -70,7 +70,7 @@ end)
 
 t.screen("the band over a run's composer lays out cleanly on the desktop and a phone", function(app)
 	local run = world()
-	local id = run:project_data().issues.issues[1].id
+	local id = run:owner_data().issues.issues[1].id
 	run:tool("issue_update", { id = id, criteria = { "It parses seconds", "It parses an HTTP date, even one a proxy rewrote on the way" } })
 	local of = t.run({ id = "r9", store = run.store })
 	of:started({ run = "r9", issue = id, text = "Work on it." })

@@ -42,7 +42,7 @@ impl WeakRegistry {
         let result = host
             .call_project_hook(&tracker, *owner, &hook, input)
             .await?;
-        if !matches!(hook, Hook::ProjectData)
+        if !matches!(hook, Hook::OwnerData)
             && !matches!(
                 (&hook, &result),
                 (Hook::RunPublished, Value::Bool(false))
@@ -84,9 +84,8 @@ impl Tracker for WeakRegistry {
     ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
         Box::pin(async move {
             // Never authorize work from the UI's cached board.
-            let data = self
-                .issue_hook(owner, Hook::ProjectData, Value::Null)
-                .await?;
+            let data =
+                self.issue_hook(owner, Hook::OwnerData, Value::Null).await?;
             let (book, _) = crate::issue_book::parse(&data["issues"])
                 .ok_or_else(|| {
                     anyhow::anyhow!(

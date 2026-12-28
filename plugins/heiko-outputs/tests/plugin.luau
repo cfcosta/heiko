@@ -107,7 +107,7 @@ t.case("the project's page lists every run's outputs, each with its run", functi
 	t.equal(t.ui.find(page, "icon"), {})
 	t.equal(t.ui.has_text(page, "Latency report"), true)
 	t.equal(t.ui.has_text(page, "Open run"), true)
-	local data = r:project_data()
+	local data = r:owner_data()
 	t.equal(data.nav, { detail = "1" })
 	t.equal(data.outputs, { r.store[outputs.key("r1", REPORT)] })
 	r:action("open_run", { run = "r1" })

@@ -41,7 +41,7 @@ use chrome::{
     issue_book,
     models_section,
     nav_entries,
-    project_nav_entries,
+    owner_nav_entries,
     setup_steps,
 };
 pub use commands::read_command;
@@ -267,7 +267,7 @@ impl UiPlugin for LuauPluginsUi {
                             .filter(|_| view.params.contains_key(PAGE_PARAM))
                             .and_then(|declared| {
                                 let label = if of_project {
-                                    &declared.project_nav.as_ref()?.label
+                                    &declared.owner_nav.as_ref()?.label
                                 } else {
                                     &declared.nav.as_ref()?.label
                                 };
@@ -450,7 +450,7 @@ impl UiPlugin for LuauPluginsUi {
             })
             // Under each project, the plugins' entries for it.
             .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
-                project_nav_entries(view.data, view.owner_data(owner), owner)
+                owner_nav_entries(view.data, view.owner_data(owner), owner)
                     .collect()
             })
     }

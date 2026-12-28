@@ -167,7 +167,7 @@ return heiko.plugin({
 		end,
 	},
 
-	project_data = function()
+	owner_data = function()
 		local list = listed(heiko.store, nil)
 		return {
 			nav = #list > 0 and { detail = tostring(#list) } or nil,
@@ -175,7 +175,7 @@ return heiko.plugin({
 		}
 	end,
 
-	project_nav = { label = "Outputs", page = "outputs", icon = "file" },
+	owner_nav = { label = "Outputs", page = "outputs", icon = "file" },
 
 	pages = {
 		-- Every run's outputs in the project, newest first.

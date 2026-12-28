@@ -87,12 +87,11 @@ return heiko.plugin {
   actions = { name = function(args, model, env) end },
   nav = { label = "Deploys", icon = "plug", page = "deploys" },  -- its sidebar entry
   pages = { board = function(params, model, env) end },  -- its pages, of a project or of the app
-  project_nav = { label = "Todo", page = "board", icon = "list" },  -- its entry under each project
-  project_menu = { label = "Todo", page = "board", icon = "list" },  -- in each project's menu
+  owner_nav = { label = "Todo", page = "board", icon = "list" },  -- its entry under each project
   keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the project
   accent = "teal",                 -- optional theme accent: orange, teal, yellow, cyan, blue, sky, purple, green (also allowed in heiko.toml)
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
-  project_data = function(_, model, env) end,   -- what its entry under a project shows
+  owner_data = function(_, model, env) end,   -- what its entry under a project shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
   run_started = function(input, model, env) end,  -- local tracker assignment
   run_published = function(input, model, env) end,   -- publication update for the tracker
@@ -121,7 +120,7 @@ tool's `call`, `env.run.call` is the call's id.
 Every hook is a function of `(input, model, env)`:
 
 - `input` is what the hook is given, as the table below says, and `nil`
-  for a hook that is given nothing (a job's `run`, `project_data`, `app`).
+  for a hook that is given nothing (a job's `run`, `owner_data`, `app`).
 - `model` is the plugin's model for this run (a job's is its own): the
   model itself, not a copy. Change it in place. Never put a new table in its place
   (`model = {}` changes nothing); to reset it, clear its keys.
@@ -845,7 +844,7 @@ Use `env.run.project` as a stable store key. A display name can change.
 A session with a checkout exposes `env.run.checkout` as `{ id, name }`.
 Use the file operations for access to granted folders.
 
-Pages, `project_data`, `recover` and other hooks outside a session have
+Pages, `owner_data`, `recover` and other hooks outside a session have
 no checkout. They receive `env.run = { project }` and the owner's
 `env.project = { id, name }`. App pages, setup and jobs have no owner.
 
@@ -881,11 +880,11 @@ model, env)` returns a view tree, `params.project` the project's id, its
 store in `cmd.store`, and `env.run.decide` whether a decider key is saved. A
 page is a hook: it may await its store and files. A run's view
 links to one of them with `params.project`:
-`ui.link("Review", "rules", { params = { project = env.run.project } })`. `project_nav`, `{ label, page, icon? }`, is its entry under
-each project in the sidebar, opening that page of that project; `project_data(_, model, env)`
+`ui.link("Review", "rules", { params = { project = env.run.project } })`. `owner_nav`, `{ label, page, icon? }`, is its entry under
+each project in the sidebar, opening that page of that project; `owner_data(_, model, env)`
 returns what the entry shows, `{ nav = { detail? } }` among it:
 `detail` is a count (`"8 notes"`), which the row draws as a quiet
-number, and nothing on the row asks for attention. Its `project_data.composer`, `{ placeholder, prompt }`, is a
+number, and nothing on the row asks for attention. Its `owner_data.composer`, `{ placeholder, prompt }`, is a
 suggestion for the next run there: the empty composer of a new run says
 `placeholder`, and Tab puts `prompt` in it. The first active plugin's
 shows. A page's buttons and inputs carry out the plugin's `actions`
@@ -911,7 +910,7 @@ to the same pull by repository and number within the owning tracker.
 Return `true` when the tracker changed and `false` for a duplicate.
 Heiko replays saved publications when it starts.
 
-The plugin's `project_data.issues` is
+The plugin's `owner_data.issues` is
 the project's issues as heiko shows them: `{ columns = { { id, title }
 }, issues = { { id, title, description, column, priority, maker
 ("person" or "agent"), made_in?, created?, runs, waits_on, blocks, tags,
@@ -923,7 +922,7 @@ the project (`save` with `{ text }`); a view opens one of its pages
 there.
 
 What waits on the person's decision is an item in the project's inbox,
-never a mark on a sidebar row. `project_data.inbox` is the plugin's
+never a mark on a sidebar row. `owner_data.inbox` is the plugin's
 items there: `{ { id, icon or status, title, line, at?, run?, issue?,
 detail?, prompt?, actions?, open? } }`. `id` is the item's own and
 stays the same while the thing waits; `icon` names one of the
@@ -940,7 +939,7 @@ the thing waits, exactly one per thing, and leave it out once it is
 answered: every answer on the card must take the item away. The same
 list in what `app` returns (`app.inbox`) is not one project's and shows
 in every project's inbox, its actions carried out with no project. In
-tests, read it from `run:project_data().inbox` or `run:app().inbox`,
+tests, read it from `run:owner_data().inbox` or `run:app().inbox`,
 carry an action out with `run:action(action.action, action.args)`, and
 draw `detail` with `t.screen` at both sizes.
 
@@ -1054,8 +1053,7 @@ drawn again as what `app` keeps changes. A page reads what the inputs
 `drafts` names hold as `params.drafts`, drawn again as they change. A
 button may name `heiko.open` (`{ page, params, project }`), and an action
 give `heiko.give(heiko.cmd.interface("open", { ... }))`: one of the plugin's own pages,
-of the project with the id `project` or of the app. What `app` keeps as `menu`, a piece, is drawn
-in each project's menu, after its `project_menu` entry.
+for the selected owner or for the app.
 `ui.switch(label, detail, on, action, args)` is a switch whose flip
 carries out `actions[action]`. A test draws a page of the app with
 `run:app_page_of(name, params)`.
@@ -1228,7 +1226,7 @@ end)
   end, answering each await from the fakes. `run:call(f)` runs
   `f(model, env)` as a hook, for a module's function that awaits.
 - `run:page(name, params)` draws a page of the run's project
-  (`params.project` is its id unless given), `run:project_data()` what
+  (`params.project` is its id unless given), `run:owner_data()` what
   the plugin keeps of it and `run:recover(input)` its `recover`: each
   with the run's `env.run` and `env.project`. `run:started{ run, issue }`
   calls `run_started` and `run:published` calls `run_published`. `run.chats` is each chat

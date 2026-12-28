@@ -69,7 +69,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "project_data": false,
+    "owner_data": false,
     "recover": false,
     "run_end": false,
     "view": false,
@@ -85,12 +85,13 @@
   "forge": null,
   "nav": {
     "label": "Skills",
-    "icon": "skill"
+    "icon": "skill",
+    "page": null
   },
   "commands": [],
   "jobs": [],
   "pages": [],
-  "project_nav": null,
+  "owner_nav": null,
   "picker_auto": null,
   "continues": null,
   "listed_commands": true

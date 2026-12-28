@@ -97,8 +97,8 @@ struct Shared {
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
     /// Monotonic counter bumped whenever any plugin's SQLite store commits a
-    /// write or plugin state changes, invalidating cached `project_data` views.
-    project_data_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// write or plugin state changes, invalidating cached `owner_data` views.
+    owner_data_gen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -128,7 +128,7 @@ impl heiko_ui_plugin::luau::OwnerViews for WeakRegistry {
     {
         Box::pin(async move {
             match self.upgrade() {
-                Some(host) => host.project_data(owner).await,
+                Some(host) => host.owner_data(owner).await,
                 None => Arc::default(),
             }
         })
@@ -184,7 +184,7 @@ struct State {
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
-    project_data: BTreeMap<OwnerId, CachedPage>,
+    owner_data: BTreeMap<OwnerId, CachedPage>,
 }
 
 /// Resolve once per draw. All hooks see the same label and a rename
@@ -318,8 +318,8 @@ impl Registry {
                 disabled_path.with_file_name("blobs"),
             ),
         };
-        let project_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let bump = project_data_gen.clone();
+        let owner_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let bump = owner_data_gen.clone();
         let refresh = Arc::new(refresh);
         let changed = refresh.clone();
         let stores = stores.with_changed(Arc::new(move || {
@@ -344,7 +344,7 @@ impl Registry {
             forms: crate::forms::Forms::default(),
             agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
-            project_data_gen,
+            owner_data_gen,
         }))
     }
 
@@ -398,14 +398,14 @@ impl Registry {
         )
     }
 
-    /// Callback that invalidates cached `project_data` and `app_views` whenever a
+    /// Callback that invalidates cached `owner_data` and `app_views` whenever a
     /// plugin mutates files under `uses.writes`.
     pub fn files_changed(&self) -> Arc<dyn Fn() + Send + Sync> {
         let weak = Arc::downgrade(&self.0);
         Arc::new(move || {
             if let Some(shared) = weak.upgrade() {
                 shared
-                    .project_data_gen
+                    .owner_data_gen
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 shared.state.write().expect("not poisoned").app = None;
             }
@@ -704,7 +704,7 @@ impl Registry {
         state.preferences_error = prefs_error.clone();
         state.overview.error = prefs_error;
         state.app = None;
-        state.project_data.clear();
+        state.owner_data.clear();
         merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
@@ -742,7 +742,7 @@ impl Registry {
         {
             let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
-            state.project_data.clear();
+            state.owner_data.clear();
         }
         (self.0.refresh)();
         Ok(())
@@ -1001,9 +1001,9 @@ impl Registry {
             state.app = None;
             match scope {
                 crate::Scope::Owner(project) => {
-                    state.project_data.remove(&project);
+                    state.owner_data.remove(&project);
                 }
-                crate::Scope::App => state.project_data.clear(),
+                crate::Scope::App => state.owner_data.clear(),
             }
         }
         match outcome.error {
@@ -1017,21 +1017,21 @@ impl Registry {
     }
 
     /// What each active plugin keeps of the project with the id
-    /// `project` (`project_data`), by plugin. One whose hook fails gives
+    /// `project` (`owner_data`), by plugin. One whose hook fails gives
     /// nothing, and says why.
-    pub async fn project_data(
+    pub async fn owner_data(
         &self,
         project: OwnerId,
     ) -> Arc<crate::OwnerValues> {
         let owner = self.page_owner(project);
         let gen_before = self
             .0
-            .project_data_gen
+            .owner_data_gen
             .load(std::sync::atomic::Ordering::SeqCst);
         let settings = self.settings(project.into());
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
-            if let Some(page) = state.project_data.get(&project)
+            if let Some(page) = state.owner_data.get(&project)
                 && page.generation == gen_before
                 && page.at.elapsed() < APP_EVERY
                 && page.name == owner.name
@@ -1042,7 +1042,7 @@ impl Registry {
             state
                 .active
                 .iter()
-                .filter(|active| active.loaded.declaration.hooks.project_data)
+                .filter(|active| active.loaded.declaration.hooks.owner_data)
                 .cloned()
                 .collect()
         };
@@ -1055,7 +1055,7 @@ impl Registry {
             let outcome = active
                 .loaded
                 .call(
-                    &crate::runtime::Hook::ProjectData,
+                    &crate::runtime::Hook::OwnerData,
                     serde_json::Value::Null,
                     &context,
                     reach,
@@ -1067,14 +1067,14 @@ impl Registry {
                     values.insert(name, outcome.value);
                 }
                 Some(error) => {
-                    eprintln!("{name}'s project_data in {project}: {error}")
+                    eprintln!("{name}'s owner_data in {project}: {error}")
                 }
             }
         }
         let result = Arc::new(crate::OwnerValues(values));
         if self
             .0
-            .project_data_gen
+            .owner_data_gen
             .load(std::sync::atomic::Ordering::SeqCst)
             == gen_before
         {
@@ -1082,7 +1082,7 @@ impl Registry {
                 .state
                 .write()
                 .expect("not poisoned")
-                .project_data
+                .owner_data
                 .insert(
                     project,
                     CachedPage {
@@ -1141,13 +1141,13 @@ impl Registry {
             }
         }
         self.0
-            .project_data_gen
+            .owner_data_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0
             .state
             .write()
             .expect("not poisoned")
-            .project_data
+            .owner_data
             .clear();
     }
 
@@ -1181,16 +1181,16 @@ impl Registry {
     }
 
     /// What the plugins keep of the project with the id `project`
-    /// changed: its `project_data` is read again.
+    /// changed: its `owner_data` is read again.
     fn project_changed(&self, project: OwnerId) {
         self.0
-            .project_data_gen
+            .owner_data_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0
             .state
             .write()
             .expect("not poisoned")
-            .project_data
+            .owner_data
             .remove(&project);
     }
 
@@ -1502,7 +1502,7 @@ impl Registry {
         }
         let mut held = self.0.state.write().expect("not poisoned");
         state.app = None;
-        state.project_data.clear();
+        state.owner_data.clear();
         merge_built_in(&mut state);
         *held = state;
         drop(held);
@@ -1829,7 +1829,7 @@ impl Registry {
             }
             state.preferences_error = None;
             state.app = None;
-            state.project_data.clear();
+            state.owner_data.clear();
             merge_built_in(&mut state);
             drop(state);
             (self.0.refresh)();

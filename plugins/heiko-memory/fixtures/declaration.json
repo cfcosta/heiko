@@ -156,7 +156,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "project_data": true,
+    "owner_data": true,
     "recover": false,
     "run_end": true,
     "view": true,
@@ -184,7 +184,7 @@
     }
   ],
   "pages": ["notes"],
-  "project_nav": {
+  "owner_nav": {
     "label": "Memory",
     "page": "notes",
     "icon": "memory"
@@ -192,11 +192,6 @@
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,
-  "project_menu": {
-    "label": "Memory",
-    "page": "notes",
-    "icon": "memory"
-  },
   "drafts": ["search"],
   "accent": "teal"
 }

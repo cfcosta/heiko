@@ -621,8 +621,8 @@ pub enum Hook {
     Forge(String),
     /// One of its jobs, by name.
     Job(String),
-    /// What it keeps of a project (`project_data`), with nothing as input.
-    ProjectData,
+    /// What it keeps of a project (`owner_data`), with nothing as input.
+    OwnerData,
     /// What it keeps of the whole app (`app`, ADR 0050 gap K), with
     /// nothing as input.
     App,
@@ -682,7 +682,7 @@ impl Hook {
             Self::Title => &["title"],
             Self::Notify => &["notify"],
             Self::PrDraft => &["pr_draft"],
-            Self::ProjectData => &["project_data"],
+            Self::OwnerData => &["owner_data"],
             Self::App => &["app"],
             Self::AppPage => &["page"],
             Self::ListCommands => &["listed", "_list"],
@@ -716,7 +716,7 @@ impl Hook {
             | Self::BeforeRequest
             | Self::OnEvent => 200,
             Self::Start
-            | Self::ProjectData
+            | Self::OwnerData
             | Self::App
             | Self::AppPage
             | Self::AppSetup
@@ -796,7 +796,7 @@ impl Hook {
             Self::Job(name) => {
                 declaration.jobs.iter().any(|job| job.name.as_str() == name)
             }
-            Self::ProjectData => declaration.hooks.project_data,
+            Self::OwnerData => declaration.hooks.owner_data,
             Self::App => declaration.hooks.app,
             Self::AppPage => declaration.hooks.page,
             Self::AppSetup => declaration.hooks.setup,
@@ -1190,15 +1190,25 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         declaration.accent = files.manifest.accent;
     }
     // A nav's label is its name unless it says.
-    if let Some(nav) = &mut declaration.nav
-        && nav.label.is_empty()
-    {
-        nav.label.clone_from(&declaration.name);
-    }
-    if let Some(nav) = &mut declaration.project_nav
-        && nav.label.is_empty()
-    {
-        nav.label.clone_from(&declaration.name);
+    let app = declaration
+        .nav
+        .as_mut()
+        .map(|n| (&mut n.label, n.page.as_deref()));
+    let owner = declaration
+        .owner_nav
+        .as_mut()
+        .map(|n| (&mut n.label, Some(n.page.as_str())));
+    for (label, page) in [app, owner].into_iter().flatten() {
+        if label.is_empty() {
+            label.clone_from(&declaration.name);
+        }
+        if let Some(page) = page
+            && !declaration.pages.iter().any(|p| p == page)
+        {
+            return Err(format!(
+                "{entry}: sidebar opens undeclared page `{page}`"
+            ));
+        }
     }
     for slot in &declaration.fills {
         let missing = match slot.as_str() {
@@ -1251,14 +1261,6 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         return Err(format!(
             "{entry}: `uses.files` names `{folder}`; a folder is named \
              without `.` or `..`"
-        ));
-    }
-    if let Some(nav) = &declaration.project_nav
-        && !declaration.pages.contains(&nav.page)
-    {
-        return Err(format!(
-            "{entry}: `project_nav` opens the page `{}`, which `pages` lacks",
-            nav.page
         ));
     }
     if let Some(unknown) = declaration

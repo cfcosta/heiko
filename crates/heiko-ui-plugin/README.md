@@ -12,8 +12,8 @@ only through the registry.
 
 | Item                                    | What it is                                                                                                            |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `UiPlugin`                              | The UI half: its `State`, `Data`, `ProjectData` and `Settings` types, and its `manifest`                              |
-| `HostHalf`                              | The host half: `agent_plugins` per run, `catalog`, `data`, `project_data`, `act`, `launcher`, `resume`                |
+| `UiPlugin`                              | The UI half: its `State`, `Data` and `Settings` types, and its `manifest`                                             |
+| `HostHalf`                              | Runs `agent_plugins` per session and handles `catalog`, `data`, `act`, `launcher` and `resume`                        |
 | `Fold`                                  | A plugin's state in a run, folded from its records with `apply`, live and from history                                |
 | `PluginHost`                            | What a plugin keeps on the host; any `Default` type is one                                                            |
 | `Manifest`, `Page`, `Point`             | Where the UI goes: pages, points a plugin declares, and contributions to points                                       |
@@ -63,7 +63,6 @@ pub struct CompactionUi;
 impl UiPlugin for CompactionUi {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

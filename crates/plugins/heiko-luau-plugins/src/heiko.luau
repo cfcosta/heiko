@@ -1130,13 +1130,6 @@ function heiko._strings(list: { any }, what: string): { string }
 	return out
 end
 
--- Whether the page `name` that `what` opens is one of `pages`.
-local function page_of(what: string, name: any, pages: { [string]: any }?)
-	if name ~= nil and (pages or {})[name] == nil then
-		error(`\`{what}\` opens the page \`{tostring(name)}\`, which \`pages\` lacks`, 0)
-	end
-end
-
 local ACCENTS: { [string]: boolean } = table.freeze({
 	orange = true,
 	teal = true,
@@ -1175,14 +1168,9 @@ end
 
 -- What the host reads of a plugin, without running its hooks.
 function heiko._describe(plugin: { [string]: any }): { [string]: any }
-	local nav: { [string]: any }? = plugin.nav
-	local project_nav: { [string]: any }? = plugin.project_nav
-	local project_menu: { [string]: any }? = plugin.project_menu
 	local settings: { [string]: any }? = plugin.settings
 	local picker_auto: { [string]: any }? = plugin.picker_auto
 
-	page_of("nav", if nav ~= nil then nav.page else nil, plugin.pages)
-	page_of("project_menu", if project_menu ~= nil then (project_menu.page or "") else nil, plugin.pages)
 	local tools: { ToolEntry } = array({})
 	for name, tool in (plugin.tools or {}) :: { [string]: any } do
 		if tool.model_only == true and tool.nested == true then
@@ -1268,7 +1256,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			title = plugin.title ~= nil,
 			notify = plugin.notify ~= nil,
 			pr_draft = plugin.pr_draft ~= nil,
-			project_data = plugin.project_data ~= nil,
+			owner_data = plugin.owner_data ~= nil,
 			recover = plugin.recover ~= nil,
 			receive_work = plugin.receive_work ~= nil,
 			run_started = plugin.run_started ~= nil,
@@ -1288,30 +1276,10 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 		commands = heiko._commands(plugin.commands),
 		jobs = heiko._jobs(plugin.jobs),
 		pages = heiko._names(plugin.pages),
-		project_nav = if project_nav ~= nil
-			then {
-				label = if project_nav.label then tostring(project_nav.label) else "",
-				page = tostring(project_nav.page or ""),
-				icon = project_nav.icon or "",
-			}
-			else json.null,
+		owner_nav = plugin.owner_nav,
 		fills = plugin.fills or array({}),
 		forge = if plugin.forge then heiko._forge(plugin.forge) else json.null,
-		nav = if nav ~= nil
-			then {
-				label = if nav.label then tostring(nav.label) else "",
-				icon = nav.icon or "",
-				-- One of its pages of the app, which the entry opens (gap L).
-				page = if nav.page then tostring(nav.page) else nil,
-			}
-			else json.null,
-		project_menu = if project_menu ~= nil
-			then {
-				label = if project_menu.label then tostring(project_menu.label) else "",
-				page = tostring(project_menu.page or ""),
-				icon = project_menu.icon or "",
-			}
-			else nil,
+		nav = plugin.nav,
 		drafts = if plugin.drafts then heiko._strings(plugin.drafts, "drafts") else nil,
 		accent = accent_of(plugin.accent),
 		picker_auto = if picker_auto ~= nil

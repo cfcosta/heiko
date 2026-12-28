@@ -41,10 +41,9 @@ local function seen(env)
 end
 return heiko.plugin({
   uses = { store = true, chats = true, files = { "repository/probe" } },
-  project_nav = { label = "Probe", page = "seen", icon = "plug" },
-  project_menu = { label = "Probe", page = "seen" },
+  owner_nav = { label = "Probe", page = "seen", icon = "plug" },
   pages = { seen = function(params, model, env) return heiko.ui.text(tostring(params.project)) end },
-  project_data = function(_, model, env) return seen(env) end,
+  owner_data = function(_, model, env) return seen(env) end,
   recover = function(input, model, env)
     heiko.give(cmd.store.put("recovered", { run = env.run, project = env.project, runs = input.runs }))
   end,
@@ -157,7 +156,7 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     }
     let registry = registry_of(home.path(), PROBE);
     for project in &projects {
-        let kept = block_on_io(registry.project_data(*project));
+        let kept = block_on_io(registry.owner_data(*project));
         assert_hook_is_in(&kept.0["probe"], project);
         assert_eq!(kept.0["probe"]["run"], json!({"project":*project}));
         let acted = block_on_io(registry.page_action(
@@ -178,7 +177,7 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry_of(home.path(), PROBE);
     let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    let never = block_on_io(registry.project_data(unknown));
+    let never = block_on_io(registry.owner_data(unknown));
     let seen = &never.0["probe"];
     assert_eq!(seen["run"]["project"], unknown.to_string(), "{seen}");
     assert_eq!(seen["project"]["id"], unknown.to_string(), "{seen}");
@@ -415,7 +414,7 @@ return heiko.plugin({
   uses = { store = true },
   run_started = keep,
   run_published = function(input) keep(input) return true end,
-  project_data = function()
+  owner_data = function()
     return { event = heiko.await(cmd.store.get("event")) or json.null }
   end,
 })
@@ -427,7 +426,7 @@ return heiko.plugin({
     );
     let owner = ALPHA.parse().unwrap();
     let read = |owner: &str, plugin: &str| {
-        block_on_io(registry.project_data(owner.parse().unwrap())).0[plugin]["event"].clone()
+        block_on_io(registry.owner_data(owner.parse().unwrap())).0[plugin]["event"].clone()
     };
     let tracker = registry.tracker();
     assert_eq!(read(ALPHA, ISSUES), Value::Null);
@@ -473,59 +472,6 @@ return heiko.plugin({
     assert_eq!(serde_json::to_value(parsed).unwrap(), *pull);
     assert_eq!(read(ALPHA, "a-watcher"), Value::Null);
     assert_eq!(read(BETA, ISSUES), Value::Null);
-}
-
-/// ADR 0075, a package's declaration: `project_nav`, `project_menu` and
-/// `project_data` are what a plugin's table says, and what its
-/// declaration carries. The old names `repo_nav`, `repo_menu` and
-/// `repo_data` are no fields of a plugin: a table that says them loads as
-/// one that says nothing there, as with any unknown name.
-#[test]
-fn a_plugin_declares_its_project_entries_and_the_old_names_are_unknown() {
-    let load_of = |source: &str| {
-        load_described_plugin("probe", "Probe.", source).declaration
-    };
-    let new = load_of(PROBE);
-    assert_eq!(
-        new.project_nav,
-        Some(heiko_luau_plugins::ProjectNav {
-            label: "Probe".into(),
-            page: "seen".into(),
-            icon: "plug".into(),
-        })
-    );
-    assert_eq!(
-        new.project_menu.as_ref().map(|menu| menu.page.as_str()),
-        Some("seen")
-    );
-    assert!(new.hooks.project_data);
-    let declared = json!(new);
-    for field in ["project_nav", "project_menu"] {
-        assert!(declared.get(field).is_some(), "{field}: {declared}");
-    }
-    assert_eq!(declared["hooks"]["project_data"], json!(true));
-
-    let old = load_of(
-        r#"
-local heiko = require("heiko")
-return heiko.plugin({
-  repo_nav = { label = "Probe", page = "seen" },
-  repo_menu = { label = "Probe", page = "seen" },
-  pages = { seen = function() return heiko.ui.text("x") end },
-  repo_data = function() return {} end,
-})
-"#,
-    );
-    assert_eq!(old.project_nav, None);
-    assert_eq!(old.project_menu, None);
-    assert!(!old.hooks.project_data);
-    let declared = json!(old);
-    for field in ["repo_nav", "repo_menu"] {
-        assert!(declared.get(field).is_none(), "{field}: {declared}");
-    }
-    assert!(declared["project_nav"].is_null(), "{declared}");
-    assert!(declared.get("project_menu").is_none(), "{declared}");
-    assert!(declared["hooks"].get("repo_data").is_none(), "{declared}");
 }
 
 /// A plugin action can use the session's files, yet the new chat
@@ -713,7 +659,7 @@ local cmd = heiko.cmd
 return heiko.plugin({
   uses = { store = true, chats = true, files = { "repository/probe" } },
   pages = { seen = function(params, model, env) return { params = params, run = env.run, project = env.project } end },
-  project_data = function(_, model, env) return { run = env.run, project = env.project } end,
+  owner_data = function(_, model, env) return { run = env.run, project = env.project } end,
   recover = function(input, model, env) return { run = env.run, project = env.project } end,
   run_started = function(input, model, env)
     if input.text == "nothing" then return nil end
@@ -762,7 +708,7 @@ t.case("a fake run is in the project `test` by default", function()
   t.equal(seen.project, { id = "test", name = "test" })
   t.equal(run:page("seen").params.project, "test")
   t.equal(run:page("seen").project.id, "test")
-  t.equal(run:project_data().run.project, "test")
+  t.equal(run:owner_data().run.project, "test")
   t.equal(run:recover({ runs = {} }).project.name, "test")
   t.equal(run:app().project, "none", "the app has no project")
   run:action("put", { key = "k", value = 1 })
@@ -883,7 +829,7 @@ local heiko = require("heiko")
 return heiko.plugin({
     uses = { store = true },
     settings = { default = { format = "normal" } },
-    project_data = function(_, _, env)
+    owner_data = function(_, _, env)
         return { format=env.settings.format, previous=heiko.store.get("previous") }
     end,
     pages = { report=function(_, _, env) return heiko.ui.text(env.settings.format) end },
@@ -918,7 +864,7 @@ return heiko.plugin({
     block_on_io(registry.load_built_in());
     block_on_io(registry.recover(&[OwnerId::Personal, agent], &[]));
     for (owner, format) in [(OwnerId::Personal, "full"), (agent, "brief")] {
-        let data = block_on_io(registry.project_data(owner));
+        let data = block_on_io(registry.owner_data(owner));
         assert_eq!(
             data.0["report"],
             json!({"format":format,"previous":format})
@@ -945,7 +891,31 @@ return heiko.plugin({
     }
     save(agent.into(), "revised");
     assert_eq!(
-        block_on_io(registry.project_data(agent)).0["report"]["format"],
+        block_on_io(registry.owner_data(agent)).0["report"]["format"],
         "revised"
     );
+}
+
+#[test]
+fn a_sidebar_entry_must_address_a_declared_page() {
+    use heiko_luau_plugins::runtime::load;
+    let declaration =
+        load_described_plugin("probe", "Probe.", PROBE).declaration;
+    let owner = declaration.owner_nav.unwrap();
+    assert_eq!(
+        (&*owner.label, &*owner.page, &*owner.icon),
+        ("Probe", "seen", "plug")
+    );
+    assert!(declaration.hooks.owner_data);
+    for (kind, field) in [
+        ("owner_nav", ""),
+        ("owner_nav", "page='ghost'"),
+        ("nav", "page='ghost'"),
+    ] {
+        let source = format!(
+            "return require('heiko').plugin {{ {kind}={{label='bad',{field}}} }}"
+        );
+        let result = block_on_io(load("probe", plugin_files("probe", &source)));
+        assert!(result.unwrap_err().contains("page"), "{source}");
+    }
 }

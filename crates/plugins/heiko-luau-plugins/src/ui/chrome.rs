@@ -219,7 +219,7 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
 /// each opening its page there, with what it keeps of the project: its
 /// `nav`'s `detail`. What of it waits on the person is an item of its
 /// `inbox` ([`inbox_items`]), never a mark on its row (ADR 0075).
-pub(super) fn project_nav_entries<'a>(
+pub(super) fn owner_nav_entries<'a>(
     overview: &'a Overview,
     kept: Option<&'a crate::OwnerValues>,
     owner: OwnerId,
@@ -228,27 +228,27 @@ pub(super) fn project_nav_entries<'a>(
         let EntryState::Active { declaration, .. } = &entry.state else {
             return None;
         };
-        let nav = declaration.project_nav.as_ref()?;
-        let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
-        let mut item = NavEntry::new(
-            nav.label.clone(),
-            icon,
-            page_link(&entry.name, &nav.page, Scope::Owner(owner)),
-        );
-        item.detail =
-            nav_detail(kept.and_then(|values| values.0.get(&entry.name)));
-        Some(item)
+        let nav = declaration.owner_nav.as_ref()?;
+        let to = page_link(&entry.name, &nav.page, Scope::Owner(owner));
+        Some(nav_entry(nav, to, kept.and_then(|v| v.0.get(&entry.name))))
     })
 }
 
-/// What the active plugins list on Home of a project, of what each
-/// keeps of it: its `project_data`'s `home`, `{ title, meta, rows }`, each
-/// row `{ id, title, detail }` with what clicking it does: `write`, the
-/// words it puts in the new run's composer, or `action` and `args`, one
-/// of the plugin's actions carried out in the project. A list with
-/// no rows is left out.
-/// The first active plugin's `composer` of a project, from its
-/// `project_data`: `{ placeholder, prompt }`, both text and neither empty.
+fn nav_entry<P>(
+    nav: &crate::Nav<P>,
+    to: heiko_ui_plugin::Link,
+    data: Option<&Value>,
+) -> NavEntry {
+    let mut item = NavEntry::new(
+        nav.label.clone(),
+        Icon::named(&nav.icon).unwrap_or(Icon::Plug),
+        to,
+    );
+    item.detail = nav_detail(data);
+    item
+}
+
+/// A suggestion for the selected owner’s empty composer.
 pub(super) fn composer_hint(
     overview: &Overview,
     kept: Option<&crate::OwnerValues>,
@@ -375,7 +375,7 @@ fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
 }
 
 /// The issues of the project with the id `project` (ADR 0075), from the
-/// first active plugin whose `project_data` keeps an `issues` table
+/// first active plugin whose `owner_data` keeps an `issues` table
 /// there: `{ columns, issues, moves, filters, views, save, edit }`, as
 /// [`IssueBook`] names them. An action it names (`save`, `edit`, a move's
 /// `confirm.action` and `refuse.action`, an issue's `triage` answers) is
@@ -506,15 +506,10 @@ pub(super) fn nav_entries(
             return None;
         };
         let nav = declaration.nav.as_ref()?;
-        let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
-        // Its page of the app, when it names one; else its card's.
         let to = match &nav.page {
             Some(page) => page_link(&entry.name, page, Scope::App),
             None => entry_link(&entry.name),
         };
-        let mut item = NavEntry::new(nav.label.clone(), icon, to);
-        // What its `app` keeps says the entry's detail.
-        item.detail = nav_detail(app.as_ref().map(|app| &app.value));
-        Some(item)
+        Some(nav_entry(nav, to, app.as_ref().map(|app| &app.value)))
     })
 }

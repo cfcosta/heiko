@@ -236,7 +236,7 @@ local function new_ids(w)
 end
 
 local function book_of(w)
-	return run_of(w, "reader"):project_data()
+	return run_of(w, "reader"):owner_data()
 end
 
 -- The store, as a value to compare.
@@ -890,7 +890,7 @@ local function check_book(data)
 			t.equal(seen[blocked.id] ~= nil, true, issue.id .. " blocks a listed issue")
 		end
 	end
-	t.equal(data.ready, ready, "project_data().ready")
+	t.equal(data.ready, ready, "owner_data().ready")
 	t.equal(data.nav, { detail = tostring(ready) }, "the count beside Issues, and no mark")
 	local waiting = {}
 	for _, move in ipairs(book.moves) do
@@ -1059,7 +1059,7 @@ end
 
 local function answer_move(action)
 	return function(r, draw)
-		local moves = r:project_data().issues.moves
+		local moves = r:owner_data().issues.moves
 		t.assume(#moves > 0)
 		r:action(action, { move = moves[draw(g.integers({ min = 1, max = #moves }))].id })
 	end
@@ -1190,7 +1190,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		-- The book reads whole: ids once, moves of listed issues, one an
 		-- issue, none to the column its issue shows in, and the ready
 		-- count the same three ways.
-		check_book(world.run:project_data())
+		check_book(world.run:owner_data())
 		-- A start is reserved only while one is under way.
 		if #world.under_way == 0 then
 			for key in pairs(store) do

@@ -87,7 +87,7 @@ local function own_only(w, project)
 			end
 		end
 	end
-	local data = r:project_data()
+	local data = r:owner_data()
 	-- The book heiko draws the board from lists them all, and no other.
 	local booked = {}
 	for _, issue in ipairs(data.issues.issues) do
@@ -173,7 +173,7 @@ t.machine("what a project files never shows or changes in another", {
 			local title = "Save tag:" .. project .. ":" .. w.n
 			r:at("2026-01-05T10:00:" .. string.format("%02d", w.n % 60) .. "Z")
 			r:action("save", { text = title })
-			for _, issue in ipairs(r:project_data().issues.issues) do
+			for _, issue in ipairs(r:owner_data().issues.issues) do
 				w.filed[project][issue.id] = w.filed[project][issue.id] or issue.title
 			end
 		end),
@@ -251,9 +251,9 @@ t.machine("what a project files never shows or changes in another", {
 		end),
 		recovers = isolated(function(w, _, project, home)
 			-- As heiko starts, with the runs it found cut off.
-			local own = json.encode(run_in(w, project, home):project_data().issues)
+			local own = json.encode(run_in(w, project, home):owner_data().issues)
 			run_in(w, project, home):recover({ runs = RUNS })
-			t.equal(json.encode(run_in(w, project, home):project_data().issues), own, "nothing moves in " .. project)
+			t.equal(json.encode(run_in(w, project, home):owner_data().issues), own, "nothing moves in " .. project)
 		end),
 	},
 	invariant = function(w)
@@ -270,7 +270,7 @@ t.case("an issue filed in one project is not in another", function()
 	for _, other in ipairs({ "alpha-2", "beta" }) do
 		local r = run_in(w, other, 1)
 		t.equal(#r:tool("issue_list", {}).issues, 0)
-		t.equal(r:project_data().ready, 0)
+		t.equal(r:owner_data().ready, 0)
 		t.errors(function()
 			r:tool("issue_show", { id = id })
 		end, "there is no issue " .. id)
@@ -309,18 +309,18 @@ t.case("a run of the same name in two projects is each project's own", function(
 	local b = run_in(w, "beta", 3, "r1"):tool("issue_open", { title = "Fix tag:beta:2" }).issue.id
 	-- Its end, and its landing, propose in its own project only.
 	run_in(w, "alpha", 1, "r1"):run_end({ stop = "Stop", text = "done" })
-	t.equal(#run_in(w, "alpha", 1):project_data().issues.moves, 1)
-	t.equal(#run_in(w, "beta", 1):project_data().issues.moves, 0)
+	t.equal(#run_in(w, "alpha", 1):owner_data().issues.moves, 1)
+	t.equal(#run_in(w, "beta", 1):owner_data().issues.moves, 0)
 	H.bookmark(run_in(w, "beta", 2, "r1"), "r1", "api")
-	local move = run_in(w, "beta", 1):project_data().issues.moves[1]
+	local move = run_in(w, "beta", 1):owner_data().issues.moves[1]
 	t.equal({ move.issue, move.to }, { b, "done" })
 	-- A move's id is its project's: both are mv-1, and confirming one
 	-- leaves the other waiting.
-	t.equal(run_in(w, "alpha", 1):project_data().issues.moves[1].id, move.id)
+	t.equal(run_in(w, "alpha", 1):owner_data().issues.moves[1].id, move.id)
 	run_in(w, "beta", 1):action("confirm", { move = move.id })
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.column, "done")
 	t.equal(run_in(w, "alpha", 1):tool("issue_show", { id = a }).issue.column, "in_progress")
-	t.equal(#run_in(w, "alpha", 1):project_data().issues.moves, 1)
+	t.equal(#run_in(w, "alpha", 1):owner_data().issues.moves, 1)
 	-- An issue of another project is no issue here: the run has none.
 	t.equal(run_in(w, "alpha-2", 1, "r2"):started({ run = "r2", issue = b, text = "Fix tag:alpha-2:3" }), nil)
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.runs, { "r1" })

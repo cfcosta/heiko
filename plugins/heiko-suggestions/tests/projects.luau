@@ -87,7 +87,7 @@ local function own_only(w, project)
 	if request ~= nil then
 		t.equal(tagged(request.digest.asks[1]), project, "the request kept in " .. project)
 	end
-	local data = r:project_data()
+	local data = r:owner_data()
 	if data.composer ~= nil then
 		t.equal(tagged(data.composer.placeholder), project, "the composer of " .. project)
 	end
@@ -140,7 +140,7 @@ t.machine("what a project is suggested never shows in another", {
 			for _, each in ipairs(PROJECTS) do
 				t.equal(w.stores[each].request, nil)
 				if w.waiting[each] then
-					local newest = run_in(w, each, 1):project_data().composer
+					local newest = run_in(w, each, 1):owner_data().composer
 					t.contains(newest.placeholder, tag(each, w.waiting[each]), "the newest of " .. each)
 					w.answered[each], w.waiting[each] = w.waiting[each], nil
 				end
@@ -200,17 +200,17 @@ end
 
 t.case("a run that ends in one project suggests nothing in another", function()
 	local w = seed("alpha", 1, "beta", 2)
-	t.contains(run_in(w, "alpha", 1):project_data().composer.placeholder, "tag:alpha:1")
-	t.equal(run_in(w, "alpha-2", 2):project_data(), {})
-	t.equal(run_in(w, "beta", 3):project_data(), {})
+	t.contains(run_in(w, "alpha", 1):owner_data().composer.placeholder, "tag:alpha:1")
+	t.equal(run_in(w, "alpha-2", 2):owner_data(), {})
+	t.equal(run_in(w, "beta", 3):owner_data(), {})
 	t.equal(w.stores["alpha-2"], {})
 	t.equal(w.stores.beta, {})
 end)
 
 t.case("a project's suggestions are the same from each of its repositories", function()
 	local w = seed("beta", 2)
-	local from_api = run_in(w, "beta", 1):project_data()
-	t.equal(run_in(w, "beta", 3):project_data(), from_api)
+	local from_api = run_in(w, "beta", 1):owner_data()
+	t.equal(run_in(w, "beta", 3):owner_data(), from_api)
 	t.contains(from_api.composer.placeholder, "tag:beta:1")
 end)
 

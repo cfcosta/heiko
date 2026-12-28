@@ -1481,7 +1481,7 @@ return heiko.plugin({{
     }
 
     /// Property oracle (ADR 0067): across hook kinds outside a run
-    /// (`page_action`, `project_data`, `page`, `job`), capabilities
+    /// (`page_action`, `owner_data`, `page`, `job`), capabilities
     /// (`decide`, `store`, `files`) are granted symmetrically and strictly
     /// according to `declaration.uses.*`.
     #[hegel::test(test_cases = 24)]
@@ -1551,7 +1551,7 @@ return heiko.plugin({{
     files = {files_clause},
   }},
   actions = {{ check = function() return probe() end }},
-  project_data = function() return probe() end,
+  owner_data = function() return probe() end,
   jobs = {{
     tick = {{
       every = 60,
@@ -1613,9 +1613,9 @@ return heiko.plugin({{
             }
             2 => {
                 let out = block_on_io(
-                    registry.project_data(heiko_ui_plugin::OwnerId::Personal),
+                    registry.owner_data(heiko_ui_plugin::OwnerId::Personal),
                 );
-                assert_eq!(out.0["probe"], expected, "project_data mismatch");
+                assert_eq!(out.0["probe"], expected, "owner_data mismatch");
             }
             _ => {
                 let dir = home.path().join("jobs");

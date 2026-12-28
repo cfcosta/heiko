@@ -1119,7 +1119,7 @@ const LISTS: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
 return heiko.plugin { uses = { store = true },
-  project_nav = { label = "List", page = "list" },
+  owner_nav = { label = "List", page = "list" },
   pages = {
     list = function(params, model, env)
       local rows = {}
@@ -1130,7 +1130,7 @@ return heiko.plugin { uses = { store = true },
       return ui.stack(rows)
     end,
   },
-  project_data = function(_, model, env)
+  owner_data = function(_, model, env)
     return { nav = { detail = tostring(#heiko.await(heiko.cmd.store.list("item/"))) .. " items" } }
   end,
   actions = {
@@ -1161,10 +1161,10 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         .unwrap();
     }
     let kept =
-        block_on_io(registry.project_data(heiko_ui_plugin::OwnerId::Personal));
+        block_on_io(registry.owner_data(heiko_ui_plugin::OwnerId::Personal));
     assert_eq!(kept.0["greet"]["nav"]["detail"], "2 items");
     let elsewhere = block_on_io(
-        registry.project_data(
+        registry.owner_data(
             "agent-0199b283-f06a-722b-8c75-476700ee0004"
                 .parse()
                 .unwrap(),
@@ -1223,8 +1223,8 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     ))
     .unwrap();
     assert_eq!(
-        block_on_io(registry.project_data(heiko_ui_plugin::OwnerId::Personal))
-            .0["greet"]["nav"]["detail"],
+        block_on_io(registry.owner_data(heiko_ui_plugin::OwnerId::Personal)).0
+            ["greet"]["nav"]["detail"],
         "1 items"
     );
 }

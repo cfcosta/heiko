@@ -627,7 +627,7 @@ pub(super) fn hook_name(hook: &Hook) -> String {
         Hook::PrDraft => "pr_draft".into(),
         Hook::Forge(name) => format!("forge.{name}"),
         Hook::Job(name) => format!("jobs.{name}"),
-        Hook::ProjectData => "project_data".into(),
+        Hook::OwnerData => "owner_data".into(),
         Hook::App => "app".into(),
         Hook::AppPage => "page".into(),
         Hook::AppSetup => "setup".into(),

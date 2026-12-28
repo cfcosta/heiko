@@ -1,6 +1,6 @@
 -- The page heiko-issues still draws itself (ADR 0075): an epic's graph.
 -- The board, the list and an issue's page are heiko's, drawn from the
--- book `project_data` gives.
+-- book `owner_data` gives.
 
 local heiko = require("heiko")
 local ui = heiko.ui

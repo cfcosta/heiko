@@ -113,7 +113,7 @@ end)
 t.fixture("note", function()
 	local run = t.run({ id = "demo" })
 	run:action("save", { text = "Honor retry-after on 429 and 503" })
-	local saved = run:project_data().issues.issues[1].id
+	local saved = run:owner_data().issues.issues[1].id
 	local found = run:tool("issue_create", { title = "Log malformed headers once per run" }, "call_todo_1").issue.id
 	run:tool("issue_propose", { id = found, to = "blocked", reason = saved }, "call_todo_2")
 	t.equal(run:view().band, nil, "the main chat has no issue over its composer")

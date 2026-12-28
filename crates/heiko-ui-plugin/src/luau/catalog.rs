@@ -253,10 +253,10 @@ pub struct Hooks {
     /// `pr_draft`: composes a pull request draft, for `heiko.pr-draft`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pr_draft: bool,
-    /// `project_data`: what it keeps of a project, for its sidebar entry
+    /// `owner_data`: what it keeps of a project, for its sidebar entry
     /// and pages there.
     #[serde(default)]
-    pub project_data: bool,
+    pub owner_data: bool,
     /// `recover`: what it lets go of for runs heiko found cut off as it
     /// started.
     #[serde(default)]
@@ -344,19 +344,6 @@ pub struct CommandPopover {
     pub no_decide: Value,
 }
 
-/// Its entry under each project in the sidebar, which opens one of
-/// its pages for that project.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectNav {
-    pub label: String,
-    /// The page it opens, one of `pages`.
-    pub page: String,
-    #[serde(default)]
-    pub icon: String,
-}
-
-/// What each Luau plugin's `project_data` gave of one project, by plugin:
-/// what its sidebar entry and pages there read.
 /// Output by package name for one personal workspace or named agent.
 #[derive(
     Debug,
@@ -524,14 +511,15 @@ pub const TICK_UNDER: u64 = 60;
 /// Its entry in the sidebar, which opens its page: the page `page` of
 /// the app, of `pages`, when it names one (ADR 0050, gap L).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Nav {
+#[serde(deny_unknown_fields)]
+pub struct Nav<Page = Option<String>> {
+    #[serde(default)]
     pub label: String,
     /// One of the interface's icons, by its file's name; a plug when it
     /// names none it knows.
     #[serde(default)]
     pub icon: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page: Option<String>,
+    pub page: Page,
 }
 
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
@@ -613,12 +601,12 @@ pub struct Declaration {
     /// Its jobs.
     #[serde(default)]
     pub jobs: Vec<JobSpec>,
-    /// Its pages of a project, by name (`pages`).
+    /// Its pages, by name (`pages`).
     #[serde(default)]
     pub pages: Vec<String>,
-    /// Its entry under each project in the sidebar.
+    /// A sidebar entry for an owner must address a named page.
     #[serde(default)]
-    pub project_nav: Option<ProjectNav>,
+    pub owner_nav: Option<Nav<String>>,
     /// What the effort picker's Auto says, with a decider key saved and
     /// without (`picker_auto`).
     #[serde(default)]
@@ -631,10 +619,6 @@ pub struct Declaration {
     /// each run as the action `/name` (ADR 0050, gap K).
     #[serde(default)]
     pub listed_commands: bool,
-    /// Its entry in each project's menu, opening one of its pages of
-    /// that project (`project_menu`, ADR 0050, gap L).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_menu: Option<ProjectNav>,
     /// The inputs its pages and its run's forms read as typed
     /// (`drafts`): each page is drawn again as what one holds changes,
     /// and an action from its run's views gets them as `args.drafts`.

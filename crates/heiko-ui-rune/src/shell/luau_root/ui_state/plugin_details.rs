@@ -252,7 +252,7 @@ fn steps_in(decl: &Declaration) -> Vec<String> {
         (h.title, "naming chats"),
         (h.notify, "sending notifications"),
         (h.pr_draft, "drafting pull requests"),
-        (h.project_data, "loading workspace data"),
+        (h.owner_data, "loading workspace data"),
         (h.receive_work, "receiving work"),
         (h.run_started, "when work starts"),
         (h.run_published, "when work is published"),

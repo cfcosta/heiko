@@ -171,7 +171,7 @@ return heiko.plugin({
 	-- The composer's suggestion, and the entry's count. A suggestion is
 	-- an offer, not something that waits on the person: it is no item in
 	-- the inbox (ADR 0075).
-	project_data = function(_: any, _: any, env: SuggestEnv): { [string]: any }
+	owner_data = function(_: any, _: any, env: SuggestEnv): { [string]: any }
 		if not env.settings.on then
 			return {}
 		end
@@ -183,7 +183,7 @@ return heiko.plugin({
 		}
 	end,
 
-	project_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
+	owner_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
 
 	pages = {
 		-- Show the newest pending suggestions first.

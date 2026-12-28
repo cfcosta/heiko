@@ -270,7 +270,7 @@ impl DemoHost {
             .into_iter()
             .filter_map(|plugin| {
                 let mut kept =
-                    crate::luau_fixture(plugin, "demo")["project_data"]
+                    crate::luau_fixture(plugin, "demo")["owner_data"]
                         [id.to_string()]
                     .clone();
                 if !proposed
@@ -287,7 +287,7 @@ impl DemoHost {
                     crate::luau_fixture(
                         heiko_luau_plugins::names::OUTPUTS,
                         "page",
-                    )["project_data"]
+                    )["owner_data"]
                         .clone(),
                 );
             }

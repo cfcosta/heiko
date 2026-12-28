@@ -709,156 +709,33 @@ heiko-luau-plugins the plugins repository.
   host joins its own first sentence, the plugins' parts in the
   registry's order, then its last sentence: heiko-tools says to use the
   tools, heiko-vcs to use the vcs tools and commit.
-- **The project.** A project is the scope of a plugin's data, settings
-  copy and pages
-  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
-  `ProjectCtx` says which project a host half works for: its `id`
-  (`ProjectId`), its `name`, and its `repos`, each a `RepoCtx`, the
-  first its home. The id is a UUID given once, as the project is made
-  in `projects.json`; a new name keeps it, so a plugin keys what it
-  keeps for a project on the id, never on the name.
-  `HostHalf::project_data(host, project, cx)` gives what the plugin
-  knows of one project across its repositories
-  (`UiPlugin::ProjectData`), which the catalog's `Project` carries to
-  every interface; `ViewCx::project(id)` reads it. `HostCx::projects`
-  lists every project, `HostCx::runs_of(project)` its stored runs.
-  A page of a project carries the param `project`, the project's id.
-  A plugin's settings may have a project's own copy (`SCOPE` is a
-  project's id, ADR 0029).
-  Test: `project_tests` in `heiko-ui-plugin`.
-- **Issues.** An issue is work that changes code
-  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
-  Core knows an issue as an id on the run (`RunView::issue`,
-  `RunInfo::issue`) and names no plugin: it asks whichever plugin
-  answers for the rest. As a run starts, its first message stored, the
-  host calls `HostHalf::run_started(host, project, started, cx)` on each
-  plugin in the registry's order, with `RunStarted { run, issue, parent,
-  text, repo }`: `issue` the id it was started on (none when it starts
-  on none), `parent` the run it is a fork of, `repo` its home by name.
-  The first plugin that answers an id names the run's issue; with none,
-  the run keeps the one it was started on, if any, or has none. A fork
-  works on its parent's issue, whatever a plugin answers. While a run
-  has no issue, the host asks again as each of its steps ends and as it
-  ends, with `RunStarted { run, repo }` alone (no issue, no parent, no
-  text): the plugin answers the issue the run's agent opened by then,
-  or none, and makes nothing. The run
-  records the id under `HOST_RECORD` as an `IssueRecord { issue }`,
-  itself, at its next event, and reports it (`RunEvent::PluginReport`):
-  every interface's `RunView` takes the issue from it at once, so a run
-  whose agent opened its issue mid-run shows as that issue's on the
-  computer and on phones (`HostRecord::of` reads it back, so a stored
-  run names the same issue after a restart).
-  `HostCommand::NewRun` carries `issue` (none starts it on none), and so
-  does `Conversations::start(repo, text, issue)`. When a run lands, the
-  host calls `HostHalf::run_landed(host, project, landed, cx)` on every
-  plugin with `RunLanded { run, repos }`, the repositories it landed in
-  by name: once per landing, and once for a landing in several
-  repositories at once. A sub-agent's landing is its caller's work, and
-  is not told. The plugin gives the project's issues at the point
-  `heiko.project.issues` (`points::ISSUES`, an `IssueBook`): `columns`
-  (`{ id, title }`), `issues` (each an `IssueHead`: `id`, `title`,
-  `description`, `column`, `priority`, `maker` (`person` or `agent`),
-  `made_in`, `created` in seconds, `runs`, `waits_on` and `blocks` (`{
-  id, title }` each), `tags`, `shown_by`), `moves` (each a
-  `ProposedMove`: `id`, `issue`, `run`, `to`, `title`, `line`, and the
-  two answers `confirm` and `refuse`, `{ label, action, args }`),
-  `filters` (`{ id, label }`), `views` (`{ label, link }`) and `save`,
-  the action that makes an issue with no run from `{ text }`. The first
-  contribution is the project's.
-  Tests: `issues_model` in `heiko-ui`'s tests, and in `heiko-ui-plugin`
-  `the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one`
-  and `outputs_and_requests_read_back_what_they_wrote`.
-- **The repository.** `RepoCtx` says which repository a run or a host
-  half works in: its `id` (`RepoId`), the `project` it belongs to
-  (exactly one), its `name`, its `remote` (GitHub's URL for a clone from
-  there, else `None`), the person's `folder` for a repository worked on
-  in place
-  ([0043](../decisions/0043-local-repositories-in-place.md); `None` for
-  a clone heiko keeps), its `checkout`, heiko's `dir` for it, and its
-  `workspaces`. Its id is a UUID given once, as the repository is
-  listed, and never made from a path, so it survives a move. What is a
-  repository's own stays keyed on it: its checkout, its forge, what is
-  not pushed.
-- **A run's project and repositories.** `RunCtx::project` is the
-  project a run belongs to, with all its repositories; `RunCtx::repos`
-  the repositories the run works in, its home first (`RunCtx::home()`).
-  A run has every repository of its project in its workspace, each in
-  a folder of its own name, `<run-ws>/<repo-name>/`, even when there is
-  one; a project with none gives it a plain folder
-  ([0076](../decisions/0076-projects-own-runs-and-workspaces.md)). The
-  host records both as the run starts (`HostRecord { project, repos }`).
-- **A project's menu.** `points::PROJECT_MENU` (`Point<AtProject>`)
-  takes entries for a project's menu in the switcher, before heiko's
-  own: a toggle the plugin keeps, or a page of its own for the project
-  (memory's Memory entry, which opens the project's notes).
-- **A project's actions.** `points::PROJECT_ACTIONS` (`Point<AtProject>`)
-  takes buttons for the top bar of the project's Repositories screen,
-  before Add a repository: what the plugin does for the whole project.
-  Every contribution is drawn, in order. Core names no plugin in either
-  place ([0006](../decisions/0006-plugin-crates.md)).
-  `points::SIDEBAR_PROJECT` (`Point<AtProject, NavEntry>`) takes the
-  rows of the sidebar's Project section, under Repositories.
-  Tests: `the_points_at_a_project_are_named_for_it`,
-  `at_project_is_keyed_by_the_projects_id` (heiko-ui-plugin),
-  `project_actions` and `repositories` (heiko-ui-rune).
-- **Kinds of repository.** `points::REPO_KIND`
-  (`Point<AtApp, RepoKind>`) gives the repositories of one kind a
-  section of their own, where the Plugins screen lists them under its
-  plugins, a tree of the kind's pages, and a section of the phone's
-  list: its `kind` as the catalog's `Repo::own`
-  names it (`agent`), its `title`, the `page` its heading opens, the
-  `new` page its `+` opens, and the line it shows while there are none.
-  `points::KIND_ROW_END` (`Point<AtProject>`) is drawn at a row's end
-  (where an agent stands; such a repository is a project of that one
-  repository, so the context is its project), unless the chat it talks in
-  is going, which reads `working`; `points::KIND_ROW_LINE` (`Point<AtProject>`)
-  under an open row and under its name on the phone (its last word).
-  heiko-agents fills all three
-  ([0037](../decisions/0037-agents.md)).
-- **What waits on the person.** `points::WAITING`
-  (`Point<AtApp, Waiting>`) lists the plugin's things that wait on the person, by
-  group (an agent): each `WaitItem` by an id that stays while it waits,
-  with a notice's title and body, the run a notice opens, and the
-  `away` words for a group first seen with some waiting.
-  `heiko_ui_plugin::waiting::Watch` tells each new item once, and a
-  group's `away` once, on the desktop (`heiko-ui`'s notices) and on the
-  phone (Android's) alike; an item that stops waiting is forgotten.
-- **A project's inbox.** `points::INBOX`
-  (`Point<AtProject, InboxItem>`) takes what of the plugin waits on the
-  person's decision in a project, outside a run's chat
-  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
-  A Rust plugin gives them with `Manifest::contribute_many`: every
-  `InboxItem` it returns for the project is one row of Waiting. An item
-  has an `id` that stays the same while it waits and that no other
-  thing of the plugin shares, a `mark` (`InboxMark::Icon` or
-  `InboxMark::Status`), a `title` (whose it is: `MCP servers`), a
-  `line`, a `detail` tree drawn beside the list, the `prompt` of its
-  card of answers, and its `actions`. An `InboxAction` names one of the
-  plugin's own actions (`UiPlugin::on_action`) with its `args`; core
-  carries it out with the page parameter `project` set, as a button of
-  the plugin's page of that project would, and Done then says the
-  action's `said` (`You approved db`). The plugin lists an item while
-  it waits and stops once it is answered: core keeps nothing of it but
-  the answer. `run` names the run the item holds, which makes it that
-  run's one item; `open` is the way to the plugin's page, in the
-  detail's bar (`All servers`). A sidebar row (`NavEntry`) has a count
-  and no mark: what needs the person is an item here. The Rust plugins
-  that fill it: heiko-mcp (a server a repository's file wants to start:
-  Approve, or Not now, which leaves it on the Servers page until its
-  entry changes), heiko-agents (an agent's keys that are not set, and
-  an agent nothing wakes, in the agent's own project), heiko-codemode
-  (a module's promotion request: Approve or Decline) and heiko-direnv
-  (an `.envrc` a live run asks to load: Load it, or Run without it).
-  Tests: `the_inbox_holds_each_server_that_asks_once` (heiko-mcp-host),
-  `an_agents_inbox_holds_its_missing_keys_once` (heiko-agents),
-  `the_inbox_holds_each_request_that_waits_once` (heiko-codemode-host),
-  `the_inbox_holds_each_envrc_that_asks_once` (heiko-direnv).
-- **Landing's changes and a card's stat.** `points::CHANGES`
-  (`Point<AtChanges>`) draws the changes a landing brings, in its
-  preview and on the card it leaves in the parent's chat: heiko-vcs's.
-  `points::CARD_STAT` (`Point<AtCard, PluginStatus>`) is what a card
-  says of its run on the compare screen; the newest card with one says
-  it (heiko-tools' tests, from a command's summary).
+- **Ownership.** `HostCore::owners()` lists the personal workspace
+  followed by registered agents. Use `OwnerId` for data and
+  `Scope::Owner(id)` for settings. A display name may change. The
+  personal workspace and each agent have independent trackers.
+  A session has one `RunCtx::owner` and at most one `RunCtx::checkout`.
+  A page for an owner carries no implicit checkout. Use `HostCore::repos`
+  for the catalog of repositories available to pick from.
+- **Owner views.** The catalog stores one `OwnerInfo` for the person
+  and one per agent. The Luau registry supplies each owner's cached
+  `owner_data` results through `OwnerViews`. The UI reads them with
+  `ViewCx::owner_data(id)`. A native plugin can contribute directly to
+  a point with an `OwnerId` argument.
+- **Navigation.** `points::SIDEBAR` takes app entries.
+  `points::SIDEBAR_OWNER` takes a `NavEntry` for the active owner.
+  A package declares `owner_nav` with the name of a page it provides.
+  Heiko checks the target when it loads the package.
+- **Issues.** `points::ISSUES` supplies an `IssueBook` with columns,
+  issues, proposed moves, filters, saved views and editing actions.
+  `IssueLink` binds a session to a local issue. Handing work to a
+  different agent can create a separate issue in the recipient's
+  tracker. The sender keeps its own issue.
+- **Inbox.** `points::INBOX` takes an `InboxItem` for each pending
+  decision. Give the item a stable id, a title and detail, and the
+  actions that resolve it. Link a run when the decision holds up a
+  session. Stop returning the item once it is resolved. For example,
+  direnv asks whether a live run should load an environment, and
+  Codemode asks for a decision on a module promotion.
 - **Times.** A tree's `ticker` counts from a start, `due` down to a
   time, and `ago` up from one (`4m ago`): the state says when, and only
   the interface reads the clock.
@@ -1024,7 +901,7 @@ check gets.
 A Luau plugin is Elm written as coroutines (ADR 0056). Each plugin has
 one model per run (and one for each of its jobs, and one of the
 app), and every hook is `(input, model, env)`: `input` what it is given
-(`nil` for a job's `run`, `project_data` and `app`), `model` the model
+(`nil` for a job's `run`, `owner_data` and `app`), `model` the model
 itself, changed in place, and `env` the run's `run`, the `project` of a
 hook that has one, `now`, `settings`, `models`, a command's
 `drafts` and an action's `seen`: the model as the device that sent the
@@ -1093,142 +970,48 @@ before_stop = function(stop, model)
 end,
 ```
 
-### A project is the scope of a Luau plugin
+### App and owner data
 
-A project holds the work (ADR 0075): what a Luau plugin keeps and draws
-is scoped by a project's id, never by a repository's name, and a project
-holds one or more repositories. The `heiko-plugins` skill
-(`heiko-luau-plugins-host/skill/SKILL.md`) is what a plugin's author
-reads; these are the rules the host keeps, each with the test that
-names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
+A package can publish an app view and a separate view for each owner.
+The personal workspace has its own tracker. Each named agent has a
+stable ID, so a rename keeps its store and another agent using the old
+name gets a different store.
 
-- **The store.** A plugin's store is one SQLite database per plugin and
-  project, `<plugin>/<project id>.db`, and its store of the app `.app`.
-  A store for one project never returns another project's keys, under
-  any order of puts, deletes and commits through `store_*` (the hook's
-  own project) and `project_store_*` (any project, by id, in a job):
-  `runtime::tests::a_projects_store_never_returns_another_projects_keys`,
-  pinned by `projects_whose_ids_meet_in_a_files_name_keep_apart` and
-  `a_plugins_store_is_one_per_project_by_id`. `cmd.projects()` lists
-  the ids it keeps a store in (`Stores::projects_of`,
-  `store::a_plugins_projects_are_read_back_from_its_files`).
-- **A run.** `env.run` is `{ id, kind, project, repos, repo_kind, model,
-  turn }`: `project` the id of the run's project, `repos` the
-  repositories it works in as `{ id, name, path }`, its home first.
-  `env.project` is `{ id, name, repos }` with all the project's
-  repositories. There is no `env.run.repo`
-  (`a_runs_env_names_its_project_and_the_repositories_it_works_in`).
-  An action on a run has the run's project and repositories too, and
-  starts chats in the run's home
-  (`an_action_on_a_run_works_in_the_runs_repositories`).
-- **A hook of a project outside a run** (`project_data`, a page with
-  the `project` param, an action from it, `recover`) has
-  `env.run = { project, repos }` with exactly the project's
-  repositories, in the project's order, and the same `env.project`
-  (`a_project_hook_works_in_exactly_its_projects_repositories`, pinned
-  by `a_project_of_three_repositories_gives_its_hooks_all_three_in_order`
-  and `a_project_known_before_it_is_listed_has_its_repositories`;
-  `recover_runs_in_each_project_by_id`). `app`, `setup`, a page of the
-  app and a job have no project.
-- **Files.** `uses.files`' `repository` is heiko's directory for one
-  repository: a run's home, or outside a run the project's first. A
-  `repository/…` folder is reached in the project's other repositories
-  by the path `cmd.files.repository(name)` gives, and in no other
-  project's (`writes::a_repository_folder_is_reached_in_each_of_the_projects`).
-  `cmd.files.repositories()` lists every repository heiko lists with
-  the id of its `project`; filtered by a project it gives exactly that
-  project's repositories (the property above).
-- **Pages and entries.** A plugin declares `project_nav`,
-  `project_menu` and `project_data`; the page param naming a project is
-  `project`, its id (`PROJECT_PARAM`); an action of a page of a project
-  starts with `luau-project/`. The old names are unknown names
-  (`a_plugin_declares_its_project_entries_and_the_old_names_are_unknown`,
-  `registry::a_plugins_page_of_a_project_reads_and_writes_its_store_there`,
-  and in `heiko-luau-plugins`' `ui::tests`,
-  `a_declaration_names_its_project_entries` and
-  `the_page_param_naming_a_project_is_project`).
-  `heiko.start` takes `{ project, repo?, text }`, `heiko.open`
-  `{ page, params, project }`, and `ui.image(blob, mime, project,
-  height)` fetches by project (`ui::tests`'
-  `heiko_start_and_open_take_a_project` and
-  `an_image_and_the_acts_name_the_project`). `app.kind_rows` and
-  `app.run_status` are keyed by a project's id: each of heiko's own
-  repositories of a kind (`repo_kinds`) is a project of one repository
-  (`ui::tests::adr_0071_app_points_and_ago_node_project_cleanly`).
-- **Names.** A project's id says neither its name nor which project
-  the plugins repository is (its id is given, as any project's), so the
-  host half gives both with its data: `Overview::projects` (`{ id,
-  name }` each) and `Overview::own_project`. A setting's scope is a
-  project's id, shown by its name; `/plugin` starts its chat in the
-  plugins repository's project
-  (`ui::tests::the_host_names_the_projects_and_the_plugins_repositorys_own`).
-- **Chats.** `heiko.cmd.chats.start{ project?, repo?, text }` answers
-  `{ run, project, repo }`: by default the hook's own project and its
-  repository there (a run's home, else the project's first); `repo` is
-  one of the project's repositories by name, or the start is refused, as
-  is a project heiko does not list
-  (`a_chat_starts_in_a_project_and_one_of_its_repositories`,
-  `a_runs_chat_starts_in_its_home_by_default`). With `issue`, an
-  issue's id, the chat works on that issue; with none, on none
-  (`a_chat_starts_on_the_issue_it_names`).
-- **Issues.** A plugin that keeps a project's issues (ADR 0075) has
-  two more hooks of a project outside a run, each on its store there.
-  `run_started(input, model, env)` hears each run of the project that
-  starts, `input` being `{ run, issue?, parent?, text, repo }`: `issue`
-  the id the run was started on (nil when it starts on none), `parent`
-  the run it is a fork of, `repo` its home by name. It adds the run to
-  that issue, or its parent's, and returns the issue's id, a string;
-  nil leaves the run to the next plugin, and a run started on none has
-  none. heiko asks again as the run's steps end, with `{ run, repo }`
-  alone: the answer is the issue the run has by then. heiko-issues
-  makes no issue as a run starts: the run's agent opens one with
-  `issue_open` once its work turns to changing code (a title and what
-  it found), or joins one by its id. `run_landed(input, model, env)` hears
-  each landing, `input` being `{ run, repos }`, the names of the
-  repositories the run landed in. What the plugin keeps of the project
-  is read again after each
-  (`run_started_names_the_runs_issue_and_run_landed_hears_the_landing`).
-  The plugin gives the project's issues as its `project_data`'s
-  `issues`, a table that feeds the point `heiko.project.issues`:
+Use `nav` for an app entry. Its optional `page` opens a named page.
+Without a page the entry opens the package card. Use `owner_nav` for
+an entry under a workspace. It always names a page. The host resolves
+both against the package's `pages` when loading the declaration.
 
-  ```luau
-  issues = {
-    columns = { { id = "ready", title = "Ready" } },
-    issues = { {
-      id = "is-7a20", title = "Log once", description = "…",
-      column = "ready", priority = "P2", maker = "person", -- or "agent"
-      made_in = nil, created = 1764720000, runs = { "r2" },
-      waits_on = { { id = "is-1", title = "…" } }, blocks = {},
-      tags = { "mine" }, shown_by = nil,
-    } },
-    moves = { {
-      id = "m1", issue = "is-7a20", run = "r2", to = "done",
-      title = "Landed in heiko-agent", line = "Landed. Move is-7a20 to Done?",
-      confirm = { label = "Move to Done", action = "confirm_move", args = { move = "m1" } },
-      refuse = { label = "Keep", action = "refuse_move", args = { move = "m1" } },
-    } },
-    filters = { { id = "mine", label = "Mine" } },
-    views = { { label = "Graph", page = "graph", params = {} } },
-    save = "save_issue",
-  }
-  ```
+```luau
+owner_nav = { label = "Notes", page = "notes", icon = "memory" },
+owner_data = function(_, model, env)
+    return { nav = { detail = "Open notes" } }
+end,
+pages = {
+    notes = function(params, model, env)
+        return heiko.ui.text("Notes")
+    end,
+},
+```
 
-  `issues` are in the order a column lists them; `tags` are the ids of
-  the filters an issue passes, and `shown_by` the one filter that shows
-  it at all. `save` and a move's two `action`s are the plugin's own
-  actions, carried out in the project (`save` with `{ text }`); a view
-  is one of its pages of the project. A list left out, or an empty
-  table, is an empty list; the first active plugin with an `issues`
-  table gives the project's, and a table that is no such book gives
-  none (`ui::tests::the_issue_book_is_the_first_active_plugins_issues`).
-  Core lists the ready issues and each proposed move in the inbox from
-  this book: the plugin gives no item of its own for them, and its
-  `nav.detail` is the count of ready issues.
+An owner hook runs against that owner's store. Only a session with an
+attached checkout has a repository. A page can display a workspace
+without gaining permission to speak as that agent. From an authorized
+session, `heiko.cmd.chats.start({ text = "Review this", issue = id })`
+uses the current owner. The issue is optional. The host resolves the
+target run of `heiko.cmd.chats.steer({ run = id, text = text })` and
+checks that it belongs to that owner.
 
-- **The inbox.** What of a plugin waits on the person's decision in a
-  project is its `project_data`'s `inbox`, a list that feeds the point
-  `heiko.project.inbox` (`points::INBOX`,
-  [0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)):
+### Local issues
+
+`heiko-issues` returns the local board under `owner_data().issues`.
+A person can create, triage and reopen an issue without starting a
+session. Starting work on one links the run to that owner's issue.
+A handoff gives the recipient a record on their own tracker. GitHub
+issues and pull requests remain separate from the local board.
+
+- **The inbox.** The `inbox` list from `owner_data` feeds `heiko.owner.inbox`
+  (`points::INBOX`) for the selected workspace.
 
   ```luau
   inbox = { {

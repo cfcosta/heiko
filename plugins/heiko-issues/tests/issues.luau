@@ -878,7 +878,7 @@ t.case("the book names its columns, filters and views, and how to save", functio
 		{ label = "Graph", page = "board", params = { view = "graph" } },
 	})
 	t.equal({ b.save, b.link_github, b.issues, b.moves }, { "save", "link_github", {}, {} })
-	local data = run:project_data()
+	local data = run:owner_data()
 	t.equal(data.nav, { detail = "0" })
 end)
 
@@ -1057,13 +1057,13 @@ end
 t.property("the book is the same from any run on the project's store", function(draw)
 	local store = {}
 	local run = scripted(draw, store)
-	local data = run:project_data()
+	local data = run:owner_data()
 	local other = t.run({ id = "another", store = store, now = "2026-11-05T09:00:00Z" })
-	t.equal(other:project_data(), data, "from another run")
+	t.equal(other:owner_data(), data, "from another run")
 	local copy = H.clone_json({ store = store }).store
 	local restarted = t.run({ id = "restarted", store = copy, now = "2026-11-05T09:00:00Z" })
 	restarted:recover({ runs = {} })
-	t.equal(restarted:project_data(), data, "from the store read back")
+	t.equal(restarted:owner_data(), data, "from the store read back")
 end, { cases = 100 })
 
 -- The book of a small scripted world, for heiko's own tests to read

@@ -766,7 +766,7 @@ local AGENT_DEFAULTS = {
 local RUN_HOOKS = {
 	"before_tool", "before_stop", "turn_end", "run_end", "start",
 	"before_request", "after_tool_result", "rewrite_context", "rewritten",
-	"on_event", "title", "notify", "pr_draft", "project_data", "recover",
+	"on_event", "title", "notify", "pr_draft", "owner_data", "recover",
 }
 
 local APP_HOOKS = { app = "app", app_page = "page", models = "models" }
