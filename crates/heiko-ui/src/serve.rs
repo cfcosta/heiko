@@ -436,7 +436,7 @@ mod tests {
     {
         use heiko_crdt::{canonical, sync::Domain};
         use heiko_ui_plugin::app::{App, Commit, Up};
-        use heiko_ui_state::phones::{PhoneEvent, PhoneUp};
+        use heiko_ui_state::{HostCommand, phones::PhoneUp};
 
         let (app, mut mirror) = crate::mirror::Mirror::new();
         let mut host = HeadlessState::empty(ReplicaId::random());
@@ -460,7 +460,7 @@ mod tests {
             target_root: [0; 32],
             prefixes: vec![],
         }));
-        assert!(!deliver(PhoneUp::Event(PhoneEvent::CloseRun {
+        assert!(!deliver(PhoneUp::Command(HostCommand::CloseRun {
             run: RunId("run".into()),
             class_a: None
         })));

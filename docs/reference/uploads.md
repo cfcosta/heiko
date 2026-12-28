@@ -57,7 +57,7 @@ messages and keeps it again.
 ## Fetching
 
 - A window draws a picture from its cache. If the picture is missing,
-  it emits `WorkspaceEvent::Picture { run, picture }` and draws a
+  it emits `HostCommand::Picture { run, picture }` and draws a
   placeholder.
 - The host answers with `HostUpdate::Picture { picture, data, error }`.
   The window decodes the image bytes in Rune, or shows why it has none.

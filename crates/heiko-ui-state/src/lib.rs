@@ -25,4 +25,4 @@ pub mod view;
 pub mod workspace;
 
 pub use heiko_ui_data::{assets, theme};
-pub use workspace::{PhoneEvent, WorkspaceEvent};
+pub use workspace::{HostCommand, WorkspaceEvent};

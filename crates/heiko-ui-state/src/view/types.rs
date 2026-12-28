@@ -117,7 +117,7 @@ impl RunStatus {
 /// An image the person sent, as a transcript refers to it: by `key`,
 /// the 256-bit BLAKE3 digest of its raw bytes (ADR 0072), which the host
 /// and phone blob caches keep it under. An interface fetches the bytes
-/// once (`WorkspaceEvent::Picture`) and caches them content-addressed on disk.
+/// once (`HostCommand::Picture`) and caches them content-addressed on disk.
 #[derive(
     Debug,
     Clone,

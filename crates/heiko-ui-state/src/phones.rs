@@ -5,14 +5,14 @@
 use heiko_agent::tool::RunId;
 use heiko_crdt::{Hash, merkle::NibblePrefix, sync::Domain};
 
-pub use crate::workspace::PhoneEvent;
+use crate::workspace::HostCommand;
 
 /// What a phone sends up, inside the wire's frames.
 #[derive(Debug, Clone, PartialEq, minicbor::Encode, minicbor::Decode)]
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
     #[n(0)]
-    Event(#[n(0)] PhoneEvent),
+    Command(#[n(0)] HostCommand),
     /// Interactive BLAKE3 Merkle probe over one Class B domain pinned to an
     /// advertised host generation and root (ADR 0072 §6).
     #[n(1)]
@@ -58,8 +58,9 @@ impl PhoneUp {
             Self::MerkleProbe { .. }
                 | Self::MerkleFetch { .. }
                 | Self::SyncClassA(_)
-                | Self::Event(
-                    PhoneEvent::Picture { .. } | PhoneEvent::PluginFetch { .. }
+                | Self::Command(
+                    HostCommand::Picture { .. }
+                        | HostCommand::PluginFetch { .. }
                 )
         )
     }
@@ -68,7 +69,7 @@ impl PhoneUp {
     /// Outbox lists it while it waits (ADR 0081).
     pub fn what(&self) -> (String, Option<RunId>) {
         match self {
-            Self::Event(event) => event.what(),
+            Self::Command(event) => event.what(),
             Self::Name(name) => (format!("Name this phone “{name}”"), None),
             Self::MerkleProbe { .. }
             | Self::MerkleFetch { .. }
@@ -89,7 +90,7 @@ fn quoted(text: &str) -> String {
     }
 }
 
-impl PhoneEvent {
+impl HostCommand {
     /// What this asks, in words, and the run it is for (ADR 0081).
     pub fn what(&self) -> (String, Option<RunId>) {
         let on = |what: &str, run: &RunId| (what.to_owned(), Some(run.clone()));
@@ -152,77 +153,10 @@ impl PhoneEvent {
         match self {
             Self::PluginAct { plugin, .. }
             | Self::PluginFetch { plugin, .. }
+            | Self::SetPluginModel { plugin, .. }
             | Self::PluginSettings { plugin, .. } => Some(plugin),
             Self::Ui { event, .. } => Some(&event.plugin),
             _ => None,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspace::WorkspaceEvent;
-
-    #[test]
-    fn desktop_only_events_are_rejected_at_phone_boundary() {
-        let local_events = [
-            WorkspaceEvent::Pair(crate::pairing::PairRequest::Scan),
-            WorkspaceEvent::AddLocalRepo {
-                request: crate::RequestId::fresh(),
-                folder: "/tmp/folder".into(),
-            },
-        ];
-        for event in local_events {
-            assert!(
-                PhoneEvent::try_from(event.clone()).is_err(),
-                "desktop-only event must not convert to PhoneEvent: {event:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn phone_event_preserves_cbor_tags_and_rejects_desktop_only_tags() {
-        // Representative phone events round-trip through PhoneUp CBOR and
-        // preserve their exact legacy variant tags (e.g. Cancel = 20,
-        // RefreshModels = 56).
-        let cancel = PhoneUp::Event(PhoneEvent::Cancel {
-            run: RunId("r1".into()),
-        });
-        let bytes = minicbor::to_vec(&cancel).unwrap();
-        let decoded: PhoneUp = minicbor::decode(&bytes).unwrap();
-        assert_eq!(decoded, cancel);
-
-        let ws: WorkspaceEvent = PhoneEvent::RefreshModels.into();
-        assert_eq!(ws, WorkspaceEvent::RefreshModels);
-        assert_eq!(
-            PhoneEvent::try_from(ws).unwrap(),
-            PhoneEvent::RefreshModels
-        );
-
-        // Retired and desktop-only CBOR variant tags (3, Pair=32,
-        // OpenProjectTerminal=54, OpenProjectInEditor=55, AddLocalRepo=57)
-        // must fail to decode into PhoneUp.
-        for desktop_tag in [3u32, 32, 54, 55, 57] {
-            let mut enc = minicbor::Encoder::new(Vec::new());
-            // PhoneUp::Event = [0, [Event([tag, [body]])]]
-            enc.array(2)
-                .unwrap()
-                .u32(0)
-                .unwrap()
-                .array(1)
-                .unwrap()
-                .array(2)
-                .unwrap()
-                .u32(desktop_tag)
-                .unwrap()
-                .array(0)
-                .unwrap();
-            let raw = enc.into_writer();
-            assert!(
-                minicbor::decode::<PhoneUp>(&raw).is_err(),
-                "desktop-only CBOR tag {desktop_tag} must fail to decode"
-            );
         }
     }
 }

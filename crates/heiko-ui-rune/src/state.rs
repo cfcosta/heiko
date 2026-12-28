@@ -38,7 +38,7 @@ use heiko_ui_state::{
     run_display::RunDisplay,
     update::HostUpdate,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::TextEdit;
 
@@ -894,12 +894,12 @@ impl RuneShellState {
             }
             (
                 (),
-                vec![WorkspaceEvent::SetDefaultModel {
+                vec![WorkspaceEvent::Command(HostCommand::SetDefaultModel {
                     agent,
                     choice,
                     catalog_provider: catalog_provider.map(str::to_owned),
                     class_a: None,
-                }],
+                })],
             )
         });
     }
@@ -939,7 +939,12 @@ impl RuneShellState {
                 .models
                 .settings
                 .set_app_model(choice.clone());
-            ((), vec![WorkspaceEvent::SetAppModel { choice }])
+            (
+                (),
+                vec![WorkspaceEvent::Command(HostCommand::SetAppModel {
+                    choice,
+                })],
+            )
         });
     }
 
@@ -957,7 +962,13 @@ impl RuneShellState {
                 .models
                 .settings
                 .set_plugin_model(&plugin, choice.clone());
-            ((), vec![WorkspaceEvent::SetPluginModel { plugin, choice }])
+            (
+                (),
+                vec![WorkspaceEvent::Command(HostCommand::SetPluginModel {
+                    plugin,
+                    choice,
+                })],
+            )
         });
     }
 
@@ -1172,14 +1183,14 @@ impl RuneShellState {
                         );
 
                         self.pending_workspace_events.push(
-                            WorkspaceEvent::Say {
+                            WorkspaceEvent::Command(HostCommand::Say {
                                 run,
                                 text: prompt.clone(),
                                 model: model_choice,
                                 images: wire_images,
                                 request,
                                 class_a: None,
-                            },
+                            }),
                         );
                     }
                 } else {
@@ -1330,8 +1341,9 @@ impl RuneShellState {
         });
         if control == Some(RunControls::Live) {
             self.cancelling_runs.insert(run.0.to_string());
-            self.pending_workspace_events
-                .push(WorkspaceEvent::Cancel { run: run.clone() });
+            self.pending_workspace_events.push(WorkspaceEvent::Command(
+                HostCommand::Cancel { run: run.clone() },
+            ));
         }
     }
 
@@ -1839,7 +1851,7 @@ impl RuneShellState {
 fn plugin_fetch_event(
     (plugin, key, query): (String, String, serde_json::Value),
 ) -> WorkspaceEvent {
-    WorkspaceEvent::PluginFetch { plugin, key, query }
+    WorkspaceEvent::Command(HostCommand::PluginFetch { plugin, key, query })
 }
 
 /// Merges another replica's edit into a live field without echoing it:
@@ -1959,7 +1971,8 @@ mod submission_tests {
         assert!(
             !events.iter().any(|e| matches!(
                 e,
-                WorkspaceEvent::Say { .. } | WorkspaceEvent::Cancel { .. }
+                WorkspaceEvent::Command(HostCommand::Say { .. })
+                    | WorkspaceEvent::Command(HostCommand::Cancel { .. })
             )),
             "{events:?}"
         );

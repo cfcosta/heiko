@@ -748,7 +748,7 @@ heiko-luau-plugins the plugins repository.
   whose agent opened its issue mid-run shows as that issue's on the
   computer and on phones (`HostRecord::of` reads it back, so a stored
   run names the same issue after a restart).
-  `WorkspaceEvent::NewRun` carries `issue` (none starts it on none), and so
+  `HostCommand::NewRun` carries `issue` (none starts it on none), and so
   does `Conversations::start(repo, text, issue)`. When a run lands, the
   host calls `HostHalf::run_landed(host, project, landed, cx)` on every
   plugin with `RunLanded { run, repos }`, the repositories it landed in

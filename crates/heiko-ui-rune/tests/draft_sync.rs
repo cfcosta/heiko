@@ -12,7 +12,7 @@ use heiko_ui_state::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::Route,
     update::HostUpdate,
-    workspace::{PhoneEvent, WorkspaceEvent},
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -38,10 +38,10 @@ fn is_causal_write(
 ) -> bool {
     matches!(
         event,
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event,
             class_a: Some(_),
-        } if event.plugin == plugin
+        }) if event.plugin == plugin
             && event.key == key
             && match value {
                 Some(text) => {
@@ -69,10 +69,10 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
     events
         .iter()
         .filter_map(|ev| match ev {
-            WorkspaceEvent::Ui {
+            WorkspaceEvent::Command(HostCommand::Ui {
                 class_a: Some(stamp),
                 ..
-            } => Some((*stamp.delta).clone()),
+            }) => Some((*stamp.delta).clone()),
             _ => None,
         })
         .collect()
@@ -290,7 +290,7 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     assert!(
         submit_events
             .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { prompt, .. } if prompt == "Ship it")),
+            .any(|ev| matches!(ev, WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) if prompt == "Ship it")),
         "submit must emit NewRun"
     );
     assert_eq!(desktop.state().composer_text(), "");
@@ -381,9 +381,10 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     runner.state_mut().apply(ShellAction::SubmitPrompt);
     let empty_events = runner.state_mut().take_workspace_events();
     assert!(
-        !empty_events
-            .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { .. })),
+        !empty_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Command(HostCommand::NewRun { .. })
+        )),
         "empty Inbox must never emit NewRun, got {empty_events:?}"
     );
     runner.state_mut().composer.clear();
@@ -459,15 +460,16 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     assert!(
         send_events.iter().any(|ev| matches!(
             ev,
-            WorkspaceEvent::Say { run, text, .. }
+            WorkspaceEvent::Command(HostCommand::Say { run, text, .. })
                 if run.0.as_ref() == "r-ask-2" && text == "Answer for second"
         )),
         "Inbox preview Send must emit Say for previewed run r-ask-2, got {send_events:?}"
     );
     assert!(
-        !send_events
-            .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { .. })),
+        !send_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Command(HostCommand::NewRun { .. })
+        )),
         "Inbox preview Send must never emit NewRun, got {send_events:?}"
     );
     assert!(
@@ -663,6 +665,15 @@ fn editor_resize(runtime: &mut Runtime<RuneShellState>, width: f32) {
     settle_rt(runtime);
 }
 
+fn assert_commands_omit(events: Vec<WorkspaceEvent>, secret: &str) {
+    for event in events {
+        let WorkspaceEvent::Command(command) = event else {
+            panic!("expected a host command")
+        };
+        assert_secret_absent(&command, secret);
+    }
+}
+
 fn assert_secret_absent(
     value: &impl heiko_crdt::minicbor::Encode<()>,
     secret: &str,
@@ -759,14 +770,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
                 EDITOR_DRAFT,
                 Some(suffix)
             ),);
-            let phone_events: Vec<PhoneEvent> = events
-                .into_iter()
-                .map(|event| {
-                    PhoneEvent::try_from(event)
-                        .expect("phone-encodable workspace event")
-                })
-                .collect();
-            assert_secret_absent(&phone_events, private);
+            assert_commands_omit(events, private);
         }
     }
 
@@ -823,14 +827,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
     settle_rt(&mut rt);
     let events = rt.state.take_workspace_events();
     assert!(has_causal_write(&events, EDITOR_OWNER, EDITOR_DRAFT, None));
-    let phone_events: Vec<PhoneEvent> = events
-        .into_iter()
-        .map(|event| {
-            PhoneEvent::try_from(event)
-                .expect("phone-encodable workspace event")
-        })
-        .collect();
-    assert_secret_absent(&phone_events, private);
+    assert_commands_omit(events, private);
     assert!(
         rt.state.plugin_inputs
             [&plugin_input_key(EDITOR_OWNER, EDITOR_DRAFT, false)]
@@ -880,7 +877,9 @@ fn live_native_field_multiline_composer_submits_the_exact_ime_commit_after_resiz
     let prompts: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::NewRun { prompt, .. } => Some(prompt.as_str()),
+            WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) => {
+                Some(prompt.as_str())
+            }
             _ => None,
         })
         .collect();
@@ -1238,7 +1237,9 @@ impl LiveDraftSyncModel {
                         assert!(
                             !evs.iter().any(|e| matches!(
                                 e,
-                                WorkspaceEvent::NewRun { .. }
+                                WorkspaceEvent::Command(
+                                    HostCommand::NewRun { .. }
+                                )
                             )),
                             "Inbox submit must never emit NewRun"
                         );

@@ -391,11 +391,13 @@ fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
             .take_workspace_events()
             .into_iter()
             .filter_map(|e| match e {
-                heiko_ui_state::workspace::WorkspaceEvent::PluginAct {
-                    plugin,
-                    action,
-                    ..
-                } => Some((plugin, action)),
+                heiko_ui_state::workspace::WorkspaceEvent::Command(
+                    heiko_ui_state::workspace::HostCommand::PluginAct {
+                        plugin,
+                        action,
+                        ..
+                    },
+                ) => Some((plugin, action)),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -447,7 +449,9 @@ fn inbox_links_open_the_contributor_page_without_answering() {
     assert!(!runner.state_mut().take_workspace_events().iter().any(
         |e| matches!(
             e,
-            heiko_ui_state::workspace::WorkspaceEvent::PluginAct { .. }
+            heiko_ui_state::workspace::WorkspaceEvent::Command(
+                heiko_ui_state::workspace::HostCommand::PluginAct { .. }
+            )
         )
     ));
     assert!(

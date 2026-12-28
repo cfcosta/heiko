@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
+use heiko_ui_state::{HostCommand, WorkspaceEvent, update::HostUpdate};
 
 use crate::launch::{driven, updates};
 
@@ -18,10 +18,12 @@ fn opening_a_run_with_no_prepared_draft_is_answered_as_failed() {
     let (host, mut channels, _project) = driven(0);
     let run = RunId("no-such-run".into());
     use heiko_ui_state::pull_request::{DraftId, Publish};
-    channels.events_tx.send(WorkspaceEvent::Publish {
-        run: run.clone(),
-        request: Publish::Bookmark(DraftId::fresh()),
-    });
+    channels
+        .events_tx
+        .send(WorkspaceEvent::Command(HostCommand::Publish {
+            run: run.clone(),
+            request: Publish::Bookmark(DraftId::fresh()),
+        }));
     let seen = updates(&host, &mut channels, Duration::from_secs(2));
     assert!(
         seen.iter().any(|update| matches!(

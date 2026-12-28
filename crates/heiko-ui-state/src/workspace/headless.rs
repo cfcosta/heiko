@@ -24,6 +24,7 @@ use heiko_ui_plugin::{OwnerId, RepoId, UiEvent, points::SetupAt};
 use super::{
     AppliedUpdate,
     ClassAEdit,
+    HostCommand,
     SetupGoal,
     Synced,
     WorkspaceEvent,
@@ -841,7 +842,10 @@ impl HeadlessWorkspace {
         ask: LaunchAsk,
     ) -> WorkspaceEvent {
         let event = self.launches.submit(self.hlc.replica(), now, ask);
-        if let WorkspaceEvent::NewRun { request, .. } = &event {
+        if let WorkspaceEvent::Command(HostCommand::NewRun {
+            request, ..
+        }) = &event
+        {
             self.composer_launch_to_open.clone_from(request);
         }
         event
@@ -1134,10 +1138,10 @@ impl HeadlessWorkspace {
             self.synced
                 .crdt
                 .set_closed(run, true, self.hlc.replica(), stamp);
-        WorkspaceEvent::CloseRun {
+        WorkspaceEvent::Command(HostCommand::CloseRun {
             run: run.clone(),
             class_a: Some(ClassAEdit::new(stamp, delta)),
-        }
+        })
     }
 
     pub fn select_owner(&mut self, id: OwnerId) -> Vec<WorkspaceEvent> {
@@ -1368,7 +1372,7 @@ impl HeadlessWorkspace {
 
     pub fn retry_repos(&mut self) -> WorkspaceEvent {
         self.setup.update(SetupUpdate::ReposLoading);
-        WorkspaceEvent::RefreshRepos
+        WorkspaceEvent::Command(HostCommand::RefreshRepos)
     }
 
     pub fn clone_selected(
@@ -1537,7 +1541,7 @@ impl HeadlessWorkspace {
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
         self.sync_composer_draft();
-        Some(WorkspaceEvent::Ui {
+        Some(WorkspaceEvent::Command(HostCommand::Ui {
             event: UiEvent {
                 plugin: COMPOSER_DRAFT_PLUGIN.to_owned(),
                 key,
@@ -1547,7 +1551,7 @@ impl HeadlessWorkspace {
                 self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now)),
                 delta,
             )),
-        })
+        }))
     }
 
     /// Clears the screen's draft and composer field, as before a
@@ -1573,7 +1577,7 @@ impl HeadlessWorkspace {
     }
 
     /// Sets a plugin's UI key `(plugin, key)` to `value` at `now`, through
-    /// the Class A CRDT, and returns the [`WorkspaceEvent::Ui`] carrying
+    /// the Class A CRDT, and returns the [`HostCommand::Ui`] carrying
     /// its delta. Written to the projected UI state alone, a value lost to
     /// an older one the CRDT still held (the computer's echo of an earlier
     /// write), the next time the CRDT was projected.
@@ -1600,15 +1604,15 @@ impl HeadlessWorkspace {
         self.synced.ui_state.apply(&event);
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event,
             class_a: Some(ClassAEdit::new(stamp, delta)),
-        }
+        })
     }
 
     /// Writes `text` as the collaborative draft `(plugin, key)` at `now`,
     /// an empty string clearing it, and returns the causal Class A
-    /// [`WorkspaceEvent::Ui`] delta; returns `None` when the draft already
+    /// [`HostCommand::Ui`] delta; returns `None` when the draft already
     /// holds `text` so remote merges never echo.
     pub fn set_plugin_draft(
         &mut self,
@@ -1666,9 +1670,11 @@ impl HeadlessWorkspace {
         );
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
-        (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
-            event,
-            class_a: Some(ClassAEdit::new(stamp, delta)),
+        (!delta.is_empty()).then(|| {
+            WorkspaceEvent::Command(HostCommand::Ui {
+                event,
+                class_a: Some(ClassAEdit::new(stamp, delta)),
+            })
         })
     }
 }
@@ -2084,10 +2090,10 @@ mod plugin_ui_tests {
             ws.set_plugin_ui(PLUGIN, "editor", Some(json!({})), 2_000_000_000);
         assert!(matches!(
             opened,
-            WorkspaceEvent::Ui {
+            WorkspaceEvent::Command(HostCommand::Ui {
                 class_a: Some(_),
                 ..
-            }
+            })
         ));
         ws.set_plugin_draft(
             PLUGIN,

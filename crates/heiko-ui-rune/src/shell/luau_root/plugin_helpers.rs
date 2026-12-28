@@ -10,7 +10,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     plugins::Origin,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::{El, TextEdit, col, edit_access, row, text_input};
 use serde::{Serialize, de::DeserializeOwned};
@@ -242,14 +242,14 @@ pub(super) fn emit_plugin_act_with_request(
     action: Value,
     request: Option<heiko_ui_plugin::client_surface::OperationId>,
 ) {
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
+    state.pending_workspace_events.push(WorkspaceEvent::Command(
+        HostCommand::PluginAct {
             plugin: plugin.into(),
             action,
             setup_scope: None,
             request,
-        });
+        },
+    ));
 }
 
 pub(super) fn emit_plugin_act(

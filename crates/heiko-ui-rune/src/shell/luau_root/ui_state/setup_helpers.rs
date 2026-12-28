@@ -8,7 +8,7 @@ use heiko_ui_state::{
     catalog::{Catalog, Repo},
     route::Route,
     setup::ImportOutcome,
-    workspace::{RepoAction, RepoOperation, WorkspaceEvent},
+    workspace::{HostCommand, RepoAction, RepoOperation, WorkspaceEvent},
 };
 
 use crate::{
@@ -184,7 +184,7 @@ impl RepositoryOperations {
             scope.repository.clone(),
             Operation::Pending(scope.clone()),
         );
-        WorkspaceEvent::Repository { scope }
+        WorkspaceEvent::Command(HostCommand::Repository { scope })
     }
 
     pub(crate) fn pending(

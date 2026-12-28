@@ -18,7 +18,10 @@ use heiko_ai::message::ImageContent;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{OwnerId, RepoId};
 
-use crate::{models::ModelChoice, workspace::WorkspaceEvent};
+use crate::{
+    models::ModelChoice,
+    workspace::{HostCommand, WorkspaceEvent},
+};
 
 /// A pending request can fail. Only a failed request can be edited or retried.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +75,7 @@ impl LaunchAsk {
 
 impl Launch {
     pub fn event(&self) -> WorkspaceEvent {
-        WorkspaceEvent::NewRun {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             prompt: self.ask.prompt.clone(),
             model: self.ask.model.clone(),
             project: self.ask.project,
@@ -80,7 +83,7 @@ impl Launch {
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
             request: Some(self.request.clone()),
-        }
+        })
     }
 
     pub fn headline(&self) -> String {

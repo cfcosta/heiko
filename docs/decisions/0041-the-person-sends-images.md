@@ -42,7 +42,7 @@ messages. Images inline in views would put megabytes in each.
   its type. A stored run's view gets them from its messages.
 - The host keeps each image it receives under `uploads/` beside the
   run store, named by its key. An interface asks for one with
-  `WorkspaceEvent::Picture` the first time it draws it. The host
+  `HostCommand::Picture` the first time it draws it. The host
   answers with `HostUpdate::Picture`, from the file, or from the run's
   messages when the file is gone (and keeps it again). A key must be
   64 hex digits, so it never names a path.

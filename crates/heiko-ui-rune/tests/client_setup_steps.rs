@@ -21,7 +21,7 @@ use heiko_ui_state::{
     route::Route,
     setup::SetupStep,
     update::HostUpdate,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::Key;
 use serde_json::{Value, json};
@@ -152,12 +152,12 @@ fn connect(runner: &mut RuneScreenRunner, expected: &str) -> String {
     click(runner, "Connect");
     let events = runner.state_mut().take_workspace_events();
     let [
-        WorkspaceEvent::PluginAct {
+        WorkspaceEvent::Command(HostCommand::PluginAct {
             plugin,
             action,
             setup_scope: Some(scope),
             request: None,
-        },
+        }),
     ] = events.as_slice()
     else {
         panic!("expected scoped native setup action");

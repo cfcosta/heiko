@@ -18,6 +18,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     view::{Item, RunView},
     workspace::{
+        HostCommand,
         SetupGoal,
         WorkspaceEvent,
         headless::{BACK_STACK_DEPTH, HeadlessWorkspace, PluginSetupStep},
@@ -476,10 +477,10 @@ fn draft_routes() -> [Route; 4] {
 
 fn extract_delta(event: Option<WorkspaceEvent>) -> Option<ClassAState> {
     match event {
-        Some(WorkspaceEvent::Ui {
+        Some(WorkspaceEvent::Command(HostCommand::Ui {
             class_a: Some(stamp),
             ..
-        }) => Some(*stamp.delta),
+        })) => Some(*stamp.delta),
         None => None,
         other => panic!("unexpected composer event: {other:?}"),
     }

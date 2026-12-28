@@ -12,7 +12,12 @@ use std::time::Duration;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::{Host, HostChannels, HostOut};
 use heiko_ui_plugin::OwnerId;
-use heiko_ui_state::{WorkspaceEvent, models::ModelChoice, update::HostUpdate};
+use heiko_ui_state::{
+    HostCommand,
+    WorkspaceEvent,
+    models::ModelChoice,
+    update::HostUpdate,
+};
 
 use crate::common::host::host;
 
@@ -34,7 +39,7 @@ pub(crate) fn new_run(
     request: &str,
     issue: Option<&str>,
 ) -> WorkspaceEvent {
-    WorkspaceEvent::NewRun {
+    WorkspaceEvent::Command(HostCommand::NewRun {
         checkout: None,
         prompt: "do the work".into(),
         model: ModelChoice::default(),
@@ -42,7 +47,7 @@ pub(crate) fn new_run(
         images: Vec::new(),
         issue: issue.map(str::to_owned),
         request: Some(request.into()),
-    }
+    })
 }
 
 /// What the host told interfaces within `wait`.

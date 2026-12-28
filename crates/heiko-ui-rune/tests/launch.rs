@@ -10,7 +10,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
 use crate::common::{
@@ -54,14 +54,16 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
     let events = runner.state_mut().take_workspace_events();
     let launches = events
         .iter()
-        .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
+        .filter(|event| {
+            matches!(event, WorkspaceEvent::Command(HostCommand::NewRun { .. }))
+        })
         .collect::<Vec<_>>();
     let [
-        WorkspaceEvent::NewRun {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             request: Some(request),
             prompt: sent,
             ..
-        },
+        }),
     ] = launches.as_slice()
     else {
         panic!("expected one correlated NewRun per submit: {events:?}");
@@ -176,7 +178,7 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
     assert!(
         matches!(
             events.as_slice(),
-            [WorkspaceEvent::NewRun { request: Some(r), prompt, images, .. }]
+            [WorkspaceEvent::Command(HostCommand::NewRun { request: Some(r), prompt, images, .. })]
                 if *r == ra && prompt == "prompt A" && images.len() == 1
         ),
         "{events:?}"
@@ -263,7 +265,7 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            WorkspaceEvent::NewRun { project, issue: None, .. }
+            WorkspaceEvent::Command(HostCommand::NewRun { project, issue: None, .. })
                 if project.to_string() == "agent-0199b283-f06a-722b-8c75-476700ee1001"
         )),
         "{events:?}"
@@ -290,7 +292,7 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
         },
     ]));
     ws.setup.toggle("org/web");
-    let [WorkspaceEvent::CloneRepo { request, .. }] =
+    let [WorkspaceEvent::Command(HostCommand::CloneRepo { request, .. })] =
         ws.clone_selected(&[])[..]
     else {
         panic!("expected a clone");
@@ -313,13 +315,9 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
         runner.state().with_workspace(|ws| ws.route().clone()),
         Route::NewRun
     );
-    assert!(
-        !runner
-            .state_mut()
-            .take_workspace_events()
-            .iter()
-            .any(|e| matches!(e, WorkspaceEvent::NewRun { .. }))
-    );
+    assert!(!runner.state_mut().take_workspace_events().iter().any(
+        |e| matches!(e, WorkspaceEvent::Command(HostCommand::NewRun { .. }))
+    ));
 }
 
 #[test]
@@ -337,11 +335,14 @@ fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
         runner.set_composer("one change");
         runner.click("composer-submit").unwrap();
         let sent = runner.state_mut().take_workspace_events();
-        assert!(sent.iter().any(|ev| matches!(ev, WorkspaceEvent::NewRun{checkout:Some(id),..} if id.0=="org/docbert")), "{sent:?}");
+        assert!(sent.iter().any(|ev| matches!(ev, WorkspaceEvent::Command(HostCommand::NewRun{checkout:Some(id),..}) if id.0=="org/docbert")), "{sent:?}");
         let request = sent
             .iter()
             .find_map(|ev| match ev {
-                WorkspaceEvent::NewRun { request, .. } => request.as_deref(),
+                WorkspaceEvent::Command(HostCommand::NewRun {
+                    request,
+                    ..
+                }) => request.as_deref(),
                 _ => None,
             })
             .unwrap();
@@ -360,7 +361,10 @@ fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
         assert!(
             sent.iter().any(|ev| matches!(
                 ev,
-                WorkspaceEvent::NewRun { checkout: None, .. }
+                WorkspaceEvent::Command(HostCommand::NewRun {
+                    checkout: None,
+                    ..
+                })
             )),
             "{sent:?}"
         );

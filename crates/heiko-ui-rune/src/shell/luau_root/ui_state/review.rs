@@ -23,7 +23,7 @@ use heiko_ui_state::{
     },
     route::Route,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use serde_json::{Map, Value};
 
@@ -210,16 +210,20 @@ impl Action {
 
     fn event(self, run: RunId) -> (ShipRequest, WorkspaceEvent) {
         match self {
-            Self::Prepare => {
-                (ShipRequest::Writing, WorkspaceEvent::PrepareReview { run })
-            }
+            Self::Prepare => (
+                ShipRequest::Writing,
+                WorkspaceEvent::Command(HostCommand::PrepareReview { run }),
+            ),
             Self::Publish(request) => (
                 ShipRequest::Opening,
-                WorkspaceEvent::Publish { run, request },
+                WorkspaceEvent::Command(HostCommand::Publish { run, request }),
             ),
             Self::Merge(target) => (
                 ShipRequest::Merging,
-                WorkspaceEvent::MergePullRequest { run, target },
+                WorkspaceEvent::Command(HostCommand::MergePullRequest {
+                    run,
+                    target,
+                }),
             ),
         }
     }

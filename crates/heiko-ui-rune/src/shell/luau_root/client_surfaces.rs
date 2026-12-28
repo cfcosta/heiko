@@ -24,6 +24,7 @@ use heiko_ui_plugin::{
     step::Step,
 };
 use heiko_ui_state::{
+    HostCommand,
     WorkspaceEvent,
     plugins::registry,
     route::Route,
@@ -285,11 +286,12 @@ impl ClientActionHost for RuneShellState {
     }
 
     fn emit_plugin_settings(&mut self, plugin: &str, settings: Value) {
-        self.pending_workspace_events
-            .push(WorkspaceEvent::PluginSettings {
+        self.pending_workspace_events.push(WorkspaceEvent::Command(
+            HostCommand::PluginSettings {
                 plugin: plugin.to_owned(),
                 edit: heiko_ui_plugin::SettingsEdit::Defaults(settings),
-            });
+            },
+        ));
     }
 }
 

@@ -8,7 +8,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::{Item, RunStatus, RunView},
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 
 const PROJECTS: [&str; 2] =
@@ -42,7 +42,8 @@ fn restoring_a_read_preview_after_its_sibling_does_not_send_the_draft() {
     assert_eq!(shell.composer_text(), "/plan keep this");
     assert!(!shell.take_workspace_events().iter().any(|event| matches!(
         event,
-        WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+        WorkspaceEvent::Command(HostCommand::Say { .. })
+            | WorkspaceEvent::Command(HostCommand::NewRun { .. })
     )));
 }
 
@@ -90,22 +91,25 @@ fn drain(
     let mut retry = None;
     for event in shell.take_workspace_events() {
         match event {
-            WorkspaceEvent::Say {
-                run, text, model, ..
-            } => {
+            WorkspaceEvent::Command(HostCommand::Say {
+                run,
+                text,
+                model,
+                ..
+            }) => {
                 actual.push(Submission {
                     target: Target::Run(run.0.to_string()),
                     prompt: text,
                     model: model.model,
                 });
             }
-            WorkspaceEvent::NewRun {
+            WorkspaceEvent::Command(HostCommand::NewRun {
                 project,
                 prompt,
                 model,
                 request,
                 ..
-            } => {
+            }) => {
                 let submission = Submission {
                     target: Target::New(project.to_string()),
                     prompt,
@@ -117,10 +121,10 @@ fn drain(
                 ));
                 actual.push(submission);
             }
-            WorkspaceEvent::Ui {
+            WorkspaceEvent::Command(HostCommand::Ui {
                 event,
                 class_a: Some(stamp),
-            } if event.plugin == "heiko-composer" && event.value.is_none() => {
+            }) if event.plugin == "heiko-composer" && event.value.is_none() => {
                 assert!(
                     stamp
                         .delta
@@ -167,7 +171,8 @@ fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     assert_eq!(shell.composer_text(), "/plan only for a");
     assert!(!shell.take_workspace_events().iter().any(|event| matches!(
         event,
-        WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+        WorkspaceEvent::Command(HostCommand::Say { .. })
+            | WorkspaceEvent::Command(HostCommand::NewRun { .. })
     )));
     navigate(&mut shell, 0, Surface::Preview(1));
     assert_eq!(

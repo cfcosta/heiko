@@ -187,10 +187,12 @@ impl RepoClone {
     }
 
     fn event(&self) -> crate::workspace::WorkspaceEvent {
-        crate::workspace::WorkspaceEvent::CloneRepo {
-            name: self.name.clone(),
-            request: self.request,
-        }
+        crate::workspace::WorkspaceEvent::Command(
+            crate::workspace::HostCommand::CloneRepo {
+                name: self.name.clone(),
+                request: self.request,
+            },
+        )
     }
 }
 
@@ -506,7 +508,11 @@ mod tests {
     fn going_back_from_clone_progress_starts_new_attempts() {
         use crate::{
             route::Route,
-            workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+            workspace::{
+                HostCommand,
+                WorkspaceEvent,
+                headless::HeadlessWorkspace,
+            },
         };
         let mut ws = HeadlessWorkspace::new(
             heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
@@ -517,7 +523,11 @@ mod tests {
         let start = |ws: &mut HeadlessWorkspace| {
             ws.setup.toggle("team/lib");
             let events = ws.clone_selected(&[]);
-            let [WorkspaceEvent::CloneRepo { request, .. }] = events.as_slice()
+            let [
+                WorkspaceEvent::Command(HostCommand::CloneRepo {
+                    request, ..
+                }),
+            ] = events.as_slice()
             else {
                 panic!("{events:?}")
             };
@@ -547,6 +557,7 @@ mod tests {
             route::Route,
             update::HostUpdate,
             workspace::{
+                HostCommand,
                 WorkspaceEvent,
                 headless::{HeadlessWorkspace, PluginSetupStep},
             },
@@ -573,13 +584,17 @@ mod tests {
 
         ws.pick_repos(&steps);
         ws.synced.catalog.pull_requests = true;
-        assert_eq!(ws.forge_signed_in(&steps), [WorkspaceEvent::RefreshRepos]);
+        assert_eq!(
+            ws.forge_signed_in(&steps),
+            [WorkspaceEvent::Command(HostCommand::RefreshRepos)]
+        );
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
         ws.setup
             .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
         ws.setup.toggle("team/lib");
         let events = ws.clone_selected(&steps);
-        let [WorkspaceEvent::CloneRepo { name, request }] = events.as_slice()
+        let [WorkspaceEvent::Command(HostCommand::CloneRepo { name, request })] =
+            events.as_slice()
         else {
             panic!("{events:?}");
         };
@@ -642,7 +657,7 @@ mod tests {
     {
         use ImportOutcome::*;
 
-        use crate::workspace::WorkspaceEvent::CloneRepo;
+        use crate::workspace::{HostCommand, WorkspaceEvent};
         let mut s = Setup::default();
         assert!(s.begin_clones().is_empty());
         let repos = vec![repo("org/a", ""), repo("org/b", "")];
@@ -653,8 +668,14 @@ mod tests {
         assert!(s.begin_clones().is_empty());
         s.update(SetupUpdate::Repos(repos));
         let requests = s.begin_clones();
-        let [CloneRepo { request: a, .. }, CloneRepo { request: b, .. }] =
-            requests.as_slice()
+        let [
+            WorkspaceEvent::Command(HostCommand::CloneRepo {
+                request: a, ..
+            }),
+            WorkspaceEvent::Command(HostCommand::CloneRepo {
+                request: b, ..
+            }),
+        ] = requests.as_slice()
         else {
             panic!("{requests:?}");
         };
@@ -668,10 +689,10 @@ mod tests {
         s.update(finish(*a, Failed));
         assert!(!s.finished());
         assert!(s.retry_clone(*a).is_none());
-        let Some(CloneRepo {
+        let Some(WorkspaceEvent::Command(HostCommand::CloneRepo {
             name,
             request: retry,
-        }) = s.retry_clone(*b)
+        })) = s.retry_clone(*b)
         else {
             panic!("expected one retry")
         };
@@ -837,10 +858,12 @@ mod tests {
                 let names = requests
                     .iter()
                     .map(|event| match event {
-                        crate::workspace::WorkspaceEvent::CloneRepo {
-                            name,
-                            ..
-                        } => name.to_string(),
+                        crate::workspace::WorkspaceEvent::Command(
+                            crate::workspace::HostCommand::CloneRepo {
+                                name,
+                                ..
+                            },
+                        ) => name.to_string(),
                         _ => panic!("unexpected event {event:?}"),
                     })
                     .collect::<std::collections::HashSet<_>>();

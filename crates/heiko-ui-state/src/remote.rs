@@ -285,6 +285,19 @@ mod tests {
         machine
     }
 
+    #[test]
+    fn local_folders_never_enter_the_phone_outbox() {
+        let mut machine = connected_machine(1);
+        let step = machine.handle(MachineEvent::Workspace(
+            WorkspaceEvent::AddLocalRepo {
+                request: crate::RequestId::fresh(),
+                folder: "/private".into(),
+            },
+        ));
+        assert!(step.commands.is_empty());
+        assert_eq!(saves(&edit(&mut machine, 1)).len(), 1);
+    }
+
     fn edit(machine: &mut RemoteMachine, n: u64) -> MachineStep {
         machine.handle(MachineEvent::SendUp(PhoneUp::Name(format!("edit-{n}"))))
     }
@@ -1311,6 +1324,7 @@ mod outbox_view_tests {
 
     use super::*;
     use crate::{
+        HostCommand,
         WorkspaceEvent,
         pairing::{PairRequest, PairingUpdate, Waiting},
         test_support::{default_credentials, replica, run_id},
@@ -1348,7 +1362,9 @@ mod outbox_view_tests {
     }
 
     fn stop(run: &str) -> MachineEvent {
-        MachineEvent::Workspace(WorkspaceEvent::Cancel { run: run_id(run) })
+        MachineEvent::Workspace(WorkspaceEvent::Command(HostCommand::Cancel {
+            run: run_id(run),
+        }))
     }
 
     fn connect(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {

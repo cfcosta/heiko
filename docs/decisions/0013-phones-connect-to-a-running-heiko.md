@@ -201,7 +201,7 @@ Added after: a message sent from a phone did not show on the computer.
   typed, a dialog, a landing's card.
 - **The host decides what a message does.** A phone a moment behind
   cannot tell a running chat from a finished one, so it sends
-  `WorkspaceEvent::Say`; the host steers a run that is going and resumes
+  `HostCommand::Say`; the host steers a run that is going and resumes
   one that is not. The steer shows in the transcript when the run reads
   it (`RunEvent::Steered`); a run that stops on its own before reading
   it goes on with it.

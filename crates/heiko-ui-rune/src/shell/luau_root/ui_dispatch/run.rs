@@ -173,6 +173,7 @@ fn apply_new_run_launch(
 #[test]
 fn stop_rejects_a_stale_header_an_offline_client_and_a_duplicate() {
     use heiko_ui_state::{
+        HostCommand,
         WorkspaceEvent,
         update::HostUpdate,
         view::{RunStatus, RunView},
@@ -205,6 +206,6 @@ fn stop_rejects_a_stale_header_an_offline_client_and_a_duplicate() {
     state.apply(ShellAction::StopActiveRun);
     click(&mut state, "beta");
     assert!(
-        matches!(state.take_workspace_events().as_slice(),[WorkspaceEvent::Cancel{run}] if run.0.as_ref()=="beta")
+        matches!(state.take_workspace_events().as_slice(),[WorkspaceEvent::Command(HostCommand::Cancel{run})] if run.0.as_ref()=="beta")
     );
 }

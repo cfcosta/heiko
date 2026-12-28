@@ -10,6 +10,7 @@ use std::time::Duration;
 use heiko_agent::tool::RunId;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::{
+    HostCommand,
     WorkspaceEvent,
     route::Route,
     view::{Item, Picture},
@@ -55,12 +56,12 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
     let picture = outgoing
         .iter()
         .find_map(|event| match event {
-            WorkspaceEvent::Say {
+            WorkspaceEvent::Command(HostCommand::Say {
                 run: target,
                 text,
                 images,
                 ..
-            } if target == &run
+            }) if target == &run
                 && text == "Check this image"
                 && images.len() == 1 =>
             {

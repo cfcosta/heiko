@@ -655,7 +655,7 @@ mod tests {
     use heiko_crdt::WallNanos;
     use heiko_ui_kit_rune::assets::register_fonts;
     use heiko_ui_rune::RuneScreenRunner;
-    use heiko_ui_state::{catalog::Catalog, update::HostUpdate};
+    use heiko_ui_state::{HostCommand, catalog::Catalog, update::HostUpdate};
     use rune::{Env, Runtime};
 
     use super::*;
@@ -697,7 +697,7 @@ mod tests {
                 phone.shell.apply(ShellAction::SubmitPrompt);
                 assert!(phone.shell.observed_events().is_empty());
                 assert!(phone.shell.peek_workspace_events().iter().any(|event| matches!(event,
-                    WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == prompt
+                    WorkspaceEvent::Command(HostCommand::Say { run, text, .. }) if run.0.as_ref() == id && text == prompt
                 )));
             }
             let polled = phone.poll();
@@ -758,14 +758,16 @@ mod tests {
                 .filter(|event| {
                     matches!(
                         event,
-                        WorkspaceEvent::Say { .. }
-                            | WorkspaceEvent::NewRun { .. }
+                        WorkspaceEvent::Command(HostCommand::Say { .. })
+                            | WorkspaceEvent::Command(
+                                HostCommand::NewRun { .. }
+                            )
                     )
                 })
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                    [WorkspaceEvent::Say { run, text, model,  .. }]
+                    [WorkspaceEvent::Command(HostCommand::Say { run, text, model,  .. })]
                         if run.0.as_ref() == "a" && text == prompt && model.model == "before"
                 ),
                 "{observed:?}"
@@ -787,9 +789,9 @@ mod tests {
         phone.shell.apply(ShellAction::SubmitPrompt);
         let pending = phone.shell.peek_workspace_events();
         assert!(pending.iter().any(
-            |event| matches!(event, WorkspaceEvent::Say {
+            |event| matches!(event, WorkspaceEvent::Command(HostCommand::Say {
             run, text,  ..
-        } if run.0.as_ref() == "run-1" && text == "retain the original write")
+        }) if run.0.as_ref() == "run-1" && text == "retain the original write")
         ));
         assert!(!phone.forward_events(|_, _| panic!("no phone transport")));
         assert_eq!(phone.shell.peek_workspace_events(), pending);
@@ -863,10 +865,15 @@ mod tests {
         });
         let replies: Vec<_> = sent
             .iter()
-            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .filter(|event| {
+                matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Say { .. })
+                )
+            })
             .collect();
         assert!(
-            matches!(replies.as_slice(), [WorkspaceEvent::Say { run, text,  .. }]
+            matches!(replies.as_slice(), [WorkspaceEvent::Command(HostCommand::Say { run, text,  .. })]
             if run.0.as_ref() == "bridge-run" && text == "Continue live")
         );
         phone.poll_to(|_, event| {
@@ -1057,7 +1064,8 @@ mod tests {
         assert!(!phone.shell.take_workspace_events().iter().any(
             |event| matches!(
                 event,
-                WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+                WorkspaceEvent::Command(HostCommand::Say { .. })
+                    | WorkspaceEvent::Command(HostCommand::NewRun { .. })
             )
         ));
         assert!(phone.shell.phone_client_root_ready());
@@ -1075,8 +1083,10 @@ mod tests {
             assert!(!shell.take_workspace_events().iter().any(
                 |event| matches!(
                     event,
-                    WorkspaceEvent::NewRun { .. }
-                        | WorkspaceEvent::PluginAct { .. }
+                    WorkspaceEvent::Command(HostCommand::NewRun { .. })
+                        | WorkspaceEvent::Command(
+                            HostCommand::PluginAct { .. }
+                        )
                 )
             ));
             matches!(shell.route(), Route::Plugin { page, .. } if page == "new-agent")
@@ -1553,7 +1563,7 @@ mod tests {
                                 deleted,
                             });
                         }
-                        PhoneUp::Event(_) | PhoneUp::Name(_) => {}
+                        PhoneUp::Command(_) | PhoneUp::Name(_) => {}
                     }
                 }
             }

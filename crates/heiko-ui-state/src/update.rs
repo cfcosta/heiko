@@ -182,7 +182,7 @@ pub enum HostUpdate {
         pictures: Vec<crate::view::Picture>,
     },
     /// What the host has of a picture an interface asked for
-    /// (`WorkspaceEvent::Picture`): its raw image bytes (encoded as a native
+    /// (`HostCommand::Picture`): its raw image bytes (encoded as a native
     /// CBOR byte string), or why it has none. Phones get it unnumbered, and
     /// not again once back.
     #[n(29)]
@@ -741,10 +741,10 @@ mod tests {
             PluginActionFinished,
         };
 
-        use crate::workspace::PhoneEvent;
+        use crate::workspace::HostCommand;
 
         let request = OperationId::new();
-        let act = PhoneEvent::PluginAct {
+        let act = HostCommand::PluginAct {
             plugin: "tracker".into(),
             action: json!({"edit":1}),
             request: Some(request),
@@ -756,7 +756,7 @@ mod tests {
             error: None,
         });
         let mut payload = encode(&act).unwrap();
-        assert_eq!(decode::<PhoneEvent>(&payload).unwrap(), act);
+        assert_eq!(decode::<HostCommand>(&payload).unwrap(), act);
         // A nil UUID has the correct byte width but cannot identify an operation.
         let id = encode(&request).unwrap();
         let start = payload
@@ -765,7 +765,7 @@ mod tests {
             .unwrap();
         let end = start + id.len();
         payload[end - 16..end].fill(0);
-        assert!(decode::<PhoneEvent>(&payload).is_err());
+        assert!(decode::<HostCommand>(&payload).is_err());
         assert_eq!(
             decode::<HostUpdate>(&encode(&reply).unwrap()).unwrap(),
             reply

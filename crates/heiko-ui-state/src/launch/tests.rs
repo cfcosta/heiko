@@ -15,7 +15,7 @@ use crate::{
     route::Route,
     update::HostUpdate,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
 fn owners() -> [OwnerId; 2] {
@@ -67,10 +67,10 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
     events
         .iter()
         .find_map(|event| match event {
-            WorkspaceEvent::NewRun {
+            WorkspaceEvent::Command(HostCommand::NewRun {
                 request: Some(request),
                 ..
-            } => Some(request.clone()),
+            }) => Some(request.clone()),
             _ => None,
         })
         .expect("a launch sends its request")
@@ -195,10 +195,10 @@ impl LaunchModel {
         else {
             return;
         };
-        let WorkspaceEvent::NewRun {
+        let WorkspaceEvent::Command(HostCommand::NewRun {
             request: Some(request),
             ..
-        } = launch.event()
+        }) = launch.event()
         else {
             panic!("a launch's event is a NewRun with its request");
         };
@@ -291,11 +291,11 @@ impl LaunchModel {
         }
         let events = ws.retry_launch(&request);
         let [
-            WorkspaceEvent::NewRun {
+            WorkspaceEvent::Command(HostCommand::NewRun {
                 request: Some(sent),
                 prompt,
                 ..
-            },
+            }),
         ] = events.as_slice()
         else {
             panic!("a retry sends its NewRun once: {events:?}");
@@ -456,12 +456,12 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
 
     let events = start(&mut ws, 10);
     let [
-        WorkspaceEvent::NewRun {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             project,
             issue: Some(id),
             request: Some(request),
             ..
-        },
+        }),
     ] = events.as_slice()
     else {
         panic!("expected one correlated launch: {events:?}")
@@ -502,10 +502,10 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     ws.navigate(issue);
     let later = start(&mut ws, 18);
     let [
-        WorkspaceEvent::NewRun {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             request: Some(later_request),
             ..
-        },
+        }),
     ] = later.as_slice()
     else {
         panic!("expected a new launch: {later:?}")
@@ -538,7 +538,7 @@ fn checkout_is_part_of_a_launch_and_never_chosen_from_the_current_catalog() {
     ws.select_new_run_checkout(Some(a.clone()));
     let sent = ws.retry_launch(&request);
     assert!(
-        matches!(sent.as_slice(), [WorkspaceEvent::NewRun { checkout: Some(id), .. }] if *id == b)
+        matches!(sent.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun { checkout: Some(id), .. })] if *id == b)
     );
     ws.apply(&failure, 5);
     ws.edit_launch(&request, 6).unwrap();

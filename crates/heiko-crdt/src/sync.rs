@@ -84,8 +84,8 @@ pub enum MerkleVerifyError {
 }
 
 /// Wire protocol version for binary CBOR + delta-CRDT + Merkle sync.
-/// Version 6 removes combined workspace commands and snapshots.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// Peers must agree on command and snapshot layouts.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Which Class B host-derived [`MerkleMap`] domain a probe targets.
 #[derive(

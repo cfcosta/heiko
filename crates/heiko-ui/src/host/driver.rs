@@ -1080,6 +1080,7 @@ mod tests {
     use std::path::Path;
 
     use heiko_ui_plugin::Push;
+    use heiko_ui_state::HostCommand;
     use serde_json::json;
 
     use super::*;
@@ -1153,7 +1154,7 @@ mod tests {
             phone_replica,
             stamp,
         );
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event: heiko_ui_plugin::UiEvent {
                 plugin: "todo".into(),
                 key: "filter".into(),
@@ -1162,7 +1163,7 @@ mod tests {
             class_a: Some(heiko_ui_state::workspace::ClassAEdit::new(
                 stamp, delta,
             )),
-        }
+        })
     }
 
     fn read_persisted_ui(path: &Path) -> Option<serde_json::Value> {
@@ -1179,10 +1180,10 @@ mod tests {
 
         use crate::setup::ImportOutcome;
         let request = RequestId::fresh();
-        let event = WorkspaceEvent::CloneRepo {
+        let event = WorkspaceEvent::Command(HostCommand::CloneRepo {
             name: "team/library".parse().unwrap(),
             request,
-        };
+        });
         let (out, mut rx) = out_channel(&host);
         let (commit, delivered) = commit_oneshot();
         handle_workspace_event(&host, event.clone(), &out, Some(commit));
@@ -1233,9 +1234,9 @@ mod tests {
         };
         handle_workspace_event(
             &host,
-            WorkspaceEvent::Repository {
+            WorkspaceEvent::Command(HostCommand::Repository {
                 scope: stale.clone(),
-            },
+            }),
             &out,
             None,
         );
@@ -1260,9 +1261,9 @@ mod tests {
         std::fs::create_dir(dir.path().join("repositories.json")).unwrap();
         handle_workspace_event(
             &host,
-            WorkspaceEvent::Repository {
+            WorkspaceEvent::Command(HostCommand::Repository {
                 scope: scope.clone(),
-            },
+            }),
             &out,
             None,
         );
@@ -1284,7 +1285,7 @@ mod tests {
         let (commit, resolution) = commit_oneshot();
         handle_workspace_event(
             &host,
-            WorkspaceEvent::SetDefaultModel {
+            WorkspaceEvent::Command(HostCommand::SetDefaultModel {
                 agent: "coder".into(),
                 choice: heiko_ui_state::models::ModelChoice::new(
                     "retired-model",
@@ -1292,7 +1293,7 @@ mod tests {
                 ),
                 catalog_provider: Some("disconnected-provider".into()),
                 class_a: None,
-            },
+            }),
             &out,
             Some(commit),
         );
@@ -1443,14 +1444,14 @@ mod tests {
         let (out, mut rx) = out_channel(&host);
         let run = RunId("missing-run".into());
         let sent = heiko_ui_state::RequestId::fresh();
-        let event = WorkspaceEvent::Say {
+        let event = WorkspaceEvent::Command(HostCommand::Say {
             run: run.clone(),
             text: "same text".into(),
             request: sent,
             model: ModelChoice::default(),
             images: Vec::new(),
             class_a: None,
-        };
+        });
         handle_workspace_event(&host, event.clone(), &out, None);
         handle_workspace_event(&host, event, &out, None);
         let update = block_on(&host, async {
@@ -1491,12 +1492,12 @@ mod tests {
         let (out, mut rx) = out_channel(&host);
         handle_workspace_event(
             &host,
-            WorkspaceEvent::PluginAct {
+            WorkspaceEvent::Command(HostCommand::PluginAct {
                 plugin: "missing-issues-plugin".into(),
                 action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
                 setup_scope: None,
                 request: Some(expected),
-            },
+            }),
             &out,
             None,
         );

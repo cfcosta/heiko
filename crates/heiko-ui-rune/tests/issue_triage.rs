@@ -16,7 +16,7 @@ use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use serde_json::{Value, json};
 
@@ -153,14 +153,14 @@ fn acted(runner: &mut RuneScreenRunner) -> Vec<(String, Value)> {
         .take_workspace_events()
         .into_iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::PluginAct { plugin, action, .. }
-                if plugin == PLUGIN =>
-            {
-                Some((
-                    action["action"].as_str().unwrap_or_default().to_owned(),
-                    action["args"].clone(),
-                ))
-            }
+            WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin,
+                action,
+                ..
+            }) if plugin == PLUGIN => Some((
+                action["action"].as_str().unwrap_or_default().to_owned(),
+                action["args"].clone(),
+            )),
             _ => None,
         })
         .collect()
@@ -420,13 +420,12 @@ fn issue_form_creates_without_a_run_and_recovers_from_a_refusal() {
         runner.settle();
         click_label(&mut runner, "New issue");
         assert_eq!(runner.state().route(), Route::board());
-        assert!(
-            runner
-                .state_mut()
-                .take_workspace_events()
-                .iter()
-                .all(|event| matches!(event, WorkspaceEvent::Ui { .. }))
-        );
+        assert!(runner.state_mut().take_workspace_events().iter().all(
+            |event| matches!(
+                event,
+                WorkspaceEvent::Command(HostCommand::Ui { .. })
+            )
+        ));
         assert!(button_by_label(&runner, "Save").is_none());
         fill(&mut runner, TITLE, "New task");
         fill(&mut runner, DESCRIPTION, "Open later");
@@ -579,12 +578,12 @@ fn actions(
         .take_workspace_events()
         .into_iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::PluginAct {
+            WorkspaceEvent::Command(HostCommand::PluginAct {
                 plugin,
                 action,
                 request,
                 ..
-            } if plugin == PLUGIN => Some((action, request)),
+            }) if plugin == PLUGIN => Some((action, request)),
             _ => None,
         })
         .collect()

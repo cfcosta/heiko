@@ -400,7 +400,7 @@ mod body_tests {
         setup::SetupStep,
         update::HostUpdate,
         view::RunView,
-        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+        workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
     };
     use rune::{Ime, Key, KeyEvent, Mods};
     use serde_json::{Value, json};
@@ -566,7 +566,7 @@ return ui.root {{
             .unwrap();
         let pending = runner.state_mut().take_workspace_events();
         assert!(
-            matches!(pending.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            matches!(pending.as_slice(), [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == "body-fixture" && action == &json!({"action": "confirm", "args": {"item": "a"}, "origin": {"source": "fixture"}}))
         );
     }

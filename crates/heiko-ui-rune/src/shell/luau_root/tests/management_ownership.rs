@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_plugin::PluginValue;
-use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
+use heiko_ui_state::{HostCommand, catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
 
 use super::{harness::*, *};
@@ -196,7 +196,7 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
     assert!(
         !events.iter().any(|event| matches!(
             event,
-            WorkspaceEvent::PluginAct { plugin, .. } if plugin == "heiko-decide"
+            WorkspaceEvent::Command(HostCommand::PluginAct { plugin, .. }) if plugin == "heiko-decide"
         )),
         "scope change before confirm must not emit heiko-decide PluginAct: {events:?}"
     );
@@ -232,7 +232,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
     assert!(send("0199b283-f06a-722b-8c75-476700ee1003", "resume").is_empty());
     assert!(send(agent, "allow_more").is_empty());
     assert!(matches!(send(agent, "resume").as_slice(),
-        [WorkspaceEvent::PluginAct { plugin, action, .. }]
+        [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == "heiko-agents" && action == &json!({"act":"resume", "agent":agent})
     ));
 }

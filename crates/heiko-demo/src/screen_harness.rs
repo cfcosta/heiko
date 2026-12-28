@@ -1259,6 +1259,8 @@ fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
 
 #[cfg(test)]
 mod event_tests {
+    use heiko_ui_state::HostCommand;
+
     use super::*;
 
     #[test]
@@ -1314,7 +1316,8 @@ mod event_tests {
                 .iter()
                 .any(|e| matches!(
                     e,
-                    WorkspaceEvent::NewRun { .. } | WorkspaceEvent::Say { .. }
+                    WorkspaceEvent::Command(HostCommand::NewRun { .. })
+                        | WorkspaceEvent::Command(HostCommand::Say { .. })
                 ))
         );
     }
@@ -1349,7 +1352,7 @@ mod event_tests {
         let state = session.runner.state_mut();
         state
             .pending_workspace_events
-            .push(WorkspaceEvent::RefreshRepos);
+            .push(WorkspaceEvent::Command(HostCommand::RefreshRepos));
         state.navigate_workspace(heiko_ui_state::route::Route::Plugin {
             plugin,
             page,
@@ -1391,11 +1394,11 @@ mod event_tests {
         ]);
         let raw = [
             WorkspaceEvent::Pair(PairRequest::Discard(41)),
-            WorkspaceEvent::CloseRun {
+            WorkspaceEvent::Command(HostCommand::CloseRun {
                 run: heiko_agent::tool::RunId("parent".into()),
                 class_a: None,
-            },
-            WorkspaceEvent::RefreshRepos,
+            }),
+            WorkspaceEvent::Command(HostCommand::RefreshRepos),
         ];
         let ops = ["events", "take_events", "reset"];
         for first in ops {

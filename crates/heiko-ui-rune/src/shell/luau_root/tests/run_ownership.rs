@@ -3,7 +3,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::{RunStatus, RunView},
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::Ime;
 
@@ -198,7 +198,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .filter(|ev| {
             matches!(
                 ev,
-                WorkspaceEvent::Say { run, text, .. }
+                WorkspaceEvent::Command(HostCommand::Say { run, text, .. })
                     if run == &RunId("run-b".into())
                         && text == "Steer run B once"
             )
@@ -228,7 +228,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .filter(|ev| {
             matches!(
                 ev,
-                WorkspaceEvent::NewRun { prompt, .. }
+                WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. })
                     if prompt == "Launch from shared composer"
             )
         })
@@ -273,9 +273,10 @@ fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
     runner.click_xy(x + w / 2., y + h / 2.);
     let events = runner.state_mut().take_workspace_events();
     assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, WorkspaceEvent::Say { .. })),
+        !events.iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::Command(HostCommand::Say { .. })
+        )),
         "{events:?}"
     );
     assert_eq!(runner.state().composer_text(), "second");
@@ -283,7 +284,7 @@ fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
     runner.settle();
     runner.click("composer-submit").unwrap();
     assert!(runner.state_mut().take_workspace_events().iter().any(|event|
-        matches!(event, WorkspaceEvent::Say{run,text,..} if run.0.as_ref()=="run-b" && text=="second")
+        matches!(event, WorkspaceEvent::Command(HostCommand::Say{run,text,..}) if run.0.as_ref()=="run-b" && text=="second")
     ));
 }
 
@@ -371,7 +372,9 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
         .take_workspace_events()
         .into_iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::Say { run, images, .. } => Some((run, images)),
+            WorkspaceEvent::Command(HostCommand::Say {
+                run, images, ..
+            }) => Some((run, images)),
             _ => None,
         })
         .collect();

@@ -58,7 +58,7 @@ use heiko_ui_state::{
     route::Route,
     setup::SetupStep,
     update::HostUpdate,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::{App, AppSpec, Env, Runtime, TextEdit, Tx, Waker};
 use tokio_util::sync::CancellationToken;
@@ -365,7 +365,11 @@ impl RichDemoBridge {
         let mut changed = false;
         for event in events {
             match event {
-                WorkspaceEvent::PluginFetch { plugin, key, query } => {
+                WorkspaceEvent::Command(HostCommand::PluginFetch {
+                    plugin,
+                    key,
+                    query,
+                }) => {
                     let reply = self
                         .host
                         .fetch(&plugin, query)
@@ -377,12 +381,12 @@ impl RichDemoBridge {
                     );
                     changed = true;
                 }
-                WorkspaceEvent::PluginAct {
+                WorkspaceEvent::Command(HostCommand::PluginAct {
                     plugin,
                     action,
                     request,
                     setup_scope,
-                } => {
+                }) => {
                     let error = match self.host.act(&plugin, action) {
                         Ok(reply) => {
                             let error = reply
@@ -425,7 +429,10 @@ impl RichDemoBridge {
                     }
                     changed = true;
                 }
-                WorkspaceEvent::PluginSettings { plugin, edit } => {
+                WorkspaceEvent::Command(HostCommand::PluginSettings {
+                    plugin,
+                    edit,
+                }) => {
                     self.host.save_settings(&plugin, edit);
                     let catalog = self.host.catalog(heiko_demo::catalog());
                     state.apply_host_update(
@@ -434,7 +441,10 @@ impl RichDemoBridge {
                     );
                     changed = true;
                 }
-                WorkspaceEvent::Picture { picture, .. } => {
+                WorkspaceEvent::Command(HostCommand::Picture {
+                    picture,
+                    ..
+                }) => {
                     state.apply_host_update(
                         &HostUpdate::Picture {
                             picture,
@@ -445,7 +455,7 @@ impl RichDemoBridge {
                     );
                     changed = true;
                 }
-                WorkspaceEvent::NewRun {
+                WorkspaceEvent::Command(HostCommand::NewRun {
                     prompt,
                     model,
                     project,
@@ -453,7 +463,7 @@ impl RichDemoBridge {
                     issue,
                     request,
                     ..
-                } => {
+                }) => {
                     let id = AgentRunId(
                         format!("demo-new-{}", self.next_run).into(),
                     );
@@ -477,7 +487,7 @@ impl RichDemoBridge {
                     );
                     changed = true;
                 }
-                WorkspaceEvent::Cancel { run } => {
+                WorkspaceEvent::Command(HostCommand::Cancel { run }) => {
                     state.apply_host_update(
                         &HostUpdate::Event(
                             heiko_agent::event::RunEvent::RunEnd {
@@ -863,7 +873,10 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
                     (events.clone(), events)
                 });
                 requests.extend(events.into_iter().filter_map(|e| match e {
-                    WorkspaceEvent::NewRun { request, .. } => request,
+                    WorkspaceEvent::Command(HostCommand::NewRun {
+                        request,
+                        ..
+                    }) => request,
                     _ => None,
                 }));
             }
@@ -1463,7 +1476,7 @@ mod tests {
                 let mut sent = Vec::new();
                 forward_desktop_events(&mut state, |event| sent.push(event));
                 assert_eq!(sent.iter().filter(|event| matches!(event,
-                    WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == &prompt
+                    WorkspaceEvent::Command(HostCommand::Say { run, text, .. }) if run.0.as_ref() == id && text == &prompt
                 )).count(), 1);
             }
             state.take_workspace_events();
@@ -1569,14 +1582,16 @@ mod tests {
                 .filter(|event| {
                     matches!(
                         event,
-                        WorkspaceEvent::Say { .. }
-                            | WorkspaceEvent::NewRun { .. }
+                        WorkspaceEvent::Command(HostCommand::Say { .. })
+                            | WorkspaceEvent::Command(
+                                HostCommand::NewRun { .. }
+                            )
                     )
                 })
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                [WorkspaceEvent::Say { run, text, model,  images, .. }]
+                [WorkspaceEvent::Command(HostCommand::Say { run, text, model,  images, .. })]
                     if run.0.as_ref() == "a" && text == prompt && model.model == "before"
                         && images.len() == usize::from(via_key)
                         && images.iter().all(|sent| sent.data == image.data && sent.mime_type == image.mime_type)),
@@ -1619,14 +1634,19 @@ mod tests {
         assert!(forward_desktop_events(state, |event| sent.push(event)));
         let effects = sent
             .iter()
-            .filter(|event| !matches!(event, WorkspaceEvent::Ui { .. }))
+            .filter(|event| {
+                !matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Ui { .. })
+                )
+            })
             .collect::<Vec<_>>();
         assert!(
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::NewRun { project, checkout: None, model, request: Some(_), prompt, .. },
-                    WorkspaceEvent::Cancel { run },
+                    WorkspaceEvent::Command(HostCommand::NewRun { project, checkout: None, model, request: Some(_), prompt, .. }),
+                    WorkspaceEvent::Command(HostCommand::Cancel { run }),
                 ] if project == &OwnerId::Personal
                     && model.model == "claude-sonnet-4"
                     && prompt == "start from heiko"

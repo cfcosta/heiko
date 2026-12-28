@@ -8,7 +8,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::{RunStatus, RunView},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
 use crate::common::{
@@ -68,7 +68,9 @@ fn creates(runner: &mut RuneScreenRunner) -> Vec<WorkspaceEvent> {
         .state_mut()
         .take_workspace_events()
         .into_iter()
-        .filter(|e| matches!(e, WorkspaceEvent::Publish { .. }))
+        .filter(|e| {
+            matches!(e, WorkspaceEvent::Command(HostCommand::Publish { .. }))
+        })
         .collect()
 }
 
@@ -91,10 +93,10 @@ fn the_visible_draft_is_sent_once_and_a_retry_cannot_change_it() {
     click_label(&mut runner, "Open pull request");
     let sent = creates(&mut runner);
     let [
-        WorkspaceEvent::Publish {
+        WorkspaceEvent::Command(HostCommand::Publish {
             request: Publish::Open(submission),
             ..
-        },
+        }),
     ] = sent.as_slice()
     else {
         panic!("one submission: {sent:?}")
@@ -125,7 +127,7 @@ fn the_visible_draft_is_sent_once_and_a_retry_cannot_change_it() {
     assert!(button_by_label(&runner, "Rewrite draft").is_none());
     click_label(&mut runner, "Resume submission");
     assert!(
-        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Publish{request:Publish::Reconcile(actual),..}] if *actual==id)
+        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Command(HostCommand::Publish{request:Publish::Reconcile(actual),..})] if *actual==id)
     );
 }
 
@@ -142,6 +144,6 @@ fn replacement_on_the_same_revision_drops_unsent_edits() {
     assert_eq!(text_of(&runner, "pr-title").unwrap(), second.title);
     click_label(&mut runner, "Open pull request");
     assert!(
-        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Publish{request:Publish::Open(sub),..}] if sub.id==second.id && sub.title==second.title)
+        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Command(HostCommand::Publish{request:Publish::Open(sub),..})] if sub.id==second.id && sub.title==second.title)
     );
 }

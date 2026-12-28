@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 
 pub use crate::host::attach::app;
 use crate::{
-    phones::{PhoneEvent, PhoneUp},
+    phones::PhoneUp,
     update::{HostUpdate, computer_only},
     workspace::{Synced, WorkspaceEvent},
 };
@@ -375,9 +375,9 @@ impl MirrorReactor {
     ) -> MirrorStep {
         let mut step = MirrorStep::default();
         match up {
-            PhoneUp::Event(event) => {
+            PhoneUp::Command(event) => {
                 self.see(device);
-                step.event = Some(event.into());
+                step.event = Some(WorkspaceEvent::Command(event));
             }
             PhoneUp::MerkleProbe {
                 generation,
@@ -643,30 +643,25 @@ pub fn snapshot(synced: &Synced) -> Vec<Vec<u8>> {
 /// plugin only the computer may reach gets through: no request to it,
 /// and none of its entries in a phone's Class A state.
 pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
-    let blocked =
-        |event: &PhoneEvent| event.plugin().is_some_and(computer_only);
-    match canonical::decode::<PhoneUp>(&body) {
-        Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
-        Ok(PhoneUp::SyncClassA(mut state)) => {
-            state.strip_for_phones(computer_only);
-            Some(PhoneUp::SyncClassA(state))
-        }
-        Ok(PhoneUp::Event(PhoneEvent::SyncClassA(mut state))) => {
-            state.strip_for_phones(computer_only);
-            Some(PhoneUp::Event(PhoneEvent::SyncClassA(state)))
-        }
-        Ok(PhoneUp::Event(mut event)) => {
-            if let Some(edit) = event.edit_mut() {
-                edit.delta.strip_for_phones(computer_only);
+    let mut up = canonical::decode::<PhoneUp>(&body)
+        .inspect_err(|error| {
+            eprintln!("heiko-ui: unreadable phone message: {error}")
+        })
+        .ok()?;
+    let state = match &mut up {
+        PhoneUp::Command(command) => {
+            if command.plugin().is_some_and(computer_only) {
+                return None;
             }
-            Some(PhoneUp::Event(event))
+            command.edit_mut().map(|edit| &mut edit.delta)
         }
-        Ok(up) => Some(up),
-        Err(error) => {
-            eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");
-            None
-        }
+        PhoneUp::SyncClassA(state) => Some(state),
+        _ => None,
+    };
+    if let Some(state) = state {
+        state.strip_for_phones(computer_only);
     }
+    Some(up)
 }
 
 #[cfg(test)]

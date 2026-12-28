@@ -6,7 +6,10 @@ use std::{
 };
 
 use heiko_ui_client::bridge::ModelsCommand as ModelsDispatchEvent;
-use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use heiko_ui_state::{
+    route::Route,
+    workspace::{HostCommand, WorkspaceEvent},
+};
 use serde_json::json;
 
 use super::super::{
@@ -111,7 +114,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
             }) {
                 state
                     .pending_workspace_events
-                    .push(WorkspaceEvent::RefreshModels);
+                    .push(WorkspaceEvent::Command(HostCommand::RefreshModels));
             }
         }
         ModelsDispatchEvent::ModelsToggleSelector { target } => {

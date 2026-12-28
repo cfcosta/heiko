@@ -534,7 +534,7 @@ mod tests {
     use heiko_ui_state::{
         update::HostUpdate,
         view::RunView,
-        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+        workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
     };
 
     /// #85: the desktop window answers phones from its own replica and
@@ -610,10 +610,10 @@ mod tests {
         let view = RunView::new(id.clone(), "Chat", "agent", "m");
         ws.apply(&HostUpdate::Run(Box::new(view)), desktop.as_nanos());
         let close_stamp = match ws.close_run(&id, desktop.as_nanos()) {
-            WorkspaceEvent::CloseRun {
+            WorkspaceEvent::Command(HostCommand::CloseRun {
                 run,
                 class_a: Some(stamp),
-            } if run == id => stamp.stamp,
+            }) if run == id => stamp.stamp,
             other => panic!("expected stamped CloseRun, got {other:?}"),
         };
 
