@@ -280,28 +280,18 @@ impl Host {
         closed: bool,
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> ClassAState {
-        let (winning_closed, broadcast) = {
-            let mut guard = self.crdt.lock().expect("not poisoned");
-            let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
-                s.set_closed(run, closed, r, t)
-            });
-            let winner = ClassAState {
-                closed: CausalLwwMap::from_delta(
-                    guard.state.closed.entry_delta(run),
-                ),
-                ..ClassAState::default()
-            };
-            delta.join(winner);
-            let now_closed = guard.state.is_closed(run).unwrap_or(closed);
-            (now_closed, delta)
-        };
-        if winning_closed {
-            let mut rt = self.run_table();
-            rt.close_ui(run);
-            self.unshown_count
-                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        }
-        broadcast
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
+            s.set_closed(run, closed, r, t)
+        });
+        // Echo the winner even when a stale phone supplied a losing toggle.
+        delta.join(ClassAState {
+            closed: CausalLwwMap::from_delta(
+                guard.state.closed.entry_delta(run),
+            ),
+            ..ClassAState::default()
+        });
+        delta
     }
 
     /// Merges a `SetDefaultModel` or `HideModel` edit into `Host.crdt`,

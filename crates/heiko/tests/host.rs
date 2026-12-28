@@ -2119,14 +2119,21 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 /// back-to-back into `events_tx` (simulating an offline phone replaying
 /// queued `Outbox` `Say` events on reconnect), and asserts every message
 /// completes sequentially with one accepted input and stream per message.
-fn assert_sequential_say_burst(messages: &[String]) {
+fn assert_sequential_say_burst(messages: &[String], hide: bool) {
     use heiko_ai::message::Message;
     use heiko_ui::host::HostOut;
     use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
 
     let mut llm = ScriptedModel::new().turn(|t| t.text("seed reply"));
     for (idx, _) in messages.iter().enumerate() {
-        llm = llm.turn(move |t| t.text(format!("reply-{idx}")));
+        llm = llm.turn(move |t| {
+            let t = if hide && idx == 0 {
+                t.delay(Duration::from_millis(100))
+            } else {
+                t
+            };
+            t.text(format!("reply-{idx}"))
+        });
     }
 
     let runtime = runtime();
@@ -2155,6 +2162,12 @@ fn assert_sequential_say_burst(messages: &[String]) {
         });
     }
 
+    if hide {
+        channels.events_tx.send(WorkspaceEvent::CloseRun {
+            run: seed.id.clone(),
+            class_a: None,
+        });
+    }
     let mut completed_turns = 0usize;
     let mut accepted = Vec::new();
     let mut started = 0usize;
@@ -2202,6 +2215,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
             _ => {}
         }
     }
+    assert_eq!(host.crdt_state().is_closed(&seed.id), Some(hide));
     assert_eq!(accepted, messages);
     assert_eq!(started, target_turns);
     assert_eq!(completed_turns, target_turns);
@@ -2240,11 +2254,22 @@ fn assert_sequential_say_burst(messages: &[String]) {
 
 #[test]
 fn back_to_back_say_on_idle_chat_runs_sequentially_without_error() {
-    assert_sequential_say_burst(&[
-        "first offline msg".to_owned(),
-        "second offline msg".to_owned(),
-        "third offline msg".to_owned(),
-    ]);
+    assert_sequential_say_burst(
+        &[
+            "first offline msg".to_owned(),
+            "second offline msg".to_owned(),
+            "third offline msg".to_owned(),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn hiding_a_chat_preserves_queued_messages_and_their_session() {
+    assert_sequential_say_burst(
+        &["one".into(), "two".into(), "three".into()],
+        true,
+    );
 }
 
 #[hegel::test(test_cases = 12)]
@@ -2256,7 +2281,7 @@ fn offline_say_burst_on_idle_chat_processes_all_messages_in_order(
     let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
     let messages: Vec<String> =
         (0..count).map(|i| format!("offline-msg-{i}")).collect();
-    assert_sequential_say_burst(&messages);
+    assert_sequential_say_burst(&messages, false);
 }
 
 #[test]
