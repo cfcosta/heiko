@@ -19,7 +19,7 @@ pub(super) struct Assignment {
     hosted: Vec<crate::hosted::Hosted>,
     project: heiko_ui_plugin::ProjectCtx,
     cx: heiko_ui_plugin::UnscopedHostCx,
-    issue: String,
+    issue: IssueId,
 }
 
 #[async_trait]
@@ -76,14 +76,14 @@ impl PluginRun for Tracking {
     }
 }
 
-pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<String> {
+pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<IssueId> {
     stored_start(store, run).await?.issue
 }
 
 impl Host {
     /// The id of the issue `run` works on, if it has one: as this
     /// session knows it, else as the run recorded it.
-    pub async fn issue_of(&self, run: &RunId) -> Option<String> {
+    pub async fn issue_of(&self, run: &RunId) -> Option<IssueId> {
         if let Some(issue) = self.session_of(run).issue {
             return Some(issue);
         }
@@ -98,7 +98,7 @@ impl Host {
     pub(super) fn tracking(
         &self,
         run: &mut heiko_ui_plugin::RunCtx,
-        issue: Option<&str>,
+        issue: Option<&IssueId>,
     ) -> Tracking {
         match issue {
             Some(issue) => Tracking::Notify(Box::new(Assignment {
@@ -155,7 +155,7 @@ impl Host {
             &self.host_cx(),
         )
         .await;
-        find_issue_in_project_data(&data, &id)
+        find_issue_in_project_data(&data, id.as_str())
     }
 
     /// Notifies project plugins of a PR lifecycle stage (`"shipped"`,

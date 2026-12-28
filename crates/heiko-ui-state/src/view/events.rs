@@ -202,7 +202,7 @@ impl RunView {
                 if let Ok(heiko_ui_plugin::HostEntry::Assigned { issue }) =
                     serde_json::from_value(body.clone())
                 {
-                    self.issue = Some(issue);
+                    self.issue = Some(issue.into());
                 }
             }
             RunEvent::PluginReport { plugin, body, .. } => {

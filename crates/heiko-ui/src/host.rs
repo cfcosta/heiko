@@ -41,6 +41,7 @@ use heiko_ui_plugin::{
     Services,
     SessionOrigin,
     SessionPlan,
+    agents::work::IssueId,
     services::names,
     vcs::{LocalFolder, Open, Remote, Repository, Updated},
 };
@@ -1064,7 +1065,7 @@ impl Host {
         choice: &ModelChoice,
         target: &entering::Target,
         id: &RunId,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
@@ -1130,7 +1131,7 @@ impl Host {
             .find(&choice.model)
             .map(|option| option.context)
             .or_else(|| find(&choice.model).map(|model| model.context_window));
-        let tracking = self.tracking(&mut run, issue.as_deref());
+        let tracking = self.tracking(&mut run, issue.as_ref());
         let owner = match target {
             entering::Target::Agent(acting) => {
                 heiko_ui_plugin::SessionOwner::Agent(acting.profile.id)
@@ -1312,6 +1313,10 @@ impl Host {
         target: entering::Target,
         issue: Option<String>,
     ) -> anyhow::Result<RunView> {
+        let issue = issue
+            .map(IssueId::try_from)
+            .transpose()
+            .map_err(anyhow::Error::msg)?;
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let session = NewSession::reserve();
@@ -1707,7 +1712,7 @@ impl Host {
         .started("just now");
         view.project = run.project.id.clone();
         view.checkout = run.checkout.as_ref().map(|repo| repo.id.clone());
-        view.issue = self.session_of(&view.id).issue;
+        view.issue = self.session_of(&view.id).issue.map(Into::into);
         if !prompt.text.trim().is_empty() {
             view.push_user(prompt.text.clone());
         }

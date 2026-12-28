@@ -26,7 +26,7 @@ fn a_session_opens_once_and_has_at_most_one_issue() {
         checkout: Some(RepoId("repo".into())),
     });
     let named = |issue: &str| HostEntry::Assigned {
-        issue: issue.to_owned(),
+        issue: issue.to_owned().try_into().unwrap(),
     };
     let assigned = named("is-1");
     let empty = replay(std::slice::from_ref(&bare)).unwrap();
@@ -34,7 +34,6 @@ fn a_session_opens_once_and_has_at_most_one_issue() {
     assert_eq!(empty.issue, None);
     assert_eq!(replay(&[assigned.clone(), bare.clone()]), None);
     assert_eq!(replay(&[bare.clone(), bare.clone()]), None);
-    assert_eq!(replay(&[bare.clone(), named(" ")]), None);
     assert_eq!(
         replay(&[bare.clone(), assigned.clone(), named("is-2")]),
         None
@@ -43,10 +42,14 @@ fn a_session_opens_once_and_has_at_most_one_issue() {
         replay(&[bare, assigned.clone(), assigned])
             .unwrap()
             .issue
-            .as_deref(),
+            .as_ref()
+            .map(|issue| issue.as_str()),
         Some("is-1")
     );
     for invalid in [
+        r#"{"kind":"assigned","issue":" "}"#,
+        r#"{"kind":"assigned","issue":" a"}"#,
+        r#"{"kind":"assigned","issue":"a "}"#,
         r#"{"kind":"session","issue":"is-1"}"#,
         r#"{"kind":"activated","workspace":"dir"}"#,
         r#"{"kind":"assigned","owner":null,"issue":"is-1"}"#,
@@ -83,7 +86,7 @@ fn activations_cannot_move_a_session_or_reassign_the_issue() {
         start,
         HostEntry::Activated(plan("first")),
         HostEntry::Assigned {
-            issue: "one".into(),
+            issue: "one".to_string().try_into().unwrap(),
         },
         second,
     ])
@@ -93,7 +96,7 @@ fn activations_cannot_move_a_session_or_reassign_the_issue() {
         HostRecord {
             origin,
             plan: Some(plan("new")),
-            issue: Some("one".into())
+            issue: Some("one".to_string().try_into().unwrap())
         }
     );
 }
@@ -101,10 +104,10 @@ fn activations_cannot_move_a_session_or_reassign_the_issue() {
 #[test]
 fn the_same_tracker_link_can_only_announce_the_same_id() {
     let link = IssueLink::default();
-    assert!(link.attach("  ").is_err());
+    let id = |s: &str| s.to_owned().try_into().unwrap();
     let copy = link.clone();
-    link.attach("a").unwrap();
-    copy.attach("a").unwrap();
-    assert!(copy.attach("b").is_err());
-    assert_eq!(link.assignment(), Some("a"));
+    link.attach(id("a")).unwrap();
+    copy.attach(id("a")).unwrap();
+    assert!(copy.attach(id("b")).is_err());
+    assert_eq!(link.assignment(), Some(&id("a")));
 }

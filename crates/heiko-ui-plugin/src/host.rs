@@ -11,7 +11,7 @@ use heiko_store::{Entry, Store, TurnUsage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::services::Services;
+use crate::{agents::work::IssueId, services::Services};
 
 /// A repository's own id: given once, when heiko lists it, and kept when
 /// its folder moves. A plugin keys what it keeps for a repository on
@@ -615,7 +615,7 @@ pub struct SessionPlan {
 pub enum HostEntry {
     Session(SessionOrigin),
     Activated(SessionPlan),
-    Assigned { issue: String },
+    Assigned { issue: IssueId },
 }
 
 /// Read model of one session. The origin is required, a plan and an
@@ -624,7 +624,7 @@ pub enum HostEntry {
 pub struct HostRecord {
     pub origin: SessionOrigin,
     pub plan: Option<SessionPlan>,
-    pub issue: Option<String>,
+    pub issue: Option<IssueId>,
 }
 
 impl HostRecord {
@@ -648,15 +648,13 @@ impl HostRecord {
             match entry.ok()? {
                 HostEntry::Session(_) => return None,
                 HostEntry::Activated(next) => plan = Some(next),
-                HostEntry::Assigned { issue } => {
-                    assigned.attach(&issue).ok()?
-                }
+                HostEntry::Assigned { issue } => assigned.attach(issue).ok()?,
             }
         }
         Some(Self {
             origin,
             plan,
-            issue: assigned.assignment().map(str::to_owned),
+            issue: assigned.assignment().cloned(),
         })
     }
 }
@@ -665,26 +663,25 @@ impl HostRecord {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RunStarted {
     pub run: RunId,
-    pub issue: String,
+    pub issue: IssueId,
 }
 
 /// Only a session that started unassigned gives its tracker this
 /// capability. The tracker can announce one committed assignment.
 #[derive(Clone, Debug, Default)]
-pub struct IssueLink(Arc<std::sync::OnceLock<String>>);
+pub struct IssueLink(Arc<std::sync::OnceLock<IssueId>>);
 
 impl IssueLink {
-    pub fn attach(&self, issue: &str) -> Result<(), &'static str> {
-        if issue.trim().is_empty() {
-            return Err("an issue needs an id");
+    pub fn attach(&self, issue: IssueId) -> Result<(), &'static str> {
+        match self.0.set(issue) {
+            Ok(()) => Ok(()),
+            Err(id) if self.0.get() == Some(&id) => Ok(()),
+            Err(_) => Err("the session already belongs to another issue"),
         }
-        if self.0.get_or_init(|| issue.to_owned()) != issue {
-            return Err("the session already belongs to another issue");
-        }
-        Ok(())
     }
-    pub fn assignment(&self) -> Option<&str> {
-        self.0.get().map(String::as_str)
+
+    pub fn assignment(&self) -> Option<&IssueId> {
+        self.0.get()
     }
 }
 

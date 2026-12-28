@@ -110,6 +110,12 @@ impl IssueId {
     }
 }
 
+impl From<IssueId> for String {
+    fn from(value: IssueId) -> Self {
+        value.0
+    }
+}
+
 /// File or return an existing issue. Reusing a key for a different brief
 /// must fail. Only the host can acquire this service.
 pub trait Tracker: Send + Sync {

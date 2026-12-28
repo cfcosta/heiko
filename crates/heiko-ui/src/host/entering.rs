@@ -18,7 +18,7 @@ pub(super) struct Built {
     pub(super) run: heiko_ui_plugin::RunCtx,
     pub(super) registered: hosted::Registered,
     pub(super) workspace: PathBuf,
-    pub(super) issue: Option<String>,
+    pub(super) issue: Option<IssueId>,
     pub(super) plan: SessionPlan,
 }
 

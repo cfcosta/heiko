@@ -36,7 +36,7 @@ pub(super) struct SessionRun {
     pub(super) workspace: Option<std::path::PathBuf>,
     pub(super) choice: Option<ModelChoice>,
     /// The id of the issue it works on (ADR 0075), once known.
-    pub(super) issue: Option<String>,
+    pub(super) issue: Option<heiko_ui_plugin::agents::work::IssueId>,
 }
 
 /// Inputs to [`RunShipping`].

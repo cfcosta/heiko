@@ -110,7 +110,7 @@ impl AgentTool for OpenIssue {
             }
         };
         book.issues.insert(ctx.run.clone(), id.clone());
-        self.0.attach(&id)?;
+        self.0.attach(id.clone().try_into()?)?;
         Ok(ToolOutput::text(format!("opened {id}")))
     }
 }
@@ -189,10 +189,11 @@ impl HostHalf for TrackerHost {
         let mut book = book();
         if let Some(before) = book
             .issues
-            .insert(started.run.clone(), started.issue.clone())
+            .insert(started.run.clone(), started.issue.clone().into())
         {
             assert_eq!(
-                before, started.issue,
+                before,
+                started.issue.as_str(),
                 "a replay keeps its original assignment"
             );
         }
@@ -504,7 +505,7 @@ impl Hosts {
         for known in std::iter::once(&self.main).chain(&self.chats) {
             let id = &known.id;
             assert_eq!(
-                host.block_on(host.issue_of(id)),
+                host.block_on(host.issue_of(id)).map(String::from),
                 known.issue,
                 "{}'s issue, as the host has it",
                 id.0

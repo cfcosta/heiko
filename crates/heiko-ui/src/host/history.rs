@@ -70,7 +70,7 @@ pub(super) async fn stored_view(
     if let Some(start) = start {
         view.project = start.origin.owner.scope();
         view.checkout = start.origin.checkout;
-        view.issue = start.issue;
+        view.issue = start.issue.map(Into::into);
         if let Some(plan) = start.plan {
             view.set_base_plan(&plan);
         }

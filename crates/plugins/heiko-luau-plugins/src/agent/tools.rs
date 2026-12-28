@@ -207,7 +207,7 @@ impl AgentTool for LuauTool {
             let id = value["issue"]["id"]
                 .as_str()
                 .ok_or("issue_open returned no issue id")?;
-            link.attach(id)?;
+            link.attach(id.to_owned().try_into()?)?;
         }
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });

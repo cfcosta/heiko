@@ -8,7 +8,7 @@ use super::*;
 pub(super) struct RunTag {
     pub(super) origin: SessionOrigin,
     pub(super) plan: SessionPlan,
-    pub(super) issue: Option<String>,
+    pub(super) issue: Option<IssueId>,
     pub(super) tracking: super::issues::Tracking,
 }
 

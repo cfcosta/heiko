@@ -441,8 +441,13 @@ impl Plugin for LuauPlugins {
             }
             if active.loaded.declaration.name == crate::names::ISSUES
                 && let Some(link) = &self.0.issue_link
-                && let Some(issue) = answer["assignment"].as_str()
+                && !answer["assignment"].is_null()
             {
+                let issue =
+                    serde_json::from_value(answer["assignment"].clone())
+                        .map_err(|error| {
+                            PluginError::Message(error.to_string())
+                        })?;
                 link.attach(issue)
                     .map_err(|error| PluginError::Message(error.to_owned()))?;
             }
