@@ -75,7 +75,7 @@ t.screen("client_search opens the exact repository action and excludes first-run
 	t.equal(#app:take_events(), 0)
 end)
 
-t.screen("client_search opens the project plugin route with its full parameters", function(app)
+t.screen("client_search opens the owner page without sending route fields as parameters", function(app)
 	open(app)
 	-- The registry-free fixture has no project-installed Memory page.
 	if app:root().platform == "phone" then
@@ -98,6 +98,6 @@ t.screen("client_search opens the project plugin route with its full parameters"
 	t.equal(fetch.plugin, "heiko-luau-plugins")
 	t.equal(fetch.action, {
 		act = "page", decide = false, drafts = {}, page = "notes", plugin = "heiko-memory",
-		params = { entry = "heiko-memory", page = "notes", project = "personal" },
+		scope = { owner = "personal" }, params = {},
 	})
 end)
