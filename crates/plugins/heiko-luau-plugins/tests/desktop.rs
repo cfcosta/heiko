@@ -69,7 +69,7 @@ fn a_notice_shows_and_opens_its_chat_once() {
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(outcome.error, None);
+        outcome.unwrap();
         assert_eq!(
             *SHOWN.lock().unwrap(),
             [
@@ -100,6 +100,6 @@ fn only_the_notify_slot_reaches_the_desktop() {
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(outcome.error.as_deref(), Some("no desktop"));
+        assert_eq!(outcome.unwrap_err(), "no desktop");
     });
 }

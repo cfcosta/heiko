@@ -359,10 +359,8 @@ async fn call_slot_raw(
     let outcome = active
         .loaded
         .call(hook, input, &context, reach, CancellationToken::new())
-        .await;
-    if let Some(error) = outcome.error {
-        anyhow::bail!("{plugin}'s {label}: {error}");
-    }
+        .await
+        .map_err(|error| anyhow::anyhow!("{plugin}'s {label}: {error}"))?;
     Ok(outcome.value)
 }
 

@@ -278,15 +278,20 @@ impl Due {
                             &mut vm,
                         )
                         .await;
-                    let changed = outcome.state != cx.state;
+                    let (state, report) = match outcome {
+                        Ok(output) => {
+                            let changed = output.state != cx.state;
+                            (output.state, Ok(changed))
+                        }
+                        Err(error) => (cx.state, Err(error)),
+                    };
                     let kept = Kept {
-                        state: outcome.state,
+                        state,
                         ran_at: self.at,
                     };
-                    let report = outcome.error.map_or(Ok(changed), Err);
                     if self.is_tick() {
                         self.slot.vm = vm;
-                        if !changed {
+                        if report != Ok(true) {
                             self.slot.next = Next::Invoke(Some(kept));
                             return report.map_err(anyhow::Error::msg);
                         }

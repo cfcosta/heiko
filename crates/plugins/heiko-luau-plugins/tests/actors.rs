@@ -1466,13 +1466,10 @@ return heiko.plugin({{
             CancellationToken::new(),
         ));
         assert!(
-            out.error
-                .as_deref()
-                .is_some_and(|e| e.contains("uses.tools")),
+            out.as_ref().err().is_some_and(|e| e.contains("uses.tools")),
             "expected uses.tools denial for `{name}`, got {:?}",
             out
         );
-        assert_ne!(out.value, json!("leaked"));
     }
 
     /// Property oracle (ADR 0067): across hook kinds outside a run
@@ -1681,7 +1678,7 @@ return heiko.plugin({
             )
             .await
     });
-    let error = outcome.error.expect("expected step-limit error");
+    let error = outcome.expect_err("expected step-limit error");
     assert!(
         error.contains("the hook exceeded the 256-step limit"),
         "missing base step-limit message: {error}"

@@ -114,9 +114,6 @@ impl Luau {
             std::sync::Arc::new(AcceptInterface),
             CancellationToken::new(),
         ));
-        match outcome.error {
-            Some(error) => Err(error),
-            None => Ok(outcome.value),
-        }
+        outcome.map(|output| output.value)
     }
 }

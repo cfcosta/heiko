@@ -991,14 +991,11 @@ impl Registry {
             )
             .await;
         self.invalidate_views();
-        match outcome.error {
-            Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
-            None => {
-                let interface =
-                    recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
-                Ok((outcome.value, interface))
-            }
-        }
+        let outcome = outcome
+            .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"))?;
+        let interface =
+            recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
+        Ok((outcome.value, interface))
     }
 
     /// What each active plugin keeps of the workspace with the id
@@ -1041,11 +1038,11 @@ impl Registry {
                     CancellationToken::new(),
                 )
                 .await;
-            match outcome.error {
-                None => {
+            match outcome {
+                Ok(outcome) => {
                     values.insert(name, outcome.value);
                 }
-                Some(error) => {
+                Err(error) => {
                     eprintln!("{name}'s owner_data in {owner}: {error}")
                 }
             }
@@ -1097,7 +1094,7 @@ impl Registry {
                         CancellationToken::new(),
                     )
                     .await;
-                if let Some(error) = outcome.error {
+                if let Err(error) = outcome {
                     eprintln!("{name}'s recover in {owner}: {error}");
                 }
             }
@@ -1123,9 +1120,9 @@ impl Registry {
                 CancellationToken::new(),
             )
             .await;
-        match outcome.error {
-            None => Ok(outcome.value),
-            Some(error) => anyhow::bail!(
+        match outcome {
+            Ok(outcome) => Ok(outcome.value),
+            Err(error) => anyhow::bail!(
                 "{}'s {} in {owner}: {error}",
                 active.loaded.declaration.name,
                 hook.path().join(".")
@@ -1178,9 +1175,9 @@ impl Registry {
                 CancellationToken::new(),
             )
             .await;
-        match outcome.error {
-            Some(error) => failed(error),
-            None => crate::ui::embed_page(&outcome.value, plugin, scope),
+        match outcome {
+            Err(error) => failed(error),
+            Ok(outcome) => crate::ui::embed_page(&outcome.value, plugin, scope),
         }
     }
 
@@ -1360,10 +1357,7 @@ impl Registry {
                         CancellationToken::new(),
                     )
                     .await;
-                match outcome.error {
-                    Some(error) => Err(error),
-                    None => Ok(outcome.value),
-                }
+                outcome.map(|output| output.value)
             }
         };
         crate::SettingsPage {
@@ -1970,35 +1964,31 @@ async fn app_view_with(
                 .await
         }
     };
-    let kept = call(Hook::App, serde_json::Value::Null).await;
     let mut view = crate::AppView {
-        value: kept.value,
         roots,
-        error: kept.error,
         ..Default::default()
     };
     let mut setup_value = None;
-    if view.error.is_some() {
-        return DrawnApp {
-            view,
-            setup: setup_value,
-        };
-    }
+    view.value = match call(Hook::App, serde_json::Value::Null).await {
+        Ok(kept) => kept.value,
+        Err(error) => {
+            view.error = Some(error);
+            return DrawnApp { view, setup: None };
+        }
+    };
     if declaration.listed_commands {
-        let listed = call(Hook::ListCommands, view.value.clone()).await;
-        match listed.error {
-            None => {
-                view.commands =
-                    serde_json::from_value(listed.value).unwrap_or_default();
-            }
-            Some(error) => view.error = Some(format!("commands.list: {error}")),
+        match call(Hook::ListCommands, view.value.clone()).await.and_then(
+            |out| serde_json::from_value(out.value).map_err(|e| e.to_string()),
+        ) {
+            Ok(commands) => view.commands = commands,
+            Err(error) => view.error = Some(format!("commands.list: {error}")),
         }
     }
     if declaration.hooks.page {
         let page = call(Hook::AppPage, view.value.clone()).await;
-        match page.error {
-            None => view.page = Some(page.value),
-            Some(error) => view.error = Some(format!("page: {error}")),
+        match page {
+            Ok(page) => view.page = Some(page.value),
+            Err(error) => view.error = Some(format!("page: {error}")),
         }
     }
     for (on, hook) in [
@@ -2010,10 +2000,10 @@ async fn app_view_with(
         }
         let setup = matches!(hook, Hook::AppSetup);
         let drawn = call(hook, view.value.clone()).await;
-        match drawn.error {
-            None if setup => setup_value = Some(drawn.value),
-            None => view.models = Some(drawn.value),
-            Some(error) => {
+        match drawn {
+            Ok(drawn) if setup => setup_value = Some(drawn.value),
+            Ok(drawn) => view.models = Some(drawn.value),
+            Err(error) => {
                 let place = if setup { "setup" } else { "models" };
                 view.error = Some(format!("{place}: {error}"));
             }

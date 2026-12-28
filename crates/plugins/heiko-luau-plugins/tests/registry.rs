@@ -1359,6 +1359,34 @@ fn recover_lets_go_of_what_dead_runs_held() {
 }
 
 #[test]
+fn a_malformed_command_list_is_not_an_empty_menu() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(
+        home.path(),
+        r#"
+local heiko = require("heiko")
+return heiko.plugin {
+    app = function() return {} end,
+    commands = {
+        list = function() return { visit = { description = 42 } } end,
+        run = function() end,
+    },
+}
+"#,
+        None,
+    );
+    let overview = block_on_io(registry.app_overview());
+    let app = overview.plugins[0].app().unwrap();
+    assert!(
+        app.error
+            .as_deref()
+            .is_some_and(|why| why.starts_with("commands.list:")
+                && why.contains("string")),
+        "{app:?}"
+    );
+}
+
+#[test]
 fn a_store_commit_immediately_refreshes_app_and_owner_views() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(

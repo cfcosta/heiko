@@ -83,10 +83,7 @@ impl Plugin {
                 CancellationToken::new(),
             )
             .await;
-        match outcome.error {
-            Some(error) => Err(error),
-            None => Ok(outcome.value),
-        }
+        outcome.map(|output| output.value)
     }
 }
 

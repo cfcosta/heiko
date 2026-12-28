@@ -89,11 +89,11 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         ))
     };
     let app = call(Hook::App);
-    assert_eq!(app.error, None);
+    let app = app.unwrap();
     let mut skills: Skills =
         serde_json::from_value(app.value["skills"].clone()).unwrap();
     let started = call(Hook::Start);
-    assert_eq!(started.error, None);
+    let started = started.unwrap();
     skills.section = match &started.value["instructions"] {
         Value::String(text) => Some(text.clone()),
         _ => None,

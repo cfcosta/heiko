@@ -118,8 +118,7 @@ fn call(loaded: &Loaded, hook: Hook, input: Value, context: &Context) -> Value {
         .await
         .expect("the hook ends")
     });
-    assert_eq!(outcome.error, None, "{hook:?}");
-    outcome.value
+    outcome.unwrap_or_else(|e| panic!("{hook:?}: {e}")).value
 }
 
 #[test]

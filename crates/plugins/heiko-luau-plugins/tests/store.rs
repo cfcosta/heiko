@@ -327,7 +327,7 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
         });
         for bump in futures_util::future::join_all(bumps).await {
             let (i, outcome) = bump.unwrap();
-            assert_eq!(outcome.error, None);
+            let outcome = outcome.unwrap();
             assert_eq!(outcome.value, json!([i, i]));
         }
         let everything = kv.everything().await.unwrap();
@@ -341,7 +341,7 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
                 CancellationToken::new(),
             )
             .await;
-        assert!(failed.error.is_some());
+        assert!(failed.is_err());
         let everything = kv.everything().await.unwrap();
         assert_eq!(everything.len(), 40, "{everything:?}");
         assert!(!everything.contains_key("a99"));
@@ -433,7 +433,7 @@ fn a_commit_writes_only_while_what_it_expects_holds() {
                         CancellationToken::new(),
                     )
                     .await;
-                assert_eq!(outcome.error, None);
+                let outcome = outcome.unwrap();
                 outcome.value
             }
         };

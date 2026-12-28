@@ -1049,15 +1049,10 @@ pub fn package_dir(plugin: &str) -> Option<std::path::PathBuf> {
 
 /// What a hook did.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Outcome {
-    /// Its answer; `null` when it gave none, or failed.
+pub struct HookOutput {
     pub value: Value,
-    /// The state it left; the state it got when it failed.
     pub state: Value,
-    /// What it wrote with `ctx.log`.
     pub logs: Vec<String>,
-    /// Why it failed, if it did: its error, a time out, a cancel.
-    pub error: Option<String>,
 }
 
 /// Sessions share the checked package. Settings and hook state stay local.
@@ -1293,7 +1288,7 @@ impl Package {
         context: &Context,
         reach: Arc<dyn Reach>,
         cancel: CancellationToken,
-    ) -> Outcome {
+    ) -> Result<HookOutput, String> {
         self.call_reusing(hook, input, context, reach, cancel, &mut None)
             .await
     }
@@ -1306,27 +1301,18 @@ impl Package {
         reach: Arc<dyn Reach>,
         cancel: CancellationToken,
         cached: &mut Option<HookVm>,
-    ) -> Outcome {
-        if !hook.declared_in(&self.declaration) {
-            return Outcome {
-                value: Value::Null,
-                state: context.state.clone(),
-                logs: Vec::new(),
-                error: None,
-            };
-        }
-        let failed = |error: String| Outcome {
-            value: Value::Null,
+    ) -> Result<HookOutput, String> {
+        let unchanged = |value| HookOutput {
+            value,
             state: context.state.clone(),
             logs: Vec::new(),
-            error: Some(error),
         };
+        if !hook.declared_in(&self.declaration) {
+            return Ok(unchanged(Value::Null));
+        }
         let vm = match cached.take().filter(|vm| vm.digest == self.digest) {
             Some(vm) => vm,
-            None => match self.instance(context.state.clone()).await {
-                Ok(vm) => vm,
-                Err(error) => return failed(error),
-            },
+            None => self.instance(context.state.clone()).await?,
         };
         let mailbox = &vm.mailbox;
         let env = match hook {
@@ -1336,37 +1322,23 @@ impl Package {
         let limit = hook.limit_for(&self.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(&input);
-            return match mailbox.draw(&hook.path(), input, &env, limit).await {
-                Ok(value) => Outcome {
-                    value,
-                    state: context.state.clone(),
-                    logs: Vec::new(),
-                    error: None,
-                },
-                Err(error) => failed(error),
-            };
+            return mailbox
+                .draw(&hook.path(), input, &env, limit)
+                .await
+                .map(unchanged);
         }
         let executor = Executor::new(self, context, reach);
-        let result = mailbox
+        let done = mailbox
             .call_kept(hook.path(), input, env, &executor, limit, &cancel, None)
-            .await;
+            .await
+            .map_err(|error| error.to_string())?;
         let logs = vm.logs.take();
-        let outcome = match result {
-            Ok(done) => Outcome {
-                value: done.value,
-                state: done.model,
-                logs,
-                error: None,
-            },
-            Err(error) => Outcome {
-                logs,
-                ..failed(error.to_string())
-            },
-        };
-        if outcome.error.is_none() {
-            *cached = Some(vm);
-        }
-        outcome
+        *cached = Some(vm);
+        Ok(HookOutput {
+            value: done.value,
+            state: done.model,
+            logs,
+        })
     }
 }
 

@@ -133,13 +133,13 @@ async fn hooks_answer_as_the_plugin_says() {
     };
     let deploy = json!({ "id": "c1", "name": "exec_command", "args": { "cmd": "make deploy" } });
     let blocked = call("Friday", Hook::BeforeTool, deploy.clone()).await;
-    assert_eq!(blocked.error, None);
+    let blocked = blocked.unwrap();
     assert_eq!(
         blocked.value,
         json!({ "decision": "block", "reason": "No deploys on Friday." })
     );
     let allowed = call("Monday", Hook::BeforeTool, deploy).await;
-    assert_eq!(allowed.value, Value::Null);
+    assert_eq!(allowed.unwrap().value, Value::Null);
 
     let stop = call(
         "Monday",
@@ -148,13 +148,13 @@ async fn hooks_answer_as_the_plugin_says() {
     )
     .await;
     assert_eq!(
-        stop.value,
+        stop.unwrap().value,
         json!({ "decision": "continue", "message": "Say which tests you ran." })
     );
 
     let window =
         call("Friday", Hook::Tool("deploy_window".into()), json!({})).await;
-    assert_eq!(window.value, json!({ "ok": false }));
+    assert_eq!(window.unwrap().value, json!({ "ok": false }));
     let step = call(
         "Friday",
         Hook::Step("deploy_window".into()),
@@ -162,13 +162,13 @@ async fn hooks_answer_as_the_plugin_says() {
     )
     .await;
     assert_eq!(
-        step.value,
+        step.unwrap().value,
         json!({ "receipt": [{ "part": "stamp", "text": "wait", "tone": "warn" }] })
     );
 
     // A hook it does not have answers nothing.
     let none = call("Friday", Hook::RunEnd, json!({})).await;
-    assert_eq!((none.value, none.error), (Value::Null, None));
+    assert_eq!(none.unwrap().value, Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -187,7 +187,7 @@ async fn state_carries_from_hook_to_hook() {
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(outcome.error, None);
+        let outcome = outcome.unwrap();
         assert_eq!(outcome.logs, [format!("turn {turn}")]);
         ctx.state = outcome.state;
     }
@@ -202,7 +202,7 @@ async fn state_carries_from_hook_to_hook() {
         )
         .await;
     assert_eq!(
-        view.value,
+        view.unwrap().value,
         json!({ "status": { "text": "on", "detail": "3 turns" } })
     );
     let reset = loaded
@@ -214,7 +214,7 @@ async fn state_carries_from_hook_to_hook() {
             CancellationToken::new(),
         )
         .await;
-    assert_eq!(reset.state, json!({ "turns": 0 }));
+    assert_eq!(reset.unwrap().state, json!({ "turns": 0 }));
 }
 
 /// Answers `exec_command` with what it was asked; has `read` too, which the
@@ -252,7 +252,7 @@ async fn a_tool_reaches_only_what_it_uses() {
             CancellationToken::new(),
         )
         .await;
-    assert_eq!((ran.value, ran.error), (json!("ran \"ls\""), None));
+    assert_eq!(ran.unwrap().value, json!("ran \"ls\""));
     let sneaked = loaded
         .call(
             &Hook::Tool("sneak".into()),
@@ -262,11 +262,7 @@ async fn a_tool_reaches_only_what_it_uses() {
             CancellationToken::new(),
         )
         .await;
-    let error = sneaked
-        .error
-        .as_deref()
-        .unwrap_or_else(|| panic!("{sneaked:?}"));
-    // `read` is not in its `uses`: the command is refused.
+    let error = sneaked.unwrap_err();
     assert!(error.contains("does not use `read`"), "{error}");
     assert_eq!(*shell.0.lock().unwrap(), ["exec_command"]);
 }
@@ -275,7 +271,7 @@ async fn a_tool_reaches_only_what_it_uses() {
 /// runs past its limit says so. The loop is in a card, whose limit is
 /// 200 ms, so the test does not wait out a 2 s one.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failing_hook_says_why_and_keeps_the_state() {
+async fn hook_failures_report_the_plugin_error_or_deadline() {
     let plugin = r#"
 local heiko = require("heiko")
 return heiko.plugin { tools = {
@@ -294,8 +290,7 @@ return heiko.plugin { tools = {
 }
 "#;
     let loaded = load("broken", files("broken", plugin)).await.unwrap();
-    let mut ctx = context("Monday");
-    ctx.state = json!({ "kept": 1 });
+    let ctx = context("Monday");
     let failed = loaded
         .call(
             &Hook::TurnEnd,
@@ -306,13 +301,9 @@ return heiko.plugin { tools = {
         )
         .await;
     assert!(
-        failed
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("no luck")),
+        failed.as_ref().err().is_some_and(|e| e.contains("no luck")),
         "{failed:?}"
     );
-    assert_eq!(failed.state, json!({ "kept": 1 }));
     let looped = loaded
         .call(
             &Hook::Step("slow".into()),
@@ -322,11 +313,7 @@ return heiko.plugin { tools = {
             CancellationToken::new(),
         )
         .await;
-    assert_eq!(
-        looped.error.as_deref(),
-        Some("it ran past its 200 ms"),
-        "{looped:?}"
-    );
+    assert_eq!(looped.unwrap_err(), "it ran past its 200 ms");
 }
 
 /// The text a hook's input is passed as, in a Luau long string, reads
@@ -543,7 +530,7 @@ async fn every_ui_piece_reads_as_a_tree() {
             CancellationToken::new(),
         )
         .await;
-    assert_eq!(drawn.error, None);
+    let drawn = drawn.unwrap();
     let page = &drawn.value["page"];
     let node = heiko_ui_plugin::tree::Node::piece(page);
     let Some((heiko_ui_client::plan::Node::Stack { children, .. }, _)) =
@@ -583,7 +570,7 @@ async fn a_hook_is_given_its_input_whole() {
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(out.error, None);
+        let out = out.unwrap();
         assert_eq!(out.value, input);
     }
 }
@@ -655,7 +642,7 @@ async fn a_plugin_reaches_the_hosts_and_secrets_it_declares() {
         }
     };
     let answered = ping(format!("http://127.0.0.1:{port}/"), "token").await;
-    assert_eq!(answered.error, None);
+    let answered = answered.unwrap();
     assert_eq!(answered.value, json!("pong"));
     assert!(
         heard.lock().unwrap().contains("Bearer s3cr3t-value"),
@@ -666,17 +653,14 @@ async fn a_plugin_reaches_the_hosts_and_secrets_it_declares() {
     let elsewhere = ping("http://localhost:1/".into(), "token").await;
     assert!(
         elsewhere
-            .error
-            .as_deref()
+            .as_ref()
+            .err()
             .is_some_and(|e| e.contains("`localhost`")),
         "{elsewhere:?}"
     );
     let other = ping(format!("http://127.0.0.1:{port}/"), "github").await;
     assert!(
-        other
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("`github`")),
+        other.as_ref().err().is_some_and(|e| e.contains("`github`")),
         "{other:?}"
     );
 }
@@ -729,7 +713,7 @@ async fn a_command_runs_as_its_action() {
             CancellationToken::new(),
         )
         .await;
-    assert_eq!(out.error, None);
+    let out = out.unwrap();
     assert_eq!(out.state, json!({ "shipped": "1.2", "channel": "beta" }));
 }
 
@@ -813,7 +797,7 @@ return heiko.plugin { uses = { decide = USES },
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(out.error, None);
+        let out = out.unwrap();
         assert_eq!(out.value, want, "uses.decide = {uses}");
     }
 }
