@@ -1446,7 +1446,7 @@ impl RuneShellState {
     }
 
     /// Project-scoped plugin items waiting in `points::INBOX`.
-    pub fn plugin_inbox_items(
+    pub(crate) fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
         let at = heiko_ui_plugin::points::AtProject::new(self.active_owner());
@@ -1463,7 +1463,36 @@ impl RuneShellState {
                     .map(|proposal| (plugin, proposal.into())),
             );
         }
-        items
+
+        // A provider and id must identify one answer. A collision retires
+        // both rows, including any preview still open on the old route.
+        let mut first = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        for (index, (provider, item)) in items.iter().enumerate() {
+            if let Some(previous) = first.insert((*provider, &item.id), index) {
+                ambiguous.extend([index, previous]);
+            }
+        }
+        self.with_workspace(|ws| {
+            items
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, (provider, mut item))| {
+                    if ambiguous.contains(&index) {
+                        return None;
+                    }
+                    if let Some(id) = &item.run {
+                        match ws.synced.runs.iter().find(|run| &run.id == id) {
+                            Some(run) if ws.run_in_active_project(run) => {}
+                            // An issue can outlive its proposing session.
+                            None if item.issue.is_some() => item.run = None,
+                            _ => return None,
+                        }
+                    }
+                    Some((provider, item))
+                })
+                .collect()
+        })
     }
 
     /// Records a resolved Inbox item (e.g. after clicking a plugin approval)

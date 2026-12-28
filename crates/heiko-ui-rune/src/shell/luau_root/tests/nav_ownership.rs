@@ -227,3 +227,75 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     let ui = sent(&phone, (390.0, 844.0));
     assert_eq!(row_statuses(&ui["phone_list"]["page"]["rows"]), expected);
 }
+
+#[test]
+fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
+    use heiko_ui_plugin::{
+        Declaration,
+        Manifest,
+        Registry,
+        UiPlugin,
+        points::{AtProject, INBOX},
+    };
+    use serde_json::json;
+
+    struct Notices(&'static str);
+    impl UiPlugin for Notices {
+        type State = ();
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn declaration(&self) -> Declaration {
+            Declaration::default()
+        }
+        fn manifest(&self) -> Manifest<Self> {
+            let by = self.0;
+            Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
+                let mut notices =
+                    vec![json!({"id":"local","title":by,"run":"run-a"})];
+                if by == "a" {
+                    notices.extend([
+                        json!({"id":"duplicate","title":"one"}),
+                        json!({"id":"duplicate","title":"two"}),
+                        json!({"id":"proposal","issue":"is-2","run":"missing"}),
+                        json!({"id":"peer","run":"run-b"}),
+                    ]);
+                }
+                notices
+                    .into_iter()
+                    .map(|item| serde_json::from_value(item).unwrap())
+                    .collect()
+            })
+        }
+    }
+    heiko_ui_state::plugins::install_if_unset(|| {
+        Registry::new().with(Notices("a")).with(Notices("b"))
+    });
+    let mut state = workspace(1280.);
+    let items = state.plugin_inbox_items();
+    assert_eq!(
+        items
+            .iter()
+            .map(|(by, item)| (
+                *by,
+                item.id.as_str(),
+                item.run.as_ref().map(|id| id.0.as_ref())
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("a", "local", Some("run-a")),
+            ("a", "proposal", None),
+            ("b", "local", Some("run-a")),
+        ]
+    );
+    assert_eq!(state.attention_count(), 3);
+    state.apply(crate::state::ShellAction::SelectInboxItem(
+        crate::state::inbox_plugin_resolution_id("a", "duplicate"),
+    ));
+    let data = sent(&state, (1280., 820.));
+    assert_eq!(data["inbox_list"]["waiting"], 3);
+    assert!(data["inbox_preview"].is_null());
+}

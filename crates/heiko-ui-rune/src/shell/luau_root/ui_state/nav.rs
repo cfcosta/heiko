@@ -742,21 +742,9 @@ fn capture_inbox_list(
         })?;
     let project = project.to_string();
     let plugins = state.plugin_inbox_items();
-    let (mut seen, mut ambiguous) = (BTreeSet::new(), BTreeSet::new());
-    for (owner, entry) in &plugins {
-        if !seen.insert((*owner, entry.id.as_str())) {
-            ambiguous.insert((*owner, entry.id.as_str()));
-        }
-    }
     let resolved = state.done_inbox_entries_with(&plugins);
     let wait = state.waiting_inbox_runs();
-    let visible_plugins = plugins
-        .iter()
-        .filter(|(owner, entry)| {
-            *owner != "heiko-direnv"
-                && !ambiguous.contains(&(*owner, entry.id.as_str()))
-        })
-        .count();
+    let visible_plugins = plugins.len();
 
     let selected = if compact && item.is_none() {
         None

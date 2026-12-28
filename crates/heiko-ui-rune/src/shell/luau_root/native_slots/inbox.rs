@@ -1,7 +1,5 @@
 //! Native plugin-row and preview slots backing the Inbox list and preview pane.
 
-use std::collections::BTreeSet;
-
 use heiko_agent::tool::RunId;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
@@ -73,22 +71,7 @@ impl InboxList {
         let plugin_rows = if done {
             Vec::new()
         } else {
-            let plugins = state.plugin_inbox_items();
-            let mut seen_plugin_ids = BTreeSet::new();
-            let mut ambiguous = BTreeSet::new();
-            for (owner, item) in &plugins {
-                if !seen_plugin_ids.insert((*owner, item.id.as_str())) {
-                    ambiguous.insert((*owner, item.id.as_str()));
-                }
-            }
-            plugins
-                .iter()
-                .filter(|(owner, item)| {
-                    *owner != "heiko-direnv"
-                        && !ambiguous.contains(&(*owner, item.id.as_str()))
-                })
-                .cloned()
-                .collect()
+            state.plugin_inbox_items()
         };
         let has_run_rows = !done
             && state.with_workspace(|ws| {
