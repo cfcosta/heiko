@@ -263,18 +263,23 @@ impl Say {
 }
 
 impl Reply {
-    fn finish(
-        self,
-        run: &RunId,
-        out: &OutTx,
-        result: anyhow::Result<Delivery>,
-    ) {
+    fn queued(self, run: RunId, text: String, out: &OutTx) {
+        match self {
+            Self::Interface(Some(request)) => {
+                send_update(out, HostUpdate::Steered { run, text, request })
+            }
+            Self::Interface(None) => {}
+            Self::Plugin(tx) => {
+                let _ = tx.send(Ok(()));
+            }
+        }
+    }
+
+    fn finish(self, run: &RunId, out: &OutTx, result: anyhow::Result<()>) {
         match self {
             Self::Plugin(tx) => {
-                let _ = tx.send(result.map(|_| ()));
+                let _ = tx.send(result);
             }
-            // A live steer has a separate acknowledgement when read.
-            Self::Interface(_) if matches!(result, Ok(Delivery::Steered)) => {}
             Self::Interface(Some(request)) => send_update(
                 out,
                 HostUpdate::SayFinished {
@@ -308,9 +313,30 @@ fn submit(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
     let next = {
         let mut table = host.run_table();
         let entry = table.entry(&run);
-        entry
-            .follow_up
-            .begin_or_queue(entry.turn.steerable().is_some(), say)
+        if entry
+            .publication
+            .as_ref()
+            .is_some_and(|p| p.ending().is_some())
+        {
+            say.reply.finish(
+                &run,
+                out,
+                Err(anyhow::anyhow!("This change is closed. Start a new run.")),
+            );
+            return;
+        }
+        // The steering channel and the receipt channel are unbounded.
+        // Admit the message and send its receipt before the active turn
+        // can return its unread inputs or accept a later message.
+        if entry.follow_up.is_direct()
+            && let Some(control) = entry.turn.admit(&say.prompt)
+        {
+            let text = say.prompt.text.clone();
+            control.steer(say.prompt);
+            say.reply.queued(run, text, out);
+            return;
+        }
+        entry.follow_up.begin_or_queue(say)
     };
     if let Some(say) = next {
         deliver(host, run, say, out);
@@ -324,29 +350,9 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
         reply,
     } = say;
     let job_run = run.clone();
-    let sender = out.clone();
     let job = host.job();
-    let delivery = host.spawn(async move |host| {
-        let where_to = host.steer(&job_run, prompt.clone()).await?;
-        match where_to {
-            Delivery::Steered => {
-                if let Some(request) = prompt.request {
-                    send_update(
-                        &sender,
-                        HostUpdate::Steered {
-                            run: job_run,
-                            text: prompt.text,
-                            request,
-                        },
-                    );
-                }
-            }
-            Delivery::GoOn => {
-                host.resume(&job_run, prompt, &model).await?;
-            }
-        }
-        Ok::<_, anyhow::Error>(where_to)
-    });
+    let delivery = host
+        .spawn(async move |host| host.resume(&job_run, prompt, &model).await);
     let receiver = host.clone();
     let out = out.clone();
     host.runtime.spawn(async move {
@@ -421,7 +427,7 @@ fn wake(
         .run_table()
         .entry(&run)
         .completions
-        .begin_or_queue(false, result)
+        .begin_or_queue(result)
     else {
         return;
     };
@@ -1310,6 +1316,50 @@ mod tests {
     }
 
     #[test]
+    fn a_live_burst_belongs_to_the_turn_that_received_it() {
+        use heiko_agent::agent::Agent;
+        use heiko_testing::scripted::ScriptedModel;
+        use heiko_ui_state::RequestId;
+
+        let (_dir, host) = test_host();
+        let (out, mut rx) = out_channel(&host);
+        block_on(&host, async {
+            let agent = Agent::new(ScriptedModel::new().turn(|t| t.text("ok")));
+            let turn = agent.start("first", &host.store);
+            let run = turn.id();
+            host.run_table().entry(&run).turn.start(7, turn.control());
+            host.run_table().entry(&run).turn.stored(7);
+            let expected = [RequestId::fresh(), RequestId::fresh()];
+            for request in expected {
+                let mut prompt = Prompt::new("same words");
+                prompt.request = Some(request);
+                submit(
+                    &host,
+                    run.clone(),
+                    Say::client(prompt, ModelChoice::default()),
+                    &out,
+                );
+            }
+            // End the turn before letting any background job run. Neither
+            // message may jump ahead of its peer or escape cancellation.
+            let unread = host.run_table().entry(&run).turn.end(7);
+            assert_eq!(
+                unread.into_iter().map(|p| p.request).collect::<Vec<_>>(),
+                expected.map(Some)
+            );
+            for request in expected {
+                assert!(
+                    matches!(rx.try_recv().unwrap().0, HostOut::Update(HostUpdate::Steered{
+                    run:to,request:id,..
+                }) if to==run && id==request)
+                );
+            }
+            turn.cancel();
+            let _ = turn.outcome().await;
+        });
+    }
+
+    #[test]
     fn a_finishing_session_does_not_block_another_sessions_tool_result() {
         use heiko_agent::agent::Agent;
         use heiko_testing::scripted::ScriptedModel;
@@ -1337,6 +1387,7 @@ mod tests {
                 let mut table = host.run_table();
                 let turn = &mut table.entry(&busy).turn;
                 turn.start(7, control);
+                turn.stored(7);
                 turn.end(7);
             }
             let finished = |call: &str, text| Wake {

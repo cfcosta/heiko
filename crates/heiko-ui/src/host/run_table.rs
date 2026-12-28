@@ -27,16 +27,13 @@ pub(super) enum RunFollowUp<T> {
 }
 
 impl<T> RunFollowUp<T> {
-    pub(super) fn begin_or_queue(
-        &mut self,
-        running: bool,
-        item: T,
-    ) -> Option<T> {
+    pub(super) fn is_direct(&self) -> bool {
+        matches!(self, Self::Direct)
+    }
+    pub(super) fn begin_or_queue(&mut self, item: T) -> Option<T> {
         match self {
             Self::Direct => {
-                if !running {
-                    *self = Self::Serial(VecDeque::new());
-                }
+                *self = Self::Serial(VecDeque::new());
                 Some(item)
             }
             Self::Serial(queue) => {
@@ -197,19 +194,15 @@ mod tests {
     impl FollowUpModel {
         #[rule(weight = 4)]
         fn begin_or_queue(&mut self, tc: TestCase) {
-            let is_running = tc.draw(gs::booleans());
             let n = tc.draw(gs::integers::<u8>().max_value(20));
             let text = format!("say-{n}");
-            let proceeded =
-                self.machine.begin_or_queue(is_running, text.clone());
+            let proceeded = self.machine.begin_or_queue(text.clone());
             if self.starting || !self.queue.is_empty() {
                 assert!(proceeded.is_none());
                 self.queue.push_back(text);
             } else {
                 assert_eq!(proceeded.as_ref(), Some(&text));
-                if !is_running {
-                    self.starting = true;
-                }
+                self.starting = true;
             }
             self.check();
         }

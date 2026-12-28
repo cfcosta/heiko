@@ -1128,7 +1128,7 @@ impl Host {
         if let Some(issue) = &issue {
             self.ensure_issue_in(&target.origin().owner, issue).await?;
         }
-        self.keep_uploads(&prompt.images).await;
+        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let session = NewSession::reserve();
         let built = self
@@ -1180,7 +1180,7 @@ impl Host {
         choice: &ModelChoice,
         actor: Option<heiko_ui_plugin::agents::Actor>,
     ) -> anyhow::Result<()> {
-        self.keep_uploads(&prompt.images).await;
+        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let _claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
         let mut target = self.reopen(&record.origin)?;
@@ -1354,6 +1354,7 @@ impl Host {
         let pushes = self.pushes.clone();
         let run_table = self.run_table.clone();
         let settled = self.settled.clone();
+        let uploads = self.uploads_dir();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
         self.runtime.spawn(async move {
             let id = run.id();
@@ -1362,6 +1363,7 @@ impl Host {
                 {
                     let mut table = run_table.lock().expect("not poisoned");
                     let entry = table.entry(&id);
+                    entry.turn.stored(turn);
                     entry.session = Some(session);
                     entry.follow_up.finish_starting();
                 }
@@ -1410,6 +1412,7 @@ impl Host {
                             break;
                         }
                         if !images.is_empty() {
+                            uploads::keep_uploads(&uploads, &images).await;
                             let _ = events.send(SessionEvent::Pictures(
                                 id.clone(),
                                 images.iter().map(Picture::of).collect(),
@@ -1473,28 +1476,6 @@ impl Host {
             settled.notify_waiters();
         });
         (id, Started(on_stored))
-    }
-
-    /// Deliver to a live turn or tell the caller to resume the session.
-    pub async fn steer(
-        &self,
-        run: &RunId,
-        prompt: impl Into<Prompt>,
-    ) -> anyhow::Result<Delivery> {
-        let prompt = prompt.into();
-        self.refuse_ended(run).await?;
-        // A run whose end went by reads nothing more.
-        self.settle(run).await;
-        self.keep_uploads(&prompt.images).await;
-        let mut table = self.run_table();
-        let Some(entry) = table.get_mut(run) else {
-            return Ok(Delivery::GoOn);
-        };
-        let Some(control) = entry.turn.admit(&prompt) else {
-            return Ok(Delivery::GoOn);
-        };
-        control.steer(prompt);
-        Ok(Delivery::Steered)
     }
 
     /// The model `run` last ran on.
@@ -1646,15 +1627,6 @@ impl Started {
             .await?
             .map_err(|why| anyhow::anyhow!("The chat did not start: {why}"))
     }
-}
-
-/// Where a message to a run went ([`Host::steer`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Delivery {
-    /// The run is going: it reads the message before its next turn.
-    Steered,
-    /// The run stopped: it goes on with the message ([`Host::resume`]).
-    GoOn,
 }
 
 /// A job the host is doing, counted by [`Host::busy`] until dropped.

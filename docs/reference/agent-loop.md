@@ -178,6 +178,12 @@ one prompt after the current tool batch, or at once if no batch is
 running. It stores the input before emitting `Steered`. A closed turn
 returns unread prompts to the front of its session queue in order.
 
+The host opens the steering channel after the first stored message.
+It queues each live input and its acknowledgement together. The client
+uses the same request ID to distinguish that acknowledgement from the
+later read receipt, even if several messages have identical text.
+Starting a new turn still happens asynchronously per session.
+
 The inference role for a person, a Heiko report, a background result
 and a plugin continuation is `user`. The transcript stores the source
 with the input. The interface displays a background result on the tool

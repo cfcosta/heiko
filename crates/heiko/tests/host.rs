@@ -16,7 +16,7 @@ use heiko_cli_agent::process::CliSearchPath;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
-    host::{Delivery, Host, HostConfig},
+    host::{Host, HostConfig},
 };
 use heiko_ui_plugin::RepoId;
 use heiko_ui_state::{
@@ -319,42 +319,68 @@ fn images_go_to_the_model_and_come_back_by_reference() {
 /// and all, as the run reads it.
 #[test]
 fn a_steered_message_goes_with_its_images() {
-    use heiko_agent::agent::Prompt;
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::{RequestId, WorkspaceEvent, update::HostUpdate};
     let llm = ScriptedModel::new()
         .turn(|t| t.text("Looking.").delay(Duration::from_millis(300)))
         .turn(|t| t.text("Seen."));
-    let (host, mut events) = host(llm.clone());
+    let (host, events) = host(llm.clone());
     let view = host
         .block_on(host.start("look at the logs", &ModelChoice::default(), REPO))
         .unwrap();
+    host.take_unshown(&view.id);
     let shot = png(7);
-    let delivery = host
-        .block_on(host.steer(
-            &view.id,
-            Prompt::new("this one").images(vec![shot.clone()]),
-        ))
-        .unwrap();
-    assert!(matches!(delivery, Delivery::Steered));
+    let request = RequestId::fresh();
+    let (host, mut channels) = host.drive(events);
+    channels.events_tx.send(WorkspaceEvent::Say {
+        run: view.id.clone(),
+        text: "this one".into(),
+        images: vec![shot.clone()],
+        request,
+        model: ModelChoice::default(),
+        class_a: None,
+    });
     let pictures = host.block_on(async {
-        use heiko_ui::host::SessionEvent;
         tokio::time::timeout(Duration::from_secs(5), async {
+            let mut queued = false;
             let mut read = false;
             loop {
-                match events.recv().await.expect("host disconnected") {
-                    SessionEvent::Run(RunEvent::Steered {
-                        run, text, ..
+                match channels
+                    .updates_rx
+                    .recv()
+                    .await
+                    .expect("host disconnected")
+                    .0
+                {
+                    HostOut::Update(HostUpdate::Steered {
+                        run,
+                        request: id,
+                        ..
                     }) if run == view.id => {
+                        assert_eq!(id, request);
+                        queued = true;
+                    }
+                    HostOut::Streamed(RunEvent::Steered {
+                        run,
+                        text,
+                        request: id,
+                        ..
+                    }) if run == view.id => {
+                        assert!(queued);
+                        assert_eq!(id, Some(request));
                         assert_eq!(text, "this one");
                         read = true;
                     }
-                    SessionEvent::Pictures(run, pictures) if run == view.id => {
+                    HostOut::Update(HostUpdate::Pictures { run, pictures })
+                        if run == view.id =>
+                    {
                         assert!(
                             read,
                             "images must follow the matching message"
                         );
                         break pictures;
                     }
-                    SessionEvent::Run(RunEvent::RunEnd { .. }) => {
+                    HostOut::Streamed(RunEvent::RunEnd { .. }) => {
                         panic!("run ended without sending the picture")
                     }
                     _ => {}

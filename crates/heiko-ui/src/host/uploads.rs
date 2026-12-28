@@ -25,25 +25,6 @@ impl Host {
             .map_or_else(|| PathBuf::from("uploads"), |dir| dir.join("uploads"))
     }
 
-    /// Keeps `images`, sent to a run, for interfaces to draw. A failure
-    /// is said and the message goes on: the run's messages hold them.
-    pub(crate) async fn keep_uploads(&self, images: &[ImageContent]) {
-        if images.is_empty() {
-            return;
-        }
-        let dir = self.uploads_dir();
-        let images: Vec<(String, Vec<u8>)> = images
-            .iter()
-            .filter_map(|image| {
-                let bytes = STANDARD.decode(&image.data).ok()?;
-                Some((Picture::of(image).key, bytes))
-            })
-            .collect();
-        if let Err(error) = keep(&dir, &images).await {
-            eprintln!("heiko-ui: cannot keep an image: {error}");
-        }
-    }
-
     /// The raw image bytes of `picture`, which the person sent `run`: kept,
     /// or found again in the run's messages.
     pub async fn picture(
@@ -82,8 +63,29 @@ impl Host {
             })
             .ok_or_else(|| anyhow::anyhow!("the run has no such image"))?;
         let bytes = STANDARD.decode(&image.data)?;
-        self.keep_uploads(std::slice::from_ref(&image)).await;
+        keep_uploads(&self.uploads_dir(), std::slice::from_ref(&image)).await;
         Ok(bytes)
+    }
+}
+
+/// Cache pictures after the run has accepted them. Transcripts also
+/// retain the bytes, so a cache write failure is recoverable.
+pub(super) async fn keep_uploads(
+    dir: &std::path::Path,
+    images: &[ImageContent],
+) {
+    if images.is_empty() {
+        return;
+    }
+    let images: Vec<(String, Vec<u8>)> = images
+        .iter()
+        .filter_map(|image| {
+            let bytes = STANDARD.decode(&image.data).ok()?;
+            Some((Picture::of(image).key, bytes))
+        })
+        .collect();
+    if let Err(error) = keep(dir, &images).await {
+        eprintln!("heiko-ui: cannot keep an image: {error}");
     }
 }
 

@@ -16,6 +16,7 @@ pub(super) fn number() -> u64 {
 }
 
 pub(super) enum Phase {
+    Starting,
     Running(VecDeque<Prompt>),
     Finishing,
 }
@@ -55,12 +56,23 @@ impl<C> Turn<C> {
         *self = Self::Active {
             id,
             control,
-            phase: Phase::Running(VecDeque::new()),
+            phase: Phase::Starting,
         };
     }
 
     /// Read receipts and terminal events arrive in the same order as the
     /// control channel. A late event cannot consume input from a newer turn.
+    /// A control exists for cancellation during the first write. Only the
+    /// stored turn can accept input, even if the same chat was open earlier.
+    pub(super) fn stored(&mut self, turn: u64) {
+        if let Self::Active { id, phase, .. } = self
+            && *id == turn
+            && matches!(phase, Phase::Starting)
+        {
+            *phase = Phase::Running(VecDeque::new());
+        }
+    }
+
     pub(super) fn read(&mut self, turn: u64) -> Option<Prompt> {
         match self {
             Self::Active {
@@ -109,6 +121,7 @@ impl<C> Turn<C> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn steerable(&self) -> Option<&C> {
         match self {
             Self::Active {
@@ -198,6 +211,7 @@ mod tests {
             }
             let turn = self.number();
             self.turn.start(turn, turn);
+            self.turn.stored(turn);
             self.claim = None;
             self.going = Some((turn, false));
         }
@@ -258,9 +272,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_start_never_accepts_an_input() {
+        let mut turn = Turn::default();
+        let prompt = Prompt::new("hello");
+        turn.start(1, "first");
+        assert_eq!(turn.control(), Some(&"first"));
+        assert!(turn.admit(&prompt).is_none());
+        turn.finish(1);
+        turn.start(2, "second");
+        turn.stored(1);
+        assert!(turn.admit(&prompt).is_none());
+        turn.stored(2);
+        assert_eq!(turn.admit(&prompt), Some(&"second"));
+        turn.stored(2);
+        assert_eq!(turn.end(2).len(), 1);
+    }
+
+    #[test]
     fn a_turn_returns_only_the_inputs_it_never_read() {
         let mut turn = Turn::default();
         turn.start(1, "first");
+        turn.stored(1);
         let human = Prompt::new("same");
         let wake = Prompt::background("same");
         let mut next = Prompt::new("same");
@@ -274,6 +306,7 @@ mod tests {
         assert!(turn.end(1).is_empty());
         turn.finish(1);
         turn.start(2, "second");
+        turn.stored(2);
         turn.admit(&human).unwrap();
         assert!(turn.read(1).is_none());
         assert!(turn.end(1).is_empty());
@@ -287,6 +320,7 @@ mod tests {
         let mut turn = Turn::default();
         assert!(turn.claim(1));
         turn.start(2, "first");
+        turn.stored(2);
         turn.end(2);
         assert!(turn.is_ending());
         // Its `RunEnd` went by; before its teardown, a resume starts the
@@ -294,6 +328,7 @@ mod tests {
         turn.finish(2);
         assert!(turn.claim(3));
         turn.start(4, "second");
+        turn.stored(4);
         turn.end(2);
         turn.finish(2);
         assert_eq!(turn.control().copied(), Some("second"));
