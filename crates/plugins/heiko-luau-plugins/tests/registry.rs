@@ -1159,14 +1159,13 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     );
     assert_eq!(elsewhere.0["greet"]["nav"]["detail"], "0 items");
 
-    let params = std::collections::BTreeMap::from([
-        ("entry".to_owned(), "greet".to_owned()),
-        ("project".to_owned(), "personal".to_owned()),
-    ]);
+    let scope =
+        heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::OwnerId::Personal);
     let page = block_on_io(registry.page(
         "greet",
         "list",
-        &params,
+        scope,
+        &Default::default(),
         false,
         &Default::default(),
     ));
@@ -1176,23 +1175,24 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let keyed = block_on_io(registry.page(
         "greet",
         "list",
-        &params,
+        scope,
+        &Default::default(),
         true,
         &Default::default(),
     ));
     assert!(keyed["tree"].to_string().contains("keyed"), "{keyed}");
     // Its buttons act in the project the page shows.
     assert!(tree.contains("luau-project/greet/drop"), "{tree}");
-    // The old param names no project: the page is the app's, on the
-    // app's store, which holds none of the project's items.
-    let old = std::collections::BTreeMap::from([
-        ("entry".to_owned(), "greet".to_owned()),
-        ("repo".to_owned(), "personal".to_owned()),
-    ]);
+    // Page data cannot turn an application fetch into a personal one.
+    let params = serde_json::from_value(
+        serde_json::json!({"project":"personal","scope":"personal"}),
+    )
+    .unwrap();
     let app = block_on_io(registry.page(
         "greet",
         "list",
-        &old,
+        heiko_ui_plugin::Scope::App,
+        &params,
         false,
         &Default::default(),
     ))["tree"]
@@ -1310,16 +1310,19 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), APP_PAGES, None);
-    let params = std::collections::BTreeMap::from([
-        ("entry".to_owned(), "greet".to_owned()),
-        ("page".to_owned(), "notes".to_owned()),
-    ]);
+    let params = Default::default();
     let drafts = std::collections::BTreeMap::from([(
         "search".to_owned(),
         "milk".to_owned(),
     )]);
-    let page =
-        block_on_io(registry.page("greet", "notes", &params, false, &drafts));
+    let page = block_on_io(registry.page(
+        "greet",
+        "notes",
+        heiko_ui_plugin::Scope::App,
+        &params,
+        false,
+        &drafts,
+    ));
     let tree = page["tree"].to_string();
     assert!(tree.contains("project nil/nil"), "{tree}");
     assert!(tree.contains("named nil"), "{tree}");
@@ -1331,20 +1334,16 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     assert!(tree.contains("luau-app/greet/tick"), "{tree}");
 
     for invalid in ["", "shop", "personal "] {
-        let mut bad = params.clone();
-        bad.insert("project".into(), invalid.into());
-        let page =
-            block_on_io(registry.page("greet", "notes", &bad, false, &drafts));
-        let tree = page["tree"].to_string();
-        assert!(tree.contains("Its page failed: invalid owner"), "{tree}");
+        let request = serde_json::json!({"act":"page","plugin":"greet","page":"notes","scope":{"owner":invalid},"params":{}});
+        assert!(
+            serde_json::from_value::<heiko_luau_plugins::Act>(request).is_err()
+        );
     }
-
-    let mut of_shop = params.clone();
-    of_shop.insert("project".into(), "personal".into());
     let shop = block_on_io(registry.page(
         "greet",
         "notes",
-        &of_shop,
+        heiko_ui_plugin::OwnerId::Personal.into(),
+        &params,
         false,
         &Default::default(),
     ));

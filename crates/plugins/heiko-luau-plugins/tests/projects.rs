@@ -781,7 +781,8 @@ t.case("a fake run takes one optional checkout", function()
   t.equal(seen.run.checkout, { id = "r-docs", name = "docs" })
   t.equal(seen.project, { id = "p-1", name = "Acme" })
   t.equal(run:page("seen").params.project, "p-1")
-  t.equal(run:page("seen", { project = "p-9" }).params.project, "p-9")
+  t.equal(run:page("seen", { project = "p-9" }).params.project, "p-1")
+  t.equal(run:app_page_of("seen", { project = "p-9" }).params.project, nil)
   t.equal(run.stores["p-1"], run.store)
   t.equal(run.stores.test, nil, "the run's store is under its project's id")
   -- A job reaches each project's store by id.
@@ -932,15 +933,11 @@ return heiko.plugin({
         ))
         .unwrap();
         assert_eq!(action, format);
-        let params = [(
-            heiko_luau_plugins::ui::PROJECT_PARAM.into(),
-            owner.to_string(),
-        )]
-        .into();
         let page = block_on_io(registry.page(
             "report",
             "report",
-            &params,
+            owner.into(),
+            &Default::default(),
             false,
             &Default::default(),
         ));

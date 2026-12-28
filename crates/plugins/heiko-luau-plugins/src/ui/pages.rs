@@ -1,14 +1,16 @@
-//! Legacy `PAGE_PARAM` routing adapter and Luau-drawn app/project pages.
-
+//! Routing data is fixed before a package receives any page inputs.
 use std::collections::BTreeMap;
 
 use heiko_ui_plugin::{
     ENTRY,
     Link,
+    Scope,
     ViewCx,
+    client_surface::canonical_digest,
     tree::{Node, draft_key},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use super::{
     LuauPluginsUi,
@@ -17,94 +19,72 @@ use super::{
 };
 use crate::Act;
 
-/// Legacy `PAGE_PARAM` routing adapter and Luau-drawn app/project pages.
+/// Package-specific fields. Routing and editor state come from the host.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "BTreeMap<String,String>")]
+pub struct PageParams(BTreeMap<String, String>);
+
+impl From<BTreeMap<String, String>> for PageParams {
+    fn from(mut fields: BTreeMap<String, String>) -> Self {
+        fields.retain(|key, _| {
+            !matches!(
+                key.as_str(),
+                ENTRY
+                    | PAGE_PARAM
+                    | PROJECT_PARAM
+                    | heiko_ui_plugin::SCOPE
+                    | "drafts"
+            )
+        });
+        Self(fields)
+    }
+}
+
+impl PageParams {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+}
+
 pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
-    if let (Some(entry), Some(page)) = (
-        view.entry().map(str::to_owned),
-        view.params.get(PAGE_PARAM).cloned(),
-    ) {
-        return match view.params.get(PROJECT_PARAM) {
-            Some(project) => match project.parse() {
-                Ok(owner) => owner_page(&entry, &page, owner, view),
-                Err(_) => Node::empty(),
-            },
-            None => app_page(&entry, &page, view),
-        };
-    }
-    if let Some(entry) = view.entry()
-        && let Some(page) = view
-            .data
-            .plugins
-            .iter()
-            .find(|plugin| plugin.name == entry)
-            .and_then(|plugin| plugin.app())
-            .and_then(|app| app.page.as_ref())
-    {
-        return embed_as(page, entry, LUAU_APP);
-    }
-    Node::empty()
-}
-
-fn fetched_page(
-    prefix: &str,
-    plugin: &str,
-    page: &str,
-    kept: String,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) -> Node {
-    let params = view.params.clone();
-    // Whether a decider key is saved, as the page's `ctx.run.decide`.
-    let decide = heiko_decide::keyed(view);
-    let drafts = page_drafts(plugin, view);
-    Node::Fetched {
-        key: format!(
-            "{prefix}/{plugin}/{}/{kept}/{decide}/{}",
-            json!(params),
-            json!(drafts)
-        ),
-        fetch: json!(Act::Page {
-            plugin: plugin.to_owned(),
-            page: page.to_owned(),
-            params,
-            decide,
-            drafts,
-        }),
-    }
-}
-
-/// `plugin`'s page `page` of the project with the id `project`, drawn
-/// by its host half: fetched again whenever what it keeps of the project
-/// changes.
-fn owner_page(
-    plugin: &str,
-    page: &str,
-    owner: heiko_ui_plugin::OwnerId,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) -> Node {
-    let kept = view
-        .owner_data(owner)
-        .and_then(|values| values.0.get(plugin))
-        .map(Value::to_string)
-        .unwrap_or_default();
-    fetched_page("luau-project-page", plugin, page, kept, view)
-}
-
-/// `plugin`'s page `page` of the app (ADR 0050, gap L), drawn by its host
-/// half: fetched again whenever what its `app` keeps changes.
-fn app_page(
-    plugin: &str,
-    page: &str,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) -> Node {
-    let kept = view
+    let Some(entry) = view.entry() else {
+        return Node::empty();
+    };
+    let app = view
         .data
         .plugins
         .iter()
-        .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.app())
-        .map(|app| app.value.to_string())
-        .unwrap_or_default();
-    fetched_page("luau-app-page", plugin, page, kept, view)
+        .find(|p| p.name == entry)
+        .and_then(|p| p.app());
+    let Some(page) = view.params.get(PAGE_PARAM) else {
+        return app
+            .and_then(|app| app.page.as_ref())
+            .map_or_else(Node::empty, |tree| embed_as(tree, entry, LUAU_APP));
+    };
+    let (scope, kept) = match view.params.get(PROJECT_PARAM) {
+        Some(raw) => {
+            let Ok(owner) = raw.parse() else {
+                return Node::empty();
+            };
+            (
+                Scope::Owner(owner),
+                view.owner_data(owner).and_then(|v| v.0.get(entry)),
+            )
+        }
+        None => (Scope::App, app.map(|app| &app.value)),
+    };
+    let fetch = json!(Act::Page {
+        plugin: entry.to_owned(),
+        page: page.clone(),
+        scope,
+        params: view.params.clone().into(),
+        decide: heiko_decide::keyed(view),
+        drafts: page_drafts(entry, view),
+    });
+    Node::Fetched {
+        key: canonical_digest((&fetch, kept)),
+        fetch,
+    }
 }
 
 /// What the inputs `plugin`'s `drafts` names hold, by id: its pages are
@@ -159,19 +139,14 @@ pub(super) fn page_link(
     plugin: &str,
     page: &str,
     owner: Option<&str>,
-    mut params: BTreeMap<String, String>,
+    params: BTreeMap<String, String>,
 ) -> Link {
-    params.retain(|key, _| {
-        !matches!(
-            key.as_str(),
-            ENTRY | PAGE_PARAM | PROJECT_PARAM | heiko_ui_plugin::SCOPE
-        )
-    });
+    let mut params = PageParams::from(params);
     let mut link = entry_link(plugin).param(PAGE_PARAM, page);
     if let Some(owner) = owner {
         link = link.param(PROJECT_PARAM, owner);
     }
-    link.params.append(&mut params);
+    link.params.append(&mut params.0);
     link
 }
 

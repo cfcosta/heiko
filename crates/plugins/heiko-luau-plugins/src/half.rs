@@ -552,12 +552,14 @@ impl HostHalf for LuauPluginsHost {
             Act::Page {
                 plugin,
                 page,
+                scope,
                 params,
                 decide,
                 drafts,
             } => {
                 return Ok(Some(
-                    host.page(&plugin, &page, &params, decide, &drafts).await,
+                    host.page(&plugin, &page, scope, &params, decide, &drafts)
+                        .await,
                 ));
             }
             Act::PageAction {

@@ -1274,7 +1274,8 @@ pub enum Act {
     Page {
         plugin: String,
         page: String,
-        params: BTreeMap<String, String>,
+        scope: Scope,
+        params: ui::PageParams,
         /// Whether a decider key is saved, as the interface sees it.
         #[serde(default)]
         decide: bool,

@@ -461,13 +461,15 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
         Act::Page {
             plugin: luau,
             page,
+            scope,
             params,
             ..
         } if luau == names::MEMORY => {
             let demo = memory();
-            let (prefix, embed_proj) = match params.get("project") {
-                Some(repo) => (repo.as_str(), Some(repo.as_str())),
-                None if page == "notes" => ("you", None),
+            let project = scope.owner().map(|id| id.to_string());
+            let prefix = match project.as_deref() {
+                Some(id) => id,
+                None if page == "notes" => "you",
                 None => return None,
             };
             let tree = params
@@ -478,18 +480,18 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             if tree.is_null() {
                 return None;
             }
-            match embed_proj {
+            match project.as_deref() {
                 Some(repo) => ui::embed_project(tree, &luau, repo),
                 None => ui::embed_app(tree, &luau),
             }
         }
         Act::Page {
             plugin: luau,
-            params,
+            scope: heiko_ui_plugin::Scope::Owner(owner),
             ..
         } if luau == names::ISSUES || luau == names::SUGGESTIONS => {
             let demo = crate::luau_fixture(&luau, "demo");
-            let repo = params.get("project").map_or("personal", String::as_str);
+            let repo = &owner.to_string();
             let tree = &demo["pages"][repo];
             if tree.is_null() {
                 return None;
@@ -498,15 +500,12 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
         }
         Act::Page {
             plugin: luau,
-            params,
+            scope:
+                heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
             ..
         } if luau == names::OUTPUTS => {
-            let repo = params.get("project").map_or("personal", String::as_str);
-            if repo != "personal" {
-                return None;
-            }
             let page = crate::luau_fixture(&luau, "page");
-            ui::embed_project(&page["page"], &luau, repo)
+            ui::embed_project(&page["page"], &luau, "personal")
         }
         Act::SettingsView {
             plugin: luau,

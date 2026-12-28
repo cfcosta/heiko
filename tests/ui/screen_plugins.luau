@@ -324,6 +324,8 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	t.equal(fetch.plugin, "heiko-luau-plugins")
 	t.equal(fetch.action.act, "page")
 	t.equal(fetch.action.plugin, "heiko-memory")
+	t.equal(fetch.action.scope, { owner = "personal" })
+	t.equal(fetch.action.params.project, nil)
 	t.equal(app:take_events(), events)
 	app:host_update({ PluginFetched = {
 		plugin = fetch.plugin, key = fetch.key,
@@ -332,6 +334,12 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	app:assert_text("Fetched memory content loaded")
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0)
+
+	app:open("memory-you")
+	local global = app:take_events()[1].PluginFetch
+	t.equal(global.action.scope, "app")
+	t.equal(global.action.params, fetch.action.params)
+	t.equal(global.key ~= fetch.key, true, "the page cache is scoped to the owner")
 end)
 
 t.screen("a test's name stays beside its mark on a phone", function(app)

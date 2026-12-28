@@ -1165,17 +1165,13 @@ impl Registry {
             .remove(&project);
     }
 
-    /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
-    /// project whose id `project` is among them, its actions carried out
-    /// there, or
-    /// of the app without one (ADR 0050, gap L). `decide` says whether a decider
-    /// key is saved, as `ctx.run.decide`; `drafts`, what the inputs its
-    /// `drafts` names hold, as `params.drafts`.
+    /// Draw a page in the requested store with the current editor drafts.
     pub async fn page(
         &self,
         plugin: &str,
         page: &str,
-        params: &BTreeMap<String, String>,
+        scope: crate::Scope,
+        params: &crate::ui::PageParams,
         decide: bool,
         drafts: &BTreeMap<String, String>,
     ) -> serde_json::Value {
@@ -1187,16 +1183,7 @@ impl Registry {
             );
             serde_json::json!({ "tree": tree.value() })
         };
-        let project = match params
-            .get(crate::ui::PROJECT_PARAM)
-            .map(|key| key.parse::<OwnerId>())
-            .transpose()
-        {
-            Ok(owner) => owner,
-            Err(error) => return failed(error.to_owned()),
-        };
-
-        let scope = project.map_or(crate::Scope::App, crate::Scope::Owner);
+        let project = scope.owner();
         let Some(active) = self.plugin(plugin, scope) else {
             return failed(format!("{plugin} is not active"));
         };
@@ -1208,6 +1195,9 @@ impl Registry {
         };
         context.run["decide"] = serde_json::json!(decide);
         let mut input = serde_json::json!(params);
+        if let Some(owner) = project {
+            input[crate::ui::PROJECT_PARAM] = serde_json::json!(owner);
+        }
         if !drafts.is_empty() {
             input["drafts"] = serde_json::json!(drafts);
         }

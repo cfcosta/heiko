@@ -66,7 +66,7 @@ use commands::{command_popover, commands, run_command, start_plugin_chat};
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
 use pages::page;
-pub use pages::{app_page_link, entry_link, project_page_link};
+pub use pages::{PageParams, app_page_link, entry_link, project_page_link};
 use run::{
     declared,
     drawn,

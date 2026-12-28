@@ -1221,7 +1221,7 @@ function test.run(spec)
 	function run:page(name, params)
 		local page = need((plugin.pages or {})[name], "page " .. name)
 		local given = table.clone(params or {})
-		given.project = given.project or project
+		given.project = project
 		return call(page, given)
 	end
 	function run:forge(name, input)
@@ -1232,7 +1232,9 @@ function test.run(spec)
 		return call_in({ run = { kind = "app" } }, need(plugin.setup, "setup"), app)
 	end
 	function run:app_page_of(name, params)
-		return call_in({ run = { kind = "app" } }, need((plugin.pages or {})[name], "page " .. name), table.clone(params or {}))
+		local given = table.clone(params or {})
+		given.project = nil
+		return call_in({ run = { kind = "app" } }, need((plugin.pages or {})[name], "page " .. name), given)
 	end
 	function run:commands(app)
 		local listed = need(plugin.listed, "listed commands")

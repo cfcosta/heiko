@@ -1203,17 +1203,15 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     };
     let page = |host: &Host, note_id: Option<&str>| {
         let project = heiko_ui_plugin::OwnerId::Personal;
-        let mut params = std::collections::BTreeMap::from([(
-            "project".to_owned(),
-            project.to_string(),
-        )]);
+        let mut params = std::collections::BTreeMap::new();
         if let Some(id) = note_id {
             params.insert("note".to_owned(), id.to_owned());
         }
         let act = heiko_luau_plugins::Act::Page {
             plugin: heiko_luau_plugins::names::MEMORY.into(),
             page: "notes".into(),
-            params,
+            scope: project.into(),
+            params: params.into(),
             decide: false,
             drafts: Default::default(),
         };
