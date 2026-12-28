@@ -15,11 +15,9 @@
 //!   `{ failure = { message, class } }` (`retryable`, `context_overflow`
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
-//! - `settings`: over the plugin's defaults; `owner` of the
-//!   run (a stable owner, `personal` by default, working in the one
-//!   repository `test`, whose path is the workspace); `reasoning`
-//!   (`"high"` …), `clock` (the time every message is stamped with) and
-//!   `retry = { max_attempts }` of the agent.
+//! - `settings` overrides the plugin defaults. `agent` selects a named
+//!   identity. Omit it for a personal session. `reasoning`, `clock` and
+//!   `retry = { max_attempts }` configure the model and agent.
 //! - `plugins`: others of heiko's own after this one, each
 //!   `{ name, settings }`.
 //! - `files`: the workspace, a path to its text, `{ base64 }` or
@@ -34,11 +32,10 @@
 //!   the question's id, `has` a text in what the request's state holds
 //!   of it (the object there whose `id` is the question's), then `predicate`,
 //!   `choice` (with `probabilities`) or `score`.
-//! - `data` and `repository`: what heiko's data folder and its folder for
-//!   the run's home repository hold as the run starts (`uses.files`' `data`
-//!   and `repository`), written as `files` is; `commits`: the commit a
-//!   turn leaves, `{ turn, change, paths }` each, which `turn_end` is
-//!   given (ADR 0050, gap L).
+//! - `data` seeds the data directory. `checkout = { name = "org/repo", files }`
+//!   grants one checkout and optionally seeds its `repository` folder.
+//!   With a checkout, `commits` supplies `{ turn, change, paths }` to
+//!   the corresponding `turn_end` hook.
 //! - `steps`: operations after the first run. `{kind = "fresh", prompt}`
 //!   starts another session in the same stores. `{kind = "resume", prompt}`
 //!   continues the last session. Both can include `steer` and `commits`.
@@ -57,9 +54,8 @@
 //! `state` and `logs`. The first run's also has `steps` (each step's),
 //! `requests` (each request's `settings`, its fields, and its
 //! `messages`), `most_at_once` (the most responses going on at once),
-//! `decide` (what the decider was asked), `workspace` and `blobs`, and `data` and
-//! `repository`: each file of those folders as the loop left them, its
-//! path to its text.
+//! `decide` (what the decider was asked), `workspace` and `blobs`.
+//! `data` and, for checkouts, `repository` contain the final text files.
 
 use std::{
     collections::BTreeMap,
@@ -111,11 +107,10 @@ struct LoopResult {
     workspace: BTreeMap<String, String>,
     blobs: BTreeMap<String, String>,
     data: BTreeMap<String, String>,
-    repository: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    store: Option<BTreeMap<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    app_store: Option<BTreeMap<String, Value>>,
+    repository: Option<BTreeMap<String, String>>,
+    store: BTreeMap<String, Value>,
+    app_store: BTreeMap<String, Value>,
 }
 
 struct AllOutput {
@@ -380,8 +375,7 @@ struct PluginReportBody {
 /// Runs `spec` with the package `files`, loaded anew: what the run came to,
 /// for the test's check.
 pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
-    let mut spec = <Script as serde::Deserialize>::deserialize(spec)
-        .map_err(|error| format!("invalid loop script: {error}"))?;
+    let mut spec = Script::parse(spec)?;
     let name = files.manifest.name.clone();
     let loaded = load(&name, files.clone())
         .await
@@ -400,22 +394,37 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
             .map_err(|error| format!("{other_name} does not load: {error}"))?;
         others.push((loaded, other.settings));
     }
-    let spec_files = std::mem::take(&mut spec.files);
-    let spec_skills = spec.skills.clone();
-    let spec_data = std::mem::take(&mut spec.data);
-    let spec_repository = std::mem::take(&mut spec.repository);
-    let (dir, written) = tokio::task::spawn_blocking(move || {
-        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let written = workspace(&dir.path().join("work"), &spec_files)?;
-        if spec_skills.is_object() {
-            workspace(&dir.path().join("skills"), &spec_skills)?;
-        }
-        workspace(&dir.path().join("data"), &spec_data)?;
-        workspace(&dir.path().join("repository"), &spec_repository)?;
-        Ok::<_, String>((dir, written))
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (mut spec, dir, written, checkout) =
+        tokio::task::spawn_blocking(move || {
+            let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+            let work = dir.path().join("work");
+            let mut written = BTreeMap::new();
+            seed(&work, std::mem::take(&mut spec.files), Some(&mut written))?;
+            if let Some(skills) = &mut spec.skills {
+                seed(&dir.path().join("skills"), std::mem::take(skills), None)?;
+            }
+            seed(
+                &dir.path().join("data"),
+                std::mem::take(&mut spec.data),
+                None,
+            )?;
+            let checkout = if let Some(checkout) = spec.checkout.take() {
+                let repo = dir.path().join("repository");
+                seed(&repo, checkout.files, None)?;
+                Some(heiko_ui_plugin::RepoCtx {
+                    id: heiko_ui_plugin::RepoId(checkout.name.to_string()),
+                    name: checkout.name.to_string(),
+                    purpose: heiko_ui_plugin::RepoPurpose::Code,
+                    checkout: work,
+                    dir: repo,
+                })
+            } else {
+                None
+            };
+            Ok::<_, String>((spec, dir, written, checkout))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     let llm = model(&spec.model)?;
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
@@ -424,10 +433,12 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         .take()
         .map_or(heiko_ui_plugin::agents::SessionOwner::Personal, Into::into);
     let owner_id = owner.id();
-    let run = heiko_ui_plugin::RunCtx::new(
+    let mut run = heiko_ui_plugin::RunCtx::new(
         owner,
         spec.name.as_deref().unwrap_or("m"),
     );
+    let repo_dir = checkout.as_ref().map(|repo| repo.dir.clone());
+    run.checkout = checkout;
     let looped = Looped {
         name: name.clone(),
         loaded,
@@ -441,51 +452,27 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         run,
         spec,
     };
-    let ran = tokio::spawn(async move {
+    let all = tokio::time::timeout(LOOP_LIMIT, async {
         let store = heiko_store_sqlite::memory()
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|e| e.to_string())?;
         looped.all(&store).await
-    });
-    struct AbortOnDrop(Option<tokio::task::AbortHandle>);
-    impl Drop for AbortOnDrop {
-        fn drop(&mut self) {
-            if let Some(handle) = self.0.take() {
-                handle.abort();
-            }
-        }
-    }
-    let mut abort_guard = AbortOnDrop(Some(ran.abort_handle()));
-    let all = match tokio::time::timeout(LOOP_LIMIT, ran).await {
-        Ok(joined) => {
-            abort_guard.0 = None;
-            joined.map_err(|error| error.to_string())??
-        }
-        Err(_) => {
-            drop(abort_guard);
-            return Err(format!(
-                "the loop ran past its {} s",
-                LOOP_LIMIT.as_secs()
-            ));
-        }
-    };
+    })
+    .await
+    .map_err(|_| {
+        format!("the loop ran past its {} s", LOOP_LIMIT.as_secs())
+    })??;
     let blobs_dir =
         crate::files::blobs_dir(&dir.path().join("blobs"), &name, owner_id)?;
     let blobs = read_back(&blobs_dir, &all.run.state).await;
     let data_dir = dir.path().join("data");
-    let repo_dir = dir.path().join("repository");
-    let (data, repository) =
-        tokio::task::spawn_blocking(move || (tree(&data_dir), tree(&repo_dir)))
-            .await
-            .map_err(|error| error.to_string())?;
-    let store = match stores.of(&name, owner_id).await {
-        Ok(owner_kv) => owner_kv.everything().await.ok(),
-        Err(_) => None,
-    };
-    let app_store = match stores.of(&name, crate::Scope::App).await {
-        Ok(app_kv) => app_kv.everything().await.ok(),
-        Err(_) => None,
-    };
+    let (data, repository) = tokio::task::spawn_blocking(move || {
+        (tree(&data_dir), repo_dir.as_deref().map(tree))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let store = stores.of(&name, owner_id).await?.everything().await?;
+    let app_store = stores.of(&name, crate::Scope::App).await?.everything().await?;
     Ok(to_value(&LoopResult {
         run: all.run,
         steps: all.steps,
@@ -649,9 +636,13 @@ impl Looped {
                     skills: self
                         .spec
                         .skills
-                        .is_object()
+                        .is_some()
                         .then(|| self.dir.join("skills")),
-                    repository: Some(self.dir.join("repository")),
+                    repository: self
+                        .run
+                        .checkout
+                        .as_ref()
+                        .map(|repo| repo.dir.clone()),
                     data: Some(self.dir.join("data")),
                     ..Default::default()
                 },
@@ -998,8 +989,10 @@ impl heiko_agent::plugin::PluginRun for Commits {
         let RunEvent::TurnEnd { turn, .. } = event else {
             return;
         };
-        if let Some(commit) =
-            self.commits.iter().find(|commit| commit.turn == *turn)
+        if let Some(commit) = self
+            .commits
+            .iter()
+            .find(|commit| commit.turn.get() == *turn)
         {
             self.plugins.heard(&heiko_ui_plugin::TurnCommit {
                 change_id: commit.change.clone(),
@@ -1009,54 +1002,48 @@ impl heiko_agent::plugin::PluginRun for Commits {
     }
 }
 
-fn workspace(
+fn seed(
     dir: &Path,
-    files: &Value,
-) -> Result<BTreeMap<String, String>, String> {
-    let mut written = BTreeMap::new();
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    for (path, content) in files.as_object().into_iter().flatten() {
-        let parsed: WorkspaceFile = serde_json::from_value(content.clone())
-            .map_err(|_| {
-                format!(
-                    "files[{path}] is a text, {{ base64 }} or {{ png }}, not {content}"
-                )
-            })?;
-        let bytes = match parsed {
-            WorkspaceFile::Text(text) => text.into_bytes(),
-            WorkspaceFile::Base64 { base64 } => {
-                base64::engine::general_purpose::STANDARD
-                    .decode(base64)
-                    .map_err(|error| format!("files[{path}]: {error}"))?
+    files: spec::Tree,
+    mut written: Option<&mut BTreeMap<String, String>>,
+) -> Result<(), String> {
+    use base64::engine::general_purpose::STANDARD;
+    let why = |error: std::io::Error| error.to_string();
+    std::fs::create_dir_all(dir).map_err(why)?;
+    for (path, content) in files {
+        let path = path.name();
+        let bytes = match content {
+            spec::File::Text(text) => text.into_bytes(),
+            spec::File::Bytes { base64 } => STANDARD
+                .decode(base64)
+                .map_err(|e| format!("files[{path}]: {e}"))?,
+            spec::File::Png { png } => {
+                let (width, height) = (png.width.get(), png.height.get());
+                image::Limits::default()
+                    .reserve_buffer(width, height, image::ColorType::Rgb8)
+                    .map_err(|e| format!("files[{path}]: {e}"))?;
+                let mut bytes = Vec::new();
+                image::RgbImage::new(width, height)
+                    .write_to(
+                        &mut Cursor::new(&mut bytes),
+                        image::ImageFormat::Png,
+                    )
+                    .map_err(|e| e.to_string())?;
+                bytes
             }
-            WorkspaceFile::Png { png: spec } => png(spec.width, spec.height)?,
         };
-        let at = dir.join(path);
-        if !at.starts_with(dir) || path.contains("..") {
-            return Err(format!("files[{path}] is not in the workspace"));
-        }
+        let at = dir.join(&path);
         if let Some(parent) = at.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(parent).map_err(why)?;
         }
-        written.insert(
-            path.clone(),
-            base64::engine::general_purpose::STANDARD.encode(&bytes),
-        );
-        std::fs::write(&at, bytes).map_err(|error| error.to_string())?;
+        if let Some(map) = written.as_mut() {
+            map.insert(path, STANDARD.encode(&bytes));
+        }
+        std::fs::write(at, bytes).map_err(why)?;
     }
-    Ok(written)
+    Ok(())
 }
 
-fn png(width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    image::RgbImage::new(width.max(1), height.max(1))
-        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    Ok(bytes)
-}
-
-/// The scripted model `turns` gives.
 fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
     let mut llm = ScriptedModel::new();
     for (at, turn) in turns.iter().enumerate() {

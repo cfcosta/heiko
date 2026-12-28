@@ -1374,18 +1374,25 @@ end)
   `{ has = "error[", predicate = 0.95 }`, or `{ error = 503 }`), and `steps`.
   Use `{ kind = "fresh", prompt }` for a new session,
   `{ kind = "resume", prompt }` for a continuation, or
-  `{ kind = "compact" }` for idle compaction. Use `data` and `repository`
-  (what heiko's data folder and its folder for the run's home repository hold, as
-  `files`), and `commits` (`{ turn, change, paths }`, the commit a turn
-  leaves, for `turn_end`).
+  `{ kind = "compact" }` for idle compaction. Use `data` to seed
+  the data folder. Files use relative paths and PNG dimensions must be
+  positive integers.
+
+  A session has a workspace even without a checkout. Add
+  `checkout = { name = "org/repo", files = { ["notes/a"] = "hello" } }`
+  to give it a repository folder. Its `files` field is optional.
+  Only a script with a checkout can provide `commits`, either initially
+  or in a fresh or resumed step. Each `{ turn, change, paths }` reports
+  a commit to the `turn_end` hook.
+
 - What the check gets: `results` (each call's `text` and `error`),
   `outcome` (`text`, `stop`, `usage`), `error`, `events`, `state`,
   `rewrites` (the context's, by plugin), `logs`, `charged`, `archive`
   (each archived file's `text` and `mode`), and for the first run
   `steps`, `requests` (each request the model got: its `messages`,
   `instructions`, `tools`), `decide` (what the decider was asked), `workspace`,
-  `blobs`, and `data` and `repository` (each file there as the loop left
-  it, by path).
+  `blobs` and `data`. With a checkout, `repository` also contains the
+  final text files by path.
 - A loop runs for 60 s at most; its check, like a case, 10 s.
 
 ## Seven plugins

@@ -54,6 +54,7 @@ end
 
 t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed turns deduplicate prefix + send only deltas", {
 	settings = NO_PASS,
+	checkout = { name = "team/memory" },
 	prompt = "save the retry rule",
 	model = {
 		-- Run 1 writes two memories into SQLite.
@@ -181,6 +182,7 @@ end)
 t.loop("edits and turn commits mark earlier memories about touched files stale in SQLite", {
 	settings = NO_PASS,
 	tools = { edit = "edited {path}" },
+	checkout = { name = "team/memory" },
 	prompt = "record two facts",
 	model = {
 		-- Run 1 records memories about `src/edited.rs`, `src/committed.rs`, and `src/untouched.rs`.

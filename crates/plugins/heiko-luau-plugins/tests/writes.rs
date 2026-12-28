@@ -512,6 +512,7 @@ async fn infer_calls_the_plugins_own_tools_and_turn_end_hears_the_commit() {
             ],
             { "text": "never asked" },
         ],
+        "checkout": {"name":"team/scribe"},
         "commits": [{ "turn": 1, "change": "kxyz", "paths": ["src/a.rs"] }],
     });
     let came = heiko_luau_plugins::looping::run(&package(), &spec)

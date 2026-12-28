@@ -764,7 +764,9 @@ async fn a_loop_runs_for_an_explicit_owner_or_the_person() {
         r#"
 local heiko = require("heiko")
 return heiko.plugin({
+  uses = { files = { "workspace", "data/looped", "repository/looped" } },
   start = function(plan, model, env)
+    model.roots = heiko.await(heiko.cmd.files.roots())
     model.run = env.run
     model.owner = env.owner
   end,
@@ -787,16 +789,35 @@ return heiko.plugin({
             "review",
         ),
     ] {
-        let came = heiko_luau_plugins::looping::run(&files, &spec)
-            .await
-            .unwrap();
-        assert_eq!(came["owner"], json!(id), "{came}");
-        let state = &came["state"];
-        assert!(state["run"]["id"].is_string(), "{state}");
-        assert!(state["run"].get("checkout").is_none());
-        assert_eq!(state["owner"], json!({"id":id,"name":label}));
-        assert!(state["run"].get("owner").is_none());
-        assert!(state["run"].get("agent").is_none());
+        for attached in [false, true] {
+            let mut input = spec.clone();
+            input["files"] = json!({"inside..md":"notes"});
+            let checkout =
+                json!({"name":"team/demo","files":{"looped/rule":"review"}});
+            if attached {
+                input["checkout"] = checkout;
+            }
+            let came = heiko_luau_plugins::looping::run(&files, &input)
+                .await
+                .unwrap();
+            assert_eq!(came["owner"], json!(id));
+            let state = &came["state"];
+            assert_eq!(state["owner"], json!({"id":id,"name":label}));
+            assert!(state["run"]["id"].is_string(), "{state}");
+            assert!(state["roots"]["workspace"].is_string(), "{state}");
+            assert!(state["roots"]["data/looped"].is_string(), "{state}");
+            assert_eq!(
+                state["roots"]["repository/looped"].is_string(),
+                attached,
+                "{state}"
+            );
+            assert_eq!(state["run"].get("checkout").is_some(), attached);
+            assert_eq!(came.get("repository").is_some(), attached);
+            if attached {
+                assert_eq!(state["run"]["checkout"]["name"], "team/demo");
+                assert_eq!(came["repository"]["looped/rule"], "review");
+            }
+        }
     }
 }
 
