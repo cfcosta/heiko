@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{
     actions::SUBMIT,
-    pages::{app_page_link, project_page_link, small},
+    pages::{page_link, small},
 };
 
 /// What the actions of a Luau plugin's tree start with, once it sits in
@@ -37,25 +37,20 @@ pub const PAGE_PARAM: &str = "page";
 pub const PROJECT_PARAM: &str = "project";
 
 fn qualify_own_link(
-    to: Link,
+    mut to: Link,
     plugin: &str,
     default_project: Option<&str>,
 ) -> Link {
     if to.plugin.is_some() {
         return to;
     }
-    let mut link = match default_project
-        .or_else(|| to.params.get(PROJECT_PARAM).map(String::as_str))
-    {
-        Some(project) => project_page_link(plugin, &to.page, project),
-        None => app_page_link(plugin, &to.page),
-    };
-    for (name, value) in to.params {
-        if name != PAGE_PARAM && name != PROJECT_PARAM {
-            link = link.param(name, value);
-        }
-    }
-    link
+    let owner = to.params.remove(PROJECT_PARAM);
+    page_link(
+        plugin,
+        &to.page,
+        default_project.or(owner.as_deref()),
+        to.params,
+    )
 }
 
 /// A view tree a Luau plugin returned, lowered to sit inside one of

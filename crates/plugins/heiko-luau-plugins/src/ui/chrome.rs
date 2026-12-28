@@ -182,6 +182,23 @@ pub(super) fn inbox_items(
     notices
 }
 
+fn contributed_link(
+    plugin: &str,
+    owner: Option<&str>,
+    target: &Value,
+) -> Option<heiko_ui_plugin::Link> {
+    let page = target["page"].as_str()?;
+    let params = target["params"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            Some((key.clone(), value.as_str()?.to_owned()))
+        })
+        .collect();
+    Some(super::pages::page_link(plugin, page, owner, params))
+}
+
 fn inbox_item(
     plugin: &str,
     item: &Value,
@@ -222,20 +239,9 @@ fn inbox_item(
         })
         .collect();
     let open = item["open"].as_object().and_then(|open| {
-        let page = open.get("page")?.as_str()?;
-        let mut link = match project {
-            Some(project) => project_page_link(plugin, page, project),
-            None => app_page_link(plugin, page),
-        };
-        let params = open.get("params").and_then(Value::as_object);
-        for (name, value) in params.into_iter().flatten() {
-            if let Some(value) = value.as_str() {
-                link = link.param(name, value);
-            }
-        }
         Some(InboxOpen {
             label: open.get("label")?.as_str()?.to_owned(),
-            link,
+            link: contributed_link(plugin, project, &item["open"])?,
         })
     });
     Some(InboxItem {
@@ -310,17 +316,9 @@ pub(super) fn issue_book(
             .into_iter()
             .flatten()
             .filter_map(|view| {
-                let page = view["page"].as_str()?;
-                let mut link = project_page_link(&entry.name, page, project);
-                let params = view["params"].as_object();
-                for (name, value) in params.into_iter().flatten() {
-                    if let Some(value) = value.as_str() {
-                        link = link.param(name, value);
-                    }
-                }
                 Some(IssueView {
                     label: view["label"].as_str()?.to_owned(),
-                    link,
+                    link: contributed_link(&entry.name, Some(project), view)?,
                 })
             })
             .collect();

@@ -144,15 +144,35 @@ pub fn entry_link(entry: &str) -> Link {
 
 /// The link to `plugin`'s page `page` of the app (ADR 0050, gap L).
 pub fn app_page_link(plugin: &str, page: &str) -> Link {
-    entry_link(plugin).param(PAGE_PARAM, page)
+    page_link(plugin, page, None, BTreeMap::new())
 }
 
 /// The link to `plugin`'s page `page` of the project with the id
 /// `project`.
 pub fn project_page_link(plugin: &str, page: &str, project: &str) -> Link {
-    entry_link(plugin)
-        .param(PAGE_PARAM, page)
-        .param(PROJECT_PARAM, project)
+    page_link(plugin, page, Some(project), BTreeMap::new())
+}
+
+/// Routing is fixed by the contribution. Only page-local data comes
+/// from its parameter bag.
+pub(super) fn page_link(
+    plugin: &str,
+    page: &str,
+    owner: Option<&str>,
+    mut params: BTreeMap<String, String>,
+) -> Link {
+    params.retain(|key, _| {
+        !matches!(
+            key.as_str(),
+            ENTRY | PAGE_PARAM | PROJECT_PARAM | heiko_ui_plugin::SCOPE
+        )
+    });
+    let mut link = entry_link(plugin).param(PAGE_PARAM, page);
+    if let Some(owner) = owner {
+        link = link.param(PROJECT_PARAM, owner);
+    }
+    link.params.append(&mut params);
+    link
 }
 
 /// Small print in mono.

@@ -463,7 +463,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             { "label": "Does nothing" },
           ],
           "open": { "label": "All rules", "page": "rules",
-                    "params": { "rule": "R6" } } },
+                    "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "rule": "R6" } } },
         { "id": "asks-2", "status": "ask", "title": "Server" },
         { "id": "", "title": "No id" },
         { "id": "no-title" },
@@ -698,7 +698,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         ],
         "filters": {},
         "views": [
-            { "label": "Graph", "page": "graph", "params": { "depth": "2" } },
+            { "label": "Graph", "page": "graph", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "depth": "2" } },
             { "label": "Beads", "page": "beads" },
             { "label": "No page" },
         ],
@@ -1122,7 +1122,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
             .unwrap_or_else(|| panic!("not a link: {embedded:?}"))
     };
     let opened = to(link(
-        json!({ "project": "p-docbert", "rule": "R2" }),
+        json!({ "project": "p-docbert", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
         Value::Null,
     ));
     assert_eq!(
@@ -1633,7 +1633,7 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     assert!(matches!(asked.borrow_mut().pop(), Some(Request::Note(_))));
     assert!(kernel_action(
         "heiko.open",
-        &json!({ "page": "board", "project": "p-1", "params": { "id": 7 } }),
+        &json!({ "page": "board", "project": "p-1", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "id": 7 } }),
         None,
         caps,
         &handle

@@ -4,11 +4,7 @@ use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{Handle, ViewCx, tree::draft_key};
 use serde_json::{Value, json};
 
-use super::{
-    COMMAND,
-    LuauPluginsUi,
-    pages::{app_page_link, project_page_link},
-};
+use super::{COMMAND, LuauPluginsUi, pages::page_link};
 use crate::{Act, Declaration};
 
 /// The page's own actions: write a plugin, toggle enabled
@@ -94,16 +90,12 @@ impl crate::InterfaceAction {
                 page,
                 project,
                 params,
-            } => {
-                let mut link = match project {
-                    Some(project) => project_page_link(plugin, &page, &project),
-                    None => app_page_link(plugin, &page),
-                };
-                for (name, value) in params {
-                    link = link.param(name, value);
-                }
-                handle.navigate(link);
-            }
+            } => handle.navigate(page_link(
+                plugin,
+                &page,
+                project.as_deref(),
+                params,
+            )),
         }
     }
 }

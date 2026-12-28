@@ -128,9 +128,6 @@ impl InterfaceAction {
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .filter(|(name, _)| {
-                        !matches!(name.as_str(), "page" | "project")
-                    })
                     .map(|(name, value)| {
                         (
                             name.clone(),
