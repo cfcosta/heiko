@@ -31,7 +31,6 @@ impl Fold for State {
 impl UiPlugin for DirenvUi {
     type State = State;
     type Data = Data;
-    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {

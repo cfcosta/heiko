@@ -12,7 +12,6 @@ use crate::{
     Dropped,
     OutputCut,
     OwnerId,
-    PluginValue,
     agents::AgentId,
     summarize_args,
 };
@@ -156,15 +155,15 @@ impl ToolCard {
 pub struct OwnerInfo {
     #[n(0)]
     pub name: String,
-    #[n(1)]
-    pub plugins: BTreeMap<String, PluginValue>,
+    #[cbor(n(1), with = "cbor_arc")]
+    pub data: Arc<crate::luau::catalog::OwnerValues>,
 }
 
 impl OwnerInfo {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            plugins: BTreeMap::new(),
+            data: Arc::default(),
         }
     }
 }
@@ -249,10 +248,13 @@ mod owner_tests {
             (agent.scope(), "triage"),
             (agent.scope(), "review"),
         ]);
-        owners
-            .personal
-            .plugins
-            .insert("tracker".into(), PluginValue::typed("private"));
+        Arc::make_mut(&mut owners.personal.data)
+            .0
+            .insert("tracker".into(), serde_json::json!({"title":"private"}));
+        assert!(Arc::ptr_eq(
+            &owners.personal.data,
+            &owners.clone().personal.data
+        ));
         let json = serde_json::to_value(&owners).unwrap();
         let wire = minicbor::to_vec(&owners).unwrap();
         for decoded in [
@@ -267,10 +269,9 @@ mod owner_tests {
             );
             let peer = decoded.get(agent.scope()).unwrap();
             assert_eq!(peer.name, "review");
-            assert!(peer.plugins.is_empty());
+            assert!(peer.data.0.is_empty());
             assert_eq!(
-                decoded.get(OwnerId::Personal).unwrap().plugins["tracker"]
-                    .json(),
+                decoded.get(OwnerId::Personal).unwrap().data.0["tracker"]["title"],
                 "private"
             );
         }

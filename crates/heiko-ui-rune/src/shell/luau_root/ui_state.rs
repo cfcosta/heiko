@@ -67,9 +67,6 @@ pub(super) fn capture(
                 .map(|p| p.name.as_str())
                 .chain(catalog.packages().iter().map(|p| p.name.as_str()))
                 .chain(catalog.plugin_data.keys().map(String::as_str))
-                .chain(catalog.owners().flat_map(|(_, owner)| {
-                    owner.plugins.keys().map(String::as_str)
-                }))
                 .chain(
                     (!ws.synced.ui_state.of("heiko-tools").is_empty())
                         .then_some("heiko-tools"),

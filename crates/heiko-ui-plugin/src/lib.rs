@@ -13,7 +13,7 @@
 //! - **On the host**, a plugin keeps its own state ([`HostHalf::Host`]),
 //!   builds its agent plugin for each run ([`HostHalf::agent_plugins`]),
 //!   describes itself ([`HostHalf::catalog`]), sends the interface its
-//!   data ([`HostHalf::data`], [`HostHalf::project_data`]), carries out
+//!   data ([`HostHalf::data`]), carries out
 //!   what its UI asks ([`HostHalf::act`]) and resumes interrupted jobs
 //!   ([`HostHalf::resume`]). Outside any run it may ask
 //!   the person's model ([`ScopedHostCx::model`]) and run jobs the host keeps
@@ -507,16 +507,8 @@ pub struct PluginInfo {
 pub trait UiPlugin: Sized + Send + Sync + 'static {
     /// What the plugin knows of one run, folded from what it publishes.
     type State: Fold;
-    /// What it knows across projects, from the host.
+    /// Data the host publishes once for the whole app.
     type Data: Serialize
-        + DeserializeOwned
-        + Default
-        + Clone
-        + Send
-        + Sync
-        + 'static;
-    /// What it knows of one project, from the host.
-    type ProjectData: Serialize
         + DeserializeOwned
         + Default
         + Clone
@@ -656,17 +648,6 @@ pub trait HostHalf: Send + Sync + 'static {
         _host: &Self::Host,
         _cx: &ScopedHostCx,
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::Data> + Send {
-        std::future::ready(Default::default())
-    }
-
-    /// What the plugin knows of `project`, across its repositories.
-    fn project_data(
-        &self,
-        _host: &Self::Host,
-        _owner: OwnerId,
-        _cx: &ScopedHostCx,
-    ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send
-    {
         std::future::ready(Default::default())
     }
 

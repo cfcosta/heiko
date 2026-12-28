@@ -48,6 +48,7 @@ pub mod names {
     /// Luau package compilation and evaluation
     /// (`Arc<dyn crate::luau::LuauPackages>`, ADR 0069).
     pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
+    pub const OWNER_VIEWS: &str = "heiko.owner-views";
     pub const PLUGIN_KEYS: &str = "heiko.plugin-keys";
     /// Private client reads and durable commands ([`crate::client_services::Port`]).
     pub const CLIENT_SERVICES: &str = "heiko.client-services";
@@ -88,6 +89,7 @@ pub mod names {
         VCS,
         LUAU_PACKAGES,
         PLUGIN_KEYS,
+        OWNER_VIEWS,
         CLIENT_SERVICES,
         AGENTS,
         ISSUE_TRACKER,

@@ -53,7 +53,6 @@ pub fn pick(current: Option<&str>, change_id: &str) -> Option<String> {
 impl UiPlugin for VcsUi {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

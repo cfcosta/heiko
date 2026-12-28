@@ -536,7 +536,13 @@ impl Catalog {
         self.plugin_data.retain(kept);
         self.settings.retain(|plugin| !computer_only(plugin));
         for (_, owner) in self.owners_mut() {
-            owner.plugins.retain(kept);
+            if computer_only(heiko_ui_plugin::luau::catalog::MANAGER) {
+                owner.data = Default::default();
+            } else if owner.data.0.keys().any(|name| computer_only(name)) {
+                std::sync::Arc::make_mut(&mut owner.data)
+                    .0
+                    .retain(|name, _| !computer_only(name));
+            }
         }
         self.jobs.retain(|job| !computer_only(&job.plugin));
     }
@@ -656,7 +662,9 @@ mod tests {
                     "agent",
                 )]);
                 for (_, owner) in owners.iter_mut() {
-                    owner.plugins.insert(plugin.clone(), value());
+                    std::sync::Arc::make_mut(&mut owner.data)
+                        .0
+                        .insert(plugin.clone(), value().json().clone());
                 }
                 catalog.owners = Some(owners);
                 HostUpdate::catalog(catalog)

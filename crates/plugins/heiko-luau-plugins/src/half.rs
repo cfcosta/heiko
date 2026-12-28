@@ -401,6 +401,11 @@ impl HostHalf for LuauPluginsHost {
             std::sync::Arc::new(host.downgrade())
                 as std::sync::Arc<dyn heiko_ui_plugin::luau::KeyWriter>,
         );
+        services.offer(
+            heiko_ui_plugin::services::names::OWNER_VIEWS,
+            std::sync::Arc::new(host.downgrade())
+                as std::sync::Arc<dyn heiko_ui_plugin::luau::OwnerViews>,
+        );
         let weak = host.downgrade();
         services.offer(
             heiko_ui_plugin::services::names::INFER_PLUGINS,
@@ -445,9 +450,10 @@ impl HostHalf for LuauPluginsHost {
     async fn catalog(
         &self,
         host: &Self::Host,
-        _cx: &ScopedHostCx,
+        cx: &ScopedHostCx,
         _settings: &LuauSettings,
     ) -> PluginInfo {
+        host.bind_services(&cx.services);
         let description = {
             let overview = host.overview().await;
             let active = overview
@@ -512,18 +518,6 @@ impl HostHalf for LuauPluginsHost {
             })
             .map(|repo| repo.id.clone());
         overview
-    }
-
-    /// What each Luau plugin keeps of `project` (`project_data`), by its
-    /// id.
-    async fn project_data(
-        &self,
-        host: &Self::Host,
-        project: heiko_ui_plugin::OwnerId,
-        cx: &ScopedHostCx,
-    ) -> crate::ProjectValues {
-        host.bind_services(&cx.services);
-        host.project_data(project).await
     }
 
     async fn fetch(

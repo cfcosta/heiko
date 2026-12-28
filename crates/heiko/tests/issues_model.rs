@@ -143,7 +143,6 @@ struct Tracker;
 impl UiPlugin for Tracker {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -802,13 +801,13 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     ui.screen.state_mut().take_workspace_events();
     let catalog = ui.host.catalog_now();
     let mut missing_issues = catalog.clone();
-    missing_issues
-        .owners
-        .as_mut()
-        .unwrap()
-        .personal
-        .plugins
-        .remove(heiko_luau_plugins::NAME);
+    let personal = &mut missing_issues.owners.as_mut().unwrap().personal;
+    assert!(
+        std::sync::Arc::make_mut(&mut personal.data)
+            .0
+            .remove(heiko_luau_plugins::names::ISSUES)
+            .is_some()
+    );
     ui.screen
         .state_mut()
         .apply_host_update(&HostUpdate::catalog(missing_issues), 1);

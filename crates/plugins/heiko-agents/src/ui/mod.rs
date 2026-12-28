@@ -99,7 +99,6 @@ impl Form {
 impl UiPlugin for AgentsUi {
     type State = ();
     type Data = Overview;
-    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {

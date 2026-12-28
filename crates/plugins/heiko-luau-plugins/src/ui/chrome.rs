@@ -221,7 +221,7 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
 /// `inbox` ([`inbox_items`]), never a mark on its row (ADR 0075).
 pub(super) fn project_nav_entries<'a>(
     overview: &'a Overview,
-    kept: Option<&'a crate::ProjectValues>,
+    kept: Option<&'a crate::OwnerValues>,
     owner: OwnerId,
 ) -> impl Iterator<Item = NavEntry> + 'a {
     overview.plugins.iter().filter_map(move |entry| {
@@ -251,7 +251,7 @@ pub(super) fn project_nav_entries<'a>(
 /// `project_data`: `{ placeholder, prompt }`, both text and neither empty.
 pub(super) fn composer_hint(
     overview: &Overview,
-    kept: Option<&crate::ProjectValues>,
+    kept: Option<&crate::OwnerValues>,
 ) -> Option<ComposerHint> {
     overview.plugins.iter().find_map(|entry| {
         let EntryState::Active { .. } = &entry.state else {
@@ -273,7 +273,7 @@ pub(super) fn composer_hint(
 /// the notices it keeps for the app. Both use package-local item IDs.
 pub(super) fn inbox_items(
     overview: &Overview,
-    kept: Option<&crate::ProjectValues>,
+    kept: Option<&crate::OwnerValues>,
     owner: OwnerId,
 ) -> Vec<InboxItem> {
     let mut notices = Vec::new();
@@ -385,7 +385,7 @@ fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
 /// gives none.
 pub(super) fn issue_book(
     overview: &Overview,
-    kept: Option<&crate::ProjectValues>,
+    kept: Option<&crate::OwnerValues>,
     owner: OwnerId,
 ) -> Option<IssueBook> {
     overview.plugins.iter().find_map(|entry| {

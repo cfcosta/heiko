@@ -132,22 +132,6 @@ pub async fn catalog(
     (plugins, data, settings)
 }
 
-/// Each plugin's data for the project `project`.
-pub async fn project_data(
-    hosted: &[Hosted],
-    project: heiko_ui_plugin::OwnerId,
-    cx: &UnscopedHostCx,
-) -> BTreeMap<String, PluginValue> {
-    let mut data = BTreeMap::new();
-    for hosted in hosted {
-        data.insert(
-            hosted.plugin.name().to_owned(),
-            hosted.plugin.project_data(&hosted.state, project, cx).await,
-        );
-    }
-    data
-}
-
 /// Carries out what `plugin`'s UI asked; its answer, if any, goes back
 /// to the UI.
 fn lookup<'a>(

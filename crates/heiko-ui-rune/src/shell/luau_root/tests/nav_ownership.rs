@@ -247,7 +247,6 @@ fn inbox_with_notices() -> RuneShellState {
     impl UiPlugin for Notices {
         type State = ();
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
         fn name(&self) -> &'static str {
             self.0

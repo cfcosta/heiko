@@ -469,7 +469,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
         { "id": "no-title" },
         { "id": "odd", "title": "Odd", "status": "no-such-state" },
     ]);
-    let kept = crate::ProjectValues(
+    let kept = crate::OwnerValues(
         [
             ("todo".to_owned(), json!({ "inbox": inbox })),
             ("empty".to_owned(), json!({ "inbox": {} })),
@@ -605,7 +605,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         assert_eq!(items, std::slice::from_ref(&of_the_app), "in {project}");
     }
     // Keep both notices even when the package reuses an id.
-    let kept = crate::ProjectValues(
+    let kept = crate::OwnerValues(
         [(
             "skills".to_owned(),
             json!({ "inbox": [{ "id": "not-skills", "title": "Here" }] }),
@@ -620,7 +620,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
     assert_eq!(items[1], of_the_app);
 
     // Two packages can share a local id, even one resembling an app id.
-    let kept = crate::ProjectValues(
+    let kept = crate::OwnerValues(
         [
             (
                 "skills".into(),
@@ -709,7 +709,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         "save": "save_issue",
         "edit": "edit_issue",
     });
-    let kept = crate::ProjectValues(
+    let kept = crate::OwnerValues(
         [
             ("new".to_owned(), json!({ "issues": issues })),
             ("notes".to_owned(), json!({ "home": { "rows": [] } })),
@@ -810,7 +810,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
     assert!(book.issue("is-2").is_some());
     // Nothing kept, or a plugin with no `issues` table alone.
     assert_eq!(issue_book(&overview, None, OwnerId::Personal), None);
-    let none = crate::ProjectValues(
+    let none = crate::OwnerValues(
         [("notes".to_owned(), json!({ "home": { "rows": [] } }))].into(),
     );
     assert_eq!(issue_book(&overview, Some(&none), OwnerId::Personal), None);
@@ -849,7 +849,7 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
         ..Overview::default()
     };
     let composer = |placeholder: &str, prompt: &str| json!({ "composer": { "placeholder": placeholder, "prompt": prompt } });
-    let kept = crate::ProjectValues(
+    let kept = crate::OwnerValues(
         [
             ("failing".to_owned(), composer("Not this", "No")),
             ("blank".to_owned(), composer("  ", "Nothing to show")),

@@ -29,7 +29,6 @@ impl Fold for State {
 impl UiPlugin for BrowserUi {
     type State = State;
     type Data = ();
-    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {

@@ -67,7 +67,6 @@ pub(crate) mod test_plugins {
     impl UiPlugin for FakeLuauPlugin {
         type State = FakeState;
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {

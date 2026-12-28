@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
+use heiko_luau_plugins::ui as luau;
 pub(crate) use heiko_luau_plugins::{
     NAME as LUAU_HOST,
     names::OUTPUTS as PLUGIN,
 };
-use heiko_luau_plugins::{ProjectValues, ui as luau};
 use heiko_ui_plugin::{
     ENTRY,
     OwnerId,
@@ -126,10 +126,8 @@ pub(crate) struct OutputsRouteContext {
 }
 
 fn output_context(host: &dyn ClientSurfaceHost) -> OutputsRouteContext {
-    let (owner, data) = host.active_owner_data(LUAU_HOST);
-    let plugin_meta = data
-        .filter(|_| !host.plugin_scope_denied(PLUGIN))
-        .and_then(|data| data.get::<ProjectValues>().0.get(PLUGIN).cloned());
+    let (owner, data) = host.active_owner_data(PLUGIN);
+    let plugin_meta = data.filter(|_| !host.plugin_scope_denied(PLUGIN));
     OutputsRouteContext { owner, plugin_meta }
 }
 

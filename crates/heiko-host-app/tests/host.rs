@@ -1194,19 +1194,14 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     // What memory keeps of the project, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
-        let project = catalog
+        catalog
             .owner(heiko_ui_plugin::OwnerId::Personal)
             .expect("the personal tracker is available")
-            .clone();
-        project
-            .plugins
-            .get(heiko_luau_plugins::NAME)
-            .map(|data| {
-                data.json()[heiko_luau_plugins::names::MEMORY]["notes"]
-                    .as_u64()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0)
+            .data
+            .0
+            .get(heiko_luau_plugins::names::MEMORY)
+            .and_then(|data| data["notes"].as_u64())
+            .unwrap_or_default()
     };
     let page = |host: &Host, note_id: Option<&str>| {
         let project = heiko_ui_plugin::OwnerId::Personal;
@@ -1959,8 +1954,7 @@ fn local_issue_forms_survive_restart_without_a_session_or_checkout() {
 
     fn issues(host: &Host, owner: OwnerId) -> Vec<Value> {
         let catalog = host.block_on(host.catalog());
-        let book = &catalog.owner(owner).unwrap().plugins[NAME].json()[ISSUES]
-            ["issues"];
+        let book = &catalog.owner(owner).unwrap().data.0[ISSUES]["issues"];
         book["issues"].as_array().unwrap().clone()
     }
     fn act(
@@ -3231,7 +3225,7 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
     llm.assert_exhausted();
     let (host, _events) = reopen(data.path(), llm);
     let outputs = |owner| {
-        host.block_on(host.catalog()).owner(owner).unwrap().plugins[NAME].json()
+        host.block_on(host.catalog()).owner(owner).unwrap().data.0
             [OUTPUTS]["outputs"]
             .clone()
     };

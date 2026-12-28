@@ -24,6 +24,14 @@ pub trait KeyWriter: Send + Sync {
     ) -> HostFuture<'_, anyhow::Result<()>>;
 }
 
+/// Reads the views of packages that have an owner hook.
+pub trait OwnerViews: Send + Sync {
+    fn load(
+        &self,
+        owner: crate::OwnerId,
+    ) -> HostFuture<'_, Arc<catalog::OwnerValues>>;
+}
+
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]

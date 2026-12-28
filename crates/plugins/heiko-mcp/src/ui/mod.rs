@@ -309,7 +309,6 @@ pub fn server_entry(name: &str, entry: &Value) -> Result<Value, String> {
 impl UiPlugin for McpUi {
     type State = ();
     type Data = Servers;
-    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {

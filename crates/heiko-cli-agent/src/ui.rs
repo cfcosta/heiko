@@ -53,7 +53,6 @@ impl<P> Default for CliUi<P> {
 impl<P: CliPlugin> UiPlugin for CliUi<P> {
     type State = ();
     type Data = CliData;
-    type ProjectData = ();
     type Settings = CliSettings;
 
     fn name(&self) -> &'static str {

@@ -357,12 +357,23 @@ pub struct ProjectNav {
 
 /// What each Luau plugin's `project_data` gave of one project, by plugin:
 /// what its sidebar entry and pages there read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Output by package name for one personal workspace or named agent.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(transparent)]
-pub struct ProjectValues(pub BTreeMap<String, Value>);
+#[cbor(transparent)]
+pub struct OwnerValues(
+    #[cbor(n(0), with = "heiko_cbor_json::btree")] pub BTreeMap<String, Value>,
+);
 
-/// Validated single-component job identifier (ASCII alphanumerics, `-`, `_`,
-/// `1..=64` bytes, no path separators or dots).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct JobName(String);

@@ -22,7 +22,6 @@ struct SearchProvider;
 impl UiPlugin for SearchProvider {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

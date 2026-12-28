@@ -158,13 +158,13 @@ impl ClientSurfaceHost for RuneShellState {
     fn active_owner_data(
         &self,
         plugin: &str,
-    ) -> (OwnerId, Option<PluginValue>) {
+    ) -> (OwnerId, Option<serde_json::Value>) {
         self.with_workspace(|ws| {
             let data = ws
                 .synced
                 .catalog
                 .owner(ws.project)
-                .and_then(|entry| entry.plugins.get(plugin))
+                .and_then(|entry| entry.data.0.get(plugin))
                 .cloned();
             (ws.project, data)
         })

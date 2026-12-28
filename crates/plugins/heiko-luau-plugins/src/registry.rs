@@ -120,6 +120,21 @@ impl heiko_ui_plugin::luau::KeyWriter for WeakRegistry {
     }
 }
 
+impl heiko_ui_plugin::luau::OwnerViews for WeakRegistry {
+    fn load(
+        &self,
+        owner: OwnerId,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, Arc<crate::OwnerValues>>
+    {
+        Box::pin(async move {
+            match self.upgrade() {
+                Some(host) => host.project_data(owner).await,
+                None => Arc::default(),
+            }
+        })
+    }
+}
+
 impl WeakRegistry {
     pub(crate) fn upgrade(&self) -> Option<Registry> {
         self.0.upgrade().map(Registry)
@@ -185,7 +200,7 @@ struct CachedPage {
     at: std::time::Instant,
     name: String,
     settings: crate::LuauSettings,
-    values: crate::ProjectValues,
+    values: Arc<crate::OwnerValues>,
 }
 
 /// How long what `app` kept is drawn before it is read again.
@@ -1004,7 +1019,10 @@ impl Registry {
     /// What each active plugin keeps of the project with the id
     /// `project` (`project_data`), by plugin. One whose hook fails gives
     /// nothing, and says why.
-    pub async fn project_data(&self, project: OwnerId) -> crate::ProjectValues {
+    pub async fn project_data(
+        &self,
+        project: OwnerId,
+    ) -> Arc<crate::OwnerValues> {
         let owner = self.page_owner(project);
         let gen_before = self
             .0
@@ -1053,7 +1071,7 @@ impl Registry {
                 }
             }
         }
-        let result = crate::ProjectValues(values);
+        let result = Arc::new(crate::OwnerValues(values));
         if self
             .0
             .project_data_gen

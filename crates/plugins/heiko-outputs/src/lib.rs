@@ -18,7 +18,6 @@ pub struct OutputsUi;
 impl UiPlugin for OutputsUi {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

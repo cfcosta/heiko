@@ -645,13 +645,15 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
         }
     }
 
-    /// This plugin's data for the owner addressed by the contribution.
-    pub fn owner_data(&self, id: crate::OwnerId) -> Option<&'a P::ProjectData> {
-        self.owners?
-            .get(id)?
-            .plugins
-            .get(self.plugin.name())
-            .map(crate::PluginValue::get)
+    /// Package views for the owner addressed by the contribution.
+    pub fn owner_data(
+        &self,
+        id: crate::OwnerId,
+    ) -> Option<&'a crate::luau::catalog::OwnerValues>
+    where
+        P: UiPlugin<Data = crate::luau::catalog::Overview>,
+    {
+        Some(&self.owners?.get(id)?.data)
     }
 
     /// The page's parameter `name`, or nothing.

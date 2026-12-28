@@ -470,7 +470,6 @@ return ui.root {{
     impl UiPlugin for BodyPlugin {
         type State = ();
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {

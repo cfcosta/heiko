@@ -240,7 +240,6 @@ pub(crate) mod test_fixtures {
     impl UiPlugin for FakeViewPlugin {
         type State = FakeViewState;
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {
@@ -301,7 +300,6 @@ pub(crate) mod test_fixtures {
     impl UiPlugin for FakeStorePlugin {
         type State = FakeStoreState;
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {
@@ -322,7 +320,6 @@ pub(crate) mod test_fixtures {
     impl UiPlugin for FakeComputerOnlyPlugin {
         type State = ();
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {

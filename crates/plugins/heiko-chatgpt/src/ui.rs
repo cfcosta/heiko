@@ -106,7 +106,6 @@ pub struct ChatGptUi;
 impl UiPlugin for ChatGptUi {
     type State = ();
     type Data = Data;
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

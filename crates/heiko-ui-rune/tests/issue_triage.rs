@@ -40,7 +40,6 @@ struct Issues;
 impl UiPlugin for Issues {
     type State = ();
     type Data = std::collections::BTreeMap<String, IssueBook>;
-    type ProjectData = ();
     type Settings = ();
     fn name(&self) -> &'static str {
         PLUGIN

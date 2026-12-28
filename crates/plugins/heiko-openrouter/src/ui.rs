@@ -44,7 +44,6 @@ pub struct OpenRouterUi;
 impl UiPlugin for OpenRouterUi {
     type State = ();
     type Data = Data;
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

@@ -846,16 +846,20 @@ impl Host {
             repos.push(repo);
         }
         let cx = self.host_cx();
-        let mut owners = crate::catalog::OwnerCatalog::new(cx.owners());
-        for (id, owner) in owners.iter_mut() {
-            owner.plugins =
-                crate::hosted::project_data(&self.hosted, id, &cx).await;
-        }
         let stored =
             self.settings.lock().expect("not poisoned").plugins.clone();
         let (registered, plugin_data, settings) =
             crate::hosted::catalog(&self.hosted, &cx, stored).await;
         plugins.extend(registered);
+        let mut owners = crate::catalog::OwnerCatalog::new(cx.owners());
+        if let Some(views) = cx
+            .services
+            .get::<Arc<dyn heiko_ui_plugin::luau::OwnerViews>>()
+        {
+            for (id, owner) in owners.iter_mut() {
+                owner.data = views.load(id).await;
+            }
+        }
         // The person: their account on the forge, else their user on
         // this machine.
         let signed_in = match self.forge() {

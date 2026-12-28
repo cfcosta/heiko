@@ -107,12 +107,6 @@ pub trait ErasedPlugin: Send + Sync {
         repo: &'a RepoCtx,
         settings: &'a PluginValue,
     ) -> HostFuture<'a, Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>>;
-    fn project_data<'a>(
-        &'a self,
-        host: &'a HostState,
-        project: crate::OwnerId,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, PluginValue>;
     fn fetch<'a>(
         &'a self,
         host: &'a HostState,
@@ -409,22 +403,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     ) -> HostFuture<'a, Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>>
     {
         Box::pin(self.half.launcher(self.host_of(host), repo, settings.get()))
-    }
-
-    fn project_data<'a>(
-        &'a self,
-        host: &'a HostState,
-        project: crate::OwnerId,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, PluginValue> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            PluginValue::typed(
-                self.half
-                    .project_data(self.host_of(host), project, &cx)
-                    .await,
-            )
-        })
     }
 
     fn fetch<'a>(
@@ -900,7 +878,6 @@ mod tests {
     impl UiPlugin for Counter {
         type State = Counted;
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {
@@ -972,7 +949,6 @@ mod tests {
     impl UiPlugin for Other {
         type State = ();
         type Data = ();
-        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {

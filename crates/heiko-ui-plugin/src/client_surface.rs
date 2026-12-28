@@ -252,8 +252,10 @@ pub trait ClientSurfaceHost {
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
     fn step_contribution(&self, call_id: &str) -> Option<Step>;
     /// The selected owner and only this plugin's data for that owner.
-    fn active_owner_data(&self, plugin: &str)
-    -> (OwnerId, Option<PluginValue>);
+    fn active_owner_data(
+        &self,
+        plugin: &str,
+    ) -> (OwnerId, Option<serde_json::Value>);
     fn active_runs(&self, plugin: &str) -> Vec<SurfaceRunSummary>;
     fn connection(&self) -> SurfaceConnection;
     fn plugin_scope_denied(&self, plugin: &str) -> bool {

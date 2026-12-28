@@ -25,7 +25,6 @@ pub struct SqliteUi;
 impl UiPlugin for SqliteUi {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

@@ -98,7 +98,6 @@ const ACT: &str = "act";
 impl UiPlugin for ToolsUi {
     type State = State;
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

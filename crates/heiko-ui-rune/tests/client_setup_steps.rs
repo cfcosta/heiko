@@ -37,7 +37,6 @@ struct Provider(&'static str);
 impl UiPlugin for Provider {
     type State = ();
     type Data = bool;
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

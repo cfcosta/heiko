@@ -857,7 +857,6 @@ mod tests {
         impl UiPlugin for Panel {
             type State = ();
             type Data = ();
-            type ProjectData = ();
             type Settings = ();
 
             fn name(&self) -> &'static str {

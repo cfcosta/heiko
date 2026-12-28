@@ -74,7 +74,6 @@ pub struct LuauPluginsUi;
 impl UiPlugin for LuauPluginsUi {
     type State = State;
     type Data = Overview;
-    type ProjectData = crate::ProjectValues;
     type Settings = LuauSettings;
 
     fn name(&self) -> &'static str {
@@ -228,6 +227,7 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::ISSUE_TRACKER,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
                 heiko_ui_plugin::services::names::PLUGIN_KEYS,
+                heiko_ui_plugin::services::names::OWNER_VIEWS,
                 heiko_ui_plugin::services::names::CLIENT_SERVICES,
                 heiko_ui_plugin::services::names::INFER_PLUGINS,
             ])

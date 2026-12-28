@@ -262,11 +262,6 @@ impl DemoHost {
         catalog.settings = settings;
         let proposed = self.proposed.load(Ordering::Relaxed);
         for (id, owner) in catalog.owners_mut() {
-            owner.plugins = self.runtime.block_on(hosted::project_data(
-                &self.hosted,
-                id,
-                &self.cx,
-            ));
             let mut values: BTreeMap<String, Value> = [
                 heiko_luau_plugins::names::MEMORY,
                 heiko_luau_plugins::names::ISSUES,
@@ -296,14 +291,7 @@ impl DemoHost {
                         .clone(),
                 );
             }
-            if !values.is_empty() {
-                owner.plugins.insert(
-                    heiko_luau_plugins::NAME.to_owned(),
-                    PluginValue::typed(heiko_luau_plugins::ProjectValues(
-                        values.into_iter().collect(),
-                    )),
-                );
-            }
+            owner.data = Arc::new(heiko_luau_plugins::OwnerValues(values));
         }
         catalog
     }

@@ -372,7 +372,7 @@ mod tests {
         fn active_owner_data(
             &self,
             _: &str,
-        ) -> (OwnerId, Option<heiko_ui_plugin::PluginValue>) {
+        ) -> (OwnerId, Option<serde_json::Value>) {
             (OwnerId::Personal, None)
         }
         fn catalog_plugin_data(&self, _: &str) -> Option<PluginValue> {

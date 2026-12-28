@@ -24,7 +24,6 @@ pub struct CodemodeUi;
 impl UiPlugin for CodemodeUi {
     type State = ();
     type Data = ();
-    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
