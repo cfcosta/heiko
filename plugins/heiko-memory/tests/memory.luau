@@ -10,6 +10,8 @@ local safety = require("safety")
 local support = require("test_support")
 
 local function with_scope(fn, spec)
+	spec = spec or {}
+	spec.checkout = { id = "heiko", name = "heiko" }
 	return support.with_scope(t, fn, spec)
 end
 
@@ -193,7 +195,7 @@ t.case("zoom halves power-of-two summary blocks down to raw entries and opens de
 		local z_entry = owner:zoom("7")
 		t.equal(z_entry.kind, "entry")
 		t.contains(z_entry.text, '<memory-entry id="#7" date="2026-12-11">')
-		t.contains(z_entry.text, "Files: flake.nix")
+		t.contains(z_entry.text, "Files in heiko: flake.nix")
 		t.contains(z_entry.text, "Exact command: `nix build path:$PWD#heiko`")
 
 		-- Zooming #16-31 when T=20 omits the empty future half [24, 32) and shows only [16, 24)!

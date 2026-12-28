@@ -6,13 +6,16 @@ export type EntrySource = {
 	model: string?,
 }
 
+export type Checkout = { id: string, name: string }
+export type TrackedFiles = { checkout: Checkout, paths: { string } }
+
 export type MemoryEntry = {
 	id: number,
 	date: string,
 	at: number,
 	text: string,
 	detail: string?,
-	files: { string }?,
+	tracked: TrackedFiles?,
 	stale: string?,
 	supersedes: number?,
 	superseded_by: number?,

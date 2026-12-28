@@ -16,6 +16,7 @@ local SECOND = {
 
 local function calls()
 	local run = t.run({
+		checkout = { name = "heiko-agent" },
 		models = support.LUNA_MODELS,
 		infer = function()
 			return "Release tests need nextest --release; plain cargo test breaks heiko-ui process globals"

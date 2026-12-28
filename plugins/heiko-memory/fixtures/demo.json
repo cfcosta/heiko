@@ -8,6 +8,29 @@
       "notes": 2
     }
   },
+  "owner_data": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
+      "edited": 1789827200000,
+      "nav": {
+        "detail": "3 memories"
+      },
+      "notes": 3
+    },
+    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
+      "edited": 1789913600000,
+      "nav": {
+        "detail": "1 memory"
+      },
+      "notes": 1
+    },
+    "personal": {
+      "edited": 1789827200000,
+      "nav": {
+        "detail": "8 memories"
+      },
+      "notes": 8
+    }
+  },
   "pages": {
     "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "children": [
@@ -71,7 +94,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "src/search/bm25.rs",
+                          "text": "docbert · src/search/bm25.rs",
                           "tone": "neutral"
                         }
                       ],
@@ -113,7 +136,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "src/ingest/pdf.rs",
+                          "text": "docbert · src/ingest/pdf.rs",
                           "tone": "neutral"
                         }
                       ],
@@ -208,7 +231,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "src/search/bm25.rs",
+                          "text": "docbert · src/search/bm25.rs",
                           "tone": "neutral"
                         }
                       ],
@@ -250,7 +273,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "src/ingest/pdf.rs",
+                          "text": "docbert · src/ingest/pdf.rs",
                           "tone": "neutral"
                         }
                       ],
@@ -371,7 +394,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "hosts/nas/backup.nix",
+                          "text": "homelab · hosts/nas/backup.nix",
                           "tone": "neutral"
                         }
                       ],
@@ -424,7 +447,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "hosts/nas/backup.nix",
+                          "text": "homelab · hosts/nas/backup.nix",
                           "tone": "neutral"
                         }
                       ],
@@ -1042,8 +1065,8 @@
             {
               "action": "heiko.open",
               "args": {
-                "page": "notes",
-                "owner": "personal"
+                "owner": "personal",
+                "page": "notes"
               },
               "icon": "back",
               "kind": "plain",
@@ -1091,6 +1114,12 @@
             {
               "children": [
                 {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "heiko-agent",
+                  "tone": "neutral"
+                },
+                {
                   "mono": true,
                   "piece": "pill",
                   "text": "crates/heiko-ai/src/ws/proto/lane.rs"
@@ -1125,8 +1154,8 @@
             {
               "action": "heiko.open",
               "args": {
-                "page": "notes",
-                "owner": "personal"
+                "owner": "personal",
+                "page": "notes"
               },
               "icon": "back",
               "kind": "plain",
@@ -1628,29 +1657,6 @@
         }
       ],
       "piece": "stack"
-    }
-  },
-  "owner_data": {
-    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
-      "edited": 1789827200000,
-      "nav": {
-        "detail": "3 memories"
-      },
-      "notes": 3
-    },
-    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
-      "edited": 1789913600000,
-      "nav": {
-        "detail": "1 memory"
-      },
-      "notes": 1
-    },
-    "personal": {
-      "edited": 1789827200000,
-      "nav": {
-        "detail": "8 memories"
-      },
-      "notes": 8
     }
   },
   "run": [

@@ -100,8 +100,8 @@ local function entry_subtext(entry: MemoryEntry): string?
 	if sentence ~= nil and sentence ~= entry.text then
 		return sentence
 	end
-	if entry.files ~= nil and #entry.files > 0 then
-		return table.concat(entry.files, " · ")
+	if entry.tracked then
+		return entry.tracked.checkout.name .. " · " .. table.concat(entry.tracked.paths, " · ")
 	end
 	return nil
 end
@@ -110,25 +110,7 @@ local function entry_matches(entry: MemoryEntry, q: string): boolean
 	if q == "" then
 		return true
 	end
-	local id_str = `#{entry.id}`
-	if string.find(id_str, q, 1, true) ~= nil then
-		return true
-	end
-	if string.find(unicode.lowercase(entry.text), q, 1, true) ~= nil then
-		return true
-	end
-	if entry.detail ~= nil and string.find(unicode.lowercase(entry.detail), q, 1, true) ~= nil then
-		return true
-	end
-	if string.find(string.lower(entry.date), q, 1, true) ~= nil then
-		return true
-	end
-	for _, path in ipairs(entry.files or {}) do
-		if string.find(string.lower(path), q, 1, true) ~= nil then
-			return true
-		end
-	end
-	return false
+	return string.find(unicode.lowercase(entry.search), q, 1, true) ~= nil
 end
 
 local function block_matches(item: entries.WakeBlock, q: string): boolean
@@ -153,7 +135,7 @@ local function entry_row(entry: MemoryEntry, now: number): any
 		table.insert(head, ui.pill("superseded") :: any)
 	end
 	table.insert(head, ui.spacer() :: any)
-	local files_count = if entry.files ~= nil then #entry.files else 0
+	local files_count = if entry.tracked then #entry.tracked.paths else 0
 	if files_count > 0 then
 		table.insert(head, ui.toned(heiko.count.plural(files_count, "file"), "neutral") :: any)
 	end
@@ -240,10 +222,9 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	end
 	table.insert(article, ui.rule() :: any)
 	local foot: { any } = {}
-	for _, p in ipairs(entry.files or {}) do
-		table.insert(foot, ui.pill(p, true) :: any)
-	end
-	if #foot > 0 then
+	if entry.tracked then
+		table.insert(foot, ui.toned(entry.tracked.checkout.name, "neutral"))
+		for _, p in entry.tracked.paths do table.insert(foot, ui.pill(p, true)) end
 		table.insert(foot, ui.spacer() :: any)
 	end
 	local stamp = `#{entry.id} · {entry.date}`

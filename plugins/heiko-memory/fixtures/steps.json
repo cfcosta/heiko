@@ -98,7 +98,7 @@
         "first_line": null,
         "form": "code",
         "lang": "markdown",
-        "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
+        "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles in heiko-agent: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
       },
       "receipt": [
         {
@@ -109,12 +109,12 @@
       ],
       "subject": "#0"
     },
-    "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>",
+    "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles in heiko-agent: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>",
     "tool": "memory_zoom",
     "value": {
       "id": "0",
       "kind": "entry",
-      "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
+      "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles in heiko-agent: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
     }
   },
   {

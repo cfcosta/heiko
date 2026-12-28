@@ -55,7 +55,10 @@ function M.with_scope(t: any, fn: (owner: any, user: any, scopes: any) -> any, s
 	local pid = owner_id or (if spec ~= nil then spec.owner else nil) or "test"
 	local run = t.run(spec or {})
 	return run:call(function()
-		local scopes = memory.scopes({ owner = { id = pid, name = pid, repos = {} } })
+		local scopes = memory.scopes({
+			owner = { id = pid, name = pid },
+			run = { checkout = if spec then spec.checkout else nil },
+		})
 		return fn(scopes.owner, scopes.user, scopes)
 	end)
 end

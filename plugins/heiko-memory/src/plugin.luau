@@ -27,16 +27,10 @@ local ui: any = heiko.ui
 
 type MemoryEnv = {
 	settings: { [string]: any },
-	run: {
-		id: string?,
-		kind: string?,
-		model: string?,
-		external: boolean?,
-	}?,
+	run: memory.Run?,
 	owner: {
 		id: string,
 		name: string?,
-		repos: { any }?,
 	}?,
 	models: { any }?,
 	now: any,
@@ -72,6 +66,7 @@ type BeforeRequest = {
 }
 
 type ToolResultEvent = {
+	ok: boolean,
 	name: string,
 	args: { path: unknown }?,
 }
@@ -419,7 +414,7 @@ local plugin = heiko.plugin({
 					files = {
 						type = "array",
 						items = { type = "string" },
-						description = "Optional repository file paths this memory depends on; edits or commits to them flag it as potentially stale",
+						description = "Paths in the current checkout that this note depends on. Edits or commits in that repository flag it as potentially stale. Omit when no checkout is open.",
 					},
 					supersedes = {
 						type = { "integer", "string" },
@@ -554,7 +549,7 @@ local plugin = heiko.plugin({
 	end,
 
 	after_tool_result = function(result: ToolResultEvent, model: PluginModel, env: MemoryEnv): nil
-		if not table.find(EDITS, result.name) then
+		if not result.ok or not table.find(EDITS, result.name) then
 			return nil
 		end
 		local path = if result.args ~= nil then result.args.path else nil

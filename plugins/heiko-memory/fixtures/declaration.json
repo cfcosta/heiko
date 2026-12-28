@@ -65,7 +65,7 @@
             "type": "string"
           },
           "files": {
-            "description": "Optional repository file paths this memory depends on; edits or commits to them flag it as potentially stale",
+            "description": "Paths in the current checkout that this note depends on. Edits or commits in that repository flag it as potentially stale. Omit when no checkout is open.",
             "items": {
               "type": "string"
             },
@@ -186,8 +186,8 @@
   "pages": ["notes"],
   "owner_nav": {
     "label": "Memory",
-    "page": "notes",
-    "icon": "memory"
+    "icon": "memory",
+    "page": "notes"
   },
   "picker_auto": null,
   "continues": null,

@@ -163,8 +163,8 @@ function M.render_entry(entry: MemoryEntry, prefix: string?): string
 	if src ~= nil and src.model ~= nil then
 		table.insert(out, `Recorded on {src.model}: verify if behavior depends on the model.\n`)
 	end
-	if entry.files ~= nil and #entry.files > 0 then
-		table.insert(out, `Files: {table.concat(entry.files, ", ")}\n`)
+	if entry.tracked then
+		table.insert(out, `Files in {entry.tracked.checkout.name}: {table.concat(entry.tracked.paths, ", ")}\n`)
 	end
 	if entry.detail ~= nil and entry.detail ~= "" then
 		table.insert(out, `\n{heiko.text.trim_end(entry.detail)}\n`)

@@ -18,6 +18,7 @@ end
 
 t.case("Memory page renders Wake view and All memories tabs, block inspection, and Rebuild summary action", function()
 	local run = run_with({
+		checkout = { name = "the-shop" },
 		settings = { wake_lines = 8 },
 		infer = function(req)
 			return "Merged summary for " .. support.compress_range(req)
@@ -58,11 +59,12 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	t.equal(t.ui.has_text(e1, "Superseded by"), true)
 	t.equal(t.ui.has_text(e1, "#3"), true)
 
-	run:after_tool_result({ name = "edit", args = { path = "src/checkout.rs" } })
+	run:after_tool_result({ ok = true, name = "edit", args = { path = "src/checkout.rs" } })
 	local e0 = run:page("notes", { owner = "the-shop", note = "0" })
 	t.equal(t.ui.has_text(e0, "May be stale"), true)
 	t.equal(t.ui.has_text(e0, "ascending SKU order"), true)
 	t.equal(t.ui.has_text(e0, "src/checkout.rs"), true)
+	t.equal(t.ui.has_text(e0, "the-shop"), true)
 
 	-- An edit has already queued this path. A manual rebuild only makes
 	-- sense once the updated summary has actually been saved.

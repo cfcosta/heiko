@@ -171,6 +171,7 @@ local SAVED = {
 }
 
 local function build_demo()
+	local repos = { personal = "heiko-agent", [DOCBERT] = "docbert", [HOMELAB] = "homelab" }
 	local stores = { ["personal"] = {}, [DOCBERT] = {}, [HOMELAB] = {} }
 	local app_store = {}
 
@@ -178,6 +179,7 @@ local function build_demo()
 		return support.with_scope(t, fn, {
 			owner = owner,
 			store = stores[owner],
+			checkout = { id = repos[owner], name = repos[owner] },
 			stores = stores,
 			app_store = app_store,
 			models = MODELS,

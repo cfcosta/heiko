@@ -4,9 +4,9 @@
 --
 -- Key layout inside each SQLite store:
 --   `"meta"`                    -> `{ count = T, revision = R, levels, generation, updated = ms }`
---   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, files?, stale?, supersedes?, superseded_by?, source, search }`
+--   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, tracked?, stale?, supersedes?, superseded_by?, source, search }`
 --   `"tree:<10-digit size>:<k>"`-> `{ lo, hi, text, at, model? }`
---   `"about:<repo path>"`       -> `{ id1, id2, ... }`
+--   `"about:<length>:<repo>:<path>"`       -> `{ id1, id2, ... }`
 local heiko = require("@heiko")
 local render = require("./render")
 local safety = require("./safety")
@@ -52,6 +52,7 @@ export type NapWriter = {
 }
 
 type ScopeData = {
+	checkout: entries.Checkout?,
 	store: any,
 	prefix: string,
 	search: any,
@@ -97,18 +98,21 @@ local function changed(tx: any, meta: Meta, now_ms: number)
 	tx.put("meta", meta)
 end
 
-local function build_search(id: number, date: string?, headline: string?, detail: string?, files: { string }?): string
-	local parts: { string } = { string.format("#%d %s %s", id, date or "", headline or "") }
-	if detail ~= nil and detail ~= "" then
-		table.insert(parts, detail)
-	end
-	if files ~= nil and #files > 0 then
-		table.insert(parts, table.concat(files, " "))
+local function file_key(repo: entries.Checkout, path: string): string
+	return `about:{#repo.id}:{repo.id}:{path}`
+end
+
+local function build_search(id: number, date: string, headline: string, detail: string?, tracked: entries.TrackedFiles?): string
+	local parts = { `#{id} {date} {headline}` }
+	if detail then table.insert(parts, detail) end
+	if tracked then
+		table.insert(parts, tracked.checkout.name)
+		table.insert(parts, table.concat(tracked.paths, " "))
 	end
 	return table.concat(parts, "\n")
 end
 
-local function normalize_files(raw_files: unknown): ({ string }?, string?)
+local function track_files(repo: entries.Checkout?, raw_files: unknown): (entries.TrackedFiles?, string?)
 	if raw_files == nil or raw_files == json.null then
 		return nil, nil
 	end
@@ -140,7 +144,8 @@ local function normalize_files(raw_files: unknown): ({ string }?, string?)
 	if #out == 0 then
 		return nil, nil
 	end
-	return out, nil
+	if not repo then return nil, "tracking files requires a checkout" end
+	return { checkout = repo, paths = out }, nil
 end
 
 function M.date_of(env: { now: any }?, now_ms: number?): string
@@ -161,9 +166,10 @@ end
 
 -- The package declares both store and search. Keep an index and its
 -- source together so a query never falls through to a different store.
-local function wrap(store: any, search: any, prefix: string): Scope
+local function wrap(store: any, search: any, prefix: string, checkout: entries.Checkout?): Scope
 	return setmetatable({
 		store = store,
+		checkout = checkout,
 		prefix = prefix,
 		search = search.namespace(M.SEARCH_NAMESPACE),
 	}, Scope)
@@ -237,7 +243,7 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 		end
 	end
 
-	local files, bad_files = normalize_files(draft.files)
+	local tracked, bad_files = track_files(self.checkout, draft.files)
 	if bad_files ~= nil then
 		return nil, bad_files, "refused"
 	end
@@ -298,16 +304,16 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 			at = now_ms,
 			text = clean_head,
 			detail = clean_detail,
-			files = files,
+			tracked = tracked,
 			supersedes = supersedes,
 			source = source,
-			search = build_search(id, date, clean_head, clean_detail, files),
+			search = build_search(id, date, clean_head, clean_detail, tracked),
 		}
 		tx.put(tree.log_key(id), entry)
 
-		if files ~= nil then
-			for _, path in files do
-				local about_key = `about:{path}`
+		if tracked then
+			for _, path in tracked.paths do
+				local about_key = file_key(tracked.checkout, path)
 				local ids: { number } = tx.get(about_key) or array({})
 				table.insert(ids, id)
 				tx.put(about_key, ids)
@@ -333,7 +339,7 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 		date = date,
 		text = clean_head,
 		detail = clean_detail,
-		files = files,
+		files = if tracked then tracked.paths else nil,
 		supersedes = supersedes,
 		redacted = redacted,
 	}, nil, nil
@@ -546,7 +552,7 @@ local function documents(scope: Scope, count: number)
 			table.insert(docs, { id = tree.log_key(entry.id), fields = {
 				headline = entry.text,
 				detail = entry.detail,
-				files = entry.files,
+				files = if entry.tracked then entry.tracked.paths else nil,
 				date = entry.date,
 				stale = entry.stale,
 			} })
@@ -616,10 +622,12 @@ function Scope.forget(self: Scope, target_str: unknown): ({ { number } }?, strin
 end
 
 -- Marks active entries tracking any path in `paths` (written at or before
--- `written_by`) as `stale = why`. Zero full-table scans via `"about:<path>"`.
+-- `written_by`) as `stale = why`. Zero full-table scans via `"about:<length>:<repo>:<path>"`.
 function Scope.mark_stale(self: Scope, paths: { string }, why: string, written_by: number, now_ms: number): { string }
+	local repo = self.checkout
+	if not repo then return {} end
 	local keys = {}
-	for _, path in paths do table.insert(keys, `about:{path}`) end
+	for _, path in paths do table.insert(keys, file_key(repo, path)) end
 	return self.store.transact(function(tx: any)
 		local meta = read_meta(tx)
 		local candidates: { [number]: boolean } = {}
@@ -1000,19 +1008,27 @@ function Scope.block_detail(self: Scope, lo: number, hi: number): entries.BlockD
 	}
 end
 
-function M.user_scope(): Scope
-	return wrap(heiko.store.app, heiko.search.app, M.USER)
+function M.user_scope(checkout: entries.Checkout?): Scope
+	return wrap(heiko.store.app, heiko.search.app, M.USER, checkout)
 end
 
 -- Only background jobs are given the two cross-workspace handles.
 function M.owner_scope(owner_id: string): Scope
-	return wrap(heiko.store.of(owner_id), heiko.search.of(owner_id), "")
+	return wrap(heiko.store.of(owner_id), heiko.search.of(owner_id), "", nil)
 end
 
-function M.scopes(env: { owner: any? }): Scopes
+export type Run = {
+	id: string?,
+	checkout: entries.Checkout?,
+	model: string?,
+	external: boolean?,
+}
+
+function M.scopes(env: { owner: any?, run: Run? }): Scopes
+	local checkout = if env.run then env.run.checkout else nil
 	return {
-		owner = if env.owner ~= nil then wrap(heiko.store, heiko.search, "") else nil,
-		user = M.user_scope(),
+		owner = if env.owner ~= nil then wrap(heiko.store, heiko.search, "", checkout) else nil,
+		user = M.user_scope(checkout),
 	}
 end
 

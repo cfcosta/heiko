@@ -115,7 +115,7 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all ow
 end)
 
 t.case("memory_note validates supersession and redacts secrets while staleness hooks flag touched files", function()
-	local run = t.run({ models = MODELS })
+	local run = t.run({ models = MODELS, checkout = { name = "pool" } })
 	run:tool("memory_note", {
 		text = "Pool limit is 8 in FlightPool",
 		files = { "src/pool.rs" },
@@ -129,7 +129,7 @@ t.case("memory_note validates supersession and redacts secrets while staleness h
 	t.equal(data.supersedes, 0)
 
 	-- Editing `src/pool.rs` flags active `#1` as stale, leaving superseded `#0` as history.
-	run:after_tool_result({ name = "edit", args = { path = "src/pool.rs" } })
+	run:after_tool_result({ ok = true, name = "edit", args = { path = "src/pool.rs" } })
 	t.contains(run:tool("memory_zoom", { id = "1" }), "May be stale: src/pool.rs was edited")
 	t.equal(contains(run:tool("memory_zoom", { id = "0" }), "May be stale"), false)
 
@@ -348,4 +348,35 @@ t.case("a burst between turns is refreshed after compression without resending s
 	t.contains(refresh.context[1], "Compressed #0-")
 	t.equal(contains(refresh.context[1], "Shared preference"), false)
 	t.equal(chat:start({ input = "caught up" }), nil)
+end)
+
+t.case("only a successful edit in the recorded repository can mark a path stale", function()
+	local stores = { alpha = {} }
+	local app = {}
+	local function session(id, name)
+		return t.run({
+			owner = "alpha", stores = stores, store = stores.alpha, app_store = app,
+			checkout = if id then { id = id, name = name } else nil,
+			models = MODELS,
+		})
+	end
+	local path = "src/main.rs"
+	local first = session("repo-a", "checkout")
+	first:tool("memory_note", { text = "First repository claim", files = { path } })
+	first:tool("memory_note", { text = "Shared note", scope = "user", files = { path } })
+	local other = session("repo-b", "checkout")
+	other:after_tool_result({ name = "edit", ok = true, args = { path = path } })
+	local same = session("repo-a", "renamed")
+	for _, id in { "0", "user:0" } do
+		t.equal(contains(same:tool("memory_zoom", { id = id }), "May be stale"), false, "different repo")
+	end
+	same:after_tool_result({ name = "write", ok = false, args = { path = path } })
+	t.equal(contains(same:tool("memory_zoom", { id = "0" }), "May be stale"), false, "failed write")
+	same:after_tool_result({ name = "edit", ok = true, args = { path = path } })
+	for _, id in { "0", "user:0" } do
+		t.contains(same:tool("memory_zoom", { id = id }), "May be stale")
+	end
+	local chat = session(nil, nil)
+	t.errors(function() chat:tool("memory_note", { text = "Unbound", files = { path } }) end, "checkout")
+	t.contains(chat:tool("memory_note", { text = "Ordinary note" }), "#1")
 end)
