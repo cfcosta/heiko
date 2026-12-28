@@ -26,7 +26,7 @@
 //! results go back to the calling tool, never into the transcript.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},

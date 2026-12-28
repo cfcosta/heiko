@@ -48,7 +48,6 @@ struct Probe {
 
 #[derive(Debug, Clone)]
 struct Interval {
-    tool: &'static str,
     start: Instant,
     end: Instant,
 }
@@ -102,7 +101,6 @@ impl AgentTool for Probe {
             _ = ctx.cancel.cancelled() => true,
         };
         self.log.lock().unwrap().push(Interval {
-            tool: self.name,
             start,
             end: Instant::now(),
         });
@@ -1123,10 +1121,10 @@ fn cancel_mid_batch() {
     });
 }
 
-/// A cancel while a batch's first group runs skips every later group:
-/// none of their calls starts, and each ends as cancelled.
+/// The sequential call forces a barrier across the batch. Cancellation
+/// before it starts must also skip the following parallel calls.
 #[test]
-fn a_cancel_skips_the_groups_still_to_start() {
+fn cancellation_skips_the_unstarted_calls_in_a_sequential_batch() {
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call("wait", json!({}))
@@ -1151,15 +1149,15 @@ fn a_cancel_skips_the_groups_still_to_start() {
             });
         let run = Agent::new(llm.clone())
             .tool(waiter)
-            .tool(Probe::new("g", ExecutionMode::Grouped, log.clone()))
-            .tool(Probe::new("h", ExecutionMode::Grouped, log.clone()))
+            .tool(Probe::new("g", ExecutionMode::Sequential, log.clone()))
+            .tool(Probe::new("h", ExecutionMode::Parallel, log.clone()))
             .start("go", &store);
         let id = run.id();
         started.notified().await;
         run.cancel();
         let outcome = run.outcome().await.unwrap();
         assert_eq!(outcome.stop, StopReason::Cancelled);
-        assert!(log.lock().unwrap().is_empty(), "a later group started");
+        assert!(log.lock().unwrap().is_empty(), "a later call started");
         let transcript = stored(&store, &id.0).await;
         assert_results_follow_calls(&transcript);
         let skipped: Vec<_> = transcript[3..6]
@@ -1238,77 +1236,6 @@ fn warm_up_runs_once_per_run_when_on() {
         let warm_ups = llm.warm_ups();
         assert_eq!(warm_ups.len(), 2);
         assert_eq!(warm_ups[0], llm.requests()[1].settings);
-    });
-}
-
-/// A batch that mixes grouped tools with others runs in groups: each
-/// grouped tool's calls together, and the other calls together, one
-/// group after another in the order their first calls come. Nothing in
-/// one group overlaps another.
-#[hegel::test(test_cases = 60)]
-fn grouped_calls_run_together_and_apart(tc: TestCase) {
-    let driver = crate::testing::filler(&tc);
-    // Each call's duration is unique, so its interval names it.
-    let tools: Vec<&'static str> = tc.draw(
-        gs::vecs(gs::sampled_from(vec!["a", "b", "g", "h"]))
-            .min_size(1)
-            .max_size(6),
-    );
-    let key = |tool: &str| match tool {
-        "g" | "h" => tool.to_owned(),
-        _ => "rest".to_owned(),
-    };
-    let llm = ScriptedModel::new()
-        .turn(|mut t| {
-            for (i, tool) in tools.iter().enumerate() {
-                t = t.tool_call(*tool, json!({"ms": 10 * (i + 1)}));
-            }
-            t
-        })
-        .turn(|t| t.text("done"));
-    block_on(async {
-        let store = memory_store().await;
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let agent = Agent::new(llm.clone())
-            .with_loop(driver.clone())
-            .tool(Probe::new("a", ExecutionMode::Parallel, log.clone()))
-            .tool(Probe::new("b", ExecutionMode::Parallel, log.clone()))
-            .tool(Probe::new("g", ExecutionMode::Grouped, log.clone()))
-            .tool(Probe::new("h", ExecutionMode::Grouped, log.clone()));
-        let outcome = agent.run("go", &store).await.unwrap();
-        assert_eq!(outcome.text, "done");
-        let log = log.lock().unwrap().clone();
-        assert_eq!(log.len(), tools.len());
-
-        // The groups, in the order their first calls come.
-        let mut order: Vec<String> = Vec::new();
-        for tool in &tools {
-            if !order.contains(&key(tool)) {
-                order.push(key(tool));
-            }
-        }
-        let starts: Vec<Instant> = order
-            .iter()
-            .map(|group| {
-                let mut starts = log
-                    .iter()
-                    .filter(|i| key(i.tool) == *group)
-                    .map(|i| i.start);
-                let first = starts.next().unwrap();
-                // A group's calls all start at once.
-                assert!(starts.all(|s| s == first), "{group}: {log:?}");
-                first
-            })
-            .collect();
-        assert!(starts.windows(2).all(|w| w[0] < w[1]), "{log:?}");
-        for x in &log {
-            for y in &log {
-                if key(x.tool) != key(y.tool) {
-                    let overlap = x.start < y.end && y.start < x.end;
-                    assert!(!overlap, "{x:?} overlaps {y:?}");
-                }
-            }
-        }
     });
 }
 

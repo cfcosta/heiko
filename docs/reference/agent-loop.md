@@ -118,11 +118,8 @@ reports it.
        the tool's schema rejects.
 - **Execution is parallel** across the prepared calls. A tool whose
   `execution_mode()` is `Sequential` makes the whole batch sequential.
-  A `Grouped` tool's calls run together, apart from the batch's other
-  calls: the batch runs in groups (each grouped tool's calls, and all
-  the other calls), one after another, in the order their first calls
-  come. `spawn` is grouped, so a sub-agent starts from a working copy
-  no other tool is editing.
+  A nested call waits for earlier siblings when it needs exclusive
+  access. Queued calls end when their caller exits.
 - **Calls that change one file run in order.** A tool says which file a
   call changes (`AgentTool::mutates`, `write` and `edit` do). The loop
   queues each such call behind the last one made to change the same

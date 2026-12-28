@@ -4,12 +4,11 @@
 
 mod calls;
 
-use calls::{CallMode, Calls};
+use calls::Calls;
 
-use super::{
-    toolbox::{Ready, schedule},
-    *,
-};
+use super::*;
+
+type Ready = (usize, LoopTool, ToolCall);
 
 pub(super) enum Prepared {
     /// Answered without running the tool.
@@ -73,6 +72,8 @@ pub(super) struct Queued {
 
 /// One batch's running calls, the model's and the nested ones.
 pub(super) struct Batch {
+    ready: std::vec::IntoIter<Ready>,
+    mode: ExecutionMode,
     pending: FuturesUnordered<ToolFuture>,
     scopes: HashMap<u64, Scope>,
     next_scope: u64,
@@ -100,17 +101,6 @@ struct Mutation {
 type Ended = futures_util::future::Shared<oneshot::Receiver<()>>;
 
 impl Batch {
-    /// Drops a scope that has ended and has no calls left.
-    pub(super) fn forget(&mut self, key: u64) {
-        if self
-            .scopes
-            .get(&key)
-            .is_some_and(|scope| scope.calls.is_done())
-        {
-            self.scopes.remove(&key);
-        }
-    }
-
     /// Removes wait-for bookkeeping once call `id` has finished.
     fn release_waits(&mut self, id: &str) {
         self.mutation_waits.remove(id);
@@ -324,10 +314,18 @@ impl Runner {
             }
         }
 
-        let mut groups = schedule(ready);
+        let mode = if ready.iter().any(|(_, tool, _)| {
+            tool.tool.execution_mode() == ExecutionMode::Sequential
+        }) {
+            ExecutionMode::Sequential
+        } else {
+            ExecutionMode::Parallel
+        };
         let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
         let (requests_tx, mut requests_rx) = mpsc::unbounded_channel();
         let mut batch = Batch {
+            ready: ready.into_iter(),
+            mode,
             pending: FuturesUnordered::new(),
             scopes: HashMap::new(),
             next_scope: 0,
@@ -338,8 +336,7 @@ impl Runner {
             mutation_waits: HashMap::new(),
             active_children: HashMap::new(),
         };
-        let mut skipped = Vec::new();
-        self.launch(&mut groups, &mut batch, &mut skipped);
+        self.launch(&mut batch);
         while !batch.pending.is_empty() {
             tokio::select! {
                 Some((call_id, partial)) = updates_rx.recv() => {
@@ -361,12 +358,11 @@ impl Runner {
                     {
                         outcomes[index] = Some((output, is_error));
                     }
-                    // A group done, the next one starts.
-                    self.launch(&mut groups, &mut batch, &mut skipped);
+                    self.launch(&mut batch);
                 }
             }
         }
-        for (index, call) in skipped {
+        for (index, _, call) in batch.ready {
             let output = ToolOutput::text(CANCELLED);
             self.sink
                 .emit_tool_end(&call.id, output.clone(), true, None)
@@ -437,32 +433,8 @@ impl Runner {
                 let _ = reply.send(Err(ToolError::output(output)));
             }
             Prepared::Ready { tool, call } => {
-                let mode = match tool.tool.execution_mode() {
-                    ExecutionMode::Parallel => CallMode::Parallel,
-                    ExecutionMode::Grouped => {
-                        CallMode::Grouped(tool.tool.name().to_owned())
-                    }
-                    ExecutionMode::Sequential => CallMode::Sequential,
-                };
-                let queued = Queued { tool, call, reply };
-                let refused = match batch.scopes.get_mut(&key) {
-                    Some(scope) => scope.calls.queue(queued, mode),
-                    None => Some(queued),
-                };
-                // Its caller ended while it was prepared.
-                if let Some(Queued { call, reply, .. }) = refused {
-                    let output = ToolOutput::text(CANCELLED);
-                    self.sink
-                        .emit_tool_end(
-                            &call.id,
-                            output.clone(),
-                            true,
-                            Some(&parent),
-                        )
-                        .await;
-                    let _ = reply.send(Err(ToolError::output(output)));
-                    return;
-                }
+                let mode = tool.tool.execution_mode();
+                scope.calls.queue(Queued { tool, call, reply }, mode);
                 self.start_waiting(batch, key);
             }
         }
@@ -493,14 +465,13 @@ impl Runner {
     /// Ends a call's scope: cancels the nested calls it left running,
     /// and fails the ones still waiting.
     pub(super) async fn end_scope(&mut self, batch: &mut Batch, key: u64) {
-        let Some(scope) = batch.scopes.get_mut(&key) else {
+        let Some(scope) = batch.scopes.remove(&key) else {
             return;
         };
         scope.open.store(false, Ordering::SeqCst);
         scope.children.cancel();
-        let parent = scope.id.clone();
-        let waiting = scope.calls.end();
-        for queued in waiting {
+        let parent = scope.id;
+        for queued in scope.calls.into_waiting() {
             let output = ToolOutput::text(CANCELLED);
             self.sink
                 .emit_tool_end(
@@ -512,7 +483,6 @@ impl Runner {
                 .await;
             let _ = queued.reply.send(Err(ToolError::output(output)));
         }
-        batch.forget(key);
     }
 
     /// Handles a call whose tool returned: ends its scope, runs the
@@ -570,7 +540,6 @@ impl Runner {
                     parent.calls.returned();
                 }
                 self.start_waiting(batch, scope);
-                batch.forget(scope);
                 None
             }
         }
@@ -642,31 +611,21 @@ impl Runner {
         }
     }
 
-    /// Starts the next group of calls once nothing runs. Once the run is
-    /// cancelled, calls are skipped instead of started, so groups are
-    /// taken until one starts a call or none is left.
-    pub(super) fn launch(
-        &self,
-        groups: &mut VecDeque<Vec<Ready>>,
-        batch: &mut Batch,
-        skipped: &mut Vec<(usize, ToolCall)>,
-    ) {
-        while batch.pending.is_empty()
-            && let Some(group) = groups.pop_front()
+    /// An exclusive tool serializes the whole response. Cancellation
+    /// leaves unstarted calls in their original order for the final replies.
+    fn launch(&self, batch: &mut Batch) {
+        while (batch.mode == ExecutionMode::Parallel
+            || batch.pending.is_empty())
+            && !self.sink.cancel.is_cancelled()
+            && let Some((index, tool, call)) = batch.ready.next()
         {
-            for (index, tool, call) in group {
-                if self.sink.cancel.is_cancelled() {
-                    skipped.push((index, call));
-                    continue;
-                }
-                self.start_call(
-                    batch,
-                    tool,
-                    call,
-                    self.sink.cancel.clone(),
-                    Origin::Batch(index),
-                );
-            }
+            self.start_call(
+                batch,
+                tool,
+                call,
+                self.sink.cancel.clone(),
+                Origin::Batch(index),
+            );
         }
     }
 
