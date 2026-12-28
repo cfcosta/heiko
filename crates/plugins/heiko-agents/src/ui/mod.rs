@@ -287,7 +287,7 @@ pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
             },
         ));
     }
-    if let Status::Broken { error } = &agent.status {
+    if let Status::Broken { error, .. } = &agent.status {
         items.push(item(
             BROKEN_ITEM,
             InboxMark::Status(tree::State::Stopped),

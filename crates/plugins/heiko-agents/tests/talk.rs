@@ -606,7 +606,7 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
             .is_err()
         );
         assert!(
-            matches!(f.agent("triage").status, Status::Broken {error} if error.contains("inbox"))
+            matches!(f.agent("triage").status, Status::Broken {error, ..} if error.contains("inbox"))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     }

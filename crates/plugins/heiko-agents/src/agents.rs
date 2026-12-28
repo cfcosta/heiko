@@ -828,7 +828,10 @@ impl Agents {
                 .or(usage_error)
                 .or_else(|| read.error().map(str::to_owned));
             let status = match error {
-                Some(error) => Status::Broken { error },
+                Some(error) => Status::Broken {
+                    error,
+                    paused: kept.paused(),
+                },
                 None => kept.status(running, used, cap),
             };
             let triggers = read

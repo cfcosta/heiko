@@ -10,14 +10,26 @@ pub struct AgentWakeChip {
     pub error: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryControl {
+    Pause,
+    Resume,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AllowanceMeter {
+    pub percent: String,
+    pub lit: u32,
+    pub total: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentOverviewRow {
-    pub id: String,
-    pub revision: String,
+    pub id: heiko_identity::AgentId,
     pub name: String,
     pub purpose: String,
     pub status: &'static str,
-    pub status_label: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,23 +37,13 @@ pub struct AgentOverviewRow {
     pub wakes: Vec<AgentWakeChip>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_line: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_at_ms: Option<i64>,
-    pub allowance_percent: String,
-    pub allowance_lit: u32,
-    pub allowance_total: u32,
-    pub allowance_hot: bool,
+    pub allowance: AllowanceMeter,
     pub has_chat: bool,
-    pub can_allow_more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentsOverviewState {
-    pub revision: String,
-    pub total: usize,
     pub waits: usize,
-    pub can_create: bool,
-    pub has_needs_you: bool,
     pub rows: Vec<AgentOverviewRow>,
 }
 
@@ -121,22 +123,15 @@ pub struct AgentVersionRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentPanelState {
     pub agent_name: String,
-    pub revision: String,
-    pub run_id: String,
-    pub agent: String,
+    pub agent: heiko_identity::AgentId,
     pub status: &'static str,
     pub status_label: &'static str,
     pub model: String,
     pub effort: String,
     pub queued: usize,
     pub waits: usize,
-    pub allowance_percent: String,
-    pub allowance_lit: u32,
-    pub allowance_total: u32,
-    pub can_pause: bool,
-    pub can_resume: bool,
-    pub can_allow_more: bool,
-    pub can_open_details: bool,
+    pub allowance: AllowanceMeter,
+    pub delivery: DeliveryControl,
     pub versions: Vec<AgentVersionRow>,
     pub latest_events: Vec<AgentEventCard>,
     #[serde(skip_serializing_if = "Option::is_none")]

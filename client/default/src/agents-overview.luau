@@ -19,14 +19,12 @@ local function waits_label(waits: number): string
 end
 
 local function agent_mark(status: string): string
-	if status == "working" or status == "running" then
+	if status == "working" then
 		return "working"
-	elseif status == "at_cap" or status == "broken" or status == "failed" then
+	elseif status == "at_cap" or status == "broken" then
 		return "failed"
 	elseif status == "paused" then
 		return "paused"
-	elseif status == "done" or status == "ready" then
-		return "done"
 	end
 	return "idle"
 end
@@ -53,13 +51,13 @@ end
 
 local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
-	if row.can_allow_more then
+	if row.status == "at_cap" then
 		table.insert(
 			actions,
 			ui.style(
 				ui.button(
 					"Allow as much again today",
-					{ kind = "agents_overview_allow_more", id = row.id },
+					{ kind = "agents_allow_more", agent = row.id },
 					"agent-allow-" .. row.id
 				),
 				{ variant = "primary" }
@@ -84,20 +82,14 @@ local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
 	return actions
 end
 
-local function render_allowance(row: heiko.AgentsOverviewRow, grow: boolean): heiko.Piece
-	local total_bars = if type(row.allowance_total) == "number" and row.allowance_total > 0
-		then row.allowance_total
-		else 16
-	local lit_bars = if type(row.allowance_lit) == "number" then row.allowance_lit else 0
+local function render_allowance(row: heiko.AgentsOverviewRow): heiko.Piece
 	local style: heiko.Style = {
 		text = "caption",
-		tone = if row.allowance_hot then "bad" else "neutral",
-		meter = string.format("%d/%d", lit_bars, total_bars),
+		tone = if row.status == "at_cap" then "bad" else "neutral",
+		meter = string.format("%d/%d", row.allowance.lit, row.allowance.total),
+		grow = true,
 	}
-	if grow then
-		style.grow = true
-	end
-	return ui.style(ui.text(row.allowance_percent), style)
+	return ui.style(ui.text(row.allowance.percent), style)
 end
 
 local function render_row(row: heiko.AgentsOverviewRow, compact: boolean): heiko.Piece
@@ -121,7 +113,7 @@ local function render_row(row: heiko.AgentsOverviewRow, compact: boolean): heiko
 		local items: { heiko.Piece } = {
 			kit.between({
 				kit.stack(agent_lines, "none"),
-				render_allowance(row, true),
+				render_allowance(row),
 			}, "small", "center"),
 		}
 		if row.purpose ~= "" then
@@ -143,7 +135,7 @@ local function render_row(row: heiko.AgentsOverviewRow, compact: boolean): heiko
 			ui.style(ui.text(purpose_text), { text = "caption", grow = true }),
 			render_wakes(row.wakes),
 			ui.style(ui.text(last_text), { text = "caption", grow = true }),
-			render_allowance(row, true),
+			render_allowance(row),
 			ui.style(ui.row(actions), { spacing = "small", align = "center" }),
 		}),
 		{ spacing = "normal", align = "center" }
@@ -165,40 +157,28 @@ local function table_head(): heiko.Piece
 end
 
 local function render(
-	view: heiko.AgentsOverview,
+	data: heiko.AgentsOverview,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	_children: heiko.RootChildren,
 	notices_piece: heiko.Piece?
 ): heiko.Piece
-	local data: any = if window ~= nil
-			and (window :: any).state ~= nil
-			and (window :: any).state.agents_overview ~= nil
-		then (window :: any).state.agents_overview
-		else view
 	local compact = window.viewport.width < 720
 
 	local right_items: { heiko.Piece } = {}
-	if data.total > 0 then
-		table.insert(right_items, kit.caption(count_label(data.total)))
+	if #data.rows > 0 then
+		table.insert(right_items, kit.caption(count_label(#data.rows)))
 	end
 	if data.waits > 0 then
 		table.insert(right_items, ui.badge(waits_label(data.waits), true))
 	end
-	if data.can_create then
-		table.insert(
-			right_items,
-			ui.style(
-				ui.button("New agent", { kind = "agents_overview_new_agent" }, "agents-new"),
-				{ variant = "primary" }
-			)
-		)
-	end
+	table.insert(
+		right_items,
+		ui.style(ui.button("New agent", { kind = "agents_overview_new_agent" }, "agents-new"), { variant = "primary" })
+	)
 
 	local header: heiko.Piece
-	if #right_items == 0 then
-		header = kit.heading("Agents")
-	elseif compact then
+	if compact then
 		header = ui.style(
 			ui.stack({
 				kit.heading("Agents"),

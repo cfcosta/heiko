@@ -104,7 +104,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		function(app)
 			app[mode](app)
 			app:open("client-inbox")
-			app:open("agent")
+			app:open("agents")
 			require_client_root(app)
 			app:assert_layout_clean()
 
@@ -130,65 +130,52 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					},
 				}),
 			})
+			app:click(assert(find_button(app, "Open pr-triage"), "missing Open").id)
+			app:assert_route('Run(RunId("run-agent-1"))')
 			app:take_events()
 			app:assert_layout_clean()
 
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false, "private diagnostic canary must not leak")
 			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret canary must not leak")
 
-			-- Pause -> exact PluginAct.
-			local pause_btn = find_button(app, "Pause")
-			if pause_btn ~= nil then
-				app:assert_hittable(pause_btn.id)
-				app:click(pause_btn.id)
+			local function expect_action(label, act)
+				local button = assert(find_button(app, label), "missing " .. label)
+				app:scroll_into_view(button.id)
+				app:assert_hittable(button.id)
+				app:click(button.id)
 				local events = app:take_events()
 				t.equal(#events, 1)
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
-				t.equal(events[1].PluginAct.action, {
-					act = "pause",
-					agent = fixtures.actor("pr-triage"),
-				})
+				t.equal(events[1].PluginAct.action, { act = act, agent = fixtures.actor("pr-triage") })
 			end
 
-			-- Switch to paused -> Resume emits exact PluginAct.
-			publish_catalog(app, {
-				agent_entry("pr-triage", "run-agent-1", { state = "paused" }, 400000, 1000000, nil),
-			})
-			app:take_events()
+			local function update(status, used)
+				publish_catalog(app, {
+					agent_entry("pr-triage", "run-agent-1", status, used, 1000000, nil),
+				})
+				app:take_events()
+				app:assert_layout_clean()
+			end
+
+			expect_action("Pause", "pause")
+			update({ state = "paused" }, 400000)
+			expect_action("Resume", "resume")
+			update({ state = "broken", paused = true, error = "Meter unavailable" }, 400000)
+			t.equal(find_button(app, "Pause"), nil)
+			t.equal(has_text(app, "broken", nil), true)
+			expect_action("Resume", "resume")
+			update({ state = "broken", paused = false, error = "Meter unavailable" }, 400000)
+			expect_action("Pause", "pause")
+			update({ state = "at_cap" }, 1000000)
+			if mode == "phone" then
+				app:click(assert(find_button(app, "2 for you"), "missing details").id)
+				app:take_events()
+			end
 			app:assert_layout_clean()
-
-			local resume_btn = find_button(app, "Resume")
-			if resume_btn ~= nil then
-				app:assert_hittable(resume_btn.id)
-				app:click(resume_btn.id)
-				local events = app:take_events()
-				t.equal(#events, 1)
-				t.equal(events[1].PluginAct.plugin, "heiko-agents")
-				t.equal(events[1].PluginAct.action, {
-					act = "resume",
-					agent = fixtures.actor("pr-triage"),
-				})
-			end
-
-			-- Switch to at_cap -> AllowMore emits exact PluginAct.
-			publish_catalog(app, {
-				agent_entry("pr-triage", "run-agent-1", { state = "at_cap" }, 1000000, 1000000, nil),
-			})
-			app:take_events()
-			app:assert_layout_clean()
-
-			local allow_btn = find_button(app, "Allow as much again today")
-			if allow_btn ~= nil then
-				app:assert_hittable(allow_btn.id)
-				app:click(allow_btn.id)
-				local events = app:take_events()
-				t.equal(#events, 1)
-				t.equal(events[1].PluginAct.plugin, "heiko-agents")
-				t.equal(events[1].PluginAct.action, {
-					act = "allow_more",
-					agent = fixtures.actor("pr-triage"),
-				})
-			end
+			t.equal(has_text(app, "Live version newest", nil), true)
+			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false)
+			t.equal(has_text(app, SECRET_CANARY, nil), false)
+			expect_action("Allow as much again today", "allow_more")
 		end
 	)
 end

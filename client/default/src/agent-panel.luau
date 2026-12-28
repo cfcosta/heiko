@@ -2,6 +2,7 @@
 
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
+local inspector = require("./inspector")
 local ui = heiko.ui
 
 local function events_count_label(count: number): string
@@ -22,19 +23,7 @@ local function version_state_label(state: heiko.AgentVersionState): (string, "go
 	return "one before", "neutral"
 end
 
-local function resolve_panel(view: heiko.AgentPanel, window: heiko.Window?): any
-	if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agent_panel ~= nil then
-		return (window :: any).state.agent_panel
-	end
-	return view
-end
-
-local function render_banner(
-	view: heiko.AgentPanel,
-	window: heiko.Window,
-	_nav: heiko.Navigation
-): heiko.Piece
-	local data = resolve_panel(view, window)
+local function render_banner(data: heiko.AgentPanel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local compact = window.viewport.width < 720
 	local meta = string.format("%s · %s effort", data.model, data.effort)
 	if data.queued > 0 then
@@ -42,39 +31,29 @@ local function render_banner(
 	end
 
 	local controls: { heiko.Piece } = {}
-	if compact and data.waits > 0 and data.can_open_details then
+	local anchor = inspector.agent_anchor(window)
+	if anchor then
 		table.insert(
 			controls,
 			ui.style(
 				ui.button(
 					string.format("%d for you", data.waits),
-					{ kind = "agent_panel_open_details" },
-					"agent-panel-open-details"
+					{ kind = "open_overlay", id = inspector.DRAWER },
+					anchor
 				),
 				{ tone = "info" }
 			)
 		)
 	end
 
-	if data.can_resume then
-		table.insert(
-			controls,
-			ui.button(
-				"Resume",
-				{ kind = "agent_panel_resume", agent = data.agent },
-				"agent-panel-resume-" .. data.agent
-			)
+	table.insert(
+		controls,
+		ui.button(
+			if data.delivery == "resume" then "Resume" else "Pause",
+			{ kind = "agent_panel_delivery", agent = data.agent, delivery = data.delivery },
+			"agent-panel-" .. data.delivery .. "-" .. data.agent
 		)
-	elseif data.can_pause then
-		table.insert(
-			controls,
-			ui.button(
-				"Pause",
-				{ kind = "agent_panel_pause", agent = data.agent },
-				"agent-panel-pause-" .. data.agent
-			)
-		)
-	end
+	)
 
 	local identity = ui.style(
 		ui.row({
@@ -89,9 +68,7 @@ local function render_banner(
 			identity,
 			kit.caption(meta),
 		}
-		if #controls > 0 then
-			table.insert(lines, kit.row(controls, "small"))
-		end
+		table.insert(lines, kit.row(controls, "small"))
 		return {
 			piece = "stack",
 			key = "agent-panel-banner",
@@ -168,11 +145,7 @@ local function render_event_card(card: heiko.AgentEventCard, compact: boolean): 
 	return kit.stack(items, "small")
 end
 
-local function render_events(view: heiko.AgentPanel, window: heiko.Window): heiko.Piece
-	local data = resolve_panel(view, window)
-	if #data.latest_events == 0 then
-		return ui.stack({})
-	end
+local function render_events(data: heiko.AgentPanel, window: heiko.Window): heiko.Piece
 	local compact = window.viewport.width < 720
 	local cards: { heiko.Piece } = {}
 	for _, card in data.latest_events do
@@ -204,9 +177,7 @@ local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
 			),
 		}
 		if version.total_tests > 0 then
-			local test_tone: "good" | "bad" = if version.passed_tests == version.total_tests
-				then "good"
-				else "bad"
+			local test_tone: "good" | "bad" = if version.passed_tests == version.total_tests then "good" else "bad"
 			table.insert(
 				row_lines,
 				ui.style(
@@ -227,13 +198,12 @@ export type InspectorSlots = {
 }
 
 local function render_inspector(
-	view: heiko.AgentPanel,
-	window: heiko.Window,
+	data: heiko.AgentPanel,
+	_window: heiko.Window,
 	_nav: heiko.Navigation,
 	_children: heiko.RootChildren,
 	slots: InspectorSlots?
 ): heiko.Piece
-	local data = resolve_panel(view, window)
 	local sections: { heiko.Piece } = {}
 
 	if slots ~= nil and slots.notices ~= nil then
@@ -247,21 +217,21 @@ local function render_inspector(
 			ui.text(
 				string.format(
 					"%s of today's allowance (%d/%d)",
-					data.allowance_percent,
-					data.allowance_lit,
-					data.allowance_total
+					data.allowance.percent,
+					data.allowance.lit,
+					data.allowance.total
 				)
 			),
 			{ text = "caption", tone = allowance_tone }
 		),
 	}
-	if data.can_allow_more then
+	if data.status == "at_cap" then
 		table.insert(
 			today_items,
 			ui.style(
 				ui.button(
 					"Allow as much again today",
-					{ kind = "agent_panel_allow_more", agent = data.agent },
+					{ kind = "agents_allow_more", agent = data.agent },
 					"agent-panel-allow-more-" .. data.agent
 				),
 				{ tone = "info" }
@@ -282,7 +252,7 @@ local function render_inspector(
 		table.insert(sections, render_versions(data.versions))
 	end
 
-	if type(data.sandbox_warning) == "string" and #data.sandbox_warning > 0 then
+	if data.sandbox_warning then
 		table.insert(
 			sections,
 			ui.style(
@@ -295,7 +265,7 @@ local function render_inspector(
 		)
 	end
 
-	if type(data.broken_error) == "string" and #data.broken_error > 0 then
+	if data.broken_error then
 		table.insert(
 			sections,
 			ui.style(
@@ -317,27 +287,8 @@ local function render_inspector(
 	}
 end
 
-local function render(
-	view: heiko.AgentPanel,
-	window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
-	local data = resolve_panel(view, window)
-	local items: { heiko.Piece } = {
-		render_banner(data, window, nav),
-		render_inspector(data, window, nav, children),
-	}
-	if #data.latest_events > 0 then
-		table.insert(items, render_events(data, window))
-	end
-	return kit.stack(items, "normal")
-end
-
 return table.freeze({
 	render_banner = render_banner,
 	render_inspector = render_inspector,
-	render_event_card = render_event_card,
 	render_events = render_events,
-	render = render,
 })

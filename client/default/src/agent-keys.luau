@@ -16,11 +16,7 @@ local function status_badge(secret: heiko.AgentSecretRow): heiko.Piece
 	return ui.badge("Missing", true)
 end
 
-local function render_secret_row(
-	secret: heiko.AgentSecretRow,
-	can_manage: boolean,
-	compact: boolean
-): heiko.Piece
+local function render_secret_row(secret: heiko.AgentSecretRow, can_manage: boolean, compact: boolean): heiko.Piece
 	local lead = ui.style(
 		ui.row({
 			status_badge(secret),
@@ -81,26 +77,16 @@ local function render_secret_row(
 	)
 end
 
-local function render_body(
-	view: heiko.AgentKeys,
-	compact: boolean,
-	children: heiko.RootChildren
-): heiko.Piece
+local function render_body(view: heiko.AgentKeys, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local items: { heiko.Piece } = {}
 
 	local offline = view.offline_reason
 	if type(offline) == "string" and #offline > 0 then
-		table.insert(
-			items,
-			kit.caption(offline, "warn")
-		)
+		table.insert(items, kit.caption(offline, "warn"))
 	end
 
 	if #view.secrets == 0 then
-		table.insert(
-			items,
-			kit.caption("No keys needed yet.", "neutral")
-		)
+		table.insert(items, kit.caption("No keys needed yet.", "neutral"))
 	else
 		for _, secret in view.secrets do
 			table.insert(items, render_secret_row(secret, view.can_manage, compact))
@@ -141,7 +127,6 @@ local function render_preview(
 ): heiko.Piece
 	local state: any = if window then (window :: any).state else nil
 	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
-	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
 		kit.heading("Keys"),
 	}
@@ -161,7 +146,7 @@ local function render_preview(
 	return ui.style(
 		ui.stack({
 			kit.row(head_items, "small"),
-			render_body(view, compact, children),
+			render_body(view, true, children),
 		}),
 		{ spacing = "normal" }
 	)
@@ -186,9 +171,7 @@ local function render(
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))
 	end
-	local header = if compact
-		then kit.stack(head_items, "small")
-		else kit.row(head_items, "normal")
+	local header = if compact then kit.stack(head_items, "small") else kit.row(head_items, "normal")
 	return ui.with_header(header, render_body(view, compact, children))
 end
 

@@ -166,7 +166,7 @@ pub enum Status {
     /// person allows more.
     AtCap,
     /// No version of its `src/agent.luau` loads: nothing wakes it.
-    Broken { error: String },
+    Broken { error: String, paused: bool },
 }
 
 /// The latest thing that happened to an agent, for its sidebar row.
@@ -311,6 +311,22 @@ impl Settings {
 }
 
 impl Status {
+    /// The next delivery action is independent of any load or meter error.
+    pub fn delivery_control(
+        &self,
+    ) -> heiko_ui_client::bridge::state::agents::DeliveryControl {
+        use heiko_ui_client::bridge::state::agents::DeliveryControl;
+        match self {
+            Self::Paused | Self::Broken { paused: true, .. } => {
+                DeliveryControl::Resume
+            }
+            Self::Waiting
+            | Self::Working
+            | Self::AtCap
+            | Self::Broken { paused: false, .. } => DeliveryControl::Pause,
+        }
+    }
+
     /// The state in a word or two, as its pill says it.
     pub fn label(&self) -> &'static str {
         match self {

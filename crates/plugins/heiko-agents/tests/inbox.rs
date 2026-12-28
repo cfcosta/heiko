@@ -64,6 +64,7 @@ fn look(tc: &hegel::TestCase) -> Look {
 fn shown(name: &str, look: &Look) -> Agent {
     let status = match (look.broken, look.at_cap) {
         (true, _) => Status::Broken {
+            paused: false,
             error: format!("{name}: src/agent.luau:3: unexpected symbol"),
         },
         (false, true) => Status::AtCap,

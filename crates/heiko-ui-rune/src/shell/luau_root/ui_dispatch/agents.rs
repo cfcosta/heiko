@@ -28,7 +28,6 @@ use serde_json::json;
 use super::DispatchCx;
 use crate::{
     RuneShellState,
-    ShellAction,
     shell::luau_root::{plugin_helpers as ph, ui_state::agents as st},
     state::submission::{Save, Status},
 };
@@ -74,16 +73,18 @@ pub(super) fn apply(
                 cx.nav_plugin(AGENTS_PLUGIN, AGENTS_NEW_PAGE, BTreeMap::new());
             }
         }
-        C::AgentsOverviewAllowMore { id } => {
+        C::AgentsAllowMore { agent } => {
             if state.with_workspace(|ws| {
-                overview_agent(ws, id).is_some_and(|agent| {
-                    matches!(agent.status, AgentStatus::AtCap)
-                })
+                overview_agent(ws, agent)
+                    .or_else(|| panel_agent(ws, agent))
+                    .is_some_and(|live| {
+                        matches!(live.status, AgentStatus::AtCap)
+                    })
             }) {
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": "allow_more", "agent": id }),
+                    json!({ "act": "allow_more", "agent": agent }),
                 );
             }
         }
@@ -100,22 +101,18 @@ pub(super) fn apply(
         }
 
         // 3. agent_panel
-        C::AgentPanelOpenDetails => {
-            if state
-                .with_workspace(|ws| st::live_panel_run_and_agent(ws).is_some())
-                && !state.inspector_visible()
-            {
-                state.apply(ShellAction::ToggleInspector);
+        C::AgentPanelDelivery { agent, delivery } => {
+            if state.with_workspace(|ws| {
+                panel_agent(ws, agent).is_some_and(|live| {
+                    live.status.delivery_control() == delivery
+                })
+            }) {
+                ph::emit_plugin_act(
+                    state,
+                    AGENTS_PLUGIN,
+                    json!({ "act": delivery, "agent": agent }),
+                );
             }
-        }
-        C::AgentPanelPause { agent } => {
-            apply_agent_panel_act(state, agent, "pause");
-        }
-        C::AgentPanelResume { agent } => {
-            apply_agent_panel_act(state, agent, "resume");
-        }
-        C::AgentPanelAllowMore { agent } => {
-            apply_agent_panel_act(state, agent, "allow_more");
         }
 
         // 4. agent_wakes
@@ -273,35 +270,12 @@ fn submit_notice(
     );
 }
 
-// ---------------------------------------------------------------------------
-// 3. agent_panel
-// ---------------------------------------------------------------------------
-
-fn apply_agent_panel_act(
-    state: &mut RuneShellState,
-    agent: AgentId,
-    act: &str,
-) {
-    let allowed = state.with_workspace(|ws| {
-        let (_, live) = st::live_panel_run_and_agent(ws)?;
-        if live.id != agent {
-            return None;
-        }
-        match act {
-            "pause" => !matches!(live.status, AgentStatus::Paused),
-            "resume" => matches!(live.status, AgentStatus::Paused),
-            "allow_more" => matches!(live.status, AgentStatus::AtCap),
-            _ => false,
-        }
-        .then_some(())
-    });
-    if allowed.is_some() {
-        ph::emit_plugin_act(
-            state,
-            AGENTS_PLUGIN,
-            json!({ "act": act, "agent": agent }),
-        );
-    }
+fn panel_agent(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+    id: AgentId,
+) -> Option<&Agent> {
+    let (_, live) = st::live_panel_run_and_agent(ws)?;
+    (live.id == id).then_some(live)
 }
 
 // ---------------------------------------------------------------------------

@@ -401,8 +401,8 @@ pub enum AgentsCommand {
         id: heiko_identity::AgentId,
     },
     AgentsOverviewNewAgent,
-    AgentsOverviewAllowMore {
-        id: heiko_identity::AgentId,
+    AgentsAllowMore {
+        agent: heiko_identity::AgentId,
     },
     AgentsNoticesSubmit {
         #[serde(flatten)]
@@ -417,15 +417,9 @@ pub enum AgentsCommand {
         #[serde(flatten)]
         target: super::state::agents::NoticeTarget,
     },
-    AgentPanelOpenDetails,
-    AgentPanelPause {
+    AgentPanelDelivery {
         agent: heiko_identity::AgentId,
-    },
-    AgentPanelResume {
-        agent: heiko_identity::AgentId,
-    },
-    AgentPanelAllowMore {
-        agent: heiko_identity::AgentId,
+        delivery: super::state::agents::DeliveryControl,
     },
     AgentWakesOpenFull {
         agent: heiko_identity::AgentId,
@@ -500,9 +494,9 @@ mod tests {
         );
         assert_eq!(
             UiCommand::from_value(
-                json!({ "kind": "agent_panel_open_details" })
+                json!({ "kind": "agents_overview_new_agent" })
             ),
-            Some(UiCommand::Agents(AgentsCommand::AgentPanelOpenDetails))
+            Some(UiCommand::Agents(AgentsCommand::AgentsOverviewNewAgent))
         );
         assert_eq!(
             UiCommand::from_value(

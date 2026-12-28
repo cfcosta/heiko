@@ -2125,9 +2125,24 @@ fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
     );
     let blocked = f.agent();
     assert_eq!(blocked.queued, 1);
-    assert!(
-        matches!(blocked.status,Status::Broken{error} if error.contains("meter offline"))
+    assert_eq!(
+        blocked.status.delivery_control(),
+        Status::Working.delivery_control()
     );
+    assert!(
+        matches!(blocked.status,Status::Broken{error, ..} if error.contains("meter offline"))
+    );
+
+    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+    let paused = f.agent();
+    assert_eq!(
+        paused.status.delivery_control(),
+        Status::Paused.delivery_control()
+    );
+    assert!(
+        matches!(paused.status,Status::Broken{error, ..} if error.contains("meter offline"))
+    );
+    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
     f.host.usage_unavailable.store(false, Ordering::SeqCst);
     f.tick();
     assert_eq!(f.turns().len(), 1);

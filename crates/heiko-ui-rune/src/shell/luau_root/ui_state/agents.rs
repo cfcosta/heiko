@@ -18,6 +18,7 @@ use heiko_ui_client::bridge::state::agents::{
     AgentWakesState,
     AgentsNoticesState,
     AgentsOverviewState,
+    AllowanceMeter,
     NoticeBody,
     NoticeTarget,
     WakePlacement,
@@ -44,7 +45,6 @@ use super::insert_opt;
 use crate::{
     RuneShellState,
     shell::luau_root::{
-        canonical_digest as digest,
         clipped,
         display_capped as display,
         plugin_helpers as ph,
@@ -131,12 +131,14 @@ fn status_str(status: &AgentStatus) -> &'static str {
     }
 }
 
-fn allowance_meter(share: f32) -> (String, u32) {
+fn allowance_meter(agent: &Agent) -> AllowanceMeter {
+    let share = agent.used_share();
     let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
-    (
-        format!("{:.0}%", share * 100.0),
-        if share > 0.0 { lit.max(1) } else { 0 },
-    )
+    AllowanceMeter {
+        percent: format!("{:.0}%", share * 100.0),
+        lit: if share > 0.0 { lit.max(1) } else { 0 },
+        total: ALLOWANCE_BARS,
+    }
 }
 
 fn events_label(count: usize) -> String {
@@ -187,22 +189,11 @@ fn capture_agents_overview(
     let mut waits = 0usize;
 
     for agent in agents {
-        let owner = agent.id.scope();
-        let chat_run_id = live_chat_run(ws, owner, agent.chat.as_deref());
-        let status = status_str(&agent.status);
-        let can_allow_more = status == "at_cap";
+        let has_chat =
+            live_chat_run(ws, agent.id.scope(), agent.chat.as_deref())
+                .is_some();
         waits = waits.saturating_add(agent.waits_on_you());
 
-        let id = agent.id.to_string();
-        let revision = digest((
-            &id,
-            &agent.name,
-            &chat_run_id,
-            status,
-            agent.used_today,
-            agent.cap_today,
-            agent.queued,
-        ));
         let next_wake = agent.next();
         let caption = match (&agent.status, next_wake) {
             (AgentStatus::Working, _) => Some(events_label(agent.queued)),
@@ -222,42 +213,23 @@ fn capture_agents_overview(
                 error: t.error.is_some(),
             })
             .collect();
-        let (allowance_percent, allowance_lit) =
-            allowance_meter(agent.used_share());
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
-        let last_at_ms = agent.last.as_ref().map(|l| secs_to_ms(l.at));
-        let has_chat = chat_run_id.is_some();
 
         rows.push(AgentOverviewRow {
-            id,
-            revision,
+            id: agent.id,
             name: display(&agent.name, 80),
             purpose: display(&agent.purpose, 240),
-            status,
-            status_label: agent.status.label(),
+            status: status_str(&agent.status),
             caption,
             sandbox_warning: agent.sandbox.as_deref().map(|w| display(w, 200)),
             wakes,
             last_line,
-            last_at_ms,
-            allowance_percent,
-            allowance_lit,
-            allowance_total: ALLOWANCE_BARS,
-            allowance_hot: can_allow_more,
+            allowance: allowance_meter(agent),
             has_chat,
-            can_allow_more,
         });
     }
 
-    let total = rows.len();
-    Some(AgentsOverviewState {
-        revision: digest((total, waits, &rows)),
-        total,
-        waits,
-        can_create: true,
-        has_needs_you: waits > 0,
-        rows,
-    })
+    Some(AgentsOverviewState { waits, rows })
 }
 
 // ---------------------------------------------------------------------------
@@ -459,11 +431,6 @@ pub(crate) fn live_panel_run_and_agent(
 
 fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let (live_run, agent) = live_panel_run_and_agent(ws)?;
-    let run_str = live_run.id.0.as_ref();
-    let status = status_str(&agent.status);
-    let paused = status == "paused";
-    let (allowance_percent, allowance_lit) =
-        allowance_meter(agent.used_share());
     let waits = agent.waits_on_you();
     let versions = project_versions(&agent.versions);
     let mut latest_events: Vec<AgentEventCard> = live_run
@@ -480,47 +447,24 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let sandbox_warning =
         agent.sandbox.as_deref().and_then(sanitize_panel_diagnostic);
     let broken_error = match &agent.status {
-        AgentStatus::Broken { error } => sanitize_panel_diagnostic(error),
+        AgentStatus::Broken { error, .. } => sanitize_panel_diagnostic(error),
         _ => None,
     };
     let model =
         display(agent.settings.model.as_deref().unwrap_or("Default"), 80);
     let effort = agent.settings.effort.as_str().to_owned();
 
-    let revision = digest((
-        run_str,
-        &agent.name,
-        status,
-        &model,
-        &effort,
-        agent.queued,
-        waits,
-        agent.used_today,
-        agent.cap_today,
-        &versions,
-        &latest_events,
-        &sandbox_warning,
-        &broken_error,
-    ));
-
     Some(AgentPanelState {
-        revision,
-        run_id: run_str.to_owned(),
-        agent: agent.id.to_string(),
+        agent: agent.id,
         agent_name: agent.name.clone(),
-        status,
+        status: status_str(&agent.status),
         status_label: agent.status.label(),
         model,
         effort,
         queued: agent.queued,
         waits,
-        allowance_percent,
-        allowance_lit,
-        allowance_total: ALLOWANCE_BARS,
-        can_pause: !paused,
-        can_resume: paused,
-        can_allow_more: status == "at_cap",
-        can_open_details: true,
+        allowance: allowance_meter(agent),
+        delivery: agent.status.delivery_control(),
         versions,
         latest_events,
         sandbox_warning,

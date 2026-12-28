@@ -327,6 +327,15 @@ local function render_panel(
 	return body
 end
 
+local function agent_anchor(window: any): string?
+	local state = window.state
+	local panel = state.agent_panel
+	if panel and panel.waits > 0 and state.inspector and state.inspector.placement == "drawer" then
+		return "agent-panel-open-details"
+	end
+	return nil
+end
+
 local function render_drawer(
 	insp: any,
 	window: any,
@@ -337,6 +346,7 @@ local function render_drawer(
 	return ui.overlay({
 		id = DRAWER,
 		anchor = anchor,
+		alternate_anchor = agent_anchor(window),
 		label = "Run details",
 		kind = "drawer",
 		content = render_panel(insp, window, nav, children),
@@ -359,6 +369,7 @@ end
 
 return table.freeze({
 	DRAWER = DRAWER,
+	agent_anchor = agent_anchor,
 	render_panel = render_panel,
 	render_drawer = render_drawer,
 	render_toggle = render_toggle,

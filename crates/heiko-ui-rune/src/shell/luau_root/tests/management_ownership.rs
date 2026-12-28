@@ -200,3 +200,37 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
     );
     assert_secret_canary_absent(&key_runner, SECRET_CANARY);
 }
+
+#[test]
+fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
+    let mut state = workspace(1000.);
+    let agent = "0199b283-f06a-722b-8c75-476700ee1002";
+    let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
+    catalog.plugin_data.insert(
+        "heiko-agents".into(),
+        PluginValue::from_json(json!({ "agents": [{
+            "id": agent, "name": "beta", "purpose": "review",
+            "status": {"state":"broken", "paused":true, "error":"meter offline"},
+            "triggers": [], "versions": [], "used_today":0, "cap_today":10, "queued":0
+        }]})),
+    );
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+    state.navigate_workspace(Route::Run(RunId("run-b".into())));
+    state.take_workspace_events();
+    let mut send = |agent: &str, delivery: &str| {
+        ui_dispatch::apply(
+            &mut state,
+            json!({
+                "kind":"agent_panel_delivery", "agent":agent, "delivery":delivery
+            }),
+        );
+        state.take_workspace_events()
+    };
+    assert!(send(agent, "pause").is_empty());
+    assert!(send("0199b283-f06a-722b-8c75-476700ee1003", "resume").is_empty());
+    assert!(send(agent, "allow_more").is_empty());
+    assert!(matches!(send(agent, "resume").as_slice(),
+        [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            if plugin == "heiko-agents" && action == &json!({"act":"resume", "agent":agent})
+    ));
+}
