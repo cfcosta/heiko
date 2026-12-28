@@ -215,23 +215,15 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
 fn only_an_agents_runs_have_its_tools() {
     let f = Fixture::new();
     let run_in = |named: bool| {
-        let mut services = Services::default().offer(
+        let services = Services::default().offer(
             heiko_ui_plugin::services::names::AGENTS,
             Arc::new(f.agents.downgrade())
                 as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
-        if named {
-            services = services.offer(
-                heiko_ui_plugin::services::names::ACTOR,
-                heiko_ui_plugin::agents::Acting::from(
-                    f.agents.identity("triage").unwrap(),
-                ),
-            );
-        }
-        let project = if named {
-            f.agents.identity("triage").unwrap().context()
+        let owner = if named {
+            f.agents.identity("triage").unwrap().into()
         } else {
-            heiko_ui_plugin::ProjectCtx::personal()
+            heiko_ui_plugin::agents::SessionOwner::Personal
         };
         RunCtx {
             checkout: (!named).then(|| RepoCtx {
@@ -241,7 +233,7 @@ fn only_an_agents_runs_have_its_tools() {
                 checkout: f.home.path().join("agents/triage"),
                 dir: f.home.path().join("dir"),
             }),
-            project,
+            owner,
             model: "gpt-6-luna".into(),
             tier: Some(heiko_ui_plugin::provider::ModelTier::Fast),
             effort: None,

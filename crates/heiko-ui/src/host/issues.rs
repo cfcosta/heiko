@@ -85,7 +85,7 @@ impl Host {
             Some(issue) => match self.tracker() {
                 Some(tracker) => Tracking::Notify {
                     tracker,
-                    owner: run.project.id,
+                    owner: run.owner.id(),
                     issue: issue.clone(),
                 },
                 None => Tracking::Linked,

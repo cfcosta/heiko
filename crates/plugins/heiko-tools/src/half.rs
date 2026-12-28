@@ -20,7 +20,6 @@ use heiko_ui_plugin::{
     RunWake,
     ScopedHostCx,
     WorkspaceDir,
-    agents::Acting,
 };
 use serde_json::Value;
 
@@ -123,13 +122,12 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
-        let root = if run.checkout.as_ref().is_none()
-            || run.services.get::<Acting>().is_some()
-        {
-            Root::confined(dir.clone())
-        } else {
-            Root::new(dir.clone())
-        };
+        let root =
+            if run.checkout.as_ref().is_none() || run.owner.actor().is_some() {
+                Root::confined(dir.clone())
+            } else {
+                Root::new(dir.clone())
+            };
         let mut tools = CodingTools::new(root).with_processes(running);
         if let Some(artifacts) = run.services.get::<Bytes>() {
             tools = tools.with_artifacts(artifacts.clone());
@@ -159,9 +157,9 @@ impl HostHalf for ToolsHost {
         };
         // An agent's runs reach the network with `http`, its keys named
         // from its own secret store (ADR 0037); no other run does.
-        let tools = match (run.services.get::<Acting>(), &host.config) {
+        let tools = match (run.owner.actor(), &host.config) {
             (Some(agent), Some(config)) => tools.with_http(
-                SecretStore::of_agent(config, &agent.profile.id.to_string()),
+                SecretStore::of_agent(config, &agent.id.to_string()),
             ),
             _ => tools,
         };

@@ -25,9 +25,6 @@ pub mod names {
     pub const RUN_COMMANDS: &str = "heiko.run-commands";
     /// Wakes a run that waits ([`crate::RunWake`]).
     pub const RUN_WAKE: &str = "heiko.run-wake";
-    /// The named agent this run acts for
-    /// ([`crate::agents::Acting`]).
-    pub const ACTOR: &str = "heiko.actor";
     /// That the run executes through an external CLI agent runtime
     /// ([`crate::ExternalRun`]).
     pub const EXTERNAL_AGENT: &str = "heiko.external-agent";
@@ -75,7 +72,6 @@ pub mod names {
         TURN_HOOKS,
         RUN_COMMANDS,
         RUN_WAKE,
-        ACTOR,
         EXTERNAL_AGENT,
         CONVERSATIONS,
         OUTSIDE_TOOLS,

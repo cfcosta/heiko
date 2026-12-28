@@ -553,7 +553,7 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
     let empty = Fixture::new(None);
     let run = heiko_ui_plugin::RunCtx {
         checkout: None,
-        project: heiko_ui_plugin::ProjectCtx::personal(),
+        owner: heiko_ui_plugin::agents::SessionOwner::Personal,
         model: "m".into(),
         tier: None,
         effort: None,
@@ -592,9 +592,10 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
     ));
     let agent = AgentId::allocate();
     let run = |servers| heiko_ui_plugin::RunCtx {
-        project: heiko_ui_plugin::ProjectCtx {
-            id: agent.scope(),
-            name: "agent".to_owned(),
+        owner: heiko_ui_plugin::agents::SessionOwner::Agent {
+            actor: heiko_ui_plugin::agents::Actor::direct(agent),
+            name: "agent".to_owned().try_into().unwrap(),
+            purpose: "Review".to_owned().try_into().unwrap(),
         },
         checkout: None,
         model: "m".into(),

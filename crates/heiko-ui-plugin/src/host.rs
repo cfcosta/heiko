@@ -300,7 +300,7 @@ impl std::fmt::Debug for RepoLauncher {
 #[derive(Debug, Clone)]
 pub struct RunCtx {
     /// The owner of this session and its plugin data.
-    pub project: ProjectCtx,
+    pub owner: crate::agents::SessionOwner,
     /// The only checkout this session can write. A session without one
     /// gets its own private directory through `WorkspaceDir`.
     pub checkout: Option<RepoCtx>,

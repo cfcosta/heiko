@@ -121,7 +121,6 @@ impl UiPlugin for ToolsUi {
                 heiko_ui_plugin::services::names::ARTIFACTS,
                 heiko_ui_plugin::services::names::RUN_WAKE,
                 heiko_ui_plugin::services::names::RUN_COMMANDS,
-                heiko_ui_plugin::services::names::ACTOR,
             ])
             .provides(&[crate::artifact_grant::SERVICE])
     }

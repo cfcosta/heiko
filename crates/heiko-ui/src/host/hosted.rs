@@ -364,12 +364,12 @@ impl Host {
 
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
-        let project = target.context();
+        let owner = target.owner.clone();
         let checkout = target.checkout.as_ref().map(|slot| self.repo_ctx(slot));
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
             let project_plugins =
-                settings.project_plugins.get(&project.id.to_string());
+                settings.project_plugins.get(&owner.id().to_string());
             self.hosted
                 .iter()
                 .map(|hosted| {
@@ -386,7 +386,7 @@ impl Host {
         };
         Registered {
             hosted,
-            project,
+            owner,
             checkout,
             models: self.models(),
             provided: self.provided(
@@ -512,7 +512,7 @@ impl Host {
 /// registration and the first projection of a session.
 pub(super) struct Registered {
     hosted: Vec<(Hosted, PluginValue)>,
-    project: heiko_ui_plugin::ProjectCtx,
+    owner: heiko_ui_plugin::agents::SessionOwner,
     checkout: Option<RepoCtx>,
     models: heiko_ui_state::models::Models,
     provided: Services,
@@ -525,7 +525,7 @@ impl Registered {
         services: Services,
     ) -> RunCtx {
         RunCtx {
-            project: self.project.clone(),
+            owner: self.owner.clone(),
             checkout: self.checkout.clone(),
             model: choice.model.clone(),
             tier: self.models.tier(&choice.model),

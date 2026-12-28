@@ -57,25 +57,52 @@ impl Actor {
     }
 }
 
-/// The host combines the session owner with the cause of this turn.
-#[derive(Clone, Debug)]
-pub struct Acting {
-    pub profile: Identity,
-    pub via: Option<Hop>,
+/// The host resolves a roster entry before constructing a session. Every
+/// built-in sees the same principal, even when its services are filtered.
+/// Grants such as MCP connections are issued separately.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionOwner {
+    Personal,
+    Agent {
+        actor: Actor,
+        name: AgentName,
+        purpose: Purpose,
+    },
 }
 
-impl Acting {
-    pub fn actor(&self) -> Actor {
-        Actor {
-            id: self.profile.id,
-            via: self.via,
+impl SessionOwner {
+    pub fn id(&self) -> crate::OwnerId {
+        match self {
+            Self::Personal => crate::OwnerId::Personal,
+            Self::Agent { actor, .. } => actor.id.scope(),
+        }
+    }
+
+    pub fn actor(&self) -> Option<Actor> {
+        match self {
+            Self::Personal => None,
+            Self::Agent { actor, .. } => Some(*actor),
+        }
+    }
+
+    pub fn context(&self) -> crate::ProjectCtx {
+        match self {
+            Self::Personal => crate::ProjectCtx::personal(),
+            Self::Agent { actor, name, .. } => crate::ProjectCtx {
+                id: actor.id.scope(),
+                name: name.as_str().to_owned(),
+            },
         }
     }
 }
 
-impl From<Identity> for Acting {
+impl From<Identity> for SessionOwner {
     fn from(profile: Identity) -> Self {
-        Self { profile, via: None }
+        Self::Agent {
+            actor: Actor::direct(profile.id),
+            name: profile.name,
+            purpose: profile.purpose,
+        }
     }
 }
 

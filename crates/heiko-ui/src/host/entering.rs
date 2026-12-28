@@ -3,23 +3,14 @@
 use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
-use heiko_ui_plugin::{
-    OwnerId,
-    ProjectCtx,
-    agents::{Acting, Identity},
-};
+use heiko_ui_plugin::agents::{Identity, SessionOwner};
 
 use super::*;
 
 /// Who owns the session is independent of where its files live.
 pub(super) struct Target {
-    owner: Owner,
+    pub(super) owner: SessionOwner,
     pub(super) checkout: Option<Listed>,
-}
-
-enum Owner {
-    Personal,
-    Agent(Acting),
 }
 
 pub(super) struct Built {
@@ -39,7 +30,7 @@ impl Built {
             &self.plan.choice.model,
         )
         .started("just now");
-        view.project = self.run.project.id;
+        view.project = self.run.owner.id();
         view.checkout = self.run.checkout.map(|repo| repo.id);
         view.issue = self.issue.map(Into::into);
         if !prompt.text.trim().is_empty() {
@@ -62,38 +53,21 @@ pub(super) struct Resources {
 impl Target {
     pub(super) fn personal(checkout: Option<Listed>) -> Self {
         Self {
-            owner: Owner::Personal,
+            owner: SessionOwner::Personal,
             checkout,
         }
     }
 
     pub(super) fn agent(profile: Identity, checkout: Option<Listed>) -> Self {
         Self {
-            owner: Owner::Agent(profile.into()),
+            owner: profile.into(),
             checkout,
-        }
-    }
-
-    pub(super) fn acting(&self) -> Option<&Acting> {
-        match &self.owner {
-            Owner::Agent(agent) => Some(agent),
-            Owner::Personal => None,
-        }
-    }
-
-    pub(super) fn context(&self) -> ProjectCtx {
-        match &self.owner {
-            Owner::Agent(agent) => agent.profile.context(),
-            Owner::Personal => ProjectCtx::personal(),
         }
     }
 
     pub(super) fn origin(&self) -> SessionOrigin {
         SessionOrigin {
-            owner: match &self.owner {
-                Owner::Agent(agent) => OwnerId::Agent(agent.profile.id),
-                Owner::Personal => OwnerId::Personal,
-            },
+            owner: self.owner.id(),
             checkout: self.checkout.as_ref().map(|slot| slot.id.clone()),
         }
     }
@@ -105,8 +79,10 @@ impl Target {
         actor: heiko_ui_plugin::agents::Actor,
     ) -> anyhow::Result<()> {
         match &mut self.owner {
-            Owner::Agent(acting) if acting.profile.id == actor.id => {
-                acting.via = actor.via;
+            SessionOwner::Agent { actor: current, .. }
+                if current.id == actor.id =>
+            {
+                *current = actor;
                 Ok(())
             }
             _ => anyhow::bail!("Inbox and session have different owners"),
@@ -115,18 +91,16 @@ impl Target {
 
     fn services(&self, host: &Host) -> anyhow::Result<Services> {
         let services = Services::default();
-        let Some(acting) = self.acting() else {
+        let Some(actor) = self.owner.actor() else {
             return Ok(services);
         };
-        let id = acting.profile.id;
+        let id = actor.id;
         let access = host
             .provided(Services::default())
             .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
             .and_then(|control| control.server_access(id))
             .ok_or_else(|| anyhow::anyhow!("Unknown agent {id}"))?;
-        Ok(services
-            .offer(names::ACTOR, acting.clone())
-            .offer(names::AGENT_SERVERS, access))
+        Ok(services.offer(names::AGENT_SERVERS, access))
     }
 
     pub(super) async fn open(
@@ -149,7 +123,7 @@ impl Target {
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
-        if let Owner::Personal = self.owner {
+        if let SessionOwner::Personal = self.owner {
             let commands = match host.launcher_of(repo).await {
                 Some(launcher) => RunCommands::Through(
                     host.repo_launcher(repo, repository.as_ref(), launcher)
@@ -195,6 +169,6 @@ mod tests {
         };
         target.deliver(expected).unwrap();
         assert!(target.deliver(Actor::direct(AgentId::allocate())).is_err());
-        assert_eq!(target.acting().unwrap().actor(), expected);
+        assert_eq!(target.owner.actor(), Some(expected));
     }
 }

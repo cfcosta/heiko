@@ -261,15 +261,14 @@ fn checkout_files_cannot_grant_themselves_tools() {
             .collect::<Vec<_>>();
         assert_eq!(tools, expected, "{name} as {purpose:?}");
     }
-    use heiko_ui_plugin::agents::{Acting, AgentId, Identity};
+    use heiko_ui_plugin::agents::{AgentId, Identity};
     let identity = Identity {
         id: AgentId::allocate(),
         name: String::from("alex").try_into().unwrap(),
         purpose: String::from("write").try_into().unwrap(),
         servers: Default::default(),
     };
-    run.project = identity.context();
-    run.services = run.services.offer(names::ACTOR, Acting::from(identity));
+    run.owner = identity.into();
     let plugins = block_on_io(LuauPluginsHost.agent_plugins(
         &registry,
         &run,

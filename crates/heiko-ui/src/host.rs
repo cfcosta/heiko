@@ -956,16 +956,20 @@ impl Host {
             to inspect a recursive inference. File edits never change your context.";
         let is_external = self.is_external_model(&choice.model);
         let mut instructions = registered.instructions();
-        if let Some(acting) = target.acting() {
-            let profile = &acting.profile;
+        if let heiko_ui_plugin::agents::SessionOwner::Agent {
+            name,
+            purpose,
+            ..
+        } = &target.owner
+        {
             anyhow::ensure!(
                 !is_external,
                 "An autonomous session needs an in-process model"
             );
             instructions.push_str(&format!(
                 "\n\nYour name is {}. Your purpose is {}.",
-                profile.name.as_str(),
-                profile.purpose.as_str()
+                name.as_str(),
+                purpose.as_str()
             ));
         }
         if !is_external {

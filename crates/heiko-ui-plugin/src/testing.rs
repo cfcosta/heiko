@@ -107,7 +107,7 @@ pub fn repo_ctx(name: &str) -> RepoCtx {
 pub fn run_ctx() -> RunCtx {
     RunCtx {
         checkout: Some(repo_ctx("repo")),
-        project: crate::ProjectCtx::personal(),
+        owner: crate::agents::SessionOwner::Personal,
         model: "gpt-5.5".into(),
         tier: None,
         effort: None,
