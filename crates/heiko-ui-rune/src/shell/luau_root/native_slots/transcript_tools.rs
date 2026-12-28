@@ -60,17 +60,117 @@ pub(in crate::shell::luau_root) struct FallbackSummary {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::shell::luau_root) enum BodyDisplay {
+    /// No inline step body (no plugin `Step::body` and no fallback summary).
+    None,
+    /// Inline step body rendered always open (`Body::Tree { folds: false }`).
+    AlwaysOpen,
+    /// Inline step body that toggles open/closed via user expansion state.
+    Collapsible { expanded: bool },
+}
+
+impl BodyDisplay {
+    pub(in crate::shell::luau_root) fn has_body(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub(in crate::shell::luau_root) fn always_open(self) -> bool {
+        matches!(self, Self::AlwaysOpen)
+    }
+
+    pub(in crate::shell::luau_root) fn is_expanded(self) -> bool {
+        matches!(
+            self,
+            Self::AlwaysOpen | Self::Collapsible { expanded: true }
+        )
+    }
+
+    pub(in crate::shell::luau_root) fn is_collapsible(self) -> bool {
+        matches!(self, Self::Collapsible { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::shell::luau_root) enum StepBody {
+    /// Plugin-contributed `Step::body` owned by `owner`.
+    Plugin { owner: &'static str, body: Body },
+    /// Default fallback summary when no plugin body or `CARD_BODY` slot exists.
+    Fallback(FallbackSummary),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::shell::luau_root) enum ResolvedBody {
+    /// No inline step body.
+    None,
+    /// Inline plugin body rendered always open (`Body::Tree { folds: false }`).
+    AlwaysOpen { owner: &'static str, body: Body },
+    /// Inline body (plugin `Step::body` or `FallbackSummary`) that toggles.
+    Collapsible { content: StepBody, expanded: bool },
+}
+
+impl ResolvedBody {
+    pub(in crate::shell::luau_root) fn display(&self) -> BodyDisplay {
+        match self {
+            Self::None => BodyDisplay::None,
+            Self::AlwaysOpen { .. } => BodyDisplay::AlwaysOpen,
+            Self::Collapsible { expanded, .. } => BodyDisplay::Collapsible {
+                expanded: *expanded,
+            },
+        }
+    }
+
+    pub(in crate::shell::luau_root) fn into_expanded_content(
+        self,
+    ) -> Option<StepBody> {
+        match self {
+            Self::None
+            | Self::Collapsible {
+                expanded: false, ..
+            } => None,
+            Self::AlwaysOpen { owner, body } => {
+                Some(StepBody::Plugin { owner, body })
+            }
+            Self::Collapsible {
+                content,
+                expanded: true,
+            } => Some(content),
+        }
+    }
+
+    pub(in crate::shell::luau_root) fn into_fallback(
+        self,
+    ) -> Option<FallbackSummary> {
+        match self {
+            Self::Collapsible {
+                content: StepBody::Fallback(summary),
+                ..
+            } => Some(summary),
+            Self::None
+            | Self::AlwaysOpen { .. }
+            | Self::Collapsible {
+                content: StepBody::Plugin { .. },
+                ..
+            } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::shell::luau_root) struct PluginAction {
+    pub(in crate::shell::luau_root) owner: &'static str,
+    pub(in crate::shell::luau_root) node: Node,
+}
+
 pub(in crate::shell::luau_root) struct ResolvedToolStep {
     pub(in crate::shell::luau_root) at: AtCard,
-    pub(in crate::shell::luau_root) card_owner: Option<&'static str>,
-    pub(in crate::shell::luau_root) step: Step,
+    pub(in crate::shell::luau_root) kind: Option<ToolKind>,
+    pub(in crate::shell::luau_root) subject: Option<String>,
+    pub(in crate::shell::luau_root) action: Option<PluginAction>,
     pub(in crate::shell::luau_root) mark_state: Option<State>,
     pub(in crate::shell::luau_root) mark: String,
     pub(in crate::shell::luau_root) receipt: String,
-    pub(in crate::shell::luau_root) fallback: Option<FallbackSummary>,
-    pub(in crate::shell::luau_root) always_open: bool,
-    pub(in crate::shell::luau_root) has_body: bool,
-    pub(in crate::shell::luau_root) expanded: bool,
+    pub(in crate::shell::luau_root) body: ResolvedBody,
 }
 
 impl ResolvedToolStep {
@@ -120,13 +220,21 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
         summary: card.summary.clone(),
         cut: card.cut.as_deref().cloned(),
     };
-    let (card_owner, step) = if card.dropped.is_none() {
+    let plugin_card = if card.dropped.is_none() {
         contributions_by(state, points::CARD, &at)
             .into_iter()
             .next()
-            .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))
     } else {
-        (None, Step::default())
+        None
+    };
+    let (step, action, step_body) = match plugin_card {
+        Some((owner, mut step)) => {
+            let action =
+                step.action.take().map(|node| PluginAction { owner, node });
+            let step_body = step.body.take().map(|body| (owner, body));
+            (step, action, step_body)
+        }
+        None => (Step::default(), None, None),
     };
 
     let mark_state = if step.waits {
@@ -172,31 +280,43 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
     };
     let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
 
-    let has_card_body =
-        !contributions_by(state, points::CARD_BODY, &at).is_empty();
-    let fallback = (step.body.is_none() && !has_card_body)
-        .then(|| fallback_summary(card))
-        .flatten();
-    let always_open =
-        matches!(step.body, Some(Body::Tree { folds: false, .. }))
-            || (step.body.is_none() && has_card_body);
-    let has_body = step.body.is_some() || fallback.is_some();
-    let expanded = always_open
-        || state
-            .expanded_cards
-            .contains(&(run.id.0.to_string(), card.call_id.clone()));
+    let expanded = state
+        .expanded_cards
+        .contains(&(run.id.0.to_string(), card.call_id.clone()));
+    let body = match step_body {
+        Some((owner, body @ Body::Tree { folds: false, .. })) => {
+            ResolvedBody::AlwaysOpen { owner, body }
+        }
+        Some((owner, body)) => ResolvedBody::Collapsible {
+            content: StepBody::Plugin { owner, body },
+            expanded,
+        },
+        None => {
+            let has_card_body =
+                !contributions_by(state, points::CARD_BODY, &at).is_empty();
+            if has_card_body {
+                ResolvedBody::None
+            } else {
+                match fallback_summary(card) {
+                    Some(summary) => ResolvedBody::Collapsible {
+                        content: StepBody::Fallback(summary),
+                        expanded,
+                    },
+                    None => ResolvedBody::None,
+                }
+            }
+        }
+    };
 
     ResolvedToolStep {
         at,
-        card_owner,
-        step,
+        kind: step.kind,
+        subject: step.subject,
+        action,
         mark_state,
         mark,
         receipt,
-        fallback,
-        always_open,
-        has_body,
-        expanded,
+        body,
     }
 }
 
@@ -211,16 +331,12 @@ enum ToolSlot {
     Receipt {
         call_id: String,
         text: String,
-        has_body: bool,
-        always_open: bool,
-        expanded: bool,
+        body_display: BodyDisplay,
     },
     StepBody {
         call_id: String,
         card: ToolCard,
-        owner: Option<&'static str>,
-        body: Option<Body>,
-        fallback: Option<FallbackSummary>,
+        content: StepBody,
     },
     PluginNode {
         dom_suffix: String,
@@ -238,9 +354,16 @@ enum ToolSlot {
 impl ToolSlot {
     fn plugin_owner(&self) -> Option<&'static str> {
         match self {
-            Self::StepBody { owner, .. } => *owner,
-            Self::PluginNode { owner, .. } => Some(*owner),
-            Self::Mark { .. }
+            Self::StepBody {
+                content: StepBody::Plugin { owner, .. },
+                ..
+            }
+            | Self::PluginNode { owner, .. } => Some(*owner),
+            Self::StepBody {
+                content: StepBody::Fallback(_),
+                ..
+            }
+            | Self::Mark { .. }
             | Self::Receipt { .. }
             | Self::CardStat { .. } => None,
         }
@@ -377,40 +500,35 @@ impl TranscriptTools {
             ToolSlot::Receipt {
                 call_id,
                 text: receipt_text,
-                has_body,
-                always_open,
-                expanded,
+                body_display,
             } => Some(draw_receipt_slot(
                 call_id,
                 receipt_text,
-                *has_body && !*always_open,
-                *expanded,
+                body_display.is_collapsible(),
+                body_display.is_expanded(),
                 &t,
             )),
             ToolSlot::StepBody {
                 call_id,
                 card,
-                owner,
-                body,
-                fallback,
+                content,
             } => {
                 let hang = if is_phone { Hang::Phone } else { Hang::Feed };
                 let body_w = (thread_w - hang.left()).max(160.0);
-                let mounted = mounts.plugins.get(slot_name);
-                let content = if let Some(body) = body.as_ref() {
-                    render_step_body_scoped(
-                        state,
-                        &self.run_id,
-                        card,
-                        *owner,
-                        mounted,
-                        body,
-                        body_w,
-                        &t,
-                    )
-                } else {
-                    let fb = fallback.as_ref()?;
-                    render_fallback_summary(fb, &t)
+                let body_el = match content {
+                    StepBody::Plugin { owner, body } => {
+                        render_step_body_scoped(
+                            state,
+                            &self.run_id,
+                            card,
+                            owner,
+                            mounts.plugins.get(slot_name),
+                            body,
+                            body_w,
+                            &t,
+                        )
+                    }
+                    StepBody::Fallback(fb) => render_fallback_summary(fb, &t),
                 };
                 Some(
                     col()
@@ -420,7 +538,7 @@ impl TranscriptTools {
                         .pl(hang.left())
                         .pt(sp(1.5))
                         .pb(sp(1.5))
-                        .child(content),
+                        .child(body_el),
                 )
             }
             ToolSlot::PluginNode {
@@ -481,14 +599,11 @@ fn populate_tool_slots(
 ) {
     let ResolvedToolStep {
         at,
-        card_owner,
-        step,
+        kind,
+        action,
         mark,
         receipt,
-        fallback,
-        always_open,
-        has_body,
-        expanded,
+        body,
         ..
     } = resolve_tool_step(state, run, card);
 
@@ -499,37 +614,34 @@ fn populate_tool_slots(
             call_id: call_id.clone(),
             tool: card.tool.clone(),
             mark_text: mark,
-            kind: step.kind,
+            kind,
         },
     );
 
-    if !receipt.is_empty() || (has_body && !always_open) {
+    let body_display = body.display();
+    if !receipt.is_empty() || body_display.is_collapsible() {
         slots.insert(
             format!("native/tool-receipt/{call_id}"),
             ToolSlot::Receipt {
                 call_id: call_id.clone(),
                 text: receipt,
-                has_body,
-                always_open,
-                expanded,
+                body_display,
             },
         );
     }
 
-    if expanded && has_body {
+    if let Some(content) = body.into_expanded_content() {
         slots.insert(
             format!("native/tool-body/{call_id}"),
             ToolSlot::StepBody {
                 call_id: call_id.clone(),
                 card: card.clone(),
-                owner: card_owner,
-                body: step.body,
-                fallback,
+                content,
             },
         );
     }
 
-    if let (Some(owner), Some(node)) = (card_owner, step.action) {
+    if let Some(PluginAction { owner, node }) = action {
         slots.insert(
             format!("native/tool-action/{call_id}"),
             ToolSlot::PluginNode {
@@ -789,7 +901,7 @@ fn render_step_body_scoped(
     state: &RuneShellState,
     run_id: &RunId,
     card: &ToolCard,
-    owner: Option<&'static str>,
+    owner: &'static str,
     mounted: Option<&scoped_plugin::Mounted>,
     body: &Body,
     body_w: f32,
@@ -929,21 +1041,17 @@ fn render_step_body_scoped(
             }
             stack
         }
-        Body::Tree { node, .. } => match (owner, mounted) {
-            (Some(plugin), Some(mounted)) => draw_card_plugin_node(
+        Body::Tree { node, .. } => match mounted {
+            Some(mounted) => draw_card_plugin_node(
                 state,
                 run_id,
-                plugin,
-                &format!(
-                    "{}{plugin}-card-{}-body",
-                    mounted.key(),
-                    card.call_id
-                ),
+                owner,
+                &format!("{}{owner}-card-{}-body", mounted.key(), card.call_id),
                 node,
                 body_w,
                 mounted,
             ),
-            _ => caption_text("This card body is unavailable.", t.muted),
+            None => caption_text("This card body is unavailable.", t.muted),
         },
     }
 }
@@ -985,4 +1093,279 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
         );
     }
     sections
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::run::Dropped;
+    use serde_json::json;
+
+    use super::*;
+
+    fn sample_fallback() -> FallbackSummary {
+        FallbackSummary {
+            args: Some("{\"path\":\"src/lib.rs\"}".into()),
+            output: Some("ok".into()),
+            output_is_error: false,
+            error: None,
+        }
+    }
+
+    fn sample_code_body() -> Body {
+        Body::Code {
+            lang: Some("rust".into()),
+            text: "fn main() {}".into(),
+            first_line: Some(1),
+        }
+    }
+
+    fn sample_tree_body(folds: bool) -> Body {
+        Body::Tree {
+            node: Box::new(Node::text("tree body")),
+            inset: false,
+            folds,
+        }
+    }
+
+    #[test]
+    fn body_display_variants_enforce_invariants() {
+        assert!(!BodyDisplay::None.has_body());
+        assert!(!BodyDisplay::None.always_open());
+        assert!(!BodyDisplay::None.is_expanded());
+        assert!(!BodyDisplay::None.is_collapsible());
+
+        assert!(BodyDisplay::AlwaysOpen.has_body());
+        assert!(BodyDisplay::AlwaysOpen.always_open());
+        assert!(BodyDisplay::AlwaysOpen.is_expanded());
+        assert!(!BodyDisplay::AlwaysOpen.is_collapsible());
+
+        let collapsed = BodyDisplay::Collapsible { expanded: false };
+        assert!(collapsed.has_body());
+        assert!(!collapsed.always_open());
+        assert!(!collapsed.is_expanded());
+        assert!(collapsed.is_collapsible());
+
+        let expanded = BodyDisplay::Collapsible { expanded: true };
+        assert!(expanded.has_body());
+        assert!(!expanded.always_open());
+        assert!(expanded.is_expanded());
+        assert!(expanded.is_collapsible());
+    }
+
+    #[test]
+    fn resolved_body_variants_project_display_content_and_fallback() {
+        assert_eq!(ResolvedBody::None.display(), BodyDisplay::None);
+        assert_eq!(ResolvedBody::None.into_expanded_content(), None);
+        assert_eq!(ResolvedBody::None.into_fallback(), None);
+
+        let always_open = ResolvedBody::AlwaysOpen {
+            owner: "demo",
+            body: sample_tree_body(false),
+        };
+        assert_eq!(always_open.display(), BodyDisplay::AlwaysOpen);
+        assert_eq!(always_open.clone().into_fallback(), None);
+        assert_eq!(
+            always_open.into_expanded_content(),
+            Some(StepBody::Plugin {
+                owner: "demo",
+                body: sample_tree_body(false),
+            })
+        );
+
+        let plugin_collapsed = ResolvedBody::Collapsible {
+            content: StepBody::Plugin {
+                owner: "demo",
+                body: sample_code_body(),
+            },
+            expanded: false,
+        };
+        assert_eq!(
+            plugin_collapsed.display(),
+            BodyDisplay::Collapsible { expanded: false }
+        );
+        assert_eq!(plugin_collapsed.clone().into_expanded_content(), None);
+        assert_eq!(plugin_collapsed.into_fallback(), None);
+
+        let plugin_expanded = ResolvedBody::Collapsible {
+            content: StepBody::Plugin {
+                owner: "demo",
+                body: sample_code_body(),
+            },
+            expanded: true,
+        };
+        assert_eq!(
+            plugin_expanded.display(),
+            BodyDisplay::Collapsible { expanded: true }
+        );
+        assert_eq!(plugin_expanded.clone().into_fallback(), None);
+        assert_eq!(
+            plugin_expanded.into_expanded_content(),
+            Some(StepBody::Plugin {
+                owner: "demo",
+                body: sample_code_body(),
+            })
+        );
+
+        let fallback_collapsed = ResolvedBody::Collapsible {
+            content: StepBody::Fallback(sample_fallback()),
+            expanded: false,
+        };
+        assert_eq!(
+            fallback_collapsed.display(),
+            BodyDisplay::Collapsible { expanded: false }
+        );
+        assert_eq!(fallback_collapsed.clone().into_expanded_content(), None);
+        assert_eq!(fallback_collapsed.into_fallback(), Some(sample_fallback()));
+
+        let fallback_expanded = ResolvedBody::Collapsible {
+            content: StepBody::Fallback(sample_fallback()),
+            expanded: true,
+        };
+        assert_eq!(
+            fallback_expanded.display(),
+            BodyDisplay::Collapsible { expanded: true }
+        );
+        assert_eq!(
+            fallback_expanded.clone().into_fallback(),
+            Some(sample_fallback())
+        );
+        assert_eq!(
+            fallback_expanded.into_expanded_content(),
+            Some(StepBody::Fallback(sample_fallback()))
+        );
+    }
+
+    #[test]
+    fn tool_slot_plugin_owner_only_tracks_plugin_owned_slots() {
+        let card = ToolCard::new("call-1", "read", json!({}));
+
+        let plugin_body = ToolSlot::StepBody {
+            call_id: "call-1".into(),
+            card: card.clone(),
+            content: StepBody::Plugin {
+                owner: "demo",
+                body: sample_code_body(),
+            },
+        };
+        assert_eq!(plugin_body.plugin_owner(), Some("demo"));
+
+        let fallback_body = ToolSlot::StepBody {
+            call_id: "call-1".into(),
+            card,
+            content: StepBody::Fallback(sample_fallback()),
+        };
+        assert_eq!(fallback_body.plugin_owner(), None);
+
+        let plugin_node = ToolSlot::PluginNode {
+            dom_suffix: "demo-action".into(),
+            owner: "demo",
+            node: Node::text("open"),
+        };
+        assert_eq!(plugin_node.plugin_owner(), Some("demo"));
+
+        let receipt = ToolSlot::Receipt {
+            call_id: "call-1".into(),
+            text: "ok".into(),
+            body_display: BodyDisplay::Collapsible { expanded: false },
+        };
+        assert_eq!(receipt.plugin_owner(), None);
+    }
+
+    #[test]
+    fn resolve_tool_step_ignores_stale_expansion_when_card_has_no_body() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
+        let mut card = ToolCard::new("call-empty", "unknown_tool", json!({}));
+        card.state = ToolState::Done { summary: None };
+        state
+            .expanded_cards
+            .insert(("run-1".into(), "call-empty".into()));
+
+        let resolved = resolve_tool_step(&state, &run, &card);
+        assert_eq!(resolved.body, ResolvedBody::None);
+        assert_eq!(resolved.body.display(), BodyDisplay::None);
+        assert!(resolved.action.is_none());
+
+        let mut slots = BTreeMap::new();
+        populate_tool_slots(&state, &run, &card, &mut slots);
+        assert!(slots.contains_key("native/tool-mark/call-empty"));
+        assert!(!slots.contains_key("native/tool-receipt/call-empty"));
+        assert!(!slots.contains_key("native/tool-body/call-empty"));
+    }
+
+    #[test]
+    fn resolve_tool_step_uses_collapsible_fallback_and_populates_slots() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
+        let mut card = ToolCard::new(
+            "call-fb",
+            "custom_tool",
+            json!({ "query": "heiko" }),
+        );
+        card.state = ToolState::Done {
+            summary: Some("1 match".into()),
+        };
+
+        let collapsed = resolve_tool_step(&state, &run, &card);
+        assert_eq!(
+            collapsed.body.display(),
+            BodyDisplay::Collapsible { expanded: false }
+        );
+        assert!(matches!(
+            collapsed.body,
+            ResolvedBody::Collapsible {
+                content: StepBody::Fallback(_),
+                expanded: false,
+            }
+        ));
+
+        let mut collapsed_slots = BTreeMap::new();
+        populate_tool_slots(&state, &run, &card, &mut collapsed_slots);
+        assert!(matches!(
+            collapsed_slots.get("native/tool-receipt/call-fb"),
+            Some(ToolSlot::Receipt {
+                body_display: BodyDisplay::Collapsible { expanded: false },
+                ..
+            })
+        ));
+        assert!(!collapsed_slots.contains_key("native/tool-body/call-fb"));
+
+        state
+            .expanded_cards
+            .insert(("run-1".into(), "call-fb".into()));
+        let expanded = resolve_tool_step(&state, &run, &card);
+        assert_eq!(
+            expanded.body.display(),
+            BodyDisplay::Collapsible { expanded: true }
+        );
+
+        let mut expanded_slots = BTreeMap::new();
+        populate_tool_slots(&state, &run, &card, &mut expanded_slots);
+        assert!(matches!(
+            expanded_slots.get("native/tool-body/call-fb"),
+            Some(ToolSlot::StepBody {
+                content: StepBody::Fallback(_),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn resolve_tool_step_dropped_card_produces_no_body_or_action() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
+        let mut card = ToolCard::new(
+            "call-drop",
+            "custom_tool",
+            json!({ "query": "heiko" }),
+        );
+        card.dropped = Some(Dropped::Call);
+        state
+            .expanded_cards
+            .insert(("run-1".into(), "call-drop".into()));
+
+        let resolved = resolve_tool_step(&state, &run, &card);
+        assert_eq!(resolved.body, ResolvedBody::None);
+        assert!(resolved.action.is_none());
+    }
 }

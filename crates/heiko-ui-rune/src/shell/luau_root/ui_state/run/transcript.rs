@@ -618,18 +618,17 @@ fn project_tool_row(
     let loading = resolved.is_working();
     let ResolvedToolStep {
         at,
-        card_owner,
-        step,
+        kind: _,
+        subject,
+        action,
         mark_state: _,
         mark,
         receipt,
-        fallback,
-        always_open,
-        has_body,
-        expanded,
+        body,
     } = resolved;
+    let body_display = body.display();
     let subject = capped(
-        step.subject.as_deref().unwrap_or(card.summary.as_str()),
+        subject.as_deref().unwrap_or(card.summary.as_str()),
         MAX_LABEL_BYTES,
     );
 
@@ -641,16 +640,16 @@ fn project_tool_row(
         receipt: receipt.clone(),
         mark,
         loading,
-        expanded,
-        has_body,
-        always_open,
+        expanded: body_display.is_expanded(),
+        has_body: body_display.has_body(),
+        always_open: body_display.always_open(),
         mark_slot: format!("native/tool-mark/{}", card.call_id),
-        receipt_slot: (!receipt.is_empty() || (has_body && !always_open))
+        receipt_slot: (!receipt.is_empty() || body_display.is_collapsible())
             .then(|| format!("native/tool-receipt/{}", card.call_id)),
-        body_slot: (expanded && has_body)
+        body_slot: body_display
+            .is_expanded()
             .then(|| format!("native/tool-body/{}", card.call_id)),
-        action_slot: card_owner
-            .zip(step.action.as_ref())
+        action_slot: action
             .map(|_| format!("native/tool-action/{}", card.call_id)),
         badge_slots: plugin_slots(
             state,
@@ -673,7 +672,8 @@ fn project_tool_row(
             &card.call_id,
             "tool-stat",
         ),
-        fallback: fallback
+        fallback: body
+            .into_fallback()
             .map(|f| serde_json::to_value(f).expect("fallback summary")),
     }
 }
