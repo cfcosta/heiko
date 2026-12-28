@@ -201,7 +201,7 @@ impl ClientSurfaceHost for RuneShellState {
 
     fn catalog_plugin_settings(&self, plugin: &str) -> Option<PluginValue> {
         self.with_workspace(|ws| {
-            ws.synced.catalog.settings.plugins.get(plugin).cloned()
+            ws.synced.catalog.settings.defaults.get(plugin).cloned()
         })
     }
 

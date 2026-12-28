@@ -72,13 +72,13 @@ impl Effort {
     minicbor::Encode,
     minicbor::Decode,
 )]
+#[serde(deny_unknown_fields)]
 pub struct ModelChoice {
     #[n(0)]
     pub model: String,
     #[n(1)]
     pub effort: Effort,
     #[n(2)]
-    #[serde(default, skip_serializing_if = "Speed::is_standard")]
     pub speed: Speed,
 }
 
@@ -137,6 +137,7 @@ mod tests {
             let choice = ModelChoice::new("m", effort);
             let wire = serde_json::to_value(&choice).unwrap();
             assert_eq!(wire["effort"], effort.label());
+            assert_eq!(wire["speed"], "standard");
             assert_eq!(
                 serde_json::from_value::<ModelChoice>(wire).unwrap(),
                 choice
@@ -147,7 +148,12 @@ mod tests {
                 choice
             );
         }
-        for invalid in [r#"{"model":"m","effort":null}"#, r#"{"model":"m"}"#] {
+        for invalid in [
+            r#"{"model":"m","effort":null,"speed":"standard"}"#,
+            r#"{"model":"m","speed":"standard"}"#,
+            r#"{"model":"m","effort":"low"}"#,
+            r#"{"model":"m","effort":"low","speed":"invalid"}"#,
+        ] {
             assert!(serde_json::from_str::<ModelChoice>(invalid).is_err());
         }
     }

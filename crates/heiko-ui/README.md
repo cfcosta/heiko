@@ -31,15 +31,15 @@ host adds the repository's `AGENTS.md` to a run's instructions.
 
 Where it keeps its files (`HostConfig`):
 
-| Path                                    | What                                                  |
-| --------------------------------------- | ----------------------------------------------------- |
-| `$XDG_DATA_HOME/heiko/runs.db`          | The run store                                         |
-| `$XDG_DATA_HOME/heiko/uploads`          | The images the person sent, by key, for interfaces    |
-| `$XDG_DATA_HOME/heiko/repos`            | The checkouts                                         |
-| `$XDG_DATA_HOME/heiko/projects.json`    | The repositories heiko lists                          |
-| `$XDG_CONFIG_HOME/heiko/models.json`    | The person's model choices                            |
-| `$XDG_CONFIG_HOME/heiko/interface.json` | Interface settings (`reduce_motion`, `notifications`) |
-| `~/.agents/skills`                      | The person's skills (heiko-skills, a Luau package)    |
+| Path                                      | What                                                  |
+| ----------------------------------------- | ----------------------------------------------------- |
+| `$XDG_DATA_HOME/heiko/runs.db`            | The run store                                         |
+| `$XDG_DATA_HOME/heiko/uploads`            | The images the person sent, by key, for interfaces    |
+| `$XDG_DATA_HOME/heiko/repos`              | The checkouts                                         |
+| `$XDG_DATA_HOME/heiko/projects.json`      | The repositories heiko lists                          |
+| `$XDG_CONFIG_HOME/heiko/preferences.json` | Model and plugin preferences                          |
+| `$XDG_CONFIG_HOME/heiko/interface.json`   | Interface settings (`reduce_motion`, `notifications`) |
+| `~/.agents/skills`                        | The person's skills (heiko-skills, a Luau package)    |
 
 `$XDG_DATA_HOME` falls back to `~/.local/share`. ChatGPT sign-ins sit in
 `$XDG_CONFIG_HOME/heiko/chatgpt`, and heiko-github, a Luau plugin, keeps the

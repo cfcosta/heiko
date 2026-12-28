@@ -156,7 +156,7 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     heiko::install();
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
-    let settings = path.join("models.json");
+    let settings = heiko_ui::host::HostConfig::settings_in(path);
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let (host, events) = Host::with_agent_no_jobs(

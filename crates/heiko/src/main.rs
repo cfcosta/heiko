@@ -1274,7 +1274,7 @@ fn run_serve(args: ServeArgs) {
     }
 
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let settings = credentials.dir.join("models.json");
+    let settings = HostConfig::settings_in(&credentials.dir);
     let config = HostConfig {
         model: args.model,
         credentials,
@@ -1365,7 +1365,7 @@ fn main() {
             credentials: credentials.clone(),
             store: data_dir.join("runs.db"),
             repos: data_dir.join("repos"),
-            settings: credentials.dir.join("models.json"),
+            settings: HostConfig::settings_in(&credentials.dir),
             repository_list: data_dir.join("repositories.json"),
             home: home.clone(),
             services: heiko::app_services(home.as_deref()),

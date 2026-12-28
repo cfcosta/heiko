@@ -53,7 +53,7 @@ pub fn host_config(dir: &Path) -> HostConfig {
         model: Some("gpt-6-luna".into()),
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
-        settings: dir.join("models.json"),
+        settings: HostConfig::settings_in(dir),
         repository_list: dir.join("repositories.json"),
         home: Some(dir.join("home")),
         services: services(),

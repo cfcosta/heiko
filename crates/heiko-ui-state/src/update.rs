@@ -726,10 +726,10 @@ mod tests {
             ),
             _ => {
                 let mut catalog = Catalog::default();
-                catalog.settings.plugins.insert(plugin.clone(), value());
+                catalog.settings.defaults.insert(plugin.clone(), value());
                 catalog
                     .settings
-                    .owner_plugins
+                    .overrides
                     .entry(heiko_ui_plugin::OwnerId::Personal)
                     .or_default()
                     .insert(plugin, value());

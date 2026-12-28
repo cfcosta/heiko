@@ -122,7 +122,7 @@ pub async fn catalog(
     for hosted in hosted {
         let name = hosted.plugin.name().to_owned();
         let value = settings
-            .plugins
+            .defaults
             .entry(name.clone())
             .or_insert_with(|| hosted.plugin.default_settings());
         plugins.push(hosted.plugin.catalog(&hosted.state, cx, value).await);

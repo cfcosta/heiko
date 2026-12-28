@@ -14,7 +14,7 @@ pub struct HostConfig {
     pub store: PathBuf,
     /// Where checkouts live, usually `$XDG_DATA_HOME/heiko/v2/repos`.
     pub repos: PathBuf,
-    /// The user's model choices, usually `$XDG_CONFIG_HOME/heiko/models.json`.
+    /// Model and plugin preferences in `$XDG_CONFIG_HOME/heiko/preferences.json`.
     pub settings: PathBuf,
     /// The repository catalog, usually
     /// `$XDG_DATA_HOME/heiko/v2/repositories.json`.
@@ -45,9 +45,9 @@ impl HostConfig {
         })
     }
 
-    /// `models.json` in heiko's config directory.
-    pub fn default_settings() -> PathBuf {
-        Credentials::default_dir().dir.join("models.json")
+    /// Model and plugin preferences in the chosen config directory.
+    pub fn settings_in(dir: &Path) -> PathBuf {
+        dir.join("preferences.json")
     }
 
     /// `interface.json` in heiko's config directory: the interface's own
@@ -115,7 +115,6 @@ pub(super) struct Listed {
     pub(super) name: String,
     pub(super) path: PathBuf,
     /// Hidden from new sessions. Existing changes keep their checkout.
-    #[serde(default)]
     pub(super) hidden: bool,
     pub(super) source: RepoSource,
 }
@@ -334,11 +333,9 @@ pub(super) fn new_id() -> RepoId {
 /// Only model preferences travel with the picker. Plugin configuration
 /// enters a catalog through its filtered plugin settings map.
 #[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub(super) struct StoredSettings {
-    #[serde(flatten)]
     pub(super) models: ModelSettings,
-    #[serde(flatten)]
     pub(super) plugins: heiko_ui_plugin::PluginSettings,
 }
 
@@ -389,6 +386,29 @@ impl StoredSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_preferences_require_complete_current_sections() {
+        let value = serde_json::to_value(StoredSettings::default()).unwrap();
+        let read = |v| serde_json::from_value::<StoredSettings>(v);
+        assert_eq!(
+            serde_json::to_value(read(value.clone()).unwrap()).unwrap(),
+            value
+        );
+        for name in ["models", "plugins"] {
+            let mut absent = value.clone();
+            absent.as_object_mut().unwrap().remove(name);
+            assert!(read(absent).is_err(), "missing {name}");
+            for field in value[name].as_object().unwrap().keys() {
+                let mut partial = value.clone();
+                partial[name].as_object_mut().unwrap().remove(field);
+                assert!(read(partial).is_err(), "missing {name}.{field}");
+            }
+        }
+        let mut invalid = value;
+        invalid["plugins"]["overrides"]["bad-owner"] = serde_json::json!({});
+        assert!(read(invalid).is_err());
+    }
 
     #[test]
     fn a_repository_has_one_source_that_cannot_be_reassigned_by_relisting_its_path()

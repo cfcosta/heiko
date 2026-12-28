@@ -17,7 +17,7 @@ pub(crate) fn test_host_config(root: &Path) -> HostConfig {
         model: Some("gpt-6-luna".into()),
         store: root.join("runs.db"),
         repos: root.join("repos"),
-        settings: root.join("models.json"),
+        settings: HostConfig::settings_in(root),
         repository_list: root.join("repositories.json"),
         home: Some(root.join("home")),
         services: Default::default(),

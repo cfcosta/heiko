@@ -15,7 +15,7 @@ pub fn host_config(
         model,
         store: root.join("runs.db"),
         repos: root.join("repos"),
-        settings: root.join("models.json"),
+        settings: HostConfig::settings_in(root),
         repository_list: root.join("repositories.json"),
         home,
         services: Default::default(),

@@ -93,18 +93,18 @@ pub enum SettingsEdit {
     minicbor::Encode,
     minicbor::Decode,
 )]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct PluginSettings {
     #[n(0)]
-    pub plugins: BTreeMap<String, PluginValue>,
+    pub defaults: BTreeMap<String, PluginValue>,
     #[n(1)]
-    pub owner_plugins: BTreeMap<OwnerId, BTreeMap<String, PluginValue>>,
+    pub overrides: BTreeMap<OwnerId, BTreeMap<String, PluginValue>>,
 }
 
 impl PluginSettings {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.plugins.retain(|plugin, _| keep(plugin));
-        self.owner_plugins.retain(|_, plugins| {
+        self.defaults.retain(|plugin, _| keep(plugin));
+        self.overrides.retain(|_, plugins| {
             plugins.retain(|plugin, _| keep(plugin));
             !plugins.is_empty()
         });
@@ -123,8 +123,8 @@ impl PluginSettings {
     pub fn get(&self, plugin: &str, scope: Scope) -> Option<&PluginValue> {
         scope
             .owner()
-            .and_then(|id| self.owner_plugins.get(&id)?.get(plugin))
-            .or_else(|| self.plugins.get(plugin))
+            .and_then(|id| self.overrides.get(&id)?.get(plugin))
+            .or_else(|| self.defaults.get(plugin))
     }
 
     pub fn read(&self, plugin: &str, scope: Scope) -> Option<Value> {
@@ -134,19 +134,19 @@ impl PluginSettings {
     pub fn apply(&mut self, plugin: &str, edit: SettingsEdit) {
         match edit {
             SettingsEdit::Defaults(value) => {
-                self.plugins.insert(plugin.to_owned(), value.into());
+                self.defaults.insert(plugin.to_owned(), value.into());
             }
             SettingsEdit::Override { owner, value } => {
-                self.owner_plugins
+                self.overrides
                     .entry(owner)
                     .or_default()
                     .insert(plugin.to_owned(), value.into());
             }
             SettingsEdit::Inherit(owner) => {
-                if let Some(values) = self.owner_plugins.get_mut(&owner) {
+                if let Some(values) = self.overrides.get_mut(&owner) {
                     values.remove(plugin);
                     if values.is_empty() {
-                        self.owner_plugins.remove(&owner);
+                        self.overrides.remove(&owner);
                     }
                 }
             }

@@ -629,14 +629,16 @@ fn invalid_settings_and_catalogs_do_not_reopen_as_editable_defaults() {
     let config = config_on(data.path());
     let crdt = data.path().join("crdt.cbor");
     let ui = data.path().join("ui.json");
+    let bad_owner = serde_json::json!({
+        "models": heiko_ui_state::models::ModelSettings::default(),
+        "plugins": { "defaults": {}, "overrides": {"missing-owner":{}} },
+    })
+    .to_string();
     for (path, malformed) in [
         (&ui, "malformed UI preferences"),
         (&crdt, "unsupported sync state"),
         (&config.repository_list, r#"[{"id":"not a checkout"}]"#),
-        (
-            &config.settings,
-            r#"{"owner_plugins":{"missing-owner":{}}}"#,
-        ),
+        (&config.settings, bad_owner.as_str()),
     ] {
         let rejected = || {
             let error = Host::new(config.clone())
@@ -3341,7 +3343,7 @@ fn the_phone_catalog_has_no_second_copy_of_computer_only_settings() {
         );
     let catalog = host.block_on(host.catalog());
     assert_eq!(
-        catalog.settings.plugins[heiko_phones::NAME].json()["marker"],
+        catalog.settings.defaults[heiko_phones::NAME].json()["marker"],
         PRIVATE
     );
     let bytes = heiko_crdt::canonical::encode(
@@ -3381,7 +3383,7 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
             .iter()
             .any(|m| m == "gpt-6-luna")
     );
-    assert_eq!(catalog.settings.plugins[plugin].json(), &config);
+    assert_eq!(catalog.settings.defaults[plugin].json(), &config);
 }
 
 #[test]

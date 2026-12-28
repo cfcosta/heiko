@@ -84,7 +84,7 @@ pub enum PluginModelChoice {
     minicbor::Encode,
     minicbor::Decode,
 )]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct ModelSettings {
     /// Each agent's model when a run does not pick one, by agent name.
     #[n(0)]
@@ -94,16 +94,11 @@ pub struct ModelSettings {
     pub hidden: Vec<String>,
     /// App-level model for background tasks and plugins that declare
     /// `uses.infer = true`.
-    #[n(4)]
-    #[serde(default)]
+    #[n(2)]
     pub app_model: AppModel,
     /// Per-plugin model overrides, keyed by plugin id. Absent entries
     /// default to [`PluginModelChoice::AppDefault`].
-    #[n(5)]
-    #[serde(
-        default,
-        skip_serializing_if = "std::collections::BTreeMap::is_empty"
-    )]
+    #[n(3)]
     pub plugin_models: std::collections::BTreeMap<String, PluginModelChoice>,
 }
 
@@ -215,7 +210,6 @@ pub struct ProviderAccess {
     /// Whether this provider exposes an in-process `Llm` (false for external
     /// CLI agents like Claude Code / Antigravity CLI).
     #[n(3)]
-    #[serde(default)]
     pub supports_infer: bool,
 }
 
@@ -241,7 +235,6 @@ pub struct AccessInfo {
     pub signed_in: bool,
     /// Per-provider status for multi-subscription setups.
     #[n(2)]
-    #[serde(default)]
     pub providers: Vec<ProviderAccess>,
 }
 
@@ -299,12 +292,9 @@ pub struct Models {
     /// Active plugins declaring `uses.infer = true`, for per-plugin model
     /// selectors on the Models and plugin settings pages.
     #[n(4)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub infer_plugins: Vec<InferPlugin>,
     /// The providers that are set up and cannot run now, with why.
     #[n(5)]
-    #[cbor(default)]
-    #[serde(default)]
     pub unready: Vec<UnreadyProvider>,
 }
 
@@ -717,9 +707,6 @@ mod tests {
             "a catalog refresh doesn't overwrite the preference"
         );
         assert_eq!(models.fit(choice).speed, Speed::Standard);
-        let legacy: ModelChoice =
-            serde_json::from_str(r#"{"model":"sol","effort":"low"}"#).unwrap();
-        assert_eq!(legacy.speed, Speed::Standard);
     }
 
     #[test]

@@ -461,7 +461,7 @@ fn cli_panel(
 ) {
     let plugin = heiko_claude_code::NAME;
     pin_plugin_data(ws, host, plugin, PluginValue::typed(data));
-    ws.synced.catalog.settings.plugins.insert(
+    ws.synced.catalog.settings.defaults.insert(
         plugin.to_owned(),
         PluginValue::typed(heiko_cli_agent::config::CliSettings {
             enabled: true,
