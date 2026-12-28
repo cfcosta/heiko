@@ -3,6 +3,11 @@
 use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
 use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
 
+enum Launch {
+    Recovered,
+    Started { prompt: String },
+}
+
 enum Import {
     Local(std::path::PathBuf),
     Forge(RepositoryName),
@@ -44,6 +49,77 @@ impl<'a> EventCtx<'a> {
             let _ = self.take_commit();
             false
         }
+    }
+
+    fn launch(
+        &mut self,
+        request: RequestId,
+        origin: SessionOrigin,
+        mut prompt: Prompt,
+        model: ModelChoice,
+        issue: Option<String>,
+    ) {
+        if !self
+            .host
+            .launching
+            .begin(request, &origin, self.take_commit())
+        {
+            return;
+        }
+        let (started, failed) = (self.host.clone(), self.host.clone());
+        self.spawn_job(
+            async move |host| {
+                if let Some(record) = host.store.launched(request).await? {
+                    anyhow::ensure!(
+                        record.origin.as_ref() == Some(&origin),
+                        "Launch belongs to a different workspace or checkout"
+                    );
+                    let view =
+                        history::stored_view(&host.store, &record).await?;
+                    return Ok((view, Launch::Recovered));
+                }
+                let issue = issue
+                    .map(IssueId::try_from)
+                    .transpose()
+                    .map_err(anyhow::Error::msg)?;
+                prompt.request = Some(request);
+                let started = Launch::Started {
+                    prompt: prompt.text.clone(),
+                };
+                let view = host
+                    .start_scoped(
+                        prompt,
+                        &model,
+                        &origin.owner,
+                        origin.checkout.as_ref(),
+                        issue,
+                    )
+                    .await?;
+                Ok((view, started))
+            },
+            move |(view, launch), out| {
+                let run = view.id.clone();
+                send_update(out, HostUpdate::started(view, request));
+                for commit in started.launching.finish(request) {
+                    commit.confirm();
+                }
+                if let Launch::Started { prompt } = launch {
+                    flush_unshown(&started, &run, out);
+                    title_in_background(&started, &run, &prompt, out);
+                }
+            },
+            move |error, out| {
+                drop(failed.launching.finish(request));
+                send_update(
+                    out,
+                    HostUpdate::LaunchFailed {
+                        request,
+                        error: error.clone(),
+                    },
+                );
+                send_alert(out, "Could not start the run", error);
+            },
+        );
     }
 
     fn import(&mut self, request: RequestId, source: Import) {
@@ -337,30 +413,15 @@ fn handle_command(
             issue,
             request,
         } => {
-            if !ctx.try_claim(request) {
-                return;
-            }
-            let job_prompt = Prompt::new(&prompt).images(images);
-            start_on_host(
-                ctx.host,
-                &prompt,
+            ctx.launch(
                 request,
-                async move |host| {
-                    let issue = issue
-                        .map(IssueId::try_from)
-                        .transpose()
-                        .map_err(anyhow::Error::msg)?;
-                    host.start_scoped(
-                        job_prompt,
-                        &model,
-                        &project,
-                        checkout.as_ref(),
-                        issue,
-                    )
-                    .await
+                SessionOrigin {
+                    owner: project,
+                    checkout,
                 },
-                ctx.out,
-                ctx.take_commit(),
+                Prompt::new(prompt).images(images),
+                model,
+                issue,
             );
         }
         HostCommand::CloseRun { run, class_a } => {

@@ -212,7 +212,9 @@ pub struct Host {
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
     mirrored: Option<crate::mirror::Mirrored>,
-    /// Requests the host has seen, so a repeated launch or message is not sent twice.
+    /// Launch work waiting for its first write or its original receipt.
+    launching: driver::Launching,
+    /// Messages and repository imports received by this host.
     request_ids: Mutex<HashSet<heiko_ui_state::RequestId>>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
@@ -512,6 +514,7 @@ impl Host {
             mirror,
             mirrored: Some(mirrored),
             interrupted,
+            launching: driver::Launching::default(),
             request_ids: Mutex::default(),
         };
         host.host_plugins();
@@ -527,15 +530,6 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .insert(request)
-    }
-
-    /// Frees the launch `request`, which could not start, to be sent
-    /// again (issue #101).
-    pub(crate) fn release_request(&self, request: heiko_ui_state::RequestId) {
-        self.request_ids
-            .lock()
-            .expect("not poisoned")
-            .remove(&request);
     }
 
     /// Where sign-ins and keys are kept.

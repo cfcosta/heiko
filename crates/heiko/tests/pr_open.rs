@@ -6,12 +6,10 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::time::Duration;
-
 use heiko_agent::tool::RunId;
 use heiko_ui_state::{HostCommand, WorkspaceEvent, update::HostUpdate};
 
-use crate::launch::{driven, updates};
+use crate::launch::{answer, driven};
 
 #[test]
 fn opening_a_run_with_no_prepared_draft_is_answered_as_failed() {
@@ -24,12 +22,10 @@ fn opening_a_run_with_no_prepared_draft_is_answered_as_failed() {
             run: run.clone(),
             request: Publish::Bookmark(DraftId::fresh()),
         }));
-    let seen = updates(&host, &mut channels, Duration::from_secs(2));
-    assert!(
-        seen.iter().any(|update| matches!(
-            update,
-            HostUpdate::ShipFailed { run: answered, .. } if *answered == run
-        )),
-        "{seen:?}"
-    );
+    let answered = answer(&host, &mut channels, |update| match update {
+        HostUpdate::ShipFailed { run, .. } => Some(run),
+        _ => None,
+    });
+    assert_eq!(answered, run);
+    host.detach();
 }
