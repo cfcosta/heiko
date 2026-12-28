@@ -1,5 +1,5 @@
 //! Native Rune slot drawers and mount tables backing `children["native/..."]`
-//! for the Agents, MCP, and Plugin Details screens.
+//! for the Agents and Plugin Details screens.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,6 @@ use heiko_ui_client::binding::MountId;
 use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
     ENTRY,
-    client_surface::str_field,
     tree::{Node, draft_key},
     wire_dto::agents::PLUGIN as AGENTS_PLUGIN,
 };
@@ -16,7 +15,7 @@ use heiko_ui_state::{
     route::Route,
 };
 use rune::{El, TextEdit, col, edit_access};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     RuneShellState,
@@ -25,13 +24,10 @@ use crate::{
     shell::{
         ContentFrame,
         luau_root::{
-            client_surfaces,
             plugin_helpers::{
-                PluginInputBoxSpec,
                 ScopedSlotSpec,
                 catalog_plugin_data_raw,
                 draw_card_text_input,
-                draw_plugin_input_box,
                 draw_scoped_plugin_node,
                 local_ui_get_or_default,
                 local_ui_set_raw,
@@ -52,59 +48,7 @@ use crate::{
 };
 
 // ---------------------------------------------------------------------------
-// 1. MCP editor native text inputs
-// ---------------------------------------------------------------------------
-
-pub(crate) const MCP_NAME_SLOT: &str = "native/mcp-editor-name";
-pub(crate) const MCP_ENTRY_SLOT: &str = "native/mcp-editor-entry";
-
-pub(crate) fn draw_mcp_input(
-    state: &RuneShellState,
-    mcp_editor: &Value,
-    theme: &Theme,
-    is_entry: bool,
-) -> Option<El> {
-    let field_key = if is_entry {
-        str_field(mcp_editor, "entry_input_key")?.to_owned()
-    } else {
-        str_field(mcp_editor, "name_input_key")?.to_owned()
-    };
-    let spec = if is_entry {
-        PluginInputBoxSpec {
-            field_key,
-            dom_key: "mcp-editor-entry".into(),
-            label: "Server configuration",
-            placeholder: "{\"url\": \"https://...\"}",
-            secure: true,
-            single_line: false,
-            min_height: Some(96.0),
-        }
-    } else {
-        PluginInputBoxSpec {
-            field_key,
-            dom_key: "mcp-editor-name".into(),
-            label: "Server name",
-            placeholder: "Server name",
-            secure: false,
-            single_line: true,
-            min_height: None,
-        }
-    };
-    Some(draw_plugin_input_box(
-        state,
-        theme,
-        spec,
-        Some(move |s: &mut RuneShellState| {
-            client_surfaces::try_dispatch(
-                s,
-                &json!({ "kind": "mcp_editor_bump_draft" }),
-            );
-        }),
-    ))
-}
-
-// ---------------------------------------------------------------------------
-// 2. Plugin details native settings slot
+// Plugin details native settings slot
 // ---------------------------------------------------------------------------
 
 pub(crate) const PLUGIN_DETAILS_SETTINGS_SLOT: &str =
@@ -232,7 +176,7 @@ impl PluginDetailsSettingsSlot {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Agents notices native free-text answer mounts
+// Agents notices native free-text answer mounts
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq)]

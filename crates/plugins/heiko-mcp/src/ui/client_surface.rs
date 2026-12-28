@@ -8,6 +8,8 @@ use heiko_ui_plugin::client_surface::{
     ClientSurface,
     ClientSurfaceHost,
     ClientSurfaceOutput,
+    InputKind,
+    InputSlot,
     PluginActionFinished,
     SurfaceRoute,
     ToolCard,
@@ -355,12 +357,36 @@ impl ClientSurface for McpEditorSurface {
     ) -> Option<ClientSurfaceOutput> {
         let data = settings_page(host)?;
         let mut view = json!({"offline":host.connection().offline});
+        let mut inputs = Vec::new();
         match host.local_ui::<Editor>(MCP_PLUGIN, EDITOR) {
             Editor::Open { mode, phase } => {
                 view["mode"] = json!(mode);
                 view["phase"] = json!(phase);
-                view["name_input_key"] = json!(input("name"));
-                view["entry_input_key"] = json!(input("entry"));
+                let on_change = Some("mcp_editor_bump_draft");
+                if matches!(mode, Mode::Add) {
+                    inputs.push(
+                        InputSlot {
+                            field_key: input("name"),
+                            dom_key: "mcp-editor-name",
+                            label: "Server name",
+                            placeholder: "Server name",
+                            kind: InputKind::Line,
+                            on_change,
+                        }
+                        .mount(),
+                    );
+                }
+                inputs.push(
+                    InputSlot {
+                        field_key: input("entry"),
+                        dom_key: "mcp-editor-entry",
+                        label: "Server configuration",
+                        placeholder: "{\"url\": \"https://...\"}",
+                        kind: InputKind::Secret,
+                        on_change,
+                    }
+                    .mount(),
+                );
             }
             Editor::Removing { name, token, .. } => {
                 view["removing"] = json!({"name":name,"token":token});
@@ -393,7 +419,10 @@ impl ClientSurface for McpEditorSurface {
             }
         }
         view["revision"] = Value::String(digest(&view));
-        Some(ClientSurfaceOutput::view_only(strip_null_fields(view)))
+        Some(ClientSurfaceOutput::with_slots(
+            strip_null_fields(view),
+            inputs,
+        ))
     }
 
     fn dispatch(

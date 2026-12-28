@@ -48,9 +48,38 @@ pub struct ReviewPromptSlot {
     pub decline_action: Value,
 }
 
+/// Native text entry. The edit buffer stays in the shell. Luau receives
+/// only a mount, even when a client surface displays a secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Line,
+    Paragraph,
+    Secret,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputSlot {
+    pub field_key: String,
+    pub dom_key: &'static str,
+    pub label: &'static str,
+    pub placeholder: &'static str,
+    pub kind: InputKind,
+    pub on_change: Option<&'static str>,
+}
+
+impl InputSlot {
+    pub fn mount(self) -> MountedNativeSlot {
+        MountedNativeSlot::keyed(
+            format!("native/{}", self.dom_key),
+            NativeSlot::Input(self),
+        )
+    }
+}
+
 /// Toolkit-free native slot primitive rendered by the host shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeSlot {
+    Input(InputSlot),
     Mark {
         call_id: String,
         tool: String,

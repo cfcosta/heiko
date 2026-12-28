@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
+    client_surface::{InputKind, InputSlot},
     tree::Node,
     wire_dto::agents::{StatusData, TriggerKindData},
 };
@@ -170,37 +171,25 @@ pub(super) fn draw_input_box(
     }
 }
 
-/// Specification for [`draw_plugin_input_box`].
-pub(super) struct PluginInputBoxSpec<'a> {
-    pub(super) field_key: String,
-    pub(super) dom_key: String,
-    pub(super) label: &'a str,
-    pub(super) placeholder: &'a str,
-    pub(super) secure: bool,
-    pub(super) single_line: bool,
-    pub(super) min_height: Option<f32>,
-}
-
-/// Renders a bordered native `text_input` backed by `state.plugin_inputs` with
-/// an optional `on_input_change` hook.
+/// Render the field with its own edit buffer and any revision hook.
 pub(super) fn draw_plugin_input_box(
     state: &RuneShellState,
     theme: &Theme,
-    spec: PluginInputBoxSpec<'_>,
-    on_change: Option<impl Fn(&mut RuneShellState) + 'static>,
+    spec: &InputSlot,
 ) -> El {
-    let fallback = if spec.secure {
-        TextEdit::new("").secure()
-    } else {
-        TextEdit::new("")
+    let kind = spec.kind;
+    let blank = move || match kind {
+        InputKind::Secret => TextEdit::new("").secure(),
+        _ => TextEdit::new(""),
     };
+    let fallback = blank();
     let edit_ref = state
         .plugin_inputs
         .get(&spec.field_key)
         .unwrap_or(&fallback);
-    let edit_key = spec.field_key;
-    let secure = spec.secure;
-    let font = if spec.single_line {
+    let edit_key = spec.field_key.clone();
+    let single_line = kind == InputKind::Line;
+    let font = if single_line {
         text_style(Type::CONTROL)
     } else {
         text_style(Type::BODY)
@@ -214,25 +203,24 @@ pub(super) fn draw_plugin_input_box(
         .color(theme.text)
         .placeholder(spec.placeholder, theme.dim)
         .on_edit(edit_access(move |s: &mut RuneShellState| {
-            s.plugin_inputs.entry(edit_key.clone()).or_insert_with(|| {
-                if secure {
-                    TextEdit::new("").secure()
-                } else {
-                    TextEdit::new("")
-                }
-            })
+            s.plugin_inputs
+                .entry(edit_key.clone())
+                .or_insert_with(blank)
         }));
 
-    if spec.single_line {
+    if single_line {
         input = input.single_line();
     }
-    if let Some(on_change) = on_change {
+    if let Some(action) = spec.on_change {
         input = input.on_input_change(move |s: &mut RuneShellState, _tx| {
-            on_change(s);
+            super::client_surfaces::try_dispatch(
+                s,
+                &serde_json::json!({ "kind": action }),
+            );
         });
     }
 
-    draw_input_box(theme, spec.min_height, input)
+    draw_input_box(theme, (!single_line).then_some(96.0), input)
 }
 
 // ---------------------------------------------------------------------------

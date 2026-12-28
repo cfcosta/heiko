@@ -41,6 +41,7 @@ const THUMBNAIL_W: u32 = 320;
 const THUMBNAIL_H: u32 = 200;
 
 pub(crate) fn draw_mount(
+    state: &RuneShellState,
     mounts: &ClientSurfaceMounts,
     mount: MountId,
     captured: &CapturedClientSurfaces,
@@ -48,15 +49,23 @@ pub(crate) fn draw_mount(
     child_frame: &ContentFrame<'_>,
 ) -> Option<El> {
     let slot = mounts.mounted_slot(mount, captured)?;
-    Some(draw_native_slot(slot, frame, child_frame))
+    Some(draw_native_slot(state, slot, frame, child_frame))
 }
 
 fn draw_native_slot(
+    state: &RuneShellState,
     slot: &NativeSlot,
     frame: &ContentFrame<'_>,
     child_frame: &ContentFrame<'_>,
 ) -> El {
     match slot {
+        NativeSlot::Input(spec) => {
+            crate::shell::luau_root::plugin_helpers::draw_plugin_input_box(
+                state,
+                frame.theme,
+                spec,
+            )
+        }
         NativeSlot::Mark {
             call_id,
             tool,

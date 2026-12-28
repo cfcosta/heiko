@@ -386,6 +386,7 @@ impl SliceMounts {
             })
             .or_else(|| {
                 native_slots::client_surfaces::draw_mount(
+                    state,
                     &self.client_surfaces,
                     mount,
                     &input?.client_surfaces,
@@ -790,15 +791,6 @@ impl Input {
                 .is_none_or(serde_json::Value::is_null)
         {
             mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
-        }
-        if self
-            .ui_state
-            .get("mcp_editor")
-            .and_then(|e| e.get("mode"))
-            .is_some_and(|m| !m.is_null())
-        {
-            mount(native_slots::agents::MCP_NAME_SLOT);
-            mount(native_slots::agents::MCP_ENTRY_SLOT);
         }
         mount_if!(mount, self;
             some: [
@@ -1526,15 +1518,6 @@ impl Live {
                     state,
                     child_frame,
                     &self.agent_keys_entry,
-                )
-            }
-            native_slots::agents::MCP_NAME_SLOT
-            | native_slots::agents::MCP_ENTRY_SLOT => {
-                native_slots::agents::draw_mcp_input(
-                    state,
-                    input?.ui_state.get("mcp_editor")?,
-                    frame.theme,
-                    slot == native_slots::agents::MCP_ENTRY_SLOT,
                 )
             }
             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
