@@ -37,13 +37,12 @@ pub use client::{API_KEY_VAR, MissingApiKey, TypeSafe, api_key};
 #[cfg(feature = "host")]
 pub use half::{DecideHost, Upstream};
 use heiko_ai::message::{Usage, UsageCost};
+/// The plugin's name.
+pub use heiko_ui_plugin::decide::NAME;
 pub use metered::{Meter, Metered};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use ui::{DecideUi, keyed};
-
-/// The plugin's name.
-pub const NAME: &str = "heiko-decide";
 
 /// The name of the service it gives: the decider to ask, counted, while
 /// there is a key (`heiko_ui_plugin::Services`).

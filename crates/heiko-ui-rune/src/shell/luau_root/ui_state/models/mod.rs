@@ -102,15 +102,11 @@ pub(super) fn populate(
         insert_view(map, "model_accounts", view);
     }
 
-    if let Some(index) = state.with_workspace(|ws| {
-        decide_settings::Index::capture(
-            state,
-            ws,
-            Some(&state.decide_key_entry),
-        )
-    }) {
-        insert_view(map, "decide_settings", index.view);
-    }
+    super::insert_opt(
+        map,
+        "decide_settings",
+        state.with_workspace(|ws| decide_settings::capture(state, ws)),
+    );
     Panels {
         accounts: account_rows,
         openrouter: populate_oauth(

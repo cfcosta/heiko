@@ -103,45 +103,41 @@ impl HostHalf for DecideHost {
     }
 
     async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Data {
-        let keyed = cx.services.get::<Upstream>().is_some() || host.keyed();
-        let stats =
-            keyed.then(|| {
-                let (
-                    model,
-                    requests,
-                    input_tokens,
-                    spent,
-                    failed,
-                    mut latencies,
-                ) = {
-                    let meter = host.meter.lock().expect("not poisoned");
-                    (
-                        meter
-                            .model
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_MODEL.into()),
-                        meter.requests,
-                        meter.input_tokens,
-                        meter.spent,
-                        meter.failed,
-                        meter.latencies_snapshot(),
-                    )
-                };
-                latencies.sort_unstable();
-                let latency_p50_ms = latencies
-                    .get(latencies.len() / 2)
-                    .copied()
-                    .unwrap_or_default();
-                Stats {
-                    model,
-                    requests,
-                    input_tokens,
-                    spent,
-                    latency_p50_ms,
-                    failed,
-                }
-            });
-        Data { keyed, stats }
+        let supplied = cx.services.get::<Upstream>().is_some();
+        if !supplied && !host.keyed() {
+            return Data::Unconfigured;
+        }
+        let stats = {
+            let (model, requests, input_tokens, spent, failed, mut latencies) = {
+                let meter = host.meter.lock().expect("not poisoned");
+                (
+                    meter.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into()),
+                    meter.requests,
+                    meter.input_tokens,
+                    meter.spent,
+                    meter.failed,
+                    meter.latencies_snapshot(),
+                )
+            };
+            latencies.sort_unstable();
+            let latency_p50_ms = latencies
+                .get(latencies.len() / 2)
+                .copied()
+                .unwrap_or_default();
+            Stats {
+                model,
+                requests,
+                input_tokens,
+                spent,
+                latency_p50_ms,
+                failed,
+            }
+        };
+        if supplied {
+            Data::Provided { stats }
+        } else {
+            Data::Configured { stats }
+        }
     }
 
     fn provide(&self, host: &Host, services: &mut Provide<'_>) {

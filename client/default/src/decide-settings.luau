@@ -4,28 +4,52 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
-local function status_badge(status: heiko.DecideKeyStatus): heiko.Piece
+local function status_badge(status: string): heiko.Piece
 	if status == "configured" then
 		return ui.badge("Key saved", false)
-	end
-	if status == "unconfigured" then
+	elseif status == "provided" then
+		return ui.badge("Host provided", false)
+	elseif status == "unconfigured" then
 		return ui.badge("No key", false)
 	end
 	return ui.badge("Status unavailable", true)
 end
 
-local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function summary(status: string): string
+	if status == "unreadable" then
+		return "TypeSafe key status could not be read. Key changes are disabled until status recovers."
+	elseif status == "unconfigured" then
+		return "Without it, efforts on auto are the model's, and rules and goals are not checked"
+	end
+	return "Picks efforts on auto, prunes the context, checks each repository's rules and /goal"
+end
+
+local function render_card(
+	decide: heiko.DecideSettings,
+	_nav: heiko.Navigation,
+	children: heiko.RootChildren
+): heiko.Piece
 	local items: { heiko.Piece } = {
 		kit.row({
 			kit.heading("TypeSafe"),
 			status_badge(decide.status),
 		}, "normal"),
-		kit.caption(decide.summary),
+		kit.caption(summary(decide.status)),
 	}
 
-	local stats_line = decide.stats_line
-	if type(stats_line) == "string" and #stats_line > 0 then
-		table.insert(items, kit.caption(stats_line))
+	local stats = decide.stats
+	if stats then
+		local line = string.format(
+			"%s · %d requests · %d input tokens · p50 %d ms",
+			stats.model,
+			stats.requests,
+			stats.input_tokens,
+			stats.latency_p50_ms
+		)
+		if stats.failed > 0 then
+			line ..= string.format(" · %d failed", stats.failed)
+		end
+		table.insert(items, kit.caption(line))
 	end
 
 	local actions: { heiko.Piece } = {}
@@ -35,13 +59,10 @@ local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation,
 			ui.button("Open key page", kit.dispatch({ kind = "decide_open_key_page" }), "decide-open-key-page")
 		)
 	end
-	if decide.can_forget then
-		table.insert(
-			actions,
-			ui.button("Remove", kit.dispatch({ kind = "decide_forget" }), "decide-forget-key")
-		)
+	if decide.editable and decide.status == "configured" then
+		table.insert(actions, ui.button("Remove", kit.dispatch({ kind = "decide_forget" }), "decide-forget-key"))
 	end
-	if decide.status == "unconfigured" and decide.can_enter_key and not decide.has_key_slot then
+	if decide.status == "unconfigured" and decide.editable and not decide.has_key_slot then
 		table.insert(
 			actions,
 			ui.button("Add TypeSafe key", kit.dispatch({ kind = "decide_request_entry" }), "decide-request-key")
@@ -51,7 +72,7 @@ local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation,
 		table.insert(items, kit.row(actions, "normal"))
 	end
 
-	if decide.status == "unconfigured" and decide.can_enter_key and decide.has_key_slot then
+	if decide.has_key_slot then
 		local slot = children["native/decide-key-entry"]
 		if slot then
 			table.insert(items, slot)

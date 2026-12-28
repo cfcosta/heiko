@@ -53,7 +53,7 @@ local function publish_management_catalog(app, providers, servers)
 		}),
 		slots = { { name = provider_slot, candidates = providers } },
 		plugin_data = {
-			["heiko-decide"] = { keyed = false },
+			["heiko-decide"] = { status = "unconfigured" },
 			["heiko-mcp"] = { servers = servers },
 			["heiko-luau-plugins"] = {
 				plugins = {

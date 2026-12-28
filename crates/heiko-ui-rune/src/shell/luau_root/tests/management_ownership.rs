@@ -30,7 +30,7 @@ fn management_catalog(digest: &str) -> Catalog {
     );
     catalog.plugin_data.insert(
         "heiko-decide".into(),
-        PluginValue::from_json(json!({ "keyed": false })),
+        PluginValue::from_json(json!({ "status": "unconfigured" })),
     );
     catalog.plugin_data.insert(
         "heiko-mcp".into(),

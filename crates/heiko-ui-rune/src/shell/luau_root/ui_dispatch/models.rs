@@ -6,11 +6,8 @@ use std::{
 };
 
 use heiko_ui_client::bridge::ModelsCommand as ModelsDispatchEvent;
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
-use serde_json::{Value, json};
+use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use serde_json::json;
 
 use super::super::{
     oauth_adapter::{
@@ -23,17 +20,7 @@ use super::super::{
         ProviderIndex,
         ProviderTracker,
     },
-    plugin_helpers::emit_plugin_act,
-    ui_state::models::{
-        decide_settings::{
-            self,
-            KEY_PAGE as DECIDE_KEY_PAGE,
-            KeyStatus as DecideKeyStatus,
-            PLUGIN_NAME as DECIDE_PLUGIN,
-            Placement as DecidePlacement,
-        },
-        models_page,
-    },
+    ui_state::models::{decide_settings, models_page},
 };
 use crate::{RuneShellState, plugins::plugin_setup_meta};
 
@@ -103,44 +90,10 @@ fn dispatch_oauth_common<P: OAuthProvider>(
     });
 }
 
-fn with_entry<E, I>(
-    state: &mut RuneShellState,
-    entry_of: impl FnOnce(&RuneShellState) -> &Arc<Mutex<E>>,
-    capture: impl FnOnce(
-        &RuneShellState,
-        &HeadlessWorkspace,
-        Option<&Arc<Mutex<E>>>,
-    ) -> Option<I>,
-    f: impl FnOnce(&mut RuneShellState, &mut E, I),
-) {
-    let entry_arc = Arc::clone(entry_of(state));
-    if let Some(index) =
-        state.with_workspace(|ws| capture(state, ws, Some(&entry_arc)))
-    {
-        f(
-            state,
-            &mut entry_arc.lock().expect("key entry state"),
-            index,
-        );
-    }
-}
-
-/// Handles Models, Accounts, Decide, and Agent Keys commands directly
-/// against live [`RuneShellState`].
 pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
     macro_rules! oauth_common {
         ($field:ident, $action:expr) => {
             dispatch_oauth_common(state, |s| &s.$field, $action)
-        };
-    }
-    macro_rules! with_decide {
-        ($body:expr) => {
-            with_entry(
-                state,
-                |s| &s.decide_key_entry,
-                decide_settings::Index::capture,
-                $body,
-            )
         };
     }
     match event {
@@ -327,39 +280,17 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
             );
         }
         ModelsDispatchEvent::DecideOpenKeyPage => {
-            with_decide!(|state, entry, index| {
-                if index.view.placement == DecidePlacement::Models {
-                    entry.clear(state);
-                    state.navigate_workspace(Route::Plugin {
-                        plugin: DECIDE_PLUGIN.into(),
-                        page: DECIDE_KEY_PAGE.into(),
-                        params: BTreeMap::new(),
-                    });
-                }
-            });
+            if matches!(state.route(), Route::Models | Route::Accounts) {
+                state.navigate_workspace(Route::Plugin {
+                    plugin: heiko_ui_plugin::decide::NAME.into(),
+                    page: decide_settings::KEY_PAGE.into(),
+                    params: BTreeMap::new(),
+                });
+            }
         }
         ModelsDispatchEvent::DecideRequestEntry => {
-            with_decide!(|state, entry, index| {
-                if index.view.can_enter_key
-                    && index.view.status == DecideKeyStatus::Unconfigured
-                {
-                    decide_settings::open_entry(entry, state, index.scope);
-                }
-            });
+            decide_settings::open_entry(state)
         }
-        ModelsDispatchEvent::DecideForget => {
-            with_decide!(|state, entry, index| {
-                if index.view.can_forget
-                    && index.view.status == DecideKeyStatus::Configured
-                {
-                    entry.clear(state);
-                    emit_plugin_act(
-                        state,
-                        DECIDE_PLUGIN,
-                        json!({ "do": "key", "key": Value::Null }),
-                    );
-                }
-            });
-        }
+        ModelsDispatchEvent::DecideForget => decide_settings::forget(state),
     }
 }

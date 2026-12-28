@@ -621,11 +621,9 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
         self.ui_state
     }
 
-    /// What the plugin `plugin` knows across projects, as JSON: one
-    /// plugin reads another's data without depending on its crate, so
-    /// it reads only what it needs and takes none as nothing there.
-    pub fn data_of(&self, plugin: &str) -> Option<&'a serde_json::Value> {
-        self.others.get(plugin).map(crate::PluginValue::json)
+    /// Read another plugin's cached data using its declared type.
+    pub fn data_of<Q: UiPlugin>(&self, plugin: &Q) -> Option<&'a Q::Data> {
+        self.others.get(plugin.name()).map(crate::PluginValue::get)
     }
 
     /// Reject an invalid owner before opening or saving the form.

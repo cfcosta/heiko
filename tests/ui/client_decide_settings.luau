@@ -24,7 +24,7 @@ end
 
 local function configured_payload()
 	return {
-		keyed = true,
+		status = "configured",
 		stats = {
 			model = "jev-1.13",
 			requests = 4,
@@ -45,7 +45,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		app:open("client-models")
 		ui.assert_default_root(app, "Models")
 		ui.open_accounts(app)
-		publish_decide(app, { keyed = false })
+		publish_decide(app, { status = "unconfigured" })
 		app:assert_text("No key")
 		app:assert_layout_clean()
 
@@ -80,7 +80,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		-- Navigate to the dedicated TypeSafe key page and repeat lifecycle.
 		click_button(app, "Open key page")
 		ui.assert_default_root(app, 'Plugin { plugin: "heiko-decide", page: "key", params: {} }')
-		publish_decide(app, { keyed = false })
+		publish_decide(app, { status = "unconfigured" })
 		app:assert_text("TypeSafe key")
 		app:assert_text("No key")
 		app:assert_layout_clean()
@@ -113,7 +113,7 @@ t.screen("client_decide_settings_rejects_scope_change_stale_success_invalid_and_
 	app:open("client-models")
 	ui.assert_default_root(app, "Models")
 	ui.open_accounts(app)
-	publish_decide(app, { keyed = false })
+	publish_decide(app, { status = "unconfigured" })
 
 	-- Invalid key is rejected without leaking the input or emitting PluginAct.
 	app:take_events()
@@ -137,13 +137,24 @@ t.screen("client_decide_settings_rejects_scope_change_stale_success_invalid_and_
 	ui.assert_not_hittable(app, "decide-key-input", "key input must close across scope change")
 
 	-- Unreadable (missing or malformed) status disables all key operations and never auto-replaces.
-	for _, bad_data in ipairs({ nil, { keyed = "corrupt" }, { keyed = true, stats = "corrupt" } }) do
+	local function unreadable(bad_data)
 		publish_decide(app, bad_data)
 		app:assert_text("Status unavailable")
-		ui.assert_not_hittable(app, "Add TypeSafe key", "unreadable state must disable key entry")
-		ui.assert_not_hittable(app, "Remove", "unreadable state must disable forget")
+		ui.assert_not_text(app, "Add TypeSafe key", "unreadable state must disable key entry")
+		ui.assert_not_text(app, "Remove", "unreadable state must disable forget")
 		ui.assert_not_hittable(app, "decide-key-input", "unreadable state must not mount key input")
 		t.equal(#ui.plugin_actions(app, "heiko-decide"), 0, "unreadable state must not auto-replace key")
 		app:assert_layout_clean()
 	end
+	unreadable(nil)
+	unreadable({ status = "corrupt" })
+	unreadable({ status = "configured", stats = "corrupt" })
+	unreadable({ status = "configured" })
+	local managed = configured_payload()
+	managed.status = "provided"
+	publish_decide(app, managed)
+	app:assert_text("Host provided")
+	app:assert_text(EXPECTED_STATS)
+	ui.assert_not_text(app, "Remove", "a supplied service has no editable key")
+	ui.assert_not_text(app, "Add TypeSafe key", "a supplied service accepts no local key")
 end)

@@ -4,30 +4,23 @@
 use std::sync::{Arc, Mutex};
 
 use heiko_ui_client::binding::MountId;
-use heiko_ui_plugin::client_surface::{str_field, u64_field};
-use heiko_ui_state::{
-    pairing::ClientScope,
-    route::Route,
-    workspace::headless::HeadlessWorkspace,
+use heiko_ui_plugin::{
+    OwnerId,
+    decide::{Data, NAME as PLUGIN_NAME},
 };
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
     shell::luau_root::{
-        canonical_digest as digest,
         display_capped,
-        plugin_helpers::{
-            catalog_plugin_data_raw,
-            emit_plugin_act,
-            is_desktop_local,
-        },
+        plugin_helpers::{emit_plugin_act, is_desktop_local},
         secret_slot::{SecretEntryState, SecretScope, take_and_wipe_input},
     },
 };
 
-pub(crate) const PLUGIN_NAME: &str = "heiko-decide";
 pub(crate) const KEY_PAGE: &str = "key";
 pub(crate) const SLOT: &str = "native/decide-key-entry";
 
@@ -38,24 +31,13 @@ pub(crate) enum Placement {
     KeyPage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum KeyStatus {
-    Unconfigured,
-    Configured,
-    Unreadable,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Serialize)]
 pub(crate) struct View {
-    pub(crate) placement: Placement,
-    pub(crate) status: KeyStatus,
-    pub(crate) summary: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) stats_line: Option<String>,
-    pub(crate) can_enter_key: bool,
-    pub(crate) can_forget: bool,
-    pub(crate) has_key_slot: bool,
+    placement: Placement,
+    #[serde(flatten)]
+    data: Data,
+    editable: bool,
+    has_key_slot: bool,
 }
 
 pub(crate) const MAX_KEY_BYTES: usize = 4096;
@@ -63,137 +45,105 @@ const KEY_INPUT_PREFIX: &str = "__heiko-decide-key-entry-";
 const INVALID_KEY_ERROR: &str =
     "Enter a valid TypeSafe key without spaces or control characters.";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(PartialEq)]
 pub(crate) struct EntryScope {
     route: Route,
-    project: Option<String>,
-    peer: Option<ClientScope>,
-    status_revision: String,
+    owner: OwnerId,
+}
+
+fn status(workspace: &HeadlessWorkspace) -> &Data {
+    workspace
+        .synced
+        .catalog
+        .plugin_data
+        .get(PLUGIN_NAME)
+        .map(|value| value.get())
+        .unwrap_or(&Data::Unreadable)
 }
 
 impl EntryScope {
-    fn capture_with(
+    fn for_add(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
-        placement: Placement,
-        parsed: &ParsedData,
-        manageable: bool,
-    ) -> Self {
-        let params = match workspace.route() {
-            Route::Plugin { params, .. } => Some(params),
-            _ => None,
-        };
-        Self {
+    ) -> Option<Self> {
+        (is_desktop_local(state, true)
+            && placement_for(workspace.route()).is_some()
+            && matches!(status(workspace), Data::Unconfigured))
+        .then(|| Self {
             route: workspace.route().clone(),
-            project: Some(workspace.project.to_string()),
-            peer: state.client_scope.clone(),
-            status_revision: digest((
-                placement,
-                parsed.status,
-                parsed.stats_line.as_deref(),
-                manageable,
-                params,
-            )),
-        }
+            owner: workspace.project,
+        })
     }
 }
 
 impl SecretScope for EntryScope {
     fn matches(&self, state: &RuneShellState) -> bool {
-        is_desktop_local(state, true)
-            && state.with_workspace(|workspace| {
-                let Some(placement) = placement_for(workspace.route()) else {
-                    return false;
-                };
-                let parsed = parse_plugin_data(workspace);
-                parsed.status == KeyStatus::Unconfigured
-                    && Self::capture_with(
-                        state, workspace, placement, &parsed, true,
-                    ) == *self
-            })
-    }
-}
-
-/// Per-root trusted key-entry state. Never serialized into Luau props, plans,
-/// snapshots, or synced CRDT fields.
-pub(crate) type KeyEntryState = SecretEntryState<EntryScope, 1>;
-
-pub(crate) fn open_entry(
-    entry: &mut KeyEntryState,
-    state: &mut RuneShellState,
-    scope: EntryScope,
-) -> bool {
-    entry.open(state, scope, [KEY_INPUT_PREFIX]).is_some()
-}
-
-struct ParsedData {
-    status: KeyStatus,
-    stats_line: Option<String>,
-}
-
-pub(crate) struct Index {
-    pub(crate) view: View,
-    pub(crate) scope: EntryScope,
-}
-
-impl Index {
-    pub(crate) fn capture(
-        state: &RuneShellState,
-        workspace: &HeadlessWorkspace,
-        entry_state: Option<&Arc<Mutex<KeyEntryState>>>,
-    ) -> Option<Self> {
-        let placement = placement_for(workspace.route())?;
-        let parsed = parse_plugin_data(workspace);
-        let manageable = is_desktop_local(state, true);
-        let scope = EntryScope::capture_with(
-            state, workspace, placement, &parsed, manageable,
-        );
-        let can_enter_key =
-            manageable && parsed.status == KeyStatus::Unconfigured;
-        let can_forget = manageable && parsed.status == KeyStatus::Configured;
-        let has_key_slot = can_enter_key
-            && entry_state.is_some_and(|slot| {
-                slot.lock()
-                    .expect("decide key entry state")
-                    .is_active_for(&scope)
-            });
-        let summary = match parsed.status {
-            KeyStatus::Configured => {
-                "Picks efforts on auto, prunes the context, \
-                 checks each repository's rules and /goal"
-            }
-            KeyStatus::Unconfigured => {
-                "Without it, efforts on auto are the \
-                 model's, and rules and goals are not checked"
-            }
-            KeyStatus::Unreadable => {
-                "TypeSafe key status could not be read. Key \
-                 changes are disabled until status recovers."
-            }
-        }
-        .to_owned();
-        Some(Self {
-            view: View {
-                placement,
-                status: parsed.status,
-                summary,
-                stats_line: parsed.stats_line,
-                can_enter_key,
-                can_forget,
-                has_key_slot,
-            },
-            scope,
+        state.with_workspace(|ws| {
+            Self::for_add(state, ws).as_ref() == Some(self)
         })
     }
+}
+
+pub(crate) type KeyEntryState = SecretEntryState<EntryScope, 1>;
+
+pub(crate) fn open_entry(state: &mut RuneShellState) {
+    if let Some(scope) =
+        state.with_workspace(|ws| EntryScope::for_add(state, ws))
+    {
+        Arc::clone(&state.decide_key_entry)
+            .lock()
+            .expect("decide key editor")
+            .open(state, scope, [KEY_INPUT_PREFIX]);
+    }
+}
+
+pub(crate) fn forget(state: &mut RuneShellState) {
+    if is_desktop_local(state, true)
+        && state.with_workspace(|ws| {
+            placement_for(ws.route()).is_some()
+                && matches!(status(ws), Data::Configured { .. })
+        })
+    {
+        emit_plugin_act(
+            state,
+            PLUGIN_NAME,
+            json!({ "do": "key", "key": Value::Null }),
+        );
+    }
+}
+
+pub(crate) fn capture(
+    state: &RuneShellState,
+    ws: &HeadlessWorkspace,
+) -> Option<View> {
+    let placement = placement_for(ws.route())?;
+    let has_key_slot = EntryScope::for_add(state, ws).is_some_and(|scope| {
+        state
+            .decide_key_entry
+            .lock()
+            .expect("decide key editor")
+            .is_active_for(&scope)
+    });
+    let mut data = status(ws).clone();
+    if let Data::Configured { stats } | Data::Provided { stats } = &mut data {
+        stats.model = display_capped(&stats.model, 80);
+    }
+    Some(View {
+        placement,
+        data,
+        editable: is_desktop_local(state, true)
+            && matches!(
+                status(ws),
+                Data::Unconfigured | Data::Configured { .. }
+            ),
+        has_key_slot,
+    })
 }
 
 pub(crate) fn active_entry_spec(
     state: &RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
 ) -> Option<(MountId, String, Option<String>)> {
-    if !is_desktop_local(state, true) {
-        return None;
-    }
     entry_state
         .lock()
         .expect("decide key entry state")
@@ -241,56 +191,4 @@ fn placement_for(route: &Route) -> Option<Placement> {
         }
         _ => None,
     }
-}
-
-/// Strictly parses `plugin_data["heiko-decide"]`. Missing or malformed payloads
-/// map to `KeyStatus::Unreadable`, never guessing unconfigured or auto-replacing.
-fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
-    let unreadable = ParsedData {
-        status: KeyStatus::Unreadable,
-        stats_line: None,
-    };
-    let Some(object) = catalog_plugin_data_raw(workspace, PLUGIN_NAME)
-        .and_then(Value::as_object)
-    else {
-        return unreadable;
-    };
-    let Some(keyed) = object.get("keyed").and_then(Value::as_bool) else {
-        return unreadable;
-    };
-    if !keyed {
-        return ParsedData {
-            status: KeyStatus::Unconfigured,
-            stats_line: None,
-        };
-    }
-    let stats_line = match object.get("stats") {
-        None | Some(Value::Null) => None,
-        Some(stats_val) => match format_stats_line(stats_val) {
-            Some(line) => Some(line),
-            None => return unreadable,
-        },
-    };
-    ParsedData {
-        status: KeyStatus::Configured,
-        stats_line,
-    }
-}
-
-fn format_stats_line(value: &Value) -> Option<String> {
-    let model = display_capped(str_field(value, "model")?, 80);
-    if model.trim().is_empty() {
-        return None;
-    }
-    let requests = u64_field(value, "requests")?;
-    let input_tokens = u64_field(value, "input_tokens")?;
-    let latency_p50_ms = u64_field(value, "latency_p50_ms")?;
-    let failed = u64_field(value, "failed").unwrap_or(0);
-    let mut line = format!(
-        "{model} · {requests} requests · {input_tokens} input tokens · p50 {latency_p50_ms} ms"
-    );
-    if failed > 0 {
-        line.push_str(&format!(" · {failed} failed"));
-    }
-    Some(line)
 }

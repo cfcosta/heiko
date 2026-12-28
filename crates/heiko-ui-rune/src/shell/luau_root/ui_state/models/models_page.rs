@@ -457,7 +457,7 @@ impl Accounts {
         .filter(|(provider, _)| {
             !crate::shell::luau_root::oauth_adapter::is_computer_local_oauth_plugin(
                 state, provider,
-            ) && *provider != super::decide_settings::PLUGIN_NAME
+            )
                 && !(phone && heiko_ui_state::update::computer_only(provider))
         })
         .collect::<Vec<_>>();
