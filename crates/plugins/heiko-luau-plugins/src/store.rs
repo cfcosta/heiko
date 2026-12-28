@@ -33,6 +33,8 @@ use sqlx::{
     },
 };
 
+use crate::Scope;
+
 /// Maximum bytes in a single KV key.
 pub const MAX_KEY_BYTES: usize = 4 * 1024;
 
@@ -916,29 +918,6 @@ async fn write(
         }
     }
     Ok(())
-}
-
-/// Application data has its own namespace. Even an unlisted workspace
-/// must have a real owner, and no owner can address the application DB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scope {
-    App,
-    Owner(OwnerId),
-}
-
-impl From<OwnerId> for Scope {
-    fn from(owner: OwnerId) -> Self {
-        Self::Owner(owner)
-    }
-}
-
-impl std::fmt::Display for Scope {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::App => f.write_str(".app"),
-            Self::Owner(owner) => owner.fmt(f),
-        }
-    }
 }
 
 #[derive(Default)]

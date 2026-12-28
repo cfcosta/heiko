@@ -297,9 +297,9 @@ async fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
         Arc::new(roster.clone()) as Arc<dyn Directory>,
     ));
     registry
-        .project_action(
+        .page_action(
             "notes",
-            &id.to_string(),
+            heiko_luau_plugins::Scope::Owner(id),
             "save",
             json!({"memo":"private"}),
             None,

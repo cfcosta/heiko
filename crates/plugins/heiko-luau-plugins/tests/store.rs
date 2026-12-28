@@ -348,7 +348,7 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
 /// A restart discovers the same owners and ignores unrelated files.
 #[test]
 fn disk_discovery_never_promotes_an_app_file_or_a_label_to_an_owner() {
-    use heiko_luau_plugins::store::Scope;
+    use heiko_luau_plugins::Scope;
     use heiko_ui_plugin::{OwnerId, agents::AgentId};
     let dir = tempfile::tempdir().unwrap();
     let me = OwnerId::Personal;

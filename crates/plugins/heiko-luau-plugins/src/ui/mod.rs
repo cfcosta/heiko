@@ -208,7 +208,8 @@ impl UiPlugin for LuauPluginsUi {
             if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
             }
-            view.handle.act(Act::AppAction {
+            view.handle.act(Act::PageAction {
+                scope: crate::Scope::App,
                 plugin: plugin.to_owned(),
                 action: own.to_owned(),
                 args: args.clone(),
@@ -223,7 +224,11 @@ impl UiPlugin for LuauPluginsUi {
             if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
             }
-            if let Some(project) = view.params.get(PROJECT_PARAM) {
+            if let Some(owner) = view
+                .params
+                .get(PROJECT_PARAM)
+                .and_then(|key| key.parse().ok())
+            {
                 // With the page's own params, as an input's text comes
                 // alone: which issue a page shows, say.
                 let mut args = args.clone();
@@ -238,9 +243,9 @@ impl UiPlugin for LuauPluginsUi {
                         .collect();
                     fields.entry("params").or_insert(Value::Object(params));
                 }
-                view.handle.act_for_action(Act::ProjectAction {
+                view.handle.act_for_action(Act::PageAction {
                     plugin: plugin.to_owned(),
-                    project: project.clone(),
+                    scope: crate::Scope::Owner(owner),
                     action: own.to_owned(),
                     args,
                 });

@@ -131,9 +131,9 @@ fn opening_an_agents_workspace_cannot_impersonate_it() {
         })
     "#,
     );
-    let error = block_on_io(registry.project_action(
+    let error = block_on_io(registry.page_action(
         "probe",
-        ALPHA,
+        heiko_luau_plugins::Scope::Owner(ALPHA.parse().unwrap()),
         "send",
         json!({}),
         None,
@@ -160,9 +160,9 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
         let kept = block_on_io(registry.project_data(*project));
         assert_hook_is_in(&kept.0["probe"], project);
         assert_eq!(kept.0["probe"]["run"], json!({"project":*project}));
-        let acted = block_on_io(registry.project_action(
+        let acted = block_on_io(registry.page_action(
             "probe",
-            &project.to_string(),
+            heiko_luau_plugins::Scope::Owner(*project),
             "seen",
             json!({}),
             None,
@@ -227,9 +227,14 @@ fn a_plugins_store_is_one_per_project_by_id() {
     );
     block_on_io(registry.load_built_in());
     let act = |project: &str, action: &str, args: Value| {
-        block_on_io(
-            registry.project_action("probe", project, action, args, None, None),
-        )
+        block_on_io(registry.page_action(
+            "probe",
+            heiko_luau_plugins::Scope::Owner(project.parse().unwrap()),
+            action,
+            args,
+            None,
+            None,
+        ))
         .unwrap()
     };
     act(ALPHA, "put", json!({ "key": "k", "value": "one" }));
@@ -321,9 +326,9 @@ fn recover_runs_in_each_project_by_id() {
     let home = tempfile::tempdir().unwrap();
     let projects = [ALPHA, BETA].map(|s| s.parse::<OwnerId>().unwrap());
     let registry = registry_of(home.path(), PROBE);
-    block_on_io(registry.project_action(
+    block_on_io(registry.page_action(
         "probe",
-        STORED,
+        heiko_luau_plugins::Scope::Owner(STORED.parse().unwrap()),
         "put",
         json!({ "key": "k", "value": 1 }),
         None,
@@ -362,9 +367,9 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     let registry = registry_of(home.path(), PROBE);
     let chats = Arc::new(Chats::default());
     let start = |owner: &str, args: Value| {
-        block_on_io(registry.project_action(
+        block_on_io(registry.page_action(
             "probe",
-            owner,
+            heiko_luau_plugins::Scope::Owner(owner.parse().unwrap()),
             "start",
             args,
             Some(chats.clone()),

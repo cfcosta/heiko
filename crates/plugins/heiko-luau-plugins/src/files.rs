@@ -79,14 +79,12 @@ impl Files {
         if declaration.uses.files.is_empty() {
             return None;
         }
-        let blobs =
-            folders
-                .blobs_root
-                .as_deref()
-                .zip(owner)
-                .map(|(root, owner)| {
-                    blobs_dir(root, &declaration.name, &owner.to_string())
-                });
+        let blobs = match folders.blobs_root.as_deref().zip(owner) {
+            Some((root, owner)) => {
+                Some(blobs_dir(root, &declaration.name, owner).ok()?)
+            }
+            None => None,
+        };
         let mut files = Self::new(
             &declaration.uses.files,
             folders.workspace.clone(),
@@ -674,20 +672,15 @@ pub async fn put_bytes(dir: PathBuf, bytes: Vec<u8>) -> anyhow::Result<Value> {
     }))
 }
 
-/// The blobs of `plugin` in the project with the id `project`, under
-/// `root`.
-pub fn blobs_dir(root: &Path, plugin: &str, project: &str) -> PathBuf {
-    let project: String = project
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    root.join(plugin).join(project)
+/// Blobs follow the same stable owner key as the plugin's store.
+pub fn blobs_dir(
+    root: &Path,
+    plugin: &str,
+    owner: heiko_ui_plugin::OwnerId,
+) -> Result<PathBuf, String> {
+    Ok(root
+        .join(heiko_ui_plugin::luau::Manifest::folder(plugin)?)
+        .join(owner.to_string()))
 }
 
 fn open(dir: &Path) -> anyhow::Result<heiko_artifacts::Bytes> {

@@ -537,20 +537,6 @@ impl HostHalf for LuauPluginsHost {
                 .cloned()
         };
         match action {
-            Act::Blob {
-                plugin,
-                project,
-                blob,
-            } => {
-                let dir =
-                    crate::files::blobs_dir(&host.blobs(), &plugin, &project);
-                return Ok(Some(match crate::files::blob(dir, &blob).await {
-                    Ok(data) => serde_json::json!({ "data": data }),
-                    Err(error) => {
-                        serde_json::json!({ "error": format!("{error:#}") })
-                    }
-                }));
-            }
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
             }
@@ -574,34 +560,16 @@ impl HostHalf for LuauPluginsHost {
                     host.page(&plugin, &page, &params, decide, &drafts).await,
                 ));
             }
-            Act::AppAction {
+            Act::PageAction {
                 plugin,
+                scope,
                 action,
                 args,
             } => {
                 let (_, interface) = host
-                    .app_action_with_interface(
+                    .page_action_with_interface(
                         &plugin,
-                        &action,
-                        args,
-                        chats,
-                        host_decide(),
-                    )
-                    .await?;
-                if let Some(reply) = interface_action_done(plugin, interface)? {
-                    return Ok(Some(reply));
-                }
-            }
-            Act::ProjectAction {
-                plugin,
-                project,
-                action,
-                args,
-            } => {
-                let (_, interface) = host
-                    .project_action_with_interface(
-                        &plugin,
-                        &project,
+                        scope,
                         &action,
                         args,
                         chats,

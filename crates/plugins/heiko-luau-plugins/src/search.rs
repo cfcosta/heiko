@@ -1,7 +1,7 @@
 //! Full-text BM25 search for Luau plugins, backed by Tantivy.
 //!
 //! Modeled after [`crate::store`]: one Tantivy index per plugin and owner
-//! (plus [`crate::store::Scope::App`] for app-wide data), persistent on disk in
+//! (plus [`crate::Scope::App`] for app-wide data), persistent on disk in
 //! production via `MmapDirectory` and RAM-backed (`Index::create_in_ram`) in
 //! tests and `heiko-plugin test`.
 //!
@@ -848,7 +848,7 @@ fn build_filter_clause(
 /// RAM-backed for tests), parallel to [`crate::store::Stores`].
 pub struct SearchIndexes {
     root: Option<PathBuf>,
-    open: Mutex<HashMap<(String, crate::store::Scope), Arc<SearchIndex>>>,
+    open: Mutex<HashMap<(String, crate::Scope), Arc<SearchIndex>>>,
 }
 
 impl std::fmt::Debug for SearchIndexes {
@@ -877,11 +877,11 @@ impl SearchIndexes {
     }
 
     /// Returns (opening or creating on demand) `plugin`'s search index for
-    /// the owner (or [`crate::store::Scope::App`] for app-wide search).
+    /// the owner (or [`crate::Scope::App`] for app-wide search).
     pub fn of(
         &self,
         plugin: &str,
-        scope: impl Into<crate::store::Scope>,
+        scope: impl Into<crate::Scope>,
     ) -> Result<Arc<SearchIndex>, String> {
         let folder = heiko_ui_plugin::luau::Manifest::folder(plugin)?;
         let scope = scope.into();
@@ -1238,7 +1238,7 @@ mod tests {
 
     #[test]
     fn search_indexes_keep_the_app_person_and_agent_apart_after_reopening() {
-        use crate::store::Scope;
+        use crate::Scope;
         let home = tempfile::tempdir().unwrap();
         let scopes = [
             Scope::App,

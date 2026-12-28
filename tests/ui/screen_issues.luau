@@ -102,7 +102,7 @@ t.screen("a proposed issue move emits the selected Confirm or Refuse action", fu
 		for _, event in ipairs(app:take_events()) do
 			local act = type(event) == "table" and event.PluginAct or nil
 			local action = act and act.action
-			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
+			if act and act.plugin == "heiko-luau-plugins" and action.act == "page_action" and action.scope.owner == "personal"
 				and action.plugin == "heiko-issues" and action.action == decision and action.args.move == "mv-1" then
 				matched = true
 			end

@@ -105,9 +105,9 @@ fn an_action_starts_a_chat_then_records_it() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry(home.path());
     let chats = Arc::new(Chats::default());
-    let said = block_on_io(registry.project_action(
+    let said = block_on_io(registry.page_action(
         "greet",
-        "personal",
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
         "dispatch",
         json!({ "issue": "td-1" }),
         Some(chats.clone()),
@@ -125,9 +125,9 @@ fn an_action_starts_a_chat_then_records_it() {
         refuse: true,
         ..Chats::default()
     });
-    let said = block_on_io(registry.project_action(
+    let said = block_on_io(registry.page_action(
         "greet",
-        "personal",
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
         "dispatch",
         json!({ "issue": "td-2" }),
         Some(refusing),
@@ -138,9 +138,9 @@ fn an_action_starts_a_chat_then_records_it() {
     assert_eq!(claim(&registry, "td-2"), None);
 
     // Steering returns what came of it directly.
-    let said = block_on_io(registry.project_action(
+    let said = block_on_io(registry.page_action(
         "greet",
-        "personal",
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
         "nudge",
         json!({ "issue": "td-1", "run": "r-new" }),
         Some(chats.clone()),
@@ -158,9 +158,9 @@ fn an_action_starts_a_chat_then_records_it() {
     );
 
     // A host with no chats refuses, and says so.
-    let refused = block_on_io(registry.project_action(
+    let refused = block_on_io(registry.page_action(
         "greet",
-        "personal",
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
         "dispatch_raw",
         json!({ "issue": "td-3" }),
         None,
@@ -363,9 +363,11 @@ return heiko.plugin {
         "ui_open",
         "ui_setup",
     ] {
-        let err = block_on_io(registry.project_action(
+        let err = block_on_io(registry.page_action(
             "rogue",
-            "personal",
+            heiko_luau_plugins::Scope::Owner(
+                heiko_ui_plugin::OwnerId::Personal,
+            ),
             action,
             json!({}),
             Some(chats.clone()),
@@ -399,4 +401,38 @@ return heiko.plugin {
     }
     assert!(chats.started.lock().unwrap().is_empty());
     assert!(chats.steered.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_page_action_must_name_a_real_scope() {
+    use heiko_luau_plugins::{Act, Scope};
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    let mut request = serde_json::json!({
+        "act":"page_action","plugin":"notes","action":"save","args":{}
+    });
+    assert!(serde_json::from_value::<Act>(request.clone()).is_err());
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!({"owner":".app"}),
+        serde_json::json!({"owner":"alice"}),
+        serde_json::json!({"owner":"../other"}),
+    ] {
+        request["scope"] = invalid;
+        assert!(
+            serde_json::from_value::<Act>(request.clone()).is_err(),
+            "{request}"
+        );
+    }
+    for scope in [
+        Scope::App,
+        Scope::Owner(OwnerId::Personal),
+        Scope::Owner(AgentId::allocate().scope()),
+    ] {
+        request["scope"] = serde_json::json!(scope);
+        let act = serde_json::from_value::<Act>(request.clone()).unwrap();
+        assert!(
+            matches!(act,Act::PageAction{scope:actual,..} if actual==scope)
+        );
+        assert_eq!(serde_json::to_value(act).unwrap(), request);
+    }
 }

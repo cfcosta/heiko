@@ -78,9 +78,9 @@ local function expect_confirmation(app)
 	t.equal(#sent, 1, "the inbox sends one decision")
 	local message = sent[1]
 	t.equal(message.plugin, "heiko-luau-plugins")
-	t.equal(message.action.act, "project_action")
+	t.equal(message.action.act, "page_action")
 	t.equal(message.action.plugin, "heiko-issues")
-	t.equal(message.action.project, "personal")
+	t.equal(message.action.scope.owner, "personal")
 	t.equal(message.action.action, "confirm")
 	t.equal(message.action.args.move, "mv-1")
 end

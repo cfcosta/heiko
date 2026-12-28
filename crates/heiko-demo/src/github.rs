@@ -66,7 +66,8 @@ pub fn act(plugin: &str, action: &serde_json::Value) -> Option<Act> {
         return None;
     }
     match serde_json::from_value(action.clone()).ok()? {
-        heiko_luau_plugins::Act::AppAction {
+        heiko_luau_plugins::Act::PageAction {
+            scope: heiko_luau_plugins::Scope::App,
             plugin,
             action,
             args,

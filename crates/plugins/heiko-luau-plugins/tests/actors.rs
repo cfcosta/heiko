@@ -1481,7 +1481,7 @@ return heiko.plugin({{
     }
 
     /// Property oracle (ADR 0067): across hook kinds outside a run
-    /// (`app_action`, `project_action`, `project_data`, `page`, `job`), capabilities
+    /// (`page_action`, `project_data`, `page`, `job`), capabilities
     /// (`decide`, `store`, `files`) are granted symmetrically and strictly
     /// according to `declaration.uses.*`.
     #[hegel::test(test_cases = 24)]
@@ -1586,27 +1586,30 @@ return heiko.plugin({{
         });
         match hook_kind {
             0 => {
-                let out = block_on_io(registry.app_action(
+                let out = block_on_io(registry.page_action(
                     "probe",
+                    heiko_luau_plugins::Scope::App,
                     "check",
                     json!({}),
                     None,
                     None,
                 ))
                 .unwrap();
-                assert_eq!(out, expected, "app_action mismatch");
+                assert_eq!(out, expected, "app action mismatch");
             }
             1 => {
-                let out = block_on_io(registry.project_action(
+                let out = block_on_io(registry.page_action(
                     "probe",
-                    "personal",
+                    heiko_luau_plugins::Scope::Owner(
+                        heiko_ui_plugin::OwnerId::Personal,
+                    ),
                     "check",
                     json!({}),
                     None,
                     None,
                 ))
                 .unwrap();
-                assert_eq!(out, expected, "project_action mismatch");
+                assert_eq!(out, expected, "owner action mismatch");
             }
             2 => {
                 let out = block_on_io(

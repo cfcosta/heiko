@@ -399,11 +399,6 @@ impl Registry {
         self.0.setup.home.clone()
     }
 
-    /// Where each plugin's blobs are, by plugin and project.
-    pub fn blobs(&self) -> PathBuf {
-        self.0.blobs.clone()
-    }
-
     /// What runs' tools ask the person to allow, waiting for an answer.
     pub fn allows(&self) -> crate::chats::Allows {
         self.0.allows.clone()
@@ -906,41 +901,27 @@ impl Registry {
 
     /// Carries out `plugin`'s `actions[action]` with `args` from its page of
     /// the app (ADR 0050 gap K, ADR 0067); the page is drawn again after.
-    pub async fn app_action(
+    pub async fn page_action(
         &self,
         plugin: &str,
+        scope: crate::Scope,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<serde_json::Value> {
         let (value, _) = self
-            .app_action_with_interface(plugin, action, args, chats, decide)
+            .page_action_with_interface(
+                plugin, scope, action, args, chats, decide,
+            )
             .await?;
         Ok(value)
     }
 
-    /// Like [`Self::app_action`], also returning any interface action
-    /// requested via `heiko.cmd.interface` (ADR 0067).
-    pub async fn app_action_with_interface(
+    pub(crate) async fn page_action_with_interface(
         &self,
         plugin: &str,
-        action: &str,
-        args: serde_json::Value,
-        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-        decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
-    {
-        self.scoped_action_with_interface(
-            plugin, None, action, args, chats, decide,
-        )
-        .await
-    }
-
-    async fn scoped_action_with_interface(
-        &self,
-        plugin: &str,
-        project: Option<OwnerId>,
+        scope: crate::Scope,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -951,11 +932,11 @@ impl Registry {
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let mut context = match project {
-            Some(project) => {
+        let mut context = match scope {
+            crate::Scope::Owner(project) => {
                 self.page_context(&active, &self.page_owner(project)).await
             }
-            None => self.app_context(&active).await,
+            crate::Scope::App => self.app_context(&active).await,
         };
         if let Some(run) = context.run.as_object_mut() {
             run.insert(
@@ -967,7 +948,7 @@ impl Registry {
             self.interface_sink(&active.loaded.declaration, plugin);
         let reach = self.action_reach(
             &active,
-            project,
+            scope.owner(),
             None,
             decide,
             None,
@@ -988,11 +969,11 @@ impl Registry {
         {
             let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
-            match project {
-                Some(project) => {
+            match scope {
+                crate::Scope::Owner(project) => {
                     state.project_data.remove(&project);
                 }
-                None => state.project_data.clear(),
+                crate::Scope::App => state.project_data.clear(),
             }
         }
         match outcome.error {
@@ -1248,49 +1229,6 @@ impl Registry {
                 serde_json::json!({ "tree": tree.value() })
             }
         }
-    }
-
-    /// Carries out `plugin`'s `actions[action]` with `args` from one of
-    /// its pages of the project with the id `project`: on its store
-    /// there, with no run's state (ADR 0067).
-    pub async fn project_action(
-        &self,
-        plugin: &str,
-        project: &str,
-        action: &str,
-        args: serde_json::Value,
-        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-        decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<serde_json::Value> {
-        let (value, _) = self
-            .project_action_with_interface(
-                plugin, project, action, args, chats, decide,
-            )
-            .await?;
-        Ok(value)
-    }
-
-    /// Like [`Self::project_action`], also returning any interface action
-    /// requested via `heiko.cmd.interface` (ADR 0067).
-    pub async fn project_action_with_interface(
-        &self,
-        plugin: &str,
-        project: &str,
-        action: &str,
-        args: serde_json::Value,
-        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-        decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
-    {
-        self.scoped_action_with_interface(
-            plugin,
-            Some(project.parse().map_err(anyhow::Error::msg)?),
-            action,
-            args,
-            chats,
-            decide,
-        )
-        .await
     }
 
     fn with_effective_settings(

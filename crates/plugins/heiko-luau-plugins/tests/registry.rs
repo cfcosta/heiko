@@ -886,8 +886,9 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     use heiko_luau_plugins::jobs;
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), STEPS, None);
-    block_on_io(registry.app_action(
+    block_on_io(registry.page_action(
         "greet",
+        heiko_luau_plugins::Scope::App,
         "begin",
         serde_json::Value::Null,
         None,
@@ -916,7 +917,7 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     let store = block_on_io(
         registry
             .stores()
-            .of("greet", heiko_luau_plugins::store::Scope::App),
+            .of("greet", heiko_luau_plugins::Scope::App),
     )
     .unwrap();
     let going = block_on_io(async { store.session().await.get("going").await })
@@ -1129,9 +1130,11 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), LISTS, None);
     for text in ["milk", "eggs"] {
-        block_on_io(registry.project_action(
+        block_on_io(registry.page_action(
             "greet",
-            "personal",
+            heiko_luau_plugins::Scope::Owner(
+                heiko_ui_plugin::OwnerId::Personal,
+            ),
             "add",
             serde_json::json!({ "text": text }),
             None,
@@ -1191,9 +1194,9 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         .to_string();
     assert!(!app.contains("eggs") && !app.contains("milk"), "{app}");
     assert!(app.contains("no key"), "{app}");
-    block_on_io(registry.project_action(
+    block_on_io(registry.page_action(
         "greet",
-        "personal",
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
         "drop",
         serde_json::json!({ "key": "item/milk" }),
         None,
@@ -1241,9 +1244,9 @@ fn recover_lets_go_of_what_dead_runs_held() {
             "r-dead",
         ),
     ] {
-        block_on_io(registry.project_action(
+        block_on_io(registry.page_action(
             "greet",
-            project,
+            heiko_luau_plugins::Scope::Owner(project.parse().unwrap()),
             "claim",
             serde_json::json!({ "issue": issue, "run": run }),
             None,

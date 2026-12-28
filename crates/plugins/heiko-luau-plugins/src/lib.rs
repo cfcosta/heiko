@@ -1234,6 +1234,39 @@ impl Overview {
     }
 }
 
+/// Application data has its own namespace. Even an unlisted workspace
+/// must have a real owner, and no owner can address the application DB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    App,
+    Owner(heiko_ui_plugin::OwnerId),
+}
+
+impl From<heiko_ui_plugin::OwnerId> for Scope {
+    fn from(owner: heiko_ui_plugin::OwnerId) -> Self {
+        Self::Owner(owner)
+    }
+}
+
+impl std::fmt::Display for Scope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::App => f.write_str(".app"),
+            Self::Owner(owner) => owner.fmt(f),
+        }
+    }
+}
+
+impl Scope {
+    pub fn owner(self) -> Option<heiko_ui_plugin::OwnerId> {
+        match self {
+            Self::App => None,
+            Self::Owner(id) => Some(id),
+        }
+    }
+}
+
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
@@ -1280,29 +1313,13 @@ pub enum Act {
         #[serde(default)]
         drafts: BTreeMap<String, String>,
     },
-    /// Carries out `plugin`'s `actions[action]` with `args` from one of
-    /// its pages of the project with the id `project`: no run's state,
-    /// its store there.
-    ProjectAction {
+    /// A page runs outside a session. The required scope selects exactly
+    /// one data store and never grants authority to act as its owner.
+    PageAction {
         plugin: String,
-        project: String,
+        scope: Scope,
         action: String,
         args: Value,
-    },
-    /// Carries out `plugin`'s `actions[action]` with `args` from its page
-    /// of the app (ADR 0050, gap K): no run, no repository.
-    AppAction {
-        plugin: String,
-        action: String,
-        args: Value,
-    },
-    /// The bytes of `plugin`'s blob `blob` in the project with the id
-    /// `project`, for a `ui.image` the interface draws: `{ data }` in
-    /// base64, or `{ error }`.
-    Blob {
-        plugin: String,
-        project: String,
-        blob: Value,
     },
     /// The person's answer to what the call `call` of `run` asked them
     /// to allow (`heiko.allow`): from whichever device answers first.

@@ -187,8 +187,8 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         }
     };
     came["workspace"] = written;
-    let key = project.to_string();
-    let blobs = crate::files::blobs_dir(&dir.path().join("blobs"), &name, &key);
+    let blobs =
+        crate::files::blobs_dir(&dir.path().join("blobs"), &name, project)?;
     came["blobs"] = read_back(&blobs, &came["state"]).await;
     let data_dir = dir.path().join("data");
     let repo_dir = dir.path().join("repository");
@@ -203,7 +203,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     {
         came["store"] = Value::Object(entries.into_iter().collect());
     }
-    if let Ok(app_kv) = stores.of(&name, crate::store::Scope::App).await
+    if let Ok(app_kv) = stores.of(&name, crate::Scope::App).await
         && let Ok(entries) = app_kv.everything().await
     {
         came["app_store"] = Value::Object(entries.into_iter().collect());

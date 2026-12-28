@@ -238,16 +238,20 @@ fn a_blob_is_saved_beside_never_over_a_file() {
 }
 
 #[test]
-fn a_projects_blobs_are_a_folder_of_their_own() {
+fn blobs_are_isolated_by_package_and_owner() {
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
     let root = Path::new("/blobs");
-    assert_eq!(
-        blobs_dir(root, "heiko-canvas", "owner/repo"),
-        root.join("heiko-canvas").join("owner_repo")
-    );
+    let agent = AgentId::allocate().scope();
+    let path = blobs_dir(root, "my notes", agent).unwrap();
+    assert_eq!(path, root.join("my notes").join(agent.to_string()));
     assert_ne!(
-        blobs_dir(root, "heiko-canvas", "a"),
-        blobs_dir(root, "other", "a")
+        path,
+        blobs_dir(root, "my notes", OwnerId::Personal).unwrap()
     );
+    assert_ne!(path, blobs_dir(root, "other", agent).unwrap());
+    for invalid in [".app", "../other", "/tmp", "a/b"] {
+        assert!(blobs_dir(root, invalid, agent).is_err());
+    }
 }
 
 /// `Uses::describe` formats declared file folders in plain words.

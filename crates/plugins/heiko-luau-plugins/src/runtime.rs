@@ -885,7 +885,7 @@ pub struct Context {
     /// has one and the plugin uses it (`uses.store`).
     #[serde(skip)]
     pub store: Option<StoreRef>,
-    /// The plugin's store of the whole app (`store::Scope::App`), when the plugin
+    /// The plugin's store of the whole app (`Scope::App`), when the plugin
     /// uses one (`uses.store`).
     #[serde(skip)]
     pub app_store: Option<StoreRef>,
@@ -893,7 +893,7 @@ pub struct Context {
     /// when it has one and the plugin uses it (`uses.search`).
     #[serde(skip)]
     pub search: Option<SearchRef>,
-    /// The plugin's app-wide full-text search index (`store::Scope::App`), when the
+    /// The plugin's app-wide full-text search index (`Scope::App`), when the
     /// plugin uses one (`uses.search`).
     #[serde(skip)]
     pub app_search: Option<SearchRef>,
@@ -912,7 +912,7 @@ impl Context {
         stores: Option<&crate::store::Stores>,
         searches: Option<&crate::search::SearchIndexes>,
     ) -> Self {
-        use crate::store::Scope;
+        use crate::Scope;
         let name = &declaration.name;
         if declaration.uses.store
             && let Some(stores) = stores
@@ -2062,7 +2062,7 @@ mod tests {
     async fn chat_reach_cannot_enumerate_or_open_undeclared_data() {
         let home = tempfile::tempdir().unwrap();
         let stores = Arc::new(crate::store::Stores::at(home.path().to_owned()));
-        let own = stores.of("p", crate::store::Scope::App).await.unwrap();
+        let own = stores.of("p", crate::Scope::App).await.unwrap();
         let mut exec = test_executor(stores.clone(), own.clone());
         exec.declaration.uses.store = false;
         for (op, field) in [
@@ -2102,7 +2102,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_ab_ba_and_same_store_batches_never_deadlock() {
         let stores = Arc::new(crate::store::Stores::memory());
-        let app_kv = stores.of("p", crate::store::Scope::App).await.unwrap();
+        let app_kv = stores.of("p", crate::Scope::App).await.unwrap();
         let a = OwnerId::Personal;
         let b = AgentId::allocate().scope();
         let a_kv = stores.of("p", a).await.unwrap();
@@ -2219,7 +2219,7 @@ mod tests {
 
         rt.block_on(async move {
             let stores = Arc::new(crate::store::Stores::memory());
-            let own = stores.of("p", crate::store::Scope::App).await.unwrap();
+            let own = stores.of("p", crate::Scope::App).await.unwrap();
             let exec = Arc::new(test_executor(stores.clone(), own));
             let results = tokio::time::timeout(
                 Duration::from_secs(5),
@@ -2239,7 +2239,7 @@ mod tests {
     #[tokio::test]
     async fn nested_heiko_all_enforces_total_command_budget() {
         let stores = Arc::new(crate::store::Stores::memory());
-        let own = stores.of("p", crate::store::Scope::App).await.unwrap();
+        let own = stores.of("p", crate::Scope::App).await.unwrap();
         let exec = test_executor(stores, own);
 
         // 8 groups of 10 leaf commands = 80 > MAX_ALL_TOTAL (64), even though
@@ -2270,7 +2270,7 @@ mod tests {
 
         rt.block_on(async move {
             let stores = Arc::new(crate::store::Stores::memory());
-            let own = stores.of("p", crate::store::Scope::App).await.unwrap();
+            let own = stores.of("p", crate::Scope::App).await.unwrap();
             let exec = test_executor(stores, own);
             let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
             let group = json!({ "op": "all", "args": vec![leaf; per_group] });
