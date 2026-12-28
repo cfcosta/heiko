@@ -13,7 +13,7 @@ local ENVRC_SITE = "export SITE_KEY=inert-site-secret\n"
 
 local function make_catalog()
 	return fixtures.catalog({
-		projects = { { id = "personal", name = "Personal" } },
+		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
 		plugin_data = {
 			["heiko-direnv"] = {
 				direnv = true,

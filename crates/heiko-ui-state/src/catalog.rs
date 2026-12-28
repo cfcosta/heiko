@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
     minicbor::Encode,
     minicbor::Decode,
 )]
+#[serde(deny_unknown_fields)]
 pub struct Catalog {
     /// The agent the plugin screen describes.
     #[n(0)]

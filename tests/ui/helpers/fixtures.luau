@@ -37,7 +37,23 @@ local function with(defaults, fields)
 	return defaults
 end
 
--- A `Catalog` host update: an empty catalog with `fields` laid over it.
+-- Host catalogs use a personal entry and agent data keyed by stable UUID.
+function fixtures.owners(entries)
+	local owners = { personal = { name = "Personal", plugins = {} }, agents = {} }
+	for _, entry in ipairs(entries) do
+		local info = { name = entry.name or entry.id, plugins = entry.plugins or {} }
+		if entry.id == "personal" then
+			owners.personal = info
+		else
+			local id = assert(string.match(entry.id, "^agent%-(.+)$"), "expected agent owner ID")
+			assert(owners.agents[id] == nil, "duplicate agent in catalog fixture")
+			owners.agents[id] = info
+		end
+	end
+	return owners
+end
+
+-- A catalog with fields supplied by the test.
 function fixtures.catalog(fields)
 	return {
 		Catalog = with({
@@ -56,9 +72,8 @@ function fixtures.catalog(fields)
 	}
 end
 
--- A catalog whose projects are `projects` and nothing else.
-function fixtures.project_catalog(projects)
-	return fixtures.catalog({ projects = projects })
+function fixtures.owner_catalog(entries)
+	return fixtures.catalog({ owners = fixtures.owners(entries) })
 end
 
 -- Publishes a catalog with one plugin that has a UI and this data.

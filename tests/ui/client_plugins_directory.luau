@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local button = ui.only_hittable_button
@@ -10,7 +11,7 @@ local function publish(app, entries, choices)
 		plugins = { {name = "workspace", description = "Workspace engine", ui = false} },
 		slots = if choices then {{name = slot, candidates = choices}} else empty,
 		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
-		projects = { {id = "personal", name = "Acme"} },
+		owners = fixtures.owners({ {id = "personal", name = "Acme"} }),
 		repos = empty,
 		store = {path = "", size = "", sample_query = ""},
 		pull_requests = false,

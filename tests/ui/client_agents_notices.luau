@@ -41,9 +41,9 @@ end
 
 local function publish(app, agents)
 	app:host_update(fixtures.catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Home" },
-		},
+		}),
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },
 		},

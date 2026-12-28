@@ -17,11 +17,11 @@ local function publish(app, source_available, with_manager)
 		agent_source = "/home/alice/.config/heiko/agent-secret-cfg.toml",
 		plugins = plugins,
 		slots = empty,
-		projects = {
+		owners = fixtures.owners({
 			{ id = fixtures.scope("alpha"), name = "Acme" },
 			{ id = fixtures.scope("beta"), name = "Acme API" },
 			{ id = "personal", name = "Plugins" },
-		},
+		}),
 		plugin_data = {
 			["heiko-luau-plugins"] = {
 				source = if source_available then "heiko-plugins" else nil,

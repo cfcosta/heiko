@@ -17,7 +17,7 @@ end
 
 local function make_catalog(servers)
 	return fixtures.catalog({
-		projects = { { id = "personal", name = "Personal" } },
+		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
 		plugin_data = {
 			["heiko-mcp"] = { started = true, servers = servers },
 		},

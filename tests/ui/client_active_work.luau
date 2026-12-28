@@ -3,7 +3,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
 local fixtures = require("fixtures")
-local make_catalog = fixtures.project_catalog
+local make_catalog = fixtures.owner_catalog
 local click_button, has_text, require_client_root =
 	ui.click_button, ui.has_text, ui.assert_default_root
 

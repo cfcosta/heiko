@@ -12,9 +12,9 @@ local function make_catalog(models, default_model, global_settings, person)
 	local catalog = {
 		agent = "coder",
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "heiko" },
-		},
+		}),
 		repos = empty,
 		store = { path = "", size = "", sample_query = "" },
 		pull_requests = false,

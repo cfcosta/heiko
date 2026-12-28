@@ -8,14 +8,6 @@ local write_composer = ui.write_composer
 
 local empty = json.decode("[]")
 
-local function assert_no_legacy_body_when_luau(app)
-	local root = app:root()
-	if root.kind == "luau" then
-		t.equal(root.owner.package, "heiko-default-root", "packaged root owns inbox/new-run/run")
-		t.equal(root.body_adapter, false, "inbox/new-run/run route must not use legacy-root-body")
-	end
-end
-
 local function click_inspector_events(app, min_x)
 	local by_id = ui.find_by_id(app, "inspector-events-toggle")
 	if by_id ~= nil then
@@ -36,54 +28,6 @@ local function click_inspector_events(app, min_x)
 		end
 	end
 	error("missing inspector Events toggle")
-end
-
-local function make_outputs_catalog(offline)
-	return fixtures.catalog({
-		projects = {
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-408",
-						host_label = "cfcosta-desk",
-						offline = offline,
-					},
-				},
-			},
-		},
-	})
-end
-
-local function make_outputs_run(id)
-	return fixtures.run({
-		id = id,
-		title = id,
-		model = "test",
-		project = "personal",
-		status = { Finished = "Stop" },
-		plugin_states = {
-			["heiko-outputs"] = {
-				outputs = {
-					{
-						run = id,
-						path = "reports/summary.md",
-						name = "summary.md",
-						title = "Summary report",
-						blob = {
-							id = "blob-408/" .. id,
-							size_bytes = 2048,
-						},
-						size = 2048,
-						at = 200,
-						version = 2,
-						state = "handed",
-					},
-				},
-			},
-		},
-	})
 end
 
 t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_back", function(app)
@@ -109,16 +53,16 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 
 	-- 1. Inbox on desktop: select item B and open its Run.
 	app:assert_route("Inbox { done: false, item: None }")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
 	app:click("Inbox item B")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	if app:route() ~= 'Run(RunId("run-b"))' then
 		app:click("Open the run")
 	end
 	app:assert_route('Run(RunId("run-b"))')
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
 	-- 2. Inspector Events toggle expands and collapses cleanly on run-b.
@@ -134,7 +78,7 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	app:resize(390, 844)
 	app:assert_route('Run(RunId("run-b"))')
 	t.equal(composer_text(app), "Draft for run B", "draft survives desktop -> phone switch")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
 	app:desktop()
@@ -148,12 +92,12 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	t.equal(#say_events, 1, "1 submit emits exactly 1 Say event")
 	t.equal(say_events[1].run, "run-b", "Say targets exact run-b")
 	t.equal(say_events[1].text, "Draft for run B", "Say carries exact draft text")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 
 	-- 5. Navigate to New run, verify isolated draft, submit once, and observe pending state.
 	app:click("New run")
 	app:assert_route("NewRun")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:assert_layout_clean()
 	t.equal(composer_text(app), "", "New run draft scope is isolated from run-b")
 
@@ -174,41 +118,47 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	})
 	app:assert_text("Not started")
 	app:assert_text("offline")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
 	-- 6. Back history returns from NewRun -> Run(run-b) -> Inbox.
 	app:key("alt+left")
 	app:assert_route('Run(RunId("run-b"))')
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 	app:key("alt+left")
 	t.equal(string.sub(app:route(), 1, 5), "Inbox", "second Back returns to Inbox")
-	assert_no_legacy_body_when_luau(app)
+	ui.assert_default_root(app)
 end)
 
 t.screen("client_run_ownership_offline_prior_output", function(app)
-	-- Offline prior Output disables Save and emits zero save events.
 	app:desktop()
 	app:open("outputs-page")
-	app:host_update(make_outputs_catalog(true))
-	app:host_update({ Run = make_outputs_run("run-prior") })
-	assert_no_legacy_body_when_luau(app)
-	app:assert_layout_clean()
-
-	if app:root().kind == "luau" then
-		t.equal(
-			ui.has_text(
-				app,
-				"Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached (not queued offline)",
-				244
-			),
-			true,
-			"explicit offline output notice renders"
-		)
-		t.equal(ui.find_button(app, "Save on cfcosta-desk", 244), nil, "Save disabled offline")
+	app:host_update(fixtures.owner_catalog({ fixtures.outputs_owner({
+		host_id = "host-desk-408",
+		host_label = "cfcosta-desk",
+		stale = true,
+	}) }))
+	local output = {
+		run = "run-prior",
+		path = "reports/summary.md",
+		name = "summary.md",
+		title = "Summary report",
+		blob = { id = "blob-408/run-prior", size_bytes = 2048 },
+		size = 2048,
+		at = 200,
+		version = 2,
+		state = "handed",
+	}
+	app:host_update({ Run = fixtures.outputs_run(output.run, "personal", { output }) })
+	ui.assert_default_root(app)
+	app:take_events()
+	for _, width in ipairs({ 1440, 390 }) do
+		app:resize(width, 844)
+		app:assert_layout_clean()
+		ui.assert_button_hittable(app, "Summary report")
+		ui.assert_button_absent(app, "Save on cfcosta-desk")
+		app:assert_text("Offline · showing cached outputs")
+		app:assert_text("Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached (not queued offline)")
 	end
-
-	app:resize(390, 844)
-	assert_no_legacy_body_when_luau(app)
-	app:assert_layout_clean()
+	t.equal(#ui.events(app, "PluginAct"), 0, "no save is queued")
 end)

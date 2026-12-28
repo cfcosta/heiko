@@ -76,7 +76,7 @@ end
 
 local function publish_catalog(app, agents)
 	app:host_update(fixtures.catalog({
-		projects = {
+		owners = fixtures.owners({
 			{
 				id = fixtures.scope("pr-triage"),
 				name = "pr-triage",
@@ -85,7 +85,7 @@ local function publish_catalog(app, agents)
 				id = "personal",
 				name = "Home",
 			},
-		},
+		}),
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },
 		},

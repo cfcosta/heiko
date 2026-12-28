@@ -30,7 +30,7 @@ local fixtures = require("fixtures")
 
 local function offer_agents(app)
 	app:host_update(fixtures.catalog({
-		projects = { { id = "personal", name = "Personal" } },
+		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		plugin_data = {
 			["heiko-agents"] = {

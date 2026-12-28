@@ -52,7 +52,7 @@ local function make_issues_catalog(projects)
 				},
 			},
 		},
-		projects = projects,
+		owners = fixtures.owners(projects),
 	})
 end
 

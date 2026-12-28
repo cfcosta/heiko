@@ -35,7 +35,7 @@ end
 
 local function publish_agents(app, triage_secrets, release_secrets)
 	app:host_update(fixtures.catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Home" },
 			{
 				id = fixtures.scope("triage-bot"),
@@ -47,7 +47,7 @@ local function publish_agents(app, triage_secrets, release_secrets)
 				name = "release-bot",
 
 			},
-		},
+		}),
 		plugin_data = {
 			["heiko-agents"] = {
 				agents = {

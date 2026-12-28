@@ -38,7 +38,7 @@ local function publish_management_catalog(app, providers, servers)
 			{ name = "heiko-decide", description = "TypeSafe", ui = true },
 			{ name = "heiko-mcp", description = "MCP", ui = true },
 		},
-		projects = {
+		owners = fixtures.owners({
 			{
 				id = "personal",
 				name = "Heiko",
@@ -50,7 +50,7 @@ local function publish_management_catalog(app, providers, servers)
 					},
 				},
 			},
-		},
+		}),
 		slots = { { name = provider_slot, candidates = providers } },
 		plugin_data = {
 			["heiko-decide"] = { keyed = false },

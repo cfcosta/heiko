@@ -31,7 +31,7 @@ local function publish_audit_catalog(app)
 			-- Service-only store declaration (zero visual callbacks)
 			{ name = "heiko-sqlite", description = "SQLite store", ui = false },
 		},
-		projects = {
+		owners = fixtures.owners({
 			{
 				id = "personal",
 				name = "Audit Project",
@@ -50,7 +50,7 @@ local function publish_audit_catalog(app)
 					},
 				},
 			},
-		},
+		}),
 		slots = empty,
 		plugin_data = {
 			["heiko-mcp"] = {

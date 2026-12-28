@@ -1,4 +1,5 @@
 -- Plugin directory, settings pages, and fetched views.
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -390,9 +391,9 @@ local function open_plugins_yours_writable(app)
 			{ name = "heiko-luau-plugins", description = "Luau plugins", ui = true },
 		},
 		slots = empty,
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Personal" },
-		},
+		}),
 		plugin_data = {
 			["heiko-luau-plugins"] = {
 				source = "heiko-plugins",

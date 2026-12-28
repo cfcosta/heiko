@@ -4,7 +4,7 @@ local t = heiko.test
 local ui = require("ui")
 local fixtures = require("fixtures")
 local make_run = fixtures.outputs_run
-local make_catalog = fixtures.project_catalog
+local make_catalog = fixtures.owner_catalog
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
