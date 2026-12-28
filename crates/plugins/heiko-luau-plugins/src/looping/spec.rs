@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use heiko_agent::agent::Run;
 use heiko_ai::responses::request::ReasoningEffort;
+use heiko_scripted::{ScriptedModel, TurnBuilder};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -16,23 +17,157 @@ pub(super) struct Script {
     pub steer: Steering,
     pub commits: Vec<Commit>,
     pub steps: Vec<Step>,
-    pub model: Vec<Value>,
+    model: Vec<Sequence<Part>>,
     pub name: Option<String>,
     pub plugins: Vec<Plugin>,
     pub agent: Option<heiko_ui_plugin::agents::Identity>,
     pub clock: Option<u64>,
     pub retry: Option<Retry>,
     pub reasoning: Option<ReasoningEffort>,
-    pub settings: Value,
+    pub settings: serde_json::Map<String, Value>,
     pub files: Tree,
     pub skills: Option<Tree>,
     pub data: Tree,
     pub checkout: Option<Checkout>,
-    pub tools: BTreeMap<String, Value>,
-    pub decide: Option<Value>,
+    pub tools: BTreeMap<String, Sequence<Reply>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entries<T> {
+    Many(Vec<T>),
+    One(T),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Reply {
+    Text(String),
+    Failure { error: String },
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "Entries<T>", bound(deserialize = "T: Deserialize<'de>"))]
+pub(super) struct Sequence<T> {
+    pub prefix: Vec<T>,
+    pub last: T,
+}
+
+impl<T> TryFrom<Entries<T>> for Sequence<T> {
+    type Error = &'static str;
+    fn try_from(entries: Entries<T>) -> Result<Self, Self::Error> {
+        let mut prefix = match entries {
+            Entries::Many(items) => items,
+            Entries::One(last) => {
+                return Ok(Self {
+                    prefix: Vec::new(),
+                    last,
+                });
+            }
+        };
+        let last = prefix.pop().ok_or("expected at least one item")?;
+        Ok(Self { prefix, last })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Part {
+    Text {
+        text: String,
+    },
+    Thinking {
+        thinking: String,
+    },
+    Tool {
+        tool: String,
+        #[serde(default)]
+        args: serde_json::Map<String, Value>,
+    },
+    Usage {
+        usage: Usage,
+    },
+    Cost {
+        cost: f64,
+    },
+    Delay {
+        delay: u64,
+    },
+    Failure {
+        failure: Failure,
+    },
+    Error {
+        error: Error,
+    },
+    Stop {
+        stop: heiko_ai::message::StopReason,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Usage {
+    input: u64,
+    output: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure {
+    message: String,
+    #[serde(with = "Class")]
+    class: heiko_ai::retry::Class,
+}
+#[derive(Deserialize)]
+#[serde(remote = "heiko_ai::retry::Class", rename_all = "snake_case")]
+enum Class {
+    Retryable,
+    ContextOverflow,
+    Fatal,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Error {
+    code: String,
+    message: String,
+}
+
+impl Part {
+    fn apply(turn: TurnBuilder, part: Self) -> TurnBuilder {
+        match part {
+            Self::Text { text } => turn.text(text),
+            Self::Thinking { thinking } => turn.thinking(thinking),
+            Self::Tool { tool, args } => {
+                turn.tool_call(tool, Value::Object(args))
+            }
+            Self::Usage { usage } => turn.usage(usage.input, usage.output),
+            Self::Cost { cost } => turn.cost(cost),
+            Self::Delay { delay } => {
+                turn.delay(std::time::Duration::from_millis(delay))
+            }
+            Self::Failure { failure } => {
+                turn.failure(failure.message, failure.class)
+            }
+            Self::Error { error } => turn.error(error.code, error.message),
+            Self::Stop { stop } => turn.stop(stop),
+        }
+    }
 }
 
 impl Script {
+    pub fn take_model(&mut self) -> ScriptedModel {
+        std::mem::take(&mut self.model).into_iter().fold(
+            ScriptedModel::new(),
+            |model, turn| {
+                model.turn(|builder| {
+                    turn.prefix
+                        .into_iter()
+                        .chain([turn.last])
+                        .fold(builder, Part::apply)
+                })
+            },
+        )
+    }
+
     pub fn parse(value: &Value) -> Result<Self, String> {
         let script = Self::deserialize(value)
             .map_err(|error| format!("invalid loop script: {error}"))?;
@@ -104,7 +239,7 @@ pub(super) struct Size {
 pub(super) struct Plugin {
     pub name: String,
     #[serde(default)]
-    pub settings: Value,
+    pub settings: serde_json::Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +310,8 @@ mod tests {
             json!({"steps":[{"kind":"fresh","prompt":"go","commits":[commit]}]}),
             json!({"checkout":{"name":"../repo"}}),
             json!({"files":["stray"]}),
+            json!({"settings":["stray"]}),
+            json!({"plugins":[{"name":"other","settings":false}]}),
             json!({"files":{"../escape":"no"}}),
             json!({"files":{"/root":"no"}}),
             json!({"data":{"x":{"base64":"","png":{"width":1,"height":1}}}}),
@@ -183,6 +320,45 @@ mod tests {
         ] {
             assert!(Script::parse(&spec).is_err(), "{spec}");
         }
+    }
+
+    #[test]
+    fn model_parts_have_one_interpretation() {
+        for part in [
+            json!([]),
+            json!({"ignore": "typo"}),
+            json!({"tool":"edit","args":["not a table"]}),
+            json!({"text":"ok","error":{"code":"oops","message":"bad"}}),
+            json!({"failure":{"class":"transient","message":"out"}}),
+            json!({"stop":"truncated"}),
+            json!({"usage":{"input":"100","output":1}}),
+        ] {
+            assert!(Script::parse(&json!({"model":[part]})).is_err(), "{part}");
+        }
+    }
+
+    #[test]
+    fn tool_scripts_have_a_final_reply() {
+        for replies in [
+            json!([]),
+            json!([42]),
+            json!([{"error":"bad","extra":false}]),
+            json!({"error":false}),
+        ] {
+            assert!(
+                Script::parse(&json!({"tools":{"read":replies}})).is_err(),
+                "{replies}"
+            );
+        }
+        let script = Script::parse(
+            &json!({"tools":{"read":["file",{"error":"missing"}]}}),
+        )
+        .unwrap();
+        let read = &script.tools["read"];
+        assert_eq!(read.prefix.len(), 1);
+        assert!(
+            matches!(&read.last,super::Reply::Failure{error} if error=="missing")
+        );
     }
 
     #[test]

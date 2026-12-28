@@ -1368,11 +1368,10 @@ end)
   model's ID), `settings`, `agent` (a named agent identity, omitted for
   a personal session), `files` (text,
   `t.bytes(base64)` or `t.png(w, h)`), `tools` (fake tools: a name to a
-  text, a list taken in order, or `{ error }`; `{path}` in a text is the
-  call's argument, `{x*size}` is `x` that many times), `decide` (rules,
-  first match answers: `{ id = "call_", predicate = 0.9 }`,
-  `{ has = "error[", predicate = 0.95 }`, or `{ error = 503 }`), and `steps`.
-  Use `{ kind = "fresh", prompt }` for a new session,
+  string, a failure `{ error = "reason" }`, or a list of replies
+  in order). The last reply repeats. In either reply, `{path}` substitutes
+  the call's `path` argument. Use `t.run` to script a decider callback.
+  In `steps`, use `{ kind = "fresh", prompt }` for a new session,
   `{ kind = "resume", prompt }` for a continuation, or
   `{ kind = "compact" }` for idle compaction. Use `data` to seed
   the data folder. Files use relative paths and PNG dimensions must be

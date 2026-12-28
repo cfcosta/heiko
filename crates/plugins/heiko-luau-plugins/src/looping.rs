@@ -1,6 +1,6 @@
 //! `t.loop` (ADR 0053): a package's plugin in a real agent loop, from its
 //! tests. The test gives the run as data, its `spec`; the host runs it
-//! with a scripted model, the fake tools and the decider the spec names, the
+//! with a scripted model and the fake tools the spec names, the
 //! run's workspace and blobs in a folder of its own, an in-memory store
 //! and real time, and gives back what the run came to for the test's
 //! check, with the workspace as written and the blobs its state names.
@@ -25,13 +25,7 @@
 //!   as the host has it, written the same way.
 //! - `tools`: fake tools beside the plugin's, a name to what it answers:
 //!   a text, or a list taken in order, the last kept; `{ error }` fails.
-//!   In a text, `{name}` is the call's argument `name`, and `{x*name}` is
-//!   `x` that many times.
-//! - `decide`: a fake decider, `{ error = 503 }` failing every request, or rules
-//!   answering each question by the first that matches: `id` a prefix of
-//!   the question's id, `has` a text in what the request's state holds
-//!   of it (the object there whose `id` is the question's), then `predicate`,
-//!   `choice` (with `probabilities`) or `score`.
+//!   In a text, `{name}` is the call's argument `name`.
 //! - `data` seeds the data directory. `checkout = { name = "org/repo", files }`
 //!   grants one checkout and optionally seeds its `repository` folder.
 //!   With a checkout, `commits` supplies `{ turn, change, paths }` to
@@ -53,17 +47,11 @@
 //! `tokens_after`), `before` and `record`, `transcript`, `rewrites`,
 //! `state` and `logs`. The first run's also has `steps` (each step's),
 //! `requests` (each request's `settings`, its fields, and its
-//! `messages`), `most_at_once` (the most responses going on at once),
-//! `decide` (what the decider was asked), `workspace` and `blobs`.
+//! `messages`),
+//! `workspace` and `blobs`.
 //! `data` and, for checkouts, `repository` contain the final text files.
 
-use std::{
-    collections::BTreeMap,
-    io::Cursor,
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -74,9 +62,7 @@ use heiko_agent::{
     event::RunEvent,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::StopReason;
-use heiko_decide::{Answer, DecideError, fake::FakeDecider};
-use heiko_scripted::{ScriptedModel, TurnBuilder};
+use heiko_scripted::ScriptedModel;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -86,7 +72,7 @@ use crate::{
 };
 
 mod spec;
-use spec::{Commit, Script, Step};
+use spec::{Commit, Reply, Script, Sequence, Step};
 
 /// The most a loop runs: real time, model turns and every hook.
 pub const LOOP_LIMIT: Duration = Duration::from_secs(60);
@@ -101,8 +87,6 @@ struct LoopResult {
     run: AccountResult,
     steps: Vec<StepResult>,
     requests: Vec<RequestRecord>,
-    most_at_once: usize,
-    decide: Vec<DecideAsked>,
     owner: heiko_ui_plugin::OwnerId,
     workspace: BTreeMap<String, String>,
     blobs: BTreeMap<String, String>,
@@ -117,8 +101,6 @@ struct AllOutput {
     run: AccountResult,
     steps: Vec<StepResult>,
     requests: Vec<RequestRecord>,
-    most_at_once: usize,
-    decide: Vec<DecideAsked>,
     owner: heiko_ui_plugin::OwnerId,
 }
 
@@ -254,118 +236,6 @@ struct BlobRef {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum WorkspaceFile {
-    Text(String),
-    Base64 { base64: String },
-    Png { png: PngSpec },
-}
-
-fn default_one() -> u32 {
-    1
-}
-
-#[derive(Deserialize)]
-struct PngSpec {
-    #[serde(default = "default_one")]
-    width: u32,
-    #[serde(default = "default_one")]
-    height: u32,
-}
-
-#[derive(Deserialize)]
-struct ModelPart {
-    #[serde(default)]
-    thinking: Option<String>,
-    #[serde(default)]
-    text: Option<String>,
-    #[serde(default)]
-    tool: Option<String>,
-    #[serde(default)]
-    args: Option<serde_json::Map<String, Value>>,
-    #[serde(default)]
-    usage: Option<ModelUsage>,
-    #[serde(default)]
-    cost: Option<f64>,
-    #[serde(default)]
-    delay: Option<u64>,
-    #[serde(default)]
-    failure: Option<ModelFailure>,
-    #[serde(default)]
-    error: Option<ModelError>,
-    #[serde(default)]
-    stop: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelUsage {
-    #[serde(default)]
-    input: u64,
-    #[serde(default)]
-    output: u64,
-}
-
-#[derive(Deserialize)]
-struct ModelFailure {
-    #[serde(default)]
-    message: Option<String>,
-    #[serde(default)]
-    class: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelError {
-    #[serde(default)]
-    code: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum DecideSpec {
-    Rules(Vec<DecideRule>),
-    Config {
-        #[serde(default)]
-        error: Option<u64>,
-        #[serde(default)]
-        rules: Vec<DecideRule>,
-    },
-}
-
-#[derive(Clone, Deserialize)]
-struct DecideRule {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    has: Option<String>,
-    #[serde(default)]
-    choice: Option<String>,
-    #[serde(default)]
-    score: Option<f64>,
-    #[serde(default)]
-    predicate: Option<f64>,
-    #[serde(default)]
-    probabilities: BTreeMap<String, f64>,
-    #[serde(default)]
-    confidence: Option<f64>,
-}
-
-#[derive(Serialize)]
-struct DecideAsked {
-    questions: Vec<String>,
-    state: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum FakeAnswer {
-    Text(String),
-    Error { error: String },
-    Other(Value),
-}
-
-#[derive(Deserialize)]
 struct PluginReportBody {
     plugin: String,
     #[serde(default)]
@@ -380,7 +250,16 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     let loaded = load(&name, files.clone())
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
-    let mut others = Vec::new();
+    let activate =
+        |loaded: crate::runtime::Loaded,
+         overrides: serde_json::Map<String, Value>| {
+            let mut settings = loaded.declaration.default_settings();
+            for (key, value) in overrides {
+                settings[key] = value;
+            }
+            Active { loaded, settings }
+        };
+    let mut active = vec![activate(loaded, std::mem::take(&mut spec.settings))];
     for other in std::mem::take(&mut spec.plugins) {
         let other_name = other.name;
         let name_for_load = other_name.clone();
@@ -392,7 +271,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         let loaded = load(&other_name, files)
             .await
             .map_err(|error| format!("{other_name} does not load: {error}"))?;
-        others.push((loaded, other.settings));
+        active.push(activate(loaded, other.settings));
     }
     let (mut spec, dir, written, checkout) =
         tokio::task::spawn_blocking(move || {
@@ -425,7 +304,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         })
         .await
         .map_err(|e| e.to_string())??;
-    let llm = model(&spec.model)?;
+    let llm = spec.take_model();
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
     let owner = spec
@@ -441,14 +320,11 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     run.checkout = checkout;
     let looped = Looped {
         name: name.clone(),
-        loaded,
-        others,
+        active,
         dir: dir.path().to_owned(),
         stores: stores.clone(),
         searches,
-        counted: Counted::new(llm.clone()),
         llm,
-        decide: spec.decide.as_ref().map(Rules::new).transpose()?,
         run,
         spec,
     };
@@ -477,8 +353,6 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         run: all.run,
         steps: all.steps,
         requests: all.requests,
-        most_at_once: all.most_at_once,
-        decide: all.decide,
         owner: all.owner,
         workspace: written,
         blobs,
@@ -489,20 +363,14 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     }))
 }
 
-/// One loop's run and the steps that follow it, on one scripted model,
-/// one fake decider and one folder.
+/// All sessions in a script share the same model, plugin settings and folders.
 struct Looped {
     name: String,
-    loaded: crate::runtime::Loaded,
-    /// Other plugins of heiko's own, after this one, with their settings.
-    others: Vec<(crate::runtime::Loaded, Value)>,
+    active: Vec<Active>,
     dir: std::path::PathBuf,
     stores: Arc<crate::store::Stores>,
     searches: Arc<crate::search::SearchIndexes>,
     llm: ScriptedModel,
-    /// `llm`, counting the responses going on at once.
-    counted: Counted,
-    decide: Option<Rules>,
     run: heiko_ui_plugin::RunCtx,
     spec: Script,
 }
@@ -552,8 +420,6 @@ impl Looped {
             run: first,
             steps,
             requests: requests(&self.llm),
-            most_at_once: self.counted.most(),
-            decide: self.decide.as_ref().map_or_else(Vec::new, Rules::asked),
             owner: self.run.owner.id(),
         })
     }
@@ -601,33 +467,14 @@ impl Looped {
     }
 
     /// The agent: the plugin with `settings` over its defaults, and the
-    /// other plugins after it; the fake tools, Decider, the spec's reasoning,
+    /// other plugins after it; the fake tools, the spec's reasoning,
     /// clock and retries, each a millisecond apart.
     fn agent(&self, commits: &[Commit]) -> Agent {
-        let over = |loaded: &crate::runtime::Loaded, given: &Value| {
-            let mut settings = loaded.declaration.default_settings();
-            for (key, value) in given.as_object().into_iter().flatten() {
-                settings[key] = value.clone();
-            }
-            Active {
-                loaded: loaded.clone(),
-                settings,
-            }
-        };
-        let mut active = vec![over(&self.loaded, &self.spec.settings)];
-        active.extend(
-            self.others
-                .iter()
-                .map(|(loaded, given)| over(loaded, given)),
-        );
         let plugins = LuauPlugins::new(
-            active,
+            self.active.clone(),
             &self.run,
             crate::agent::Bindings {
-                decide: self.decide.as_ref().map(|decide| {
-                    Arc::new(decide.fake.clone())
-                        as Arc<dyn heiko_decide::Decider>
-                }),
+                decide: None,
                 stores: Some(self.stores.clone()),
                 searches: Some(self.searches.clone()),
                 folders: crate::files::Folders {
@@ -655,7 +502,7 @@ impl Looped {
             plugins: plugins.clone(),
             commits: commits.to_vec(),
         };
-        let agent = Agent::new(self.counted.clone()).plugin(commits);
+        let agent = Agent::new(self.llm.clone()).plugin(commits);
         let mut agent =
             agent.plugin(plugins).retry(heiko_ai::retry::RetryPolicy {
                 base: Duration::from_millis(1),
@@ -672,7 +519,11 @@ impl Looped {
             agent = agent.clock(Arc::new(move || at));
         }
         for (tool, answers) in &self.spec.tools {
-            agent = agent.tool(Fake::new(tool, answers));
+            agent = agent.tool(Fake {
+                name: tool.clone(),
+                answers: answers.clone(),
+                next: Default::default(),
+            });
         }
         agent
     }
@@ -1044,207 +895,11 @@ fn seed(
     Ok(())
 }
 
-fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
-    let mut llm = ScriptedModel::new();
-    for (at, turn) in turns.iter().enumerate() {
-        let raw_parts: Vec<Value> = match turn {
-            Value::Array(parts) => parts.clone(),
-            part => vec![part.clone()],
-        };
-        let mut parts = Vec::with_capacity(raw_parts.len());
-        for part in &raw_parts {
-            if !part.is_object() {
-                return Err(format!("model[{}]: a part is a table", at + 1));
-            }
-            if part.get("tool").is_some()
-                && !(part["args"].is_object() || part["args"].is_null())
-            {
-                return Err(format!(
-                    "model[{}]: a tool's `args` is a table",
-                    at + 1
-                ));
-            }
-            let parsed: ModelPart = serde_json::from_value(part.clone())
-                .map_err(|error| format!("model[{}]: {error}", at + 1))?;
-            parts.push(parsed);
-        }
-        llm = llm.turn(move |mut turn: TurnBuilder| {
-            for part in parts {
-                if let Some(text) = part.thinking {
-                    turn = turn.thinking(&text);
-                }
-                if let Some(text) = part.text {
-                    turn = turn.text(&text);
-                }
-                if let Some(tool) = part.tool {
-                    let args = Value::Object(part.args.unwrap_or_default());
-                    turn = turn.tool_call(&tool, args);
-                }
-                if let Some(usage) = part.usage {
-                    turn = turn.usage(usage.input, usage.output);
-                }
-                if let Some(usd) = part.cost {
-                    turn = turn.cost(usd);
-                }
-                if let Some(ms) = part.delay {
-                    turn = turn.delay(Duration::from_millis(ms));
-                }
-                if let Some(failure) = part.failure {
-                    let class = match failure.class.as_deref() {
-                        Some("retryable") => heiko_ai::retry::Class::Retryable,
-                        Some("context_overflow") => {
-                            heiko_ai::retry::Class::ContextOverflow
-                        }
-                        _ => heiko_ai::retry::Class::Fatal,
-                    };
-                    turn = turn.failure(
-                        failure.message.as_deref().unwrap_or(""),
-                        class,
-                    );
-                }
-                if let Some(error) = part.error {
-                    turn = turn.error(
-                        error.code.as_deref().unwrap_or("error"),
-                        error.message.as_deref().unwrap_or(""),
-                    );
-                }
-                match part.stop.as_deref() {
-                    Some("length") => turn = turn.stop(StopReason::Length),
-                    Some("error") => turn = turn.stop(StopReason::Error),
-                    Some("aborted") => turn = turn.stop(StopReason::Aborted),
-                    _ => {}
-                }
-            }
-            turn
-        });
-    }
-    Ok(llm)
-}
-
-/// A single set of rules and a record of requests across sessions.
-struct Rules {
-    fake: FakeDecider,
-}
-
-impl Rules {
-    fn new(spec: &Value) -> Result<Self, String> {
-        let parsed: DecideSpec = serde_json::from_value(spec.clone())
-            .map_err(|error| error.to_string())?;
-        let (status, rules) = match parsed {
-            DecideSpec::Rules(rules) => (None, rules),
-            DecideSpec::Config { error, rules } => (
-                error
-                    .map(u16::try_from)
-                    .transpose()
-                    .map_err(|error| error.to_string())?,
-                rules,
-            ),
-        };
-        let fake = FakeDecider::new(move |request| {
-            if let Some(status) = status {
-                return Err(DecideError::Status(status));
-            }
-            let mut answers = BTreeMap::new();
-            for id in request.questions.keys() {
-                let held = held(&request.state, id);
-                let rule = rules.iter().find(|rule| {
-                    rule.id
-                        .as_deref()
-                        .is_none_or(|prefix| id.starts_with(prefix))
-                        && rule
-                            .has
-                            .as_deref()
-                            .is_none_or(|text| held.contains(text))
-                });
-                let Some(rule) = rule else {
-                    return Err(DecideError::MissingAnswer(id.clone()));
-                };
-                answers.insert(id.clone(), answer(rule));
-            }
-            Ok(heiko_decide::fake::response(answers, request))
-        });
-        Ok(Self { fake })
-    }
-
-    /// Each request asked: its question ids and its state.
-    fn asked(&self) -> Vec<DecideAsked> {
-        self.fake
-            .requests()
-            .iter()
-            .map(|request| DecideAsked {
-                questions: request.questions.keys().cloned().collect(),
-                state: request.state.clone(),
-            })
-            .collect()
-    }
-}
-
-/// What `state` holds of the question `id`: the object whose `id` it is,
-/// as JSON; empty when there is none.
-fn held(state: &Value, id: &str) -> String {
-    match state {
-        Value::Object(map)
-            if map.get("id").and_then(Value::as_str) == Some(id) =>
-        {
-            state.to_string()
-        }
-        Value::Object(map) => map
-            .values()
-            .map(|value| held(value, id))
-            .find(|found| !found.is_empty())
-            .unwrap_or_default(),
-        Value::Array(items) => items
-            .iter()
-            .map(|value| held(value, id))
-            .find(|found| !found.is_empty())
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-fn answer(rule: &DecideRule) -> Answer {
-    if let Some(choice) = &rule.choice {
-        return Answer::Choice {
-            choice: choice.clone(),
-            probabilities: rule.probabilities.clone(),
-            confidence: rule.confidence.unwrap_or(1.0),
-        };
-    }
-    if let Some(score) = rule.score {
-        return Answer::Score {
-            score,
-            probabilities: rule.probabilities.clone(),
-            confidence: rule.confidence.unwrap_or(1.0),
-        };
-    }
-    Answer::Predicate {
-        predicate: rule.predicate.unwrap_or(0.5),
-    }
-}
-
 /// A fake tool: its answers in order, the last kept.
 struct Fake {
     name: String,
-    answers: Vec<FakeAnswer>,
+    answers: Sequence<Reply>,
     next: std::sync::atomic::AtomicUsize,
-}
-
-impl Fake {
-    fn new(name: &str, answers: &Value) -> Self {
-        let parse = |value: &Value| {
-            serde_json::from_value::<FakeAnswer>(value.clone())
-                .unwrap_or_else(|_| FakeAnswer::Other(value.clone()))
-        };
-        let answers = match answers {
-            Value::Array(answers) => answers.iter().map(parse).collect(),
-            answer => vec![parse(answer)],
-        };
-        Self {
-            name: name.to_owned(),
-            answers,
-            next: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
 }
 
 static PARAMETERS: std::sync::LazyLock<Value> =
@@ -1271,25 +926,14 @@ impl AgentTool for Fake {
     ) -> Result<ToolOutput, ToolError> {
         let index =
             self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let at = index.min(self.answers.len().saturating_sub(1));
-        match self.answers.get(at) {
-            Some(FakeAnswer::Text(text)) => {
-                Ok(ToolOutput::text(filled(text, &args)))
-            }
-            Some(FakeAnswer::Error { error }) => {
-                Err(filled(error, &args).into())
-            }
-            Some(FakeAnswer::Other(other)) => {
-                Ok(ToolOutput::text(other.to_string()))
-            }
-            None => Ok(ToolOutput::text(Value::Null.to_string())),
+        match self.answers.prefix.get(index).unwrap_or(&self.answers.last) {
+            Reply::Text(text) => Ok(ToolOutput::text(filled(text, &args))),
+            Reply::Failure { error } => Err(filled(error, &args).into()),
         }
     }
 }
 
-/// `text` with the call's arguments in it: `{name}` is the argument
-/// `name`, `{text*name}` is `text` that many times. Anything else in braces
-/// stays as it is.
+/// Substitute each placeholder once. Keep unknown names verbatim.
 fn filled(text: &str, args: &Value) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -1301,15 +945,10 @@ fn filled(text: &str, args: &Value) -> String {
             return out;
         };
         let inside = &after[..close];
-        let made = match inside.rsplit_once('*') {
-            Some((repeated, name)) => args[name]
-                .as_u64()
-                .map(|times| repeated.repeat(times as usize)),
-            None => match &args[inside] {
-                Value::String(value) => Some(value.clone()),
-                Value::Null => None,
-                value => Some(value.to_string()),
-            },
+        let made = match &args[inside] {
+            Value::String(value) => Some(value.clone()),
+            Value::Null => None,
+            value => Some(value.to_string()),
         };
         match made {
             Some(made) => out.push_str(&made),
@@ -1323,107 +962,4 @@ fn filled(text: &str, args: &Value) -> String {
     }
     out.push_str(rest);
     out
-}
-
-/// A model that counts how many of its responses are going on at once,
-/// the most it saw: what a plugin's limit on its own requests shows.
-#[derive(Clone)]
-struct Counted {
-    inner: ScriptedModel,
-    now: Arc<std::sync::atomic::AtomicUsize>,
-    most: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl Counted {
-    fn new(inner: ScriptedModel) -> Self {
-        Self {
-            inner,
-            now: Arc::default(),
-            most: Arc::default(),
-        }
-    }
-
-    fn most(&self) -> usize {
-        self.most.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-impl heiko_ai::llm::Llm for Counted {
-    fn supports_output_token_limit(&self) -> bool {
-        self.inner.supports_output_token_limit()
-    }
-
-    fn open(
-        &self,
-        settings: heiko_ai::responses::request::Settings,
-    ) -> futures_util::future::BoxFuture<
-        'static,
-        Result<Box<dyn heiko_ai::llm::LlmSession>, heiko_ai::llm::LlmError>,
-    > {
-        use futures_util::FutureExt as _;
-        let opening = self.inner.open(settings);
-        let (now, most) = (self.now.clone(), self.most.clone());
-        async move {
-            let session = opening.await?;
-            Ok(Box::new(CountedSession { session, now, most })
-                as Box<dyn heiko_ai::llm::LlmSession>)
-        }
-        .boxed()
-    }
-}
-
-struct CountedSession {
-    session: Box<dyn heiko_ai::llm::LlmSession>,
-    now: Arc<std::sync::atomic::AtomicUsize>,
-    most: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-/// One response going on, until its stream is dropped.
-struct Going(Arc<std::sync::atomic::AtomicUsize>);
-
-impl Drop for Going {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-impl heiko_ai::llm::LlmSession for CountedSession {
-    fn settings(&self) -> &heiko_ai::responses::request::Settings {
-        self.session.settings()
-    }
-
-    fn set_reasoning(
-        &mut self,
-        effort: Option<heiko_ai::responses::request::ReasoningEffort>,
-    ) {
-        self.session.set_reasoning(effort);
-    }
-
-    fn respond(
-        &mut self,
-        transcript: &[heiko_ai::message::Message],
-        timestamp: heiko_ai::message::Timestamp,
-    ) -> heiko_ai::llm::EventStream {
-        use std::sync::atomic::Ordering;
-        let going = self.now.fetch_add(1, Ordering::SeqCst) + 1;
-        self.most.fetch_max(going, Ordering::SeqCst);
-        let guard = Going(self.now.clone());
-        self.session
-            .respond(transcript, timestamp)
-            .map(move |event| {
-                let _ = &guard;
-                event
-            })
-            .boxed()
-    }
-
-    fn warm_up(
-        &mut self,
-        timestamp: heiko_ai::message::Timestamp,
-    ) -> futures_util::future::BoxFuture<
-        'static,
-        Result<heiko_ai::message::Usage, heiko_ai::llm::LlmError>,
-    > {
-        self.session.warm_up(timestamp)
-    }
 }
