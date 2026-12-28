@@ -795,19 +795,29 @@ impl Host {
         Job(self.jobs.clone())
     }
 
-    /// Takes `run` for a resume about to start a turn, or says it is
-    /// still going.
-    fn claim(&self, run: &RunId) -> anyhow::Result<Claim> {
+    /// Reserve an idle session before starting a turn or publishing.
+    /// During an external status poll a busy session can simply retry.
+    fn try_claim(&self, run: &RunId) -> Option<Claim> {
         let number = going::number();
-        let claimed = self.run_table().entry(run).turn.claim(number);
-        if !claimed {
-            anyhow::bail!("The run is still going; steer it instead");
-        }
-        Ok(Claim {
-            run_table: self.run_table.clone(),
-            run: run.clone(),
-            number,
-        })
+        self.run_table()
+            .entry(run)
+            .turn
+            .claim(number)
+            .then(|| Claim {
+                run_table: self.run_table.clone(),
+                run: run.clone(),
+                number,
+            })
+    }
+
+    async fn claim_open(&self, run: &RunId) -> anyhow::Result<Claim> {
+        // RunEnd can arrive before the previous turn finishes teardown.
+        self.settle(run).await;
+        let claim = self
+            .try_claim(run)
+            .ok_or_else(|| anyhow::anyhow!("The run is still going"))?;
+        self.refuse_ended(run).await?;
+        Ok(claim)
     }
 
     pub fn is_running(&self, run: &RunId) -> bool {
@@ -1223,14 +1233,7 @@ impl Host {
         resumer: Resumer,
     ) -> anyhow::Result<()> {
         self.keep_uploads(&prompt.images).await;
-        // A run whose `RunEnd` already went by may still be finishing its
-        // teardown in `self.runs`; wait for it to settle before checking
-        // whether it is still running.
-        self.settle(run).await;
-        // Held until its turn starts: another resume of the run, here
-        // in the meantime, is refused rather than starting a second.
-        let _claim = self.claim(run)?;
-        self.refuse_ended(run).await?;
+        let _claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
         let mut target = self.reopen(&record.origin)?;
         if let Resumer::Delivery(actor) = &resumer {

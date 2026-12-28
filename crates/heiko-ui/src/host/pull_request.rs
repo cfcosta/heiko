@@ -326,6 +326,9 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<PullRequest> {
+        let shipping_lock = self.shipping_lock(run);
+        let _guard = shipping_lock.lock().await;
+        let _claim = self.claim_open(run).await?;
         let slot = self.checkout_for(run).await?;
 
         let issue_head = self.issue_head_of(run).await?;
@@ -645,6 +648,7 @@ impl Host {
         let shipping_lock = self.shipping_lock(run);
         let _guard = shipping_lock.lock().await;
 
+        let _claim = self.claim_open(run).await?;
         let resume = {
             let rt = self.run_table();
             let entry = rt.get(run);
@@ -902,7 +906,12 @@ impl Host {
         }
 
         if all_merged {
-            let finalized = self.finalize_merged_run_locked(run, list).await?;
+            // Keep watching until the active turn has published its last changes.
+            let Some(claim) = self.try_claim(run) else {
+                return Ok((self.latest_pull_request(run).await, None));
+            };
+            let finalized =
+                self.finalize_merged_run_locked(&claim, list).await?;
             return Ok((self.latest_pull_request(run).await, finalized));
         }
 
@@ -949,7 +958,7 @@ impl Host {
         let shipping_lock = self.shipping_lock(run);
         let _guard = shipping_lock.lock().await;
 
-        self.settle(run).await;
+        let claim = self.claim_open(run).await?;
         let list = self.open_prs_of(run).ok_or_else(|| {
             anyhow::anyhow!("No open pull requests for {}", run.0)
         })?;
@@ -964,7 +973,7 @@ impl Host {
         }
         let count = outcome.open_list.len();
         let _ = self
-            .finalize_merged_run_locked(run, outcome.open_list)
+            .finalize_merged_run_locked(&claim, outcome.open_list)
             .await?;
         Ok(count)
     }
@@ -974,9 +983,10 @@ impl Host {
     /// local work or an active turn kept the run non-finalized (issue #4).
     async fn finalize_merged_run_locked(
         &self,
-        run: &RunId,
+        claim: &Claim,
         list: Vec<OpenPr>,
     ) -> anyhow::Result<Option<usize>> {
+        let run = &claim.run;
         let local_bookmarks = self.local_bookmarks_of(run).await;
 
         match ShippingCoordinator::new(&HostShippingPort(self))

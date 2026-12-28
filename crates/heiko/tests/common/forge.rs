@@ -86,11 +86,26 @@ struct StoredPull {
     mergeable: Option<bool>,
 }
 
-/// Optional pause gate installed on the next `pull_status` call (issue #50).
-#[derive(Clone)]
-struct StatusGate {
-    entered: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
+/// Pause one forge reply while the host receives another command.
+#[derive(Default)]
+struct Gate(Mutex<Option<Pause>>);
+
+type Pause = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
+impl Gate {
+    fn hold(&self) -> Pause {
+        let pause = Pause::default();
+        *self.0.lock().unwrap() = Some(pause.clone());
+        pause
+    }
+
+    async fn wait(&self) {
+        let pause = self.0.lock().unwrap().take();
+        if let Some((entered, release)) = pause {
+            entered.notify_one();
+            release.notified().await;
+        }
+    }
 }
 
 /// A fake GitHub whose repositories are `<web>/<owner>/<name>.git`.
@@ -108,7 +123,8 @@ pub struct FakeForge {
     fail_merge: Mutex<HashMap<String, String>>,
     fail_status: Mutex<HashMap<String, String>>,
     /// Optional pause gate for the next `pull_status` call (post-read).
-    status_gate: Mutex<Option<StatusGate>>,
+    status_gate: Gate,
+    merge_gate: Gate,
 }
 
 impl FakeForge {
@@ -124,7 +140,8 @@ impl FakeForge {
             fail_open: Mutex::default(),
             fail_merge: Mutex::default(),
             fail_status: Mutex::default(),
-            status_gate: Mutex::default(),
+            status_gate: Gate::default(),
+            merge_gate: Gate::default(),
         }
     }
 
@@ -232,16 +249,12 @@ impl FakeForge {
     /// the current status, notifies `entered`, and waits on `release` before
     /// returning the stale status (issue #50).
     #[allow(dead_code)]
-    pub fn hold_next_pull_status(
-        &self,
-    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let release = Arc::new(tokio::sync::Notify::new());
-        *self.status_gate.lock().unwrap() = Some(StatusGate {
-            entered: entered.clone(),
-            release: release.clone(),
-        });
-        (entered, release)
+    pub fn hold_next_pull_status(&self) -> Pause {
+        self.status_gate.hold()
+    }
+
+    pub fn hold_next_merge(&self) -> Pause {
+        self.merge_gate.hold()
     }
 
     /// Returns `(repo, number, state)` for all stored pulls.
@@ -467,11 +480,7 @@ impl Forge for FakeForge {
                 review: entry.review,
                 checks: entry.checks,
             };
-            let gate = self.status_gate.lock().unwrap().take();
-            if let Some(gate) = gate {
-                gate.entered.notify_one();
-                gate.release.notified().await;
-            }
+            self.status_gate.wait().await;
             Ok(status)
         })
     }
@@ -486,6 +495,7 @@ impl Forge for FakeForge {
         Box::pin(async move {
             self.token()?;
             self.ask(format!("merge_pull {full_name} #{number}"));
+            self.merge_gate.wait().await;
             if let Some(msg) = self.fail_merge.lock().unwrap().remove(full_name)
             {
                 anyhow::bail!("{msg}");

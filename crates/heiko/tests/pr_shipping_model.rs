@@ -572,6 +572,28 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 }
 
 #[test]
+fn merge_reserves_the_session_until_the_forge_replies() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "change.txt", "merge me\n");
+    let run = m.run.clone();
+    m.prepare_and_ship(&run, false, false);
+    let host = Arc::new(m.host.take().unwrap());
+    let (entered, release) = m.forge.hold_next_merge();
+    let task = host.spawn({
+        let host = Arc::clone(&host);
+        let run = run.clone();
+        async move |_| host.merge_pull_requests(&run, MergeMethod::Squash).await
+    });
+    host.block_on(entered.notified());
+    let resume =
+        host.block_on(host.resume(&run, "race", &ModelChoice::default()));
+    release.notify_one();
+    host.block_on(task).unwrap().unwrap();
+    assert!(resume.unwrap_err().to_string().contains("still going"));
+    assert!(host.block_on(host.ending_of(&run)).unwrap().is_some());
+}
+
+#[test]
 fn publication_releases_the_session_and_preserves_local_files_and_head() {
     let mut m = PrShippingMachine::fixture(Destination::Local);
     commit_file(&mut m, ".gitignore", "scratch.txt\n");
