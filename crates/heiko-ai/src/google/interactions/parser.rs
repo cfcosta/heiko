@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use crate::{
-    event::{AssistantEvent, DoneReason, ErrorReason},
+    event::{AssistantEvent, DoneReason, response::Response},
     message::{TextContent, ThinkingContent, Timestamp, ToolCall, Usage},
     retry::Class,
     sse::{JsonEvents, SseParser},
@@ -35,38 +35,22 @@ enum ActiveBlock {
 /// Incremental SSE parser for Google Interactions `createPerUserQuota`
 /// streams. Guarantees valid [`AssistantEvent`] grammar on any byte-chunking.
 pub struct InteractionsParser {
-    model: String,
-    timestamp: Timestamp,
-    started: bool,
-    response_id: Option<String>,
-    accepted: bool,
-    error_code: Option<String>,
-    finished: bool,
-    next_index: usize,
+    response: Response,
     calls: HashSet<String>,
     steps: HashSet<u64>,
     active: Option<ActiveBlock>,
     pending_signature: Option<String>,
-    latest_usage: Usage,
     decoder: JsonEvents,
 }
 
 impl InteractionsParser {
     pub fn new(model: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {
-            model: model.into(),
-            timestamp,
-            started: false,
-            response_id: None,
-            accepted: false,
-            error_code: None,
-            finished: false,
-            next_index: 0,
+            response: Response::new(model.into(), timestamp),
             calls: HashSet::new(),
             steps: HashSet::new(),
             active: None,
             pending_signature: None,
-            latest_usage: Usage::default(),
             decoder: JsonEvents::new(),
         }
     }
@@ -75,7 +59,7 @@ impl InteractionsParser {
     #[inline]
     pub fn feed(&mut self, mut bytes: &[u8]) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
-        while !self.finished {
+        while !self.response.finished() {
             match self.decoder.next(&mut bytes) {
                 Ok(Some(event)) => self.handle_event(&event, &mut out),
                 Ok(None) => break,
@@ -94,9 +78,7 @@ impl InteractionsParser {
 
     fn finish_with_reason(&mut self, reason: &str) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
-        if !self.finished {
-            self.emit_error(reason, &mut out);
-        }
+        self.emit_error(reason, &mut out);
         out
     }
 
@@ -105,24 +87,15 @@ impl InteractionsParser {
         message: impl Into<String>,
         out: &mut Vec<AssistantEvent>,
     ) {
-        self.ensure_started(out);
         // An error can cut the open block. Synthesizing ToolCallEnd here
         // would make an interrupted call look complete to a steering cut.
         self.active = None;
-        self.finished = true;
-        out.push(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: message.into(),
-            usage: self.latest_usage.clone(),
-            class: Class::Fatal,
-        });
+        self.response.fail(message, Class::Fatal, out);
     }
 
     fn alloc_index(&mut self, out: &mut Vec<AssistantEvent>) -> usize {
         self.close_active(out);
-        let index = self.next_index;
-        self.next_index += 1;
-        index
+        self.response.block()
     }
 
     fn set_thought_signature(&mut self, sig: &str) {
@@ -131,17 +104,6 @@ impl InteractionsParser {
             *signature = Some(sig.to_owned());
         } else {
             self.pending_signature = Some(sig.to_owned());
-        }
-    }
-
-    fn ensure_started(&mut self, out: &mut Vec<AssistantEvent>) {
-        if !self.started {
-            self.started = true;
-            out.push(AssistantEvent::Start {
-                model: self.model.clone(),
-                response_id: self.response_id.clone(),
-                timestamp: self.timestamp,
-            });
         }
     }
 
@@ -280,19 +242,7 @@ impl InteractionsParser {
             return self.emit_error("Missing Interactions event type", out);
         };
         let interaction = event.get("interaction");
-        let nested = interaction
-            .and_then(|i| i.get("usage"))
-            .and_then(Value::as_object);
-        let top = event.get("usage").and_then(Value::as_object);
-        self.accepted |= nested.is_some() || top.is_some();
-        // Reports replace each other. An empty placeholder still
-        // acknowledges a generation but has no counters to substitute.
-        if let Some(usage) = nested
-            .filter(|u| !u.is_empty())
-            .or_else(|| top.filter(|u| !u.is_empty()))
-        {
-            self.latest_usage = parse_usage(usage);
-        }
+        self.response.report(event, interaction, parse_usage);
         // Only an interaction envelope can supply a bare id. Individual
         // steps and transport events have their own independent identities.
         let id = match interaction {
@@ -309,23 +259,19 @@ impl InteractionsParser {
             }
             None => None,
         };
-        if let Err(reason) = crate::wire_json::bind_generation(
-            &mut self.response_id,
-            id,
-            event.get("interaction_id"),
-        ) {
+        if let Err(reason) = self.response.bind(id, event.get("interaction_id"))
+        {
             return self.emit_error(reason, out);
         }
-        self.accepted |= self.response_id.is_some()
-            || matches!(
-                event_type,
-                "interaction.created"
-                    | "interaction.start"
-                    | "interaction.status_update"
-                    | "step.start"
-                    | "step.stop"
-            );
-        self.ensure_started(out);
+        self.response.accepted |= matches!(
+            event_type,
+            "interaction.created"
+                | "interaction.start"
+                | "interaction.status_update"
+                | "step.start"
+                | "step.stop"
+        );
+        self.response.start(out);
 
         // A new step cannot implicitly close a tool call. Incomplete
         // interactions still report Length so the runner can diagnose it.
@@ -368,7 +314,7 @@ impl InteractionsParser {
         match event_type {
             "error" => {
                 let error = event.get("error").unwrap_or(event);
-                self.error_code = error["status"]
+                self.response.error_code = error["status"]
                     .as_str()
                     .or_else(|| error["code"].as_str())
                     .map(str::to_owned)
@@ -577,23 +523,12 @@ impl InteractionsParser {
                     }
                 }
                 self.close_active(out);
-                // A cut-off reply stays `Length` even with a tool call
-                // in it, so the runner refuses its half-written arguments
-                // instead of running them; only a whole reply becomes
-                // `ToolUse`, as in the Responses stream.
                 let reason = if status.eq_ignore_ascii_case("incomplete") {
                     DoneReason::Length
-                } else if !self.calls.is_empty() {
-                    DoneReason::ToolUse
                 } else {
                     DoneReason::Stop
                 };
-                self.finished = true;
-                out.push(AssistantEvent::Done {
-                    reason,
-                    usage: self.latest_usage.clone(),
-                    response_id: self.response_id.take(),
-                });
+                self.response.done(reason, !self.calls.is_empty(), out);
             }
             _ => {}
         }
@@ -602,15 +537,15 @@ impl InteractionsParser {
 
 impl SseParser for InteractionsParser {
     fn accepted(&self) -> bool {
-        self.accepted
+        self.response.accepted
     }
 
     fn error_code(&self) -> Option<&str> {
-        self.error_code.as_deref()
+        self.response.error_code.as_deref()
     }
 
     fn http_error_usage(&self, usage: &Value) -> Usage {
-        usage.as_object().map(parse_usage).unwrap_or_default()
+        parse_usage(usage)
     }
 
     #[inline]
@@ -661,7 +596,7 @@ fn extract_thought_delta(delta: &Map<String, Value>) -> String {
     String::new()
 }
 
-fn parse_usage(usage: &Map<String, Value>) -> Usage {
+fn parse_usage(usage: &Value) -> Usage {
     let u64_of =
         |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let prompt_tokens = u64_of("total_input_tokens");

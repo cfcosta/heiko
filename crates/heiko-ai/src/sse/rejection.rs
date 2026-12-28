@@ -3,9 +3,9 @@
 
 use serde_json::Value;
 
-use super::{SseParser, SseTurn, TurnEvent};
+use super::{SseParser, SseTurn};
 use crate::{
-    event::AssistantEvent,
+    event::{AssistantEvent, response::reported_usage},
     message::Usage,
     refusal::{Refusal, is_context_overflow},
     retry::{Class, Delivery, Recovery},
@@ -47,7 +47,7 @@ where
         body: &str,
         json: bool,
     ) -> (Vec<AssistantEvent>, Option<Refusal>, Delivery) {
-        if !self.step(TurnEvent::HttpError) {
+        if !self.phase.reject() {
             return (Vec::new(), None, Delivery::Ambiguous);
         }
         let Ok(parsed) = object(body, json) else {
@@ -64,14 +64,10 @@ where
         let mut delivery = post_delivery(status);
         let mut usage = Usage::default();
         if let Some(value) = parsed {
-            let response = value
-                .get("response")
-                .or_else(|| value.get("interaction"))
-                .unwrap_or(&value);
-            let counts = response
-                .get("usage")
-                .filter(|v| !v.is_null())
-                .or_else(|| value.get("usage"));
+            let response =
+                value.get("response").or_else(|| value.get("interaction"));
+            let counts = reported_usage(&value, response);
+            let response = response.unwrap_or(&value);
             if let Some(counts) = counts.filter(|c| c.is_object()) {
                 delivery = Delivery::Accepted;
                 usage = self.parser.http_error_usage(counts);

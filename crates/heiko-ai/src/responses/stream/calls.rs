@@ -36,6 +36,10 @@ impl fmt::Debug for Calls {
 }
 
 impl Calls {
+    pub(super) fn has_calls(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
     pub(super) fn record(
         &mut self,
         index: u64,

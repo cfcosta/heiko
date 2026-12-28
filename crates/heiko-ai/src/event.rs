@@ -11,6 +11,8 @@
 //! then `*End`, and blocks never overlap. Block indices count up from 0 in
 //! the order blocks start.
 
+pub(crate) mod response;
+
 use crate::{
     message::{
         AssistantBlock,

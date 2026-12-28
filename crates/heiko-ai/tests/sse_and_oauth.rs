@@ -557,3 +557,84 @@ fn every_split_preserves_ids_retries_empty_fields_and_overflow_recovery() {
         assert!(decoder.finish().is_none());
     }
 }
+
+/// A failed POST and an in-band failure can both carry a final bill.
+/// An empty nested placeholder cannot hide the top-level counters.
+#[test]
+fn the_same_usage_survives_every_terminal_path() {
+    fn check<P: SseParser>(
+        parser: impl Fn() -> P,
+        envelope: &str,
+        failure: serde_json::Value,
+        report: serde_json::Value,
+    ) {
+        for nested in [false, true] {
+            let mut event = failure.clone();
+            event[envelope]["usage"] =
+                if nested { report.clone() } else { json!({}) };
+            event["usage"] = if nested { json!({}) } else { report.clone() };
+            for mode in ["http", "event", "read error", "eof"] {
+                let mut turn = SseTurn::new("m", 0, parser(), |_, _| {
+                    (Class::Retryable, "busy".into(), None)
+                });
+                let mut events = Vec::new();
+                match mode {
+                    "http" => events.extend(
+                        turn.http_error(429, None, &event.to_string()).0,
+                    ),
+                    "event" => events.extend(
+                        turn.chunk(format!("data: {event}\n\n").as_bytes()),
+                    ),
+                    _ => {
+                        let mut frame = event.clone();
+                        frame["type"] = json!("progress");
+                        frame.as_object_mut().unwrap().remove("error");
+                        events.extend(
+                            turn.chunk(format!("data: {frame}\n\n").as_bytes()),
+                        );
+                        let placeholder = json!({"type":"progress","usage":{}});
+                        events.extend(turn.chunk(
+                            format!("data: {placeholder}\n\n").as_bytes(),
+                        ));
+                        events.extend(if mode == "eof" {
+                            turn.eof()
+                        } else {
+                            turn.transport_error("reset")
+                        });
+                    }
+                }
+                assert!(turn.is_finished());
+                assert!(turn.chunk(b"data: {}\n\n").is_empty());
+                assert!(turn.eof().is_empty());
+                assert!(turn.transport_error("late").is_empty());
+                assert!(turn.http_error(429, None, "busy").0.is_empty());
+                let [
+                    AssistantEvent::Start { .. },
+                    AssistantEvent::Error { class, usage, .. },
+                ] = events.as_slice()
+                else {
+                    panic!("{envelope} {mode} {nested}: {events:?}");
+                };
+                assert_eq!(*class, Class::Fatal);
+                assert_eq!(
+                    (usage.input, usage.output),
+                    (11, 7),
+                    "{envelope} {mode} {nested}"
+                );
+            }
+        }
+    }
+    let error = json!({"type":"error","error":{"code":"rate_limit_exceeded","message":"busy"}});
+    check(
+        || SseResponsesParser::new("m", 0),
+        "response",
+        error.clone(),
+        json!({"input_tokens":11,"output_tokens":7}),
+    );
+    check(
+        || InteractionsParser::new("m", 0),
+        "interaction",
+        error,
+        json!({"total_input_tokens":11,"total_output_tokens":7}),
+    );
+}

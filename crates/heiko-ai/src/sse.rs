@@ -15,14 +15,9 @@ pub use rejection::classify_common_http_error;
 use serde_json::Value;
 pub use session::SseLlmSession;
 pub(crate) use session::{BuildError, Payload, Source};
-use statig::{
-    Outcome::{self, Handled, Transition},
-    blocking::{IntoStateMachineExt as _, StateMachine},
-    state_machine,
-};
 
 use crate::{
-    event::AssistantEvent,
+    event::{AssistantEvent, response::Phase},
     message::{Timestamp, Usage},
     refusal::Refusal,
     retry::{AttemptBudget, Class},
@@ -339,54 +334,6 @@ pub trait SseParser: Send + 'static {
     fn finish_with_error(&mut self, error: &str) -> Vec<AssistantEvent>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TurnEvent {
-    PreOpenFail,
-    HttpError,
-    Chunk,
-    Terminal,
-}
-
-#[derive(Default)]
-struct TurnPhases;
-
-#[state_machine(
-    initial = "State::opening()",
-    state(derive(Debug, Clone, Copy, PartialEq, Eq))
-)]
-impl TurnPhases {
-    #[state]
-    fn opening(context: &mut bool, event: &TurnEvent) -> Outcome<State> {
-        *context = true;
-        match event {
-            TurnEvent::PreOpenFail
-            | TurnEvent::HttpError
-            | TurnEvent::Terminal => Transition(State::finished()),
-            TurnEvent::Chunk => Transition(State::streaming()),
-        }
-    }
-
-    #[state]
-    fn streaming(context: &mut bool, event: &TurnEvent) -> Outcome<State> {
-        match event {
-            TurnEvent::Chunk => {
-                *context = true;
-                Handled
-            }
-            TurnEvent::Terminal => {
-                *context = true;
-                Transition(State::finished())
-            }
-            TurnEvent::PreOpenFail | TurnEvent::HttpError => Handled,
-        }
-    }
-
-    #[state]
-    fn finished() -> Outcome<State> {
-        Handled
-    }
-}
-
 /// Limits on the whole inference response, including comments and
 /// unknown events. Time spent consuming emitted events is excluded.
 #[derive(Debug, Clone, Copy)]
@@ -406,7 +353,7 @@ impl Default for SseLimits {
     }
 }
 
-/// Pure sans-IO `statig` state machine for one HTTP SSE turn.
+/// State machine for one HTTP SSE turn, independent of I/O.
 ///
 /// Models `Opening -> Streaming -> Finished` explicitly, guaranteeing valid
 /// [`AssistantEvent`] grammar (`Start`, content events, exactly one terminal
@@ -418,7 +365,7 @@ pub struct SseTurn<P, F> {
     timestamp: Timestamp,
     parser: P,
     classify: F,
-    phase: StateMachine<TurnPhases>,
+    phase: Phase,
     reservation: Option<Reservation>,
     limits: SseLimits,
     received: usize,
@@ -440,7 +387,7 @@ where
             timestamp,
             parser,
             classify,
-            phase: TurnPhases.state_machine(),
+            phase: Phase::Opening,
             reservation: None,
             limits: SseLimits::default(),
             received: 0,
@@ -463,13 +410,7 @@ where
     }
 
     pub fn is_finished(&self) -> bool {
-        matches!(self.phase.state(), State::Finished {})
-    }
-
-    fn step(&mut self, event: TurnEvent) -> bool {
-        let mut accepted = false;
-        self.phase.handle_with_context(&event, &mut accepted);
-        accepted
+        self.phase == Phase::Finished
     }
 
     /// Fails the turn before HTTP open (e.g. missing credentials or bad URL).
@@ -479,7 +420,7 @@ where
         class: Class,
         refusal: Option<Refusal>,
     ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        if !self.step(TurnEvent::PreOpenFail) {
+        if !self.phase.reject() {
             return (Vec::new(), None);
         }
         (
@@ -490,9 +431,10 @@ where
 
     /// Feeds one response body chunk into the SSE parser.
     pub fn chunk(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
-        if !self.step(TurnEvent::Chunk) {
+        if self.is_finished() {
             return Vec::new();
         }
+        self.phase = Phase::Streaming;
         // Respect the terminal even if unrelated trailing bytes in the
         // same network read would otherwise exceed the budget.
         let n = bytes
@@ -501,7 +443,7 @@ where
         self.received += n;
         let mut events = self.parser.push(&bytes[..n]);
         if events.iter().any(is_terminal) {
-            self.step(TurnEvent::Terminal);
+            self.phase = Phase::Finished;
         } else if n < bytes.len() {
             events.extend(
                 self.transport_error("SSE turn exceeded the byte limit"),
@@ -512,7 +454,7 @@ where
 
     /// Signals clean EOF on the HTTP body.
     pub fn eof(&mut self) -> Vec<AssistantEvent> {
-        if !self.step(TurnEvent::Terminal) {
+        if !self.phase.finish() {
             return Vec::new();
         }
         self.parser.finish()
@@ -520,7 +462,7 @@ where
 
     /// Signals a mid-stream transport read error.
     pub fn transport_error(&mut self, error: &str) -> Vec<AssistantEvent> {
-        if !self.step(TurnEvent::Terminal) {
+        if !self.phase.finish() {
             return Vec::new();
         }
         self.parser.finish_with_error(error)

@@ -83,9 +83,10 @@ impl SseResponsesParser {
                     if frame.get("type").is_some_and(Value::is_string) =>
                 {
                     let provider = self.provider;
-                    out.extend(
-                        self.processor
-                            .push_with_usage(&frame, |raw| provider.usage(raw)),
+                    self.processor.append(
+                        &frame,
+                        |raw| provider.usage(raw),
+                        &mut out,
                     );
                     if self.processor.is_finished()
                         && let Some(terminal) = out.last_mut()

@@ -144,16 +144,14 @@
 //!   both.
 
 mod calls;
-mod phase;
 
 use std::collections::HashMap;
 
-use phase::{Phase, Step};
 use serde_json::{Map, Value};
 
 use crate::{
     chatgpt::{refuses_model, unavailable_model},
-    event::{AssistantEvent, DoneReason, ErrorReason},
+    event::{AssistantEvent, DoneReason, response::Response},
     message::{
         TextContent,
         ThinkingContent,
@@ -171,14 +169,7 @@ use crate::{
 /// mapping.
 #[derive(Debug)]
 pub struct StreamProcessor {
-    model: String,
-    timestamp: Timestamp,
-    phase: Phase,
-    next_index: usize,
-    accepted: bool,
-    latest_usage: Usage,
-    response_id: Option<String>,
-    error_code: Option<String>,
+    response: Response,
     pub(crate) error_status: Option<u16>,
     slots: HashMap<u64, Slot>,
     calls: calls::Calls,
@@ -239,14 +230,7 @@ impl StreamProcessor {
     /// supplies the timestamp.
     pub fn new(model: String, timestamp: Timestamp) -> Self {
         Self {
-            model,
-            timestamp,
-            phase: Phase::default(),
-            next_index: 0,
-            accepted: false,
-            latest_usage: Usage::default(),
-            response_id: None,
-            error_code: None,
+            response: Response::new(model, timestamp),
             error_status: None,
             slots: HashMap::new(),
             calls: calls::Calls::default(),
@@ -256,78 +240,55 @@ impl StreamProcessor {
     /// Feeds one parsed server frame. Returns the events it produces, in
     /// order. A no-op once a terminal event has already been produced.
     pub fn push(&mut self, frame: &Value) -> Vec<AssistantEvent> {
-        self.push_with_usage(frame, parse_usage)
-    }
-
-    /// Provider-specific prices belong with the snapshot that reported
-    /// them, including when a later read fails without a terminal frame.
-    #[inline]
-    pub(super) fn push_with_usage(
-        &mut self,
-        frame: &Value,
-        parse: impl FnOnce(&Value) -> Usage,
-    ) -> Vec<AssistantEvent> {
-        if self.phase.is_finished() {
-            return Vec::new();
-        }
-        if let Some(report) = frame_usage(frame) {
-            self.accepted = true;
-            self.latest_usage = parse(report);
-        }
-        self.process(frame)
+        let mut events = Vec::new();
+        self.append(frame, parse_usage, &mut events);
+        events
     }
 
     pub(crate) fn usage(&self) -> Usage {
-        self.latest_usage.clone()
+        self.response.usage.clone()
     }
 
-    fn process(&mut self, frame: &Value) -> Vec<AssistantEvent> {
-        let mut events = Vec::new();
+    /// Append directly into the caller's batch. Price each usage snapshot
+    /// with its own provider, including snapshots followed by a read error.
+    pub(crate) fn append(
+        &mut self,
+        frame: &Value,
+        parse: impl FnOnce(&Value) -> Usage,
+        events: &mut Vec<AssistantEvent>,
+    ) {
+        if self.is_finished() {
+            return;
+        }
+        let response = frame.get("response");
+        self.response.report(frame, response, parse);
         let Some(frame_type) = frame.get("type").and_then(Value::as_str) else {
-            return events;
+            return;
         };
         // Even an unfamiliar progress frame can acknowledge a generation.
         // Keep it out of the event grammar while forbidding replay.
-        if !self.accepted {
-            self.accepted =
-                matches!(
-                    frame_type,
-                    "response.created"
-                        | "response.queued"
-                        | "response.in_progress"
-                ) || frame.get("response").is_some_and(|response| {
-                    response["id"].is_string() || response["usage"].is_object()
-                }) || frame.get("usage").is_some_and(Value::is_object);
-        }
-        // Bind the response before a tool can complete or the lane can
-        // adopt an id for continuation. Progress can carry the first id.
-        if frame_type.starts_with("response.") {
-            let id = frame.get("response").and_then(|r| r.get("id"));
-            let reference = frame.get("response_id");
-            if id.is_some() || reference.is_some() {
-                if let Err(reason) = crate::wire_json::bind_generation(
-                    &mut self.response_id,
-                    id,
-                    reference,
-                ) {
-                    self.emit_error(
-                        reason.to_owned(),
-                        Class::Fatal,
-                        &mut events,
-                    );
-                    return events;
-                }
-                self.accepted |= self.response_id.is_some();
-            }
+        self.response.accepted |= matches!(
+            frame_type,
+            "response.created" | "response.queued" | "response.in_progress"
+        ) || response
+            .is_some_and(|value| value["id"].is_string());
+        // A progress frame can carry the first generation ID.
+        if frame_type.starts_with("response.")
+            && let Err(reason) = self.response.bind(
+                response.and_then(|r| r.get("id")),
+                frame.get("response_id"),
+            )
+        {
+            return self.response.fail(reason, Class::Fatal, events);
         }
         // A frame heiko-ai does not know (`codex.response.metadata`, which can
         // come before `response.created`) is skipped, and does not start
         // the stream: `Start` waits for a frame that carries the
         // response, so it has the response id.
         if !KNOWN_FRAMES.contains(&frame_type) {
-            return events;
+            return;
         }
-        self.step(Step::Frame, &mut events);
+        self.response.start(events);
         let check = match frame_type {
             "response.output_item.added" | "response.output_item.done"
                 if frame["item"]["type"] == "function_call" =>
@@ -346,8 +307,8 @@ impl StreamProcessor {
             _ => Ok(()),
         };
         if let Err(reason) = check {
-            self.emit_error(reason, Class::Fatal, &mut events);
-            return events;
+            self.response.fail(reason, Class::Fatal, events);
+            return;
         }
         if matches!(frame_type, "error" | "response.failed") {
             self.error_status =
@@ -355,35 +316,34 @@ impl StreamProcessor {
         }
         match frame_type {
             "response.output_item.added" => {
-                self.handle_output_item_added(frame, &mut events)
+                self.handle_output_item_added(frame, events)
             }
             "response.reasoning_summary_text.delta"
             | "response.reasoning_text.delta" => {
-                self.handle_thinking_delta(frame, &mut events)
+                self.handle_thinking_delta(frame, events)
             }
             "response.reasoning_summary_part.done" => {
-                self.handle_thinking_part_done(frame, &mut events)
+                self.handle_thinking_part_done(frame, events)
             }
             "response.output_text.delta" | "response.refusal.delta" => {
-                self.handle_text_delta(frame, &mut events)
+                self.handle_text_delta(frame, events)
             }
             "response.function_call_arguments.delta" => {
-                self.handle_tool_call_delta(frame, &mut events)
+                self.handle_tool_call_delta(frame, events)
             }
             "response.function_call_arguments.done" => {
-                self.handle_tool_call_args_done(frame, &mut events)
+                self.handle_tool_call_args_done(frame, events)
             }
             "response.output_item.done" => {
-                self.handle_output_item_done(frame, &mut events)
+                self.handle_output_item_done(frame, events)
             }
             "response.completed" | "response.incomplete" => {
-                self.handle_terminal(frame, &mut events)
+                self.handle_terminal(frame, events)
             }
-            "response.failed" => self.handle_failed(frame, &mut events),
-            "error" => self.handle_error(frame, &mut events),
+            "response.failed" => self.handle_failed(frame, events),
+            "error" => self.handle_error(frame, events),
             _ => {}
         }
-        events
     }
 
     /// The socket closed, or the caller gave up, before a terminal event
@@ -400,27 +360,25 @@ impl StreamProcessor {
         reason: impl Into<String>,
     ) -> Vec<AssistantEvent> {
         let mut events = Vec::new();
-        if !self.phase.is_finished() {
-            self.emit_error(reason, Class::Fatal, &mut events);
-        }
+        self.response.fail(reason, Class::Fatal, &mut events);
         events
     }
 
     /// Whether a terminal event has been produced.
     pub fn is_finished(&self) -> bool {
-        self.phase.is_finished()
+        self.response.finished()
     }
 
     /// The server has identified, billed or begun emitting a generation.
     pub(crate) fn accepted(&self) -> bool {
-        self.accepted || self.next_index > 0
+        self.response.accepted
     }
 
     /// The response id, once known. Reliable after a successful
     /// `response.completed` (for the next turn's continuation); it may
     /// also be set earlier, from `response.created`.
     pub fn response_id(&self) -> Option<&str> {
-        self.response_id.as_deref()
+        self.response.id.as_deref()
     }
 
     /// The raw `code` of the frame that produced the terminal `Error`
@@ -430,44 +388,7 @@ impl StreamProcessor {
     /// `websocket_connection_limit_reached` without parsing
     /// [`AssistantEvent::Error`]'s message.
     pub fn error_code(&self) -> Option<&str> {
-        self.error_code.as_deref()
-    }
-
-    /// Takes `step`, and sends `Start` first when the stream starts
-    /// with it.
-    fn step(&mut self, step: Step, events: &mut Vec<AssistantEvent>) {
-        if !self.phase.take(step) {
-            return;
-        }
-        events.push(AssistantEvent::Start {
-            model: self.model.clone(),
-            response_id: self.response_id.clone(),
-            timestamp: self.timestamp,
-        });
-    }
-
-    fn emit_error(
-        &mut self,
-        message: impl Into<String>,
-        class: Class,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        // A provider error code cannot make already visible work safe to
-        // repeat. Only an explicit rejection before acceptance may retry.
-        let class = if self.accepted() { Class::Fatal } else { class };
-        self.step(Step::Terminal, events);
-        events.push(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: message.into(),
-            usage: self.usage(),
-            class,
-        });
-    }
-
-    fn alloc_index(&mut self) -> usize {
-        let index = self.next_index;
-        self.next_index += 1;
-        index
+        self.response.error_code.as_deref()
     }
 
     /// Opens a slot for `output_index` from an `added`/`done` item, if it
@@ -492,7 +413,7 @@ impl StreamProcessor {
         if matches!(item_type, "reasoning" | "message" | "function_call")
             && !self.slots.is_empty()
         {
-            self.emit_error(
+            self.response.fail(
                 "The response opened an output item while another \
                  was still open",
                 Class::Fatal,
@@ -502,7 +423,7 @@ impl StreamProcessor {
         }
         match item_type {
             "reasoning" => {
-                let index = self.alloc_index();
+                let index = self.response.block();
                 events.push(AssistantEvent::ThinkingStart { index });
                 self.slots.insert(
                     output_index,
@@ -513,12 +434,12 @@ impl StreamProcessor {
                 );
             }
             "message" => {
-                let index = self.alloc_index();
+                let index = self.response.block();
                 events.push(AssistantEvent::TextStart { index });
                 self.slots.insert(output_index, Slot::Text { index });
             }
             "function_call" => {
-                let index = self.alloc_index();
+                let index = self.response.block();
                 let call_id =
                     item.get("call_id").and_then(Value::as_str).unwrap_or("");
                 let item_id = item.get("id").and_then(Value::as_str);
@@ -536,7 +457,6 @@ impl StreamProcessor {
                     id: id.clone(),
                     name: name.clone(),
                 });
-                self.step(Step::ToolCall, events);
                 let initial_args = item
                     .get("arguments")
                     .and_then(Value::as_str)
@@ -785,7 +705,7 @@ impl StreamProcessor {
             .and_then(|d| d.get("reason"))
             .and_then(Value::as_str);
         let incomplete = frame["type"] == "response.incomplete";
-        let tool_call = self.phase.tool_call();
+        let tool_call = self.calls.has_calls();
         let outcome = match status {
             // A block the stream opened and never closed would leave the
             // message unfinished: the response cannot be `Done`.
@@ -841,20 +761,10 @@ impl StreamProcessor {
         };
         match outcome {
             TerminalOutcome::Done(reason) => {
-                self.step(Step::Terminal, events);
-                let reason = if reason == DoneReason::Stop && tool_call {
-                    DoneReason::ToolUse
-                } else {
-                    reason
-                };
-                events.push(AssistantEvent::Done {
-                    reason,
-                    usage: self.usage(),
-                    response_id: self.response_id.clone(),
-                });
+                self.response.done(reason, tool_call, events)
             }
             TerminalOutcome::Error(message) => {
-                self.emit_error(message, Class::Fatal, events);
+                self.response.fail(message, Class::Fatal, events);
             }
         }
     }
@@ -866,7 +776,7 @@ impl StreamProcessor {
     ) {
         let response = frame.get("response");
         let error = response.and_then(|r| r.get("error"));
-        self.error_code = error
+        self.response.error_code = error
             .and_then(|e| e.get("code"))
             .and_then(Value::as_str)
             .map(str::to_owned);
@@ -879,8 +789,8 @@ impl StreamProcessor {
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("no message");
-            if refuses_model(msg, &self.model) {
-                unavailable_model(&self.model)
+            if refuses_model(msg, &self.response.model) {
+                unavailable_model(&self.response.model)
             } else {
                 format!("{code}: {msg}")
             }
@@ -894,11 +804,11 @@ impl StreamProcessor {
             "Unknown error (no error details in response)".to_owned()
         };
         let class = classify(&Failure::Api {
-            code: self.error_code.as_deref(),
+            code: self.response.error_code.as_deref(),
             kind: error.and_then(|e| e.get("type")).and_then(Value::as_str),
             status: None,
         });
-        self.emit_error(message, class, events);
+        self.response.fail(message, class, events);
     }
 
     fn handle_error(
@@ -914,7 +824,7 @@ impl StreamProcessor {
             .unwrap_or(frame);
         let field = |name| details.get(name).and_then(Value::as_str);
         let code = field("code");
-        self.error_code = code.map(str::to_owned);
+        self.response.error_code = code.map(str::to_owned);
         // Direct-route admission words its refusals as `detail`.
         let message = field("message")
             .or_else(|| field("detail"))
@@ -926,12 +836,12 @@ impl StreamProcessor {
             kind: field("type"),
             status: self.error_status,
         });
-        let message = if refuses_model(message, &self.model) {
-            unavailable_model(&self.model)
+        let message = if refuses_model(message, &self.response.model) {
+            unavailable_model(&self.response.model)
         } else {
             format!("Error Code {code_text}: {message}")
         };
-        self.emit_error(message, class, events);
+        self.response.fail(message, class, events);
     }
 }
 
@@ -1018,18 +928,6 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
     }
     serde_json::to_string(&Value::Object(payload))
         .expect("a JSON object always serializes")
-}
-
-/// Never add cumulative snapshots together. An empty placeholder cannot
-/// erase counters already observed on this attempt.
-fn frame_usage(frame: &Value) -> Option<&Value> {
-    let reported =
-        |usage: &&Value| usage.as_object().is_some_and(|m| !m.is_empty());
-    frame
-        .get("response")
-        .and_then(|response| response.get("usage"))
-        .filter(reported)
-        .or_else(|| frame.get("usage").filter(reported))
 }
 
 /// `finalizeResponse`'s usage mapping
