@@ -7,40 +7,18 @@ use std::{
 };
 
 use heiko_agent::tool::RunId;
+pub use heiko_identity::{
+    AgentName,
+    OwnerId,
+    RepoId,
+    RequestId,
+    SessionOrigin,
+};
 use heiko_store::{Entry, Store, TurnUsage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{agents::work::IssueId, services::Services};
-
-/// A repository's own id: given once, when heiko lists it, and kept when
-/// its folder moves. A plugin keys what it keeps for a repository on
-/// it.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(transparent)]
-#[cbor(transparent)]
-pub struct RepoId(#[n(0)] pub String);
-
-impl std::fmt::Display for RepoId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-pub use heiko_identity::{AgentName, OwnerId, RequestId};
 
 /// A repository's role comes from the registration that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,27 +364,6 @@ pub enum Push {
 /// The plugin name under which the host records how each run started
 /// ([`HostEntry`]).
 pub const HOST_RECORD: &str = "heiko-host";
-
-/// Established before a session takes input and immutable afterwards.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SessionOrigin {
-    pub owner: OwnerId,
-    pub checkout: Option<RepoId>,
-}
-
-impl SessionOrigin {
-    /// Only the agent's conversation can accept its automatic wakeups.
-    pub fn inbox(&self) -> Option<crate::agents::AgentId> {
-        match self {
-            Self {
-                owner: OwnerId::Agent(agent),
-                checkout: None,
-            } => Some(*agent),
-            _ => None,
-        }
-    }
-}
 
 /// The actual model, limits and location used together for a turn.
 #[derive(

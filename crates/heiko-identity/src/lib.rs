@@ -44,6 +44,52 @@ impl std::fmt::Display for RequestId {
     }
 }
 
+/// The stable key assigned when a repository enters Heiko's catalog.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct RepoId(#[n(0)] pub String);
+
+impl std::fmt::Display for RepoId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Established before a session takes input and immutable afterwards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionOrigin {
+    pub owner: OwnerId,
+    pub checkout: Option<RepoId>,
+}
+
+impl SessionOrigin {
+    /// Only the agent's conversation can accept its automatic wakeups.
+    pub fn inbox(&self) -> Option<AgentId> {
+        match self {
+            Self {
+                owner: OwnerId::Agent(agent),
+                checkout: None,
+            } => Some(*agent),
+            _ => None,
+        }
+    }
+}
+
 /// A local tracker, its files and preferences belong to the person
 /// or to one registered agent. Labels and checkout paths carry no
 /// authority. JSON keys, stored records and phone messages all use
