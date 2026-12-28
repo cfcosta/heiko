@@ -51,8 +51,6 @@ pub(super) fn linked_runs(
         .chain(origin.map(|id| (id, "created in")))
 }
 
-pub(super) const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
-
 pub(super) fn reason_key(plugin: &str, target: &IssueTarget) -> String {
     format!(
         "heiko-issue-triage:reason:{plugin}:{}:{}",

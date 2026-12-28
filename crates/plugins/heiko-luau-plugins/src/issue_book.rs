@@ -7,7 +7,10 @@ pub(crate) fn parse(issues: &Value) -> Option<(IssueBook, Value)> {
     let mut table = issues.as_object()?.clone();
     let views = table.remove("views").unwrap_or_default();
     // An empty Luau table reads as no list.
-    as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
+    as_lists(
+        &mut table,
+        &["columns", "issues", "moves", "filters", "priorities"],
+    );
     for issue in table.get_mut("issues")?.as_array_mut()? {
         as_lists(
             issue.as_object_mut()?,

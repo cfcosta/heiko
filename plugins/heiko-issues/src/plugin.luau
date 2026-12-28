@@ -332,7 +332,7 @@ local function string_list(desc)
 	return { type = "array", items = { type = "string" }, description = desc }
 end
 
-local PRIORITY = { type = "string", enum = { "P0", "P1", "P2", "P3", "P4" }, description = "P0 drop everything, to P4 some day; P2 by default." }
+local PRIORITY = { type = "string", enum = issues.PRIORITIES, description = "P0 drop everything, to P4 some day; P2 by default." }
 local TYPE = { type = "string", enum = { "bug", "feature", "task", "epic", "chore" } }
 local ID = { type = "string", description = "The issue's id, such as is-4e1b." }
 

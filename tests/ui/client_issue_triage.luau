@@ -47,18 +47,18 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Priority change emits exact edit action.
 			app:take_events()
-			click_button(app, "Priority P0", min_x)
+			click_button(app, "Priority P4", min_x)
 			local prio_ev, prio_act = find_plugin_act(app:take_events(), "edit")
-			assert(prio_ev ~= nil and prio_act ~= nil, "Priority P0 emits heiko-issues edit action")
+			assert(prio_ev ~= nil and prio_act ~= nil, "Priority P4 emits heiko-issues edit action")
 			t.equal(prio_act.args.issue, "is-7a20")
-			t.equal(prio_act.args.priority, "P0")
+			t.equal(prio_act.args.priority, "P4")
 			app:host_update({
 				PluginActionFinished = {
 					plugin = prio_ev.plugin,
 					request = prio_ev.request,
 				},
 			})
-			app:assert_text("Priority P0 applied.")
+			app:assert_text("Priority P4 applied.")
 
 			-- Manual move to Ready emits exact triage action.
 			app:take_events()

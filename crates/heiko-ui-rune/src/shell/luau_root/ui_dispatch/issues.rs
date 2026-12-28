@@ -23,7 +23,7 @@ use super::super::{
     canonical_digest as digest,
     display_capped as display,
     plugin_helpers::plugin_input_text,
-    tracker::{PRIORITIES, linked_runs, moves, proposals, reason_key, tracker},
+    tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
 use crate::{RuneShellState, plugins::dispatch_tracked_plugin_action};
 
@@ -350,13 +350,12 @@ fn apply_triage_set_priority(
     target: &IssueTarget,
     priority: &str,
 ) {
-    if !PRIORITIES.contains(&priority) {
-        return;
-    }
     let Some((plugin, book, head)) = resolve_live_issue(state, target) else {
         return;
     };
-    if display(&head.priority, 32) == priority {
+    if head.priority == priority
+        || !book.priorities.iter().any(|value| value == priority)
+    {
         return;
     }
     let Some(edit_action) = book.edit.as_deref().filter(|a| !a.is_empty())

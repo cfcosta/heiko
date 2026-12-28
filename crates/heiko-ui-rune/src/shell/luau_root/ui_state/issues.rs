@@ -35,14 +35,7 @@ use super::{
     super::{
         canonical_digest as digest,
         display_capped as display,
-        tracker::{
-            PRIORITIES,
-            linked_runs,
-            moves,
-            proposals,
-            reason_key,
-            tracker,
-        },
+        tracker::{linked_runs, moves, proposals, reason_key, tracker},
     },
     insert_view,
 };
@@ -412,7 +405,6 @@ fn capture_issue_detail(
     let priority = found_issue
         .map(|i| display(&i.priority, 32))
         .unwrap_or_default();
-    let show_priority_pill = !priority.is_empty() && found_book.is_none();
     let tags: Vec<String> = found_issue
         .map(|i| {
             i.tags
@@ -562,7 +554,6 @@ fn capture_issue_detail(
         edit_description,
         column,
         priority,
-        show_priority_pill,
         tags,
         runs,
         waits_on,
@@ -617,7 +608,7 @@ fn capture_issue_triage(
             .edit
             .as_ref()
             .is_some_and(|action| !action.is_empty()),
-        priorities: PRIORITIES,
+        priorities: book.priorities.clone(),
         moves,
         reason_input,
         proposals: proposals(plugin, owner, book, Some(issue_id))

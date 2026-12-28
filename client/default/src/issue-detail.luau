@@ -68,10 +68,6 @@ local function render(
 	if kit.non_empty(detail.column) then
 		table.insert(meta_items, ui.badge(detail.column, false))
 	end
-	if detail.show_priority_pill and kit.non_empty(detail.priority) then
-		table.insert(meta_items, ui.badge(detail.priority, false))
-	end
-
 	local action_items: { heiko.Piece } = {}
 	if detail.can_edit and not detail.editing then
 		table.insert(

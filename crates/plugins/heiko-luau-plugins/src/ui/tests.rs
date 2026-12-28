@@ -704,6 +704,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                           "args": { "move": "m1" } } },
         ],
         "filters": {},
+        "priorities": ["Now", "Later"],
         "views": [
             { "label": "Graph", "page": "graph", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "depth": "2" } },
             { "label": "Beads", "page": "beads" },
@@ -783,6 +784,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                 refuse: answer("Keep", "refuse_move"),
             }],
             filters: Vec::<IssueFilter>::new(),
+            priorities: vec!["Now".into(), "Later".into()],
             views: vec![
                 IssueView {
                     label: "Graph".into(),

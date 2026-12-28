@@ -93,7 +93,6 @@ pub struct IssueDetailState {
     pub edit_description: String,
     pub column: String,
     pub priority: String,
-    pub show_priority_pill: bool,
     pub tags: Vec<String>,
     pub runs: Vec<IssueRunLink>,
     pub waits_on: Vec<IssueDepLink>,
@@ -129,7 +128,7 @@ pub struct IssueTriageState {
     pub target: IssueTarget,
     pub priority: String,
     pub can_edit_priority: bool,
-    pub priorities: &'static [&'static str],
+    pub priorities: Vec<String>,
     pub moves: Vec<IssueTriageMove>,
     pub proposals: Vec<IssueTriageProposal>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -105,6 +105,7 @@ fn book() -> Value {
             ],
         }],
         "edit": "edit",
+        "priorities": ["P0", "P1", "P2", "P3", "P4"],
     })
 }
 
@@ -376,15 +377,16 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
         // The priority it has already is a badge, not a button.
         assert!(button_by_label(&runner, "Priority P2").is_none());
 
-        click_label(&mut runner, "Priority P0");
-        assert_eq!(
-            acted(&mut runner),
-            vec![(
-                "edit".to_owned(),
-                json!({ "issue": "is-1", "priority": "P0" })
-            )]
-        );
-
+        for priority in ["P0", "P4"] {
+            click_label(&mut runner, &format!("Priority {priority}"));
+            assert_eq!(
+                acted(&mut runner),
+                [(
+                    "edit".to_owned(),
+                    json!({"issue":"is-1","priority":priority})
+                )]
+            );
+        }
         click_label(&mut runner, "Close");
         assert_eq!(
             acted(&mut runner),

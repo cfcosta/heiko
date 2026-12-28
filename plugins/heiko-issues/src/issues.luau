@@ -1,4 +1,4 @@
--- A project's issues in the plugin's store (ADR 0048, ADR 0075), and
+-- One owner's issues in the plugin's store (ADR 0048, ADR 0075), and
 -- every change the tools, the hooks and the person make to them. Each
 -- issue is one key, `issue/<id>`, its links and its runs with it, so a
 -- change is one write; an id once used is kept under `retired/<id>` when
@@ -29,6 +29,7 @@ local MOVE = "move/"
 -- How long a title may be, in characters: one the person saved for
 -- later, cut from what they wrote, or one a run's agent wrote.
 issues.TITLE = 80
+issues.PRIORITIES = { "P0", "P1", "P2", "P3", "P4" }
 
 -- Every issue, by id.
 function issues.all(store)
@@ -94,7 +95,7 @@ function issues.priority(value)
 		return nil
 	end
 	local n = tonumber(value) or tonumber(string.match(tostring(value), "^[Pp](%d)$"))
-	if n == nil or n ~= math.floor(n) or n < 0 or n > 4 then
+	if n == nil or n ~= math.floor(n) or n < 0 or n >= #issues.PRIORITIES then
 		fail("a priority is P0 (drop everything) to P4 (some day), not " .. tostring(value))
 	end
 	return n
@@ -1035,6 +1036,7 @@ function issues.book(store, now)
 		views = array({
 			{ label = "Graph", page = "board", params = { view = "graph" } },
 		}),
+		priorities = issues.PRIORITIES,
 		save = "save",
 		edit = "edit",
 		link_github = "link_github",

@@ -443,8 +443,8 @@ pub struct IssueBook {
     #[n(4)]
     #[serde(default)]
     pub views: Vec<IssueView>,
-    /// The plugin's action that makes an issue with no run ("Save for
-    /// later"), called with `{ text }`.
+    /// Create a local issue from composer prose (`{ text }`) or the
+    /// editor's explicit `{ title, description }` fields.
     #[n(5)]
     #[serde(default)]
     pub save: Option<String>,
@@ -459,6 +459,10 @@ pub struct IssueBook {
     #[n(7)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<String>,
+    /// The priority choices supported by the edit action, in display order.
+    #[n(8)]
+    #[serde(default)]
+    pub priorities: Vec<String>,
 }
 
 impl IssueBook {
