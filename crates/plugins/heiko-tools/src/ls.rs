@@ -8,7 +8,7 @@ use std::{collections::HashSet, path::Path, time::UNIX_EPOCH};
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,6 @@ use crate::{
     blocking,
     details::{Entry, EntryKind, Listing},
     path::{Root, gitignore_walk},
-    schema_of,
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
 
@@ -38,22 +37,20 @@ pub struct LsArgs {
     pub limit: Option<u32>,
 }
 
-/// Lists a directory's contents (`docs/reference/tools.md`, "ls").
-pub struct Ls {
+struct LsTool {
     root: Root,
-    parameters: Value,
-    output_schema: Value,
 }
+
+/// Lists a directory's contents (`docs/reference/tools.md`, "ls").
+pub struct Ls(TypedAdapter<LsTool>);
 
 impl Ls {
     pub fn new(root: Root) -> Self {
-        Self {
-            root,
-            parameters: schema_of::<LsArgs>(),
-            output_schema: ls_output_schema(),
-        }
+        Self(typed(LsTool { root }))
     }
 }
+
+crate::delegate_agent_tool!(Ls, 0);
 
 /// The machine-readable result, independent of the text shown to the model.
 #[derive(Debug, Serialize)]
@@ -98,26 +95,18 @@ fn ls_output_schema() -> Value {
 }
 
 #[async_trait]
-impl AgentTool for Ls {
-    fn name(&self) -> &str {
-        "ls"
-    }
+impl TypedTool for LsTool {
+    type Args = LsArgs;
+    const NAME: &'static str = "ls";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
-    fn description(&self) -> &str {
-        DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(ls_output_schema())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: LsArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let (text, listing, structured) =

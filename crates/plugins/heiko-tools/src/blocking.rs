@@ -4,25 +4,21 @@
 use std::path::PathBuf;
 
 use heiko_agent::{error::ToolError, tool::ToolCtx};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{ABORTED, path::Root};
 
-/// Reads a call's arguments and runs `run` with them over `root`, off
-/// the async threads.
+/// Runs `run` with parsed `args` over `root`, off the async threads.
 pub(crate) async fn run<A, R>(
     root: &Root,
-    args: Value,
+    args: A,
     ctx: &ToolCtx,
     run: fn(&Root, A, &CancellationToken) -> Result<R, ToolError>,
 ) -> Result<R, ToolError>
 where
-    A: DeserializeOwned + Send + 'static,
+    A: Send + 'static,
     R: Send + 'static,
 {
-    let args: A = serde_json::from_value(args)?;
     let root = root.clone();
     let cancel = ctx.cancel.clone();
     tokio::task::spawn_blocking(move || run(&root, args, &cancel)).await?

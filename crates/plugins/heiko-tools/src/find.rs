@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use globset::{GlobBuilder, GlobMatcher};
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,44 +70,34 @@ struct FindResult {
     output: FindOutput,
 }
 
-/// Finds files by glob pattern (`docs/reference/tools.md`, "find").
-pub struct Find {
+struct FindTool {
     root: Root,
-    parameters_schema: Value,
-    output_schema: Value,
 }
+
+/// Finds files by glob pattern (`docs/reference/tools.md`, "find").
+pub struct Find(TypedAdapter<FindTool>);
 
 impl Find {
     pub fn new(root: Root) -> Self {
-        Self {
-            root,
-            parameters_schema: schema_of::<FindArgs>(),
-            output_schema: schema_of::<FindOutput>(),
-        }
+        Self(typed(FindTool { root }))
     }
 }
 
+crate::delegate_agent_tool!(Find, 0);
+
 #[async_trait]
-impl AgentTool for Find {
-    fn name(&self) -> &str {
-        "find"
-    }
+impl TypedTool for FindTool {
+    type Args = FindArgs;
+    const NAME: &'static str = "find";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
-    fn description(&self) -> &str {
-        DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters_schema
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(schema_of::<FindOutput>())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: FindArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let result = blocking::run(&self.root, args, &ctx, run).await?;

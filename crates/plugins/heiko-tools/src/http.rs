@@ -5,12 +5,12 @@
 //! in `heiko-net`; this module re-exports them and provides the [`Http`]
 //! [`AgentTool`] wrapper with artifact publication for oversized bodies.
 
-use std::io::Cursor;
+use std::{collections::BTreeMap, io::Cursor};
 
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, Exposure, ToolCtx, ToolOutput},
+    tool::{Exposure, ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_artifacts::Bytes;
 pub use heiko_net::http::{
@@ -34,119 +34,127 @@ pub use heiko_net::http::{
     stream_headers,
 };
 use heiko_net::secrets::{Scrub, SecretStore};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::artifact_grant::publish_artifact;
 
-/// The `http` tool: one request, from a script.
-pub struct Http {
+const _: () = assert!(MAX_TIMEOUT.as_secs() == 60);
+
+const DESCRIPTION: &str = "Send one HTTP request and get { status, headers, body, json, artifact, truncated } back. \
+ Headers and the body name secrets from heiko's secret store with http.secret(name, prefix?); \
+ their values go in as the request leaves and are scrubbed from what comes back. \
+ Redirects are not followed. A body over 64 KiB is an artifact, read with artifact_read.";
+
+/// A secret marker `{ "$secret": name, "prefix"?: text }` in a header value.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SecretMarkerArg {
+    #[serde(rename = "$secret")]
+    secret: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prefix: Option<String>,
+}
+
+/// A header value: either a literal string or a secret marker.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+enum HeaderValueArg {
+    Text(String),
+    Secret(SecretMarkerArg),
+}
+
+/// Arguments of the `http` tool.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HttpArgs {
+    /// GET when left out; also HEAD, POST, PUT, PATCH, DELETE, OPTIONS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// An http or https URL.
+    pub url: String,
+    /// Each a string, or a secret: http.secret(name, prefix?).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    headers: Option<BTreeMap<String, HeaderValueArg>>,
+    /// A string as it is, a secret, or any JSON value, sent as application/json.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Value>,
+    /// Seconds; 30 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0, "maximum" = 60))]
+    pub timeout: Option<f64>,
+}
+
+#[derive(Clone)]
+struct HttpTool {
     store: SecretStore,
     client: reqwest::Client,
     artifacts: Option<Bytes>,
-    parameters: Value,
-    output: Value,
+}
+
+/// The `http` tool: one request, from a script.
+pub struct Http {
+    tool: HttpTool,
+    adapter: TypedAdapter<HttpTool>,
 }
 
 impl std::fmt::Debug for Http {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Http")
-            .field("store", &self.store)
-            .field("artifacts", &self.artifacts.is_some())
+            .field("store", &self.tool.store)
+            .field("artifacts", &self.tool.artifacts.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl Http {
     pub fn new(store: SecretStore) -> Self {
-        let text_or_secret = json!({
-            "anyOf": [
-                {"type": "string"},
-                {
-                    "type": "object",
-                    "required": [SECRET_KEY],
-                    "properties": {
-                        SECRET_KEY: {"type": "string"},
-                        "prefix": {"type": "string"}
-                    },
-                    "additionalProperties": false
-                }
-            ]
-        });
-        Self {
+        let tool = HttpTool {
             store,
             client: client(),
             artifacts: None,
-            parameters: json!({
-                "type": "object",
-                "required": ["url"],
-                "additionalProperties": false,
-                "properties": {
-                    "method": {"type": "string", "description": "GET when left out; also HEAD, POST, PUT, PATCH, DELETE, OPTIONS."},
-                    "url": {"type": "string", "description": "An http or https URL."},
-                    "headers": {
-                        "type": "object",
-                        "additionalProperties": text_or_secret,
-                        "description": "Each a string, or a secret: http.secret(name, prefix?)."
-                    },
-                    "body": {
-                        "description": "A string as it is, a secret, or any JSON value, sent as application/json."
-                    },
-                    "timeout": {
-                        "type": "number",
-                        "exclusiveMinimum": 0,
-                        "maximum": MAX_TIMEOUT.as_secs(),
-                        "description": "Seconds; 30 when left out."
-                    }
-                }
-            }),
-            output: json!({
-                "type": "object",
-                "required": ["status", "headers", "body", "json", "artifact", "truncated"],
-                "properties": {
-                    "status": {"type": "integer"},
-                    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
-                    "body": {"type": ["string", "null"]},
-                    "json": {},
-                    "artifact": {
-                        "type": ["object", "null"],
-                        "properties": {
-                            "id": {"type": "string"},
-                            "digest": {"type": "string"},
-                            "size_bytes": {"type": "integer"}
-                        }
-                    },
-                    "truncated": {"type": "boolean"}
-                }
-            }),
-        }
+        };
+        let adapter = typed(tool.clone());
+        Self { tool, adapter }
     }
 
     /// Bodies longer than [`INLINE_BODY_BYTES`] become artifacts here.
     pub fn with_artifacts(mut self, bytes: Bytes) -> Self {
-        self.artifacts = Some(bytes);
+        self.tool.artifacts = Some(bytes);
+        self.adapter = typed(self.tool.clone());
         self
     }
 }
 
+crate::delegate_agent_tool!(Http, adapter);
+
 #[async_trait]
-impl AgentTool for Http {
-    fn name(&self) -> &str {
-        "http"
-    }
+impl TypedTool for HttpTool {
+    type Args = HttpArgs;
+    const NAME: &'static str = "http";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
-    fn description(&self) -> &str {
-        "Send one HTTP request and get { status, headers, body, json, artifact, truncated } back. \
-         Headers and the body name secrets from heiko's secret store with http.secret(name, prefix?); \
-         their values go in as the request leaves and are scrubbed from what comes back. \
-         Redirects are not followed. A body over 64 KiB is an artifact, read with artifact_read."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output)
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "required": ["status", "headers", "body", "json", "artifact", "truncated"],
+            "properties": {
+                "status": {"type": "integer"},
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                "body": {"type": ["string", "null"]},
+                "json": {},
+                "artifact": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "digest": {"type": "string"},
+                        "size_bytes": {"type": "integer"}
+                    }
+                },
+                "truncated": {"type": "boolean"}
+            }
+        }))
     }
 
     fn exposure(&self) -> Exposure {
@@ -155,10 +163,11 @@ impl AgentTool for Http {
 
     async fn call(
         &self,
-        args: Value,
+        args: HttpArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let request = Request::parse(&args).map_err(ToolError::from)?;
+        let raw = serde_json::to_value(&args)?;
+        let request = Request::parse(&raw).map_err(ToolError::from)?;
         let secrets = self.store.read().await.map_err(|error| {
             ToolError::from(format!("heiko's secret store: {error}"))
         })?;

@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, Exposure, ToolCtx, ToolOutput},
+    tool::{Exposure, ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_artifacts::{Bytes, DEFAULT_RANGE_BYTES, Encoding};
 use schemars::JsonSchema;
@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{ABORTED, artifact_grant::fold_grants};
+
+const DESCRIPTION: &str = "Read a granted artifact by ID and byte range. UTF-8 pages end at codepoint boundaries; use base64 for binary bytes.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -38,59 +40,52 @@ impl From<ReadEncoding> for Encoding {
     }
 }
 
-pub struct ArtifactRead {
+struct ArtifactReadTool {
     bytes: Option<Bytes>,
-    parameters: Value,
-    output: Value,
 }
+
+pub struct ArtifactRead(TypedAdapter<ArtifactReadTool>);
 
 impl ArtifactRead {
     pub fn new(bytes: Option<Bytes>) -> Self {
-        Self {
-            bytes,
-            parameters: crate::schema_of::<Args>(),
-            output: json!({
-                "type": "object",
-                "required": ["id", "offset", "next_offset", "size_bytes", "encoding", "data", "eof", "complete"],
-                "properties": {
-                    "id": {"type": "string"},
-                    "offset": {"type": "integer"},
-                    "next_offset": {"type": ["integer", "null"]},
-                    "size_bytes": {"type": "integer"},
-                    "encoding": {"enum": ["utf8", "base64"]},
-                    "data": {"type": "string"},
-                    "eof": {"type": "boolean"},
-                    "complete": {"type": "boolean"}
-                }
-            }),
-        }
+        Self(typed(ArtifactReadTool { bytes }))
     }
 }
 
+crate::delegate_agent_tool!(ArtifactRead, 0);
+
 #[async_trait]
-impl AgentTool for ArtifactRead {
-    fn name(&self) -> &str {
-        "artifact_read"
+impl TypedTool for ArtifactReadTool {
+    type Args = Args;
+    const NAME: &'static str = "artifact_read";
+    const DESCRIPTION: &'static str = DESCRIPTION;
+
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "required": ["id", "offset", "next_offset", "size_bytes", "encoding", "data", "eof", "complete"],
+            "properties": {
+                "id": {"type": "string"},
+                "offset": {"type": "integer"},
+                "next_offset": {"type": ["integer", "null"]},
+                "size_bytes": {"type": "integer"},
+                "encoding": {"enum": ["utf8", "base64"]},
+                "data": {"type": "string"},
+                "eof": {"type": "boolean"},
+                "complete": {"type": "boolean"}
+            }
+        }))
     }
-    fn description(&self) -> &str {
-        "Read a granted artifact by ID and byte range. UTF-8 pages end at codepoint boundaries; use base64 for binary bytes."
-    }
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output)
-    }
+
     fn exposure(&self) -> Exposure {
         Exposure::Nested
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: Args,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: Args = serde_json::from_value(args)?;
         if ctx.cancel.is_cancelled() {
             return Err(ABORTED.into());
         }

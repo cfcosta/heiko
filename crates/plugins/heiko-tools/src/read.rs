@@ -20,7 +20,7 @@ use std::{
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_ai::message::{ImageContent, InputBlock};
 use heiko_artifacts::Bytes;
@@ -138,36 +138,59 @@ async fn publish_read_artifact(
     .await
 }
 
-/// The `read` tool.
+const _: () = assert!(MAX_LINES == 2000 && MAX_BYTES == 50 * 1024);
+
+const DESCRIPTION: &str = "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.";
+
 #[derive(Debug, Clone)]
-pub struct Read {
+struct ReadTool {
     root: Root,
     artifacts: Option<Bytes>,
-    parameters: Value,
-    output_schema: Value,
-    description: String,
+}
+
+/// The `read` tool.
+pub struct Read {
+    tool: ReadTool,
+    adapter: TypedAdapter<ReadTool>,
+}
+
+impl std::fmt::Debug for Read {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Read")
+            .field("root", &self.tool.root)
+            .field("artifacts", &self.tool.artifacts)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Clone for Read {
+    fn clone(&self) -> Self {
+        Self::from_tool(self.tool.clone())
+    }
 }
 
 impl Read {
+    fn from_tool(tool: ReadTool) -> Self {
+        let adapter = typed(tool.clone());
+        Self { tool, adapter }
+    }
+
     pub fn new(root: Root) -> Self {
-        Self {
+        Self::from_tool(ReadTool {
             root,
             artifacts: None,
-            parameters: crate::schema_of::<Args>(),
-            output_schema: output_schema(),
-            description: format!(
-                "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to {MAX_LINES} lines or {}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
-                MAX_BYTES / 1024
-            ),
-        }
+        })
     }
 
     /// Enable immutable full-file artifacts for reads made in a run.
     pub fn with_artifacts(mut self, bytes: Bytes) -> Self {
-        self.artifacts = Some(bytes);
+        self.tool.artifacts = Some(bytes);
+        self.adapter = typed(self.tool.clone());
         self
     }
 }
+
+crate::delegate_agent_tool!(Read, adapter);
 
 struct DisplayedFile {
     output: ToolOutput,
@@ -185,29 +208,20 @@ impl Drop for CancelOnDrop {
 }
 
 #[async_trait]
-impl AgentTool for Read {
-    fn name(&self) -> &str {
-        "read"
-    }
+impl TypedTool for ReadTool {
+    type Args = Args;
+    const NAME: &'static str = "read";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
-    fn description(&self) -> &str {
-        &self.description
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(output_schema())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: Args,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: Args = serde_json::from_value(args)?;
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::from(ABORTED));
         }

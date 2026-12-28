@@ -33,7 +33,7 @@ use grep_searcher::{
 };
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use ignore::{
     WalkState,
@@ -83,45 +83,35 @@ pub struct GrepArgs {
     pub limit: Option<u32>,
 }
 
+struct GrepTool {
+    root: Root,
+}
+
 /// Searches file contents for a pattern (`docs/reference/tools.md`,
 /// "grep").
-pub struct Grep {
-    root: Root,
-    schema: Value,
-    output_schema: Value,
-}
+pub struct Grep(TypedAdapter<GrepTool>);
 
 impl Grep {
     pub fn new(root: Root) -> Self {
-        Self {
-            root,
-            schema: schema_of::<GrepArgs>(),
-            output_schema: schema_of::<GrepOutput>(),
-        }
+        Self(typed(GrepTool { root }))
     }
 }
 
+crate::delegate_agent_tool!(Grep, 0);
+
 #[async_trait]
-impl AgentTool for Grep {
-    fn name(&self) -> &str {
-        "grep"
-    }
+impl TypedTool for GrepTool {
+    type Args = GrepArgs;
+    const NAME: &'static str = "grep";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
-    fn description(&self) -> &str {
-        DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(schema_of::<GrepOutput>())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: GrepArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let result = blocking::run(&self.root, args, &ctx, run).await?;

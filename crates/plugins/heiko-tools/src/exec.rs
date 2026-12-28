@@ -48,7 +48,7 @@ use base64::Engine as _;
 use heiko_agent::{
     error::ToolError,
     launch::{Launch, Launcher},
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_terminal_pty::Command;
 use schemars::JsonSchema;
@@ -157,12 +157,9 @@ pub struct WriteArgs {
     pub yield_time_ms: Option<u64>,
 }
 
-/// The `exec_command` tool. Runs `cmd` with the default shell search
-/// order as `-c <cmd>`, in the tool's root directory.
-pub struct ExecCommand {
+#[derive(Clone)]
+struct ExecCommandTool {
     root: Root,
-    parameters: Value,
-    output_schema: Value,
     /// What commands start through, when the host gives one: the
     /// repository's environment (`docs/reference/environment.md`).
     launcher: Option<Arc<dyn Launcher>>,
@@ -171,32 +168,7 @@ pub struct ExecCommand {
     notifier: Option<Notifier>,
 }
 
-impl ExecCommand {
-    pub fn new(root: Root, processes: Processes) -> Self {
-        Self {
-            root,
-            parameters: crate::schema_of::<ExecArgs>(),
-            output_schema: output_schema(),
-            launcher: None,
-            processes,
-            notifier: None,
-        }
-    }
-
-    /// Tells `notifier` when a process started with `notify` ends
-    /// unreported.
-    pub fn with_notifier(mut self, notifier: Notifier) -> Self {
-        self.notifier = Some(notifier);
-        self
-    }
-
-    /// Starts commands through `launcher`, which may hold the first one
-    /// back while the environment loads.
-    pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
-        self.launcher = Some(launcher);
-        self
-    }
-
+impl ExecCommandTool {
     /// The shell to run, per [`choose_shell`].
     async fn resolve_shell_async(&self) -> PathBuf {
         let bin_bash =
@@ -222,30 +194,59 @@ impl ExecCommand {
     }
 }
 
+/// The `exec_command` tool. Runs `cmd` with the default shell search
+/// order as `-c <cmd>`, in the tool's root directory.
+pub struct ExecCommand {
+    tool: ExecCommandTool,
+    adapter: TypedAdapter<ExecCommandTool>,
+}
+
+impl ExecCommand {
+    pub fn new(root: Root, processes: Processes) -> Self {
+        let tool = ExecCommandTool {
+            root,
+            launcher: None,
+            processes,
+            notifier: None,
+        };
+        let adapter = typed(tool.clone());
+        Self { tool, adapter }
+    }
+
+    /// Tells `notifier` when a process started with `notify` ends
+    /// unreported.
+    pub fn with_notifier(mut self, notifier: Notifier) -> Self {
+        self.tool.notifier = Some(notifier);
+        self.adapter = typed(self.tool.clone());
+        self
+    }
+
+    /// Starts commands through `launcher`, which may hold the first one
+    /// back while the environment loads.
+    pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
+        self.tool.launcher = Some(launcher);
+        self.adapter = typed(self.tool.clone());
+        self
+    }
+}
+
+crate::delegate_agent_tool!(ExecCommand, adapter);
+
 #[async_trait]
-impl AgentTool for ExecCommand {
-    fn name(&self) -> &str {
-        "exec_command"
-    }
+impl TypedTool for ExecCommandTool {
+    type Args = ExecArgs;
+    const NAME: &'static str = "exec_command";
+    const DESCRIPTION: &'static str = EXEC_DESCRIPTION;
 
-    fn description(&self) -> &str {
-        EXEC_DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(output_schema())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: ExecArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: ExecArgs = serde_json::from_value(args)?;
         if ctx.cancel.is_cancelled() {
             return Err(aborted());
         }
@@ -314,48 +315,37 @@ impl AgentTool for ExecCommand {
     }
 }
 
+struct WriteStdinTool {
+    processes: Processes,
+}
+
 /// The `write_stdin` tool, on the same [`Processes`] as
 /// [`ExecCommand`].
-pub struct WriteStdin {
-    processes: Processes,
-    parameters: Value,
-    output_schema: Value,
-}
+pub struct WriteStdin(TypedAdapter<WriteStdinTool>);
 
 impl WriteStdin {
     pub fn new(processes: Processes) -> Self {
-        Self {
-            processes,
-            parameters: crate::schema_of::<WriteArgs>(),
-            output_schema: output_schema(),
-        }
+        Self(typed(WriteStdinTool { processes }))
     }
 }
 
+crate::delegate_agent_tool!(WriteStdin, 0);
+
 #[async_trait]
-impl AgentTool for WriteStdin {
-    fn name(&self) -> &str {
-        "write_stdin"
-    }
+impl TypedTool for WriteStdinTool {
+    type Args = WriteArgs;
+    const NAME: &'static str = "write_stdin";
+    const DESCRIPTION: &'static str = WRITE_DESCRIPTION;
 
-    fn description(&self) -> &str {
-        WRITE_DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
+    fn output_schema(&self) -> Option<Value> {
+        Some(output_schema())
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: WriteArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: WriteArgs = serde_json::from_value(args)?;
         let Some(process) = self.processes.get(args.process_id) else {
             return Err(format!(
                 "No process {}: it ended and was reported, or was never \

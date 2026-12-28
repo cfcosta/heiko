@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{Exposure, ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_ai::message::{InputBlock, TextContent};
 use schemars::JsonSchema;
@@ -24,38 +24,32 @@ pub struct WriteArgs {
     pub content: String,
 }
 
+struct WriteTool {
+    root: Root,
+}
+
 /// The `write` tool: create or overwrite a file, under the per-path
 /// lock shared with `edit`.
-pub struct Write {
-    root: Root,
-    parameters: Value,
-}
+pub struct Write(TypedAdapter<WriteTool>);
 
 impl Write {
     pub fn new(root: Root) -> Self {
-        let parameters = crate::schema_of::<WriteArgs>();
-        Self { root, parameters }
+        Self(typed(WriteTool { root }))
     }
 }
 
+crate::delegate_agent_tool!(Write, 0);
+
 #[async_trait]
-impl AgentTool for Write {
-    fn name(&self) -> &str {
-        "write"
-    }
-
-    fn description(&self) -> &str {
-        DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
+impl TypedTool for WriteTool {
+    type Args = WriteArgs;
+    const NAME: &'static str = "write";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
     /// Declared directly to the model and blocked inside scripts so file
     /// contents never pass through double Luau + JSON string escaping.
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::ModelOnly
+    fn exposure(&self) -> Exposure {
+        Exposure::ModelOnly
     }
 
     /// The file it changes, as its path resolves: calls on one file run
@@ -66,10 +60,9 @@ impl AgentTool for Write {
 
     async fn call(
         &self,
-        args: Value,
+        args: WriteArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: WriteArgs = serde_json::from_value(args)?;
         let resolved = self.root.resolve_checked_async(&args.path).await?;
         let _guard = lock::lock(&resolved).await;
 

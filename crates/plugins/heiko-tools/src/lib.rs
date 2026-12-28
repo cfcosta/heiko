@@ -63,6 +63,68 @@ pub(crate) fn schema_of<T: schemars::JsonSchema>() -> serde_json::Value {
         .expect("a generated schema is valid JSON")
 }
 
+/// Delegates [`heiko_agent::tool::AgentTool`] from a public tool wrapper to
+/// its inner [`heiko_agent::tool::TypedAdapter`].
+#[cfg(feature = "host")]
+macro_rules! delegate_agent_tool {
+    ($wrapper:ty, $field:tt) => {
+        #[async_trait::async_trait]
+        impl heiko_agent::tool::AgentTool for $wrapper {
+            fn name(&self) -> &str {
+                self.$field.name()
+            }
+
+            fn description(&self) -> &str {
+                self.$field.description()
+            }
+
+            fn parameters(&self) -> &serde_json::Value {
+                self.$field.parameters()
+            }
+
+            fn execution_mode(&self) -> heiko_agent::tool::ExecutionMode {
+                self.$field.execution_mode()
+            }
+
+            fn exposure(&self) -> heiko_agent::tool::Exposure {
+                self.$field.exposure()
+            }
+
+            fn output_schema(&self) -> Option<&serde_json::Value> {
+                self.$field.output_schema()
+            }
+
+            fn prepare_arguments(
+                &self,
+                raw: serde_json::Value,
+            ) -> serde_json::Value {
+                self.$field.prepare_arguments(raw)
+            }
+
+            fn mutates(
+                &self,
+                args: &serde_json::Value,
+            ) -> Option<std::path::PathBuf> {
+                self.$field.mutates(args)
+            }
+
+            async fn call(
+                &self,
+                args: serde_json::Value,
+                ctx: heiko_agent::tool::ToolCtx,
+            ) -> Result<
+                heiko_agent::tool::ToolOutput,
+                heiko_agent::error::ToolError,
+            > {
+                self.$field.call(args, ctx).await
+            }
+        }
+    };
+}
+
+#[cfg(feature = "host")]
+pub(crate) use delegate_agent_tool;
+
 /// A search that could not start: its glob or its pattern does not
 /// parse. The model reads the parser's own message.
 #[cfg(feature = "host")]

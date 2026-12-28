@@ -13,7 +13,7 @@ use std::io;
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{Exposure, ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
 use heiko_ai::message::{InputBlock, TextContent};
 use schemars::JsonSchema;
@@ -47,39 +47,33 @@ pub struct EditArgs {
     pub edits: Vec<EditEntry>,
 }
 
+struct EditTool {
+    root: Root,
+}
+
 /// The `edit` tool: exact (falling back to fuzzy) text replacement,
 /// under the per-path lock shared with `write`.
-pub struct Edit {
-    root: Root,
-    parameters: Value,
-}
+pub struct Edit(TypedAdapter<EditTool>);
 
 impl Edit {
     pub fn new(root: Root) -> Self {
-        let parameters = crate::schema_of::<EditArgs>();
-        Self { root, parameters }
+        Self(typed(EditTool { root }))
     }
 }
 
+crate::delegate_agent_tool!(Edit, 0);
+
 #[async_trait]
-impl AgentTool for Edit {
-    fn name(&self) -> &str {
-        "edit"
-    }
-
-    fn description(&self) -> &str {
-        DESCRIPTION
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
+impl TypedTool for EditTool {
+    type Args = EditArgs;
+    const NAME: &'static str = "edit";
+    const DESCRIPTION: &'static str = DESCRIPTION;
 
     /// Declared directly to the model and blocked inside scripts so
     /// multi-line replacements never pass through double Luau + JSON
     /// string escaping.
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::ModelOnly
+    fn exposure(&self) -> Exposure {
+        Exposure::ModelOnly
     }
 
     fn prepare_arguments(&self, raw: Value) -> Value {
@@ -94,18 +88,9 @@ impl AgentTool for Edit {
 
     async fn call(
         &self,
-        args: Value,
+        args: EditArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        if let Value::Object(map) = &args
-            && map.contains_key("edits")
-            && (map.contains_key("oldText") || map.contains_key("newText"))
-        {
-            return Err(ToolError::from(
-                "Edit tool input is invalid: do not mix 'edits' with top-level 'oldText'/'newText'.",
-            ));
-        }
-        let args: EditArgs = serde_json::from_value(args)?;
         if args.edits.is_empty() {
             return Err(ToolError::from(
                 "Edit tool input is invalid. edits must contain at least one replacement.",
