@@ -49,7 +49,7 @@ impl Event {
 pub enum Effect {
     Navigate(Route),
     Back,
-    SelectProject(String),
+    SelectOwner(heiko_identity::OwnerId),
     SwitchTab(crate::route::Tab),
     OpenOverlay(crate::plan::NodeKey),
     DismissOverlay(crate::plan::NodeKey),
@@ -152,6 +152,8 @@ mod tests {
         let mut registry = Registry::default();
         let mount = registry.mount(owner.clone()).unwrap();
         let (a, b) = (key("a"), key("b"));
+        let first = heiko_identity::AgentId::allocate().scope();
+        let next = heiko_identity::AgentId::allocate().scope();
         registry
             .paint(
                 mount,
@@ -163,10 +165,7 @@ mod tests {
                             data: Value::Null,
                         }),
                     ),
-                    (
-                        b.clone(),
-                        Target::Direct(Effect::SelectProject("r7".to_owned())),
-                    ),
+                    (b.clone(), Target::Direct(Effect::SelectOwner(first))),
                 ],
             )
             .unwrap();
@@ -190,7 +189,7 @@ mod tests {
                 |_| panic!("ran both updates"),
             )
             .unwrap();
-        assert_eq!(direct.effect, Effect::SelectProject("r7".to_owned()));
+        assert_eq!(direct.effect, Effect::SelectOwner(first));
         assert_eq!(
             direct_call(&mut dispatch, &registry, &b7, true),
             Err(Refusal::Duplicate)
@@ -227,11 +226,16 @@ mod tests {
                 |_| true,
                 |event| {
                     assert_eq!(event.name, "finish");
-                    Ok(Some(Effect::SelectProject("r1".to_owned())))
+                    Ok(Some(Effect::SelectOwner(
+                        heiko_identity::OwnerId::Personal,
+                    )))
                 },
             )
             .unwrap();
-        assert_eq!(separate.effect, Effect::SelectProject("r1".to_owned()));
+        assert_eq!(
+            separate.effect,
+            Effect::SelectOwner(heiko_identity::OwnerId::Personal)
+        );
 
         assert!(
             registry
@@ -248,10 +252,7 @@ mod tests {
         registry
             .paint(
                 mount,
-                [(
-                    b.clone(),
-                    Target::Direct(Effect::SelectProject("r8".to_owned())),
-                )],
+                [(b.clone(), Target::Direct(Effect::SelectOwner(next)))],
             )
             .unwrap();
 
@@ -265,7 +266,7 @@ mod tests {
             direct_call(&mut dispatch, &registry, &new, true)
                 .unwrap()
                 .effect,
-            Effect::SelectProject("r8".to_owned())
+            Effect::SelectOwner(next)
         );
         registry.unmount(mount);
         assert_eq!(

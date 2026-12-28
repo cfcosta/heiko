@@ -31,7 +31,7 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
     run_b.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
     state.apply_host_update(&HostUpdate::History(vec![run_a, run_b]), 0);
-    state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
     state.take_workspace_events();
     state
 }

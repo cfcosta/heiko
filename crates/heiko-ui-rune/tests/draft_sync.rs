@@ -542,8 +542,8 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     assert_eq!(phone.state().composer_text(), "Alpha draft");
 
     // Switch desktop to proj-b and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
-    desktop.state_mut().select_workspace_project(
-        &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+    desktop.state_mut().select_owner(
+        "agent-0199b283-f06a-722b-8c75-476700ee0004"
             .parse()
             .unwrap(),
     );
@@ -563,9 +563,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     let _ = desktop.state_mut().take_workspace_events();
 
     // Switching back to proj-a restores Alpha draft.
-    desktop
-        .state_mut()
-        .select_workspace_project(&OwnerId::Personal);
+    desktop.state_mut().select_owner(OwnerId::Personal);
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
@@ -576,8 +574,8 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     let _ = desktop.state_mut().take_workspace_events();
     assert_eq!(desktop.state().composer_text(), "");
 
-    desktop.state_mut().select_workspace_project(
-        &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+    desktop.state_mut().select_owner(
+        "agent-0199b283-f06a-722b-8c75-476700ee0004"
             .parse()
             .unwrap(),
     );
@@ -1112,7 +1110,7 @@ impl LiveDraftSyncModel {
                 &HostUpdate::Catalog(Box::new(catalog.clone())),
                 1,
             );
-            peer.select_workspace_project(&OwnerId::Personal);
+            peer.select_owner(OwnerId::Personal);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run1.clone())), 2);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run2.clone())), 3);
             peer.navigate_workspace(Route::NewRun);
@@ -1210,7 +1208,7 @@ impl LiveDraftSyncModel {
             "agent-0199b283-f06a-722b-8c75-476700ee0004",
         ]));
         let s = self.peer_mut(peer);
-        s.select_workspace_project(&proj.parse().unwrap());
+        s.select_owner(proj.parse().unwrap());
         s.navigate_workspace(Route::NewRun);
         let events = s.take_workspace_events();
         assert!(extract_class_a_deltas(&events).is_empty());
@@ -1681,8 +1679,8 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
             Route::NewRun,
         );
 
-        desktop.state_mut().select_workspace_project(
-            &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+        desktop.state_mut().select_owner(
+            "agent-0199b283-f06a-722b-8c75-476700ee0004"
                 .parse()
                 .unwrap(),
         );
@@ -1690,9 +1688,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         desktop.set_composer("other project");
         send_deltas(&mut desktop, &mut phone, 100);
 
-        desktop
-            .state_mut()
-            .select_workspace_project(&OwnerId::Personal);
+        desktop.state_mut().select_owner(OwnerId::Personal);
         desktop.state_mut().navigate_workspace(Route::NewRun);
         desktop.set_composer("/");
         let seed = extract_class_a_deltas(
@@ -1727,8 +1723,8 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         assert_converged(&desktop, &phone);
 
         for runner in [&mut desktop, &mut phone] {
-            runner.state_mut().select_workspace_project(
-                &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+            runner.state_mut().select_owner(
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
                     .parse()
                     .unwrap(),
             );

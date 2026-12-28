@@ -33,7 +33,7 @@ impl Scenario {
             ));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
         }
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
     }
 }

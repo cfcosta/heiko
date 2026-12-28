@@ -1511,8 +1511,8 @@ mod tests {
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
         // An inbox preview is scoped to the explicitly selected workspace.
-        state.apply(ShellAction::SelectProject("personal".into()));
-        assert_eq!(state.selected_project(), OwnerId::Personal);
+        state.select_owner(OwnerId::Personal);
+        assert_eq!(state.active_owner(), OwnerId::Personal);
         for (route, prompt, via_key) in [
             (
                 Route::Inbox {
@@ -1608,11 +1608,13 @@ mod tests {
         runner.set_composer("start from heiko");
         runner.click("composer-submit").unwrap();
         let state = runner.state_mut();
-        state.apply(ShellAction::SelectProject(
-            "agent-0199b283-f06a-722b-8c75-476700ee1001".into(),
-        ));
+        state.select_owner(
+            "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                .parse()
+                .unwrap(),
+        );
         assert_eq!(
-            state.selected_project().to_string(),
+            state.active_owner().to_string(),
             "agent-0199b283-f06a-722b-8c75-476700ee1001"
         );
         state.apply(ShellAction::Navigate(Route::run_id("run-1")));
@@ -2051,7 +2053,7 @@ mod tests {
                 .0),
             OwnerId::Personal
         );
-        assert_eq!(state.selected_project(), OwnerId::Personal);
+        assert_eq!(state.active_owner(), OwnerId::Personal);
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),

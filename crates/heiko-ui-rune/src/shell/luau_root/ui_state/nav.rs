@@ -450,7 +450,7 @@ fn capture_sidebar(
         for (id, entry) in ws.synced.catalog.owners() {
             sb.link(
                 false,
-                &address_id("nav-owner", id.to_string()),
+                &address_id("nav-owner", id),
                 &entry.name,
                 None,
                 project == id,
@@ -1480,7 +1480,7 @@ mod tests {
             &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,
         );
-        state.select_workspace_project(&OwnerId::Personal);
+        state.select_owner(OwnerId::Personal);
         state
     }
 
@@ -1565,7 +1565,7 @@ mod tests {
         let mut state = phone_state();
         state.navigate_workspace(Route::More);
         let route = heiko_ui_client::route::Route::More;
-        let list = capture_phone_list(&state, &route, state.selected_project())
+        let list = capture_phone_list(&state, &route, state.active_owner())
             .expect("phone more list");
         assert!(
             !list

@@ -419,7 +419,7 @@ fn inbox_plugin_row_current(
         &state.window_root,
         ActiveRoot::Installed { installation, .. } if *installation == expected
     )) && state.with_workspace(|workspace| matches!(workspace.route(), Route::Inbox { done: false, .. }))
-&& state.selected_project().to_string() == project
+&& state.active_owner().to_string() == project
 }
 
 fn inbox_done_body(

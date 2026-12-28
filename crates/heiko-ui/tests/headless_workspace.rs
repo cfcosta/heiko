@@ -175,7 +175,7 @@ impl NavigationModel {
             }
             _ => false,
         };
-        self.ws.select_project(&id);
+        self.ws.select_owner(id);
         if !screen_matches {
             self.model_navigate(Route::inbox());
         }

@@ -239,7 +239,7 @@ mod tests {
             })),
             0,
         );
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(heiko_ui_state::route::Route::inbox());
         state.take_workspace_events();
         state
@@ -294,7 +294,7 @@ return h.ui.root {{
     fn client_shortcut_sdk_keyboard_pointer_and_accessibility_share_the_live_target()
      {
         const CONTROL: &str = r#"
-return h.ui.button("Select Home", nav.project("agent-0199b283-f06a-722b-8c75-476700ee1002"), "switch-home")
+return h.ui.button("Select Home", nav.owner("agent-0199b283-f06a-722b-8c75-476700ee1002"), "switch-home")
 "#;
         let mut catalog = Catalog::default();
         for (name, chord) in [("first", "mod+j"), ("second", "f8")] {
@@ -414,7 +414,7 @@ return h.ui.stack(items)
             &mut roots,
             "disabled",
             spec,
-            r#"return h.ui.button("Private project", nav.project("missing"), "history")"#,
+            r#"return h.ui.button("Private project", nav.owner("agent-0199b283-f06a-722b-8c75-476700ee9222"), "history")"#,
         );
         let mut run = RuneScreenRunner::with_root(
             window_state(),
@@ -443,7 +443,7 @@ return h.ui.stack(items)
         run.send_key(key_event(8));
         assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         assert_eq!(
-            run.state().selected_project(),
+            run.state().active_owner(),
             heiko_ui_plugin::OwnerId::Personal
         );
 

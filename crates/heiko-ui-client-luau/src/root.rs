@@ -773,10 +773,15 @@ fn navigation(
     )?;
     let current = frame.clone();
     nav.raw_set(
-        "project",
-        lua.create_function(move |lua, project: String| {
-            let key = format!("project:{project}");
-            nav_effect(lua, &current, key, Effect::SelectProject(project))
+        "owner",
+        lua.create_function(move |lua, raw: String| {
+            let owner = raw.parse().map_err(Error::runtime)?;
+            nav_effect(
+                lua,
+                &current,
+                format!("owner:{owner}"),
+                Effect::SelectOwner(owner),
+            )
         })?,
     )?;
     let current = frame.clone();
@@ -1212,6 +1217,21 @@ mod route_type_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn navigation_parses_stable_owner_ids_at_the_luau_boundary() {
+        let lua = Lua::new();
+        let nav = navigation(&lua, &Arc::new(()), None).unwrap();
+        let select = nav.get::<mlua::Function>("owner").unwrap();
+        assert!(select.call::<Value>("personal").is_ok());
+        assert!(
+            select
+                .call::<Value>("agent-0199b283-f06a-722b-8c75-476700ee1002")
+                .is_ok()
+        );
+        assert!(select.call::<Value>("triage").is_err());
+        assert!(select.call::<Value>("").is_err());
+    }
 
     #[test]
     fn an_absent_search_has_no_navigation_capability() {

@@ -124,8 +124,8 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
     a.state_mut().update_workspace(|ws| {
         (
             (),
-            ws.select_project(
-                &"agent-0199b283-f06a-722b-8c75-476700ee1001"
+            ws.select_owner(
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
                     .unwrap(),
             ),
@@ -253,8 +253,8 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     a.state_mut().update_workspace(|ws| {
         (
             (),
-            ws.select_project(
-                &"agent-0199b283-f06a-722b-8c75-476700ee1001"
+            ws.select_owner(
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
                     .unwrap(),
             ),
@@ -276,7 +276,7 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     );
 
     a.state_mut()
-        .update_workspace(|ws| ((), ws.select_project(&OwnerId::Personal)));
+        .update_workspace(|ws| ((), ws.select_owner(OwnerId::Personal)));
     a.state_mut().navigate_workspace(Route::NewRun);
     a.settle();
     assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));

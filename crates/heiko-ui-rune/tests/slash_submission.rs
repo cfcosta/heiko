@@ -204,7 +204,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     seed(&mut shell, 0);
     seed(&mut shell, 1);
     let mut project = 0;
-    shell.select_workspace_project(&PROJECTS[project].parse().unwrap());
+    shell.select_owner(PROJECTS[project].parse().unwrap());
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
     let mut unread = [[true; 2]; 2];
@@ -217,9 +217,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
         match step {
             SwitchProject => {
                 project ^= 1;
-                shell.select_workspace_project(
-                    &PROJECTS[project].parse().unwrap(),
-                );
+                shell.select_owner(PROJECTS[project].parse().unwrap());
                 navigate(&mut shell, project, surface);
             }
             Open(next) => {

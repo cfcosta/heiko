@@ -329,8 +329,8 @@ impl RuneShellState {
         self.with_workspace(|ws| ws.route().clone())
     }
 
-    /// Active project id from [`HeadlessWorkspace`].
-    pub fn selected_project(&self) -> OwnerId {
+    /// The identity behind the current screen.
+    pub fn active_owner(&self) -> OwnerId {
         self.with_workspace(|ws| ws.project)
     }
 
@@ -983,12 +983,15 @@ impl RuneShellState {
         self.run_alert = None;
     }
 
-    /// Selects a project in the workspace.
-    pub fn select_workspace_project(&mut self, id: &OwnerId) {
-        self.update_workspace(|ws| {
-            let events = ws.select_project(id);
-            ((), events)
+    pub fn select_owner(&mut self, owner: OwnerId) {
+        let changed = self.update_workspace(|ws| {
+            let previous = ws.project;
+            let events = ws.select_owner(owner);
+            (previous != ws.project, events)
         });
+        if changed {
+            self.observation.record(|| ShellEvent::OwnerSelected(owner));
+        }
     }
 
     /// Speeds for the composer's model, in picker order.
@@ -1241,17 +1244,6 @@ impl RuneShellState {
                     }
                 }
             },
-            ShellAction::SelectProject(project_id) => {
-                let Ok(owner) = project_id.parse() else {
-                    return;
-                };
-                self.update_workspace(|ws| {
-                    let events = ws.select_project(&owner);
-                    ((), events)
-                });
-                self.observation
-                    .record(|| ShellEvent::ProjectSelected { project_id });
-            }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
                 let Some(draft_key) = self.active_draft_key() else {
@@ -1584,8 +1576,7 @@ impl RuneShellState {
     pub fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
-        let at =
-            heiko_ui_plugin::points::AtProject::new(self.selected_project());
+        let at = heiko_ui_plugin::points::AtProject::new(self.active_owner());
         use heiko_ui_plugin::points::{INBOX, ISSUES};
         let mut items = crate::plugins::contributions_by(self, INBOX, &at);
         if let Some((plugin, book)) =
@@ -1619,7 +1610,7 @@ impl RuneShellState {
         &self,
         plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
     ) -> Vec<ResolvedInboxItem> {
-        let active_proj = self.selected_project();
+        let active_proj = self.active_owner();
         let active_plugin_ids: HashSet<String> = plugin_items
             .iter()
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))

@@ -24,7 +24,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SearchTarget {
     Route(Route),
-    Project(String),
+    Owner(heiko_ui_plugin::OwnerId),
     Repository(heiko_ui_plugin::RepoId),
 }
 
@@ -32,8 +32,8 @@ impl SearchTarget {
     pub(super) fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
             Self::Route(route) => state.apply(ShellAction::Navigate(route)),
-            Self::Project(id) => {
-                state.apply(ShellAction::SelectProject(id));
+            Self::Owner(id) => {
+                state.select_owner(id);
                 state.apply(ShellAction::CloseSearch);
             }
             Self::Repository(id) => {
@@ -314,7 +314,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Repositories", SearchTarget::Route(Route::Repositories)),
         ("Phones", phones_target),
     ];
-    let selected_project = s.selected_project();
+    let selected_project = s.active_owner();
     routes.insert(
         2,
         (
@@ -399,7 +399,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                     push_result(
                         proj.name.clone(),
                         "project",
-                        SearchTarget::Project(id.to_string()),
+                        SearchTarget::Owner(id),
                     );
                 }
             }

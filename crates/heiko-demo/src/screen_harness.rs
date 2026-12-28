@@ -673,7 +673,7 @@ impl RuneSession {
                     let state = self.runner.state_mut();
                     if client == "repository-add-third" {
                         state.update_workspace(|ws| {
-                            ((), ws.select_project(&"agent-0199b283-f06a-722b-8c75-476700ee0005".parse().unwrap()))
+                            ((), ws.select_owner("agent-0199b283-f06a-722b-8c75-476700ee0005".parse().unwrap()))
                         });
                     }
                     state.navigate_workspace(WsRoute::Repositories);
@@ -1085,9 +1085,7 @@ impl RuneSession {
                     .map_err(|e| format!("answering file dialog: {e:?}"))?;
                 Ok(Value::Null)
             }
-            "active_project" => {
-                Ok(json!(self.runner.state().selected_project()))
-            }
+            "active_project" => Ok(json!(self.runner.state().active_owner())),
             "take_open_urls" => {
                 let urls: Vec<String> = self
                     .runner

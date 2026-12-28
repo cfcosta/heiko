@@ -108,11 +108,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 state.apply(ShellAction::Navigate(target));
             }
         }
-        ShellCommand::SelectProject { project } => {
-            if !project.is_empty() {
-                state.apply(ShellAction::SelectProject(project));
-            }
-        }
         ShellCommand::OpenOverlay { .. }
         | ShellCommand::DismissOverlay { .. } => {}
     }

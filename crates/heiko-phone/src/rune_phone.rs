@@ -1128,7 +1128,7 @@ mod tests {
             1
         );
         assert_eq!(
-            phone.shell.selected_project(),
+            phone.shell.active_owner(),
             heiko_ui_plugin::OwnerId::Personal
         );
 

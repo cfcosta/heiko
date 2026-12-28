@@ -49,7 +49,7 @@ fn state(width: f32) -> RuneShellState {
     ] {
         state.apply_host_update(&HostUpdate::Run(Box::new(view)), 2);
     }
-    state.select_workspace_project(&OwnerId::Personal);
+    state.select_owner(OwnerId::Personal);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     install_default_root(&mut state);

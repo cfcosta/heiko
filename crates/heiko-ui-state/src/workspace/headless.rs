@@ -1034,7 +1034,7 @@ impl HeadlessWorkspace {
     fn entered(&mut self) -> Vec<WorkspaceEvent> {
         let mut events = Vec::new();
         if let Some(project) = self
-            .screen_project()
+            .screen_owner()
             .filter(|id| self.synced.catalog.owner(*id).is_some())
         {
             self.project = project;
@@ -1077,7 +1077,7 @@ impl HeadlessWorkspace {
 
     /// The project the screen is about: a plugin's page of one, or the
     /// project of the run it shows.
-    fn screen_project(&self) -> Option<OwnerId> {
+    fn screen_owner(&self) -> Option<OwnerId> {
         match self.route.project() {
             Some(id) => id.parse().ok(),
             None => self
@@ -1094,7 +1094,7 @@ impl HeadlessWorkspace {
         };
         self.back_stack
             .retain(|entry| owners.get(entry.owner).is_some());
-        let owner = self.screen_project().unwrap_or(self.project);
+        let owner = self.screen_owner().unwrap_or(self.project);
         if owners.get(owner).is_some() {
             self.project = owner;
             return Vec::new();
@@ -1137,21 +1137,21 @@ impl HeadlessWorkspace {
         }
     }
 
-    pub fn select_project(&mut self, id: &OwnerId) -> Vec<WorkspaceEvent> {
-        if self.synced.catalog.owner(*id).is_none() {
+    pub fn select_owner(&mut self, id: OwnerId) -> Vec<WorkspaceEvent> {
+        if self.synced.catalog.owner(id).is_none() {
             return Vec::new();
         }
-        if self.screen_project() == Some(*id) {
-            self.project = *id;
+        if self.screen_owner() == Some(id) {
+            self.project = id;
             self.sync_composer_draft();
             return Vec::new();
         }
         if matches!(self.route, Route::Inbox { .. }) {
-            self.project = *id;
+            self.project = id;
             self.route = Route::inbox();
             self.entered()
         } else {
-            self.push_route(Route::inbox(), *id)
+            self.push_route(Route::inbox(), id)
         }
     }
 
@@ -1749,7 +1749,7 @@ mod inbox_scope_tests {
         ws.navigate(Route::issue("is-7"));
         ws.edit_composer(2, |f| f.set_text("personal draft"))
             .unwrap();
-        ws.select_project(&docbert());
+        ws.select_owner(docbert());
         ws.navigate(Route::issue("is-7"));
         ws.edit_composer(3, |f| f.set_text("agent draft")).unwrap();
         ws.go_back();
@@ -1786,7 +1786,7 @@ mod inbox_scope_tests {
         ws.edit_composer(2, |f| f.set_text("a personal change"))
             .unwrap();
         let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
-        assert!(ws.select_project(&unknown).is_empty());
+        assert!(ws.select_owner(unknown).is_empty());
         assert_eq!(ws.project, OwnerId::Personal);
         assert_eq!(ws.route(), &Route::NewRun);
         assert_eq!(ws.fields.composer.text(), "a personal change");
@@ -1796,7 +1796,7 @@ mod inbox_scope_tests {
     fn losing_an_owner_cannot_reinterpret_its_issue_as_personal() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
-        ws.select_project(&docbert());
+        ws.select_owner(docbert());
         ws.navigate(Route::issue("is-7"));
         ws.navigate(Route::issue("is-8"));
         let mut without_agent = catalog_two_projects();
@@ -1813,7 +1813,7 @@ mod inbox_scope_tests {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
         let open = |ws: &mut HeadlessWorkspace, id: OwnerId| {
-            ws.select_project(&id);
+            ws.select_owner(id);
             ws.navigate(Route::issue("is-4242"));
         };
         open(&mut ws, OwnerId::Personal);
@@ -1843,7 +1843,7 @@ mod inbox_scope_tests {
         let catalog = catalog_two_projects();
         ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
         assert_eq!(ws.project, OwnerId::Personal);
-        ws.select_project(&docbert());
+        ws.select_owner(docbert());
         assert_eq!(ws.inbox_preview_run(), Some(run_id("peer-run")));
     }
 
@@ -1868,7 +1868,7 @@ mod inbox_scope_tests {
             3,
         );
 
-        ws.select_project(&OwnerId::Personal);
+        ws.select_owner(OwnerId::Personal);
         let waiting: Vec<&str> = ws
             .synced
             .runs
@@ -1886,7 +1886,7 @@ mod inbox_scope_tests {
             done: false,
             item: Some("inbox-heiko-run".into()),
         });
-        ws.select_project(&docbert());
+        ws.select_owner(docbert());
         let waiting: Vec<&str> = ws
             .synced
             .runs
@@ -1931,10 +1931,10 @@ mod inbox_scope_tests {
             let action = tc.draw(gs::integers::<u8>().max_value(3));
             match action {
                 0 => {
-                    ws.select_project(&OwnerId::Personal);
+                    ws.select_owner(OwnerId::Personal);
                 }
                 1 => {
-                    ws.select_project(&docbert());
+                    ws.select_owner(docbert());
                 }
                 2 => {
                     let target = tc.draw(gs::sampled_from(vec![

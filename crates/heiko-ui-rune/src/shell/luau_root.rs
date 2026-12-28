@@ -2318,16 +2318,7 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
         Effect::Back => {
             state.workspace_back();
         }
-        Effect::SelectProject(project) => {
-            if state.with_workspace(|ws| {
-                ws.synced
-                    .catalog
-                    .owners()
-                    .any(|(id, _)| id.to_string() == *project)
-            }) {
-                state.apply(crate::ShellAction::SelectProject(project.clone()));
-            }
-        }
+        Effect::SelectOwner(owner) => state.select_owner(*owner),
         Effect::SwitchTab(tab) => {
             let tab = match tab {
                 heiko_ui_client::route::Tab::Inbox => StateTab::Inbox,
@@ -2388,7 +2379,7 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
     assert(view.viewport.width >= 390 and view.viewport.height > 0)
     local controls = {{ ui.button("Layout back", nav.back()) }}
     for _, project in ipairs(view.state.projects or {{}}) do
-        table.insert(controls, ui.button(project.name, nav.project(project.id)))
+        table.insert(controls, ui.button(project.name, nav.owner(project.id)))
     end
     local sb = view.state.sidebar or view.state.phone_drawer
     local is_phone = view.state.phone_drawer ~= nil
@@ -2456,7 +2447,7 @@ end }}
                 0,
             );
         }
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
         state.take_workspace_events();
         state
@@ -2804,9 +2795,11 @@ end }
                 native.apply(ShellAction::GoBack);
                 let back = events(&mut runner, &mut native).len();
                 click(&mut runner, "Home layout");
-                native.apply(ShellAction::SelectProject(
-                    "agent-0199b283-f06a-722b-8c75-476700ee1002".to_owned(),
-                ));
+                native.select_owner(
+                    "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                        .parse()
+                        .unwrap(),
+                );
                 assert_eq!(
                     runner
                         .state()

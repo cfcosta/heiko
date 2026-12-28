@@ -716,7 +716,7 @@ pub fn link_to_route(
     if let Some(proj) = link.params.get_mut("project")
         && proj.is_empty()
     {
-        *proj = state.selected_project().to_string();
+        *proj = state.active_owner().to_string();
     }
     if let Some(run_p) = link.params.get_mut("run")
         && run_p.is_empty()
@@ -1159,7 +1159,7 @@ mod tests {
             }),
             1,
         );
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.take_workspace_events();
         let author = |repo: &Repo| Request::AuthorPlugin {
             checkout: repo.id.clone(),
@@ -1226,7 +1226,7 @@ mod tests {
             (other, "Unrelated draft"),
             (project, if existing_draft { "Existing draft" } else { "" }),
         ] {
-            state.apply(ShellAction::SelectProject(id.to_owned()));
+            state.select_owner(id.parse().unwrap());
             state.navigate_workspace(Route::NewRun);
             state.set_composer_text(text);
         }
@@ -1296,7 +1296,7 @@ end }
             Route::NewRun
         };
         assert_eq!(runner.state().route(), destination);
-        assert_eq!(runner.state().selected_project().to_string(), project);
+        assert_eq!(runner.state().active_owner().to_string(), project);
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);
@@ -1360,9 +1360,7 @@ end }
             ),
             (other, "Unrelated draft"),
         ] {
-            runner
-                .state_mut()
-                .apply(ShellAction::SelectProject(id.to_owned()));
+            runner.state_mut().select_owner(id.parse().unwrap());
             runner.state_mut().navigate_workspace(Route::NewRun);
             assert_eq!(runner.state().composer_text(), text);
         }

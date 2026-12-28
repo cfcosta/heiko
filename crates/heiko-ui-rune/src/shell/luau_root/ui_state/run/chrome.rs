@@ -244,7 +244,7 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
     let recent = capture_new_run(&state).unwrap().recent_runs;
     assert_eq!(recent.len(), 1);
     assert_eq!(recent[0].run, "mine");
-    state.select_workspace_project(&peer);
+    state.select_owner(peer);
     state.navigate_workspace(Route::NewRun);
     let recent = capture_new_run(&state).unwrap().recent_runs;
     assert_eq!(recent.len(), MAX_RECENT_RUNS);

@@ -233,7 +233,7 @@ pub enum ShellEvent {
     PhoneDrawerChanged { open: bool },
     InspectorChanged { open: bool },
     SearchChanged { open: bool },
-    ProjectSelected { project_id: String },
+    OwnerSelected(heiko_ui_plugin::OwnerId),
     PromptSubmitted { route: Route, prompt: String },
 }
 
@@ -276,7 +276,6 @@ pub enum ShellAction {
     ToggleSearch,
     ToggleComposerPopover(ComposerPopover),
     DismissTopOverlay,
-    SelectProject(String),
     SubmitPrompt,
     SaveForLater,
     AttachComposerImage(ComposerImage),

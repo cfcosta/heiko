@@ -81,8 +81,6 @@ pub enum ShellCommand {
     Navigate { route: String },
     /// Navigates to a typed client route.
     NavigateRoute { route: crate::route::Route },
-    /// Switches the active project.
-    SelectProject { project: String },
     /// Opens a declared client overlay by id.
     OpenOverlay { id: String },
     /// Dismisses the topmost client overlay if it matches `id`.

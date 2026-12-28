@@ -33,10 +33,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         let mut state = RuneShellState::new(width);
         assert!(state.with_workspace(|ws| ws.synced.catalog.owners.is_none()));
         assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
-        assert_eq!(
-            state.selected_project(),
-            heiko_ui_plugin::OwnerId::Personal
-        );
+        assert_eq!(state.active_owner(), heiko_ui_plugin::OwnerId::Personal);
         assert!(state.active_model_choice().model.is_empty());
 
         state.navigate_workspace(Route::NewRun);

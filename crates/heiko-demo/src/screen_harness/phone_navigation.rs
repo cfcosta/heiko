@@ -45,7 +45,7 @@ impl Scenario {
             ))),
             0,
         );
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
         state.switch_workspace_tab(heiko_ui_state::route::Tab::Inbox);
     }

@@ -41,7 +41,7 @@ fn catalog() -> Catalog {
 fn interface(byte: u8) -> HeadlessWorkspace {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([byte; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.select_project(&OwnerId::Personal);
+    ws.select_owner(OwnerId::Personal);
     ws
 }
 
@@ -320,7 +320,7 @@ impl LaunchModel {
         let project = self.asked[n].pending[&request];
         let now = self.tick();
         let ws = &mut self.interfaces[n];
-        drop(ws.select_project(&project));
+        drop(ws.select_owner(project));
         drop(ws.navigate(Route::NewRun));
         drop(ws.edit_composer(now, |field| field.set_text(newer)));
         let (launch, _) = ws.edit_launch(&request, now + 1).expect("edits");
@@ -383,7 +383,7 @@ impl LaunchModel {
             2 => drop(ws.navigate(Route::inbox())),
             _ => {
                 let project = owners()[usize::from(tc.draw(gs::booleans()))];
-                drop(ws.select_project(&project));
+                drop(ws.select_owner(project));
             }
         }
         if before != ws.composer_draft_key() {
@@ -487,7 +487,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     assert_eq!(start(&mut ws, 15), events);
     assert!(start(&mut ws, 16).is_empty());
 
-    ws.select_project(&owners()[1]);
+    ws.select_owner(owners()[1]);
     ws.navigate(issue.clone());
     assert!(ws.issue_launch(id).is_none());
     let launched = started_run("ours", OwnerId::Personal, Some(request));
@@ -498,7 +498,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
         "late acknowledgment must not open in another project"
     );
 
-    ws.select_project(&OwnerId::Personal);
+    ws.select_owner(OwnerId::Personal);
     ws.navigate(issue);
     let later = start(&mut ws, 18);
     let [

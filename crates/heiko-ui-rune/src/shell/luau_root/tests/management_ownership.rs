@@ -78,7 +78,7 @@ fn seeded_management_state(
         &HostUpdate::Catalog(Box::new(management_catalog(digest))),
         0,
     );
-    state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
     state.take_workspace_events();
     state
 }

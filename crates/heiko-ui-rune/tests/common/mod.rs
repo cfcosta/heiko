@@ -245,7 +245,7 @@ pub fn make_workspace_runner(
 ) -> RuneScreenRunner {
     let mut state = new_workspace_state(viewport.0, replica_byte);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    state.select_workspace_project(&owner.parse().unwrap());
+    state.select_owner(owner.parse().unwrap());
     state.navigate_workspace(route);
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -261,7 +261,7 @@ pub fn make_runner(
     let mut state = RuneShellState::new_workspace(viewport.0);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
     if let Some(project) = project {
-        state.select_workspace_project(&project.parse().unwrap());
+        state.select_owner(project.parse().unwrap());
     }
     state.navigate_workspace(route);
     state.take_workspace_events();

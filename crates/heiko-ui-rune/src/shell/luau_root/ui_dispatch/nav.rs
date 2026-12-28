@@ -324,7 +324,7 @@ pub(crate) fn validate_history_open(
 enum SidebarTarget {
     Route(Route),
     Search,
-    Project(String),
+    Owner(heiko_ui_plugin::OwnerId),
 }
 
 fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
@@ -339,8 +339,8 @@ fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
             state.apply(ShellAction::Navigate(route));
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
-        SidebarTarget::Project(id) => {
-            state.apply(ShellAction::SelectProject(id));
+        SidebarTarget::Owner(id) => {
+            state.select_owner(id);
         }
     }
 }
@@ -375,10 +375,10 @@ fn resolve_sidebar_target(
         ws.synced
             .catalog
             .owners()
-            .find(|(id, _)| address_id("nav-owner", id.to_string()) == row_id)
-            .map(|(id, _)| id.to_string())
+            .find(|(id, _)| address_id("nav-owner", id) == row_id)
+            .map(|(id, _)| id)
     }) {
-        return Some(SidebarTarget::Project(project_id));
+        return Some(SidebarTarget::Owner(project_id));
     }
     match row_id {
         "nav-new-run" => return Some(SidebarTarget::Route(Route::NewRun)),

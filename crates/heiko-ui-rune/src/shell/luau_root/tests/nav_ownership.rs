@@ -24,7 +24,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
         "heiko",
     );
     state.apply_host_update(&HostUpdate::History(vec![run_a, run_b]), 0);
-    state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     state
@@ -205,7 +205,7 @@ fn a_finished_run_is_the_same_word_on_every_list() {
             .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
         over.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
         state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
-        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
     };
     let expected = vec![
         ("Going".to_owned(), "working".to_owned()),

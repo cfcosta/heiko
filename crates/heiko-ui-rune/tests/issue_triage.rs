@@ -137,7 +137,7 @@ fn with_book(width: f32, book: Value) -> RuneShellState {
     );
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    state.select_workspace_project(&OwnerId::Personal);
+    state.select_owner(OwnerId::Personal);
     state.navigate_workspace(Route::issue("is-1"));
     state.take_workspace_events();
     install_default_root(&mut state);
