@@ -94,6 +94,7 @@ impl Batch {
         Actor { id, via }
     }
 
+    #[cfg(feature = "host")]
     pub(crate) fn heard(&self) -> String {
         let mut names: Vec<_> = self
             .events
