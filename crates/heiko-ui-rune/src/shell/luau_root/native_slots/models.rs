@@ -19,11 +19,7 @@ use crate::{
                 SecretSlotSpec,
                 draw_secret_entry_slot,
             },
-            ui_state::models::{
-                agent_keys,
-                decide_settings,
-                models_page::Accounts,
-            },
+            ui_state::models::{decide_settings, models_page::Accounts},
         },
     },
 };
@@ -102,78 +98,6 @@ pub(crate) fn draw_decide_key_entry(
         },
         move |s| decide_settings::confirm_key(s, &save_state, ticket),
     ))
-}
-
-pub(crate) fn draw_agent_key_entry(
-    state: &RuneShellState,
-    frame: &ContentFrame<'_>,
-    entry_state: &Arc<Mutex<agent_keys::KeyEntryState>>,
-) -> Option<El> {
-    let (ticket, mode, name_field_key, value_field_key, error) =
-        agent_keys::active_entry_spec(state, entry_state)?;
-    let confirm_state = Arc::clone(entry_state);
-    match mode {
-        agent_keys::KeyEntryMode::Set { fixed_name } => {
-            let mut fields = Vec::new();
-            let caption = if let Some(name) = fixed_name {
-                Some(format!("Set key {name}"))
-            } else {
-                fields.push(SecretFieldSpec {
-                    field_key: name_field_key,
-                    dom_key: "agent-keys-name-input",
-                    label: "Key name",
-                    placeholder: "github",
-                    max_len: agent_keys::MAX_NAME_BYTES,
-                    secure: false,
-                    submit_on_enter: false,
-                });
-                None
-            };
-            fields.push(SecretFieldSpec {
-                field_key: value_field_key,
-                dom_key: "agent-keys-value-input",
-                label: "Secret value",
-                placeholder: "Secret value, then Enter",
-                max_len: agent_keys::MAX_VALUE_BYTES,
-                secure: true,
-                submit_on_enter: true,
-            });
-            Some(draw_secret_entry_slot(
-                state,
-                frame.theme,
-                entry_state,
-                ticket,
-                SecretSlotSpec {
-                    slot_key: "agent-keys-entry-slot",
-                    caption,
-                    fields,
-                    error,
-                    confirm_label: "Save key",
-                    confirm_key: "agent-keys-save",
-                    cancel_key: "agent-keys-cancel",
-                },
-                move |s| agent_keys::confirm_set(s, &confirm_state, ticket),
-            ))
-        }
-        agent_keys::KeyEntryMode::ConfirmRemove { name } => {
-            Some(draw_secret_entry_slot(
-                state,
-                frame.theme,
-                entry_state,
-                ticket,
-                SecretSlotSpec {
-                    slot_key: "agent-keys-entry-slot",
-                    caption: Some(format!("Remove key {name}?")),
-                    fields: Vec::new(),
-                    error: None,
-                    confirm_label: "Confirm remove",
-                    confirm_key: "agent-keys-confirm-remove",
-                    cancel_key: "agent-keys-cancel",
-                },
-                move |s| agent_keys::confirm_remove(s, &confirm_state, ticket),
-            ))
-        }
-    }
 }
 
 pub(crate) fn draw_oauth_signin_slot<

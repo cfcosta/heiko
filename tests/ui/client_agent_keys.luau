@@ -42,12 +42,10 @@ local function publish_agents(app, triage_secrets, release_secrets)
 			{
 				id = fixtures.scope("triage-bot"),
 				name = "triage-bot",
-
 			},
 			{
 				id = fixtures.scope("release-bot"),
 				name = "release-bot",
-
 			},
 		}),
 		plugin_data = {
@@ -61,6 +59,36 @@ local function publish_agents(app, triage_secrets, release_secrets)
 	}))
 	app:host_update({ Run = make_run("agent-pr-triage", fixtures.scope("triage-bot")) })
 	app:host_update({ Run = make_run("run-release", fixtures.scope("release-bot")) })
+end
+
+local function expect_edit(app, kind, name)
+	local events = app:take_events()
+	t.equal(#events, 1, "one native key edit")
+	local event = events[1].AgentKey
+	assert(event and event.request, "missing native key receipt id")
+	t.equal(
+		events[1],
+		{
+			AgentKey = {
+				agent = fixtures.actor("triage-bot"),
+				edit = { kind = kind },
+				name = name,
+				request = event.request,
+			},
+		},
+		"the secret must be absent from every serialized field"
+	)
+	return event.request
+end
+
+local function receipt(app, request, reason, plugin)
+	app:host_update({
+		PluginActionFinished = {
+			plugin = plugin or "heiko-agents",
+			request = request,
+			error = reason,
+		},
+	})
 end
 
 local function open_triage_chat(app)
@@ -86,16 +114,12 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish_agents(
-		app,
-		{
-			github = true,
-			linear = false,
-		},
-		{
-			github = true,
-		}
-	)
+	publish_agents(app, {
+		github = true,
+		linear = false,
+	}, {
+		github = true,
+	})
 	open_triage_chat(app)
 	app:take_events()
 
@@ -130,29 +154,22 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_ADD)
 	click_button(app, "Save key")
 
-	local added = ui.plugin_actions(app, "heiko-agents")
-	t.equal(#added, 1, "add key emits one PluginAct")
-	t.equal(added[1], {
-		act = "set_secret",
-		agent = fixtures.actor("triage-bot"),
-		name = "slack",
-		value = CANARY_ADD,
-	})
+	local added = expect_edit(app, "add", "slack")
+	app:assert_text("Pending")
 	assert_no_canary(app, CANARY_ADD)
 
 	-- Refresh catalog and verify safe status only.
-	publish_agents(
-		app,
-		{
-			github = true,
-			linear = false,
-			slack = true,
-		},
-		{
-			github = true,
-		}
-	)
+	publish_agents(app, {
+		github = true,
+		linear = false,
+		slack = true,
+	}, {
+		github = true,
+	})
 	app:assert_text("slack")
+	app:assert_text("Pending")
+	receipt(app, added)
+	t.equal(ui.has_text(app, "Pending"), false)
 	assert_no_canary(app, CANARY_ADD)
 	app:assert_layout_clean()
 
@@ -165,27 +182,30 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_REPLACE)
 	click_button(app, "Save key")
 
-	local replaced = ui.plugin_actions(app, "heiko-agents")
-	t.equal(#replaced, 1, "replace key emits one PluginAct")
-	t.equal(replaced[1], {
-		act = "set_secret",
-		agent = fixtures.actor("triage-bot"),
-		name = "github",
-		value = CANARY_REPLACE,
-	})
+	local replaced = expect_edit(app, "replace", "github")
 	assert_no_canary(app, CANARY_REPLACE)
 
-	-- Cancel entry emits zero actions and hides input.
-	publish_agents(
-		app,
-		{
-			github = true,
-			slack = true,
-		},
-		{
-			github = true,
-		}
-	)
+	-- The catalog does not change when only a value changes.
+	publish_agents(app, { github = true, linear = false, slack = true }, { github = true })
+	receipt(app, added)
+	receipt(app, replaced, nil, "another-plugin")
+	app:assert_text("Pending")
+	receipt(app, replaced, "write failed")
+	app:assert_text("Save failed")
+	app:take_events()
+	click_button(app, "Replace")
+	click_button(app, "Save key")
+	t.equal(#app:take_events(), 0, "a failed edit never retains the value")
+	app:click("agent-keys-value-input")
+	app:type(CANARY_REPLACE)
+	click_button(app, "Save key")
+	local retried = expect_edit(app, "replace", "github")
+	assert(retried ~= replaced)
+	receipt(app, replaced)
+	app:assert_text("Pending")
+	receipt(app, retried)
+	t.equal(ui.has_text(app, "Pending"), false)
+	t.equal(ui.has_text(app, "Save failed"), false)
 	app:take_events()
 	click_button(app, "Add key")
 	app:click("agent-keys-name-input")
@@ -194,36 +214,27 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	app:type(CANARY_CANCEL)
 	assert_no_canary(app, CANARY_CANCEL)
 	click_button(app, "Cancel")
-	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "cancel must not emit PluginAct")
+	t.equal(#app:take_events(), 0, "cancel emits nothing")
 	ui.assert_not_hittable(app, "agent-keys-value-input", "cancel must close secret input")
 
 	-- Remove key through native confirmation.
 	app:take_events()
 	click_button(app, "Remove")
-	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "request_remove must require confirmation")
+	t.equal(#app:take_events(), 0, "request_remove must require confirmation")
 	click_button(app, "Confirm remove")
-	local removed = ui.plugin_actions(app, "heiko-agents")
-	t.equal(#removed, 1, "confirm remove emits one PluginAct")
-	t.equal(removed[1], {
-		act = "remove_secret",
-		agent = fixtures.actor("triage-bot"),
-		name = "github",
-	})
+	local removed = expect_edit(app, "remove", "github")
+	receipt(app, removed)
 end)
 
 t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret canaries", function(app)
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish_agents(
-		app,
-		{
-			github = true,
-		},
-		{
-			github = true,
-		}
-	)
+	publish_agents(app, {
+		github = true,
+	}, {
+		github = true,
+	})
 	open_triage_chat(app)
 	app:take_events()
 
@@ -237,8 +248,29 @@ t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret
 
 	-- Navigating away before confirm cancels entry with zero emitted actions.
 	click_button(app, "Back")
-	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "navigating away must not emit PluginAct")
+	for _, event in ipairs(app:take_events()) do
+		assert(not event.PluginAct and not event.AgentKey, "navigation cannot edit a key")
+	end
 	assert_no_canary(app, CANARY_CANCEL)
 	assert_no_canary(app, CANARY_INJECTED)
 	ui.assert_not_hittable(app, "agent-keys-value-input", "navigation must close secret input")
+end)
+
+t.screen("client_agent_keys invalidates only the key whose state changed", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	app:open("agents")
+	publish_agents(app, { github = true }, { github = true })
+	open_triage_chat(app)
+	click_button(app, "Manage keys")
+	app:take_events()
+	click_button(app, "Replace")
+	app:click("agent-keys-value-input")
+	app:type(CANARY_CANCEL)
+	publish_agents(app, { github = true, linear = false }, { github = true })
+	app:assert_hittable("agent-keys-value-input")
+	publish_agents(app, { github = false, linear = false }, { github = true })
+	ui.assert_not_hittable(app, "agent-keys-value-input", "a stale replacement cannot restore a deleted key")
+	assert_no_canary(app, CANARY_CANCEL)
+	t.equal(#app:take_events(), 0)
 end)

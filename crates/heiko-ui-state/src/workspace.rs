@@ -417,6 +417,14 @@ define_workspace_events! {
         /// Handled on the phone, never sent up.
         #[serde(skip)]
         Pair(PairRequest),
+        /// Native editor only. Observers can see which key changed.
+        #[serde(skip_deserializing)]
+        AgentKey {
+            agent: heiko_ui_plugin::agents::AgentId,
+            name: heiko_ui_plugin::agents::SecretName,
+            edit: heiko_ui_plugin::agents::KeyEdit,
+            request: heiko_ui_client::operation::OperationId,
+        },
         /// Adds a Git or Jujutsu folder selected on the host computer.
         AddLocalRepo {
             request: crate::RequestId,

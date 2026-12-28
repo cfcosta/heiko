@@ -32,7 +32,6 @@ impl UiCommand {
             || kind.starts_with("google_")
             || kind.starts_with("chatgpt_")
             || kind.starts_with("decide_")
-            || kind.starts_with("agent_keys_")
         {
             serde_json::from_value(value).ok().map(Self::Models)
         } else if kind.starts_with("issues_") || kind.starts_with("issue_") {
@@ -58,10 +57,7 @@ impl UiCommand {
             || kind.starts_with("inspector_")
         {
             serde_json::from_value(value).ok().map(Self::Run)
-        } else if kind.starts_with("agents_")
-            || kind.starts_with("agent_panel_")
-            || kind.starts_with("agent_wakes_")
-        {
+        } else if kind.starts_with("agents_") || kind.starts_with("agent_") {
             serde_json::from_value(value).ok().map(Self::Agents)
         } else if kind.starts_with("plugin_details_") {
             serde_json::from_value(value).ok().map(Self::PluginDetails)
@@ -152,20 +148,6 @@ pub enum ModelsCommand {
     DecideOpenKeyPage,
     DecideRequestEntry,
     DecideForget,
-    AgentKeysOpenFull {
-        project_id: String,
-    },
-    AgentKeysBack,
-    AgentKeysBeginSet {
-        agent: String,
-        #[serde(default)]
-        name: Option<String>,
-    },
-    AgentKeysCancelEntry,
-    AgentKeysRequestRemove {
-        agent: String,
-        name: String,
-    },
 }
 
 /// Issue IDs are local to a tracker. A retained control always carries
@@ -390,7 +372,7 @@ pub enum RunCommand {
     InspectorToggleEvents,
 }
 
-/// Agents overview, notices, panel, and scheduled wakes commands.
+/// Agent management, notifications and schedules.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentsCommand {
@@ -422,10 +404,18 @@ pub enum AgentsCommand {
         agent: heiko_identity::AgentId,
         delivery: super::state::agents::DeliveryControl,
     },
-    AgentWakesOpenFull {
+    AgentSectionOpen {
+        section: super::state::agents::AgentSection,
         agent: heiko_identity::AgentId,
     },
-    AgentWakesBack,
+    AgentSectionBack {
+        section: super::state::agents::AgentSection,
+        agent: heiko_identity::AgentId,
+    },
+    AgentKeysBegin {
+        agent: heiko_identity::AgentId,
+        intent: super::state::agents::KeyIntent,
+    },
     AgentWakesRequestUnschedule {
         agent: heiko_identity::AgentId,
         schedule: heiko_identity::ScheduleId,

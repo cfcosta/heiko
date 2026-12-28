@@ -415,6 +415,20 @@ impl HostUpdate {
     }
 
     /// An application-level failure encoded in a plugin's successful RPC reply.
+    pub fn plugin_action_finished(
+        plugin: String,
+        request: heiko_ui_client::operation::OperationId,
+        error: Option<String>,
+    ) -> Self {
+        Self::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                plugin,
+                request,
+                error,
+            },
+        )
+    }
+
     pub fn plugin_action_error(reply: &serde_json::Value) -> Option<String> {
         reply.get("error")?.as_str().map(str::to_owned)
     }

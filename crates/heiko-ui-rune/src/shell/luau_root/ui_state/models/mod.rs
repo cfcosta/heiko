@@ -15,7 +15,6 @@ use crate::{
     },
 };
 
-pub(crate) mod agent_keys;
 pub(crate) mod decide_settings;
 pub(crate) mod models_page;
 
@@ -102,11 +101,5 @@ pub(super) fn populate(
         )
     }) {
         insert_view(map, "decide_settings", index.view);
-    }
-
-    if let Some(index) = state.with_workspace(|ws| {
-        agent_keys::Index::capture(state, ws, Some(&state.agent_keys_entry))
-    }) {
-        insert_view(map, "agent_keys", index.view);
     }
 }

@@ -1023,12 +1023,6 @@ impl Agents {
                     })
                     .await?;
             }
-            Act::SetSecret { agent, name, value } => {
-                self.0.env.secrets(agent).set(&name, &value).await?;
-            }
-            Act::RemoveSecret { agent, name } => {
-                self.0.env.secrets(agent).remove(&name).await?;
-            }
             Act::Answer {
                 agent,
                 notice,

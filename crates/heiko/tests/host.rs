@@ -1728,6 +1728,82 @@ fn a_view_fetch_cannot_create_an_agent() {
     assert_eq!(host.block_on(host.catalog()).owners().count(), 2);
 }
 
+#[test]
+fn only_the_local_key_editor_can_change_agent_credentials() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_plugin::{
+        agents::{KeyEdit, KeyValue},
+        client_surface::OperationId,
+    };
+    use heiko_ui_state::{PhoneEvent, WorkspaceEvent, update::HostUpdate};
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = reopen(root.path(), ScriptedModel::new());
+    let agent = register(&host, "release");
+    let peer = register(&host, "review");
+    let (host, mut channels) = host.drive(events);
+    let canary = "private-editor-value";
+    let mut send = |edit| {
+        let request = OperationId::new();
+        let event = WorkspaceEvent::AgentKey {
+            agent,
+            name: "github".to_owned().try_into().unwrap(),
+            edit,
+            request,
+        };
+        let metadata = serde_json::to_value(&event).unwrap();
+        assert!(!metadata.to_string().contains(canary));
+        assert!(!format!("{event:?}").contains(canary));
+        assert!(serde_json::from_value::<WorkspaceEvent>(metadata).is_err());
+        assert!(PhoneEvent::try_from(event.clone()).is_err());
+        channels.events_tx.send(event);
+        host.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let HostOut::Update(HostUpdate::PluginActionFinished(
+                        receipt,
+                    )) = channels.updates_rx.recv().await.unwrap().0
+                        && receipt.request == request
+                    {
+                        assert_eq!(receipt.plugin, heiko_agents::NAME);
+                        assert!(!format!("{receipt:?}").contains(canary));
+                        break receipt.error;
+                    }
+                }
+            })
+            .await
+            .expect("key receipt")
+        })
+    };
+    let add = || KeyEdit::Add {
+        value: KeyValue::parse(canary).unwrap(),
+    };
+    assert_eq!(send(add()), None);
+    assert!(send(add()).is_some());
+    for forged in [
+        json!({"act":"set_secret","agent": agent,"name":"github","value":"forged"}),
+        json!({"act":"remove_secret","agent": agent,"name":"github"}),
+    ] {
+        assert!(
+            host.block_on(host.plugin_act(heiko_agents::NAME, forged))
+                .is_err()
+        );
+    }
+    let store = |id| {
+        heiko_tools::secrets::SecretStore::of_agent(
+            &root.path().join("config"),
+            id,
+        )
+    };
+    assert_eq!(
+        host.block_on(store(agent).read()).unwrap()["github"],
+        canary
+    );
+    assert!(host.block_on(store(peer).read()).unwrap().is_empty());
+    assert_eq!(send(KeyEdit::Remove), None);
+    assert!(host.block_on(store(agent).read()).unwrap().is_empty());
+}
+
 fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
     let created=host.block_on(host.plugin_act(heiko_agents::NAME,serde_json::json!({
         "act":"create","name":name,"purpose":"Follow the release checklist"

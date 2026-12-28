@@ -6,8 +6,26 @@ local ui = heiko.ui
 
 local SECRET_ENTRY_SLOT = "native/agent-keys-entry"
 
-local function status_badge(secret: heiko.AgentSecretRow): heiko.Piece
-	if secret.pending then
+type SecretRow = {
+	name: string,
+	is_set: boolean,
+	save: "ready" | "pending" | "failed",
+}
+
+type View = {
+	agent: string,
+	agent_name: string,
+	placement: "full_page" | "inspector_preview",
+	secrets: { SecretRow },
+	offline_reason: string?,
+	has_entry_slot: boolean,
+}
+
+local function status_badge(secret: SecretRow): heiko.Piece
+	if secret.save == "failed" then
+		return ui.badge("Save failed", true)
+	end
+	if secret.save == "pending" then
 		return ui.badge("Pending", false)
 	end
 	if secret.is_set then
@@ -16,7 +34,7 @@ local function status_badge(secret: heiko.AgentSecretRow): heiko.Piece
 	return ui.badge("Missing", true)
 end
 
-local function render_secret_row(secret: heiko.AgentSecretRow, can_manage: boolean, compact: boolean): heiko.Piece
+local function render_secret_row(secret: SecretRow, view: View, compact: boolean): heiko.Piece
 	local lead = ui.style(
 		ui.row({
 			status_badge(secret),
@@ -26,16 +44,16 @@ local function render_secret_row(secret: heiko.AgentSecretRow, can_manage: boole
 	)
 
 	local actions: { heiko.Piece } = {}
-	if can_manage and not secret.pending then
+	if not view.offline_reason and secret.save ~= "pending" then
 		local set_label = if secret.is_set then "Replace" else "Set"
 		table.insert(
 			actions,
 			ui.button(
 				set_label,
 				kit.dispatch({
-					kind = "agent_keys_begin_set",
-					agent = secret.agent,
-					name = secret.name,
+					kind = "agent_keys_begin",
+					agent = view.agent,
+					intent = { kind = if secret.is_set then "replace" else "add", name = secret.name },
 				}),
 				"agent-key-set-" .. secret.name
 			)
@@ -46,9 +64,9 @@ local function render_secret_row(secret: heiko.AgentSecretRow, can_manage: boole
 				ui.button(
 					"Remove",
 					kit.dispatch({
-						kind = "agent_keys_request_remove",
-						agent = secret.agent,
-						name = secret.name,
+						kind = "agent_keys_begin",
+						agent = view.agent,
+						intent = { kind = "remove", name = secret.name },
 					}),
 					"agent-key-remove-" .. secret.name
 				)
@@ -77,11 +95,11 @@ local function render_secret_row(secret: heiko.AgentSecretRow, can_manage: boole
 	)
 end
 
-local function render_body(view: heiko.AgentKeys, compact: boolean, children: heiko.RootChildren): heiko.Piece
+local function render_body(view: View, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local items: { heiko.Piece } = {}
 
 	local offline = view.offline_reason
-	if type(offline) == "string" and #offline > 0 then
+	if offline then
 		table.insert(items, kit.caption(offline, "warn"))
 	end
 
@@ -89,18 +107,18 @@ local function render_body(view: heiko.AgentKeys, compact: boolean, children: he
 		table.insert(items, kit.caption("No keys needed yet.", "neutral"))
 	else
 		for _, secret in view.secrets do
-			table.insert(items, render_secret_row(secret, view.can_manage, compact))
+			table.insert(items, render_secret_row(secret, view, compact))
 		end
 	end
 
-	if view.can_manage and not view.has_entry_slot then
+	if not offline and not view.has_entry_slot then
 		table.insert(
 			items,
 			ui.style(
 				ui.row({
 					ui.button(
 						"Add key",
-						kit.dispatch({ kind = "agent_keys_begin_set", agent = view.agent }),
+						kit.dispatch({ kind = "agent_keys_begin", agent = view.agent, intent = { kind = "new" } }),
 						"agent-keys-add"
 					),
 				}),
@@ -109,7 +127,7 @@ local function render_body(view: heiko.AgentKeys, compact: boolean, children: he
 		)
 	end
 
-	if view.can_manage and view.has_entry_slot then
+	if not offline and view.has_entry_slot then
 		local slot = children[SECRET_ENTRY_SLOT]
 		if slot then
 			table.insert(items, slot)
@@ -119,30 +137,21 @@ local function render_body(view: heiko.AgentKeys, compact: boolean, children: he
 	return kit.stack(items, "normal")
 end
 
-local function render_preview(
-	view_arg: heiko.AgentKeys,
-	window: heiko.Window,
-	_nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
-	local state: any = if window then (window :: any).state else nil
-	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
+local function render_preview(view: View, children: heiko.RootChildren): heiko.Piece
 	local head_items: { heiko.Piece } = {
 		kit.heading("Keys"),
 	}
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))
 	end
-	if type(view.project_id) == "string" and #view.project_id > 0 then
-		table.insert(
-			head_items,
-			ui.button(
-				"Manage keys",
-				kit.dispatch({ kind = "agent_keys_open_full", project_id = view.project_id }),
-				"agent-keys-open-full"
-			)
+	table.insert(
+		head_items,
+		ui.button(
+			"Manage keys",
+			kit.dispatch({ kind = "agent_section_open", section = "keys", agent = view.agent }),
+			"agent-keys-open-full"
 		)
-	end
+	)
 	return ui.style(
 		ui.stack({
 			kit.row(head_items, "small"),
@@ -153,19 +162,21 @@ local function render_preview(
 end
 
 local function render(
-	view_arg: heiko.AgentKeys,
+	view: View,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local state: any = if window then (window :: any).state else nil
-	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
 	if view.placement == "inspector_preview" then
-		return render_preview(view, window, nav, children)
+		return render_preview(view, children)
 	end
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
-		ui.button("Back", kit.dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
+		ui.button(
+			"Back",
+			kit.dispatch({ kind = "agent_section_back", section = "keys", agent = view.agent }),
+			"agent-keys-back"
+		),
 		kit.heading(view.agent_name .. " / Keys"),
 	}
 	if #view.secrets > 0 then
@@ -177,5 +188,4 @@ end
 
 return table.freeze({
 	render = render,
-	render_preview = render_preview,
 })

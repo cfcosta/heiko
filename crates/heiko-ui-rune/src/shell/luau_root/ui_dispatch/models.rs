@@ -1,5 +1,4 @@
-//! Direct Luau dispatch handler for Models, Accounts, Decide, and Agent Keys
-//! screens.
+//! Direct Luau dispatch for Models, Accounts and Decide.
 
 use std::{
     collections::BTreeMap,
@@ -25,16 +24,7 @@ use super::super::{
         ProviderTracker,
     },
     plugin_helpers::emit_plugin_act,
-    secret_slot::SecretScope,
     ui_state::models::{
-        agent_keys::{
-            self,
-            KEYS_SECTION,
-            OVERVIEW_PAGE,
-            PLUGIN_NAME as AGENT_KEYS_PLUGIN,
-            Placement as AgentKeysPlacement,
-            SECTION_KEY,
-        },
         decide_settings::{
             self,
             KEY_PAGE as DECIDE_KEY_PAGE,
@@ -149,16 +139,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
                 state,
                 |s| &s.decide_key_entry,
                 decide_settings::Index::capture,
-                $body,
-            )
-        };
-    }
-    macro_rules! with_agent_keys {
-        ($body:expr) => {
-            with_entry(
-                state,
-                |s| &s.agent_keys_entry,
-                agent_keys::Index::capture,
                 $body,
             )
         };
@@ -379,85 +359,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
                         json!({ "do": "key", "key": Value::Null }),
                     );
                 }
-            });
-        }
-        ModelsDispatchEvent::AgentKeysOpenFull { project_id } => {
-            with_agent_keys!(|state, entry, index| {
-                if index.view.placement == AgentKeysPlacement::InspectorPreview
-                    && !project_id.is_empty()
-                    && index.view.project_id == project_id
-                {
-                    entry.clear(state);
-                    state.navigate_workspace(Route::Plugin {
-                        plugin: AGENT_KEYS_PLUGIN.into(),
-                        page: OVERVIEW_PAGE.into(),
-                        params: BTreeMap::from([
-                            ("project".to_owned(), project_id),
-                            (SECTION_KEY.to_owned(), KEYS_SECTION.to_owned()),
-                        ]),
-                    });
-                }
-            });
-        }
-        ModelsDispatchEvent::AgentKeysBack => {
-            with_agent_keys!(|state, entry, index| {
-                if index.view.placement == AgentKeysPlacement::FullPage {
-                    entry.clear(state);
-                    state.navigate_workspace(Route::Plugin {
-                        plugin: AGENT_KEYS_PLUGIN.into(),
-                        page: OVERVIEW_PAGE.into(),
-                        params: BTreeMap::new(),
-                    });
-                }
-            });
-        }
-        ModelsDispatchEvent::AgentKeysBeginSet { agent, name } => {
-            with_agent_keys!(|state, entry, index| {
-                if !index.view.can_manage
-                    || !index.scope.matches(state)
-                    || index.view.agent != agent
-                {
-                    return;
-                }
-                if let Some(ref target) = name
-                    && !index
-                        .view
-                        .secrets
-                        .iter()
-                        .any(|row| &row.name == target && !row.pending)
-                {
-                    return;
-                }
-                entry.open(
-                    state,
-                    index.scope,
-                    agent_keys::KeyEntryMode::Set { fixed_name: name },
-                );
-            });
-        }
-        ModelsDispatchEvent::AgentKeysCancelEntry => {
-            let entry_arc = Arc::clone(&state.agent_keys_entry);
-            entry_arc
-                .lock()
-                .expect("agent keys entry state")
-                .clear(state);
-        }
-        ModelsDispatchEvent::AgentKeysRequestRemove { agent, name } => {
-            with_agent_keys!(|state, entry, index| {
-                if !index.view.can_manage
-                    || !index.scope.matches(state)
-                    || index.view.agent != agent
-                    || !index.view.secrets.iter().any(|row| {
-                        row.name == name && row.is_set && !row.pending
-                    })
-                {
-                    return;
-                }
-                entry.open(
-                    state,
-                    index.scope,
-                    agent_keys::KeyEntryMode::ConfirmRemove { name },
-                );
             });
         }
     }

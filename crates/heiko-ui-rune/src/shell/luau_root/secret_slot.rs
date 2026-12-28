@@ -34,42 +34,10 @@ pub(super) fn take_and_wipe_input(
     let text = state
         .plugin_inputs
         .remove(field_key)
-        .map(|edit| edit.text.clone())
+        .map(|mut edit| std::mem::take(&mut edit.text))
         .unwrap_or_default();
     state.synced_plugin_inputs.remove(field_key);
     text
-}
-
-fn validate_trimmed(
-    raw: &str,
-    max_bytes: usize,
-    reject_whitespace: bool,
-) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > max_bytes
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() || (reject_whitespace && c.is_whitespace()))
-    {
-        return None;
-    }
-    Some(trimmed)
-}
-
-/// Validates a non-empty trimmed token with no whitespace or control
-/// characters, bounded by `max_bytes`.
-pub(super) fn validate_no_whitespace_or_control(
-    raw: &str,
-    max_bytes: usize,
-) -> Option<&str> {
-    validate_trimmed(raw, max_bytes, true)
-}
-
-/// Validates a non-empty trimmed value with no control characters, bounded by
-/// `max_bytes`.
-pub(super) fn validate_no_control(raw: &str, max_bytes: usize) -> Option<&str> {
-    validate_trimmed(raw, max_bytes, false)
 }
 
 /// Scope predicate binding a secret-entry session to a specific route/state.
@@ -78,41 +46,28 @@ pub(crate) trait SecretScope: PartialEq + 'static {
 }
 
 /// Active native secret-entry session bound to a scope `S`, a ticket
-/// [`MountId`], and a provider-specific mode `M`.
-pub(super) struct SecretEntrySession<S, M> {
+/// [`MountId`] and its input fields.
+pub(super) struct SecretEntrySession<S, const N: usize> {
     pub(super) scope: S,
     pub(super) ticket: MountId,
-    pub(super) mode: M,
-    pub(super) field_keys: Vec<String>,
+    pub(super) field_keys: [String; N],
     pub(super) error: Option<String>,
 }
 
 /// Per-root trusted secret-entry state. Never serialized into Luau props,
 /// plans, snapshots, or synced CRDT fields.
-pub(crate) struct SecretEntryState<S, M> {
-    session: Option<SecretEntrySession<S, M>>,
+pub(crate) struct SecretEntryState<S, const N: usize> {
+    session: Option<SecretEntrySession<S, N>>,
 }
 
-impl<S, M> Default for SecretEntryState<S, M> {
+impl<S, const N: usize> Default for SecretEntryState<S, N> {
     fn default() -> Self {
         Self { session: None }
     }
 }
 
-impl<S, M> AsRef<Self> for SecretEntryState<S, M> {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
-
-impl<S, M> AsMut<Self> for SecretEntryState<S, M> {
-    fn as_mut(&mut self) -> &mut Self {
-        self
-    }
-}
-
-impl<S, M> SecretEntryState<S, M> {
-    pub(super) fn session(&self) -> Option<&SecretEntrySession<S, M>> {
+impl<S, const N: usize> SecretEntryState<S, N> {
+    pub(super) fn session(&self) -> Option<&SecretEntrySession<S, N>> {
         self.session.as_ref()
     }
 
@@ -167,21 +122,18 @@ impl<S, M> SecretEntryState<S, M> {
         &mut self,
         state: &mut RuneShellState,
         scope: S,
-        mode: M,
-        key_prefixes: &[&str],
+        key_prefixes: [&str; N],
     ) -> Option<MountId> {
         self.clear(state);
         let ticket = MountId::allocate().ok()?;
-        let mut field_keys = Vec::with_capacity(key_prefixes.len());
-        for prefix in key_prefixes {
+        let field_keys = key_prefixes.map(|prefix| {
             let key = format!("{prefix}{ticket:?}");
             wipe_input(state, &key);
-            field_keys.push(key);
-        }
+            key
+        });
         self.session = Some(SecretEntrySession {
             scope,
             ticket,
-            mode,
             field_keys,
             error: None,
         });
@@ -193,7 +145,7 @@ impl<S, M> SecretEntryState<S, M> {
     pub(super) fn active_session<T>(
         &self,
         state: &RuneShellState,
-        extract: impl FnOnce(&SecretEntrySession<S, M>) -> T,
+        extract: impl FnOnce(&SecretEntrySession<S, N>) -> T,
     ) -> Option<T>
     where
         S: SecretScope,
@@ -202,27 +154,35 @@ impl<S, M> SecretEntryState<S, M> {
         session.scope.matches(state).then(|| extract(session))
     }
 
-    /// Extracts a projection from the active session matching `ticket` if its
-    /// scope still matches `state`; wipes and clears the session if the ticket
-    /// matches but the scope has gone stale.
-    pub(super) fn verify_ticket<T>(
+    /// A stale ticket cannot touch a newer session. Invalid input keeps
+    /// the editor open. Success or a scope change clears all fields.
+    pub(super) fn submit<T>(
         &mut self,
         state: &mut RuneShellState,
         ticket: MountId,
-        extract: impl FnOnce(&SecretEntrySession<S, M>) -> T,
+        read: impl FnOnce(
+            &mut RuneShellState,
+            &S,
+            &[String; N],
+        ) -> Result<T, &'static str>,
     ) -> Option<T>
     where
         S: SecretScope,
     {
-        let session = self.session.as_ref()?;
-        if session.ticket != ticket {
+        let session = self.session.as_mut().filter(|s| s.ticket == ticket)?;
+        if !session.scope.matches(state) {
+            self.clear(state);
             return None;
         }
-        if session.scope.matches(state) {
-            Some(extract(session))
-        } else {
-            self.clear(state);
-            None
+        match read(state, &session.scope, &session.field_keys) {
+            Ok(submission) => {
+                self.clear(state);
+                Some(submission)
+            }
+            Err(message) => {
+                session.error = Some(message.to_owned());
+                None
+            }
         }
     }
 
@@ -242,34 +202,6 @@ impl<S, M> SecretEntryState<S, M> {
         } else {
             false
         }
-    }
-
-    /// Mutates the active session if it matches `ticket`.
-    pub(super) fn with_ticket_mut(
-        &mut self,
-        ticket: MountId,
-        f: impl FnOnce(&mut SecretEntrySession<S, M>),
-    ) -> bool {
-        if let Some(session) = self.session.as_mut()
-            && session.ticket == ticket
-        {
-            f(session);
-            return true;
-        }
-        false
-    }
-
-    /// Removes and returns the session if it matches `ticket` (without wiping
-    /// buffers, for callers that already extracted/wiped them).
-    pub(super) fn take_ticket(
-        &mut self,
-        ticket: MountId,
-    ) -> Option<SecretEntrySession<S, M>> {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-            .then(|| self.session.take())
-            .flatten()
     }
 }
 
@@ -298,18 +230,16 @@ pub(super) struct SecretSlotSpec {
 /// Renders a trusted native secret-entry slot bound to `host` and `ticket`,
 /// with optional caption, zero or more guarded `text_input` fields, optional
 /// validation error, and Confirm/Cancel buttons.
-pub(super) fn draw_secret_entry_slot<H, S, M>(
+pub(super) fn draw_secret_entry_slot<S, const N: usize>(
     state: &RuneShellState,
     theme: &Theme,
-    host: &Arc<Mutex<H>>,
+    host: &Arc<Mutex<SecretEntryState<S, N>>>,
     ticket: MountId,
     spec: SecretSlotSpec,
     on_confirm: impl Fn(&mut RuneShellState) + Clone + 'static,
 ) -> El
 where
-    H: AsRef<SecretEntryState<S, M>> + AsMut<SecretEntryState<S, M>> + 'static,
     S: SecretScope,
-    M: 'static,
 {
     let mut body = col().key(spec.slot_key).w_full().min_w(0.).gap(sp(2.));
 
@@ -348,7 +278,6 @@ where
                 let active = active_host
                     .lock()
                     .expect("secret entry state")
-                    .as_ref()
                     .matches_ticket(s, ticket);
                 if !active {
                     wipe_input(s, &edit_key);
@@ -399,7 +328,6 @@ where
                 cancel_host
                     .lock()
                     .expect("secret entry state")
-                    .as_mut()
                     .cancel_ticket(s, ticket);
             }),
     ]);

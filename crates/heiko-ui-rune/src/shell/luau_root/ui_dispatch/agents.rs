@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::agents::{
+    AgentPlacement,
+    AgentSection,
     Cancellation,
     NoticeTarget,
-    WakePlacement,
 };
 use heiko_ui_plugin::{
     agents::{Agent, AgentId, NAME as AGENTS_PLUGIN, NoticeKind, ScheduleId},
@@ -107,13 +108,10 @@ pub(super) fn apply(
             }
         }
 
-        // 4. agent_wakes
-        C::AgentWakesOpenFull { agent } => {
-            if live_wakes(state, |placement, live| {
-                placement == WakePlacement::InspectorPreview && live.id == agent
-            }) {
+        C::AgentSectionOpen { agent, section } => {
+            if state.with_workspace(|ws| panel_agent(ws, agent).is_some()) {
                 clear_wake_confirm(state);
-                DispatchCx { state }.nav_plugin(
+                cx.nav_plugin(
                     AGENTS_PLUGIN,
                     st::AGENTS_OVERVIEW_PAGE,
                     BTreeMap::from([
@@ -123,20 +121,35 @@ pub(super) fn apply(
                         ),
                         (
                             st::SECTION_PARAM.to_owned(),
-                            st::WAKES_SECTION.to_owned(),
+                            section.as_str().to_owned(),
                         ),
                     ]),
                 );
             }
         }
-        C::AgentWakesBack => {
-            if live_wakes(state, |placement, _| {
-                placement == WakePlacement::FullPage
-            }) && state.with_workspace(|ws| ws.can_go_back())
-            {
+        C::AgentSectionBack { agent, section } => {
+            if state.with_workspace(|ws| {
+                st::agent_section(ws, section).is_some_and(
+                    |(placement, live)| {
+                        placement == AgentPlacement::FullPage
+                            && live.id == agent
+                    },
+                )
+            }) {
                 clear_wake_confirm(state);
-                state.update_workspace(|ws| ((), ws.go_back()));
+                if state.with_workspace(|ws| ws.can_go_back()) {
+                    state.update_workspace(|ws| ((), ws.go_back()));
+                } else {
+                    cx.nav_plugin(
+                        AGENTS_PLUGIN,
+                        st::AGENTS_OVERVIEW_PAGE,
+                        BTreeMap::new(),
+                    );
+                }
             }
+        }
+        C::AgentKeysBegin { agent, intent } => {
+            super::super::agent_keys::begin(state, agent, intent);
         }
         C::AgentWakesRequestUnschedule { agent, schedule } => {
             let target = (agent, schedule);
@@ -276,22 +289,11 @@ fn panel_agent(
 type Target = (AgentId, ScheduleId);
 pub(crate) type Cancellations = BTreeMap<Target, Cancellation>;
 
-fn live_wakes(
-    state: &RuneShellState,
-    accepts: impl FnOnce(WakePlacement, &Agent) -> bool,
-) -> bool {
-    state.with_workspace(|ws| {
-        let Some(overview) = ph::read_overview(ws) else {
-            return false;
-        };
-        st::wakes_active_placement(ws, overview)
-            .is_some_and(|(placement, live)| accepts(placement, live))
-    })
-}
-
 fn live_schedule(state: &RuneShellState, (agent, schedule): Target) -> bool {
-    live_wakes(state, |_, live| {
-        live.id == agent && live.scheduled.iter().any(|s| s.id == schedule)
+    state.with_workspace(|ws| {
+        st::agent_section(ws, AgentSection::Wakes).is_some_and(|(_, live)| {
+            live.id == agent && live.scheduled.iter().any(|s| s.id == schedule)
+        })
     })
 }
 

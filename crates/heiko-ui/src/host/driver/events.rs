@@ -417,6 +417,21 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
+        WorkspaceEvent::AgentKey {
+            agent,
+            name,
+            edit,
+            request,
+        } => {
+            ctx.spawn_result(
+                async move |host| host.edit_agent_key(agent, name, edit).await,
+                move |result| HostUpdate::plugin_action_finished(
+                    heiko_ui_plugin::agents::NAME.to_owned(),
+                    request,
+                    result.err().map(|_| "Could not save this key. Check the agent and try again.".to_owned()),
+                ),
+            );
+        }
         WorkspaceEvent::PluginAct {
             plugin,
             action,
@@ -443,11 +458,9 @@ pub(super) fn handle_workspace_event(
                     if let Some(request) = request {
                         send_update(
                             out,
-                            HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
-                                plugin,
-                                request,
-                                error,
-                            }),
+                            HostUpdate::plugin_action_finished(
+                                plugin, request, error,
+                            ),
                         );
                     }
                 },
@@ -455,11 +468,11 @@ pub(super) fn handle_workspace_event(
                     if let Some(request) = request {
                         send_update(
                             out,
-                            HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
-                                plugin: failed_plugin,
+                            HostUpdate::plugin_action_finished(
+                                failed_plugin,
                                 request,
-                                error: Some(error),
-                            }),
+                                Some(error),
+                            ),
                         );
                     } else {
                         send_alert(

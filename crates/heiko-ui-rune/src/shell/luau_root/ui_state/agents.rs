@@ -1,6 +1,6 @@
 //! Direct-bridge `window.state` projection for the remaining shell-side
 //! `heiko-agents` screens (`agents_overview`, `agents_notices`, `agent_panel`,
-//! `agent_wakes`).
+//! `agent_wakes` and `agent_keys`).
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,9 @@ use heiko_ui_client::bridge::state::agents::{
     AgentNoticeRow,
     AgentOverviewRow,
     AgentPanelState,
+    AgentPlacement,
     AgentScheduledRow,
+    AgentSection,
     AgentTriggerRow,
     AgentVersionRow,
     AgentWakeChip,
@@ -19,14 +21,12 @@ use heiko_ui_client::bridge::state::agents::{
     AllowanceMeter,
     NoticeBody,
     NoticeTarget,
-    WakePlacement,
 };
 use heiko_ui_plugin::agents::{
     Agent,
     AgentId,
     NAME as AGENTS_PLUGIN,
     NoticeKind,
-    Overview,
     Scheduled,
     Status as AgentStatus,
     Version,
@@ -52,7 +52,6 @@ use crate::{
 
 pub(crate) const AGENTS_OVERVIEW_PAGE: &str = "agents";
 pub(crate) const SECTION_PARAM: &str = "section";
-pub(crate) const WAKES_SECTION: &str = "wakes";
 
 const ALLOWANCE_BARS: u32 = 12;
 
@@ -61,12 +60,13 @@ pub(super) fn insert(
     state: &RuneShellState,
     map: &mut Map<String, Value>,
 ) -> Vec<NoticeTarget> {
-    let (overview, panel, wakes, notices_capture) =
+    let (overview, panel, wakes, keys, notices_capture) =
         state.with_workspace(|ws| {
             (
                 capture_agents_overview(ws),
                 capture_agent_panel(ws),
                 capture_agent_wakes(state, ws),
+                super::super::agent_keys::capture(state, ws),
                 capture_agents_notices_workspace(state, ws),
             )
         });
@@ -74,6 +74,7 @@ pub(super) fn insert(
     insert_opt(map, "agents_overview", overview);
     insert_opt(map, "agent_panel", panel);
     insert_opt(map, "agent_wakes", wakes);
+    insert_opt(map, "agent_keys", keys);
     let mut fields = Vec::new();
     if let Some(notices) = notices_capture {
         fields.extend(notices.notices.iter().filter_map(|row| {
@@ -401,27 +402,25 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
 // 4. agent_wakes
 // ---------------------------------------------------------------------------
 
-pub(crate) fn wakes_active_placement<'a>(
+pub(crate) fn agent_section(
     ws: &HeadlessWorkspace,
-    overview: &'a Overview,
-) -> Option<(WakePlacement, &'a Agent)> {
+    section: AgentSection,
+) -> Option<(AgentPlacement, &Agent)> {
     if let Some(params) =
         plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
-        && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
+        && params.get(SECTION_PARAM).map(String::as_str)
+            == Some(section.as_str())
     {
-        let scope = params
+        let owner = params
             .get(heiko_ui_state::route::PROJECT_PARAM)?
             .parse()
             .ok()?;
-        return Some((WakePlacement::FullPage, overview.owner(scope)?));
+        return Some((
+            AgentPlacement::FullPage,
+            ph::read_overview(ws)?.owner(owner)?,
+        ));
     }
-    let Route::Run(id) = ws.route() else {
-        return None;
-    };
-    Some((
-        WakePlacement::InspectorPreview,
-        overview.owner(ws.owned_run(id)?.project)?,
-    ))
+    Some((AgentPlacement::InspectorPreview, panel_agent(ws)?))
 }
 
 pub(crate) fn scheduled_note(scheduled: &Scheduled) -> Option<String> {
@@ -449,14 +448,13 @@ fn capture_agent_wakes(
     state: &RuneShellState,
     ws: &HeadlessWorkspace,
 ) -> Option<AgentWakesState> {
-    let overview = ph::read_overview(ws)?;
-    let (placement, agent) = wakes_active_placement(ws, overview)?;
+    let (placement, agent) = agent_section(ws, AgentSection::Wakes)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());
     let (room, limit) = match placement {
-        WakePlacement::InspectorPreview => (22, 4),
-        WakePlacement::FullPage => (96, total_count),
+        AgentPlacement::InspectorPreview => (22, 4),
+        AgentPlacement::FullPage => (96, total_count),
     };
     let mut triggers = Vec::new();
     for t in agent.triggers.iter().take(limit) {

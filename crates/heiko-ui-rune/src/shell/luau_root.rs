@@ -44,6 +44,7 @@ mod slot_mounts;
 pub(crate) mod ui_dispatch;
 pub(crate) mod ui_state;
 
+pub(crate) mod agent_keys;
 pub(crate) mod issue_editor;
 pub(crate) mod tracker;
 use heiko_ui_plugin::client_surface::canonical_digest;
@@ -549,11 +550,7 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
         "has_key_slot",
         ui_state::models::decide_settings::SLOT,
     ),
-    (
-        "agent_keys",
-        "has_entry_slot",
-        ui_state::models::agent_keys::SLOT,
-    ),
+    ("agent_keys", "has_entry_slot", agent_keys::SLOT),
 ];
 
 impl Input {
@@ -779,7 +776,7 @@ pub(crate) struct Live {
     chatgpt_signin: Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
     decide_key_entry:
         Arc<Mutex<ui_state::models::decide_settings::KeyEntryState>>,
-    agent_keys_entry: Arc<Mutex<ui_state::models::agent_keys::KeyEntryState>>,
+    agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<native_slots::widgets::TranscriptScrollState>>,
     history_selected: Option<(Option<String>, String)>,
@@ -1427,12 +1424,8 @@ impl Live {
                     &self.decide_key_entry,
                 )
             }
-            ui_state::models::agent_keys::SLOT => {
-                native_slots::models::draw_agent_key_entry(
-                    state,
-                    child_frame,
-                    &self.agent_keys_entry,
-                )
+            agent_keys::SLOT => {
+                agent_keys::draw(state, child_frame, &self.agent_keys_entry)
             }
             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
                 let heiko_ui_state::route::Route::Issue { issue: id } =

@@ -234,7 +234,7 @@ local function register_inspector_slots()
 			local wakes_piece = if state.agent_wakes ~= nil and state.agent_wakes.placement == "inspector_preview"
 				then require("./agent-wakes").render(state.agent_wakes, window, nav)
 				else nil
-			local keys_view: any = (state and state.agent_keys) or window.agent_keys
+			local keys_view = state.agent_keys
 			local keys_piece = if keys_view ~= nil and keys_view.placement == "inspector_preview"
 				then require("./agent-keys").render(keys_view, window, nav, children)
 				else nil

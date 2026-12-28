@@ -23,12 +23,7 @@ use crate::{
             emit_plugin_act,
             is_desktop_local,
         },
-        secret_slot::{
-            SecretEntryState,
-            SecretScope,
-            take_and_wipe_input,
-            validate_no_whitespace_or_control,
-        },
+        secret_slot::{SecretEntryState, SecretScope, take_and_wipe_input},
     },
 };
 
@@ -121,14 +116,14 @@ impl SecretScope for EntryScope {
 
 /// Per-root trusted key-entry state. Never serialized into Luau props, plans,
 /// snapshots, or synced CRDT fields.
-pub(crate) type KeyEntryState = SecretEntryState<EntryScope, ()>;
+pub(crate) type KeyEntryState = SecretEntryState<EntryScope, 1>;
 
 pub(crate) fn open_entry(
     entry: &mut KeyEntryState,
     state: &mut RuneShellState,
     scope: EntryScope,
 ) -> bool {
-    entry.open(state, scope, (), &[KEY_INPUT_PREFIX]).is_some()
+    entry.open(state, scope, [KEY_INPUT_PREFIX]).is_some()
 }
 
 struct ParsedData {
@@ -212,33 +207,23 @@ pub(crate) fn confirm_key(
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let Some(field_key) = entry_state
+    let Some(valid_key) = entry_state
         .lock()
         .expect("decide key entry state")
-        .verify_ticket(state, ticket, |s| s.field_keys[0].clone())
+        .submit(state, ticket, |state, _, [field]| {
+            let raw = take_and_wipe_input(state, field);
+            let token = raw.trim();
+            if token.is_empty()
+                || token.len() > MAX_KEY_BYTES
+                || token.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(INVALID_KEY_ERROR);
+            }
+            Ok(token.to_owned())
+        })
     else {
         return;
     };
-
-    let submitted = take_and_wipe_input(state, &field_key);
-    let Some(valid_key) =
-        validate_no_whitespace_or_control(&submitted, MAX_KEY_BYTES)
-            .map(str::to_owned)
-    else {
-        entry_state
-            .lock()
-            .expect("decide key entry state")
-            .with_ticket_mut(ticket, |s| {
-                s.error = Some(INVALID_KEY_ERROR.to_owned());
-            });
-        return;
-    };
-
-    let _ = entry_state
-        .lock()
-        .expect("decide key entry state")
-        .take_ticket(ticket);
-
     emit_plugin_act(
         state,
         PLUGIN_NAME,

@@ -367,15 +367,15 @@ file held, or from nothing for a new file or one that was not text),
   is replaced by `[secret:<name>]` in the status's headers, the body
   (and the artifact's bytes) and every error, whether or not the
   request named it.
-- **The store** is the agent's own, `secrets/<agent>.json` in heiko's
-  configuration directory (`SecretStore::of_agent`): `{ name: value }`,
-  owner-only (0600, its directory 0700), replaced whole in one rename
-  (`heiko_tools_host::secrets::SecretStore`). An agent's requests reach
-  its own keys and no other agent's. Names
-  are 1 to 64 letters, digits, `_`, `-` and `.`. An agent's page lists
-  the names its `src/agent.luau` uses and saves or removes values
-  (`Act::SetSecret`, `Act::RemoveSecret`, each naming the agent); no interface reads a value
-  back.
+- **Key storage** uses `secrets/<agent-id>.json` in Heiko's configuration
+  directory. `heiko_net::secrets::SecretStore` writes a private file
+  (0600, directory 0700) and replaces it in one rename. Each agent's
+  requests can use only its own keys. Names accept 1 to 64 ASCII letters,
+  digits, underscores, dashes and dots.
+- **Keys** lists the names declared in `src/agent.luau` and the names saved
+  for that agent. The local desktop editor can add, replace and remove a key.
+  The phone and the agent plugin command interface cannot change keys.
+  Only names and presence are visible in the agent overview.
 - `heiko_tools_host::http::fetch` is the same request for the host
   itself, without a run (an agent's polls): scrubbed, its body whole as
   text (to 16 MiB) and decoded when it is JSON.

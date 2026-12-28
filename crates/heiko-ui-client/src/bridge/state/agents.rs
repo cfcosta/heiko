@@ -201,7 +201,7 @@ pub struct AgentScheduledRow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WakePlacement {
+pub enum AgentPlacement {
     InspectorPreview,
     FullPage,
 }
@@ -209,10 +209,36 @@ pub enum WakePlacement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentWakesState {
     pub agent_name: String,
-    pub placement: WakePlacement,
+    pub placement: AgentPlacement,
     pub agent: heiko_identity::AgentId,
     pub total_count: usize,
     pub triggers: Vec<AgentTriggerRow>,
     pub scheduled: Vec<AgentScheduledRow>,
     pub can_go_back: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSection {
+    Wakes,
+    Keys,
+}
+
+impl AgentSection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wakes => "wakes",
+            Self::Keys => "keys",
+        }
+    }
+}
+
+/// The native editor, never the bridge, receives the actual secret.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KeyIntent {
+    New {},
+    Add { name: heiko_identity::SecretName },
+    Replace { name: heiko_identity::SecretName },
+    Remove { name: heiko_identity::SecretName },
 }

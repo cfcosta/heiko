@@ -113,7 +113,14 @@ local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.
 	if data.placement == "full_page" then
 		local header_items: { heiko.Piece } = {}
 		if data.can_go_back then
-			table.insert(header_items, ui.button("Back", { kind = "agent_wakes_back" }, "agent-wakes-back"))
+			table.insert(
+				header_items,
+				ui.button(
+					"Back",
+					{ kind = "agent_section_back", section = "wakes", agent = data.agent },
+					"agent-wakes-back"
+				)
+			)
 		end
 		table.insert(header_items, kit.heading(data.agent_name .. " / What wakes it"))
 		if data.total_count > 0 then
@@ -133,7 +140,8 @@ local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.
 		table.insert(
 			preview_head,
 			ui.button("See all", {
-				kind = "agent_wakes_open_full",
+				kind = "agent_section_open",
+				section = "wakes",
 				agent = data.agent,
 			}, "agent-wakes-open-full-" .. data.agent)
 		)

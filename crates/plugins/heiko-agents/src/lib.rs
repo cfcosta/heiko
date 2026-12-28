@@ -199,18 +199,6 @@ pub enum Act {
     Resume {
         agent: AgentId,
     },
-    /// Saves `value` as the secret `name` in `agent`'s own secret store,
-    /// for its requests alone. Its value is never shown back.
-    SetSecret {
-        agent: AgentId,
-        name: String,
-        value: String,
-    },
-    /// Forgets `agent`'s secret `name`.
-    RemoveSecret {
-        agent: AgentId,
-        name: String,
-    },
     /// The person answered `agent`'s question `notice`: it hears the
     /// answer as an event, and the question goes.
     Answer {
@@ -252,8 +240,6 @@ impl Act {
             | Self::AllowMore { agent, .. }
             | Self::Pause { agent }
             | Self::Resume { agent }
-            | Self::SetSecret { agent, .. }
-            | Self::RemoveSecret { agent, .. }
             | Self::Answer { agent, .. }
             | Self::Dismiss { agent, .. }
             | Self::Unschedule { agent, .. }

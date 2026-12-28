@@ -46,7 +46,15 @@ use heiko_ui_state::{
 };
 use rune::TextEdit;
 
-use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
+use crate::{
+    machines::{ComposerPopover, ShellOverlay, SyncedEdit},
+    shell::luau_root::{
+        agent_keys,
+        issue_editor,
+        ui_dispatch::{agents, issues},
+        ui_state::models,
+    },
+};
 
 #[derive(Clone)]
 pub(crate) struct PrInput {
@@ -98,10 +106,11 @@ pub struct RuneShellState {
     pub fetched_trees: FetchedTreeCache,
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
-pub(crate) triage:crate::shell::luau_root::ui_dispatch::issues::TriageByIssue,
-    pub(crate) notice_saves: crate::shell::luau_root::ui_dispatch::agents::NoticeSaves,
-pub(crate) cancellations:crate::shell::luau_root::ui_dispatch::agents::Cancellations,
-pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
+    pub(crate) triage: issues::TriageByIssue,
+    pub(crate) key_saves: agent_keys::Saves,
+    pub(crate) notice_saves: agents::NoticeSaves,
+    pub(crate) cancellations: agents::Cancellations,
+    pub(crate) issue_edits: issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
@@ -139,7 +148,6 @@ pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
     /// A pending review action or the failure the user can retry.
-
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
     steering: heiko_ui_shell::Steering,
@@ -190,23 +198,14 @@ pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
     resolved_inbox: HashMap<OwnerId, Vec<ResolvedInboxItem>>,
     pub composer: TextEdit,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
-    pub(crate) draft_media:
-        crate::composer::media::DraftMediaStore,
-    pub(crate) openrouter_signin: Arc<
-        Mutex<crate::shell::luau_root::ui_state::models::openrouter_account::Tracker>,
-    >,
-    pub(crate) google_signin: Arc<
-        Mutex<crate::shell::luau_root::ui_state::models::google_account::Tracker>,
-    >,
-    pub(crate) chatgpt_signin: Arc<
-        Mutex<crate::shell::luau_root::ui_state::models::chatgpt_account::Tracker>,
-    >,
-    pub(crate) decide_key_entry: Arc<
-        Mutex<crate::shell::luau_root::ui_state::models::decide_settings::KeyEntryState>,
-    >,
-    pub(crate) agent_keys_entry: Arc<
-        Mutex<crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState>,
-    >,
+    pub(crate) draft_media: crate::composer::media::DraftMediaStore,
+    pub(crate) openrouter_signin:
+        Arc<Mutex<models::openrouter_account::Tracker>>,
+    pub(crate) google_signin: Arc<Mutex<models::google_account::Tracker>>,
+    pub(crate) chatgpt_signin: Arc<Mutex<models::chatgpt_account::Tracker>>,
+    pub(crate) decide_key_entry:
+        Arc<Mutex<models::decide_settings::KeyEntryState>>,
+    pub(crate) agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
     pub(crate) search_revision: u64,
     observation: ShellObservation,
 }
@@ -253,10 +252,11 @@ impl RuneShellState {
             remote_connection: None,
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
-            triage:HashMap::new(),
+            triage: HashMap::new(),
             issue_edits: HashMap::new(),
-notice_saves: Default::default(),
-cancellations: Default::default(),
+            key_saves: Default::default(),
+            notice_saves: Default::default(),
+            cancellations: Default::default(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
@@ -278,7 +278,7 @@ cancellations: Default::default(),
             inspector_selected: None,
             expanded_cards: HashSet::new(),
             ship_requests: std::collections::BTreeMap::new(),
-            steering:Default::default(),
+            steering: Default::default(),
 
             run_alert: None,
             models_page_error: None,
@@ -305,23 +305,12 @@ cancellations: Default::default(),
             inspector_open: true,
             resolved_inbox: HashMap::new(),
             composer: TextEdit::default(),
-            draft_media:
-                crate::composer::media::DraftMediaStore::default(),
-            openrouter_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::ui_state::models::openrouter_account::Tracker::default(),
-            )),
-            google_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::ui_state::models::google_account::Tracker::default(),
-            )),
-            chatgpt_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::ui_state::models::chatgpt_account::Tracker::default(),
-            )),
-            decide_key_entry: Arc::new(Mutex::new(
-                crate::shell::luau_root::ui_state::models::decide_settings::KeyEntryState::default(),
-            )),
-            agent_keys_entry: Arc::new(Mutex::new(
-                crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState::default(),
-            )),
+            draft_media: crate::composer::media::DraftMediaStore::default(),
+            openrouter_signin: Default::default(),
+            google_signin: Default::default(),
+            chatgpt_signin: Default::default(),
+            decide_key_entry: Default::default(),
+            agent_keys_entry: Default::default(),
             search_revision: 0,
             observation: ShellObservation::default(),
         };
@@ -527,16 +516,15 @@ cancellations: Default::default(),
                 );
             }
             HostUpdate::PluginActionFinished(receipt) => {
+                Save::finish(&mut self.key_saves, receipt);
                 self.finish_composer_save(receipt);
-                crate::shell::luau_root::issue_editor::finish(self, receipt);
+                issue_editor::finish(self, receipt);
                 crate::shell::finish_issue_triage(self, receipt);
                 crate::plugins::finish_plugin_save(self, receipt);
                 heiko_ui_state::plugins::registry()
                     .notify_plugin_action_finished(receipt, self);
-                crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(self, receipt);
-                crate::shell::luau_root::ui_dispatch::agents::finish_wake_action(
-                    self, receipt,
-                );
+                agents::finish_notice_action(self, receipt);
+                agents::finish_wake_action(self, receipt);
             }
             HostUpdate::PluginFetched { plugin, key, reply }
                 if crate::shell::accepts_scoped_plugin_fetch(
@@ -668,7 +656,9 @@ cancellations: Default::default(),
         );
         self.repo_filter
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
-        self.pr_inputs.retain(|(run,id),_|matches!(ws.synced.reviews.get(run),Some(ChangeReview::Draft(p)) if p.id==*id));
+        self.pr_inputs.retain(|(run, id), _| {
+            matches!(ws.synced.reviews.get(run), Some(ChangeReview::Draft(p)) if p.id == *id)
+        });
 
         self.pair_address
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
