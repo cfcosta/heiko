@@ -1,33 +1,27 @@
-# Agent commands' environment
+# Command environments
 
-What agent commands start through, and heiko-direnv, the plugin that runs
-them in the repository's direnv environment. Crates: `heiko-agent`
-(`launch`), `crates/plugins/heiko-direnv`. Decision:
-[0025](../decisions/0025-agent-commands-run-in-an-environment-plugins-give.md).
+Heiko issues `RunCommands` to personal sessions with an explicit checkout.
+A session with just file access receives no launcher or local command
+tools. Named agents can use explicitly granted MCP servers. Their local
+servers run separately in a private home as described in
+[MCP servers](mcp.md).
 
 ## The extension point
 
-- `heiko_agent::launch::Launch { prefix, env }`: the process started is
-  `prefix… program args…`, with `env` set over what it inherits.
-  `Launch::default()` starts the program as it is.
-- `Launcher::launch(dir)` answers the `Launch` for a command in `dir`.
-  It may wait; callers bound the wait. `Launchers` joins several: their
-  words in order, their variables in order (a later one wins).
-- `UiPlugin::launcher(host, repo, settings)` gives a repository's.
-  heiko-ui's host joins every plugin's in the registry's order
-  (`Host::launcher_of`).
-- Consumers:
-  - `exec_command` (`CodingTools::with_launcher`), under a terminal
-    (`heiko_terminal::Command::through`). A cancel while waiting ends the
-    call (`Operation aborted`), and nothing ran.
-  - heiko-mcp: the run's services carry the repository's `RepoLauncher`
-    (the joined launcher and the main workspace); the repository
-    scope's pool keeps it, and each stdio server starts through it, in
-    the main workspace. The entry's own `env` comes after the
-    launcher's.
-- `RunCtx::services` also carries the run's `WorkspaceDir`, and
-  `RepoCtx::workspaces` is the directory that holds a repository's
-  workspaces.
+`HostHalf::launcher` provides a launcher for a checkout.
+`Host::launcher_of` combines launchers in registration order. Each
+`Launcher::launch(dir)` can wait for a decision or a load. Its `Launch`
+adds a command prefix and environment variables. Later variables
+override earlier ones.
+
+- `RunCommands::Direct` lets the terminal run commands as given.
+- `RunCommands::Through` carries a `RepoLauncher`. The terminal uses
+  its launcher in the change directory. MCP stdio servers with a
+  relative working directory use the launcher in the main workspace.
+  The server's own environment settings apply last.
+- `WorkspaceDir` supplies a directory for the session's files. Possessing
+  this service alone cannot start direnv. Cancelling a terminal call
+  while it waits for the environment prevents the command from starting.
 
 ## heiko-direnv
 
@@ -132,7 +126,7 @@ no run asks for them; without a sandbox they do not start.
 - `heiko-tools-host` (`tests/exec_launch.rs`): the words and variables
   reach the command; no launcher, or a direct one, changes nothing; a
   held command starts once answered; a cancel ends the wait.
-- `heiko-mcp-host` (`tests/stdio.rs`): a stdio server starts through the
+- `heiko-mcp` (`tests/stdio.rs`): a stdio server starts through the
   launcher, asked for the main workspace.
 - `heiko-direnv`: the `direnv.toml` merge (every key kept, the person's
   prefixes then each root once, idempotent), the `launch_for` table,
