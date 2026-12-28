@@ -46,7 +46,7 @@ t.case("issue_search ranks matches with BM25, filters by status, and respects li
 	t.equal(H.ids(repo_hits.issues), { b })
 end)
 
-t.case("issue_search reflects incremental updates, moves, comments, and deletes", function()
+t.case("issue_search reflects edits, moves, comments, and deletes", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
 	local id = run:tool("issue_create", { title = "Initial alpha title" }).issue.id
 	t.equal(H.ids(run:tool("issue_search", { query = "alpha" }).issues), { id })
@@ -82,4 +82,20 @@ t.case("a cold index finds issues from a restored owner store", function()
 	local reader = t.run({ id = "reader", store = heiko.values.copy(shared), now = "2026-11-05T09:05:00Z" })
 	local hits = reader:tool("issue_search", { query = "restoration" })
 	t.equal(H.ids(hits.issues), { id })
+end)
+
+t.case("finishing a blocker changes search results across sessions", function()
+	local store = {}
+	local writer = t.run({ id = "first", store = store })
+	local reader = t.run({ id = "second", store = store })
+	local blocker = writer:tool("issue_create", { title = "Fix the parser" }).issue.id
+	local id = writer:tool("issue_create", { title = "Document syntax", blocked_by = { blocker } }).issue.id
+	local function find(status)
+		return H.ids(reader:tool("issue_search", { query = "syntax", status = status }).issues)
+	end
+	t.equal(find("blocked"), { id })
+	t.equal(find("ready"), {})
+	H.finish(writer, blocker, "fixed")
+	t.equal(find("ready"), { id })
+	t.equal(find("blocked"), {})
 end)

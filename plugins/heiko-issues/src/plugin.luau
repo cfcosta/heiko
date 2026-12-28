@@ -16,142 +16,49 @@ local opt = heiko.values.opt
 local check = views.check
 
 local ISSUES_SEARCH = heiko.search.namespace("issues")
-local ISSUES_META = heiko.search.namespace("issues_meta")
-local ISSUE_PREFIX = "issue/"
 
--- Builds the Tantivy document fields for `issue` given the workspace's full map `all`.
-local function issue_doc(all, issue)
-	local body_parts = {}
-	if type(issue.description) == "string" and issue.description ~= "" then
-		table.insert(body_parts, issue.description)
-	end
-	for _, criterion in ipairs(issue.criteria or {}) do
-		if type(criterion.text) == "string" and criterion.text ~= "" then
-			table.insert(body_parts, criterion.text)
-		end
-	end
-	for _, comment in ipairs(issue.comments or {}) do
-		if type(comment.text) == "string" and comment.text ~= "" then
-			table.insert(body_parts, comment.text)
-		end
-	end
-	if type(issue.blocked) == "string" and issue.blocked ~= "" then
-		table.insert(body_parts, issue.blocked)
-	end
-	if type(issue.close_reason) == "string" and issue.close_reason ~= "" then
-		table.insert(body_parts, issue.close_reason)
-	end
-
-	local repos, seen_repo = array({}), {}
-	for _, pr in ipairs(issue.prs or {}) do
-		if type(pr.repo) == "string" and pr.repo ~= "" and not seen_repo[pr.repo] then
-			seen_repo[pr.repo] = true
-			table.insert(repos, pr.repo)
-		end
-	end
-	for _, gh in ipairs(issue.github_issues or {}) do
-		if type(gh.repo) == "string" and gh.repo ~= "" and not seen_repo[gh.repo] then
-			seen_repo[gh.repo] = true
-			table.insert(repos, gh.repo)
-		end
-	end
-
-	return {
-		title = issue.title or "",
-		body = table.concat(body_parts, "\n"),
-		status = graph.shown(all, issue.id),
-		labels = heiko.values.copy_list(issue.labels),
-		repos = repos,
-		maker = issue.maker or "person",
-	}
-end
-
--- Lazily backfills the Tantivy `issues` index when it is empty or behind `store`'s rev.
-local function ensure_search_indexed(store, all)
-	local rev = tostring(store.get("rev") or 0)
-	local marker = ISSUES_META.query("indexed", { filter = { rev = rev }, limit = 1 })
-	if #marker > 0 then
-		return
-	end
+-- Index one consistent view of the whole graph. Finishing a blocker
+-- can change another issue's status without writing that issue.
+local function documents(all)
 	local docs = {}
-	for id, issue in pairs(all) do
-		table.insert(docs, { id = id, fields = issue_doc(all, issue) })
+	for _, id in ipairs(heiko.values.sorted_keys(all)) do
+		local issue = all[id]
+		local body = array({ issue.description })
+		for _, criterion in ipairs(issue.criteria) do table.insert(body, criterion.text) end
+		for _, comment in ipairs(issue.comments) do table.insert(body, comment.text) end
+		local repos = {}
+		for _, links in ipairs({ issue.prs or {}, issue.github_issues or {} }) do
+			for _, link in ipairs(links) do repos[link.repo] = true end
+		end
+		table.insert(docs, { id = id, fields = {
+			title = issue.title,
+			body = body,
+			blocked = issue.blocked,
+			resolution = issue.close_reason,
+			status = graph.shown(all, id),
+			labels = issue.labels,
+			repos = heiko.values.sorted_keys(repos),
+			maker = issue.maker,
+		} })
 	end
-	ISSUES_SEARCH.reindex(docs)
-	ISSUES_META.upsert("marker", { state = "indexed", rev = rev })
+	return docs
 end
 
--- Runs `f(store)` inside `heiko.store.transact`, fencing on `rev` and
--- rolling back `model` in place if a concurrent write forces a retry.
--- After commit succeeds, incrementally syncs touched/deleted issues to Tantivy.
+-- Search reads the committed revision on demand. A write needs only
+-- the issue transaction, including restoration of the run on a retry.
 local function run_tx(model, f)
-	local before = model and heiko.values.copy(model) or nil
-	local attempt = 0
-	local touched, removed, prev_rev, all_after, rev_after
-	local out = heiko.store.transact(function(store)
-		attempt += 1
-		if attempt > 1 and before ~= nil and model ~= nil then
+	local before = model and heiko.values.copy(model)
+	local retry = false
+	return heiko.store.transact(function(store)
+		if retry and before then
 			table.clear(model)
 			for key, value in pairs(heiko.values.copy(before)) do
 				model[key] = value
 			end
 		end
-		touched, removed, all_after, rev_after = {}, {}, nil, nil
-		prev_rev = store.get("rev")
-		local tracked = setmetatable({
-			put = function(key, value)
-				key = tostring(key)
-				if string.sub(key, 1, #ISSUE_PREFIX) == ISSUE_PREFIX then
-					local id = string.sub(key, #ISSUE_PREFIX + 1)
-					touched[id] = true
-					removed[id] = nil
-				end
-				return store.put(key, value)
-			end,
-			delete = function(key)
-				key = tostring(key)
-				if string.sub(key, 1, #ISSUE_PREFIX) == ISSUE_PREFIX then
-					local id = string.sub(key, #ISSUE_PREFIX + 1)
-					removed[id] = true
-					touched[id] = nil
-				end
-				return store.delete(key)
-			end,
-		}, { __index = store })
-		local result = f(tracked)
-		if next(touched) ~= nil or next(removed) ~= nil then
-			all_after = issues.all(tracked)
-			rev_after = tracked.get("rev")
-		end
-		return result
+		retry = true
+		return f(store)
 	end)
-	if next(touched) ~= nil or next(removed) ~= nil then
-		for id in pairs(removed) do
-			ISSUES_SEARCH.delete(id)
-		end
-		local to_upsert = {}
-		for id in pairs(touched) do
-			if all_after[id] ~= nil then
-				to_upsert[id] = true
-				for _, dep_id in ipairs(graph.blocking(all_after, id)) do
-					if all_after[dep_id] ~= nil then
-						to_upsert[dep_id] = true
-					end
-				end
-			end
-		end
-		for id in pairs(to_upsert) do
-			ISSUES_SEARCH.upsert(id, issue_doc(all_after, all_after[id]))
-		end
-		if rev_after ~= nil then
-			local synced = prev_rev == nil
-				or #ISSUES_META.query("indexed", { filter = { rev = tostring(prev_rev) }, limit = 1 }) > 0
-			if synced then
-				ISSUES_META.upsert("marker", { state = "indexed", rev = tostring(rev_after) })
-			end
-		end
-	end
-	return out
 end
 
 -- Wraps a pure store hook `(input, model, env, store)` in `run_tx`.
@@ -529,32 +436,24 @@ local tools = {
 			},
 			limit = { type = "integer", description = "Maximum number of matching issues to return (default 20)." },
 		}, { "query" }),
-		call = function(args, model, env, store)
-			local all = issues.all(store)
-			if next(all) == nil then
-				return { issues = array({}) }
-			end
-			ensure_search_indexed(store, all)
-			local query = tostring(args.query or "")
-			local limit = opt(args.limit)
-			limit = (type(limit) == "number" and limit > 0) and math.min(math.floor(limit), 100) or 20
-			local opts = { limit = limit }
+		call = function(args, _, _, store)
+			local rev, all = store.transact(function(tx)
+				return tx.get("rev") or 0, issues.all(tx)
+			end)
+			if next(all) == nil then return { issues = array({}) } end
 			local status = opt(args.status)
-			if type(status) == "string" and status ~= "" then
-				opts.filter = { status = status }
-			end
-			local hits = ISSUES_SEARCH.query(query, opts)
+			local hits = ISSUES_SEARCH.query_at(rev, function()
+				return documents(all)
+			end, args.query, {
+				limit = math.clamp(opt(args.limit) or 20, 1, 100),
+				filter = status and { status = status } or nil,
+			})
 			local out = array({})
 			for _, hit in ipairs(hits) do
-				local issue = all[hit.id]
-				if issue ~= nil then
-					local item = brief(all, issue)
-					item.score = hit.score
-					if hit.snippet ~= nil and hit.snippet ~= "" then
-						item.snippet = hit.snippet
-					end
-					table.insert(out, item)
-				end
+				local item = brief(all, all[hit.id])
+				item.score = hit.score
+				item.snippet = hit.snippet
+				table.insert(out, item)
 			end
 			return { issues = out }
 		end,
