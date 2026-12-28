@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::{TestCase, generators as gs};
 use heiko_crdt::{
-    AwSet,
     CausalLwwMap,
     Dot,
     DotContext,
@@ -210,22 +209,18 @@ struct SharedCrdt {
     #[n(0)]
     ui: CausalLwwMap<String, u64>,
     #[n(1)]
-    hidden_projects: AwSet<String>,
-    #[n(2)]
     closed: CausalLwwMap<String, bool>,
 }
 
 impl SharedCrdt {
     fn context(&self) -> DotContext {
         let mut ctx = self.ui.context().clone();
-        ctx.join(self.hidden_projects.context());
         ctx.join(self.closed.context());
         ctx
     }
 
     fn join(&mut self, other: Self) {
         self.ui.join(other.ui);
-        self.hidden_projects.join(other.hidden_projects);
         self.closed.join(other.closed);
     }
 }
@@ -484,7 +479,7 @@ impl OfflineCrdtSyncMachine {
         self.seq += 1;
         let who = tc.draw(gs::integers::<usize>().max_value(2)); // 0=host, 1..=2=phones
         let key = format!("k{}", tc.draw(gs::integers::<u8>().max_value(3)));
-        let kind = tc.draw(gs::integers::<u8>().max_value(3));
+        let kind = tc.draw(gs::integers::<u8>().max_value(2));
         let val = self.seq;
         let bool_val = tc.draw(gs::booleans());
 
@@ -502,13 +497,6 @@ impl OfflineCrdtSyncMachine {
             }
             1 => {
                 crdt.ui.remove(&key);
-            }
-            2 => {
-                if bool_val {
-                    crdt.hidden_projects.insert(key, replica);
-                } else {
-                    crdt.hidden_projects.remove(&key);
-                }
             }
             _ => {
                 crdt.closed.set(key, bool_val, replica, stamp);

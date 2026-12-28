@@ -30,14 +30,12 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_crdt::{
-    AwSet,
     Causal,
     CausalLwwMap,
     Dot,
     DotContext,
     DotFun,
     DotMap,
-    DotSet,
     DotStore,
     DraftSlot,
     EgText,
@@ -352,32 +350,6 @@ fn gen_context(tc: &TestCase) -> DotContext {
     ctx
 }
 
-/// Generates 3 causally coherent replicas `[a, b, c]` of `Causal<DotSet>` via
-/// branched concurrent adds, removes, and partial merges.
-fn gen_causal_dot_set_triple(tc: &TestCase) -> [Causal<DotSet>; 3] {
-    let rs = replicas();
-    let mut states = [Causal::<DotSet>::new(), Causal::new(), Causal::new()];
-    let steps = tc.draw(gs::integers::<usize>().max_value(24));
-    for _ in 0..steps {
-        let i = tc.draw(gs::integers::<usize>().max_value(2));
-        match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => {
-                // Mint fresh dot
-                let dot = states[i].context.next_dot(rs[i]);
-                states[i].store.insert(dot);
-            }
-            1 => {
-                // Remove one existing dot (leaving it in context)
-                if let Some(&dot) = states[i].store.0.iter().next() {
-                    states[i].store.0.remove(&dot);
-                }
-            }
-            _ => maybe_sync(tc, &mut states, i),
-        }
-    }
-    states
-}
-
 /// Generates 3 causally coherent replicas `[a, b, c]` of `Causal<DotFun<i32>>`
 /// (each `Dot` is minted once by its owning replica with one immutable value).
 fn gen_causal_dot_fun_triple(tc: &TestCase) -> [Causal<DotFun<i32>>; 3] {
@@ -405,7 +377,6 @@ fn gen_causal_dot_fun_triple(tc: &TestCase) -> [Causal<DotFun<i32>>; 3] {
 }
 
 type LwwMapDelta = heiko_crdt::types::CausalLwwMapDelta<String, i32>;
-type AwSetDelta = heiko_crdt::types::AwSetDelta<String>;
 
 /// Generates 3 causally coherent replicas of `CausalLwwMap` + every single-op
 /// delta emitted along the way, checking mutator inflation & δ-decomposition
@@ -448,37 +419,6 @@ fn gen_lww_map_history(
         }
     }
     (maps, deltas)
-}
-
-/// Generates 3 causally coherent replicas of `AwSet` + all single-op deltas,
-/// checking mutator inflation & δ-decomposition on every step.
-fn gen_aw_set_history(tc: &TestCase) -> ([AwSet<String>; 3], Vec<AwSetDelta>) {
-    let rs = replicas();
-    let mut sets = [AwSet::<String>::new(), AwSet::new(), AwSet::new()];
-    let mut deltas = Vec::new();
-    let elems = ["r0", "r1", "r2", "r3"];
-    let steps = tc.draw(gs::integers::<usize>().max_value(25));
-    for _ in 0..steps {
-        let i = tc.draw(gs::integers::<usize>().max_value(2));
-        let elem =
-            elems[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
-        match tc.draw(gs::integers::<u8>().max_value(3)) {
-            0 | 1 => {
-                let before = sets[i].inner.clone();
-                let delta = sets[i].insert(elem, rs[i]);
-                assert_mutator_laws(&before, &sets[i].inner, &delta);
-                deltas.push(delta);
-            }
-            2 => {
-                let before = sets[i].inner.clone();
-                let delta = sets[i].remove(&elem);
-                assert_mutator_laws(&before, &sets[i].inner, &delta);
-                deltas.push(delta);
-            }
-            _ => maybe_sync(tc, &mut sets, i),
-        }
-    }
-    (sets, deltas)
 }
 
 /// Exact shape of Heiko's `UiState`: nested `plugin -> key -> LwwValue`.
@@ -628,14 +568,6 @@ fn dot_context_formal_semilattice_laws(tc: TestCase) {
     }
 }
 
-/// `Causal<DotSet>`: full bounded semilattice + causal coherence + Enes et al.
-/// §III.B minimum-delta laws.
-#[hegel::test(test_cases = 400)]
-fn causal_dot_set_formal_laws(tc: TestCase) {
-    let [a, b, c] = gen_causal_dot_set_triple(&tc);
-    assert_causal_delta_laws(&a, &b, &c);
-}
-
 /// `Causal<DotFun<i32>>`: full bounded semilattice + causal coherence +
 /// Enes et al. §III.B minimum-delta laws.
 #[hegel::test(test_cases = 400)]
@@ -680,28 +612,6 @@ fn nested_ui_state_dot_map_formal_laws(tc: TestCase) {
             assert!(!fun.is_empty(), "empty DotFun was not pruned");
         }
     }
-}
-
-/// `AwSet`: full bounded semilattice + causal δ-CRDT laws + mutator inflation
-/// & δ-decomposition + delta-bag permutation/duplication/coalescing invariance
-/// + add-wins over concurrent remove + zero tombstones.
-#[hegel::test(test_cases = 400)]
-fn aw_set_formal_laws_and_add_wins(tc: TestCase) {
-    let ([mut a, mut b, c], deltas) = gen_aw_set_history(&tc);
-    assert_bounded_semilattice_laws(&a, &b, &c);
-    assert_causal_delta_laws(&a.inner, &b.inner, &c.inner);
-    assert_delta_bag_invariance(&deltas, &tc);
-
-    // Concurrent add vs remove after shared insert: add must win.
-    let [r0, _, r2] = replicas();
-    let mut seed = AwSet::<String>::new();
-    seed.insert("shared".into(), r2);
-    a.join(seed.clone());
-    b.join(seed);
-    a.insert("shared".into(), r0);
-    b.remove(&"shared".to_owned());
-    let merged = join_of(&a, &b);
-    assert!(merged.contains(&"shared".to_owned()));
 }
 
 /// Later HLC edit always wins over an earlier offline edit regardless of
@@ -1716,16 +1626,16 @@ fn hlc_fig5_overflow_carry_saturation_and_concurrent_tie_break() {
 // different-liveness witness, and exhaustive bounded-universe leastness
 // ---------------------------------------------------------------------------
 
-/// Direct witness from #75: live and removed `AwSet` states can share the
+/// Direct witness from #75: live and removed map states can share the
 /// exact same `DotContext`, so a context-only algorithm cannot choose the
 /// minimum delta in both cases. `delta_against` uses peer liveness as well as
 /// dot coverage to emit a nonempty removal delta for the live peer and bottom
 /// for the already-removed peer.
 #[test]
-fn aw_set_identical_context_different_liveness_minimum_delta_witness() {
+fn removal_depends_on_peer_liveness_even_with_identical_contexts() {
     let r = replicas()[0];
-    let mut live_peer = AwSet::<String>::new();
-    live_peer.insert("item".into(), r);
+    let mut live_peer = CausalLwwMap::<String, bool>::new();
+    live_peer.set("item".into(), true, r, HlcClock::new(r).tick(1));
 
     let mut removed_sender = live_peer.clone();
     removed_sender.remove(&"item".to_owned());
@@ -1733,8 +1643,8 @@ fn aw_set_identical_context_different_liveness_minimum_delta_witness() {
 
     // Both peers have the EXACT same DotContext, yet different liveness!
     assert_eq!(live_peer.context(), removed_peer.context());
-    assert!(live_peer.contains(&"item".to_owned()));
-    assert!(!removed_peer.contains(&"item".to_owned()));
+    assert_eq!(live_peer.get(&"item".to_owned()), Some(&true));
+    assert!(removed_peer.is_empty());
 
     // For the live peer, the removed sender MUST send a nonempty removal delta.
     let delta_for_live = removed_sender.delta_against(&live_peer);
@@ -1748,7 +1658,7 @@ fn aw_set_identical_context_different_liveness_minimum_delta_witness() {
     let mut applied = live_peer.clone();
     applied.join_delta(delta_for_live);
     assert_eq!(applied, join_of(&live_peer, &removed_sender));
-    assert!(!applied.contains(&"item".to_owned()));
+    assert!(applied.is_empty());
 
     // For the already-removed peer, the minimum delta MUST be bottom.
     let delta_for_removed = removed_sender.delta_against(&removed_peer);
@@ -1782,7 +1692,7 @@ fn assert_exhaustive_minimum_delta<S: DotStore + Debug>(
 }
 
 /// Exhaustively enumerates ALL 3^3 = 27 valid states in a 3-dot bounded
-/// universe for `Causal<DotSet>`, `AwSet`, and `CausalLwwMap` (with concurrent
+/// universe for `CausalLwwMap` (with concurrent
 /// values on the same key and distinct keys), checking EVERY ordered pair
 /// `(a, b)` against EVERY valid candidate `x`:
 /// 1. `join(b, delta(a, b)) == join(b, a)`
@@ -1795,32 +1705,7 @@ fn bounded_universe_minimum_delta_is_exact_least_for_dot_stores() {
     // 3 dots across 2 replicas, including sparse counter gap (1, 5) on r0.
     let universe = [Dot::new(r0, 1), Dot::new(r0, 5), Dot::new(r1, 1)];
 
-    // 1. Causal<DotSet>
-    let mut dot_set_states = Vec::with_capacity(27);
-    for mask in 0u8..27 {
-        let mut s = Causal::<DotSet>::new();
-        let mut m = mask;
-        for &dot in &universe {
-            let state = m % 3;
-            m /= 3;
-            match state {
-                0 => {} // Unseen
-                1 => {
-                    // Live
-                    s.context.insert(dot);
-                    s.store.insert(dot);
-                }
-                _ => {
-                    // Removed
-                    s.context.insert(dot);
-                }
-            }
-        }
-        dot_set_states.push(s);
-    }
-    assert_exhaustive_minimum_delta(&dot_set_states, "Causal<DotSet>");
-
-    // 2. CausalLwwMap: two dots collide on key "k0" (concurrent values),
+    // Two dots collide on key "k0" (concurrent values),
     //    third dot belongs to key "k1". Each dot has a fixed immutable payload.
     let entries = [
         ("k0", universe[0], Hlc::new(10, 0, r0), 100i32),
@@ -1935,8 +1820,8 @@ fn minimum_delta_handles_sparse_contexts_and_concurrent_values(tc: TestCase) {
 // no DotContext intervals) + semantic fault probes + restart immutability
 // ---------------------------------------------------------------------------
 
-/// Independent observed-remove history model shared by `AwSet` and
-/// `CausalLwwMap`: records unique writes `(dot, payload)` and which write dots
+/// Independent observed-remove history model for `CausalLwwMap`.
+/// It records unique writes `(dot, payload)` and which write dots
 /// each op observed. Surviving dots in any cut are strictly
 /// `{ writes in cut } \ { observed_by_any_op in cut }`.
 #[derive(Debug, Clone)]
@@ -2023,58 +1908,6 @@ fn sample_reverse_cut(tc: &TestCase, len: usize) -> Vec<usize> {
     (0..len).rev().filter(|_| tc.draw(gs::booleans())).collect()
 }
 
-fn assert_aw_set_matches_oracle(
-    actual: &AwSet<String>,
-    expected: &CutExpectation<String>,
-    all_dots: &BTreeSet<Dot>,
-) {
-    let mut expected_by_elem: BTreeMap<String, BTreeSet<Dot>> = BTreeMap::new();
-    for (&dot, elem) in &expected.live {
-        expected_by_elem
-            .entry(elem.clone())
-            .or_default()
-            .insert(dot);
-    }
-
-    // 1. Exact live dots per element (no phantom entries, no empty DotSets).
-    let actual_live: BTreeMap<String, BTreeSet<Dot>> = actual
-        .inner
-        .store
-        .0
-        .iter()
-        .map(|(k, ds)| (k.clone(), ds.0.clone()))
-        .collect();
-    assert_eq!(
-        actual_live, expected_by_elem,
-        "AwSet live dots diverged from oracle"
-    );
-
-    // 2. Exact observed & removed dot membership.
-    let actual_live_flat: BTreeSet<Dot> = actual_live
-        .values()
-        .flat_map(|s| s.iter().copied())
-        .collect();
-    assert_observed_removed_dots(
-        actual.context(),
-        &actual_live_flat,
-        &expected.observed,
-        &expected.removed,
-        all_dots,
-        "AwSet",
-    );
-
-    // 3. Public query surface (`contains`, `len`, `is_empty`, `iter`).
-    assert_eq!(actual.len(), expected_by_elem.len());
-    assert_eq!(actual.is_empty(), expected_by_elem.is_empty());
-    let actual_elems: Vec<String> = actual.iter().cloned().collect();
-    let expected_elems: Vec<String> =
-        expected_by_elem.keys().cloned().collect();
-    assert_eq!(actual_elems, expected_elems);
-    for elem in &expected_elems {
-        assert!(actual.contains(elem));
-    }
-}
-
 fn assert_lww_map_matches_oracle(
     actual: &CausalLwwMap<String, i32>,
     expected: &CutExpectation<(String, Hlc, i32)>,
@@ -2136,96 +1969,6 @@ fn assert_lww_map_matches_oracle(
     let actual_iter: Vec<(String, i32)> =
         actual.iter().map(|(k, v)| (k.clone(), *v)).collect();
     assert_eq!(actual_iter, expected_iter);
-}
-
-/// Property-tests `AwSet` against the independent observed-remove history
-/// oracle over concurrent add/remove, remove-before-add delivery, sparse
-/// counters, unrelated elements, and CBOR round trips.
-#[hegel::test(test_cases = 250)]
-fn aw_set_matches_independent_observed_remove_oracle(tc: TestCase) {
-    let rs = replicas();
-    let elems = ["a", "b", "c", "ns/x"];
-    let mut nodes = [AwSet::<String>::new(), AwSet::new(), AwSet::new()];
-    let mut node_ops: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    let mut history: Vec<HistoryOp<String>> = Vec::new();
-    let mut deltas: Vec<AwSetDelta> = Vec::new();
-    let mut all_dots: BTreeSet<Dot> = BTreeSet::new();
-
-    // Seed optional sparse counter gaps on replicas.
-    for i in 0..3 {
-        if tc.draw(gs::booleans()) {
-            let skip =
-                tc.draw(gs::integers::<u64>().min_value(5).max_value(50));
-            let gap_dot = Dot::new(rs[i], skip);
-            nodes[i].inner.context.insert(gap_dot);
-            let op_idx = history.len();
-            history.push(HistoryOp::Remove {
-                observed: BTreeSet::from([gap_dot]),
-            });
-            let mut gap_delta = AwSetDelta::default();
-            gap_delta.context.insert(gap_dot);
-            deltas.push(gap_delta);
-            node_ops[i].push(op_idx);
-            all_dots.insert(gap_dot);
-        }
-    }
-
-    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(28));
-    for _ in 0..steps {
-        let i = tc.draw(gs::integers::<usize>().max_value(2));
-        let elem =
-            elems[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
-        let observed = nodes[i]
-            .inner
-            .store
-            .0
-            .get(&elem)
-            .map(|ds| ds.0.clone())
-            .unwrap_or_default();
-        match tc.draw(gs::integers::<u8>().max_value(3)) {
-            0 | 1 => {
-                let delta = nodes[i].insert(elem.clone(), rs[i]);
-                let new_dot =
-                    *delta.store.0.get(&elem).unwrap().0.iter().next().unwrap();
-                all_dots.insert(new_dot);
-                node_ops[i].push(history.len());
-                history.push(HistoryOp::Write {
-                    dot: new_dot,
-                    payload: elem,
-                    observed,
-                });
-                deltas.push(delta);
-            }
-            2 => {
-                let delta = nodes[i].remove(&elem);
-                node_ops[i].push(history.len());
-                history.push(HistoryOp::Remove { observed });
-                deltas.push(delta);
-            }
-            _ => {
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = nodes[j].clone();
-                    nodes[i].join(other);
-                    let extra = node_ops[j].clone();
-                    node_ops[i].extend(extra);
-                }
-            }
-        }
-        // Check live node state against oracle after every step.
-        let exp = eval_cut(&history, &node_ops[i]);
-        assert_aw_set_matches_oracle(&nodes[i], &exp, &all_dots);
-    }
-
-    // Deliver arbitrary subsets in reverse order (remove-before-add!) + CBOR round-trip.
-    let cut_indices = sample_reverse_cut(&tc, deltas.len());
-    let mut receiver = AwSet::<String>::new();
-    for &idx in &cut_indices {
-        receiver.join_delta(cbor_roundtrip(&deltas[idx]));
-    }
-    let roundtripped: AwSet<String> = cbor_roundtrip(&receiver);
-    let exp = eval_cut(&history, &cut_indices);
-    assert_aw_set_matches_oracle(&roundtripped, &exp, &all_dots);
 }
 
 /// Property-tests `CausalLwwMap` against the independent observed-remove

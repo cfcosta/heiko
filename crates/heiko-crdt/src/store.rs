@@ -6,7 +6,7 @@
 //! interval-compressed `DotContext`, achieving zero steady-state tombstone
 //! overhead.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -39,67 +39,6 @@ pub trait DotStore: Default + Clone + PartialEq {
     /// from `peer_ctx` (the live component of an Enes et al. §III.B minimum
     /// delta).
     fn filter_unseen(&self, peer_ctx: &DotContext) -> Self;
-}
-
-/// A set of live dots (building block for [`crate::types::AwSet`]).
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(transparent)]
-pub struct DotSet(#[n(0)] pub BTreeSet<Dot>);
-
-impl DotSet {
-    pub fn insert(&mut self, dot: Dot) -> bool {
-        self.0.insert(dot)
-    }
-}
-
-impl DotStore for DotSet {
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn collect_dots(&self, into: &mut DotContext) {
-        for &dot in &self.0 {
-            into.insert(dot);
-        }
-    }
-
-    fn join_with_context(
-        &mut self,
-        self_ctx: &DotContext,
-        other: Self,
-        other_ctx: &DotContext,
-    ) {
-        // Keep dots in `self` that are either also in `other` OR not yet seen
-        // by `other_ctx`.
-        self.0
-            .retain(|dot| other.0.contains(dot) || !other_ctx.contains(*dot));
-        // Add dots from `other` that `self_ctx` has not yet seen.
-        for dot in other.0 {
-            if !self_ctx.contains(dot) {
-                self.0.insert(dot);
-            }
-        }
-    }
-
-    fn filter_unseen(&self, peer_ctx: &DotContext) -> Self {
-        Self(
-            self.0
-                .iter()
-                .copied()
-                .filter(|dot| !peer_ctx.contains(*dot))
-                .collect(),
-        )
-    }
 }
 
 /// A map from live dots to immutable payloads (building block for causal
