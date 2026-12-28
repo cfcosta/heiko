@@ -1,24 +1,7 @@
-//! Where an agent's commands run: inside `bwrap` (bubblewrap), which
-//! shows them their workspace, the system's programs and the network,
-//! and nothing of the person's (ADR 0037, "commands run in a sandbox").
-//!
-//! Each command gets a sandbox of its own:
-//!
-//! - its workspace, read-write, at its own path, where it starts;
-//! - `/nix`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
-//!   `/run/current-system` and `/run/systemd/resolve`, read-only, where
-//!   they exist: the shell, the system's programs, their libraries and
-//!   the host's settings (DNS, certificates, users). They hold nothing
-//!   the person's own processes cannot read;
-//! - a private `/tmp`, `/dev` and `/proc`;
-//! - a home of the agent's own, kept under heiko's data across commands,
-//!   at [`HOME`];
-//! - the network, and no other namespace of the host's.
-//!
-//! The person's home, their other repositories, heiko's own data (its
-//! settings, secrets and runs) and `/run/user` are not there. Variables
-//! of heiko's own environment are dropped but for [`KEPT`]: what a command
-//! sets for itself (its terminal's) passes. A command dies with heiko.
+//! Bubblewrap launcher for a named agent's local MCP servers. Its single
+//! writable directory is the agent's private home. It has no checkout.
+//! Bind system programs and settings read-only and provide private
+//! temporary files, device and process namespaces. Network is shared.
 
 use std::{
     collections::HashMap,
@@ -75,14 +58,10 @@ pub fn kept(name: &OsStr) -> bool {
         .is_some_and(|name| KEPT.contains(&name) || name.starts_with("LC_"))
 }
 
-/// `bwrap`'s words for a command working in `workspace`, with the
-/// agent's home at `home` on the host, dropping every variable of
-/// `env` (heiko's environment) that is not [`kept`]. The program and its
-/// arguments come after them.
+/// Prepare the agent's home and drop inherited variables outside `KEPT`.
 pub fn words<'a>(
     bwrap: &Path,
     home: &Path,
-    workspace: &Path,
     env: impl IntoIterator<Item = &'a OsStr>,
 ) -> Vec<OsString> {
     let mut words: Vec<OsString> = vec![
@@ -100,17 +79,13 @@ pub fn words<'a>(
         "/dev".into(),
         "--proc".into(),
         "/proc".into(),
-        // Before the binds: a workspace under /tmp stays seen.
         "--tmpfs".into(),
         "/tmp".into(),
         "--bind".into(),
         home.into(),
         HOME.into(),
-        "--bind".into(),
-        workspace.into(),
-        workspace.into(),
         "--chdir".into(),
-        workspace.into(),
+        HOME.into(),
         "--setenv".into(),
         "HOME".into(),
         HOME.into(),
@@ -208,12 +183,11 @@ pub async fn usable_bwrap_async() -> Result<PathBuf, String> {
         .map_err(|error| format!("bwrap probe failed: {error}"))?
 }
 
-/// What an agent's commands start through: `bwrap`, with the agent's
-/// home at `home`.
+/// A stable launcher for one installation. Each grant supplies the
+/// directory for its agent. A launcher change invalidates existing pools.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub bwrap: PathBuf,
-    pub home: PathBuf,
 }
 
 #[async_trait]
@@ -221,18 +195,14 @@ impl Launcher for Sandbox {
     async fn launch(&self, dir: &Path) -> Launch {
         // bwrap binds only what exists: the home is made the first
         // time. Failing that, bwrap fails the command and says why.
-        if let Err(error) = tokio::fs::create_dir_all(&self.home).await {
-            eprintln!(
-                "heiko-agents: cannot make {}: {error}",
-                self.home.display()
-            );
+        if let Err(error) = tokio::fs::create_dir_all(dir).await {
+            eprintln!("heiko-agents: cannot make {}: {error}", dir.display());
         }
         let env: Vec<OsString> =
             std::env::vars_os().map(|(name, _)| name).collect();
         Launch {
             prefix: words(
                 &self.bwrap,
-                &self.home,
                 dir,
                 env.iter().map(OsString::as_os_str),
             ),

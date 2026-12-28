@@ -113,7 +113,7 @@ struct Inner {
     homes: PathBuf,
     /// The `bwrap` its commands run in; without one that can make a
     /// sandbox here, why, and they have no command tools.
-    bwrap: Result<PathBuf, String>,
+    sandbox: Result<Arc<crate::sandbox::Sandbox>, String>,
     /// The streams kept open, by agent and trigger.
     streams: watchers::WatcherPool<crate::Stream>,
     /// The MCP resources watched, by agent and trigger.
@@ -160,11 +160,10 @@ impl Agents {
         agent: AgentId,
     ) -> Option<heiko_ui_plugin::agents::ServerAccess> {
         let profile = self.0.roster.lookup(agent)?;
-        let sandbox = self.0.bwrap.clone().map(|bwrap| {
-            let home = self.0.homes.join(agent.to_string());
+        let sandbox = self.0.sandbox.clone().map(|launcher| {
             heiko_ui_plugin::RepoLauncher {
-                dir: home.clone(),
-                launcher: Arc::new(crate::sandbox::Sandbox { bwrap, home }),
+                dir: self.0.homes.join(agent.to_string()),
+                launcher,
             }
         });
         Some(heiko_ui_plugin::agents::ServerAccess {
@@ -246,7 +245,8 @@ impl Agents {
                 polling: Jobs::default(),
                 tasks: Mutex::default(),
                 homes: dir.join("homes"),
-                bwrap,
+                sandbox: bwrap
+                    .map(|bwrap| Arc::new(crate::sandbox::Sandbox { bwrap })),
                 streams: watchers::WatcherPool::default(),
                 resources: watchers::WatcherPool::default(),
                 shutdown: shutdown.clone(),
@@ -262,14 +262,15 @@ impl Agents {
     pub fn with_bwrap(mut self, bwrap: Result<PathBuf, String>) -> Self {
         Arc::get_mut(&mut self.0)
             .expect("set before the agents are shared")
-            .bwrap = bwrap;
+            .sandbox =
+            bwrap.map(|bwrap| Arc::new(crate::sandbox::Sandbox { bwrap }));
         self
     }
 
     /// Why stdio servers cannot be started on this host.
     pub fn sandbox_problem(&self) -> Option<String> {
         self.0
-            .bwrap
+            .sandbox
             .as_ref()
             .err()
             .map(|why| format!("Local MCP servers are disabled because {why}"))

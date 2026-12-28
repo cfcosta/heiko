@@ -978,6 +978,8 @@ fn the_launcher_is_issued_only_for_a_registered_agent() {
     let access = agents.server_access(f.id()).unwrap();
     assert_eq!(access.agent, f.id());
     let sandbox = access.sandbox.unwrap();
+    let again = agents.server_access(f.id()).unwrap().sandbox.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&sandbox.launcher, &again.launcher));
     let home = f._home.path().join("state/homes").join(f.id().to_string());
     assert_eq!(sandbox.dir, home);
     let launch = block_on_io(sandbox.launcher.launch(&sandbox.dir));

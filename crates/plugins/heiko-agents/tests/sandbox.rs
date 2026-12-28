@@ -46,15 +46,11 @@ fn at(words: &[String], run: &[&str]) -> usize {
         .unwrap_or_else(|| panic!("{run:?} in {words:?}"))
 }
 
-/// The sandbox shares only the network, sees the system read-only and
-/// its workspace read-write, starts there, with the agent's home, and
-/// ends its words with `--`.
 #[test]
-fn a_command_sees_the_system_its_workspace_and_its_home() {
+fn a_server_sees_the_system_and_its_own_home() {
     let words = strings(&words(
         Path::new("/bin/bwrap"),
         Path::new("/heiko/plugins/heiko-agents/homes/greet"),
-        Path::new("/tmp/heiko/agents/greet/workspaces/main"),
         std::iter::empty(),
     ));
     assert_eq!(words[0], "/bin/bwrap");
@@ -64,19 +60,13 @@ fn a_command_sees_the_system_its_workspace_and_its_home() {
     for path in SYSTEM {
         assert!(has(&words, &["--ro-bind-try", path, path]), "{path}");
     }
-    let workspace = "/tmp/heiko/agents/greet/workspaces/main";
-    assert!(has(&words, &["--bind", workspace, workspace]));
-    assert!(has(&words, &["--chdir", workspace]));
+    assert!(has(&words, &["--chdir", HOME]));
+    assert_eq!(words.iter().filter(|part| *part == "--bind").count(), 1);
     assert!(has(
         &words,
         &["--bind", "/heiko/plugins/heiko-agents/homes/greet", HOME]
     ));
     assert!(has(&words, &["--setenv", "HOME", HOME]));
-    // A workspace under /tmp is bound over the private /tmp, not under.
-    assert!(
-        at(&words, &["--tmpfs", "/tmp"])
-            < at(&words, &["--bind", workspace, workspace])
-    );
     assert_eq!(words.last().map(String::as_str), Some("--"));
     assert!(!words.iter().any(|word| word.contains("/home/person")));
 }
@@ -99,7 +89,6 @@ fn heikos_variables_are_dropped_but_for_the_kept_ones() {
     let words = strings(&words(
         Path::new("bwrap"),
         Path::new("/home-of-agent"),
-        Path::new("/workspace"),
         env.iter().map(OsStr::new),
     ));
     for dropped in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "XDG_RUNTIME_DIR"]
@@ -111,8 +100,8 @@ fn heikos_variables_are_dropped_but_for_the_kept_ones() {
     }
 }
 
-/// A real command in a real sandbox: it writes its workspace and its
-/// home, cannot see a file next to its workspace (a stand-in for the
+/// A real command in a real sandbox: it writes its private
+/// home, cannot see a file next to its home (a stand-in for the
 /// person's), has none of heiko's own variables in its environment (here
 /// `CARGO_MANIFEST_DIR`, which the test runner sets for every test),
 /// and reads the host's DNS settings. `bwrap` is in the dev shell
@@ -127,16 +116,12 @@ fn a_real_command_stays_in_its_sandbox() {
         "the test runner sets CARGO_MANIFEST_DIR"
     );
     let dir = tempfile::tempdir().unwrap();
-    let workspace = dir.path().join("agents/greet/workspaces/main");
-    std::fs::create_dir_all(&workspace).unwrap();
+    let home = dir.path().join("homes/greet");
     let person = dir.path().join("person");
     std::fs::create_dir_all(&person).unwrap();
     std::fs::write(person.join("secret"), "the person's").unwrap();
-    let sandbox = Sandbox {
-        bwrap,
-        home: dir.path().join("homes/greet"),
-    };
-    let launch = block_on_io(sandbox.launch(&workspace));
+    let sandbox = Sandbox { bwrap };
+    let launch = block_on_io(sandbox.launch(&home));
     let script = format!(
         "echo made > made && echo kept > \"$HOME/kept\" && \
          if cat {secret} 2>/dev/null; then echo SEEN; fi; \
@@ -148,7 +133,7 @@ fn a_real_command_stays_in_its_sandbox() {
     let (program, args) = launch.argv("sh".as_ref(), ["-c", &script]);
     let out = std::process::Command::new(program)
         .args(args)
-        .current_dir(&workspace)
+        .current_dir(&home)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -158,7 +143,7 @@ fn a_real_command_stays_in_its_sandbox() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        std::fs::read_to_string(workspace.join("made")).unwrap(),
+        std::fs::read_to_string(home.join("made")).unwrap(),
         "made\n"
     );
     assert_eq!(
@@ -201,7 +186,7 @@ fn a_bwrap_that_cannot_make_a_sandbox_says_why() {
 /// Property: `sandbox::words` drops EVERY environment variable outside the
 /// `KEPT` allow-list + `LC_*` + `HOME`/`TMPDIR` (never leaking credentials,
 /// case-variant lookalikes, or `LC` without underscore), always mounts
-/// `--tmpfs /tmp` before binding `workspace`, and always terminates with `--`.
+/// `--tmpfs /tmp` before binding the home, and always terminates with `--`.
 #[hegel::test(test_cases = 200)]
 fn bwrap_words_never_leak_non_kept_env_vars(tc: hegel::TestCase) {
     use hegel::generators as gs;
@@ -252,11 +237,10 @@ fn bwrap_words_never_leak_non_kept_env_vars(tc: hegel::TestCase) {
             .min_size(1)
             .max_size(12),
     );
-    let workspace = Path::new("/tmp/heiko").join(&ws_suffix);
+    let home = Path::new("/tmp/heiko").join(&ws_suffix);
     let out = strings(&words(
         Path::new("/usr/bin/bwrap"),
-        Path::new("/var/heiko/home"),
-        &workspace,
+        &home,
         env_names.iter().map(OsStr::new),
     ));
 
@@ -264,10 +248,9 @@ fn bwrap_words_never_leak_non_kept_env_vars(tc: hegel::TestCase) {
     assert!(has(&out, &["--unshare-all", "--share-net"]));
     assert!(has(&out, &["--setenv", "HOME", HOME]));
     assert!(has(&out, &["--setenv", "TMPDIR", "/tmp"]));
-    let ws_str = workspace.to_string_lossy().into_owned();
+    let ws_str = home.to_string_lossy().into_owned();
     assert!(
-        at(&out, &["--tmpfs", "/tmp"])
-            < at(&out, &["--bind", &ws_str, &ws_str])
+        at(&out, &["--tmpfs", "/tmp"]) < at(&out, &["--bind", &ws_str, HOME])
     );
 
     for name in &env_names {
