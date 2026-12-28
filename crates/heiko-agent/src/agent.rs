@@ -28,7 +28,7 @@ use heiko_ai::{
     },
     retry::RetryPolicy,
 };
-use heiko_store::{Entry, NewRun, Store, StoreError};
+use heiko_store::{Entry, NewRun, SessionOrigin, Store, StoreError};
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -47,7 +47,7 @@ use crate::{
         LoopTool,
         Runner,
         Toolbox,
-        sink::{RunSink, Start},
+        sink::{RunSink, Start, Writes},
         system_clock,
     },
     schema::to_strict,
@@ -655,7 +655,7 @@ impl Resumed {
                 clock: agent.0.clock.clone(),
                 reports: shared.reports,
                 charged: shared.charged,
-                idle: true,
+                writes: Writes::Idle,
             },
             tools: Arc::new(Toolbox::new(Vec::new(), agent.0.sources.clone())),
             session,
@@ -707,15 +707,29 @@ impl Launch {
 
 /// A fresh identity for resources that must exist before the first
 /// turn. Starting consumes the reservation. Dropping it writes no run.
-pub struct NewSession(RunId);
+pub struct NewSession {
+    id: RunId,
+    origin: Option<SessionOrigin>,
+}
 
 impl NewSession {
     pub fn reserve() -> Self {
-        Self(RunId(uuid::Uuid::now_v7().to_string().into()))
+        Self {
+            id: RunId(uuid::Uuid::now_v7().to_string().into()),
+            origin: None,
+        }
+    }
+
+    /// Bind the session to its owner with the first accepted prompt.
+    pub fn owned(origin: SessionOrigin) -> Self {
+        Self {
+            origin: Some(origin),
+            ..Self::reserve()
+        }
     }
 
     pub fn id(&self) -> &RunId {
-        &self.0
+        &self.id
     }
 
     pub fn start(
@@ -796,8 +810,8 @@ async fn run_task(
     }
     let resumed = matches!(launch, Launch::Resume(_));
     let id = launch.id().clone();
-    let (mut record, turns_before, text_format) = match launch {
-        Launch::New { format, .. } => {
+    let (mut record, turns_before, text_format, writes) = match launch {
+        Launch::New { format, session } => {
             store
                 .create_run(&NewRun {
                     id: &id.0,
@@ -809,6 +823,7 @@ async fn run_task(
                 RunRecord::running(store.clone(), id.clone(), &agent.0.model),
                 0,
                 format,
+                session.origin.map_or(Writes::Turn, Writes::Open),
             )
         }
         Launch::Resume(_) => {
@@ -820,7 +835,7 @@ async fn run_task(
                 &agent.0.model,
                 prior,
             );
-            (record, turns, None)
+            (record, turns, None, Writes::Turn)
         }
     };
     let shared = agent.run_shared(id.clone(), &store, cancel.clone());
@@ -907,7 +922,7 @@ async fn run_task(
         clock: agent.0.clock.clone(),
         reports: shared.reports,
         charged: shared.charged,
-        idle: false,
+        writes,
     };
     let start = |content, history| Start {
         record: &mut record,

@@ -14,7 +14,7 @@ use std::{
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
-    agent::{Agent, AgentError},
+    agent::{Agent, AgentError, NewSession},
     error::PluginError,
     plugin::{
         ContextView,
@@ -28,7 +28,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
-use heiko_store::{Completion, Slot};
+use heiko_store::{Completion, OwnerId, SessionOrigin, Slot};
 use heiko_testing::{
     block_on_io,
     scripted::ScriptedModel,
@@ -292,7 +292,12 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
         let agent = Agent::new(llm)
             .with_loop(driver.clone())
             .tool(echo_args_tool());
-        let mut run = agent.start("go", &store);
+        let origin = SessionOrigin {
+            owner: OwnerId::Personal,
+            checkout: None,
+        };
+        let mut run =
+            NewSession::owned(origin.clone()).start(&agent, "go", &store);
         let id = run.id();
 
         let mut ends = Vec::new();
@@ -325,6 +330,10 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
             } else {
                 let record = record.expect("run created before fault");
                 let entries = inner.transcript(&id.0).await.unwrap();
+                assert_eq!(
+                    record.origin,
+                    (!entries.is_empty()).then_some(origin)
+                );
                 let stored_turns = assert_whole_turns(&entries, &widths);
                 assert_eq!(record.output_tokens, 10 * stored_turns as i64);
                 assert_eq!(record.turns, stored_turns as u32);
@@ -343,6 +352,7 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
             assert_eq!(ends.len(), 1);
             let record = inner.run(&id.0).await.unwrap().unwrap();
             assert!(matches!(record.completion, Some(Completion::Done { .. })));
+            assert_eq!(record.origin, Some(origin));
             assert_eq!(record.turns, (widths.len() + 1) as u32);
             assert_eq!(record.output_tokens, 10 * (widths.len() + 1) as i64);
         }

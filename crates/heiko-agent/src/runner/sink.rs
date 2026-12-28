@@ -17,9 +17,11 @@ use heiko_ai::{
     responses::request::Settings,
 };
 use heiko_store::{
+    Append,
     ClosedTurn,
     Completion,
     Entry,
+    SessionOrigin,
     Store,
     StoreError,
     TurnUsage,
@@ -47,6 +49,14 @@ use crate::{
 
 /// The run's effects, shared by native and external drivers. An idle
 /// compaction also has a sink but never acquires a live session.
+/// Only an accepted first input advances an owned session to ordinary
+/// turns. Idle compaction always retains its separate write condition.
+pub(crate) enum Writes {
+    Open(SessionOrigin),
+    Turn,
+    Idle,
+}
+
 pub(crate) struct RunSink {
     pub run: RunId,
     pub plugins: Vec<ActivePlugin>,
@@ -57,7 +67,7 @@ pub(crate) struct RunSink {
     pub clock: Clock,
     pub cancel: CancellationToken,
     pub steering: mpsc::UnboundedReceiver<crate::agent::Prompt>,
-    pub idle: bool,
+    pub writes: Writes,
 }
 
 /// A prepared input and all rows that must commit with it.
@@ -450,10 +460,11 @@ impl RunSink {
         let plugin_refs: Vec<(&str, TurnUsage)> =
             plugins.iter().map(|(p, u)| (&**p, *u)).collect();
         let tu = turn_usage(&combined, turns);
-        let target = if self.idle {
-            heiko_store::Append::Idle(&self.run.0)
-        } else {
-            heiko_store::Append::Turn(&self.run.0)
+        let run = &self.run.0;
+        let target = match &self.writes {
+            Writes::Open(origin) => Append::Open { run, origin },
+            Writes::Turn => Append::Turn(run),
+            Writes::Idle => Append::Idle(run),
         };
         let appended =
             self.store.append(target, &entries, tu, &plugin_refs).await;
@@ -463,6 +474,9 @@ impl RunSink {
                 .expect("not poisoned")
                 .untake(&unsaved, by);
             return Err(error);
+        }
+        if matches!(self.writes, Writes::Open(_)) {
+            self.writes = Writes::Turn;
         }
         Ok(())
     }
