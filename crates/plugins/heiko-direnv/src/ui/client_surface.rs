@@ -67,7 +67,7 @@ fn settings(host: &dyn ClientSurfaceHost) -> Option<Panel> {
     }
 
     let data = host.plugin_data::<Data>(NAME).unwrap_or_default();
-    let stored = host.plugin_settings::<Settings>(NAME, None);
+    let stored = host.plugin_defaults::<Settings>(NAME)?;
     let pending = questions(host);
     let rows = data
         .repos
@@ -389,7 +389,6 @@ mod tests {
         fn catalog_plugin_settings(
             &self,
             _plugin: &str,
-            _project: Option<&str>,
         ) -> Option<PluginValue> {
             self.settings.clone()
         }
@@ -452,6 +451,11 @@ mod tests {
         };
 
         let surface = DirenvSettingsSurface;
+        let valid = host
+            .settings
+            .replace(PluginValue::from_json(json!({"repos": 42})));
+        assert!(surface.capture(&host).is_none());
+        host.settings = valid;
         assert!(surface.dedicated_plugin_route());
         let out = surface.capture(&host).expect("direnv_settings captured");
         assert_eq!(out.view["direnv_available"], true);

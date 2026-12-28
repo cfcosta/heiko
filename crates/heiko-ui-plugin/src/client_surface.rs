@@ -274,12 +274,7 @@ pub trait ClientSurfaceHost {
         let _ = plugin;
         None
     }
-    fn catalog_plugin_settings(
-        &self,
-        plugin: &str,
-        project: Option<&str>,
-    ) -> Option<PluginValue> {
-        let _ = (plugin, project);
+    fn catalog_plugin_settings(&self, _plugin: &str) -> Option<PluginValue> {
         None
     }
     fn plugin_input_text(&self, key: &str) -> String {
@@ -327,14 +322,7 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn remove_plugin_input(&mut self, key: &str) {
         let _ = key;
     }
-    fn emit_plugin_settings(
-        &mut self,
-        plugin: &str,
-        project: Option<String>,
-        settings: Option<Value>,
-    ) {
-        let _ = (plugin, project, settings);
-    }
+    fn emit_plugin_settings(&mut self, _plugin: &str, _settings: Value) {}
     fn next_request_id(&mut self) -> String {
         String::new()
     }
@@ -359,19 +347,13 @@ pub trait ClientSurfaceExt: ClientSurfaceHost {
 
     /// Reads typed plugin settings for `plugin` (global or project-scoped),
     /// defaulting when absent or null.
-    fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        match self.catalog_plugin_settings(plugin, project) {
-            Some(pv) if !pv.is_null() => pv.get::<T>().clone(),
-            _ => T::default(),
+    fn plugin_defaults<T: DeserializeOwned + Default + Clone + 'static>(
+        &self,
+        plugin: &str,
+    ) -> Option<T> {
+        match self.catalog_plugin_settings(plugin) {
+            Some(value) if !value.is_null() => value.try_decode().ok(),
+            _ => Some(T::default()),
         }
     }
 

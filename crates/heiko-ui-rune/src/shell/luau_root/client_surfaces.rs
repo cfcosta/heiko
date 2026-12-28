@@ -201,13 +201,9 @@ impl ClientSurfaceHost for RuneShellState {
         })
     }
 
-    fn catalog_plugin_settings(
-        &self,
-        plugin: &str,
-        project: Option<&str>,
-    ) -> Option<PluginValue> {
+    fn catalog_plugin_settings(&self, plugin: &str) -> Option<PluginValue> {
         self.with_workspace(|ws| {
-            ws.synced.catalog.settings_in(plugin, project).cloned()
+            ws.synced.catalog.plugin_settings.get(plugin).cloned()
         })
     }
 
@@ -289,17 +285,12 @@ impl ClientActionHost for RuneShellState {
         self.plugin_inputs.remove(key);
     }
 
-    fn emit_plugin_settings(
-        &mut self,
-        plugin: &str,
-        project: Option<String>,
-        settings: Option<Value>,
-    ) {
+    fn emit_plugin_settings(&mut self, plugin: &str, settings: Value) {
         self.pending_workspace_events
             .push(WorkspaceEvent::PluginSettings {
                 plugin: plugin.to_owned(),
-                project,
-                settings,
+                project: None,
+                settings: Some(settings),
             });
     }
 

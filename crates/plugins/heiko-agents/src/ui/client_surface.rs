@@ -159,12 +159,7 @@ impl Page {
                 )
             }
             None if params.is_empty() => {
-                let defaults = match host.catalog_plugin_settings(NAME, None) {
-                    Some(value) if !value.is_null() => {
-                        value.try_decode::<Settings>().ok()?
-                    }
-                    _ => Settings::default(),
-                };
+                let defaults = host.plugin_defaults::<Settings>(NAME)?;
                 if page == NEW {
                     let mut registration = host
                         .local_ui::<Option<Registration>>(NAME, CREATE)
@@ -299,7 +294,7 @@ impl Page {
             ),
             Target::Defaults(mut settings) => {
                 selected.change.apply(&mut settings);
-                host.emit_plugin_settings(NAME, None, Some(json!(settings)));
+                host.emit_plugin_settings(NAME, json!(settings));
             }
         }
     }
