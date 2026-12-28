@@ -113,10 +113,20 @@ impl Catalog {
     }
 
     /// The plugin editor always uses the installed source checkout.
-    pub fn plugin_source(&self) -> Option<&RepoId> {
-        self.repos
+    pub fn plugin_manager(
+        &self,
+    ) -> Option<&heiko_ui_plugin::luau::catalog::Overview> {
+        let data = self.luau()?;
+        self.plugins
             .iter()
-            .find(|repo| {
+            .any(|p| p.name == heiko_ui_plugin::luau::catalog::MANAGER)
+            .then_some(data)
+    }
+
+    pub fn plugin_source(&self) -> Option<&RepoId> {
+        let source = self.plugin_manager()?.source.as_ref()?;
+        self.repo_by_id(source)
+            .filter(|repo| {
                 !repo.hidden && repo.kind.as_deref() == Some("plugins")
             })
             .map(|repo| &repo.id)

@@ -47,7 +47,6 @@ impl UiCommand {
             || kind.starts_with("sidebar_")
             || kind.starts_with("phone_")
             || kind.starts_with("inbox_")
-            || kind.starts_with("plugin_chats_")
             || kind.starts_with("plugin_directory_")
         {
             serde_json::from_value(value).ok().map(Self::Nav)
@@ -297,14 +296,6 @@ pub enum NavCommand {
     InboxPreviewAnswer {
         id: String,
     },
-    PluginChatsWritePlugin,
-    PluginChatsSelectScope {
-        entry: String,
-        project_id: String,
-    },
-    PluginChatsOpenChat {
-        run_id: String,
-    },
     PluginDirectoryOpen {
         package: String,
         revision: String,
@@ -323,7 +314,6 @@ pub enum NavCommand {
         package: String,
     },
     PluginDirectoryResetTitlePolicy,
-    PluginDirectoryWrite,
 }
 
 /// Run, transcript and inspector commands.
@@ -442,6 +432,8 @@ pub enum PluginDetailsCommand {
     PluginDetailsForkBuiltIn { id: String },
     PluginDetailsRevertBuiltIn { id: String },
     PluginDetailsWritePlugin,
+    PluginDetailsSelectScope { id: String },
+    PluginDetailsOpenChat { run_id: String },
 }
 
 #[cfg(test)]

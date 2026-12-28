@@ -7,7 +7,6 @@ use super::models::PluginModelSelector;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginPackageSummary {
     pub id: String,
-    pub revision: String,
     pub name: String,
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,33 +32,49 @@ pub struct PluginTestView {
     pub expanded: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PluginChatRow {
+    pub run_id: String,
+    pub title: String,
+    pub live: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PluginScope {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginDetailView {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub package: Option<PluginPackageSummary>,
+    pub package: PluginPackageSummary,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broken_error: Option<String>,
     pub steps_in: Vec<String>,
     pub reaches: Vec<String>,
     pub tests: Vec<PluginTestView>,
-    pub has_settings_slot: bool,
+    pub scopes: Vec<PluginScope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_selector: Option<PluginModelSelector>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub missing_entry: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PluginDetailsState {
-    pub revision: String,
-    pub repo_label: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub overview_error: Option<String>,
-    pub total: usize,
-    pub active_count: usize,
-    pub failing_count: usize,
-    pub disabled_count: usize,
-    pub packages: Vec<PluginPackageSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<PluginDetailView>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginDetailsState {
+    Overview {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        overview_error: Option<String>,
+        active_count: usize,
+        failing_count: usize,
+        disabled_count: usize,
+        packages: Vec<PluginPackageSummary>,
+        chats: Vec<PluginChatRow>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        write_disabled: Option<&'static str>,
+    },
+    Detail(Box<PluginDetailView>),
+    Missing {
+        name: String,
+    },
 }

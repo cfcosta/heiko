@@ -3,86 +3,10 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
-local plugin_chats = require("./plugin-chats")
 
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
-export type PickerOption = {
-	kind: string,
-	model: string?,
-	label: string,
-	detail: string?,
-	selected: boolean,
-}
-
-export type PluginModelSelector = {
-	plugin: string,
-	title: string,
-	current_label: string,
-	open: boolean,
-	options: { PickerOption },
-}
-
-export type PluginStandingKind = "active" | "failing" | "broken" | "disabled" | "unverified"
-
-export type PluginPackageSummary = {
-	id: string,
-	name: string,
-	version: string?,
-	description: string,
-	standing: PluginStandingKind,
-	standing_label: string,
-	built_in: boolean,
-	overrides_built_in: boolean,
-	keeps_earlier: boolean,
-	total_tests: number,
-	passed_tests: number,
-	failed_tests: number,
-}
-
-export type PluginTestItem = {
-	id: string,
-	file: string,
-	name: string,
-	passed: boolean,
-	error: string?,
-	expanded: boolean,
-}
-
-export type PluginDetailView = {
-	package: PluginPackageSummary?,
-	broken_error: string?,
-	steps_in: { string },
-	reaches: { string },
-	tests: { PluginTestItem },
-	has_settings_slot: boolean,
-	model_selector: PluginModelSelector?,
-	missing_entry: string?,
-}
-
-export type PluginDetailsView = {
-	revision: string,
-	repo_label: string,
-	overview_error: string?,
-	total: number,
-	active_count: number,
-	failing_count: number,
-	disabled_count: number,
-	packages: { PluginPackageSummary },
-	detail: PluginDetailView?,
-}
-
-type PluginDetailsWindowState = {
-	plugin_details: PluginDetailsView?,
-	plugin_chats: heiko.PluginChats?,
-}
-
-type WindowWithState = {
-	state: PluginDetailsWindowState?,
-	plugin_chats: heiko.PluginChats?,
-}
-
-local function standing_tone(standing: PluginStandingKind): heiko.Tone
+local function standing_tone(standing: heiko.PluginStandingKind): heiko.Tone
 	if standing == "active" then
 		return "good"
 	elseif standing == "failing" or standing == "broken" then
@@ -91,11 +15,12 @@ local function standing_tone(standing: PluginStandingKind): heiko.Tone
 	return "neutral"
 end
 
-local function test_summary(pkg: PluginPackageSummary): (string, heiko.Tone)
+local function test_summary(pkg: heiko.PluginPackageSummary): (string, heiko.Tone)
 	if pkg.total_tests == 0 then
 		return "No tests · unverified", "warn" :: heiko.Tone
 	elseif pkg.failed_tests > 0 then
-		return string.format("%d passed · %d failed · unverified", pkg.passed_tests, pkg.failed_tests), "bad" :: heiko.Tone
+		return string.format("%d passed · %d failed · unverified", pkg.passed_tests, pkg.failed_tests),
+			"bad" :: heiko.Tone
 	elseif pkg.standing == "active" then
 		return string.format("%d passed · verified", pkg.passed_tests), "good" :: heiko.Tone
 	end
@@ -128,53 +53,34 @@ local function tab_action(window: heiko.Window, _nav: heiko.Navigation, tab: "se
 		params[key] = value
 	end
 	params.tab = tab
-	return ({
+	return {
 		kind = "navigate_route",
 		route = {
 			route = "plugin",
 			address = { package = address.package, page = address.page, params = params },
 		},
-	} :: any)
+	} :: any
 end
 
-local function render_scope_selector(
-	chats: heiko.PluginChats,
-	compact: boolean,
-	_nav: heiko.Navigation
-): heiko.Piece?
-	local entry = chats.entry
-	if not entry or entry == "" or #chats.scopes == 0 then
-		return nil
-	end
-
-	local options: { kit.ChoiceOption } = {}
-	local selected_id = "everywhere"
-	local id_by_key: { [string]: string } = {}
-	for _, scope in chats.scopes do
-		local opt_id = if scope.id == "" then "everywhere" else scope.id
-		id_by_key[opt_id] = scope.id
+local function render_scope_selector(detail: heiko.PluginDetailView, compact: boolean): heiko.Piece
+	local options: { kit.ChoiceOption | string } = {}
+	local selected = ""
+	for _, scope in detail.scopes do
 		if scope.selected then
-			selected_id = opt_id
+			selected = scope.id
 		end
-		table.insert(options, { id = opt_id, label = scope.label })
+		table.insert(options, { id = scope.id, label = scope.label })
 	end
-
-	local segmented = kit.choice(nil, options, selected_id, function(opt_id: string)
-		return kit.dispatch({
-			kind = "plugin_chats_select_scope",
-			entry = entry,
-			project_id = id_by_key[opt_id] or "",
-		})
-	end, "plugin-scope")
-
 	return kit.setting_row({
 		title = "Applies to",
-		control = segmented,
 		compact = compact,
+		control = kit.choice(nil, options, selected, function(id: string)
+			return kit.dispatch({ kind = "plugin_details_select_scope", id = id })
+		end, "plugin-scope"),
 	})
 end
 
-local function standing_mark(standing: PluginStandingKind): string
+local function standing_mark(standing: heiko.PluginStandingKind): string
 	if standing == "active" then
 		return "done"
 	elseif standing == "failing" or standing == "broken" then
@@ -185,10 +91,7 @@ local function standing_mark(standing: PluginStandingKind): string
 	return "ask"
 end
 
-local function package_row(
-	pkg: PluginPackageSummary,
-	compact: boolean
-): heiko.Piece
+local function package_row(pkg: heiko.PluginPackageSummary, compact: boolean): heiko.Piece
 	local title = pkg.name
 	local version = kit.non_empty(pkg.version)
 	if version ~= nil then
@@ -242,7 +145,10 @@ local function package_row(
 	return ui.style(
 		ui.row({
 			ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
-			ui.style(ui.text(if pkg.description ~= "" then pkg.description else "—"), { text = "caption", grow = true }),
+			ui.style(
+				ui.text(if pkg.description ~= "" then pkg.description else "—"),
+				{ text = "caption", grow = true }
+			),
 			status_col,
 			open_btn,
 		}),
@@ -262,15 +168,47 @@ local function overview_table_head(): heiko.Piece
 	)
 end
 
-local function render_overview(
-	view: PluginDetailsView,
-	compact: boolean,
-	chats: heiko.PluginChats?,
-	nav: heiko.Navigation
-): heiko.Piece
-	local meta_parts: { string } = { view.repo_label }
-	if view.total > 0 then
-		table.insert(meta_parts, string.format("%d %s", view.total, if view.total == 1 then "plugin" else "plugins"))
+local function render_chats(view: heiko.PluginOverview, compact: boolean): heiko.Piece
+	local heading = if #view.chats > 0 then string.format("Chats (%d)", #view.chats) else "Chats"
+	local items: { heiko.Piece } = {
+		kit.caption(heading),
+	}
+
+	if #view.chats == 0 then
+		table.insert(items, kit.caption("None yet."))
+	else
+		for _, chat in view.chats do
+			local open_btn = ui.style(
+				ui.button(
+					chat.title,
+					kit.dispatch({
+						kind = "plugin_details_open_chat",
+						run_id = chat.run_id,
+					}),
+					"plugin-chat-" .. chat.run_id
+				),
+				{ accessible_name = "Open " .. chat.title }
+			)
+			local state_text = if chat.live then "working" else "done"
+			local state_tone: "info" | "neutral" = if chat.live then "info" else "neutral"
+			local badge = ui.style(ui.text(state_text), { text = "caption", tone = state_tone })
+			local row = if compact
+				then kit.stack({ open_btn, badge }, "none")
+				else kit.row({ open_btn, badge }, "small")
+			table.insert(items, row)
+		end
+	end
+
+	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+end
+
+local function render_overview(view: heiko.PluginOverview, compact: boolean): heiko.Piece
+	local meta_parts: { string } = { "heiko-plugins" }
+	if #view.packages > 0 then
+		table.insert(
+			meta_parts,
+			string.format("%d %s", #view.packages, if #view.packages == 1 then "plugin" else "plugins")
+		)
 		if view.active_count > 0 then
 			table.insert(meta_parts, string.format("%d active", view.active_count))
 		end
@@ -282,47 +220,25 @@ local function render_overview(
 		end
 	end
 
-	local write_btn: heiko.Piece? = nil
-	local write_is_notice = false
-	if chats ~= nil then
-		if chats.can_write_plugin and chats.workspace_available then
-			write_btn = ui.style(
-				ui.button("Write a plugin", kit.dispatch({ kind = "plugin_chats_write_plugin" }), "plugin-chats-write"),
-				{ variant = "primary" }
-			)
-		elseif type(chats.notice) == "string" and #chats.notice > 0 then
-			write_btn = kit.caption(chats.notice, "warn")
-			write_is_notice = true
-		end
-	else
-		write_btn = ui.style(
-			ui.button("Write a plugin", { kind = "plugin_details_write_plugin" }, "write-plugin"),
+	local counts = kit.caption(table.concat(meta_parts, " · "))
+	local write = if view.write_disabled
+		then kit.caption(view.write_disabled, "warn")
+		else ui.style(
+			ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write-plugin"),
 			{ variant = "primary" }
 		)
-	end
-
-	local right_items: { heiko.Piece } = {
-		kit.caption(table.concat(meta_parts, " · ")),
-	}
-	if write_btn ~= nil then
-		table.insert(right_items, write_btn)
-	end
-	-- On a narrow window the counts and the action (or the notice that
-	-- takes its place) do not fit on one line: each gets its own.
-	-- A text line wraps; a button keeps its own width in a row.
-	local compact_lines: { heiko.Piece } = {
+	local compact_lines = {
 		kit.heading("Your plugins"),
-		right_items[1],
+		counts,
+		if view.write_disabled then write else ui.row({ write }),
 	}
-	if write_btn ~= nil then
-		table.insert(compact_lines, if write_is_notice then write_btn else ui.row({ write_btn }))
-	end
+
 	local header = if compact
 		then kit.stack(compact_lines, "small")
 		else ui.style(
 			ui.row({
 				kit.heading("Your plugins"),
-				ui.style(ui.row(right_items), { spacing = "normal", align = "center" }),
+				ui.style(ui.row({ counts, write }), { spacing = "normal", align = "center" }),
 			}),
 			{ justify = "between", align = "center", spacing = "normal" }
 		)
@@ -343,10 +259,7 @@ local function render_overview(
 		end
 		table.insert(body_items, kit.stack(rows, "small"))
 	end
-	if chats ~= nil then
-		table.insert(body_items, ui.style(ui.stack({ plugin_chats.render_chats(chats, compact, nav) }), { surface = "card", spacing = "small" }))
-	end
-
+	table.insert(body_items, render_chats(view, compact))
 	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
@@ -360,7 +273,7 @@ local function render_section(title: string, items: { string }): heiko.Piece
 	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
 end
 
-local function render_plugin_model_selector(selector: PluginModelSelector, compact: boolean): heiko.Piece
+local function render_plugin_model_selector(selector: heiko.PluginModelSelector, compact: boolean): heiko.Piece
 	local target = "plugin:" .. selector.plugin
 	local options: { kit.SelectOption } = {}
 	for index, option in selector.options do
@@ -397,21 +310,18 @@ local function render_plugin_model_selector(selector: PluginModelSelector, compa
 end
 
 local function render_detail(
-	detail: PluginDetailView,
+	detail: heiko.PluginDetailView | { kind: "missing", name: string },
 	window: heiko.Window,
 	compact: boolean,
 	children: heiko.RootChildren,
-	chats: heiko.PluginChats?,
 	nav: heiko.Navigation
 ): heiko.Piece
 	local back_btn = ui.style(
 		ui.button("Your plugins", { kind = "plugin_details_back_to_overview" }, "back-to-overview"),
 		{ variant = "ghost" }
 	)
-	local pkg = detail.package
-	local missing_entry = kit.non_empty(detail.missing_entry)
-	if missing_entry ~= nil or pkg == nil then
-		local missing_name = if missing_entry ~= nil then missing_entry else "unknown"
+	if detail.kind == "missing" then
+		local missing_name = detail.name
 		local header = ui.style(
 			ui.stack({
 				back_btn,
@@ -429,6 +339,7 @@ local function render_detail(
 		return ui.with_header(header, body)
 	end
 
+	local pkg = detail.package
 	local title = pkg.name
 	local version = kit.non_empty(pkg.version)
 	if version ~= nil then
@@ -457,7 +368,11 @@ local function render_detail(
 		table.insert(
 			controls,
 			ui.style(
-				ui.button("Revert to built-in", { kind = "plugin_details_revert_built_in", id = pkg.id }, "revert-built-in"),
+				ui.button(
+					"Revert to built-in",
+					{ kind = "plugin_details_revert_built_in", id = pkg.id },
+					"revert-built-in"
+				),
 				{ variant = "secondary" }
 			)
 		)
@@ -469,15 +384,17 @@ local function render_detail(
 
 	local title_row = if compact
 		then kit.stack({ kit.title(title), controls_bar }, "small")
-		else ui.style(ui.row({ kit.title(title), controls_bar }), { justify = "between", align = "center", spacing = "normal" })
+		else ui.style(
+			ui.row({ kit.title(title), controls_bar }),
+			{ justify = "between", align = "center", spacing = "normal" }
+		)
 
 	local summary_text = if pkg.description ~= "" then pkg.description else pkg.standing_label
 	local summary_tone: kit.Tone = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
 
 	local settings_slot = children[SETTINGS_SLOT]
 	local model_selector = detail.model_selector
-	local has_settings_slot = detail.has_settings_slot and settings_slot ~= nil
-	local has_settings = has_settings_slot or model_selector ~= nil
+	local has_settings = settings_slot ~= nil or model_selector ~= nil
 	local active_tab = detail_tab(window, has_settings)
 
 	local header_lines: { heiko.Piece } = {
@@ -486,10 +403,7 @@ local function render_detail(
 		kit.caption(summary_text, summary_tone),
 	}
 	if pkg.description ~= "" then
-		table.insert(
-			header_lines,
-			kit.caption(pkg.standing_label, standing_tone(pkg.standing))
-		)
+		table.insert(header_lines, kit.caption(pkg.standing_label, standing_tone(pkg.standing)))
 	end
 
 	local settings_action = tab_action(window, nav, "settings")
@@ -517,31 +431,27 @@ local function render_detail(
 
 	local header = kit.stack(header_lines, "small")
 
-	local body_items: { heiko.Piece } = {}
-
-	if chats ~= nil then
-		local scopes = render_scope_selector(chats, compact, nav)
-		if scopes ~= nil then
-			table.insert(body_items, scopes)
-		end
-	end
+	local body_items: { heiko.Piece } = { render_scope_selector(detail, compact) }
 
 	if active_tab == "settings" and has_settings then
 		if model_selector ~= nil then
 			table.insert(body_items, render_plugin_model_selector(model_selector, compact))
 		end
-		if has_settings_slot and settings_slot ~= nil then
-			table.insert(
-				body_items,
-				ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" })
-			)
+		if settings_slot ~= nil then
+			table.insert(body_items, ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" }))
 		end
 	else
 		local tests_text, tests_tone = test_summary(pkg)
 		table.insert(body_items, kit.caption(tests_text, tests_tone))
 
 		if pkg.standing == "broken" and type(detail.broken_error) == "string" and #detail.broken_error > 0 then
-			table.insert(body_items, ui.style(ui.stack({ ui.style(ui.text(detail.broken_error), { tone = "bad" }) }), { surface = "card", spacing = "small" }))
+			table.insert(
+				body_items,
+				ui.style(
+					ui.stack({ ui.style(ui.text(detail.broken_error), { tone = "bad" }) }),
+					{ surface = "card", spacing = "small" }
+				)
+			)
 		elseif pkg.standing == "failing" and pkg.keeps_earlier then
 			table.insert(body_items, kit.caption("Runs keep the version before."))
 		end
@@ -573,7 +483,10 @@ local function render_detail(
 					local detail_line = if type(test.error) == "string" and #test.error > 0
 						then kit.caption(test.error, "bad")
 						else kit.caption("Passed with no errors.", "good")
-					table.insert(test_items, ui.style(ui.stack({ test_btn, detail_line }), { surface = "inset", spacing = "none" }))
+					table.insert(
+						test_items,
+						ui.style(ui.stack({ test_btn, detail_line }), { surface = "inset", spacing = "none" })
+					)
 				else
 					table.insert(test_items, ui.style(ui.row({ test_btn }), { surface = "inset", justify = "between" }))
 				end
@@ -586,25 +499,16 @@ local function render_detail(
 end
 
 local function render(
-	view: PluginDetailsView,
+	view: heiko.PluginDetails,
 	window: heiko.Window,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local typed_window = if window ~= nil then (window :: unknown) :: WindowWithState else nil
-	local state = if typed_window ~= nil then typed_window.state else nil
-	local data: PluginDetailsView = if state ~= nil and state.plugin_details ~= nil
-		then state.plugin_details
-		else view
-	local chats: heiko.PluginChats? = if state ~= nil and state.plugin_chats ~= nil
-		then state.plugin_chats
-		elseif typed_window ~= nil then typed_window.plugin_chats
-		else nil
 	local compact = window.viewport.width < 720
-	if data.detail ~= nil then
-		return render_detail(data.detail, window, compact, children, chats, nav)
+	if view.kind == "overview" then
+		return render_overview(view, compact)
 	end
-	return render_overview(data, compact, chats, nav)
+	return render_detail(view, window, compact, children, nav)
 end
 
 return table.freeze({ render = render })

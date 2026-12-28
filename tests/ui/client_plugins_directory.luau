@@ -8,11 +8,14 @@ local function publish(app, entries, choices)
 	local empty = json.decode("[]")
 	app:host_update({Catalog = {
 		agent = "coder",
-		plugins = { {name = "workspace", description = "Workspace engine", ui = false} },
+		plugins = {
+			{name = "workspace", description = "Workspace engine", ui = false},
+			{name = "heiko-luau-plugins", description = "Luau plugins", ui = true},
+		},
 		slots = if choices then {{name = slot, candidates = choices}} else empty,
-		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
+		plugin_data = {["heiko-luau-plugins"] = {plugins = entries, source = "heiko-plugins"}},
 		owners = fixtures.owners({ {id = "personal", name = "Acme"} }),
-		repos = empty,
+		repos = { { id = "heiko-plugins", kind = "plugins", name = "heiko-plugins", path = "/fixture/plugins" } },
 		store = {path = "", size = "", sample_query = ""},
 		pull_requests = false,
 		models = {options = empty, settings = {hidden = empty}, agents = empty,

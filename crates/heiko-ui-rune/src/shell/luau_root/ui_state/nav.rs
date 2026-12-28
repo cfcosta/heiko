@@ -1,6 +1,6 @@
 //! Direct-bridge `window.state` capture for Nav, Lists & Discovery screens:
 //! `active_work`, `history`, `sidebar`, `phone_drawer`, `phone_navigation`,
-//! `inbox_list`, `inbox_preview`, `plugin_chats`, and `plugin_directory`.
+//! `inbox_list`, `inbox_preview`, and `plugin_directory`.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -12,9 +12,6 @@ use heiko_ui_client::bridge::state::nav::{
     HistoryState,
     PhoneListState,
     PhoneNavigationState,
-    PluginChatRow,
-    PluginChatScope,
-    PluginChatsState,
     PluginDirectoryItem,
     PluginDirectoryRow,
     PluginDirectoryState,
@@ -25,8 +22,6 @@ use heiko_ui_client::bridge::state::nav::{
 use heiko_ui_plugin::{
     ENTRY,
     Group,
-    SCOPE,
-    client_surface::str_field,
     points::{self, AtApp, AtProject},
 };
 use heiko_ui_state::{
@@ -47,17 +42,13 @@ use crate::{
         canonical_digest as digest,
         display_capped as display,
         phone_layout,
-        plugin_helpers::catalog_plugin_data_raw,
     },
 };
 
 const ACTIVE_WORK_MAX_ROWS: usize = 64;
-const PLUGIN_CHATS_MAX_SCOPES: usize = 32;
-const PLUGIN_CHATS_MAX_CHATS: usize = 32;
 pub(in crate::shell::luau_root) use heiko_ui_plugin::luau::catalog::MANAGER;
 
 pub(in crate::shell::luau_root) const MANAGER_PAGE: &str = "luau-plugins";
-const PACKAGE_ID_PARAM: &str = "package_id";
 const SIDEBAR_KEY: &str = "desktop-sidebar";
 const PHONE_DRAWER_KEY: &str = "phone-sidebar";
 
@@ -70,15 +61,13 @@ pub(super) fn populate(
     attention: usize,
 ) {
     let compact = phone_layout(state);
-    let (active_work, history, plugin_chats, plugin_directory) = state
-        .with_workspace(|ws| {
-            (
-                capture_active_work(state, ws),
-                capture_history(ws),
-                capture_plugin_chats(ws),
-                capture_plugin_directory(state, ws),
-            )
-        });
+    let (active_work, history, plugin_directory) = state.with_workspace(|ws| {
+        (
+            capture_active_work(state, ws),
+            capture_history(ws),
+            capture_plugin_directory(state, ws),
+        )
+    });
     insert_opt(map, "active_work", active_work);
     insert_opt(map, "history", history);
     let sidebar = capture_sidebar(state, project, compact, attention);
@@ -93,7 +82,6 @@ pub(super) fn populate(
         insert_view(map, "sidebar", sidebar);
     }
     insert_opt(map, "phone_list", capture_phone_list(state, route, project));
-    insert_opt(map, "plugin_chats", plugin_chats);
     insert_opt(map, "plugin_directory", plugin_directory);
 }
 
@@ -704,170 +692,6 @@ fn capture_phone_navigation(
     }
 }
 
-pub(in crate::shell::luau_root) struct PluginChatsLive {
-    pub(in crate::shell::luau_root) source: Option<heiko_ui_plugin::RepoId>,
-    pub(in crate::shell::luau_root) route_params: BTreeMap<String, String>,
-    pub(in crate::shell::luau_root) raw_entry: Option<String>,
-    pub(in crate::shell::luau_root) can_write_plugin: bool,
-    pub(in crate::shell::luau_root) scopes: Vec<(String, String)>,
-    pub(in crate::shell::luau_root) chats: Vec<(String, String, bool)>,
-}
-
-pub(in crate::shell::luau_root) fn resolve_plugin_chats(
-    workspace: &HeadlessWorkspace,
-) -> Option<PluginChatsLive> {
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = workspace.route()
-    else {
-        return None;
-    };
-    if plugin != MANAGER || page != MANAGER_PAGE || params.contains_key("page")
-    {
-        return None;
-    }
-    let catalog = &workspace.synced.catalog;
-    let managed = catalog_plugin_data_raw(workspace, MANAGER);
-    let raw_entries = managed
-        .and_then(|d| d.get("plugins"))
-        .and_then(Value::as_array);
-    let requested_entry = params
-        .get(ENTRY)
-        .map(|e| e.trim())
-        .filter(|e| !e.is_empty());
-    let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-
-    if let Some(entry_name) = requested_entry
-        && let Some(entries) = raw_entries
-        && let Some(found) = entries.iter().find(|e| {
-            str_field(e, "name") == Some(entry_name)
-                && requested_id.is_none_or(|w| {
-                    super::plugin_details::plugin_entry_id(e) == w
-                })
-        })
-        && found
-            .get("app")
-            .and_then(|app| app.get("page"))
-            .is_some_and(|p| !p.is_null())
-    {
-        return None;
-    }
-
-    let can_write_plugin = managed.is_some()
-        && catalog.plugins.iter().any(|info| info.name == MANAGER);
-    let source = catalog
-        .plugin_source()
-        .filter(|id| {
-            can_write_plugin
-                && managed.and_then(|data| str_field(data, "source"))
-                    == Some(id.0.as_str())
-        })
-        .cloned();
-
-    let raw_entry = requested_entry.map(str::to_owned);
-    let mut scopes = Vec::new();
-    if raw_entry.is_some() {
-        scopes.push((String::new(), "Everywhere".to_owned()));
-        for (id, p) in catalog
-            .owners()
-            .take(PLUGIN_CHATS_MAX_SCOPES.saturating_sub(1))
-        {
-            let label = if p.name.trim().is_empty() {
-                display(&id.to_string(), 120)
-            } else {
-                display(&p.name, 120)
-            };
-            scopes.push((id.to_string(), label));
-        }
-    }
-    let chats = if raw_entry.is_none()
-        && let Some(id) = &source
-    {
-        workspace
-            .synced
-            .runs
-            .iter()
-            .filter(|r| {
-                r.checkout.as_ref() == Some(id) && !r.title.trim().is_empty()
-            })
-            .take(PLUGIN_CHATS_MAX_CHATS)
-            .map(|r| (r.id.0.to_string(), r.title.clone(), r.status.is_live()))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    Some(PluginChatsLive {
-        source,
-        route_params: params.clone(),
-        raw_entry,
-        can_write_plugin,
-        scopes,
-        chats,
-    })
-}
-
-fn capture_plugin_chats(
-    workspace: &HeadlessWorkspace,
-) -> Option<PluginChatsState> {
-    let live = resolve_plugin_chats(workspace)?;
-    let notice = if !live.can_write_plugin {
-        Some("Plugin writing is unavailable.")
-    } else if live.source.is_none() {
-        Some("The plugins repository is not listed yet.")
-    } else {
-        None
-    };
-    let entry = live.raw_entry.as_deref().map(|name| display(name, 128));
-    let selected_scope = if entry.is_some() {
-        live.route_params
-            .get(SCOPE)
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let scopes: Vec<PluginChatScope> = live
-        .scopes
-        .iter()
-        .map(|(id, label)| PluginChatScope {
-            id: id.clone(),
-            label: label.clone(),
-            selected: selected_scope == *id,
-        })
-        .collect();
-    let chats: Vec<PluginChatRow> = live
-        .chats
-        .iter()
-        .map(|(run_id, title, is_live)| PluginChatRow {
-            run_id: run_id.clone(),
-            revision: digest((run_id.as_str(), &live.source, title, *is_live)),
-            title: display(title, 160),
-            live: *is_live,
-        })
-        .collect();
-    Some(PluginChatsState {
-        revision: digest((
-            &entry,
-            &selected_scope,
-            &scopes,
-            &chats,
-            live.can_write_plugin,
-            &live.source,
-            notice,
-        )),
-        entry,
-        selected_scope,
-        scopes,
-        chats,
-        can_write_plugin: live.can_write_plugin,
-        workspace_available: live.source.is_some(),
-        notice,
-    })
-}
-
 use heiko_ui_plugin::luau::catalog::{Entry, EntryState};
 use heiko_ui_state::catalog::Catalog;
 
@@ -1070,9 +894,7 @@ fn capture_plugin_directory(
         );
     }
 
-    let can_write = catalog.luau().is_some()
-        || catalog.plugins.iter().any(|p| p.name == MANAGER);
-
+    let can_write = super::plugin_details::source(catalog).is_ok();
     Some(PluginDirectoryState {
         revision: digest(&rows.ids),
         count: rows.values.len(),

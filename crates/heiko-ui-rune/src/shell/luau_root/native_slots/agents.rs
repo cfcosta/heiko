@@ -5,13 +5,9 @@ use std::collections::BTreeMap;
 
 use heiko_ui_client::{binding::MountId, bridge::state::agents::NoticeTarget};
 use heiko_ui_kit_rune::theme::Theme;
-use heiko_ui_plugin::{ENTRY, agents::NoticeKind, tree::Node};
-use heiko_ui_state::{
-    plugins::{Origin, registry},
-    route::Route,
-};
+use heiko_ui_plugin::{agents::NoticeKind, tree::Node};
+use heiko_ui_state::plugins::{Origin, registry};
 use rune::{El, col, edit_access};
-use serde_json::Value;
 
 use crate::{
     RuneShellState,
@@ -22,13 +18,12 @@ use crate::{
         luau_root::{
             plugin_helpers::{
                 ScopedSlotSpec,
-                catalog_plugin_data_raw,
                 draw_card_text_input,
                 draw_scoped_plugin_node,
             },
             scoped_plugin::{Mounted, Scope},
             slot_mounts::SlotTable,
-            ui_state::{agents::live_notice, plugin_details::plugin_entry_id},
+            ui_state::{agents::live_notice, plugin_details::settings_params},
         },
     },
 };
@@ -42,10 +37,6 @@ pub(crate) const PLUGIN_DETAILS_SETTINGS_SLOT: &str =
 pub(crate) const PLUGIN_DETAILS_FETCH_PREFIX: &str =
     "heiko-plugin-details-settings/";
 
-const LUAU_PLUGINS_MANAGER: &str = "heiko-luau-plugins";
-const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
-const PACKAGE_ID_PARAM: &str = "package_id";
-
 #[derive(PartialEq)]
 pub(crate) struct PluginDetailsSettingsSlot {
     scope: Scope,
@@ -57,55 +48,13 @@ pub(crate) struct PluginDetailsSettingsSlot {
 impl PluginDetailsSettingsSlot {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
         let (scope, settings_params) = state.with_workspace(|workspace| {
-            let Route::Plugin {
-                plugin,
-                page,
-                params,
-            } = workspace.route()
-            else {
-                return None;
-            };
-            if plugin != LUAU_PLUGINS_MANAGER
-                || page != LUAU_PLUGINS_PAGE
-                || params.contains_key("page")
-            {
-                return None;
-            }
-            let entry_name = params.get(ENTRY).map(String::as_str)?;
-            let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-            let entries =
-                catalog_plugin_data_raw(workspace, LUAU_PLUGINS_MANAGER)?
-                    .get("plugins")?
-                    .as_array()?;
-            let entry = entries.iter().find(|entry| {
-                let name_matches = entry.get("name").and_then(Value::as_str)
-                    == Some(entry_name);
-                if !name_matches {
-                    return false;
-                }
-                requested_id.is_none_or(|id| plugin_entry_id(entry) == id)
-            })?;
-            let declaration = entry.get("declaration");
-            let declares_settings = declaration
-                .and_then(|decl| decl.get("settings"))
-                .is_some_and(|val| !val.is_null());
-            let declares_secrets = declaration
-                .and_then(|decl| decl.get("uses"))
-                .and_then(|uses| uses.get("secrets"))
-                .and_then(Value::as_array)
-                .is_some_and(|secrets| !secrets.is_empty());
-            if !declares_settings && !declares_secrets {
-                return None;
-            }
-            let mut settings_params = params.clone();
-            settings_params.insert(ENTRY.to_owned(), entry_name.to_owned());
-
+            let settings_params = settings_params(workspace)?.clone();
             let scope =
                 Scope::new(state, workspace.route().clone(), workspace.project);
             Some((scope, settings_params))
         })?;
 
-        let erased = registry().get(LUAU_PLUGINS_MANAGER)?;
+        let erased = registry().get(heiko_ui_plugin::luau::catalog::MANAGER)?;
         let (drawn, _) = plugins::with_plugin(
             state,
             erased.as_ref(),

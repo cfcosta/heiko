@@ -1,11 +1,10 @@
 //! Direct-bridge dispatch handler for Nav, Lists & Discovery screens:
 //! `active_work`, `history`, `sidebar`, `phone_navigation`, `inbox_list`,
-//! `inbox_preview`, `plugin_chats`, and `plugin_directory`.
+//! `inbox_preview`, and `plugin_directory`.
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::NavCommand as NavDispatch;
 use heiko_ui_plugin::{
-    ENTRY,
-    SCOPE,
     points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
 };
@@ -29,20 +28,9 @@ use crate::{
         canonical_digest as digest,
         inbox::InboxPreview,
         phone_layout,
-        plugin_helpers::catalog_plugin_data_raw,
-        ui_state::nav::{
-            MANAGER,
-            MANAGER_PAGE,
-            address_id,
-            directory_target,
-            resolve_plugin_chats,
-        },
+        ui_state::nav::{MANAGER, address_id, directory_target},
     },
 };
-
-const WRITE_DRAFT_PREFIX: &str = "/plugin ";
-
-use heiko_ui_client::bridge::NavCommand as NavDispatch;
 
 fn has_active_work(
     state: &RuneShellState,
@@ -135,42 +123,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
             }
         }
 
-        NavDispatch::PluginChatsWritePlugin => apply_plugin_chats_write(state),
-        NavDispatch::PluginChatsSelectScope { entry, project_id } => {
-            let next_params = state.with_workspace(|ws| {
-                let Route::Plugin {
-                    plugin,
-                    page,
-                    params,
-                } = ws.route()
-                else {
-                    return None;
-                };
-                if plugin != MANAGER || page != MANAGER_PAGE {
-                    return None;
-                }
-                let mut params = params.clone();
-                params.insert(ENTRY.to_owned(), entry);
-                if project_id.is_empty() {
-                    params.remove(SCOPE);
-                } else {
-                    params.insert(SCOPE.to_owned(), project_id);
-                }
-                Some(params)
-            });
-            if let Some(params) = next_params {
-                state.navigate_workspace(Route::Plugin {
-                    plugin: MANAGER.to_owned(),
-                    page: MANAGER_PAGE.to_owned(),
-                    params,
-                });
-            }
-        }
-        NavDispatch::PluginChatsOpenChat { run_id } => {
-            if !run_id.is_empty() {
-                state.navigate_workspace(Route::Run(RunId(run_id.into())));
-            }
-        }
         NavDispatch::PluginDirectoryOpen { package, revision } => {
             if let Some(route) = state.with_workspace(|ws| {
                 directory_target(ws, &package, &revision, |route, _| route)
@@ -225,21 +177,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         }
         NavDispatch::PluginDirectoryResetTitlePolicy => {
             apply_title_policy(state, None);
-        }
-        NavDispatch::PluginDirectoryWrite => {
-            let can_write = state.with_workspace(|ws| {
-                matches!(ws.route(), Route::Plugins)
-                    && (catalog_plugin_data_raw(ws, MANAGER).is_some()
-                        || ws
-                            .synced
-                            .catalog
-                            .plugins
-                            .iter()
-                            .any(|p| p.name == MANAGER))
-            });
-            if can_write {
-                state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
-            }
         }
     }
 }
@@ -470,15 +407,6 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     } else if let Some(run) = run_id {
         state.apply(ShellAction::Navigate(Route::Run(run)));
     }
-}
-
-fn apply_plugin_chats_write(state: &mut RuneShellState) {
-    let Some(live) = state.with_workspace(resolve_plugin_chats) else {
-        return;
-    };
-    let Some(checkout) = live.source else { return };
-    state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
-    state.apply(ShellAction::SelectCheckout(Some(checkout)));
 }
 
 fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {

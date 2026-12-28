@@ -1,6 +1,6 @@
 //! Typed bridge state structs for Nav, Lists & Discovery screens:
 //! `active_work`, `history`, `sidebar`, `phone_drawer`, `phone_navigation`,
-//! `phone_list`, `inbox_list`, `inbox_preview`, `plugin_chats`, and
+//! `phone_list`, `inbox_list`, `inbox_preview`, and
 //! `plugin_directory`.
 
 use serde::Serialize;
@@ -147,35 +147,6 @@ pub struct InboxPreviewState {
     pub has_reply: bool,
     pub can_send: bool,
     pub answers: Vec<InboxPreviewAnswer>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PluginChatScope {
-    pub id: String,
-    pub label: String,
-    pub selected: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PluginChatRow {
-    pub run_id: String,
-    pub revision: String,
-    pub title: String,
-    pub live: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PluginChatsState {
-    pub revision: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub entry: Option<String>,
-    pub selected_scope: String,
-    pub scopes: Vec<PluginChatScope>,
-    pub chats: Vec<PluginChatRow>,
-    pub can_write_plugin: bool,
-    pub workspace_available: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notice: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

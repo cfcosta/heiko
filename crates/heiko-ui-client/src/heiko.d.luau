@@ -96,16 +96,6 @@ export type Navigation = {
 	[string]: any,
 }
 
-export type PluginChats = {
-	entry: string?,
-	scopes: { { id: string, label: string, selected: boolean } },
-	chats: { { id: string, title: string, run_id: string, [string]: any } },
-	can_write_plugin: boolean?,
-	workspace_available: boolean?,
-	notice: string?,
-	[string]: any,
-}
-
 export type DirenvRepoSetting = {
 	repo_id: string,
 	label: string,
@@ -135,7 +125,6 @@ export type Window = {
 	virtual_lists: { [string]: VirtualViewport },
 	state: { [string]: any }?,
 	settings: { [string]: any }?,
-	plugin_chats: PluginChats?,
 	[string]: any,
 }
 
@@ -215,7 +204,6 @@ export type PluginStandingKind = "active" | "failing" | "disabled" | "broken"
 
 export type PluginPackageSummary = {
 	id: string,
-	revision: string,
 	name: string,
 	description: string,
 	version: string?,
@@ -239,15 +227,28 @@ export type PluginTestRow = {
 }
 
 export type PluginDetailView = {
-	package: PluginPackageSummary?,
+	kind: "detail",
+	package: PluginPackageSummary,
 	broken_error: string?,
-	steps_in: { [number]: string },
-	reaches: { [number]: string },
-	tests: { [number]: PluginTestRow },
-	has_settings_slot: boolean,
+	steps_in: { string },
+	reaches: { string },
+	tests: { PluginTestRow },
+	scopes: { { id: string, label: string, selected: boolean } },
 	model_selector: PluginModelSelector?,
-	missing_entry: string?,
 }
+
+export type PluginOverview = {
+	kind: "overview",
+	overview_error: string?,
+	active_count: number,
+	failing_count: number,
+	disabled_count: number,
+	packages: { PluginPackageSummary },
+	chats: { { run_id: string, title: string, live: boolean } },
+	write_disabled: string?,
+}
+
+export type PluginDetails = PluginOverview | PluginDetailView | {kind: "missing", name: string}
 
 export type HeikoUi = {
 	contributions: (entries: { any }) -> { any },

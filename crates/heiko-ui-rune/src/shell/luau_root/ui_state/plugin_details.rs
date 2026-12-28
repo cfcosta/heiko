@@ -1,48 +1,149 @@
-//! Direct-bridge `window.state.plugin_details` projection for the Plugin
-//! Details screen.
+//! One live package selection for the page, native settings and actions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::bridge::state::plugin_details::{
+    PluginChatRow,
     PluginDetailView,
-    PluginDetailsState,
+    PluginDetailsState as Page,
     PluginPackageSummary,
+    PluginScope,
     PluginTestView,
 };
 use heiko_ui_plugin::{
     ENTRY,
-    client_surface::{array_slice as array_field, bool_field, str_field},
+    RepoId,
+    Scope,
+    luau::catalog::{Declaration, Entry, EntryState, MANAGER, TestResult},
 };
-use heiko_ui_state::plugins::registry;
+use heiko_ui_state::{
+    catalog::Catalog,
+    view::RunView,
+    workspace::headless::HeadlessWorkspace,
+};
 use serde_json::{Map, Value};
 
-use super::insert_opt;
+use super::{agents::plugin_route_params, insert_opt, nav::MANAGER_PAGE};
 use crate::{
     RuneShellState,
-    plugins,
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
         plugin_helpers as ph,
-        ui_state::agents::plugin_route_params,
     },
 };
 
-pub(crate) const PLUGIN_DETAILS_UI_NAMESPACE: &str = "heiko-luau-plugins-ui";
+pub(crate) const PLUGIN_DETAILS_UI_NAMESPACE: &str = MANAGER;
 pub(crate) const PLUGIN_DETAILS_EXPANDED_KEY: &str = "expanded_tests";
-pub(crate) const LUAU_PLUGINS_MANAGER: &str = "heiko-luau-plugins";
-pub(crate) const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
 pub(crate) const PACKAGE_ID_PARAM: &str = "package_id";
 
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
-    insert_opt(map, "plugin_details", capture_plugin_details(state));
+    insert_opt(
+        map,
+        "plugin_details",
+        state.with_workspace(|ws| {
+            let page = match manager_page(ws)? {
+                Selection::Overview => overview(ws),
+                Selection::Missing(name) => Page::Missing {
+                    name: display(name, 128),
+                },
+                Selection::Package { entry, params } => {
+                    detail(state, ws, entry, params)
+                }
+            };
+            Some(page)
+        }),
+    );
 }
 
-pub(crate) fn plugin_entry_id(entry: &Value) -> String {
+pub(crate) enum Selection<'a> {
+    Overview,
+    Missing(&'a str),
+    Package {
+        entry: &'a Entry,
+        params: &'a BTreeMap<String, String>,
+    },
+}
+
+pub(crate) fn manager_page(ws: &HeadlessWorkspace) -> Option<Selection<'_>> {
+    let params = plugin_route_params(ws, MANAGER, MANAGER_PAGE)?;
+    if params.contains_key("page") {
+        return None;
+    }
+    let Some(name) = params.get(ENTRY) else {
+        return Some(Selection::Overview);
+    };
+    let catalog = &ws.synced.catalog;
+    let id = params.get(PACKAGE_ID_PARAM);
+    let Some(entry) = catalog.packages().iter().find(|entry| {
+        entry.name == *name
+            && id.is_none_or(|id| entry_id(catalog, entry) == *id)
+    }) else {
+        return Some(Selection::Missing(name));
+    };
+    if entry.app().is_some_and(|app| app.page.is_some()) {
+        return None;
+    }
+    Some(Selection::Package { entry, params })
+}
+
+pub(crate) fn entry_id(catalog: &Catalog, entry: &Entry) -> String {
     digest((
-        str_field(entry, "name").unwrap_or_default(),
-        str_field(entry, "version").unwrap_or_default(),
+        catalog.luau().and_then(|o| o.commit.as_deref()),
+        &entry.name,
+        &entry.version,
     ))
+}
+
+pub(crate) fn settings_params(
+    ws: &HeadlessWorkspace,
+) -> Option<&BTreeMap<String, String>> {
+    let Selection::Package { entry, params } = manager_page(ws)? else {
+        return None;
+    };
+    let declaration = entry.declaration()?;
+    let scope = Scope::settings(params).ok()?;
+    if scope
+        .owner()
+        .is_some_and(|o| ws.synced.catalog.owner(o).is_none())
+    {
+        return None;
+    }
+    (declaration.settings.is_some() || !declaration.uses.secrets.is_empty())
+        .then_some(params)
+}
+
+pub(crate) fn source(catalog: &Catalog) -> Result<&RepoId, &'static str> {
+    catalog.plugin_source().ok_or_else(|| {
+        if catalog.plugin_manager().is_none() {
+            "Plugin writing is unavailable."
+        } else {
+            "The plugins repository is not listed yet."
+        }
+    })
+}
+
+pub(crate) fn chats(ws: &HeadlessWorkspace) -> impl Iterator<Item = &RunView> {
+    let checkout = source(&ws.synced.catalog).ok();
+    ws.synced.runs.iter().filter(move |run| {
+        run.project == ws.project
+            && checkout.is_some_and(|id| run.checkout.as_ref() == Some(id))
+            && !run.title.trim().is_empty()
+    })
+}
+
+pub(crate) fn scopes(
+    catalog: &Catalog,
+    entry: &Entry,
+) -> impl Iterator<Item = (String, Scope, String)> {
+    let id = entry_id(catalog, entry);
+    std::iter::once((Scope::App, "Everywhere".to_owned()))
+        .chain(
+            catalog.owners().map(|(id, owner)| {
+                (Scope::Owner(id), display(&owner.name, 120))
+            }),
+        )
+        .map(move |(scope, label)| (digest((&id, scope)), scope, label))
 }
 
 fn is_private_path(token: &str) -> bool {
@@ -125,422 +226,206 @@ fn sanitize_plugin_diagnostic(raw: &str, limit: usize) -> String {
     }
 }
 
-fn is_own_folder(plugin: &str, folder: &str) -> bool {
-    !plugin.is_empty()
-        && !folder.split(['/', '\\']).any(|s| matches!(s, "." | ".."))
-        && [format!("data/{plugin}"), format!("repository/{plugin}")]
-            .iter()
-            .any(|own| {
-                folder == own.as_str()
-                    || folder
-                        .strip_prefix(own.as_str())
-                        .is_some_and(|r| r.starts_with('/'))
-            })
+fn diagnostic(text: Option<&str>, limit: usize) -> Option<String> {
+    text.filter(|s| !s.trim().is_empty())
+        .map(|s| sanitize_plugin_diagnostic(s, limit))
 }
 
-fn folder_words(folder: &str) -> String {
-    match folder {
-        "workspace" => "reading the run's workspace".to_owned(),
-        "package" => "reading its own package".to_owned(),
-        "skills" => "reading your skills folder".to_owned(),
-        "data" => "reading heiko's data folder".to_owned(),
-        "repository" => "reading heiko's folder for the repository".to_owned(),
-        _ if folder.starts_with("package/") => {
-            "reading its own package".to_owned()
+fn steps_in(decl: &Declaration) -> Vec<String> {
+    let mut items: Vec<_> = decl
+        .tools
+        .iter()
+        .map(|t| format!("the {} tool", display(&t.name, 80)))
+        .collect();
+    let h = &decl.hooks;
+    for (enabled, label) in [
+        (h.start, "as a run starts"),
+        (h.before_tool, "before each call"),
+        (h.before_request, "before each model request"),
+        (h.after_tool_result, "after each tool result"),
+        (h.rewrite_context, "rewriting context"),
+        (h.rewritten, "after context is rewritten"),
+        (h.before_stop, "before a run stops"),
+        (h.turn_end, "as a turn ends"),
+        (h.on_event, "on run events"),
+        (h.run_end, "as a run ends"),
+        (h.title, "naming chats"),
+        (h.notify, "sending notifications"),
+        (h.pr_draft, "drafting pull requests"),
+        (h.project_data, "loading workspace data"),
+        (h.receive_work, "receiving work"),
+        (h.run_started, "when work starts"),
+        (h.run_published, "when work is published"),
+        (h.view, "in the run's view"),
+        (h.app, "across the app"),
+        (h.models, "on the Models screen"),
+        (h.recover, "on startup recovery"),
+        (h.page, "rendering pages"),
+        (h.setup, "during setup"),
+        (h.settings_view, "rendering settings"),
+        (decl.listed_commands, "listing slash commands"),
+    ] {
+        if enabled {
+            items.push(label.to_owned());
         }
-        _ if let Some(rest) = folder.strip_prefix("data/") => {
-            format!("reading `{}` in heiko's data folder", display(rest, 80))
-        }
-        _ if let Some(rest) = folder.strip_prefix("repository/") => {
-            format!(
-                "reading `{}` in heiko's folder for the repository",
-                display(rest, 80)
-            )
-        }
-        _ if is_private_path(folder) => {
-            "reading files in [redacted-path]".to_owned()
-        }
-        _ => format!("reading files in `{}`", display(folder, 80)),
     }
-}
-
-fn steps_in_from_json(decl: &Value) -> Vec<String> {
-    let mut seams = Vec::new();
-    let named = |key: &str| {
-        array_field(decl, key)
+    items.extend(
+        decl.commands
             .iter()
-            .filter_map(|v| str_field(v, "name"))
-            .map(|n| display(n, 80))
-    };
-    seams.extend(named("tools").map(|n| format!("the {n} tool")));
-    if let Some(hooks) = decl.get("hooks").and_then(Value::as_object) {
-        for (field, label) in [
-            ("start", "as a run starts"),
-            ("before_tool", "before each call"),
-            ("before_request", "before each model request"),
-            ("after_tool_result", "after each tool result"),
-            ("rewrite_context", "rewriting context"),
-            ("rewritten", "after context is rewritten"),
-            ("before_stop", "before a run stops"),
-            ("turn_end", "as a turn ends"),
-            ("on_event", "on run events"),
-            ("run_end", "as a run ends"),
-            ("view", "in the run's view"),
-            ("app", "across the app"),
-            ("models", "on the Models screen"),
-            ("recover", "on startup recovery"),
-        ] {
-            if hooks.get(field).and_then(Value::as_bool).unwrap_or(false) {
-                seams.push(label.to_owned());
-            }
-        }
-    }
-    seams.extend(named("commands").map(|n| format!("the /{n} command")));
-    if bool_field(decl, "listed_commands") {
-        seams.push("listing slash commands".to_owned());
-    }
-    seams.extend(named("jobs").map(|n| format!("the {n} job")));
-    seams.extend(
-        array_field(decl, "fills")
+            .map(|c| format!("the /{} command", display(&c.name, 80))),
+    );
+    items.extend(decl.jobs.iter().map(|j| format!("the {} job", j.name)));
+    items.extend(
+        decl.fills
             .iter()
-            .filter_map(Value::as_str)
             .map(|s| format!("filling {}", display(s, 80))),
     );
-    if let Some(keys) = decl.get("keys").and_then(Value::as_object) {
-        seams
-            .extend(keys.keys().map(|k| format!("the {} key", display(k, 40))));
-    }
-    seams.truncate(32);
-    seams
+    items
 }
 
-fn reaches_from_json(decl: &Value, plugin: &str) -> Vec<String> {
-    let Some(uses) = decl.get("uses").and_then(Value::as_object) else {
-        return Vec::new();
+fn summary(catalog: &Catalog, entry: &Entry) -> PluginPackageSummary {
+    let (standing, standing_label) = match entry.state {
+        EntryState::Active { .. } => ("active", "active"),
+        EntryState::Failing { .. } => ("failing", "tests failing"),
+        EntryState::Broken { .. } => ("broken", "does not load"),
+        EntryState::Disabled { .. } => ("disabled", "disabled"),
     };
-    let flag = |k: &str| uses.get(k).and_then(Value::as_bool).unwrap_or(false);
-    let strs = |k: &str| {
-        uses.get(k)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-    };
-    let mut out: Vec<String> = strs("tools")
-        .map(|t| format!("the `{}` tool", display(t, 80)))
-        .collect();
-    for (k, l) in [
-        ("archive", "files of what it cuts"),
-        ("decide", "The decider"),
-        ("infer", "`infer`"),
-        ("store", "a store of its own"),
-        ("transcript", "reading the run's conversation"),
-    ] {
-        if flag(k) {
-            out.push(l.into());
-        }
-    }
-    out.extend(strs("files").map(folder_words));
-    out.extend(
-        strs("writes")
-            .filter(|f| !is_own_folder(plugin, f))
-            .map(|f| folder_words(f).replacen("reading", "writing", 1)),
-    );
-    for (k, l) in [
-        ("chats", "waking chats"),
-        ("agents", "reaching autonomous agents"),
-    ] {
-        if flag(k) {
-            out.push(l.into());
-        }
-    }
-    out.extend(
-        strs("network").map(|h| format!("reaching `{}`", display(h, 120))),
-    );
-    out.extend(
-        strs("secrets").map(|s| format!("the secret `{}`", display(s, 80))),
-    );
-    out.truncate(32);
-    out
-}
-
-fn project_package_summary(
-    entry: &Value,
-) -> Option<(PluginPackageSummary, String)> {
-    let name = str_field(entry, "name")?.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let description = sanitize_plugin_diagnostic(
-        str_field(entry, "description").unwrap_or_default(),
-        180,
-    );
-    let version = str_field(entry, "version")
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(|v| display(v, 64));
-    let (standing, standing_label) =
-        match entry.get("standing").and_then(|s| str_field(s, "state")) {
-            Some("active") => ("active", "active"),
-            Some("failing") => ("failing", "tests failing"),
-            Some("disabled") => ("disabled", "disabled"),
-            _ => ("broken", "does not load"),
-        };
-    let keeps_earlier = bool_field(entry, "keeps_earlier");
-    let built_in = bool_field(entry, "built_in");
-    let overrides_built_in = bool_field(entry, "overrides_built_in");
-    let tests = array_field(entry, "tests");
-    let total_tests = tests.len();
-    let passed_tests = tests.iter().filter(|t| bool_field(t, "passed")).count();
-    let failed_tests = total_tests.saturating_sub(passed_tests);
-    let id = plugin_entry_id(entry);
-    let revision = digest((
-        &id,
-        name,
-        &description,
-        &version,
+    let passed_tests = entry.tests.iter().filter(|t| t.passed).count();
+    PluginPackageSummary {
+        id: entry_id(catalog, entry),
+        name: display(&entry.name, 128),
+        description: sanitize_plugin_diagnostic(&entry.description, 180),
+        version: (!entry.version.trim().is_empty())
+            .then(|| display(&entry.version, 64)),
         standing,
-        keeps_earlier,
-        overrides_built_in,
-        built_in,
+        standing_label,
+        keeps_earlier: entry.keeps_earlier(),
+        built_in: entry.is_built_in(),
+        overrides_built_in: entry.overrides_built_in(),
         passed_tests,
-        failed_tests,
-    ));
-    Some((
-        PluginPackageSummary {
-            id,
-            revision,
-            name: display(name, 128),
-            description,
-            version,
-            standing,
-            standing_label,
-            keeps_earlier,
-            overrides_built_in,
-            built_in,
-            passed_tests,
-            failed_tests,
-            total_tests,
-        },
-        name.to_owned(),
-    ))
+        failed_tests: entry.tests.len() - passed_tests,
+        total_tests: entry.tests.len(),
+    }
 }
 
-fn capture_plugin_details(
+fn overview(ws: &HeadlessWorkspace) -> Page {
+    let catalog = &ws.synced.catalog;
+    let mut active_count = 0;
+    let mut failing_count = 0;
+    let mut disabled_count = 0;
+    let packages = catalog
+        .packages()
+        .iter()
+        .map(|entry| {
+            match entry.state {
+                EntryState::Active { .. } => active_count += 1,
+                EntryState::Failing { .. } | EntryState::Broken { .. } => {
+                    failing_count += 1
+                }
+                EntryState::Disabled { .. } => disabled_count += 1,
+            }
+            summary(catalog, entry)
+        })
+        .collect();
+    Page::Overview {
+        overview_error: diagnostic(
+            catalog.luau().and_then(|o| o.error.as_deref()),
+            240,
+        ),
+        active_count,
+        failing_count,
+        disabled_count,
+        packages,
+        chats: chats(ws)
+            .map(|run| PluginChatRow {
+                run_id: run.id.0.to_string(),
+                title: display(&run.title, 160),
+                live: run.status.is_live(),
+            })
+            .collect(),
+        write_disabled: source(catalog).err(),
+    }
+}
+
+pub(crate) fn tests<'a>(
+    id: &'a str,
+    entry: &'a Entry,
+) -> impl Iterator<Item = (String, &'a TestResult)> {
+    entry.tests.iter().enumerate().map(move |(index, test)| {
+        (digest((id, index, &test.file, &test.name)), test)
+    })
+}
+
+fn detail(
     state: &RuneShellState,
-) -> Option<PluginDetailsState> {
-    let expanded_tests: BTreeSet<String> = ph::local_ui_get_or_default(
+    ws: &HeadlessWorkspace,
+    entry: &Entry,
+    params: &BTreeMap<String, String>,
+) -> Page {
+    let catalog = &ws.synced.catalog;
+    let package = summary(catalog, entry);
+    let selected = Scope::settings(params).ok();
+    let expanded: BTreeSet<String> = ph::local_ui_get_or_default(
         state,
         PLUGIN_DETAILS_UI_NAMESPACE,
         PLUGIN_DETAILS_EXPANDED_KEY,
     );
-    let (mut view, pending_settings) = state.with_workspace(|ws| {
-        let params =
-            plugin_route_params(ws, LUAU_PLUGINS_MANAGER, LUAU_PLUGINS_PAGE)?;
-        if params.contains_key("page") {
-            return None;
-        }
-        let managed = ph::catalog_plugin_data_raw(ws, LUAU_PLUGINS_MANAGER);
-        let raw_entries =
-            managed.map(|d| array_field(d, "plugins")).unwrap_or(&[]);
-        let req_entry = params.get(ENTRY).map(String::as_str);
-        let req_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-
-        if let Some(entry_name) = req_entry
-            && raw_entries
-                .iter()
-                .find(|e| {
-                    str_field(e, "name") == Some(entry_name)
-                        && req_id.is_none_or(|w| plugin_entry_id(e) == w)
-                })
-                .is_some_and(|f| {
-                    f.get("app")
-                        .and_then(|a| a.get("page"))
-                        .is_some_and(|p| !p.is_null())
-                })
-        {
-            return None;
-        }
-
-        let overview_error = managed
-            .and_then(|d| str_field(d, "error"))
-            .filter(|err| !err.trim().is_empty())
-            .map(|err| sanitize_plugin_diagnostic(err, 240));
-
-        let (mut packages, mut active, mut failing, mut disabled) =
-            (Vec::new(), 0usize, 0usize, 0usize);
-        let mut matched_raw: Option<(&Value, PluginPackageSummary, String)> =
-            None;
-
-        for entry in raw_entries.iter().take(64) {
-            let Some((summary, name)) = project_package_summary(entry) else {
-                continue;
+    let tests = tests(&package.id, entry)
+        .map(|(id, t)| {
+            let raw = t.file.trim();
+            let file = if is_private_path(raw) {
+                raw.rsplit(['/', '\\'])
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("[redacted-path]")
+            } else {
+                raw
             };
-            match summary.standing {
-                "active" => active += 1,
-                "failing" | "broken" => failing += 1,
-                "disabled" => disabled += 1,
-                _ => {}
+            PluginTestView {
+                expanded: expanded.contains(&id),
+                id,
+                file: display(file, 128),
+                name: display(&t.name, 160),
+                passed: t.passed,
+                error: diagnostic(t.error.as_deref(), 320),
             }
-            if let Some(entry_name) = req_entry
-                && matched_raw.is_none()
-                && name == entry_name
-                && req_id.is_none_or(|w| summary.id == w)
-            {
-                matched_raw = Some((entry, summary.clone(), name));
-            }
-            packages.push(summary);
-        }
-
-        let mut pending_settings = None;
-        let detail = req_entry.map(|entry_name| {
-            let Some((raw, summary, summary_name)) = matched_raw else {
-                return PluginDetailView {
-                    missing_entry: Some(display(entry_name, 128)),
-                    ..Default::default()
-                };
-            };
-            let broken_error = raw
-                .get("standing")
-                .filter(|s| str_field(s, "state") == Some("broken"))
-                .and_then(|s| str_field(s, "error"))
-                .filter(|e| !e.trim().is_empty())
-                .map(|e| sanitize_plugin_diagnostic(e, 320));
-            let decl = raw.get("declaration");
-            let pkg_id = summary.id.as_str();
-            let tests: Vec<PluginTestView> = array_field(raw, "tests")
-                .iter()
-                .take(128)
-                .enumerate()
-                .map(|(index, t)| {
-                    let raw_file =
-                        str_field(t, "file").unwrap_or_default().trim();
-                    let file = if is_private_path(raw_file) {
-                        display(
-                            raw_file
-                                .rsplit(['/', '\\'])
-                                .next()
-                                .filter(|p| !p.is_empty())
-                                .unwrap_or("[redacted-path]"),
-                            128,
-                        )
-                    } else {
-                        display(raw_file, 128)
-                    };
-                    let name =
-                        display(str_field(t, "name").unwrap_or_default(), 160);
-                    let error = str_field(t, "error")
-                        .filter(|e| !e.trim().is_empty())
-                        .map(|e| sanitize_plugin_diagnostic(e, 320));
-                    let id = digest((pkg_id, index, &file, &name));
-                    let expanded = expanded_tests.contains(&id);
-                    PluginTestView {
-                        id,
-                        file,
-                        name,
-                        passed: bool_field(t, "passed"),
-                        error,
-                        expanded,
-                    }
-                })
-                .collect();
-
-            if decl
-                .and_then(|d| d.get("settings"))
-                .is_some_and(|v| !v.is_null())
-                || decl
-                    .and_then(|d| d.get("uses"))
-                    .is_some_and(|u| !array_field(u, "secrets").is_empty())
-            {
-                let mut sp = params.clone();
-                sp.insert(ENTRY.to_owned(), summary_name.clone());
-                pending_settings = Some(sp);
-            }
-
-            let uses_infer = decl
-                .and_then(|d| d.get("uses"))
-                .and_then(|u| u.get("infer"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || ws
-                    .synced
-                    .catalog
-                    .models
-                    .infer_plugins
-                    .iter()
-                    .any(|p| p.id == summary_name);
-            let model_selector = uses_infer.then(|| {
-                let title = ws
-                    .synced
-                    .catalog
-                    .models
-                    .infer_plugins
-                    .iter()
-                    .find(|p| p.id == summary_name)
-                    .map(|p| p.title.as_str())
-                    .unwrap_or(summary_name.as_str());
-                super::models::models_page::capture_plugin_model(
-                    &ws.synced.catalog.models,
-                    &summary_name,
-                    title,
-                    state.open_model_selector.as_deref(),
-                )
-            });
-
-            PluginDetailView {
-                package: Some(summary),
-                broken_error,
-                steps_in: decl.map(steps_in_from_json).unwrap_or_default(),
-                reaches: decl
-                    .map(|d| reaches_from_json(d, &summary_name))
-                    .unwrap_or_default(),
-                tests,
-                has_settings_slot: false,
-                model_selector,
-                missing_entry: None,
-            }
-        });
-
-        let total = packages.len();
-        let revision = digest((
-            "heiko-plugins",
-            &overview_error,
-            &packages,
-            &detail,
-            req_entry,
-            req_id,
-        ));
-        Some((
-            PluginDetailsState {
-                revision,
-                repo_label: "heiko-plugins",
-                overview_error,
-                total,
-                active_count: active,
-                failing_count: failing,
-                disabled_count: disabled,
-                packages,
-                detail,
-            },
-            pending_settings,
-        ))
-    })?;
-
-    if let Some(settings_params) = pending_settings
-        && let Some(erased) = registry().get(LUAU_PLUGINS_MANAGER)
-        && plugins::with_plugin(
-            state,
-            erased.as_ref(),
-            None,
-            &settings_params,
-            |p, env| p.draw_settings(env),
-        )
-        .0
-        .is_some()
-        && let Some(detail) = view.detail.as_mut()
-    {
-        detail.has_settings_slot = true;
-    }
-
-    Some(view)
+        })
+        .collect();
+    let decl = entry.declaration();
+    let model = catalog
+        .models
+        .infer_plugins
+        .iter()
+        .find(|p| p.id == entry.name);
+    let uses_infer = model.is_some() || decl.is_some_and(|d| d.uses.infer);
+    Page::Detail(Box::new(PluginDetailView {
+        package,
+        tests,
+        scopes: scopes(catalog, entry)
+            .map(|(id, scope, label)| PluginScope {
+                id,
+                label,
+                selected: selected == Some(scope),
+            })
+            .collect(),
+        broken_error: match &entry.state {
+            EntryState::Broken { error, .. } => diagnostic(Some(error), 320),
+            _ => None,
+        },
+        steps_in: decl.map(steps_in).unwrap_or_default(),
+        reaches: decl
+            .into_iter()
+            .flat_map(|d| d.uses.describe(&entry.name))
+            .map(|s| sanitize_plugin_diagnostic(&s, 200))
+            .collect(),
+        model_selector: uses_infer.then(|| {
+            let title = model.map(|m| m.title.as_str()).unwrap_or(&entry.name);
+            super::models::models_page::capture_plugin_model(
+                &catalog.models,
+                &entry.name,
+                title,
+                state.open_model_selector.as_deref(),
+            )
+        }),
+    }))
 }

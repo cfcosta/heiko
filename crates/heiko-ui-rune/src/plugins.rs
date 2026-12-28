@@ -988,13 +988,28 @@ mod tests {
         let mut state = RuneShellState::new_workspace(1200.0);
         let mut source = Repo::new("edited-name", "/plugins");
         source.kind = Some("plugins".into());
-        let fake = Repo::new("heiko-plugins", "/other");
+        let mut fake = Repo::new("heiko-plugins", "/other");
+        fake.kind = Some("plugins".into());
+        let manager = heiko_ui_plugin::luau::catalog::MANAGER;
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
                 owners: Some(OwnerCatalog::new([(
                     heiko_ui_plugin::OwnerId::Personal,
                     "Home",
                 )])),
+                plugins: vec![heiko_ui_plugin::PluginInfo {
+                    name: manager.into(),
+                    ..Default::default()
+                }],
+                plugin_data: std::collections::BTreeMap::from([(
+                    manager.to_owned(),
+                    heiko_ui_plugin::PluginValue::typed(
+                        heiko_ui_plugin::luau::catalog::Overview {
+                            source: Some(source.id.clone()),
+                            ..Default::default()
+                        },
+                    ),
+                )]),
                 repos: vec![fake.clone(), source.clone()],
                 ..Catalog::default()
             }),
@@ -1006,7 +1021,6 @@ mod tests {
             checkout: repo.id.clone(),
             text: "test".into(),
         };
-        let manager = "heiko-luau-plugins";
         apply_plugin_request(&mut state, manager, author(&fake));
         apply_plugin_request(&mut state, "another", author(&source));
         assert!(state.take_workspace_events().is_empty());

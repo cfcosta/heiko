@@ -449,3 +449,179 @@ fn inbox_links_open_the_contributor_page_without_answering() {
             .all(|entry| entry.id != "inbox-plugin/a/proposal")
     );
 }
+
+mod plugin_manager {
+    use heiko_ui_plugin::{
+        OwnerId,
+        PluginInfo,
+        PluginValue,
+        luau::catalog::{
+            Declaration,
+            Entry,
+            EntryState,
+            MANAGER,
+            Overview,
+            PluginOrigin,
+            TestResult,
+        },
+    };
+    use heiko_ui_state::catalog::Repo;
+    use serde_json::{Value, json};
+
+    use super::{super::super::ui_dispatch::apply, *};
+
+    fn manager(state: &mut RuneShellState, plugins: Vec<Entry>) -> Route {
+        let mut repo = Repo::new("plugins", "/plugins");
+        repo.kind = Some("plugins".into());
+        state.update_workspace(|ws| {
+            let catalog = &mut ws.synced.catalog;
+            catalog.plugins.push(PluginInfo {
+                name: MANAGER.into(),
+                ..Default::default()
+            });
+            catalog.plugin_data.insert(
+                MANAGER.into(),
+                PluginValue::typed(Overview {
+                    source: Some(repo.id.clone()),
+                    plugins,
+                    ..Default::default()
+                }),
+            );
+            catalog.repos.push(repo);
+            ((), vec![])
+        });
+        let route = Route::Plugin {
+            plugin: MANAGER.into(),
+            page: "luau-plugins".into(),
+            params: BTreeMap::new(),
+        };
+        state.navigate_workspace(route.clone());
+        state.take_workspace_events();
+        route
+    }
+
+    fn page(state: &RuneShellState) -> Value {
+        sent(state, (1280., 800.))["plugin_details"].take()
+    }
+
+    #[test]
+    fn plugin_chat_dispatch_requires_the_live_owner_and_source() {
+        let mut state = workspace(1280.);
+        let root = manager(&mut state, vec![]);
+        let foreign = "agent-0199b283-f06a-722b-8c75-476700ee1002"
+            .parse()
+            .unwrap();
+        for (id, owner, repo) in [
+            ("mine", OwnerId::Personal, "plugins"),
+            ("private", foreign, "plugins"),
+            ("unrelated", OwnerId::Personal, "other"),
+        ] {
+            let run = RunView::new(RunId(id.into()), id, "coder", "m")
+                .in_project(owner, repo);
+            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
+        }
+        let chats = page(&state)["chats"].take();
+        assert_eq!(chats.as_array().unwrap().len(), 1);
+        assert_eq!(chats[0]["run_id"], "mine");
+        let open = |state: &mut RuneShellState, id: &str| {
+            apply(
+                state,
+                json!({"kind":"plugin_details_open_chat","run_id":id}),
+            );
+            state.with_workspace(|ws| ws.route().clone())
+        };
+        for id in ["private", "unrelated", "bogus"] {
+            assert_eq!(open(&mut state, id), root);
+        }
+        assert_eq!(open(&mut state, "mine"), Route::Run(RunId("mine".into())));
+        state.navigate_workspace(root.clone());
+        state.update_workspace(|ws| {
+            ws.synced.catalog.plugins.clear();
+            ((), vec![])
+        });
+        assert_eq!(page(&state)["chats"], json!([]));
+        assert_eq!(open(&mut state, "mine"), root);
+        apply(&mut state, json!({"kind":"plugin_details_write_plugin"}));
+        state.with_workspace(|ws| assert_eq!(&root, ws.route()));
+    }
+
+    #[test]
+    fn all_packages_tests_and_declared_access_are_visible_and_addressable() {
+        let mut state = workspace(1280.);
+        let mut entries: Vec<Entry> = (0..65)
+            .map(|i| {
+                let name = format!("package-{i}");
+                let mut declaration = Declaration::named(&name);
+                declaration.uses.search = true;
+                declaration.uses.tools =
+                    (0..34).map(|n| format!("tool-{n}")).collect();
+                declaration.uses.network = vec!["example.org".to_owned()];
+                Entry {
+                    name,
+                    version: "1".into(),
+                    description: String::new(),
+                    tests: vec![],
+                    state: EntryState::Active {
+                        declaration: Box::new(declaration),
+                        origin: PluginOrigin::User,
+                        app: None,
+                    },
+                }
+            })
+            .collect();
+        entries[64].tests = (0..129)
+            .map(|i| TestResult {
+                name: format!("test-{i}"),
+                file: "spec.luau".into(),
+                passed: i < 128,
+                ..Default::default()
+            })
+            .collect();
+        manager(&mut state, entries);
+        let overview = page(&state);
+        assert_eq!(overview["active_count"], 65);
+        let id = overview["packages"][64]["id"].as_str().unwrap();
+        apply(
+            &mut state,
+            json!({"kind":"plugin_details_open_package","id":id}),
+        );
+        let detail = page(&state);
+        assert_eq!(detail["package"]["name"], "package-64");
+        assert_eq!(detail["package"]["failed_tests"], 1);
+        let reaches = detail["reaches"].as_array().unwrap();
+        assert!(
+            reaches
+                .iter()
+                .any(|item| item == "a full-text search index of its own")
+        );
+        assert!(reaches.iter().any(|item| item == "reaching `example.org`"));
+        let failed = &detail["tests"][128];
+        assert_eq!(failed["passed"], false);
+        apply(
+            &mut state,
+            json!({"kind":"plugin_details_toggle_test","id":failed["id"]}),
+        );
+        assert_eq!(page(&state)["tests"][128]["expanded"], true);
+        let select = |state: &mut RuneShellState, id: &Value| {
+            apply(state, json!({"kind":"plugin_details_select_scope","id":id}));
+            state.with_workspace(|ws| ws.route().clone())
+        };
+        let before = state.with_workspace(|ws| ws.route().clone());
+        assert_eq!(select(&mut state, &json!("personal")), before);
+        let choice = &detail["scopes"][1]["id"];
+        assert_ne!(select(&mut state, choice), before);
+        assert_eq!(page(&state)["scopes"][1]["selected"], true);
+        assert_eq!(select(&mut state, &detail["scopes"][0]["id"]), before);
+        state.update_workspace(|ws| {
+            ws.synced
+                .catalog
+                .plugin_data
+                .get_mut(MANAGER)
+                .unwrap()
+                .get_mut::<Overview>()
+                .commit = Some("next".into());
+            ((), vec![])
+        });
+        assert_eq!(select(&mut state, choice), before);
+    }
+}

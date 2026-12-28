@@ -153,7 +153,7 @@ end
 
 local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	local write_btn: heiko.Piece? = if directory.can_write
-		then ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"})
+		then ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write"), {variant = "secondary", icon = "plus"})
 		else nil
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
@@ -268,13 +268,7 @@ local function render(
 
 	if is_desktop then
 		local left_rail = ui.with_header(rail_header(dir), ui.virtual_list(source, viewport))
-		local right_pane: heiko.Piece
-		local state: any = if window ~= nil then (window :: any).state else nil
-		if window ~= nil and state ~= nil and state.plugin_details ~= nil and children ~= nil then
-			right_pane = require("./plugin-details").render(state.plugin_details, window, nav, children)
-		else
-			right_pane = right_pane_summary(dir)
-		end
+		local right_pane = right_pane_summary(dir)
 		if releases ~= nil then
 			right_pane = ui.with_footer(right_pane, releases)
 		end
@@ -286,7 +280,7 @@ local function render(
 
 	local heading: {heiko.Piece} = {kit.heading("Plugins")}
 	if dir.can_write then
-		table.insert(heading, ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"}))
+		table.insert(heading, ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write"), {variant = "secondary", icon = "plus"}))
 	end
 	local content = ui.with_header(
 		ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}),
