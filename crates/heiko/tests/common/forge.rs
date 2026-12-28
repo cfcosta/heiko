@@ -435,7 +435,7 @@ impl Forge for FakeForge {
                 mergeable: Some(true),
             });
             Ok(Opened {
-                number,
+                number: number.try_into()?,
                 url: format!("https://github.com/{}/pull/{number}", pull.repo),
             })
         })

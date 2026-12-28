@@ -9,80 +9,10 @@ const fn default_true() -> bool {
     true
 }
 
-pub use heiko_ui_plugin::pr_draft::PrCommit;
-
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum Checks {
-    #[n(0)]
-    Running,
-    #[n(1)]
-    Passed,
-    #[n(2)]
-    Failed,
-    /// The repository runs no checks.
-    #[default]
-    #[n(3)]
-    None,
-}
-
-/// Aggregate code-review standing on an open pull request (ADR 0077).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Review {
-    #[default]
-    #[n(0)]
-    None,
-    #[n(1)]
-    Pending,
-    #[n(2)]
-    Approved,
-    #[n(3)]
-    ChangesRequested,
-}
-
-impl Review {
-    pub fn as_issue_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::ChangesRequested => "changes_requested",
-        }
-    }
-}
-
-impl Checks {
-    pub fn as_issue_str(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Passed => "passed",
-            Self::Failed => "failed",
-            Self::None => "none",
-        }
-    }
-}
+pub use heiko_ui_plugin::{
+    forge::{Checks, ReviewDecision as Review},
+    pr_draft::PrCommit,
+};
 
 #[derive(
     Debug,

@@ -535,7 +535,10 @@ impl Forge for FakeShipForge {
                 checks: ForgeChecks::Passed,
                 review: ReviewDecision::Approved,
             });
-            Ok(Opened { number, url })
+            Ok(Opened {
+                number: number.try_into()?,
+                url,
+            })
         })();
         Box::pin(async move { res })
     }

@@ -128,7 +128,7 @@ pub struct ForgeRepo {
 
 /// A pull request to open: its branch `head` onto `base` in `repo`, and
 /// who to ask for reviews.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenPull {
     /// The repository's full name.
     pub repo: String,
@@ -141,14 +141,16 @@ pub struct OpenPull {
 }
 
 /// A pull request the forge opened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
-    pub number: u64,
+    pub number: std::num::NonZeroU64,
+    #[serde(deserialize_with = "required_text")]
     pub url: String,
 }
 
 /// How the checks on a commit stand.
 #[derive(
+    Default,
     Debug,
     Clone,
     Copy,
@@ -160,6 +162,7 @@ pub struct Opened {
     minicbor::Decode,
 )]
 #[cbor(index_only)]
+#[serde(rename_all = "snake_case")]
 pub enum Checks {
     #[n(0)]
     Running,
@@ -169,6 +172,7 @@ pub enum Checks {
     Failed,
     /// The repository runs no checks.
     #[n(3)]
+    #[default]
     None,
 }
 
@@ -185,6 +189,7 @@ pub enum Checks {
     minicbor::Decode,
 )]
 #[cbor(index_only)]
+#[serde(rename_all = "snake_case")]
 pub enum PullState {
     #[n(0)]
     Open,
@@ -198,6 +203,7 @@ pub enum PullState {
 
 /// Aggregate review standing on an open pull request (ADR 0077).
 #[derive(
+    Default,
     Debug,
     Clone,
     Copy,
@@ -209,8 +215,10 @@ pub enum PullState {
     minicbor::Decode,
 )]
 #[cbor(index_only)]
+#[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
     #[n(0)]
+    #[default]
     None,
     #[n(1)]
     Pending,
@@ -218,6 +226,45 @@ pub enum ReviewDecision {
     Approved,
     #[n(3)]
     ChangesRequested,
+}
+
+impl ReviewDecision {
+    pub fn as_issue_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+        }
+    }
+}
+
+impl Checks {
+    pub fn as_issue_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A missing SHA cannot authorize a merge and a missing URL cannot name an opened PR.
+fn required_text<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<String, D::Error> {
+    let text = String::deserialize(de)?;
+    if text.trim().is_empty() {
+        return Err(serde::de::Error::custom("expected non-empty text"));
+    }
+    Ok(text)
+}
+
+#[derive(Deserialize)]
+pub struct MergeReply {
+    #[serde(deserialize_with = "required_text")]
+    pub sha: String,
 }
 
 /// Strategy used when merging a pull request from heiko.
@@ -267,6 +314,7 @@ pub struct PullStatus {
     #[n(0)]
     pub state: PullState,
     #[n(1)]
+    #[serde(deserialize_with = "required_text")]
     pub head_sha: String,
     #[n(2)]
     pub mergeable: Option<bool>,
@@ -363,13 +411,7 @@ pub trait Forge: Send + Sync {
         &'a self,
         full_name: &'a str,
         number: u64,
-    ) -> HostFuture<'a, anyhow::Result<PullStatus>> {
-        let name = self.name().to_owned();
-        let _ = (full_name, number);
-        Box::pin(async move {
-            anyhow::bail!("{name} does not implement `pull_status`")
-        })
-    }
+    ) -> HostFuture<'a, anyhow::Result<PullStatus>>;
 
     /// Merges pull request `number` in `full_name`, guarded by
     /// `expected_head_sha` so stale heads never merge (ADR 0077).
@@ -379,13 +421,7 @@ pub trait Forge: Send + Sync {
         number: u64,
         expected_head_sha: &'a str,
         method: MergeMethod,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        let name = self.name().to_owned();
-        let _ = (full_name, number, expected_head_sha, method);
-        Box::pin(async move {
-            anyhow::bail!("{name} does not implement `merge_pull`")
-        })
-    }
+    ) -> HostFuture<'a, anyhow::Result<String>>;
 
     /// Fetches issue `number` from `full_name` for optional GitHub Issue
     /// linking (ADR 0077).
@@ -405,6 +441,36 @@ pub trait Forge: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forge_replies_require_a_real_pr_and_known_statuses() {
+        use serde_json::{from_value, json};
+        for value in [
+            json!({"number":0,"url":"https://example.com/zero"}),
+            json!({"number":1,"url":" "}),
+            json!({"number":1}),
+        ] {
+            assert!(from_value::<super::Opened>(value).is_err());
+        }
+        let status = json!({"state":"open","head_sha":"abc","mergeable":null,"review":"changes_requested","checks":"running"});
+        let parsed = from_value::<super::PullStatus>(status.clone()).unwrap();
+        assert_eq!(parsed.review, super::ReviewDecision::ChangesRequested);
+        assert_eq!(parsed.mergeable, None);
+        for (field, bad) in [
+            ("state", "accepted"),
+            ("head_sha", ""),
+            ("checks", "invalid"),
+            ("review", "accepted"),
+        ] {
+            let mut malformed = status.clone();
+            malformed[field] = json!(bad);
+            assert!(
+                from_value::<super::PullStatus>(malformed).is_err(),
+                "{field}"
+            );
+        }
+        assert!(from_value::<super::MergeReply>(json!({"sha":""})).is_err());
+    }
 
     #[test]
     fn forge_names_have_the_same_grammar_at_every_boundary() {

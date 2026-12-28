@@ -10,14 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
-    forge::{
-        Checks as ForgeChecks,
-        Forge,
-        MergeMethod,
-        OpenPull,
-        PullState,
-        ReviewDecision,
-    },
+    forge::{Forge, MergeMethod, OpenPull, PullState},
     points::IssuePr,
     registry::HostFuture,
     vcs::{After, MissingReplayBase, Newest, Remote, ShipVcs},
@@ -400,24 +393,6 @@ pub fn restore_from_record(record: &ShippedRecord) -> RestoredShipping {
         return RestoredShipping::Open(record.prs.clone());
     }
     RestoredShipping::None
-}
-
-pub fn map_checks(checks: ForgeChecks) -> Checks {
-    match checks {
-        ForgeChecks::Running => Checks::Running,
-        ForgeChecks::Passed => Checks::Passed,
-        ForgeChecks::Failed => Checks::Failed,
-        ForgeChecks::None => Checks::None,
-    }
-}
-
-pub fn map_review(review: ReviewDecision) -> Review {
-    match review {
-        ReviewDecision::None => Review::None,
-        ReviewDecision::Pending => Review::Pending,
-        ReviewDecision::Approved => Review::Approved,
-        ReviewDecision::ChangesRequested => Review::ChangesRequested,
-    }
 }
 
 pub fn sanitize_branch_tail(raw: &str) -> String {
@@ -1089,7 +1064,7 @@ impl<'a> ShippingCoordinator<'a> {
                     commits: item.commits.clone(),
                     draft: item.draft,
                     keep_pushing: item.keep_pushing,
-                    number: opened.number,
+                    number: opened.number.get(),
                     url: opened.url.clone(),
                     head,
                     change,
@@ -1098,7 +1073,7 @@ impl<'a> ShippingCoordinator<'a> {
                     tests_on: item.tests_on.clone(),
                     checks_on: None,
                     state: PrState::Opened {
-                        number: opened.number,
+                        number: opened.number.get(),
                         url: opened.url,
                         checks: Checks::Running,
                         review: if req.reviewers.is_empty() {
@@ -1340,8 +1315,8 @@ impl<'a> ShippingCoordinator<'a> {
                     PrState::Opened {
                         number: pr.number,
                         url: pr.url.clone(),
-                        checks: map_checks(status.checks),
-                        review: map_review(status.review),
+                        checks: status.checks,
+                        review: status.review,
                         mergeable: status.mergeable == Some(true),
                     }
                 }

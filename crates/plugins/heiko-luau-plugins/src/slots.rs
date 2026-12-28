@@ -490,23 +490,19 @@ impl LuauForge {
             .cloned()
     }
 
-    /// Calls the forge's hook `hook` with `input`; one it lacks is an
-    /// error that names it.
-    async fn ask(
+    /// Decode once at the plugin boundary, before a reply changes host state.
+    async fn ask<T: serde::de::DeserializeOwned>(
         &self,
-        hook: &str,
+        name: &str,
         input: serde_json::Value,
-    ) -> anyhow::Result<serde_json::Value> {
+    ) -> anyhow::Result<T> {
         let (active, _) = self.filling().await?;
-        let hook = Hook::Forge(hook.to_owned());
+        let hook = Hook::Forge(name.to_owned());
         anyhow::ensure!(
             hook.declared_in(&active.loaded.declaration),
             "{}'s forge has no `{}`",
             active.loaded.declaration.name,
-            match &hook {
-                Hook::Forge(name) => name.as_str(),
-                _ => "",
-            }
+            name
         );
         // Its store of the app: where a sign-in keeps who it is (gap H).
         let context = self.0.outside_session(&active).await;
@@ -524,7 +520,9 @@ impl LuauForge {
             Some(error) => {
                 anyhow::bail!("{}: {error}", active.loaded.declaration.name)
             }
-            None => Ok(outcome.value),
+            None => serde_json::from_value(outcome.value).map_err(|err| {
+                anyhow::anyhow!("Invalid `{name}` reply: {err}")
+            }),
         }
     }
 }
@@ -560,10 +558,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
             if !fill.hooks.iter().any(|hook| hook == "account") {
                 return Some(fill.name.clone());
             }
-            self.ask("account", json!({}))
-                .await
-                .ok()
-                .and_then(|account| account.as_str().map(str::to_owned))
+            self.ask("account", json!({})).await.ok()
         })
     }
 
@@ -597,7 +592,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
     ) -> heiko_ui_plugin::registry::HostFuture<'a, String> {
         Box::pin(async move {
             match self.ask("refused", json!({ "repo": full_name })).await {
-                Ok(serde_json::Value::String(why)) => why,
+                Ok(why) => why,
                 _ => format!(
                     "{} refused the push to {full_name}: the sign-in may not write to it",
                     self.name()
@@ -611,9 +606,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         full_name: &'a RepositoryName,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
-            let answer =
-                self.ask("can_push", json!({ "repo": full_name })).await?;
-            Ok(answer.as_bool().unwrap_or(false))
+            self.ask("can_push", json!({"repo":full_name})).await
         })
     }
 
@@ -623,10 +616,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         '_,
         anyhow::Result<Vec<heiko_ui_plugin::forge::ForgeRepo>>,
     > {
-        Box::pin(async move {
-            let answer = self.ask("repos", json!({})).await?;
-            Ok(serde_json::from_value(answer)?)
-        })
+        Box::pin(async move { self.ask("repos", json!({})).await })
     }
 
     fn open_pull(
@@ -637,23 +627,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         anyhow::Result<heiko_ui_plugin::forge::Opened>,
     > {
         Box::pin(async move {
-            let answer = self
-                .ask(
-                    "open_pull",
-                    json!({
-                        "repo": pull.repo, "title": pull.title, "body": pull.body,
-                        "head": pull.head, "base": pull.base, "draft": pull.draft,
-                        "reviewers": pull.reviewers,
-                    }),
-                )
-                .await?;
-            let number = answer["number"].as_u64().ok_or_else(|| {
-                anyhow::anyhow!("`open_pull` answered no `number`")
-            })?;
-            Ok(heiko_ui_plugin::forge::Opened {
-                number,
-                url: answer["url"].as_str().unwrap_or_default().to_owned(),
-            })
+            self.ask("open_pull", serde_json::to_value(pull)?).await
         })
     }
 
@@ -665,50 +639,9 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         'a,
         anyhow::Result<heiko_ui_plugin::forge::PullStatus>,
     > {
-        use heiko_ui_plugin::forge::{
-            Checks,
-            PullState,
-            PullStatus,
-            ReviewDecision,
-        };
         Box::pin(async move {
-            let answer = self
-                .ask(
-                    "pull_status",
-                    json!({ "repo": full_name, "number": number }),
-                )
-                .await?;
-            let state = match answer["state"].as_str() {
-                Some("open") => PullState::Open,
-                Some("draft") => PullState::Draft,
-                Some("merged") => PullState::Merged,
-                Some("closed") => PullState::Closed,
-                other => anyhow::bail!(
-                    "`pull_status` answered unknown `state`: {other:?}"
-                ),
-            };
-            let review = match answer["review"].as_str().unwrap_or("none") {
-                "approved" => ReviewDecision::Approved,
-                "changes_requested" => ReviewDecision::ChangesRequested,
-                "pending" => ReviewDecision::Pending,
-                _ => ReviewDecision::None,
-            };
-            let checks = match answer["checks"].as_str().unwrap_or("none") {
-                "running" => Checks::Running,
-                "passed" => Checks::Passed,
-                "failed" => Checks::Failed,
-                _ => Checks::None,
-            };
-            Ok(PullStatus {
-                state,
-                head_sha: answer["head_sha"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                mergeable: answer["mergeable"].as_bool(),
-                review,
-                checks,
-            })
+            self.ask("pull_status", json!({"repo":full_name, "number":number}))
+                .await
         })
     }
 
@@ -720,7 +653,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         method: heiko_ui_plugin::forge::MergeMethod,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<String>> {
         Box::pin(async move {
-            let answer = self
+            let answer: heiko_ui_plugin::forge::MergeReply = self
                 .ask(
                     "merge_pull",
                     json!({
@@ -731,7 +664,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
                     }),
                 )
                 .await?;
-            Ok(answer["sha"].as_str().unwrap_or_default().to_owned())
+            Ok(answer.sha)
         })
     }
 
@@ -744,20 +677,18 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         anyhow::Result<heiko_ui_plugin::forge::ForgeIssue>,
     > {
         Box::pin(async move {
-            let answer = self
+            let answer: heiko_ui_plugin::forge::ForgeIssue = self
                 .ask(
                     "fetch_issue",
                     json!({ "repo": full_name, "number": number }),
                 )
                 .await?;
-            let num = answer["number"].as_u64().unwrap_or(number);
-            Ok(heiko_ui_plugin::forge::ForgeIssue {
-                number: num,
-                title: answer["title"].as_str().unwrap_or_default().to_owned(),
-                body: answer["body"].as_str().unwrap_or_default().to_owned(),
-                state: answer["state"].as_str().unwrap_or("open").to_owned(),
-                url: answer["url"].as_str().unwrap_or_default().to_owned(),
-            })
+            anyhow::ensure!(
+                answer.number == number,
+                "Forge returned issue #{} for {full_name}#{number}",
+                answer.number
+            );
+            Ok(answer)
         })
     }
 }
