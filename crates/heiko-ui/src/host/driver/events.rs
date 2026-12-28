@@ -427,7 +427,6 @@ pub(super) fn handle_workspace_event(
         WorkspaceEvent::PluginAct {
             plugin,
             action,
-            asker,
             request,
             setup_scope,
         } => {
@@ -445,7 +444,6 @@ pub(super) fn handle_workspace_event(
                             HostUpdate::PluginReply {
                                 plugin: plugin.clone(),
                                 reply,
-                                asker,
                                 setup_scope,
                             },
                         );
@@ -542,8 +540,7 @@ pub(super) fn handle_workspace_event(
             }
         }
 
-        WorkspaceEvent::PluginCall { .. }
-        | WorkspaceEvent::AskViews(_)
+        WorkspaceEvent::AskViews(_)
         | WorkspaceEvent::DropViews(_)
         | WorkspaceEvent::Pair(_) => {}
     }

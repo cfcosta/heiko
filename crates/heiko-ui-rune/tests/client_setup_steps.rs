@@ -142,7 +142,6 @@ fn reply(
         &HostUpdate::PluginReply {
             plugin: provider.into(),
             reply: payload,
-            asker: None,
             setup_scope: Some(scope.into()),
         },
         1,
@@ -157,7 +156,6 @@ fn connect(runner: &mut RuneScreenRunner, expected: &str) -> String {
             plugin,
             action,
             setup_scope: Some(scope),
-            asker: None,
             request: None,
         },
     ] = events.as_slice()

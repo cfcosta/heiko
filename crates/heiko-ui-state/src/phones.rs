@@ -133,8 +133,7 @@ impl PhoneEvent {
                     Publish::Reconcile(_) => on("Resume publication", run),
                 }
             }
-            Self::PluginAct { plugin, .. }
-            | Self::PluginCall { plugin, .. } => {
+            Self::PluginAct { plugin, .. } => {
                 (format!("Action of {plugin}"), None)
             }
             Self::PluginSettings { plugin, .. } => {
@@ -168,7 +167,6 @@ impl PhoneEvent {
     pub fn plugin(&self) -> Option<&str> {
         match self {
             Self::PluginAct { plugin, .. }
-            | Self::PluginCall { plugin, .. }
             | Self::PluginFetch { plugin, .. }
             | Self::PluginSettings { plugin, .. } => Some(plugin),
             Self::Ui { event, .. } => Some(&event.plugin),

@@ -723,7 +723,6 @@ impl HeadlessWorkspace {
                     | HostUpdate::Picture { .. }
                     | HostUpdate::Pictures { .. }
                     | HostUpdate::PluginReply { .. }
-                    | HostUpdate::Called { .. }
                     | HostUpdate::PluginFetched { .. }
             )
         {

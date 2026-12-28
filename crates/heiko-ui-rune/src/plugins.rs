@@ -355,7 +355,6 @@ fn queue_plugin_action(
         .push(WorkspaceEvent::PluginAct {
             plugin: plugin.to_owned(),
             action,
-            asker: None,
             setup_scope: None,
             request,
         });
@@ -1016,7 +1015,6 @@ pub(crate) fn choose_luau_title_policy(
     changed.then(|| WorkspaceEvent::PluginAct {
         plugin: "heiko-luau-plugins".to_owned(),
         action: json!({ "act": "set_title_policy", "choice": choice }),
-        asker: None,
         setup_scope: None,
         request: None,
     })

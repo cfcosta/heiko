@@ -226,7 +226,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Picture { .. }
         | HostUpdate::PluginActionFinished { .. }
         | HostUpdate::PluginReply { .. }
-        | HostUpdate::Called { .. }
         | HostUpdate::PluginFetched { .. }
         | HostUpdate::Setup(_)
         | HostUpdate::MerkleReply { .. }

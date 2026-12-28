@@ -988,7 +988,6 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::PluginReply { .. }
             | HostUpdate::PluginFetched { .. }
             | HostUpdate::Views { .. }
-            | HostUpdate::Called { .. }
             | HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
             | HostUpdate::RootHeartbeat { .. }

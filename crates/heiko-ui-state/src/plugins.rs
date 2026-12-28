@@ -7,7 +7,6 @@ use std::{
 };
 
 use heiko_ui_plugin::{PointCx, Registry};
-use serde_json::Value;
 
 /// The installed client plugins. Only the computer attaches host halves.
 pub fn registry() -> &'static Registry {
@@ -150,20 +149,9 @@ pub fn keeps_transcript(plugin: &str) -> bool {
 
 /// Where a plugin's tree was drawn: the run and the page's parameters
 /// its actions are carried out with.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Origin {
-    #[n(0)]
     pub run: Option<heiko_agent::tool::RunId>,
-    #[n(1)]
     pub params: BTreeMap<String, String>,
 }
 
@@ -175,46 +163,6 @@ impl Origin {
             params: BTreeMap::new(),
         }
     }
-}
-
-/// What a phone asks the computer to carry out for a plugin (ADR 0046).
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(tag = "call", rename_all = "snake_case")]
-pub enum PluginCall {
-    /// A button, a switch, an input's Enter or a key in its tree.
-    #[n(0)]
-    Action {
-        #[n(0)]
-        action: String,
-        #[cbor(n(1), with = "heiko_cbor_json")]
-        args: Value,
-    },
-    /// A slash command typed in the composer, in the project `project`.
-    #[n(1)]
-    Command {
-        #[n(0)]
-        name: String,
-        #[n(1)]
-        args: String,
-        #[n(2)]
-        project: Option<String>,
-    },
-    /// A key it binds, pressed in the project `project`.
-    #[n(2)]
-    Key {
-        #[n(0)]
-        key: String,
-        #[n(1)]
-        project: Option<String>,
-    },
 }
 
 /// Self-contained fake [`heiko_ui_plugin::UiPlugin`] fixtures for unit tests in

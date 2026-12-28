@@ -258,7 +258,6 @@ pub(super) fn emit_plugin_act_with_request(
         .push(WorkspaceEvent::PluginAct {
             plugin: plugin.into(),
             action,
-            asker: None,
             setup_scope: None,
             request,
         });

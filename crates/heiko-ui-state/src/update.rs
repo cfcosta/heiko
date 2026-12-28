@@ -245,11 +245,6 @@ pub enum HostUpdate {
         plugin: String,
         #[cbor(n(1), with = "heiko_cbor_json")]
         reply: serde_json::Value,
-        /// The phone's call whose action it answers, when a phone's
-        /// click asked (ADR 0046).
-        #[n(2)]
-        #[serde(default)]
-        asker: Option<u64>,
         #[n(3)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         setup_scope: Option<String>,
@@ -263,17 +258,6 @@ pub enum HostUpdate {
         request: String,
         #[n(2)]
         error: Option<String>,
-    },
-    /// What a phone's call to a plugin asks of its own window, after the
-    /// computer carried it out (ADR 0046).
-    #[n(37)]
-    Called {
-        #[n(0)]
-        id: u64,
-        #[n(1)]
-        plugin: String,
-        #[n(2)]
-        requests: Vec<heiko_ui_plugin::Request>,
     },
     /// Plugins' views the computer built for phones, each for the key a
     /// phone asked by (ADR 0046).
@@ -421,7 +405,6 @@ impl HostUpdate {
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
             Self::PluginActionFinished { .. } => "plugin action finished",
-            Self::Called { .. } => "called",
             Self::Views { .. } => "views",
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
@@ -484,22 +467,11 @@ impl HostUpdate {
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
             | Self::PluginActionFinished { plugin, .. }
-            | Self::Called { plugin, .. }
             | Self::PluginFetched { plugin, .. }
             | Self::Ui(heiko_ui_plugin::UiEvent { plugin, .. })
                 if !kept(plugin) =>
             {
                 return None;
-            }
-            Self::Called { requests, .. } => {
-                // Computer-local filesystem paths never cross to a phone.
-                requests.retain(|request| {
-                    !matches!(
-                        request,
-                        heiko_ui_plugin::Request::Reveal(_)
-                            | heiko_ui_plugin::Request::Open(_)
-                    )
-                });
             }
             Self::Event(
                 RunEvent::PluginReport { plugin, .. }
@@ -602,10 +574,8 @@ pub fn event_kind(event: &RunEvent) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use hegel::{TestCase, generators as gs};
     use heiko_ui_plugin::{
         PluginValue,
-        Request,
         UiEvent,
         UiState,
         wire::{AtKey, Built, Contributed, Layout, View, ViewKey},
@@ -616,7 +586,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 22;
+    const KINDS: u8 = 21;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -725,14 +695,18 @@ mod tests {
             9 => HostUpdate::PluginReply {
                 plugin,
                 reply: body,
-                asker: None,
                 setup_scope: None,
             },
-            10 => HostUpdate::Called {
-                id: 1,
-                plugin,
-                requests: vec![Request::Act(body)],
-            },
+            10 => {
+                let mut catalog = Catalog::default();
+                let mut project = crate::catalog::Project::new(
+                    heiko_ui_plugin::OwnerId::Personal,
+                    "Personal",
+                );
+                project.plugins.insert(plugin, value());
+                catalog.projects.push(project);
+                HostUpdate::catalog(catalog)
+            }
             11 => HostUpdate::PluginFetched {
                 plugin,
                 key: "picture".into(),
@@ -781,7 +755,7 @@ mod tests {
                 });
                 HostUpdate::catalog(catalog)
             }
-            20 => {
+            _ => {
                 let mut catalog = Catalog::default();
                 catalog.settings.plugins.insert(plugin.clone(), value());
                 catalog
@@ -790,16 +764,6 @@ mod tests {
                     .entry(heiko_ui_plugin::OwnerId::Personal)
                     .or_default()
                     .insert(plugin, value());
-                HostUpdate::catalog(catalog)
-            }
-            _ => {
-                let mut catalog = Catalog::default();
-                let mut project = crate::catalog::Project::new(
-                    heiko_ui_plugin::OwnerId::Personal,
-                    "Personal",
-                );
-                project.plugins.insert(plugin, value());
-                catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
         }
@@ -813,49 +777,24 @@ mod tests {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// A snapshot's runs carry no state of a computer-only plugin: the
-    /// property found its sign-in in a run's plugin states.
-    #[test]
-    fn a_snapshot_s_runs_carry_no_computer_only_state() {
-        crate::plugins::test_fixtures::install();
-        let plugin = crate::plugins::test_fixtures::FAKE_COMPUTER_ONLY;
-        let update = carrying(2, plugin, "secret-0");
-        assert!(computer_only(plugin));
-        assert!(!sent(update).contains("secret-0"));
-    }
-
-    /// Computer-local filesystem requests (`Reveal`, `Open`) never cross
-    /// inside `HostUpdate::Called` to a phone.
-    #[test]
-    fn local_file_requests_are_stripped_from_called_for_phones() {
-        let (_, open) = plugins();
-        let update = HostUpdate::Called {
-            id: 7,
-            plugin: open,
-            requests: vec![
-                Request::Reveal("/secret/local/path".into()),
-                Request::Open("/secret/local/file".into()),
-                Request::Note("kept".into()),
-            ],
-        };
-        let wire = sent(update);
-        assert!(!wire.contains("/secret/local/path"), "{wire}");
-        assert!(!wire.contains("/secret/local/file"), "{wire}");
-        assert!(wire.contains("kept"), "{wire}");
-    }
-
     /// Nothing a plugin that only the computer may reach holds reaches a
     /// phone, in any update it rides in; the same update for a plugin a
     /// phone may reach reaches it whole.
-    #[hegel::test(test_cases = 300)]
-    fn nothing_a_computer_only_plugin_holds_reaches_a_phone(tc: TestCase) {
+    #[test]
+    fn nothing_a_computer_only_plugin_holds_reaches_a_phone() {
         let (only, open) = plugins();
-        let plugin = tc.draw(gs::sampled_from(only));
-        let kind = tc.draw(gs::integers::<u8>().max_value(KINDS - 1));
-        let secret = format!("secret-{}", tc.draw(gs::integers::<u32>()));
-        let leaked = sent(carrying(kind, &plugin, &secret));
-        assert!(!leaked.contains(&secret), "{plugin}, kind {kind}: {leaked}");
-        let kept = sent(carrying(kind, &open, &secret));
-        assert!(kept.contains(&secret), "{open}, kind {kind}: {kept}");
+        assert!(!only.is_empty());
+        let marker = "private-marker-9z";
+        for kind in 0..KINDS {
+            let kept = sent(carrying(kind, &open, marker));
+            assert!(kept.contains(marker), "{open}, kind {kind}: {kept}");
+            for plugin in &only {
+                let leaked = sent(carrying(kind, plugin, marker));
+                assert!(
+                    !leaked.contains(marker),
+                    "{plugin}, kind {kind}: {leaked}"
+                );
+            }
+        }
     }
 }

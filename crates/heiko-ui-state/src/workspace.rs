@@ -311,23 +311,12 @@ define_workspace_events! {
         10 => PluginAct {
             0 => plugin: String,
             1 [with = "heiko_cbor_json"] => action: serde_json::Value,
-            /// The phone's call that asked, if one did (ADR 0046).
-            2 => asker: Option<u64>,
             /// The native setup contribution that may receive this action's reply.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             3 => setup_scope: Option<String>,
             /// An interface waiting for the action to finish, even without a reply.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             4 => request: Option<String>,
-        },
-        /// A phone's click, command or key for a plugin, which the computer
-        /// carries out where the phone drew it (ADR 0046).
-        11 => PluginCall {
-            0 => id: u64,
-            1 => plugin: String,
-            2 => origin: crate::plugins::Origin,
-            3 => layout: heiko_ui_plugin::wire::Layout,
-            4 => call: crate::plugins::PluginCall,
         },
         /// A phone asks the computer for the plugins' views it drew without
         /// (ADR 0046).

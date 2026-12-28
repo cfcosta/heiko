@@ -300,176 +300,94 @@ pub struct PlanField {
     pub set_by: Option<String>,
 }
 
-/// What a plugin's UI asks of the interface. It crosses to a phone that
-/// clicked when it is for that phone's window (ADR 0046).
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(tag = "request", content = "with", rename_all = "snake_case")]
+/// A request handled in the window where the plugin runs. Only typed
+/// workspace events can cross the phone connection.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// The plugin's host half carries it out (`UiPlugin::act`).
-    #[n(0)]
-    Act(#[cbor(n(0), with = "heiko_cbor_json")] Value),
+    Act(Value),
 
-    #[n(2)]
-    Navigate(#[n(0)] Link),
-    #[n(3)]
+    Navigate(Link),
     Alert {
-        #[n(0)]
         title: String,
-        #[n(1)]
         message: String,
     },
-    #[n(4)]
-    Settings(#[n(0)] crate::SettingsEdit),
+    Settings(crate::SettingsEdit),
     /// Sends `text` to a run going on.
-    #[n(6)]
     Steer {
-        #[n(0)]
         run: RunId,
-        #[n(1)]
         text: String,
     },
     /// Sends `text` as the next message: to `run`, or as a new run.
-    #[n(7)]
     Send {
-        #[n(0)]
         run: Option<RunId>,
-        #[n(1)]
         text: String,
     },
     /// Start an authoring session on the installed plugin source.
-    #[n(8)]
     AuthorPlugin {
-        #[n(0)]
         checkout: crate::RepoId,
-        #[n(1)]
         text: String,
     },
     /// Puts `text` in the composer.
-    #[n(9)]
-    Composer(#[n(0)] String),
+    Composer(String),
     /// Shows the run's details: the inspector, or a phone's sheet.
-    #[n(10)]
     RunDetails,
     /// Opens the pane of the run in view ([`crate::points::PANE`]).
-    #[n(11)]
     OpenPane,
     /// Sends what the composer holds, as Enter in it would.
-    #[n(12)]
     Submit,
     /// Draws the interface again.
-    #[n(13)]
     Refresh,
     /// Opens a run's conversation.
-    #[n(14)]
-    OpenRun(#[n(0)] RunId),
+    OpenRun(RunId),
     /// Opens a page of the web in the person's browser.
-    #[n(15)]
-    OpenUrl(#[n(0)] String),
+    OpenUrl(String),
     /// Shows a file or folder in the system's file manager.
-    #[n(16)]
-    Reveal(#[n(0)] std::path::PathBuf),
+    Reveal(std::path::PathBuf),
     /// Opens a file with the system's application for it.
-    #[n(17)]
-    Open(#[n(0)] std::path::PathBuf),
+    Open(std::path::PathBuf),
     /// Puts text on the clipboard.
-    #[n(18)]
-    Copy(#[n(0)] String),
+    Copy(String),
     /// Cancels a run going on, as its Cancel button does.
-    #[n(19)]
-    Cancel(#[n(0)] RunId),
+    Cancel(RunId),
     /// Shows `text` over the composer for a moment: what a command did
     /// when it started nothing where it was typed.
-    #[n(20)]
-    Note(#[n(0)] String),
+    Note(String),
     /// Ends the plugin's step of first-run setup ([`crate::points::SETUP`]):
     /// setup goes on to the next step, or to Ready.
-    #[n(21)]
     SetupDone,
     /// Sets `key` of the plugin's UI state, or forgets it: every
     /// interface of this heiko shows the change, and the host keeps it
     /// (ADR 0045).
-    #[n(22)]
     Ui {
-        #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Prefill one plain input in this window, scoped to the caller.
-    #[n(28)]
     Prefill {
-        #[n(0)]
         field: String,
-        #[n(1)]
         text: String,
     },
     /// Keeps a value in this window only, including drafts with credentials.
-    #[n(23)]
     LocalUi {
-        #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
-    #[n(26)]
     SaveUi {
-        #[cbor(n(0), with = "heiko_cbor_json")]
         action: Value,
-        #[n(1)]
         editor: String,
-        #[n(2)]
         drafts: Vec<String>,
-        #[n(3)]
         status: String,
     },
     /// Asks the plugin's host half to carry out `action`, whose answer
     /// is the picture `key` the interface keeps
     /// ([`crate::tree::Node::Image`]).
-    #[n(27)]
     Fetch {
-        #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_cbor_json")]
         action: Value,
     },
-}
-
-impl Request {
-    /// Whether it is for the window whose click asked it, rather than
-    /// for every interface (ADR 0046): what a phone carries out itself
-    /// when the computer ran its click.
-    pub fn for_window(&self) -> bool {
-        matches!(
-            self,
-            Self::Navigate(_)
-                | Self::Alert { .. }
-                | Self::Composer(_)
-                | Self::RunDetails
-                | Self::OpenPane
-                | Self::Submit
-                | Self::Refresh
-                | Self::OpenRun(_)
-                | Self::OpenUrl(_)
-                | Self::Reveal(_)
-                | Self::Open(_)
-                | Self::Copy(_)
-                | Self::Note(_)
-                | Self::SetupDone
-                | Self::Prefill { .. }
-                | Self::LocalUi { .. }
-                | Self::SaveUi { .. }
-        )
-    }
 }
 
 /// Where a [`Handle`]'s requests go: the interface, which carries out

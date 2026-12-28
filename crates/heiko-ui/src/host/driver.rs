@@ -1490,7 +1490,6 @@ mod tests {
             WorkspaceEvent::PluginAct {
                 plugin: "missing-issues-plugin".into(),
                 action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
-                asker: None,
                 setup_scope: None,
                 request: Some("edit-request".into()),
             },

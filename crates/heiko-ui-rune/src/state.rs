@@ -1452,7 +1452,6 @@ impl RuneShellState {
                                 "plugin": name,
                                 "enabled": enabled,
                             }),
-                            asker: None,
                             setup_scope: None,
                             request: None,
                         },

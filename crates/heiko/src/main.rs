@@ -390,7 +390,6 @@ impl RichDemoBridge {
                 WorkspaceEvent::PluginAct {
                     plugin,
                     action,
-                    asker,
                     request,
                     setup_scope,
                 } => {
@@ -404,7 +403,6 @@ impl RichDemoBridge {
                                     &HostUpdate::PluginReply {
                                         plugin: plugin.clone(),
                                         reply,
-                                        asker,
                                         setup_scope,
                                     },
                                     now_nanos,
