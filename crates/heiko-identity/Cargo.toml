@@ -1,0 +1,16 @@
+[package]
+name = "heiko-identity"
+description = "Stable workspace ownership and peer identities shared by the host and its services."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+minicbor.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

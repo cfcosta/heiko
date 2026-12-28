@@ -19,6 +19,7 @@ uuid.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-clock.workspace = true
+heiko-identity.workspace = true
 heiko-cbor-json.workspace = true
 heiko-crdt.workspace = true
 heiko-store.workspace = true

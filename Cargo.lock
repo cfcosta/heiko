@@ -3685,6 +3685,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-identity"
+version = "0.1.0"
+dependencies = [
+ "minicbor",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "heiko-luau"
 version = "0.1.0"
 dependencies = [
@@ -4217,6 +4227,7 @@ dependencies = [
  "heiko-cbor-json",
  "heiko-clock",
  "heiko-crdt",
+ "heiko-identity",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",

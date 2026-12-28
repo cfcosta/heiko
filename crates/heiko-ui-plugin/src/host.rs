@@ -40,85 +40,7 @@ impl std::fmt::Display for RepoId {
     }
 }
 
-/// A local tracker, its files and preferences belong to the person
-/// or to one registered agent. Labels and checkout paths carry no
-/// authority. JSON keys, stored records and phone messages all use
-/// the same canonical spelling.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-)]
-#[serde(try_from = "String", into = "String")]
-pub enum OwnerId {
-    Personal,
-    Agent(crate::agents::AgentId),
-}
-
-impl std::fmt::Display for OwnerId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Personal => f.write_str("personal"),
-            Self::Agent(id) => write!(f, "agent-{id}"),
-        }
-    }
-}
-
-impl std::str::FromStr for OwnerId {
-    type Err = &'static str;
-
-    fn from_str(key: &str) -> Result<Self, Self::Err> {
-        match key {
-            "personal" => Ok(Self::Personal),
-            _ => key
-                .strip_prefix("agent-")
-                .ok_or("invalid owner")?
-                .parse()
-                .map(Self::Agent),
-        }
-    }
-}
-
-impl TryFrom<String> for OwnerId {
-    type Error = &'static str;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
-impl From<OwnerId> for String {
-    fn from(id: OwnerId) -> Self {
-        id.to_string()
-    }
-}
-
-impl<C> minicbor::Encode<C> for OwnerId {
-    fn encode<W: minicbor::encode::Write>(
-        &self,
-        e: &mut minicbor::Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        e.str(&self.to_string())?;
-        Ok(())
-    }
-}
-
-impl<'b, C> minicbor::Decode<'b, C> for OwnerId {
-    fn decode(
-        d: &mut minicbor::Decoder<'b>,
-        _: &mut C,
-    ) -> Result<Self, minicbor::decode::Error> {
-        d.str()?.parse().map_err(minicbor::decode::Error::message)
-    }
-}
+pub use heiko_identity::{AgentName, OwnerId};
 
 /// The identity and display label for a plugin's data and pages.
 /// Merely selecting an owner never grants access to checkout files.
@@ -231,47 +153,6 @@ impl RunWake {
 impl std::fmt::Debug for RunWake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RunWake")
-    }
-}
-
-/// Address supplied by the host for work on behalf of a named agent.
-/// Only a single path component can ever be used for an agent's state.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[serde(try_from = "String")]
-pub struct AgentName(String);
-
-impl AgentName {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for AgentName {
-    type Error = &'static str;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        if (1..=40).contains(&name.len())
-            && name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name.bytes().all(|c| {
-                c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'
-            })
-        {
-            Ok(Self(name))
-        } else {
-            Err(
-                "An agent name starts with a letter and uses up to 40 lowercase letters, digits or dashes",
-            )
-        }
     }
 }
 
