@@ -5,6 +5,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local memory = require("memory")
+local render = require("render")
 local safety = require("safety")
 local support = require("test_support")
 
@@ -23,9 +24,7 @@ t.case("memory scopes reject aliases, conflicting targets and implicit shared wr
 			local wrong, _, reason = memory.resolve(scopes, "user:4", invalid)
 			t.equal(wrong == nil, true, "accepted invalid memory scope " .. invalid)
 			t.contains(reason, "scope")
-			local hits, err = memory.recall_all(scopes, "query", { scope = invalid })
-			t.equal(hits, nil)
-			t.contains(err, "scope")
+			t.errors(function() memory.recall(scopes, "query", { scope = invalid }) end, "scope")
 		end
 		t.equal(memory.resolve(scopes, "user:4", "owner") == nil, true)
 		local app = memory.scopes({})
@@ -263,15 +262,13 @@ t.case("recall ranks active memories above superseded ones and supports regex ac
 		}, 3000, "2026-12-11")
 
 		-- Active #1 ranks ahead of superseded #0 on identical keywords.
-		local hits, err = memory.recall_all(scopes, "default server port config", { limit = 5 })
-		t.equal(err, nil)
+		local hits = memory.recall(scopes, "default server port config", { limit = 5 }).hits
 		t.equal(#hits >= 2, true)
 		t.equal(hits[1].id, "1")
 		t.equal(hits[2].id, "0")
 
 		-- Regex recall matches exact pattern across detail & user scope.
-		local rx_hits, rx_err = memory.recall_all(scopes, "127\\.0\\.0\\.1:\\d{4}|concise commit", { regex = true })
-		t.equal(rx_err, nil)
+		local rx_hits = memory.recall(scopes, "127\\.0\\.0\\.1:\\d{4}|concise commit", { regex = true }).hits
 		local ids = {}
 		for _, h in ipairs(rx_hits) do
 			ids[h.id] = true
@@ -280,9 +277,7 @@ t.case("recall ranks active memories above superseded ones and supports regex ac
 		t.equal(ids["user:0"], true)
 
 		-- Invalid regex surfaces a clean error instead of crashing.
-		local bad_rx, bad_err = memory.recall_all(scopes, "([unclosed", { regex = true })
-		t.equal(bad_rx, nil)
-		t.equal(type(bad_err), "string")
+		t.errors(function() memory.recall(scopes, "([unclosed", { regex = true }) end)
 	end)
 end)
 
@@ -304,7 +299,7 @@ end)
 
 t.property("every written memory can be zoomed by id and found by recall", function(draw)
 	local words = draw(g.lists(g.from_regex("^[a-z]{5,10}$"), { min = 2, max = 5 }))
-	with_scope(function(owner)
+	with_scope(function(owner, _, scopes)
 		for i, w in ipairs(words) do
 			local headline = string.format("Subsystem %d uses token %s in tests", i, w)
 			local written, err = owner:note({ text = headline }, 1000 * i, "2026-12-11")
@@ -312,7 +307,7 @@ t.property("every written memory can be zoomed by id and found by recall", funct
 			t.equal(written.id, i - 1)
 			local zoomed = owner:zoom(tostring(written.id))
 			t.contains(zoomed.text, headline)
-			local hits = owner:recall(w, { limit = 10 })
+			local hits = memory.recall(scopes, w, { scope = "owner", limit = 10 }).hits
 			local found = false
 			for _, h in ipairs(hits) do
 				if h.entry.id == written.id then
@@ -472,7 +467,7 @@ t.case("nap_batch passes (stale: <why>) hints alongside (superseded by #N) for r
 	end)
 end)
 
-t.case("recall_all regex merges workspace and user by timestamp without starving user hits and reports has_more", function()
+t.case("regex recall ranks both scopes by timestamp before truncating", function()
 	with_scope(function(owner, user, scopes)
 		-- 8 older owner hits matching `token-\d+`.
 		for i = 0, 7 do
@@ -482,11 +477,11 @@ t.case("recall_all regex merges workspace and user by timestamp without starving
 		user:note({ text = "User pref with token-90" }, 5000, "2026-12-11")
 		user:note({ text = "User pref with token-91" }, 5001, "2026-12-11")
 
-		local hits, err, total, has_more = memory.recall_all(scopes, "token-\\d+", { regex = true, limit = 5 })
-		t.equal(err, nil)
+		local page = memory.recall(scopes, "token-\\d+", { regex = true, limit = 5 })
+		local hits = page.hits
 		t.equal(#hits, 5)
-		t.equal(total, 10)
-		t.equal(has_more, true)
+		t.equal(page.total, 10)
+		t.equal(page.exact, true)
 		-- Newest two hits are the user memories (timestamps 5001, 5000), NOT starved by owner!
 		t.equal(hits[1].id, "user:1")
 		t.equal(hits[2].id, "user:0")
@@ -497,16 +492,16 @@ end)
 t.case("a restored store ranks stale notes and combines owner and user hits", function()
 	local shared_store = {}
 	local shared_app = {}
-	with_scope(function(owner, user)
+	with_scope(function(owner, user, scopes)
 		owner:note({
 			text = "Pool drains sockets before rotation",
 			files = { "crates/heiko-ai/src/pool.rs" },
 		}, 1000, "2026-12-10")
-		local before = owner:recall("deadbeef1234", { limit = 5 })
+		local before = memory.recall(scopes, "deadbeef1234", { scope = "owner", limit = 5 }).hits
 		t.equal(#before, 0)
 		-- Same count and timestamp, different searchable text.
 		owner:mark_stale({ "crates/heiko-ai/src/pool.rs" }, "commit deadbeef1234 changed it", 2000, 1000)
-		local after = owner:recall("deadbeef1234", { limit = 5 })
+		local after = memory.recall(scopes, "deadbeef1234", { scope = "owner", limit = 5 }).hits
 		t.equal(after[1].id, "0")
 		-- Superseded user entry vs active workspace entry on the same keyword.
 		user:note({ text = "Always use deadbeef1234 style" }, 1000, "2026-12-09")
@@ -515,16 +510,40 @@ t.case("a restored store ranks stale notes and combines owner and user hits", fu
 
 	-- A restored store has the saved memories and an empty index.
 	with_scope(function(owner, _user, scopes)
-		local stale_hits, err = owner:recall("deadbeef1234", { limit = 5 })
-		t.equal(err, nil)
+		local stale_hits = memory.recall(scopes, "deadbeef1234", { scope = "owner", limit = 5 }).hits
 		t.equal(#stale_hits, 1)
 		t.equal(stale_hits[1].id, "0")
 
 		-- Cross-scope RRF: active workspace #0 outranks superseded user #0 even though user index is tiny.
-		local merged, m_err = memory.recall_all(scopes, "deadbeef1234", { limit = 5 })
-		t.equal(m_err, nil)
+		local merged = memory.recall(scopes, "deadbeef1234", { limit = 5 }).hits
 		t.equal(#merged, 2)
 		t.equal(merged[1].id, "0")
 		t.equal(merged[2].id, "user:0")
 	end, { store = heiko.values.copy(shared_store), app_store = heiko.values.copy(shared_app) })
+end)
+
+t.case("a page limit cannot discard the newest entry before merging scopes", function()
+	with_scope(function(owner, user, scopes)
+		owner:note({ text = "timestamp newest" }, 3000, "2026-12-11")
+		owner:note({ text = "timestamp imported later" }, 1000, "2026-12-11")
+		user:note({ text = "timestamp shared" }, 2000, "2026-12-11")
+		local page = memory.recall(scopes, "timestamp", { regex = true, limit = 1 })
+		t.equal(page.hits[1].id, "0")
+		t.equal(#page.hits, 1)
+		t.equal(page.total, 3)
+		t.equal(page.exact, true)
+		t.contains(render.render_hits(page), "Showing 1 of 3 matches")
+	end)
+end)
+
+t.case("a full search window reports a lower bound for the match count", function()
+	with_scope(function(owner, _, scopes)
+		for i = 1, 51 do
+			owner:note({ text = `repeatable {i}` }, i, "2026-12-11")
+		end
+		local page = memory.recall(scopes, "repeatable", { regex = true, limit = 1 })
+		t.equal(page.hits[1].id, "50")
+		t.equal(page.exact, false)
+		t.contains(render.render_hits(page), "Showing 1 of 50+ matches")
+	end)
 end)

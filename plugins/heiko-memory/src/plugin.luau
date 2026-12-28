@@ -247,29 +247,24 @@ end
 
 local function recall_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	local query = need_string(args, "query")
-	local limit = math.clamp(math.floor(tonumber(args.limit) or 12), 1, 50)
-	local regex_mode = args.regex == true
-	local hits, err, total, has_more = memory.recall_all(memory.scopes(env), query, {
-		regex = regex_mode,
-		limit = limit,
+	local page = memory.recall(memory.scopes(env), query, {
+		regex = args.regex,
+		limit = args.limit,
 		scope = args.scope,
 	})
-	if hits == nil then
-		error(err, 0)
-	end
 	local ids: { string } = array({})
 	local texts: { string } = array({})
-	for _, hit in hits do
+	for _, hit in page.hits do
 		table.insert(ids, `#{hit.id}`)
-		table.insert(texts, `#{hit.id} {hit.entry.text or ""}`)
+		table.insert(texts, `#{hit.id} {hit.entry.text}`)
 	end
-	return render.render_hits(hits, total, has_more),
+	return render.render_hits(page),
 		{
 			ids = ids,
 			texts = texts,
-			total = total or #hits,
-			has_more = has_more == true,
-			regex = regex_mode,
+			total = page.total,
+			has_more = page.total > #page.hits,
+			regex = args.regex == true,
 		}
 end
 

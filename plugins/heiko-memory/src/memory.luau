@@ -19,25 +19,10 @@ export type Meta = {
 	updated: number?,
 }
 
-export type EntrySource = {
-	by: string?,
-	run: string?,
-	model: string?,
-}
-
-export type MemoryEntry = {
-	id: number,
-	date: string?,
-	at: number?,
-	text: string?,
-	detail: string?,
-	files: { string }?,
-	stale: string?,
-	supersedes: number?,
-	superseded_by: number?,
-	source: EntrySource?,
-	search: string?,
-}
+local entries = require("./entries")
+type EntrySource = entries.EntrySource
+type MemoryEntry = entries.MemoryEntry
+type RecallHit = entries.RecallHit
 
 export type NoteDraft = {
 	text: unknown,
@@ -72,15 +57,6 @@ export type RecallOpts = {
 	scope: string?,
 }
 
-export type RecallHit = {
-	id: string,
-	prefix: string,
-	entry: MemoryEntry,
-	score: number,
-	snippet: string?,
-	rrf: number?,
-}
-
 export type NapWriter = {
 	model: string?,
 	effort: string?,
@@ -95,8 +71,6 @@ type ScopeData = {
 local M = {}
 
 M.USER = "user:"
-M.SUPERSEDED_WEIGHT = 0.5
-M.RRF_K = 60
 M.SEARCH_NAMESPACE = "log"
 
 local SEARCH_FIELDS: { string } = { "headline", "detail", "files", "date", "stale" }
@@ -589,80 +563,27 @@ local function ranked(scope: Scope, query: string, limit: number)
 	end)
 end
 
-function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallHit }?, string?, number?, boolean?)
-	local o: RecallOpts = opts or {}
-	local regex_mode = o.regex == true
-	local limit = math.clamp(math.floor(tonumber(o.limit) or 12), 1, 100)
-	local fetch = math.min(math.max(limit * 2 + 1, 50), 200)
-
-	if not regex_mode then
-		local ok, rows = pcall(ranked, self, query, fetch)
-		if not ok then
-			return nil, tostring(rows), nil, nil
-		end
-		local truncated_by_fetch = #rows >= fetch
-		local hits: { RecallHit } = {}
-		for _, row in rows do
-			local entry = row.value
-			local score = row.score
-			if entry.superseded_by ~= nil then
-				score *= M.SUPERSEDED_WEIGHT
-			end
-			local snippet = best_detail_snippet(entry.detail, query, false)
-			if snippet == nil and row.snippet and row.snippet ~= entry.text then
-				snippet = heiko.text.cut(heiko.text.one_line(row.snippet), 200)
-			end
-			table.insert(hits, {
-				id = `{self.prefix}{entry.id}`,
-				prefix = self.prefix,
-				entry = entry,
-				score = score,
-				snippet = snippet,
-			})
-		end
-		table.sort(hits, function(a: RecallHit, b: RecallHit): boolean
-			if a.score ~= b.score then
-				return a.score > b.score
-			end
-			return a.entry.id > b.entry.id
-		end)
-		local total = #hits
-		local has_more = truncated_by_fetch or (total > limit)
-		while #hits > limit do
-			table.remove(hits)
-		end
-		return hits, nil, total, has_more
-	end
-
-	local ok, rows = pcall(self.store.search, "log:", query, {
+local function matches(scope: Scope, query: string, pattern: boolean, fetch: number): { RecallHit }
+	local rows = if pattern then scope.store.search("log:", query, {
 		regex = true,
 		limit = fetch,
-	})
-	if not ok then
-		return nil, tostring(rows), nil, nil
-	end
-	local raw_rows: { any } = rows or {}
-	local truncated_by_fetch = #raw_rows >= fetch
+	}) else ranked(scope, query, fetch)
 	local hits: { RecallHit } = {}
-	for _, row in raw_rows do
-		local entry = row.value
-		if type(entry) == "table" and type(entry.id) == "number" then
-			local score = tonumber(row.score) or 1.0
-			table.insert(hits, {
-				id = `{self.prefix}{entry.id}`,
-				prefix = self.prefix,
-				entry = entry,
-				score = score,
-				snippet = best_detail_snippet(entry.detail, query, true),
-			})
+	for _, row in rows do
+		local entry: MemoryEntry = row.value
+		local snippet = best_detail_snippet(entry.detail, query, pattern)
+		if snippet == nil and row.snippet and row.snippet ~= entry.text then
+			snippet = heiko.text.cut(heiko.text.one_line(row.snippet), 200)
 		end
+		table.insert(hits, {
+			id = `{scope.prefix}{entry.id}`,
+			prefix = scope.prefix,
+			entry = entry,
+			score = if pattern then entry.at else row.score,
+			snippet = snippet,
+		})
 	end
-	local total = #hits
-	local has_more = truncated_by_fetch or (total > limit)
-	while #hits > limit do
-		table.remove(hits)
-	end
-	return hits, nil, total, has_more
+	return hits
 end
 
 -- Drops summary block `<lo>-<hi>` and every ancestor block built from it,
@@ -749,7 +670,7 @@ function Scope.mark_stale(self: Scope, paths: { string }?, why: string, written_
 				type(entry) == "table"
 				and entry.superseded_by == nil
 				and entry.stale == nil
-				and (tonumber(entry.at) or 0) <= written_by
+				and entry.at <= written_by
 			then
 				entry.stale = why
 				tx.put(key, entry)
@@ -1225,91 +1146,23 @@ function M.resolve(scopes: Scopes, raw_id: string, scope_arg: unknown): (Scope?,
 	return scopes.owner, id, nil
 end
 
--- Multi-scope `recall` across `owner` and `user` (or one when `scope_arg` is set).
--- BM25 cross-scope results are merged with Reciprocal Rank Fusion (RRF, k=60)
--- with `0.5x` superseded down-weight so incomparable per-index BM25 scores never
--- skew ranking. Regex cross-scope results are merged by timestamp (`entry.at DESC`)
--- so `owner` never starves `user` hits.
--- Returns `hits, nil, total, has_more` or `nil, err`.
-function M.recall_all(scopes: Scopes, query: string, opts: RecallOpts?): ({ RecallHit }?, string?, number?, boolean?)
+-- Fetch past the page boundary so every partial page has a lower
+-- bound on the match count, even when every hit comes from one scope.
+function M.recall(scopes: Scopes, query: string, opts: RecallOpts?): entries.Page
 	local o: RecallOpts = opts or {}
-	local limit = math.clamp(math.floor(tonumber(o.limit) or 12), 1, 100)
-	local targets: { Scope } = {}
+	local limit = math.clamp(o.limit or 12, 1, 50)
+	local pattern = o.regex == true
+	local fetch = math.max(50, limit * 2 + 1)
+	local groups: { { RecallHit } } = {}
 	if o.scope ~= nil then
 		local target, _, err = M.resolve(scopes, "", o.scope)
-		if target == nil then
-			return nil, err, nil, nil
-		end
-		table.insert(targets, target)
+		if target == nil then error(err, 0) end
+		table.insert(groups, matches(target, query, pattern, fetch))
 	else
-		if scopes.owner ~= nil then
-			table.insert(targets, scopes.owner)
-		end
-		table.insert(targets, scopes.user)
+		if scopes.owner then table.insert(groups, matches(scopes.owner, query, pattern, fetch)) end
+		table.insert(groups, matches(scopes.user, query, pattern, fetch))
 	end
-
-	local all_hits: { RecallHit } = {}
-	local total = 0
-	local has_more = false
-	for _, sc in targets do
-		local hits, err, sc_total, sc_has_more = sc:recall(query, { regex = o.regex, limit = limit })
-		if hits == nil then
-			return nil, err, nil, nil
-		end
-		total += (sc_total or #hits)
-		if sc_has_more then
-			has_more = true
-		end
-		for rank, h in hits do
-			if not o.regex and #targets > 1 then
-				local rrf = 1.0 / (M.RRF_K + rank)
-				if h.entry ~= nil and h.entry.superseded_by ~= nil then
-					rrf *= M.SUPERSEDED_WEIGHT
-				end
-				h.rrf = rrf
-			end
-			table.insert(all_hits, h)
-		end
-	end
-	if #targets > 1 then
-		if o.regex then
-			table.sort(all_hits, function(a: RecallHit, b: RecallHit): boolean
-				local a_at = tonumber(a.entry.at) or 0
-				local b_at = tonumber(b.entry.at) or 0
-				if a_at ~= b_at then
-					return a_at > b_at
-				end
-				local a_date = a.entry.date or ""
-				local b_date = b.entry.date or ""
-				if a_date ~= b_date then
-					return a_date > b_date
-				end
-				if a.entry.id ~= b.entry.id then
-					return a.entry.id > b.entry.id
-				end
-				return a.prefix < b.prefix
-			end)
-		else
-			table.sort(all_hits, function(a: RecallHit, b: RecallHit): boolean
-				local a_rrf = a.rrf or 0
-				local b_rrf = b.rrf or 0
-				if a_rrf ~= b_rrf then
-					return a_rrf > b_rrf
-				end
-				if a.prefix ~= b.prefix then
-					return a.prefix < b.prefix
-				end
-				return a.entry.id > b.entry.id
-			end)
-		end
-	end
-	if #all_hits > limit then
-		has_more = true
-	end
-	while #all_hits > limit do
-		table.remove(all_hits)
-	end
-	return all_hits, nil, total, has_more
+	return entries.page(groups, pattern, limit, fetch)
 end
 
 return M

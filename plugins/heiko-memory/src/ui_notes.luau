@@ -10,23 +10,9 @@ local heiko = require("@heiko")
 local tree = require("./tree")
 local ui: any = heiko.ui
 
-export type EntrySource = {
-	by: string?,
-	model: string?,
-}
-
-export type MemoryEntry = {
-	id: number,
-	date: string?,
-	text: string?,
-	detail: string?,
-	files: { string }?,
-	stale: string?,
-	superseded_by: number?,
-	supersedes: number?,
-	source: EntrySource?,
-	at: number?,
-}
+local entries = require("./entries")
+type EntrySource = entries.EntrySource
+type MemoryEntry = entries.MemoryEntry
 
 export type WakeItem = {
 	kind: string,
@@ -108,8 +94,7 @@ function M.ago(now: number?, then_: number?): string
 	return `{heiko.count.plural(count, unit)} ago`
 end
 
-local function by_of(source: EntrySource?): string
-	local src: EntrySource = source or {}
+local function by_of(src: EntrySource): string
 	if src.by == "user" then
 		return "from the user"
 	elseif src.by == "agent" then
@@ -163,13 +148,13 @@ local function entry_matches(entry: MemoryEntry, q: string): boolean
 	if string.find(id_str, q, 1, true) ~= nil then
 		return true
 	end
-	if string.find(unicode.lowercase(entry.text or ""), q, 1, true) ~= nil then
+	if string.find(unicode.lowercase(entry.text), q, 1, true) ~= nil then
 		return true
 	end
 	if entry.detail ~= nil and string.find(unicode.lowercase(entry.detail), q, 1, true) ~= nil then
 		return true
 	end
-	if entry.date ~= nil and string.find(string.lower(entry.date), q, 1, true) ~= nil then
+	if string.find(string.lower(entry.date), q, 1, true) ~= nil then
 		return true
 	end
 	for _, path in entry.files or {} do
@@ -192,7 +177,7 @@ end
 
 local function entry_row(entry: MemoryEntry, now: number): any
 	local head: { any } = {
-		ui.link(`#{entry.id} · {entry.text or ""}`, "notes", {
+		ui.link(`#{entry.id} · {entry.text}`, "notes", {
 			params = { note = tostring(entry.id) },
 		}),
 	}
@@ -206,10 +191,7 @@ local function entry_row(entry: MemoryEntry, now: number): any
 	if files_count > 0 then
 		table.insert(head, ui.toned(heiko.count.plural(files_count, "file"), "neutral") :: any)
 	end
-	local age: string? = if entry.at ~= nil then M.ago(now, entry.at) else entry.date
-	if age ~= nil then
-		table.insert(head, ui.toned(age, "neutral") :: any)
-	end
+	table.insert(head, ui.toned(M.ago(now, entry.at), "neutral") :: any)
 	local children: { any } = { ui.row(head) }
 	local subtext = entry_subtext(entry)
 	if subtext ~= nil and subtext ~= "" then
@@ -263,14 +245,12 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	if entry.superseded_by ~= nil then
 		table.insert(top_bar, ui.pill("superseded") :: any)
 	end
-	local src: EntrySource = entry.source or {}
+	local src = entry.source
 	table.insert(top_bar, ui.toned(by_of(src), "neutral") :: any)
 	if src.model ~= nil then
 		table.insert(top_bar, ui.num(src.model) :: any)
 	end
-	if entry.at ~= nil then
-		table.insert(top_bar, ui.num(M.ago(now, entry.at)) :: any)
-	end
+	table.insert(top_bar, ui.num(M.ago(now, entry.at)) :: any)
 
 	local article: { any } = {}
 	if entry.stale ~= nil then
@@ -291,7 +271,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	end
 	add_ref("Superseded by", entry.superseded_by)
 	add_ref("Supersedes", entry.supersedes)
-	table.insert(article, ui.title(entry.text or "") :: any)
+	table.insert(article, ui.title(entry.text) :: any)
 	if entry.detail ~= nil and heiko.text.trim(entry.detail) ~= "" then
 		table.insert(article, ui.rule() :: any)
 		table.insert(article, ui.markdown(heiko.text.trim(entry.detail)) :: any)
@@ -304,10 +284,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	if #foot > 0 then
 		table.insert(foot, ui.spacer() :: any)
 	end
-	local stamp = `#{entry.id}`
-	if entry.date ~= nil and entry.date ~= "" then
-		stamp ..= ` · {entry.date}`
-	end
+	local stamp = `#{entry.id} · {entry.date}`
 	table.insert(foot, ui.toned(stamp, "neutral", true) :: any)
 	table.insert(article, ui.row(foot) :: any)
 

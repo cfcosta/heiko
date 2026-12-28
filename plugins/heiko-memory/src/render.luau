@@ -10,29 +10,13 @@
 local heiko = require("@heiko")
 local tree = require("./tree")
 
-export type MemoryEntry = {
-	id: number,
-	date: string?,
-	text: string?,
-	detail: string?,
-	files: { string }?,
-	stale: string?,
-	superseded_by: number?,
-	supersedes: number?,
-	source: { model: string?, by: string? }?,
-	at: number?,
-}
+local entries = require("./entries")
+type MemoryEntry = entries.MemoryEntry
 
 export type WakeView = {
 	count: number?,
 	omitted_before: number?,
 	lines: { string },
-}
-
-export type RecallHit = {
-	entry: MemoryEntry,
-	prefix: string?,
-	snippet: string?,
 }
 
 export type NotedResult = {
@@ -120,7 +104,7 @@ function M.format_entry_line(entry: MemoryEntry, prefix: string?): string
 		table.insert(tags, "+detail")
 	end
 	local suffix = if #tags > 0 then ` [{table.concat(tags, "; ")}]` else ""
-	return string.format("#%s%d %s %s%s", pfx, entry.id, entry.date or "", entry.text or "", suffix)
+	return string.format("#%s%d %s %s%s", pfx, entry.id, entry.date, entry.text, suffix)
 end
 
 -- Formats a summary block `[lo, hi)` line (`#16-31 ...`).
@@ -174,8 +158,8 @@ function M.render_entry(entry: MemoryEntry, prefix: string?): string
 	local pfx = prefix or ""
 	local qid = `{pfx}{entry.id}`
 	local out: { string } = {
-		string.format('<memory-entry id="#%s" date="%s">\n', qid, entry.date or ""),
-		`{entry.text or ""}\n`,
+		string.format('<memory-entry id="#%s" date="%s">\n', qid, entry.date),
+		`{entry.text}\n`,
 	}
 	if entry.superseded_by ~= nil then
 		table.insert(out, string.format("Superseded by #%s%d (kept as history).\n", pfx, entry.superseded_by))
@@ -201,7 +185,8 @@ function M.render_entry(entry: MemoryEntry, prefix: string?): string
 end
 
 -- Renders `memory_recall` hits for the model.
-function M.render_hits(hits: { RecallHit }, total_matches: number?, has_more: boolean?): string
+function M.render_hits(page: entries.Page): string
+	local hits = page.hits
 	if #hits == 0 then
 		return "No memories match."
 	end
@@ -213,28 +198,12 @@ function M.render_hits(hits: { RecallHit }, total_matches: number?, has_more: bo
 		end
 	end
 	local shown = #hits
-	local count = total_matches or shown
-	if has_more then
-		if count > shown then
-			table.insert(
-				out,
-				string.format("Showing %d of %d+ matches. Narrow the query or `memory_zoom` into a `#id`.", shown, count)
-			)
-		else
-			table.insert(
-				out,
-				string.format("Showing %d matches (more exist). Narrow the query or `memory_zoom` into a `#id`.", shown)
-			)
-		end
-	elseif count > shown then
-		table.insert(
-			out,
-			string.format(
-				"Showing %d of %s. Narrow the query or `memory_zoom` into a `#id`.",
-				shown,
-				heiko.count.plural(count, "match", "matches")
-			)
-		)
+	if page.total > shown then
+		local suffix = if page.exact then "" else "+"
+		table.insert(out, string.format(
+			"Showing %d of %d%s matches. Narrow the query or `memory_zoom` into a `#id`.",
+			shown, page.total, suffix
+		))
 	else
 		table.insert(out, `{heiko.count.plural(shown, "match", "matches")}.`)
 	end
