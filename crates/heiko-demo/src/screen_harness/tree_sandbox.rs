@@ -6,20 +6,10 @@ use std::{collections::BTreeMap, rc::Rc};
 use heiko_ui_client::{
     ContributionId,
     PackageId,
-    RecordId,
-    binding::{LocalControl, Owner, Registry},
-    plan::{
-        BindingRef,
-        Limits,
-        Node as PlanNode,
-        NodeKey,
-        Plan,
-        graph_control_key,
-    },
+    binding::Owner,
+    plan::Node as PlanNode,
 };
-use heiko_ui_data::theme::Palette;
 use heiko_ui_plugin::tree::{Act, LowerOptions, Node as PluginNode};
-use heiko_ui_tree_rune::client::Draw;
 use rune::{Cx, El, ScrollSpec, col, el, text};
 use serde_json::{Value, json};
 
@@ -77,7 +67,7 @@ fn render(piece: &Value, width: f32) -> Result<El, String> {
     let opts = LowerOptions {
         plugin: Some("plugin"),
         action_prefix: Some("luau/"),
-        compact: width < 720.0,
+        compact: false,
         map_link: None,
         submit_action: None,
     };
@@ -92,51 +82,19 @@ fn render(piece: &Value, width: f32) -> Result<El, String> {
             BTreeMap::new(),
         ),
     };
-    let mut controls = Vec::new();
-    let mut binding_map = BTreeMap::new();
-    collect_sandbox_controls(
-        &root,
-        &act_bindings,
-        &mut controls,
-        &mut binding_map,
-    );
-    let plan = Plan::new(root, sandbox_limits())
-        .map_err(|e| format!("invalid plugin plan: {e}"))?;
-    let owner = sandbox_owner();
-    let mut registry = Registry::default();
-    let mount = registry
-        .mount(owner.clone())
-        .map_err(|e| format!("mounting plugin: {e:?}"))?;
-    registry
-        .paint(mount, controls)
-        .map_err(|e| format!("binding plugin controls: {e:?}"))?;
-    let registry = Rc::new(registry);
-    let dispatch = registry.clone();
-    let palette = &Palette::HEIKO;
-    let on_press =
-        Rc::new(move |state: &mut TreeSandboxState, handle, _tx: &mut _| {
-            if let Some(action) = dispatch.resolve(&owner, handle) {
-                state.acted.push(action.clone());
-            }
-        });
-    let input_view = |_key: &NodeKey, label: &str| -> Option<El> {
-        Some(el().child(text(label.to_owned())))
-    };
-    let drawn = Draw {
-        palette,
-        registry: &registry,
-        mount,
-        bindings: &binding_map,
-        on_press,
-        preserve_focus: None,
+    let drawn = heiko_ui_tree_rune::client::PluginView {
+        owner: sandbox_owner(),
+        root,
+        bindings: &act_bindings,
+        on_press: Rc::new(|state: &mut TreeSandboxState, action: &Act, _tx| {
+            state.acted.push(act_to_sandbox(action));
+        }),
+        input: &|_, _, label| Some(el().child(text(label.to_owned()))),
         child: &|_| None,
-        on_virtual_range: None,
-        virtual_scroll: None,
         compact: width < 720.0,
         width,
     }
-    .render_with_shortcuts(&plan, &input_view, &|_| None)?
-    .view;
+    .render()?;
     Ok(el().w(width).child(drawn.w_full()))
 }
 
@@ -177,15 +135,6 @@ fn sandbox_owner() -> Owner {
     }
 }
 
-fn sandbox_limits() -> Limits {
-    Limits {
-        depth: 64,
-        nodes: 8192,
-        bytes: 512 * 1024,
-        children: 512,
-    }
-}
-
 fn act_to_sandbox(act: &Act) -> SandboxAction {
     match act {
         Act::Plugin { action, args } => SandboxAction::Plugin {
@@ -205,83 +154,5 @@ fn act_to_sandbox(act: &Act) -> SandboxAction {
             action: action.clone(),
             args: json!({}),
         },
-    }
-}
-
-fn collect_sandbox_controls(
-    node: &PlanNode,
-    bindings: &BTreeMap<u64, Act>,
-    controls: &mut Vec<(LocalControl, SandboxAction)>,
-    binding_map: &mut BTreeMap<BindingRef, LocalControl>,
-) {
-    match node {
-        PlanNode::Styled { content, .. } => {
-            collect_sandbox_controls(content, bindings, controls, binding_map);
-        }
-        PlanNode::Row { children, .. } | PlanNode::Stack { children, .. } => {
-            for child in children {
-                collect_sandbox_controls(
-                    child,
-                    bindings,
-                    controls,
-                    binding_map,
-                );
-            }
-        }
-        PlanNode::Header { header, content } => {
-            collect_sandbox_controls(header, bindings, controls, binding_map);
-            collect_sandbox_controls(content, bindings, controls, binding_map);
-        }
-        PlanNode::Footer { footer, content } => {
-            collect_sandbox_controls(footer, bindings, controls, binding_map);
-            collect_sandbox_controls(content, bindings, controls, binding_map);
-        }
-        PlanNode::Split { rail, content, .. } => {
-            collect_sandbox_controls(rail, bindings, controls, binding_map);
-            collect_sandbox_controls(content, bindings, controls, binding_map);
-        }
-        PlanNode::Button { key, binding, .. } => {
-            if let Some(act) = bindings.get(&binding.0) {
-                let local = LocalControl {
-                    entity: None,
-                    key: key.clone(),
-                };
-                controls.push((local.clone(), act_to_sandbox(act)));
-                binding_map.insert(*binding, local);
-            }
-        }
-        PlanNode::Input { key, submit, .. } => {
-            if let Some(binding) = submit
-                && let Some(act) = bindings.get(&binding.0)
-            {
-                let local = LocalControl {
-                    entity: None,
-                    key: key.clone(),
-                };
-                controls.push((local.clone(), act_to_sandbox(act)));
-                binding_map.insert(*binding, local);
-            }
-        }
-        PlanNode::Graph { key, nodes, .. } => {
-            for gn in nodes {
-                if let Some(binding) = gn.binding
-                    && let Some(act) = bindings.get(&binding.0)
-                {
-                    let local = LocalControl {
-                        entity: Some(RecordId::new(gn.id.0.clone())),
-                        key: graph_control_key(key, &gn.id),
-                    };
-                    controls.push((local.clone(), act_to_sandbox(act)));
-                    binding_map.insert(binding, local);
-                }
-            }
-        }
-        PlanNode::Text { .. }
-        | PlanNode::Prose { .. }
-        | PlanNode::Code { .. }
-        | PlanNode::Rule { .. }
-        | PlanNode::Badge { .. }
-        | PlanNode::VirtualList { .. }
-        | PlanNode::Mount { .. } => {}
     }
 }

@@ -626,61 +626,28 @@ fn collect_controls(
     targets: &mut BTreeMap<LocalControl, Effect>,
     revisions: &mut BTreeMap<LocalControl, String>,
 ) -> BTreeSet<LocalControl> {
-    fn collect<'a>(
-        node: &'a Node,
-        revision: Option<&'a str>,
-        found: &mut Vec<(BindingRef, Option<&'a str>)>,
-    ) {
-        match node {
-            Node::Styled { content, .. } => collect(content, revision, found),
-            Node::Split { rail, content, .. }
-            | Node::Header {
-                header: rail,
-                content,
+    use heiko_ui_client::plan::Control;
+    let mut found = BTreeSet::new();
+    for control in plan.controls() {
+        match control {
+            Control::Disabled(binding) => {
+                if let Some(local) = bindings.remove(binding) {
+                    targets.remove(&local);
+                }
             }
-            | Node::Footer {
-                footer: rail,
-                content,
+            Control::Enabled {
+                binding, revision, ..
             } => {
-                collect(rail, revision, found);
-                collect(content, revision, found);
-            }
-            Node::Button { binding, .. }
-            | Node::Input {
-                submit: Some(binding),
-                ..
-            } => found.push((*binding, revision)),
-            Node::Graph { nodes, .. } => found.extend(
-                nodes
-                    .iter()
-                    .filter_map(|item| Some((item.binding?, revision))),
-            ),
-            Node::Row { children, .. } | Node::Stack { children, .. } => {
-                for child in children {
-                    collect(child, revision, found);
+                if let Some(local) = bindings.get(binding) {
+                    if let Some(revision) = revision {
+                        revisions.insert(local.clone(), revision.to_string());
+                    }
+                    found.insert(local.clone());
                 }
             }
-            Node::VirtualList { list, .. } => {
-                for row in &list.rows {
-                    collect(&row.content, Some(&list.revision), found);
-                }
-            }
-            _ => {}
         }
     }
-    discard_disabled(plan, bindings, targets);
-    let mut found = Vec::new();
-    collect(plan.root(), None, &mut found);
     found
-        .into_iter()
-        .filter_map(|(binding, revision)| {
-            let local = bindings.get(&binding)?.clone();
-            if let Some(revision) = revision {
-                revisions.insert(local.clone(), revision.to_owned());
-            }
-            Some(local)
-        })
-        .collect()
 }
 
 fn lower_graph(
@@ -1116,18 +1083,6 @@ fn replace_table_field(
         copy.raw_set(key, value)?;
     }
     Ok(copy)
-}
-
-fn discard_disabled<T>(
-    plan: &Plan,
-    bindings: &mut BTreeMap<BindingRef, LocalControl>,
-    targets: &mut BTreeMap<LocalControl, T>,
-) {
-    for binding in plan.disabled_bindings() {
-        if let Some(local) = bindings.remove(&binding) {
-            targets.remove(&local);
-        }
-    }
 }
 
 const MAX_VALUE_DEPTH: usize = 40;

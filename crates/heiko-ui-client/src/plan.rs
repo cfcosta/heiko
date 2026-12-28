@@ -1,10 +1,14 @@
 //! The bounded, keyed tree that a client renderer receives.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ContractError;
+use crate::{ContractError, RecordId, binding::LocalControl};
 
 mod style;
 pub use style::{
@@ -381,7 +385,29 @@ impl Default for Limits {
 
 /// Only a complete validated tree can be published.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan(Node);
+pub struct Plan {
+    root: Node,
+    lists: BTreeSet<NodeKey>,
+    index: ControlIndex,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ControlIndex {
+    bindings: Vec<Control>,
+    inputs: BTreeMap<NodeKey, (String, bool)>,
+}
+
+/// The native registry receives only enabled controls. A disabled
+/// button still consumes the reference assigned by the Luau renderer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Control {
+    Disabled(BindingRef),
+    Enabled {
+        binding: BindingRef,
+        local: LocalControl,
+        revision: Option<Arc<str>>,
+    },
+}
 
 impl Plan {
     pub fn new(root: Node, limits: Limits) -> Result<Self, ContractError> {
@@ -391,88 +417,34 @@ impl Plan {
             bytes: 0,
             mounts: BTreeSet::new(),
             lists: BTreeSet::new(),
-            in_virtual_row: false,
+            revision: None,
+            index: ControlIndex::default(),
         };
         budget.check(&root, 1, "plan", None)?;
-        Ok(Self(root))
+        Ok(Self {
+            root,
+            lists: budget.lists,
+            index: budget.index,
+        })
     }
 
     pub fn root(&self) -> &Node {
-        &self.0
+        &self.root
     }
 
     pub fn virtual_lists(&self) -> BTreeSet<&NodeKey> {
-        fn collect<'a>(node: &'a Node, lists: &mut BTreeSet<&'a NodeKey>) {
-            match node {
-                Node::Styled { content, .. } => collect(content, lists),
-                Node::Split { rail, content, .. }
-                | Node::Header {
-                    header: rail,
-                    content,
-                }
-                | Node::Footer {
-                    footer: rail,
-                    content,
-                } => {
-                    collect(rail, lists);
-                    collect(content, lists);
-                }
-                Node::Row { children, .. } | Node::Stack { children, .. } => {
-                    for child in children {
-                        collect(child, lists);
-                    }
-                }
-                Node::VirtualList { key, .. } => {
-                    lists.insert(key);
-                }
-                _ => {}
-            }
-        }
-        let mut lists = BTreeSet::new();
-        collect(self.root(), &mut lists);
-        lists
+        self.lists.iter().collect()
     }
 
-    /// Bindings suppressed by a disabled style are absent from the native frame.
-    pub fn disabled_bindings(&self) -> BTreeSet<BindingRef> {
-        fn collect(node: &Node, disabled: &mut BTreeSet<BindingRef>) {
-            match node {
-                Node::Styled { style, content } => {
-                    if style.disabled == Some(true)
-                        && let Node::Button { binding, .. } = content.as_ref()
-                    {
-                        disabled.insert(*binding);
-                    }
-                    collect(content, disabled);
-                }
-                Node::Row { children, .. } | Node::Stack { children, .. } => {
-                    for child in children {
-                        collect(child, disabled);
-                    }
-                }
-                Node::VirtualList { list, .. } => {
-                    for row in &list.rows {
-                        collect(&row.content, disabled);
-                    }
-                }
-                Node::Split { rail, content, .. }
-                | Node::Header {
-                    header: rail,
-                    content,
-                }
-                | Node::Footer {
-                    footer: rail,
-                    content,
-                } => {
-                    collect(rail, disabled);
-                    collect(content, disabled);
-                }
-                _ => {}
-            }
-        }
-        let mut disabled = BTreeSet::new();
-        collect(self.root(), &mut disabled);
-        disabled
+    pub fn controls(&self) -> &[Control] {
+        &self.index.bindings
+    }
+
+    pub fn input(&self, key: &NodeKey) -> Option<(&str, bool)> {
+        self.index
+            .inputs
+            .get(key)
+            .map(|(name, secret)| (name.as_str(), *secret))
     }
 }
 
@@ -482,16 +454,30 @@ struct Budget {
     bytes: usize,
     mounts: BTreeSet<MountToken>,
     lists: BTreeSet<NodeKey>,
-    in_virtual_row: bool,
+    revision: Option<Arc<str>>,
+    index: ControlIndex,
 }
 
 impl Budget {
+    fn bind(
+        &mut self,
+        binding: BindingRef,
+        key: NodeKey,
+        entity: Option<RecordId>,
+    ) {
+        self.index.bindings.push(Control::Enabled {
+            binding,
+            local: LocalControl { key, entity },
+            revision: self.revision.clone(),
+        });
+    }
+
     fn check(
         &mut self,
         node: &Node,
         depth: usize,
         path: &str,
-        accessible_name: Option<&str>,
+        appearance: Option<&Style>,
     ) -> Result<(), ContractError> {
         if depth > self.limits.depth {
             return Err(error(path, "plan exceeds its depth limit"));
@@ -517,7 +503,7 @@ impl Budget {
                     content,
                     depth + 1,
                     &format!("{path}.content"),
-                    style.accessible_name.as_deref(),
+                    Some(style),
                 )?;
             }
             Node::Text { text, .. } | Node::Badge { text, .. } => {
@@ -533,9 +519,22 @@ impl Budget {
                 self.charge(text, &format!("{path}.text"))?;
             }
             Node::Rule { .. } => {}
-            Node::Button { label, .. } => {
+            Node::Button {
+                label,
+                key,
+                binding,
+            } => {
+                if appearance.is_some_and(|s| s.disabled == Some(true)) {
+                    self.index.bindings.push(Control::Disabled(*binding));
+                } else {
+                    self.bind(*binding, key.clone(), None);
+                }
                 let path = format!("{path}.label");
-                if accessible_name.is_none() && label.trim().is_empty() {
+                if appearance
+                    .and_then(|s| s.accessible_name.as_ref())
+                    .is_none()
+                    && label.trim().is_empty()
+                {
                     return Err(error(
                         &path,
                         "a button needs an accessible name",
@@ -547,8 +546,24 @@ impl Budget {
                 label,
                 field,
                 placeholder,
-                ..
+                key,
+                submit,
+                secret,
             } => {
+                if let Some((other, protected)) = self
+                    .index
+                    .inputs
+                    .insert(key.clone(), (field.clone(), *secret))
+                    && (&other != field || protected != *secret)
+                {
+                    return Err(error(
+                        path,
+                        "the same input key has conflicting fields",
+                    ));
+                }
+                if let Some(binding) = submit {
+                    self.bind(*binding, key.clone(), None);
+                }
                 if field.is_empty()
                     || field.len() > 256
                     || field.chars().any(char::is_control)
@@ -591,8 +606,20 @@ impl Budget {
                     self.check(child, depth + 1, &child_path, None)?;
                 }
             }
-            Node::Graph { nodes, edges, .. } => {
-                self.graph(nodes, edges, path)?
+            Node::Graph {
+                key, nodes, edges, ..
+            } => {
+                self.graph(nodes, edges, path)?;
+                for node in nodes {
+                    if let Some(binding) = node.binding {
+                        self.charge(&key.0, path)?;
+                        self.bind(
+                            binding,
+                            graph_control_key(key, &node.id),
+                            Some(RecordId::new(node.id.0.clone())),
+                        );
+                    }
+                }
             }
             Node::Footer { footer, content } => {
                 self.check(
@@ -633,7 +660,7 @@ impl Budget {
                 )?;
             }
             Node::VirtualList { key, list } => {
-                if self.in_virtual_row
+                if self.revision.is_some()
                     || self.lists.len() == 8
                     || key.0.len() > 128
                     || !self.lists.insert(key.clone())
@@ -646,7 +673,7 @@ impl Budget {
                 self.virtual_list(list, depth, &format!("{path}.list"))?;
             }
             Node::Mount { token, .. } => {
-                if self.in_virtual_row {
+                if self.revision.is_some() {
                     return Err(error(
                         path,
                         "a virtual row cannot mount a native child",
@@ -686,7 +713,7 @@ impl Budget {
         }
         self.charge(&list.revision, path)?;
         let mut ids = BTreeSet::new();
-        self.in_virtual_row = true;
+        self.revision = Some(Arc::from(list.revision.as_str()));
         for (index, row) in list.rows.iter().enumerate() {
             let row_path = format!("{path}.rows[{index}]");
             if row.id.0.len() > 256
@@ -702,7 +729,7 @@ impl Budget {
             self.charge(&row.id.0, &row_path)?;
             self.check(&row.content, depth + 1, &row_path, None)?;
         }
-        self.in_virtual_row = false;
+        self.revision = None;
         Ok(())
     }
 
@@ -911,6 +938,51 @@ mod tests {
         .unwrap_err();
         assert_eq!(too_large.path, "plan.children[199].text");
         assert!(too_large.message.contains("byte"));
+    }
+
+    #[test]
+    fn controls_share_the_validated_input_identity() {
+        let field = |secret| Node::Input {
+            key: NodeKey("answer".into()),
+            label: "Answer".into(),
+            field: "answer".into(),
+            secret,
+            placeholder: None,
+            submit: Some(BindingRef(8)),
+        };
+        let disabled = Node::Styled {
+            style: Style {
+                disabled: Some(true),
+                ..Default::default()
+            },
+            content: Box::new(button("b", 3)),
+        };
+        let plan =
+            Plan::new(stack(vec![disabled, field(true)]), Limits::default())
+                .unwrap();
+        assert_eq!(
+            plan.input(&NodeKey("answer".into())),
+            Some(("answer", true))
+        );
+        assert!(matches!(
+            plan.controls(),
+            [
+                Control::Disabled(BindingRef(3)),
+                Control::Enabled {
+                    binding: BindingRef(8),
+                    revision: None,
+                    ..
+                }
+            ]
+        ));
+        let alias =
+            stack(vec![stack(vec![field(true)]), stack(vec![field(false)])]);
+        assert!(
+            Plan::new(alias, Limits::default())
+                .unwrap_err()
+                .to_string()
+                .contains("conflicting fields")
+        );
     }
 
     #[test]

@@ -1,22 +1,8 @@
 //! Rune `El` tree rendering for plugin [`Node`] trees over [`heiko_ui_tree_rune::Draw`].
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
-use heiko_ui_client::{
-    ContributionId,
-    PackageId,
-    RecordId,
-    binding::{LocalControl, Owner, Registry as BindingRegistry},
-    plan::{
-        BindingRef,
-        Limits,
-        Node as PlanNode,
-        NodeKey,
-        Plan,
-        graph_control_key,
-    },
-};
-use heiko_ui_data::theme::Palette;
+use heiko_ui_client::{ContributionId, PackageId, binding::Owner};
 use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
 use heiko_ui_plugin::{
     Point,
@@ -25,7 +11,6 @@ use heiko_ui_plugin::{
     tree::{Act, InputMeta, Node, draft_key},
 };
 use heiko_ui_state::plugins::Origin;
-use heiko_ui_tree_rune::client::Draw;
 use rune::{El, TextEdit, col, edit_access, text, text_input};
 use serde_json::{Value, json};
 
@@ -89,150 +74,6 @@ pub fn drawn_point<Cx: PointCx>(
             plugin_tree(state, plugin, &id, &node, origin.clone(), width)
         })
         .collect()
-}
-
-type CollectedControls = (
-    Vec<(LocalControl, Act)>,
-    BTreeMap<BindingRef, LocalControl>,
-    BTreeMap<NodeKey, (String, bool)>,
-);
-
-fn collect_plan_controls(
-    node: &PlanNode,
-    bindings: &BTreeMap<u64, Act>,
-) -> CollectedControls {
-    fn visit(
-        node: &PlanNode,
-        bindings: &BTreeMap<u64, Act>,
-        controls: &mut Vec<(LocalControl, Act)>,
-        binding_map: &mut BTreeMap<BindingRef, LocalControl>,
-        input_nodes: &mut BTreeMap<NodeKey, (String, bool)>,
-    ) {
-        let mut bind =
-            |binding: BindingRef, entity: Option<RecordId>, key: NodeKey| {
-                if let Some(act) = bindings.get(&binding.0) {
-                    let local = LocalControl { entity, key };
-                    controls.push((local.clone(), act.clone()));
-                    binding_map.insert(binding, local);
-                }
-            };
-        match node {
-            PlanNode::Styled { content, .. } => {
-                visit(content, bindings, controls, binding_map, input_nodes);
-            }
-            PlanNode::Row { children, .. }
-            | PlanNode::Stack { children, .. } => {
-                for child in children {
-                    visit(child, bindings, controls, binding_map, input_nodes);
-                }
-            }
-            PlanNode::Header {
-                header: a,
-                content: b,
-            }
-            | PlanNode::Footer {
-                footer: a,
-                content: b,
-            }
-            | PlanNode::Split {
-                rail: a,
-                content: b,
-                ..
-            } => {
-                visit(a, bindings, controls, binding_map, input_nodes);
-                visit(b, bindings, controls, binding_map, input_nodes);
-            }
-            PlanNode::Button { key, binding, .. } => {
-                bind(*binding, None, key.clone());
-            }
-            PlanNode::Input {
-                key,
-                field,
-                secret,
-                submit,
-                ..
-            } => {
-                input_nodes.insert(key.clone(), (field.clone(), *secret));
-                if let Some(binding) = submit {
-                    bind(*binding, None, key.clone());
-                }
-            }
-            PlanNode::Graph { key, nodes, .. } => {
-                for gn in nodes {
-                    if let Some(binding) = gn.binding {
-                        bind(
-                            binding,
-                            Some(RecordId::new(gn.id.0.clone())),
-                            graph_control_key(key, &gn.id),
-                        );
-                    }
-                }
-            }
-            PlanNode::Text { .. }
-            | PlanNode::Prose { .. }
-            | PlanNode::Code { .. }
-            | PlanNode::Rule { .. }
-            | PlanNode::Badge { .. }
-            | PlanNode::VirtualList { .. }
-            | PlanNode::Mount { .. } => {}
-        }
-    }
-    let mut controls = Vec::new();
-    let mut binding_map = BTreeMap::new();
-    let mut input_nodes = BTreeMap::new();
-    visit(
-        node,
-        bindings,
-        &mut controls,
-        &mut binding_map,
-        &mut input_nodes,
-    );
-    (controls, binding_map, input_nodes)
-}
-
-fn collapse_rows_for_compact(node: &mut PlanNode) {
-    match node {
-        PlanNode::Styled { content, .. } => collapse_rows_for_compact(content),
-        PlanNode::Row { key, children } => {
-            for child in children.iter_mut() {
-                collapse_rows_for_compact(child);
-            }
-            let key = key.take();
-            let children = std::mem::take(children);
-            *node = PlanNode::Stack { key, children };
-        }
-        PlanNode::Stack { children, .. } => {
-            for child in children.iter_mut() {
-                collapse_rows_for_compact(child);
-            }
-        }
-        PlanNode::Header {
-            header: a,
-            content: b,
-        }
-        | PlanNode::Footer {
-            footer: a,
-            content: b,
-        }
-        | PlanNode::Split {
-            rail: a,
-            content: b,
-            ..
-        } => {
-            collapse_rows_for_compact(a);
-            collapse_rows_for_compact(b);
-        }
-        _ => {}
-    }
-}
-
-fn plugin_plan_limits() -> Limits {
-    Limits {
-        depth: 64,
-        nodes: 8192,
-        bytes: 512 * 1024,
-        children: 512,
-    }
 }
 
 fn scoped_input_key(
@@ -306,8 +147,6 @@ fn draw_plugin_tree(
     width: f32,
     scope: Option<TreeScope>,
 ) -> El {
-    let palette = &Palette::HEIKO;
-
     if let Node::Fetched { key, fetch } = node {
         return draw_fetched_subtree(
             state, plugin, id, key, fetch, origin, width, scope,
@@ -341,49 +180,15 @@ fn draw_plugin_tree(
         contribution: ContributionId::new(id),
         project: None,
     };
-    let mut binding_registry = BindingRegistry::<Act>::default();
-    let Ok(mount_id) = binding_registry.mount(owner.clone()) else {
-        return col();
-    };
-    let (controls, binding_map, input_nodes) =
-        collect_plan_controls(root, bindings);
-    let _ = binding_registry.paint(mount_id, controls);
-
-    let mut plan_root = root.clone();
-    if compact {
-        collapse_rows_for_compact(&mut plan_root);
-    }
-    let plan =
-        Plan::new(plan_root, plugin_plan_limits()).unwrap_or_else(|_| {
-            Plan::new(
-                PlanNode::Text {
-                    key: None,
-                    text: String::new(),
-                },
-                plugin_plan_limits(),
-            )
-            .expect("empty fallback plan")
-        });
-
-    let registry_rc = Rc::new(binding_registry);
     let on_press = {
-        let registry_for_press = Rc::clone(&registry_rc);
-        let owner_for_press = owner.clone();
         let origin = origin.clone();
         let permits = permits.clone();
         let setup_scope = setup_scope.clone();
         Rc::new(
-            move |s: &mut RuneShellState,
-                  handle: heiko_ui_client::binding::Handle,
-                  _tx: &mut rune::Tx| {
+            move |s: &mut RuneShellState, act: &Act, _tx: &mut rune::Tx| {
                 if permits.as_ref().is_some_and(|allows| !allows(s)) {
                     return;
                 }
-                let Some(act) =
-                    registry_for_press.resolve(&owner_for_press, handle)
-                else {
-                    return;
-                };
                 let before = s.pending_workspace_events.len();
                 match act.clone() {
                     Act::Navigate(link) => {
@@ -454,8 +259,7 @@ fn draw_plugin_tree(
     };
 
     let t = Theme::heiko();
-    let input_hook = |key: &NodeKey, _label: &str| -> Option<El> {
-        let &(ref field, secret) = input_nodes.get(key)?;
+    let input_hook = |field: &str, secret: bool, _label: &str| -> Option<El> {
         let meta = inputs.get(field).copied().unwrap_or(InputMeta::default());
         let shared = !secret && !meta.local;
         let ui_key = draft_key(field);
@@ -546,20 +350,20 @@ fn draw_plugin_tree(
         ))
     };
 
-    Draw {
-        palette,
-        registry: registry_rc.as_ref(),
-        mount: mount_id,
-        bindings: &binding_map,
+    heiko_ui_tree_rune::client::PluginView {
+        owner,
+        root: root.clone(),
+        bindings,
         on_press,
-        preserve_focus: None,
+        input: &input_hook,
         child: &child_hook,
-        on_virtual_range: None,
-        virtual_scroll: None,
         compact,
         width,
     }
-    .render_with_shortcuts(&plan, &input_hook, &|_| None)
-    .map(|frame| frame.view)
-    .unwrap_or_else(|_| col())
+    .render()
+    .unwrap_or_else(|error| {
+        text(format!("{plugin}: {error}"))
+            .font(text_style(Type::CAPTION))
+            .color(t.red)
+    })
 }

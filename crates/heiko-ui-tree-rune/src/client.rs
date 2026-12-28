@@ -10,7 +10,7 @@ use std::{
 
 use heiko_ui_client::{
     RecordId,
-    binding::{ControlKey, Handle, LocalControl, MountId, Registry},
+    binding::{ControlKey, Handle, LocalControl, MountId, Owner, Registry},
     plan::{
         Alignment,
         BindingRef,
@@ -65,6 +65,7 @@ pub fn control_id(control: &ControlKey) -> String {
     )
 }
 
+pub type PluginPress<S, T> = Rc<dyn Fn(&mut S, &T, &mut Tx)>;
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle, &mut Tx)>;
 pub type VirtualScroll<'a> = dyn Fn(&NodeKey, &VirtualList, El) -> El + 'a;
 pub type OnVirtualRange =
@@ -84,6 +85,132 @@ pub struct Draw<'a, S, T> {
     pub virtual_scroll: Option<&'a VirtualScroll<'a>>,
     pub compact: bool,
     pub width: f32,
+}
+
+/// One self-contained plugin tree, including all the actions it can issue.
+/// The harness and the application bind exactly the same native controls.
+pub struct PluginView<'a, S, T> {
+    pub owner: Owner,
+    pub root: Node,
+    pub bindings: &'a BTreeMap<u64, T>,
+    pub on_press: PluginPress<S, T>,
+    pub input: &'a dyn Fn(&str, bool, &str) -> Option<El>,
+    pub child: &'a dyn Fn(MountToken) -> Option<El>,
+    pub compact: bool,
+    pub width: f32,
+}
+
+impl<S: 'static, T: Clone + Eq + 'static> PluginView<'_, S, T> {
+    pub fn render(mut self) -> Result<El, String> {
+        use heiko_ui_client::plan::{Control, Limits};
+        if self.compact {
+            collapse_rows_for_compact(&mut self.root);
+        }
+        let plan = Plan::new(
+            self.root,
+            Limits {
+                depth: 64,
+                nodes: 8192,
+                bytes: 512 * 1024,
+                children: 512,
+            },
+        )
+        .map_err(|e| format!("invalid plugin plan: {e}"))?;
+        let mut controls = Vec::new();
+        let mut bindings = BTreeMap::new();
+        for control in plan.controls() {
+            if let Control::Enabled {
+                binding,
+                local,
+                revision,
+            } = control
+            {
+                let action =
+                    self.bindings.get(&binding.0).ok_or_else(|| {
+                        format!("missing plugin action {}", binding.0)
+                    })?;
+                if bindings.insert(*binding, local.clone()).is_some() {
+                    return Err(format!(
+                        "duplicate plugin action {}",
+                        binding.0
+                    ));
+                }
+                controls.push((
+                    local.clone(),
+                    action.clone(),
+                    revision.as_deref(),
+                ));
+            }
+        }
+        let owner = self.owner;
+        let mut registry = Registry::default();
+        let mount = registry
+            .mount(owner.clone())
+            .map_err(|e| format!("mounting plugin: {e:?}"))?;
+        registry
+            .paint_at_revision(mount, controls)
+            .map_err(|e| format!("binding plugin controls: {e:?}"))?;
+        let registry = Rc::new(registry);
+        let dispatch = registry.clone();
+        let view = Draw {
+            palette: &Palette::HEIKO,
+            registry: &registry,
+            mount,
+            bindings: &bindings,
+            on_press: Rc::new(move |state, handle, tx| {
+                if let Some(action) = dispatch.resolve(&owner, handle) {
+                    (self.on_press)(state, action, tx);
+                }
+            }),
+            preserve_focus: None,
+            child: self.child,
+            on_virtual_range: None,
+            virtual_scroll: None,
+            compact: self.compact,
+            width: self.width,
+        }
+        .render_with_inputs(&plan, &|key, label| {
+            let (field, secret) = plan.input(key)?;
+            (self.input)(field, secret, label)
+        })?;
+        Ok(view.view)
+    }
+}
+
+fn collapse_rows_for_compact(node: &mut Node) {
+    match node {
+        Node::Styled { content, .. } => collapse_rows_for_compact(content),
+        Node::Row { key, children } => {
+            for child in children.iter_mut() {
+                collapse_rows_for_compact(child);
+            }
+            let key = key.take();
+            let children = std::mem::take(children);
+            *node = Node::Stack { key, children };
+        }
+        Node::Stack { children, .. } => {
+            for child in children.iter_mut() {
+                collapse_rows_for_compact(child);
+            }
+        }
+        Node::Header {
+            header: a,
+            content: b,
+        }
+        | Node::Footer {
+            footer: a,
+            content: b,
+        }
+        | Node::Split {
+            rail: a,
+            content: b,
+            ..
+        } => {
+            collapse_rows_for_compact(a);
+            collapse_rows_for_compact(b);
+        }
+        _ => {}
+    }
 }
 
 pub struct Frame {
