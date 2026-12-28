@@ -319,3 +319,33 @@ t.case("the saved mark only counts notes written during distillation", function(
 	t.equal(#t.ui.find(mark.body, "link"), 1)
 	t.contains(run:tool("memory_zoom", { id = "0" }), "Check the build first.")
 end)
+
+t.case("a burst between turns is refreshed after compression without resending shared notes", function()
+	local stores = { alpha = {} }
+	local spec = {
+		owner = "alpha",
+		store = stores.alpha,
+		stores = stores,
+		app_store = {},
+		settings = { wake_lines = 8 },
+		models = MODELS,
+		infer = function(req) return "Compressed " .. support.compress_range(req) end,
+	}
+	local writer = t.run(spec)
+	writer:tool("memory_note", { text = "Shared preference", scope = "user" })
+	local chat = t.run(spec)
+	t.contains(chat:start({ input = "hello" }).context[1], "Shared preference")
+	for i = 1, 130 do
+		writer:tool("memory_note", { text = "Burst " .. i })
+	end
+	local burst = chat:start({ input = "continue" }).context[1]
+	t.contains(burst, "Burst 130")
+	t.contains(burst, "are merging in the background")
+	t.equal(chat:start({ input = "still merging" }), nil)
+	for _ = 1, 40 do writer:job("memory") end
+	local refresh = chat:start({ input = "catch up" })
+	t.equal(refresh ~= nil, true, "the omitted notes must reach this session")
+	t.contains(refresh.context[1], "Compressed #0-")
+	t.equal(contains(refresh.context[1], "Shared preference"), false)
+	t.equal(chat:start({ input = "caught up" }), nil)
+end)

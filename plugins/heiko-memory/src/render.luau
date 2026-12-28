@@ -105,7 +105,7 @@ end
 -- Renders the Turn-1 `<memory>` wake block from `owner_wake` and `user_wake`
 -- (`scope:wake(budget)` outputs). On cold start (both scopes empty), emits a
 -- brief hint on the first turn and nothing for an empty delta.
-function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean?): string?
+function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean): string?
 	local p_count = if owner_wake ~= nil then owner_wake.count else 0
 	local u_count = if user_wake ~= nil then user_wake.count else 0
 	if p_count == 0 and u_count == 0 then

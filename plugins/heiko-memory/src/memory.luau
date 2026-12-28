@@ -332,21 +332,9 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 	}, nil, nil
 end
 
--- Computes and fetches the age-decayed `wake` cover in 2 SQLite queries
--- (`get("meta")` + `get_many(keys)`), never blocking on unmerged tail blocks.
-function Scope.wake(self: Scope, budget: number): entries.Wake
-	local meta = self:meta()
+-- Load a resolved cover in one read. Unmerged tail blocks use raw notes.
+local function load_cover(self: Scope, meta: Meta, blocks: { tree.Block }, omitted_before: number): entries.Wake
 	local T = meta.count
-	if T == 0 then
-		return {
-			count = 0,
-			omitted_before = 0,
-			pending = 0,
-			items = {},
-			lines = {},
-		}
-	end
-	local blocks, omitted_before = tree.resolved_cover(T, budget, meta.levels)
 	local keys: { string } = {}
 	for _, b in blocks do
 		table.insert(keys, tree.block_key(b[1], b[2]) :: any)
@@ -383,6 +371,44 @@ function Scope.wake(self: Scope, budget: number): entries.Wake
 		omitted_before = omitted_before,
 		pending = tree.pending_count(T, meta.levels),
 		items = items,
+		lines = lines,
+	}
+end
+
+function Scope.wake(self: Scope, budget: number): entries.Wake
+	local meta = self:meta()
+	return load_cover(self, meta, tree.resolved_cover(meta.count, budget, meta.levels))
+end
+
+-- Each scope has its own cursor. While a cover is incomplete, send only
+-- newly appended notes. Replace the partial view once the cover fits.
+export type Cursor = { count: number, incomplete: boolean }
+
+function Scope.advance(self: Scope, budget: number, cursor: Cursor?): (Cursor, entries.WakeView?)
+	if not cursor then
+		local wake = self:wake(budget)
+		return { count = wake.count, incomplete = wake.omitted_before > 0 }, wake
+	end
+	local meta = self:meta()
+	local count = meta.count
+	if cursor.incomplete then
+		local blocks, omitted = tree.resolved_cover(count, budget, meta.levels)
+		if omitted == 0 then
+			return { count = count, incomplete = false }, load_cover(self, meta, blocks, omitted)
+		end
+	end
+	if count == cursor.count then return cursor, nil end
+
+	local lo = math.max(cursor.count, count - budget)
+	local notes = self:entries({ lo = lo, hi = count, limit = budget, reverse = false })
+	local lines = {}
+	for _, note in notes do
+		table.insert(lines, render.format_entry_line(note, self.prefix))
+	end
+	local skipped = lo > cursor.count
+	return { count = count, incomplete = cursor.incomplete or skipped }, {
+		count = count,
+		omitted_before = if skipped then lo else 0,
 		lines = lines,
 	}
 end

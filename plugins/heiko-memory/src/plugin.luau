@@ -17,6 +17,7 @@
 --   `after_tool_result`).
 
 local heiko = require("@heiko")
+local entries = require("./entries")
 local memory = require("./memory")
 local render = require("./render")
 local tree = require("./tree")
@@ -42,15 +43,13 @@ type MemoryEnv = {
 }
 
 type GivenState = {
-	owner_count: number?,
-	user_count: number?,
-	had_omitted: boolean?,
+	owner: memory.Cursor?,
+	user: memory.Cursor,
 	head: string?,
 }
 
 type PluginModel = {
 	log: { ui_notes.MarkEntry }?,
-	effort: string?,
 	own_from: number?,
 	own_head: string?,
 	turn_since: number?,
@@ -66,10 +65,6 @@ type DistillRequest = {
 type StepInput = {
 	call: { [string]: any },
 	result: { [string]: any }?,
-}
-
-type StartPlan = {
-	effort: string?,
 }
 
 type BeforeRequest = {
@@ -96,9 +91,6 @@ type RunEndEvent = {
 	stop: string?,
 	turns: number?,
 }
-
-local entries = require("./entries")
-type DeltaWake = entries.WakeView
 
 local MAX_ROUNDS = 4
 local EDITS: { string } = { "edit", "write" }
@@ -380,33 +372,6 @@ local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string },
 	end
 end
 
--- Renders newly appended lines (`from_id .. count - 1`) for follow-up chat
--- turns so the Turn-1 wake prefix stays cached while post-run additions still
--- reach the next user message.
-local function delta_wake(scope: any, from_id: number, max_lines: number): (DeltaWake?, number)
-	if scope == nil then
-		return nil, 0
-	end
-	local count: number = scope:count()
-	if count <= from_id then
-		return nil, count
-	end
-	local lo = math.max(from_id, count - max_lines)
-	local entries = scope:entries({ lo = lo, hi = count, limit = max_lines, reverse = false })
-	if #entries == 0 then
-		return nil, count
-	end
-	local lines: { string } = {}
-	for _, entry in entries do
-		table.insert(lines, render.format_entry_line(entry, scope.prefix) :: any)
-	end
-	return {
-		count = count,
-		omitted_before = if lo > from_id then lo else 0,
-		lines = lines,
-	}, count
-end
-
 local plugin = heiko.plugin({
 	uses = {
 		store = true,
@@ -546,72 +511,27 @@ local plugin = heiko.plugin({
 		},
 	},
 
-	start = function(plan: StartPlan, state: PluginModel, env: MemoryEnv): any?
+	start = function(_: any, state: PluginModel, env: MemoryEnv): any?
 		local scopes = memory.scopes(env)
-		state.effort = plan.effort
 		state.own_from = nil
 		state.turn_since = now_ms(env)
 
-		local p_budget: number = ui_settings.wake_lines(env.settings)
-		local u_budget: number = ui_settings.user_wake_lines(env.settings)
-
 		local given = state.given
-		if given ~= nil then
-			if given.had_omitted then
-				local p_wake = if scopes.owner ~= nil then scopes.owner:wake(p_budget) else nil
-				local u_wake = scopes.user:wake(u_budget)
-				local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
-				local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
-				local still_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
-					or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
-				if not still_omitted then
-					state.notes = if scopes.owner ~= nil then p_count else u_count
-					given.owner_count = p_count
-					given.user_count = u_count
-					given.had_omitted = false
-					state.given = given
-					local ctx = render.start_context(p_wake, u_wake, false)
-					if ctx == nil then
-						return nil
-					end
-					return heiko.start({ context = { ctx } })
-				end
-			end
-			local p_delta, p_count = delta_wake(scopes.owner, given.owner_count or 0, p_budget)
-			local u_delta, u_count = delta_wake(scopes.user, given.user_count or 0, u_budget)
-			state.notes = if scopes.owner ~= nil then p_count else u_count
-			given.owner_count = p_count
-			given.user_count = u_count
-			state.given = given
-			local ctx = render.start_context(p_delta, u_delta, true)
-			if ctx == nil then
-				return nil
-			end
-			return heiko.start({ context = { ctx } })
+		local owner: memory.Cursor? = nil
+		local owner_wake: entries.WakeView? = nil
+		if scopes.owner then
+			owner, owner_wake = scopes.owner:advance(ui_settings.wake_lines(env.settings), if given then given.owner else nil)
 		end
+		local user, user_wake = scopes.user:advance(ui_settings.user_wake_lines(env.settings), if given then given.user else nil)
+		state.given = { owner = owner, user = user, head = if given then given.head else nil }
+		state.notes = if owner then owner.count else user.count
 
-		local p_wake = if scopes.owner ~= nil then scopes.owner:wake(p_budget) else nil
-		local u_wake = scopes.user:wake(u_budget)
-		local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
-		local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
-		local had_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
-			or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
-		state.notes = if scopes.owner ~= nil then p_count else u_count
-
-		local ctx = render.start_context(p_wake, u_wake, false)
-		if ctx == nil then
-			return nil
-		end
-		state.given = {
-			owner_count = p_count,
-			user_count = u_count,
-			had_omitted = had_omitted,
-		}
-		local total = p_count + u_count
-		if total > 0 then
+		local total = user.count + (if owner then owner.count else 0)
+		if not given and total > 0 then
 			log(state, { kind = "recalled", memories = total })
 		end
-		return heiko.start({ context = { ctx } })
+		local ctx = render.start_context(owner_wake, user_wake, given ~= nil)
+		return if ctx then heiko.start({ context = { ctx } }) else nil
 	end,
 
 	before_request = function(request: BeforeRequest, model: PluginModel): nil
