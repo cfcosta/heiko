@@ -48,8 +48,8 @@ impl ClientSurfaceHost for ArtifactsHost {
     fn route(&self) -> SurfaceRoute {
         SurfaceRoute::Run(self.run.id.clone())
     }
-    fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
-        (run_id == &self.run.id).then(|| self.run.clone())
+    fn selected_run(&self) -> Option<SurfaceRun> {
+        Some(self.run.clone())
     }
     fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
         false
@@ -62,7 +62,6 @@ impl ClientSurfaceHost for ArtifactsHost {
     }
     fn step_contribution(
         &self,
-        _run_id: &RunId,
         _call_id: &str,
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
@@ -73,7 +72,7 @@ impl ClientSurfaceHost for ArtifactsHost {
     fn project_row(&self, _project_id: &str) -> Option<Project> {
         None
     }
-    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+    fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
         Vec::new()
     }
     fn connection(&self) -> SurfaceConnection {
@@ -113,9 +112,7 @@ fn only_a_successful_result_with_a_diff_mounts_a_diff_slot() {
     let host = ArtifactsHost {
         run: SurfaceRun {
             id: RunId("run-1".into()),
-            project: "proj".into(),
             is_live: true,
-            title: "t".into(),
             checkout: None,
             tool_cards: vec![
                 make_card("c-ok", Some(json!({ "diff": diff })), false),
@@ -162,9 +159,7 @@ fn artifact_grant_fold_reloads_and_surface_projects_bounded_metadata() {
     let host = ArtifactsHost {
         run: SurfaceRun {
             id: RunId("run-1".into()),
-            project: "proj".into(),
             is_live: true,
-            title: "t".into(),
             checkout: None,
             tool_cards: Vec::new(),
             plugin_states: BTreeMap::from([(

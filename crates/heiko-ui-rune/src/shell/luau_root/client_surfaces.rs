@@ -65,11 +65,8 @@ fn convert_route(route: &Route) -> SurfaceRoute {
     }
 }
 
-fn build_surface_run(
-    workspace: &HeadlessWorkspace,
-    run_id: &RunId,
-) -> Option<SurfaceRun> {
-    let run = workspace.synced.runs.iter().find(|r| r.id == *run_id)?;
+fn build_surface_run(workspace: &HeadlessWorkspace) -> Option<SurfaceRun> {
+    let run = workspace.selected_client_run().run()?;
     let tool_cards = run
         .items
         .iter()
@@ -80,9 +77,7 @@ fn build_surface_run(
         .collect();
     Some(SurfaceRun {
         id: run.id.clone(),
-        project: run.project.to_string(),
         is_live: run.status.is_live(),
-        title: run.title.clone(),
         checkout: run
             .checkout
             .as_ref()
@@ -119,8 +114,8 @@ impl ClientSurfaceHost for RuneShellState {
         self.with_workspace(|ws| convert_route(ws.route()))
     }
 
-    fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
-        self.with_workspace(|ws| build_surface_run(ws, run_id))
+    fn selected_run(&self) -> Option<SurfaceRun> {
+        self.with_workspace(build_surface_run)
     }
 
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool {
@@ -139,9 +134,9 @@ impl ClientSurfaceHost for RuneShellState {
         self.with_workspace(|ws| merged_plugin_ui(self, ws, plugin))
     }
 
-    fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step> {
+    fn step_contribution(&self, call_id: &str) -> Option<Step> {
         let at = self.with_workspace(|ws| {
-            let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
+            let run = ws.selected_client_run().run()?;
             let card = run.items.iter().find_map(|item| match item {
                 Item::Tool(c) if c.call_id == call_id => Some(c),
                 _ => None,
@@ -176,19 +171,16 @@ impl ClientSurfaceHost for RuneShellState {
         })
     }
 
-    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+    fn active_runs(&self, plugin: &str) -> Vec<SurfaceRunSummary> {
         self.with_workspace(|ws| {
-            let active = ws.project;
             ws.synced
                 .runs
                 .iter()
+                .filter(|r| ws.run_in_active_project(r))
                 .map(|run| SurfaceRunSummary {
                     id: run.id.clone(),
-                    project: run.project.to_string(),
                     is_live: run.status.is_live(),
-                    title: run.title.clone(),
-                    in_active_project: active == run.project,
-                    plugin_states: run.plugin_states.clone(),
+                    state: run.plugin_states.get(plugin).cloned(),
                 })
                 .collect()
         })
@@ -226,12 +218,6 @@ impl ClientSurfaceHost for RuneShellState {
         !self.phone_preview
             && !cfg!(any(target_os = "android", target_os = "ios"))
             && self.remote_connection().is_none()
-    }
-
-    fn selected_run_id(&self) -> Option<RunId> {
-        self.with_workspace(|ws| {
-            ws.selected_client_run().run().map(|r| r.id.clone())
-        })
     }
 }
 
@@ -416,4 +402,42 @@ pub(crate) fn notify_plugin_action_finished(
         error: error.map(str::to_owned),
     };
     registry().notify_plugin_action_finished(&event, state);
+}
+
+#[cfg(test)]
+#[test]
+fn native_surfaces_only_see_the_selected_owners_sessions() {
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    use heiko_ui_state::view::RunView;
+    let peer = AgentId::allocate().scope();
+    let mut state = RuneShellState::new_workspace(1280.);
+    let id = RunId("mine".into());
+    state.update_workspace(|ws| {
+        for (name, owner) in [("mine", OwnerId::Personal), ("other", peer)] {
+            let mut run = RunView::new(RunId(name.into()), name, "coder", "m");
+            run.project = owner;
+            run.plugin_states.insert(
+                "test".into(),
+                PluginValue::from_json(serde_json::json!(name)),
+            );
+            ws.synced.runs.push(run);
+        }
+        ((), Vec::new())
+    });
+    state.navigate_workspace(Route::Run(id.clone()));
+    assert_eq!(state.active_run().unwrap().id, id);
+    // Force a stale route while the active owner changes.
+    state.update_workspace(|ws| {
+        ws.project = peer;
+        ((), Vec::new())
+    });
+    assert!(state.selected_run().is_none());
+    let rows = state.active_runs("test");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(&*rows[0].id.0, "other");
+    assert_eq!(
+        rows[0].state.as_ref().unwrap().json(),
+        &serde_json::json!("other")
+    );
+    assert!(state.active_runs("unknown")[0].state.is_none());
 }

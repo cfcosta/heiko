@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use hegel::generators::{self as gs, Generator as _};
 use heiko_agent::tool::RunId;
 use heiko_direnv::{
-    NAME,
     Record,
     ui::{State, client_surface::DirenvContributionsSurface},
 };
@@ -83,7 +82,7 @@ impl ClientSurfaceHost for InboxHost {
     fn route(&self) -> SurfaceRoute {
         SurfaceRoute::Other
     }
-    fn run(&self, _run_id: &RunId) -> Option<SurfaceRun> {
+    fn selected_run(&self) -> Option<SurfaceRun> {
         None
     }
     fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
@@ -97,7 +96,6 @@ impl ClientSurfaceHost for InboxHost {
     }
     fn step_contribution(
         &self,
-        _run_id: &RunId,
         _call_id: &str,
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
@@ -108,7 +106,7 @@ impl ClientSurfaceHost for InboxHost {
     fn project_row(&self, project_id: &str) -> Option<Project> {
         Some(Project::new(project_id.parse().ok()?, project_id))
     }
-    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+    fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
         self.runs.clone()
     }
     fn connection(&self) -> SurfaceConnection {
@@ -121,16 +119,11 @@ fn inbox_of(project: &str, looks: &[Look]) -> Vec<Value> {
     let runs = looks
         .iter()
         .enumerate()
+        .filter(|(run, _)| RUNS[*run].1 == project)
         .map(|(run, look)| SurfaceRunSummary {
             id: RunId(RUNS[run].0.into()),
-            project: RUNS[run].1.to_owned(),
             is_live: look.live,
-            title: RUNS[run].0.to_owned(),
-            in_active_project: RUNS[run].1 == project,
-            plugin_states: BTreeMap::from([(
-                NAME.to_owned(),
-                PluginValue::typed(state(run, look)),
-            )]),
+            state: Some(PluginValue::typed(state(run, look))),
         })
         .collect();
     let host = InboxHost {

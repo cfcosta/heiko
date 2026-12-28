@@ -731,7 +731,7 @@ impl ClientSurface for McpContributionsSurface {
         if host.plugin_scope_denied(MCP_PLUGIN) {
             return None;
         }
-        let run = host.selected_run_id().and_then(|id| host.run(&id));
+        let run = host.selected_run();
         let eff = host.plugin_data::<Servers>(MCP_PLUGIN);
         let sidebar =
             json!({"label":"MCP servers","target_page":MCP_SERVERS_PAGE});

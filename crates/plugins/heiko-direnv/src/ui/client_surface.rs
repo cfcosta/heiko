@@ -30,8 +30,8 @@ use crate::{Act, Data, NAME, Record, Review, Settings};
 
 const ACTIVE: &str = "active_review";
 
-fn record(states: &BTreeMap<String, PluginValue>) -> Option<Record> {
-    states.get(NAME)?.try_decode::<State>().ok()?.now
+fn record(state: Option<&PluginValue>) -> Option<Record> {
+    state?.try_decode::<State>().ok()?.now
 }
 
 fn emit(host: &mut dyn ClientActionHost, act: Act) {
@@ -188,8 +188,8 @@ impl Question {
 /// preview there, otherwise keep the earliest waiting run in the inbox.
 fn questions(host: &dyn ClientSurfaceHost) -> BTreeMap<RepoId, Question> {
     let mut rows = BTreeMap::new();
-    let mut runs = host.synced_runs();
-    runs.retain(|run| run.is_live && run.in_active_project);
+    let mut runs = host.active_runs(NAME);
+    runs.retain(|run| run.is_live);
     let route = host.route();
     runs.sort_by_key(|run| {
         (
@@ -199,7 +199,7 @@ fn questions(host: &dyn ClientSurfaceHost) -> BTreeMap<RepoId, Question> {
     });
     let data = host.plugin_data::<Data>(NAME).unwrap_or_default();
     for run in runs {
-        if let Some(Record::Asked { repo, envrc }) = record(&run.plugin_states)
+        if let Some(Record::Asked { repo, envrc }) = record(run.state.as_ref())
         {
             rows.entry(repo.clone()).or_insert_with(|| Question {
                 label: data
@@ -229,10 +229,9 @@ impl ClientSurface for DirenvContributionsSurface {
         let mut banner = json!({"kind":"none"});
         let pending = questions(host);
         let mut composer = None;
-        if let SurfaceRoute::Run(id) = host.route()
-            && let Some(run) = host.run(&id)
-        {
-            match record(&run.plugin_states) {
+        if let Some(run) = host.active_run() {
+            let id = run.id;
+            match record(run.plugin_states.get(NAME)) {
                 Some(Record::Loading { since }) if run.is_live => {
                     banner = json!({
                         "kind":"loading","run_id":&*id.0,"since_ms":since,
@@ -286,18 +285,17 @@ impl ClientSurface for DirenvContributionsSurface {
     ) -> bool {
         match kind {
             "direnv_contributions_reload" => {
-                if let SurfaceRoute::Run(active) = host.route()
-                    && str_field(payload, "run_id") == Some(&*active.0)
-                    && let Some(run) = host.run(&active)
+                if let Some(run) = host.active_run()
+                    && str_field(payload, "run_id") == Some(&*run.id.0)
                     && matches!(
-                        record(&run.plugin_states),
+                        record(run.plugin_states.get(NAME)),
                         Some(Record::Failed { .. })
                     )
                 {
                     emit(
                         host,
                         Act::Reload {
-                            run: active.0.to_string(),
+                            run: run.id.0.to_string(),
                         },
                     );
                 }
@@ -354,7 +352,7 @@ mod tests {
         fn route(&self) -> SurfaceRoute {
             self.route.clone()
         }
-        fn run(&self, _run_id: &RunId) -> Option<SurfaceRun> {
+        fn selected_run(&self) -> Option<SurfaceRun> {
             None
         }
         fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
@@ -370,7 +368,6 @@ mod tests {
         }
         fn step_contribution(
             &self,
-            _run_id: &RunId,
             _call_id: &str,
         ) -> Option<heiko_ui_plugin::step::Step> {
             None
@@ -384,7 +381,7 @@ mod tests {
         fn catalog_plugin_data(&self, _: &str) -> Option<PluginValue> {
             self.data.clone()
         }
-        fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+        fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
             self.runs.clone()
         }
         fn connection(&self) -> SurfaceConnection {
@@ -493,16 +490,13 @@ mod tests {
     fn direnv_contributions_mounts_review_prompt_directly_without_extra_click()
     {
         let run_id = RunId("run-1".into());
-        let plugin_states = BTreeMap::from([(
-            NAME.to_owned(),
-            PluginValue::from_json(json!({
-                "now": serde_json::to_value(Record::Asked {
-                    repo: RepoId("heiko-agent".to_owned()),
-                    envrc: "use flake\n".to_owned(),
-                })
-                .expect("serialize Record::Asked")
-            })),
-        )]);
+        let state = PluginValue::from_json(json!({
+            "now": serde_json::to_value(Record::Asked {
+                repo: RepoId("heiko-agent".to_owned()),
+                envrc: "use flake\n".to_owned(),
+            })
+            .expect("serialize Record::Asked")
+        }));
         let mut host = FakeHost {
             route: SurfaceRoute::Other,
             data: None,
@@ -510,11 +504,8 @@ mod tests {
             active_project: Some("proj-alpha".to_owned()),
             runs: vec![SurfaceRunSummary {
                 id: run_id,
-                title: "test-run".to_owned(),
-                project: "proj-alpha".to_owned(),
-                in_active_project: true,
                 is_live: true,
-                plugin_states,
+                state: Some(state),
             }],
             local_ui: BTreeMap::new(),
             emitted: Vec::new(),

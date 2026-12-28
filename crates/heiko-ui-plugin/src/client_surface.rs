@@ -177,46 +177,22 @@ pub enum SurfaceRoute {
 #[derive(Clone, Debug)]
 pub struct SurfaceRun {
     pub id: RunId,
-    pub project: String,
     pub is_live: bool,
-    pub title: String,
     /// Resolved by the host, or absent for a private directory.
     pub checkout: Option<String>,
     pub tool_cards: Vec<ToolCard>,
     pub plugin_states: BTreeMap<String, PluginValue>,
 }
 
-/// Minimal synced run summary for project-scoped surfaces.
+/// One plugin state from a session belonging to the active owner.
 #[derive(Clone, Debug)]
 pub struct SurfaceRunSummary {
     pub id: RunId,
-    pub project: String,
     pub is_live: bool,
-    pub title: String,
-    pub in_active_project: bool,
-    pub plugin_states: BTreeMap<String, PluginValue>,
+    pub state: Option<PluginValue>,
 }
 
 impl SurfaceRun {
-    /// Reads this run's typed plugin state for `plugin`, defaulting when absent.
-    pub fn plugin_state<T>(&self, plugin: &str) -> T
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.plugin_states
-            .get(plugin)
-            .map(|pv| pv.get::<T>().clone())
-            .unwrap_or_default()
-    }
-}
-
-impl SurfaceRunSummary {
     /// Reads this run's typed plugin state for `plugin`, defaulting when absent.
     pub fn plugin_state<T>(&self, plugin: &str) -> T
     where
@@ -256,24 +232,25 @@ pub struct PluginActionFinished {
 /// Read-only host context provided to [`ClientSurface::capture`].
 pub trait ClientSurfaceHost {
     fn route(&self) -> SurfaceRoute;
-    fn run(&self, run_id: &RunId) -> Option<SurfaceRun>;
+    /// The selected session, including its pull request view.
+    fn selected_run(&self) -> Option<SurfaceRun>;
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool;
     fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value>;
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
-    fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step>;
+    fn step_contribution(&self, call_id: &str) -> Option<Step>;
     fn active_project_id(&self) -> Option<String>;
     fn project_row(&self, project_id: &str) -> Option<Project>;
-    fn synced_runs(&self) -> Vec<SurfaceRunSummary>;
+    fn active_runs(&self, plugin: &str) -> Vec<SurfaceRunSummary>;
     fn connection(&self) -> SurfaceConnection;
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
         let _ = plugin;
         false
     }
     fn active_run(&self) -> Option<SurfaceRun> {
-        let SurfaceRoute::Run(run_id) = self.route() else {
+        let SurfaceRoute::Run(_) = self.route() else {
             return None;
         };
-        self.run(&run_id)
+        self.selected_run()
     }
 
     fn local_ui_bool(&self, namespace: &str, key: &str) -> bool {
@@ -310,9 +287,6 @@ pub trait ClientSurfaceHost {
     }
     fn manage_available(&self) -> bool {
         false
-    }
-    fn selected_run_id(&self) -> Option<RunId> {
-        None
     }
 }
 
@@ -724,9 +698,7 @@ mod tests {
 
         let run = SurfaceRun {
             id: RunId("run-prop".into()),
-            project: String::new(),
             is_live: true,
-            title: "Prop run".into(),
             checkout: None,
             tool_cards: entries
                 .iter()

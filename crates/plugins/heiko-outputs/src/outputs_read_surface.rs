@@ -244,13 +244,10 @@ pub(crate) fn collect_active_outputs(
     {
         ingest(list, None);
     }
-    for run in host.synced_runs() {
-        if !run.in_active_project {
-            continue;
-        }
+    for run in host.active_runs(PLUGIN) {
         if let Some(list) = run
-            .plugin_states
-            .get(PLUGIN)
+            .state
+            .as_ref()
             .and_then(|st| array_field(st.json(), "outputs"))
         {
             ingest(list, Some(run.id.0.as_ref()));
@@ -366,7 +363,7 @@ fn can_open_run(view: &View, host: &dyn ClientSurfaceHost, run: &str) -> bool {
     matches!(view.phase, Phase::Ready | Phase::Cached)
         && host.active_project_id().as_deref() == Some(view.project.as_str())
         && host
-            .synced_runs()
+            .active_runs(PLUGIN)
             .iter()
             .any(|candidate| candidate.id.0.as_ref() == run)
 }

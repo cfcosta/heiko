@@ -509,8 +509,7 @@ fn project_card(
         return out;
     }
 
-    let (step, step_kind) = match host.step_contribution(&run.id, &card.call_id)
-    {
+    let (step, step_kind) = match host.step_contribution(&card.call_id) {
         Some(step) => {
             let kind = step.kind;
             (step, kind)
