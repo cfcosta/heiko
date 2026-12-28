@@ -14,6 +14,7 @@ host = [
   "dep:futures-util",
   "dep:heiko-ai",
   "dep:heiko-decide",
+  "dep:schemars",
   "dep:statig",
   "dep:tempfile",
   "dep:tokio",
@@ -32,6 +33,7 @@ heiko-ai = { workspace = true, optional = true }
 heiko-decide = { path = "../heiko-decide", default-features = false, optional = true }
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 statig = { workspace = true, optional = true }

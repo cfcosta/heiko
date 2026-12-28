@@ -3427,6 +3427,7 @@ dependencies = [
  "heiko-luau",
  "heiko-ui-data",
  "heiko-ui-plugin",
+ "schemars",
  "serde",
  "serde_json",
  "statig",

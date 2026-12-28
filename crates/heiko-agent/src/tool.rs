@@ -505,6 +505,31 @@ pub trait TypedTool: Send + Sync + 'static {
     type Args: DeserializeOwned + JsonSchema + Send;
     const NAME: &'static str;
     const DESCRIPTION: &'static str;
+
+    fn execution_mode(&self) -> ExecutionMode {
+        ExecutionMode::Parallel
+    }
+
+    fn exposure(&self) -> Exposure {
+        Exposure::Direct
+    }
+
+    /// The JSON schema of [`ToolOutput::structured`], if the tool fills
+    /// it. Computed once when wrapped by [`typed`].
+    fn output_schema(&self) -> Option<Value> {
+        None
+    }
+
+    /// Repairs raw arguments before validation, for common model mistakes.
+    fn prepare_arguments(&self, raw: Value) -> Value {
+        raw
+    }
+
+    /// The file a call with `args` changes, when it changes one.
+    fn mutates(&self, _args: &Value) -> Option<std::path::PathBuf> {
+        None
+    }
+
     async fn call(
         &self,
         args: Self::Args,
@@ -516,6 +541,25 @@ pub trait TypedTool: Send + Sync + 'static {
 pub struct TypedAdapter<T: TypedTool> {
     tool: T,
     parameters: Value,
+    output_schema: Option<Value>,
+    execution_mode: ExecutionMode,
+    exposure: Exposure,
+}
+
+impl<T: TypedTool> TypedAdapter<T> {
+    /// Overrides the adapter's [`ExecutionMode`].
+    #[must_use]
+    pub fn with_execution_mode(mut self, mode: ExecutionMode) -> Self {
+        self.execution_mode = mode;
+        self
+    }
+
+    /// Overrides the adapter's [`Exposure`].
+    #[must_use]
+    pub fn with_exposure(mut self, exposure: Exposure) -> Self {
+        self.exposure = exposure;
+        self
+    }
 }
 
 /// Turns a [`TypedTool`] into an [`AgentTool`], with its argument schema
@@ -523,7 +567,16 @@ pub struct TypedAdapter<T: TypedTool> {
 pub fn typed<T: TypedTool>(tool: T) -> TypedAdapter<T> {
     let parameters = serde_json::to_value(schemars::schema_for!(T::Args))
         .expect("a generated schema is valid JSON");
-    TypedAdapter { tool, parameters }
+    let output_schema = tool.output_schema();
+    let execution_mode = tool.execution_mode();
+    let exposure = tool.exposure();
+    TypedAdapter {
+        tool,
+        parameters,
+        output_schema,
+        execution_mode,
+        exposure,
+    }
 }
 
 #[async_trait]
@@ -538,6 +591,26 @@ impl<T: TypedTool> AgentTool for TypedAdapter<T> {
 
     fn parameters(&self) -> &Value {
         &self.parameters
+    }
+
+    fn execution_mode(&self) -> ExecutionMode {
+        self.execution_mode
+    }
+
+    fn exposure(&self) -> Exposure {
+        self.exposure
+    }
+
+    fn output_schema(&self) -> Option<&Value> {
+        self.output_schema.as_ref()
+    }
+
+    fn prepare_arguments(&self, raw: Value) -> Value {
+        self.tool.prepare_arguments(raw)
+    }
+
+    fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
+        self.tool.mutates(args)
     }
 
     async fn call(

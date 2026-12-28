@@ -1,9 +1,6 @@
 //! High-level `chrome-cdp`-parity browser operations over [`crate::backend::CdpClient`].
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -53,11 +50,6 @@ impl RefStore {
             .clear();
     }
 }
-
-/// Maximum number of lines emitted by [`format_ax_tree`] before truncating.
-const MAX_AX_LINES: usize = 500;
-/// Maximum byte length emitted by [`format_ax_tree`] before truncating.
-const MAX_AX_BYTES: usize = 32 * 1024;
 
 /// Result of navigating a browser target via [`nav`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,108 +632,13 @@ pub async fn raw(
 
 /// Formats CDP `Accessibility.getFullAXTree` JSON into a compact indented tree.
 pub fn format_ax_tree(raw: &Value) -> String {
-    let Some(nodes) = raw.get("nodes").and_then(Value::as_array) else {
-        return String::new();
-    };
-    if nodes.is_empty() {
-        return String::new();
-    }
-
-    let mut by_id: HashMap<&str, &Value> = HashMap::with_capacity(nodes.len());
-    let mut referenced: HashSet<&str> = HashSet::with_capacity(nodes.len());
-
-    for node in nodes {
-        if let Some(id) = node.get("nodeId").and_then(Value::as_str) {
-            by_id.insert(id, node);
-        }
-        if let Some(children) = node.get("childIds").and_then(Value::as_array) {
-            for child in children {
-                if let Some(cid) = child.as_str() {
-                    referenced.insert(cid);
-                }
-            }
-        }
-    }
-
-    let mut roots: Vec<&str> = nodes
-        .iter()
-        .filter_map(|n| n.get("nodeId").and_then(Value::as_str))
-        .filter(|id| !referenced.contains(id))
-        .collect();
-    if roots.is_empty()
-        && let Some(first_id) = nodes[0].get("nodeId").and_then(Value::as_str)
-    {
-        roots.push(first_id);
-    }
-
-    let mut out = String::new();
-    let mut lines = 0usize;
-    let mut visited: HashSet<&str> = HashSet::with_capacity(nodes.len());
-    let mut truncated = false;
-
-    for root in roots {
-        walk_ax_node(
-            root,
-            0,
-            &by_id,
-            &mut visited,
-            &mut out,
-            &mut lines,
-            &mut truncated,
-        );
-        if truncated {
-            break;
-        }
-    }
-
-    if truncated {
-        out.push_str("... (truncated)\n");
-    }
-
-    out.trim_end().to_owned()
+    crate::cdp::ax::format_ax_tree(raw)
 }
 
 /// Formats resource timing entries from [`net`] into a concise line-per-entry
 /// summary.
 pub fn format_net_entries(raw: &Value) -> String {
-    let Some(entries) = raw.as_array() else {
-        return String::new();
-    };
-    if entries.is_empty() {
-        return "No network resource entries recorded.".to_owned();
-    }
-
-    let mut lines = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("<unknown>");
-        let kind = entry
-            .get("initiatorType")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("other");
-        let status = entry
-            .get("responseStatus")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let duration =
-            entry.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-        let size = entry
-            .get("transferSize")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let status_part = if status > 0 {
-            format!(" {status}")
-        } else {
-            String::new()
-        };
-        lines.push(format!(
-            "[{kind}]{status_part} {duration:.1}ms {size}B {name}"
-        ));
-    }
-    lines.join("\n")
+    crate::cdp::net::format_net_entries(raw)
 }
 
 async fn attach_resolved(
@@ -845,125 +742,6 @@ async fn eval_in_session(
         return Ok(desc.clone());
     }
     Ok(Value::Null)
-}
-
-fn walk_ax_node<'a>(
-    node_id: &'a str,
-    depth: usize,
-    by_id: &HashMap<&'a str, &'a Value>,
-    visited: &mut HashSet<&'a str>,
-    out: &mut String,
-    lines: &mut usize,
-    truncated: &mut bool,
-) {
-    if *truncated || !visited.insert(node_id) {
-        return;
-    }
-    let Some(node) = by_id.get(node_id).copied() else {
-        return;
-    };
-
-    let ignored = node
-        .get("ignored")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let role = ax_str(node.get("role")).unwrap_or("");
-    let name = ax_str(node.get("name")).unwrap_or("").trim();
-    let value = ax_str(node.get("value")).unwrap_or("").trim();
-
-    let is_noise_role = matches!(
-        role,
-        "" | "none" | "generic" | "GenericContainer" | "InlineTextBox"
-    ) || (role == "StaticText" && name.is_empty());
-
-    let next_depth = if !ignored && !is_noise_role {
-        if *lines >= MAX_AX_LINES || out.len() >= MAX_AX_BYTES {
-            *truncated = true;
-            return;
-        }
-        for _ in 0..depth {
-            out.push_str("  ");
-        }
-        out.push_str(role);
-        if !name.is_empty() {
-            out.push_str(" \"");
-            out.push_str(&collapse_ws(name));
-            out.push('"');
-        }
-        if !value.is_empty() {
-            out.push_str(" value=\"");
-            out.push_str(&collapse_ws(value));
-            out.push('"');
-        }
-        append_ax_properties(node, out);
-        out.push('\n');
-        *lines += 1;
-        depth + 1
-    } else {
-        depth
-    };
-
-    if let Some(children) = node.get("childIds").and_then(Value::as_array) {
-        for child in children {
-            if let Some(cid) = child.as_str() {
-                walk_ax_node(
-                    cid, next_depth, by_id, visited, out, lines, truncated,
-                );
-                if *truncated {
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn ax_str(field: Option<&Value>) -> Option<&str> {
-    field?.get("value")?.as_str()
-}
-
-fn append_ax_properties(node: &Value, out: &mut String) {
-    let Some(props) = node.get("properties").and_then(Value::as_array) else {
-        return;
-    };
-    for prop in props {
-        let Some(key) = prop.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(val) = prop.pointer("/value/value") else {
-            continue;
-        };
-        match key {
-            "disabled" | "focused" | "selected" | "required" | "readonly" => {
-                if val.as_bool() == Some(true) {
-                    out.push(' ');
-                    out.push_str(key);
-                }
-            }
-            "checked" | "expanded" => match val {
-                Value::Bool(true) => {
-                    out.push(' ');
-                    out.push_str(key);
-                }
-                Value::String(s) if s != "false" && !s.is_empty() => {
-                    out.push(' ');
-                    out.push_str(key);
-                    out.push('=');
-                    out.push_str(s);
-                }
-                _ => {}
-            },
-            "level" => {
-                if let Some(n) = val.as_u64() {
-                    out.push_str(&format!(" level={n}"));
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn short_id(id: &str) -> &str {

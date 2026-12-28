@@ -12,10 +12,14 @@ use heiko_agent::tool::{
     ToolError,
     ToolOutput,
     ToolSource,
+    TypedTool,
+    typed,
 };
 use heiko_ai::message::{ImageContent, InputBlock};
 use heiko_decide::Decider;
-use serde_json::{Value, json};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::{
@@ -174,131 +178,170 @@ pub fn build_tools_with_decider(
     decider: Option<Arc<dyn Decider>>,
 ) -> Vec<Arc<dyn AgentTool>> {
     let mut tools: Vec<Arc<dyn AgentTool>> = vec![
-        Arc::new(BrowserListTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserOpenTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserCloseTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserNavTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserSnapTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserShotTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserClickTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserClickXyTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserTypeTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserEvalTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserHtmlTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserNetTool::new(Arc::clone(&browser))),
-        Arc::new(BrowserRawTool::new(Arc::clone(&browser))),
+        browser_tool(BrowserListTool(Arc::clone(&browser))),
+        browser_tool(BrowserOpenTool(Arc::clone(&browser))),
+        browser_tool(BrowserCloseTool(Arc::clone(&browser))),
+        browser_tool(BrowserNavTool(Arc::clone(&browser))),
+        browser_tool(BrowserSnapTool(Arc::clone(&browser))),
+        browser_tool(BrowserShotTool(Arc::clone(&browser))),
+        browser_tool(BrowserClickTool(Arc::clone(&browser))),
+        browser_tool(BrowserClickXyTool(Arc::clone(&browser))),
+        browser_tool(BrowserTypeTool(Arc::clone(&browser))),
+        browser_tool(BrowserEvalTool(Arc::clone(&browser))),
+        browser_tool(BrowserHtmlTool(Arc::clone(&browser))),
+        browser_tool(BrowserNetTool(Arc::clone(&browser))),
+        browser_tool(BrowserRawTool(Arc::clone(&browser))),
     ];
     if let Some(decider) = decider {
-        tools.push(Arc::new(BrowserFindTool::new(
+        tools.push(browser_tool(BrowserFindTool(
             Arc::clone(&browser),
             Arc::clone(&decider),
         )));
-        tools.push(Arc::new(BrowserActTool::new(
+        tools.push(browser_tool(BrowserActTool(
             Arc::clone(&browser),
             Arc::clone(&decider),
         )));
-        tools.push(Arc::new(BrowserVerifyTool::new(browser, decider)));
+        tools.push(browser_tool(BrowserVerifyTool(browser, decider)));
     }
     tools
 }
 
-fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(Value::as_str)
-}
-
-fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
-    opt_str(args, key).filter(|s| !s.is_empty()).ok_or_else(|| {
-        ToolError::from(format!("missing required string `{key}`"))
-    })
-}
-
-fn req_f64(args: &Value, key: &str) -> Result<f64, ToolError> {
-    args.get(key)
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite())
-        .ok_or_else(|| {
-            ToolError::from(format!("missing required number `{key}`"))
-        })
+fn browser_tool<T: TypedTool>(tool: T) -> Arc<dyn AgentTool> {
+    Arc::new(
+        typed(tool)
+            .with_execution_mode(ExecutionMode::Sequential)
+            .with_exposure(Exposure::Nested),
+    )
 }
 
 fn tool_err(err: anyhow::Error) -> ToolError {
     ToolError::from(format!("{err:#}"))
 }
 
-// ---------------------------------------------------------------------------
-// 1. browser_list
-// ---------------------------------------------------------------------------
-
-struct BrowserListTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+fn json_output(value: &impl Serialize) -> Result<ToolOutput, ToolError> {
+    let value = serde_json::to_value(value)
+        .map_err(|err| ToolError::from(err.to_string()))?;
+    Ok(ToolOutput {
+        content: vec![InputBlock::text(value.to_string())],
+        details: None,
+        structured: Some(value),
+    })
 }
 
-impl BrowserListTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "targets": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": { "type": "string" },
-                                "target_type": { "type": "string" },
-                                "title": { "type": "string" },
-                                "url": { "type": "string" }
-                            },
-                            "required": ["id", "target_type", "title", "url"]
-                        }
-                    }
-                },
-                "required": ["targets"]
-            }),
+/// A non-empty string validated during argument deserialization.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+struct NonEmptyString(String);
+
+impl JsonSchema for NonEmptyString {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        String::schema_name()
+    }
+
+    fn json_schema(
+        generator: &mut schemars::SchemaGenerator,
+    ) -> schemars::Schema {
+        String::json_schema(generator)
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
+
+impl TryFrom<String> for NonEmptyString {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            Err("must not be empty")
+        } else {
+            Ok(Self(value))
         }
     }
 }
 
+impl NonEmptyString {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+enum ElementTarget<'a> {
+    Ref(&'a str),
+    Selector(&'a str),
+}
+
+fn resolve_element_target<'a>(
+    ref_id: Option<&'a str>,
+    selector: Option<&'a str>,
+) -> Option<ElementTarget<'a>> {
+    ref_id
+        .filter(|s| !s.trim().is_empty())
+        .map(ElementTarget::Ref)
+        .or_else(|| {
+            selector
+                .filter(|s| !s.trim().is_empty())
+                .map(ElementTarget::Selector)
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Shared argument structs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EmptyArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TargetArgs {
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// 1. browser_list
+// ---------------------------------------------------------------------------
+
+struct BrowserListTool(Arc<LazyBrowser>);
+
 #[async_trait]
-impl AgentTool for BrowserListTool {
-    fn name(&self) -> &str {
-        "browser_list"
-    }
+impl TypedTool for BrowserListTool {
+    type Args = EmptyArgs;
+    const NAME: &'static str = "browser_list";
+    const DESCRIPTION: &'static str =
+        "List open browser tabs/targets (id, target_type, title, url).";
 
-    fn description(&self) -> &str {
-        "List open browser tabs/targets (id, target_type, title, url)."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "target_type": { "type": "string" },
+                            "title": { "type": "string" },
+                            "url": { "type": "string" }
+                        },
+                        "required": ["id", "target_type", "title", "url"]
+                    }
+                }
+            },
+            "required": ["targets"]
+        }))
     }
 
     async fn call(
         &self,
-        _args: Value,
+        _args: EmptyArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let client = self.browser.get().await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
         let targets = ops::list(&*client).await.map_err(tool_err)?;
         let text = if targets.is_empty() {
             "No open browser targets.".to_owned()
@@ -326,75 +369,43 @@ impl AgentTool for BrowserListTool {
 // 2. browser_open
 // ---------------------------------------------------------------------------
 
-struct BrowserOpenTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OpenArgs {
+    /// URL to open (defaults to about:blank).
+    url: Option<String>,
 }
 
-impl BrowserOpenTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "url": {
-                        "type": "string",
-                        "description": "URL to open (defaults to about:blank)."
-                    }
-                },
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "target_id": { "type": "string" },
-                    "url": { "type": "string" }
-                },
-                "required": ["target_id", "url"]
-            }),
-        }
-    }
-}
+struct BrowserOpenTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserOpenTool {
-    fn name(&self) -> &str {
-        "browser_open"
-    }
+impl TypedTool for BrowserOpenTool {
+    type Args = OpenArgs;
+    const NAME: &'static str = "browser_open";
+    const DESCRIPTION: &'static str = "Open a new browser tab at url (defaults to about:blank) and return its target_id.";
 
-    fn description(&self) -> &str {
-        "Open a new browser tab at url (defaults to about:blank) and return its target_id."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "target_id": { "type": "string" },
+                "url": { "type": "string" }
+            },
+            "required": ["target_id", "url"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: OpenArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let url = opt_str(&args, "url");
+        let url = args.url.as_deref();
         let resolved_url = url
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("about:blank");
-        let client = self.browser.get().await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
         let target_id = ops::open(&*client, url).await.map_err(tool_err)?;
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!(
@@ -413,79 +424,41 @@ impl AgentTool for BrowserOpenTool {
 // 3. browser_close
 // ---------------------------------------------------------------------------
 
-struct BrowserCloseTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CloseArgs {
+    /// Target ID prefix to close (defaults to first page target).
+    target: Option<String>,
+    /// When true, close the entire browser connection/process instead of a single tab.
+    browser: Option<bool>,
 }
 
-impl BrowserCloseTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "Target ID prefix to close (defaults to first page target)."
-                    },
-                    "browser": {
-                        "type": "boolean",
-                        "description": "When true, close the entire browser connection/process instead of a single tab."
-                    }
-                },
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "closed_target": { "type": ["string", "null"] },
-                    "browser_closed": { "type": "boolean" }
-                },
-                "required": ["browser_closed"]
-            }),
-        }
-    }
-}
+struct BrowserCloseTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserCloseTool {
-    fn name(&self) -> &str {
-        "browser_close"
-    }
+impl TypedTool for BrowserCloseTool {
+    type Args = CloseArgs;
+    const NAME: &'static str = "browser_close";
+    const DESCRIPTION: &'static str = "Close a browser tab by target prefix (default: first page), or shut down the browser when browser=true.";
 
-    fn description(&self) -> &str {
-        "Close a browser tab by target prefix (default: first page), or shut down the browser when browser=true."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "closed_target": { "type": ["string", "null"] },
+                "browser_closed": { "type": "boolean" }
+            },
+            "required": ["browser_closed"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: CloseArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let close_browser = args
-            .get("browser")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if close_browser {
-            self.browser.close().await.map_err(tool_err)?;
+        if args.browser.unwrap_or(false) {
+            self.0.close().await.map_err(tool_err)?;
             return Ok(ToolOutput {
                 content: vec![InputBlock::text("Closed browser session.")],
                 details: None,
@@ -495,10 +468,10 @@ impl AgentTool for BrowserCloseTool {
                 })),
             });
         }
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let closed_id =
-            ops::close_tab(&*client, target).await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let closed_id = ops::close_tab(&*client, args.target.as_deref())
+            .await
+            .map_err(tool_err)?;
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!(
                 "Closed target {closed_id}"
@@ -516,79 +489,44 @@ impl AgentTool for BrowserCloseTool {
 // 4. browser_nav
 // ---------------------------------------------------------------------------
 
-struct BrowserNavTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NavArgs {
+    /// URL to navigate to.
+    url: NonEmptyString,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserNavTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "url": {
-                        "type": "string",
-                        "description": "URL to navigate to."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["url"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "target_id": { "type": "string" },
-                    "url": { "type": "string" },
-                    "frame_id": { "type": ["string", "null"] }
-                },
-                "required": ["target_id", "url"]
-            }),
-        }
-    }
-}
+struct BrowserNavTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserNavTool {
-    fn name(&self) -> &str {
-        "browser_nav"
-    }
+impl TypedTool for BrowserNavTool {
+    type Args = NavArgs;
+    const NAME: &'static str = "browser_nav";
+    const DESCRIPTION: &'static str = "Navigate a browser tab to url.";
 
-    fn description(&self) -> &str {
-        "Navigate a browser tab to url."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "target_id": { "type": "string" },
+                "url": { "type": "string" },
+                "frame_id": { "type": ["string", "null"] }
+            },
+            "required": ["target_id", "url"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: NavArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let url = req_str(&args, "url")?;
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let res = ops::nav(&*client, target, url).await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let res = ops::nav(&*client, args.target.as_deref(), args.url.as_str())
+            .await
+            .map_err(tool_err)?;
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!(
                 "Navigated {} to {}",
@@ -608,62 +546,27 @@ impl AgentTool for BrowserNavTool {
 // 5. browser_snap
 // ---------------------------------------------------------------------------
 
-struct BrowserSnapTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-}
-
-impl BrowserSnapTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "additionalProperties": false
-            }),
-        }
-    }
-}
+struct BrowserSnapTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserSnapTool {
-    fn name(&self) -> &str {
-        "browser_snap"
-    }
-
-    fn description(&self) -> &str {
-        "Capture a compact, indented accessibility tree snapshot with `[ref=eN]` element IDs for `browser_click`, `browser_type`, and `browser_html`."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
-    }
+impl TypedTool for BrowserSnapTool {
+    type Args = TargetArgs;
+    const NAME: &'static str = "browser_snap";
+    const DESCRIPTION: &'static str = "Capture a compact, indented accessibility tree snapshot with `[ref=eN]` element IDs for `browser_click`, `browser_type`, and `browser_html`.";
 
     async fn call(
         &self,
-        args: Value,
+        args: TargetArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let (_info, snapshot) =
-            ops::snap_indexed(&*client, target, Some(self.browser.refs()))
-                .await
-                .map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let (_info, snapshot) = ops::snap_indexed(
+            &*client,
+            args.target.as_deref(),
+            Some(self.0.refs()),
+        )
+        .await
+        .map_err(tool_err)?;
         Ok(ToolOutput::text(snapshot.tree))
     }
 }
@@ -672,85 +575,50 @@ impl AgentTool for BrowserSnapTool {
 // 6. browser_shot
 // ---------------------------------------------------------------------------
 
-struct BrowserShotTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ShotArgs {
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
+    /// Capture beyond the viewport when true.
+    full_page: Option<bool>,
 }
 
-impl BrowserShotTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    },
-                    "full_page": {
-                        "type": "boolean",
-                        "description": "Capture beyond the viewport when true."
-                    }
-                },
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "png_base64": { "type": "string" },
-                    "mime_type": { "type": "string" },
-                    "width": { "type": "integer" },
-                    "height": { "type": "integer" },
-                    "dpr": { "type": "number" }
-                },
-                "required": ["png_base64", "mime_type", "width", "height", "dpr"]
-            }),
-        }
-    }
-}
+struct BrowserShotTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserShotTool {
-    fn name(&self) -> &str {
-        "browser_shot"
-    }
+impl TypedTool for BrowserShotTool {
+    type Args = ShotArgs;
+    const NAME: &'static str = "browser_shot";
+    const DESCRIPTION: &'static str = "Capture a PNG screenshot of the page and return image data plus viewport width, height, and DPR.";
 
-    fn description(&self) -> &str {
-        "Capture a PNG screenshot of the page and return image data plus viewport width, height, and DPR."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "png_base64": { "type": "string" },
+                "mime_type": { "type": "string" },
+                "width": { "type": "integer" },
+                "height": { "type": "integer" },
+                "dpr": { "type": "number" }
+            },
+            "required": ["png_base64", "mime_type", "width", "height", "dpr"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: ShotArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let target = opt_str(&args, "target");
-        let full_page = args
-            .get("full_page")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let shot = ops::shot(&*client, target, full_page)
-            .await
-            .map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let shot = ops::shot(
+            &*client,
+            args.target.as_deref(),
+            args.full_page.unwrap_or(false),
+        )
+        .await
+        .map_err(tool_err)?;
         let summary = format!(
             "Screenshot captured: {}x{} (dpr={})",
             shot.width, shot.height, shot.dpr
@@ -779,98 +647,69 @@ impl AgentTool for BrowserShotTool {
 // 7. browser_click
 // ---------------------------------------------------------------------------
 
-struct BrowserClickTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ClickArgs {
+    /// AX ref ID from `browser_snap` (e.g. `e5`). Preferred over CSS `selector`.
+    #[serde(rename = "ref")]
+    ref_id: Option<String>,
+    /// CSS selector for the element to scroll into view and click (used when `ref` is omitted).
+    selector: Option<String>,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserClickTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "ref": {
-                        "type": "string",
-                        "description": "AX ref ID from `browser_snap` (e.g. `e5`). Preferred over CSS `selector`."
-                    },
-                    "selector": {
-                        "type": "string",
-                        "description": "CSS selector for the element to scroll into view and click (used when `ref` is omitted)."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "ref": { "type": ["string", "null"] },
-                    "selector": { "type": ["string", "null"] },
-                    "x": { "type": "number" },
-                    "y": { "type": "number" }
-                },
-                "required": ["x", "y"]
-            }),
-        }
-    }
-}
+struct BrowserClickTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserClickTool {
-    fn name(&self) -> &str {
-        "browser_click"
-    }
+impl TypedTool for BrowserClickTool {
+    type Args = ClickArgs;
+    const NAME: &'static str = "browser_click";
+    const DESCRIPTION: &'static str = "Scroll the element identified by `ref` (from `browser_snap`) or CSS `selector` into view and click its center.";
 
-    fn description(&self) -> &str {
-        "Scroll the element identified by `ref` (from `browser_snap`) or CSS `selector` into view and click its center."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "ref": { "type": ["string", "null"] },
+                "selector": { "type": ["string", "null"] },
+                "x": { "type": "number" },
+                "y": { "type": "number" }
+            },
+            "required": ["x", "y"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: ClickArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let ref_id = opt_str(&args, "ref").filter(|s| !s.trim().is_empty());
+        let ref_id = args.ref_id.as_deref().filter(|s| !s.trim().is_empty());
         let selector =
-            opt_str(&args, "selector").filter(|s| !s.trim().is_empty());
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let (label, (x, y)) = if let Some(rid) = ref_id {
-            let coords =
-                ops::click_ref(&*client, target, rid, self.browser.refs())
+            args.selector.as_deref().filter(|s| !s.trim().is_empty());
+        let element =
+            resolve_element_target(ref_id, selector).ok_or_else(|| {
+                ToolError::from(
+                    "browser_click requires either `ref` or `selector`",
+                )
+            })?;
+        let target = args.target.as_deref();
+        let client = self.0.get().await.map_err(tool_err)?;
+        let (label, (x, y)) = match element {
+            ElementTarget::Ref(rid) => {
+                let coords =
+                    ops::click_ref(&*client, target, rid, self.0.refs())
+                        .await
+                        .map_err(tool_err)?;
+                (rid.to_owned(), coords)
+            }
+            ElementTarget::Selector(sel) => {
+                let coords = ops::click(&*client, target, sel)
                     .await
                     .map_err(tool_err)?;
-            (rid.to_owned(), coords)
-        } else if let Some(sel) = selector {
-            let coords =
-                ops::click(&*client, target, sel).await.map_err(tool_err)?;
-            (sel.to_owned(), coords)
-        } else {
-            return Err(ToolError::from(
-                "browser_click requires either `ref` or `selector`",
-            ));
+                (sel.to_owned(), coords)
+            }
         };
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!(
@@ -891,85 +730,53 @@ impl AgentTool for BrowserClickTool {
 // 8. browser_clickxy
 // ---------------------------------------------------------------------------
 
-struct BrowserClickXyTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ClickXyArgs {
+    /// Viewport X coordinate.
+    x: f64,
+    /// Viewport Y coordinate.
+    y: f64,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserClickXyTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "x": { "type": "number", "description": "Viewport X coordinate." },
-                    "y": { "type": "number", "description": "Viewport Y coordinate." },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["x", "y"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "x": { "type": "number" },
-                    "y": { "type": "number" }
-                },
-                "required": ["x", "y"]
-            }),
-        }
-    }
-}
+struct BrowserClickXyTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserClickXyTool {
-    fn name(&self) -> &str {
-        "browser_clickxy"
-    }
+impl TypedTool for BrowserClickXyTool {
+    type Args = ClickXyArgs;
+    const NAME: &'static str = "browser_clickxy";
+    const DESCRIPTION: &'static str =
+        "Click at explicit viewport coordinates (x, y).";
 
-    fn description(&self) -> &str {
-        "Click at explicit viewport coordinates (x, y)."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" }
+            },
+            "required": ["x", "y"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: ClickXyArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let x = req_f64(&args, "x")?;
-        let y = req_f64(&args, "y")?;
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        ops::clickxy(&*client, target, x, y)
+        let client = self.0.get().await.map_err(tool_err)?;
+        ops::clickxy(&*client, args.target.as_deref(), args.x, args.y)
             .await
             .map_err(tool_err)?;
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!(
-                "Clicked at ({x:.1}, {y:.1})"
+                "Clicked at ({:.1}, {:.1})",
+                args.x, args.y
             ))],
             details: None,
-            structured: Some(json!({ "x": x, "y": y })),
+            structured: Some(json!({ "x": args.x, "y": args.y })),
         })
     }
 }
@@ -978,101 +785,63 @@ impl AgentTool for BrowserClickXyTool {
 // 9. browser_type
 // ---------------------------------------------------------------------------
 
-struct BrowserTypeTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TypeArgs {
+    /// Text to insert into the focused element.
+    text: String,
+    /// Optional AX ref ID from `browser_snap` to click/focus before typing.
+    #[serde(rename = "ref")]
+    ref_id: Option<String>,
+    /// Optional CSS selector to click/focus before typing.
+    selector: Option<String>,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserTypeTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "text": {
-                        "type": "string",
-                        "description": "Text to insert into the focused element."
-                    },
-                    "ref": {
-                        "type": "string",
-                        "description": "Optional AX ref ID from `browser_snap` to click/focus before typing."
-                    },
-                    "selector": {
-                        "type": "string",
-                        "description": "Optional CSS selector to click/focus before typing."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["text"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "typed": { "type": "integer" }
-                },
-                "required": ["typed"]
-            }),
-        }
-    }
-}
+struct BrowserTypeTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserTypeTool {
-    fn name(&self) -> &str {
-        "browser_type"
-    }
+impl TypedTool for BrowserTypeTool {
+    type Args = TypeArgs;
+    const NAME: &'static str = "browser_type";
+    const DESCRIPTION: &'static str = "Insert text via CDP Input.insertText, optionally clicking/focusing `ref` or `selector` first.";
 
-    fn description(&self) -> &str {
-        "Insert text via CDP Input.insertText, optionally clicking/focusing `ref` or `selector` first."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "typed": { "type": "integer" }
+            },
+            "required": ["typed"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: TypeArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let text = args
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ToolError::from("missing required string `text`"))?;
-        let ref_id = opt_str(&args, "ref").filter(|s| !s.trim().is_empty());
-        let selector =
-            opt_str(&args, "selector").filter(|s| !s.trim().is_empty());
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        if let Some(rid) = ref_id {
-            ops::click_ref(&*client, target, rid, self.browser.refs())
-                .await
-                .map_err(tool_err)?;
-        } else if let Some(sel) = selector {
-            ops::click(&*client, target, sel).await.map_err(tool_err)?;
+        let target = args.target.as_deref();
+        let client = self.0.get().await.map_err(tool_err)?;
+        match resolve_element_target(
+            args.ref_id.as_deref(),
+            args.selector.as_deref(),
+        ) {
+            Some(ElementTarget::Ref(rid)) => {
+                ops::click_ref(&*client, target, rid, self.0.refs())
+                    .await
+                    .map_err(tool_err)?;
+            }
+            Some(ElementTarget::Selector(sel)) => {
+                ops::click(&*client, target, sel).await.map_err(tool_err)?;
+            }
+            None => {}
         }
-        ops::type_text(&*client, target, text)
+        ops::type_text(&*client, target, &args.text)
             .await
             .map_err(tool_err)?;
-        let count = text.chars().count();
+        let count = args.text.chars().count();
         Ok(ToolOutput {
             content: vec![InputBlock::text(format!("Typed {count} chars"))],
             details: None,
@@ -1085,79 +854,46 @@ impl AgentTool for BrowserTypeTool {
 // 10. browser_eval
 // ---------------------------------------------------------------------------
 
-struct BrowserEvalTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EvalArgs {
+    /// JavaScript expression to evaluate (awaited if it returns a Promise).
+    expression: NonEmptyString,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserEvalTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "expression": {
-                        "type": "string",
-                        "description": "JavaScript expression to evaluate (awaited if it returns a Promise)."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["expression"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "value": {}
-                },
-                "required": ["value"]
-            }),
-        }
-    }
-}
+struct BrowserEvalTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserEvalTool {
-    fn name(&self) -> &str {
-        "browser_eval"
-    }
+impl TypedTool for BrowserEvalTool {
+    type Args = EvalArgs;
+    const NAME: &'static str = "browser_eval";
+    const DESCRIPTION: &'static str = "Evaluate a JavaScript expression in the page (returnByValue + awaitPromise).";
 
-    fn description(&self) -> &str {
-        "Evaluate a JavaScript expression in the page (returnByValue + awaitPromise)."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "value": {}
+            },
+            "required": ["value"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: EvalArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let expression = req_str(&args, "expression")?;
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let value = ops::eval(&*client, target, expression)
-            .await
-            .map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let value = ops::eval(
+            &*client,
+            args.target.as_deref(),
+            args.expression.as_str(),
+        )
+        .await
+        .map_err(tool_err)?;
         let text = match &value {
             Value::String(s) => s.clone(),
             other => other.to_string(),
@@ -1174,76 +910,50 @@ impl AgentTool for BrowserEvalTool {
 // 11. browser_html
 // ---------------------------------------------------------------------------
 
-struct BrowserHtmlTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HtmlArgs {
+    /// Optional AX ref ID from `browser_snap`.
+    #[serde(rename = "ref")]
+    ref_id: Option<String>,
+    /// Optional CSS selector; returns full document outerHTML when both `ref` and `selector` are omitted.
+    selector: Option<String>,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserHtmlTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "ref": {
-                        "type": "string",
-                        "description": "Optional AX ref ID from `browser_snap`."
-                    },
-                    "selector": {
-                        "type": "string",
-                        "description": "Optional CSS selector; returns full document outerHTML when both `ref` and `selector` are omitted."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "additionalProperties": false
-            }),
-        }
-    }
-}
+struct BrowserHtmlTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserHtmlTool {
-    fn name(&self) -> &str {
-        "browser_html"
-    }
-
-    fn description(&self) -> &str {
-        "Return outerHTML for an optional `ref`, CSS `selector`, or the whole document."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
-    }
+impl TypedTool for BrowserHtmlTool {
+    type Args = HtmlArgs;
+    const NAME: &'static str = "browser_html";
+    const DESCRIPTION: &'static str = "Return outerHTML for an optional `ref`, CSS `selector`, or the whole document.";
 
     async fn call(
         &self,
-        args: Value,
+        args: HtmlArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let ref_id = opt_str(&args, "ref").filter(|s| !s.trim().is_empty());
-        let selector = opt_str(&args, "selector");
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let markup = if let Some(rid) = ref_id {
-            ops::html_ref(&*client, target, rid, self.browser.refs())
-                .await
-                .map_err(tool_err)?
-        } else {
-            ops::html(&*client, target, selector)
-                .await
-                .map_err(tool_err)?
+        let target = args.target.as_deref();
+        let client = self.0.get().await.map_err(tool_err)?;
+        let markup = match resolve_element_target(
+            args.ref_id.as_deref(),
+            args.selector.as_deref(),
+        ) {
+            Some(ElementTarget::Ref(rid)) => {
+                ops::html_ref(&*client, target, rid, self.0.refs())
+                    .await
+                    .map_err(tool_err)?
+            }
+            Some(ElementTarget::Selector(sel)) => {
+                ops::html(&*client, target, Some(sel))
+                    .await
+                    .map_err(tool_err)?
+            }
+            None => {
+                ops::html(&*client, target, None).await.map_err(tool_err)?
+            }
         };
         Ok(ToolOutput::text(markup))
     }
@@ -1253,71 +963,33 @@ impl AgentTool for BrowserHtmlTool {
 // 12. browser_net
 // ---------------------------------------------------------------------------
 
-struct BrowserNetTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
-}
-
-impl BrowserNetTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "entries": { "type": "array" }
-                },
-                "required": ["entries"]
-            }),
-        }
-    }
-}
+struct BrowserNetTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserNetTool {
-    fn name(&self) -> &str {
-        "browser_net"
-    }
+impl TypedTool for BrowserNetTool {
+    type Args = TargetArgs;
+    const NAME: &'static str = "browser_net";
+    const DESCRIPTION: &'static str = "List resource timing network entries from performance.getEntriesByType('resource').";
 
-    fn description(&self) -> &str {
-        "List resource timing network entries from performance.getEntriesByType('resource')."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "entries": { "type": "array" }
+            },
+            "required": ["entries"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: TargetArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let entries = ops::net(&*client, target).await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
+        let entries = ops::net(&*client, args.target.as_deref())
+            .await
+            .map_err(tool_err)?;
         let text = ops::format_net_entries(&entries);
         Ok(ToolOutput {
             content: vec![InputBlock::text(text)],
@@ -1331,84 +1003,50 @@ impl AgentTool for BrowserNetTool {
 // 13. browser_raw
 // ---------------------------------------------------------------------------
 
-struct BrowserRawTool {
-    browser: Arc<LazyBrowser>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RawArgs {
+    /// CDP method name (e.g. 'Page.reload' or 'Browser.getVersion').
+    method: NonEmptyString,
+    /// Optional JSON object of CDP parameters (defaults to {}).
+    params: Option<Map<String, Value>>,
+    /// Optional target ID prefix. Omit for browser-level commands; pass '' for the default page target.
+    target: Option<String>,
 }
 
-impl BrowserRawTool {
-    fn new(browser: Arc<LazyBrowser>) -> Self {
-        Self {
-            browser,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "method": {
-                        "type": "string",
-                        "description": "CDP method name (e.g. 'Page.reload' or 'Browser.getVersion')."
-                    },
-                    "params": {
-                        "type": "object",
-                        "description": "Optional JSON object of CDP parameters (defaults to {})."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix. Omit for browser-level commands; pass '' for the default page target."
-                    }
-                },
-                "required": ["method"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "result": {}
-                },
-                "required": ["result"]
-            }),
-        }
-    }
-}
+struct BrowserRawTool(Arc<LazyBrowser>);
 
 #[async_trait]
-impl AgentTool for BrowserRawTool {
-    fn name(&self) -> &str {
-        "browser_raw"
-    }
+impl TypedTool for BrowserRawTool {
+    type Args = RawArgs;
+    const NAME: &'static str = "browser_raw";
+    const DESCRIPTION: &'static str = "Send an arbitrary CDP method with JSON params (browser-level when target is omitted, or page-scoped when target is provided).";
 
-    fn description(&self) -> &str {
-        "Send an arbitrary CDP method with JSON params (browser-level when target is omitted, or page-scoped when target is provided)."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "result": {}
+            },
+            "required": ["result"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: RawArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let method = req_str(&args, "method")?;
-        let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
-        let result = ops::raw(&*client, target, method, params)
-            .await
-            .map_err(tool_err)?;
+        let params = Value::Object(args.params.unwrap_or_default());
+        let client = self.0.get().await.map_err(tool_err)?;
+        let result = ops::raw(
+            &*client,
+            args.target.as_deref(),
+            args.method.as_str(),
+            params,
+        )
+        .await
+        .map_err(tool_err)?;
         Ok(ToolOutput {
             content: vec![InputBlock::text(result.to_string())],
             details: None,
@@ -1421,100 +1059,55 @@ impl AgentTool for BrowserRawTool {
 // 14. browser_find (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
-struct BrowserFindTool {
-    browser: Arc<LazyBrowser>,
-    decider: Arc<dyn Decider>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FindArgs {
+    /// Natural-language description of the element to locate (e.g. 'submit login button').
+    intent: NonEmptyString,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserFindTool {
-    fn new(browser: Arc<LazyBrowser>, decider: Arc<dyn Decider>) -> Self {
-        Self {
-            browser,
-            decider,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "intent": {
-                        "type": "string",
-                        "description": "Natural-language description of the element to locate (e.g. 'submit login button')."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["intent"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "status": { "type": "string" },
-                    "ref": { "type": "string" },
-                    "description": { "type": "string" },
-                    "probability": { "type": "number" },
-                    "exists_probability": { "type": "number" },
-                    "candidates": { "type": "array" },
-                    "reason": { "type": "string" }
-                },
-                "required": ["status"]
-            }),
-        }
-    }
-}
+struct BrowserFindTool(Arc<LazyBrowser>, Arc<dyn Decider>);
 
 #[async_trait]
-impl AgentTool for BrowserFindTool {
-    fn name(&self) -> &str {
-        "browser_find"
-    }
+impl TypedTool for BrowserFindTool {
+    type Args = FindArgs;
+    const NAME: &'static str = "browser_find";
+    const DESCRIPTION: &'static str = "Use the configured decision model to locate the page element ref matching `intent` with calibrated confidence.";
 
-    fn description(&self) -> &str {
-        "Use the configured decision model to locate the page element ref matching `intent` with calibrated confidence."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "status": { "type": "string" },
+                "ref": { "type": "string" },
+                "description": { "type": "string" },
+                "probability": { "type": "number" },
+                "exists_probability": { "type": "number" },
+                "candidates": { "type": "array" },
+                "reason": { "type": "string" }
+            },
+            "required": ["status"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: FindArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let intent = req_str(&args, "intent")?;
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
         let outcome = decide_ops::find_element(
             &*client,
-            &*self.decider,
-            self.browser.refs(),
-            target,
-            intent,
+            &*self.1,
+            self.0.refs(),
+            args.target.as_deref(),
+            args.intent.as_str(),
         )
         .await
         .map_err(tool_err)?;
-        let value = serde_json::to_value(&outcome)
-            .map_err(|err| ToolError::from(err.to_string()))?;
-        Ok(ToolOutput {
-            content: vec![InputBlock::text(value.to_string())],
-            details: None,
-            structured: Some(value),
-        })
+        json_output(&outcome)
     }
 }
 
@@ -1522,109 +1115,61 @@ impl AgentTool for BrowserFindTool {
 // 15. browser_act (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
-struct BrowserActTool {
-    browser: Arc<LazyBrowser>,
-    decider: Arc<dyn Decider>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ActArgs {
+    /// Natural-language description of the element to click or type into.
+    intent: NonEmptyString,
+    /// Optional text to type after clicking the matched element.
+    text: Option<String>,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserActTool {
-    fn new(browser: Arc<LazyBrowser>, decider: Arc<dyn Decider>) -> Self {
-        Self {
-            browser,
-            decider,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "intent": {
-                        "type": "string",
-                        "description": "Natural-language description of the element to click or type into."
-                    },
-                    "text": {
-                        "type": "string",
-                        "description": "Optional text to type after clicking the matched element."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["intent"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "status": { "type": "string" },
-                    "ref": { "type": "string" },
-                    "description": { "type": "string" },
-                    "probability": { "type": "number" },
-                    "x": { "type": "number" },
-                    "y": { "type": "number" },
-                    "typed": { "type": "integer" },
-                    "exists_probability": { "type": "number" },
-                    "candidates": { "type": "array" },
-                    "reason": { "type": "string" }
-                },
-                "required": ["status"]
-            }),
-        }
-    }
-}
+struct BrowserActTool(Arc<LazyBrowser>, Arc<dyn Decider>);
 
 #[async_trait]
-impl AgentTool for BrowserActTool {
-    fn name(&self) -> &str {
-        "browser_act"
-    }
+impl TypedTool for BrowserActTool {
+    type Args = ActArgs;
+    const NAME: &'static str = "browser_act";
+    const DESCRIPTION: &'static str = "Locate an element by `intent` via the decision model and click (and optionally type `text`) only when confidence passes the threshold.";
 
-    fn description(&self) -> &str {
-        "Locate an element by `intent` via the decision model and click (and optionally type `text`) only when confidence passes the threshold."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "status": { "type": "string" },
+                "ref": { "type": "string" },
+                "description": { "type": "string" },
+                "probability": { "type": "number" },
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "typed": { "type": "integer" },
+                "exists_probability": { "type": "number" },
+                "candidates": { "type": "array" },
+                "reason": { "type": "string" }
+            },
+            "required": ["status"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: ActArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let intent = req_str(&args, "intent")?;
-        let text = opt_str(&args, "text");
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
         let outcome = decide_ops::act_on_intent(
             &*client,
-            &*self.decider,
-            self.browser.refs(),
-            target,
-            intent,
-            text,
+            &*self.1,
+            self.0.refs(),
+            args.target.as_deref(),
+            args.intent.as_str(),
+            args.text.as_deref(),
         )
         .await
         .map_err(tool_err)?;
-        let value = serde_json::to_value(&outcome)
-            .map_err(|err| ToolError::from(err.to_string()))?;
-        Ok(ToolOutput {
-            content: vec![InputBlock::text(value.to_string())],
-            details: None,
-            structured: Some(value),
-        })
+        json_output(&outcome)
     }
 }
 
@@ -1632,97 +1177,52 @@ impl AgentTool for BrowserActTool {
 // 16. browser_verify (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
-struct BrowserVerifyTool {
-    browser: Arc<LazyBrowser>,
-    decider: Arc<dyn Decider>,
-    parameters: Value,
-    output_schema: Value,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct VerifyArgs {
+    /// Expected outcome to verify against the current page state.
+    goal: NonEmptyString,
+    /// Optional target ID prefix (defaults to first page target).
+    target: Option<String>,
 }
 
-impl BrowserVerifyTool {
-    fn new(browser: Arc<LazyBrowser>, decider: Arc<dyn Decider>) -> Self {
-        Self {
-            browser,
-            decider,
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "goal": {
-                        "type": "string",
-                        "description": "Expected outcome to verify against the current page state."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Optional target ID prefix (defaults to first page target)."
-                    }
-                },
-                "required": ["goal"],
-                "additionalProperties": false
-            }),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "status": { "type": "string" },
-                    "probabilities": { "type": "object" },
-                    "url": { "type": "string" },
-                    "title": { "type": "string" }
-                },
-                "required": ["status", "probabilities", "url", "title"]
-            }),
-        }
-    }
-}
+struct BrowserVerifyTool(Arc<LazyBrowser>, Arc<dyn Decider>);
 
 #[async_trait]
-impl AgentTool for BrowserVerifyTool {
-    fn name(&self) -> &str {
-        "browser_verify"
-    }
+impl TypedTool for BrowserVerifyTool {
+    type Args = VerifyArgs;
+    const NAME: &'static str = "browser_verify";
+    const DESCRIPTION: &'static str = "Verify whether `goal` succeeded on the current page using the decision model (checks blocked/error/achieved in one batched call).";
 
-    fn description(&self) -> &str {
-        "Verify whether `goal` succeeded on the current page using the decision model (checks blocked/error/achieved in one batched call)."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Sequential
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
+    fn output_schema(&self) -> Option<Value> {
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "status": { "type": "string" },
+                "probabilities": { "type": "object" },
+                "url": { "type": "string" },
+                "title": { "type": "string" }
+            },
+            "required": ["status", "probabilities", "url", "title"]
+        }))
     }
 
     async fn call(
         &self,
-        args: Value,
+        args: VerifyArgs,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let goal = req_str(&args, "goal")?;
-        let target = opt_str(&args, "target");
-        let client = self.browser.get().await.map_err(tool_err)?;
+        let client = self.0.get().await.map_err(tool_err)?;
         let outcome = decide_ops::verify_goal(
             &*client,
-            &*self.decider,
-            self.browser.refs(),
-            target,
-            goal,
+            &*self.1,
+            self.0.refs(),
+            args.target.as_deref(),
+            args.goal.as_str(),
         )
         .await
         .map_err(tool_err)?;
-        let value = serde_json::to_value(&outcome)
-            .map_err(|err| ToolError::from(err.to_string()))?;
-        Ok(ToolOutput {
-            content: vec![InputBlock::text(value.to_string())],
-            details: None,
-            structured: Some(value),
-        })
+        json_output(&outcome)
     }
 }
 
@@ -2083,11 +1583,9 @@ mod tests {
         // 4. snap
         let tree = ops::snap(&fake, None).await.unwrap();
         assert!(tree.contains("RootWebArea \"Example Domain\""));
-        assert!(tree.contains("  button \"Submit\" focused"));
-        assert!(
-            tree.contains("  textbox \"Email\" value=\"alice@example.com\"")
-        );
-        assert!(tree.contains("  heading \"Welcome\" level=1"));
+        assert!(tree.contains("  button \"Submit\" [focused]"));
+        assert!(tree.contains("  textbox \"Email\" val=\"alice@example.com\""));
+        assert!(tree.contains("  heading \"Welcome\" [level=1]"));
 
         // 5. shot
         let shot = ops::shot(&fake, None, true).await.unwrap();
@@ -2152,9 +1650,8 @@ mod tests {
         let net_val = ops::net(&fake, None).await.unwrap();
         let formatted = ops::format_net_entries(&net_val);
         assert!(
-            formatted.contains(
-                "[script] 200 12.5ms 4096B https://example.com/app.js"
-            )
+            formatted
+                .contains("[script] 200 13ms 4.0KB https://example.com/app.js")
         );
 
         // 12. raw (browser-level and target-scoped)
