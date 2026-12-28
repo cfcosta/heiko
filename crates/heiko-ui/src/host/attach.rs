@@ -24,6 +24,7 @@ use crate::{
     mirror::{
         HEARTBEAT_INTERVAL,
         Mirror,
+        MirrorEffect,
         MirrorReactor,
         MirrorTarget,
         Mirrored,
@@ -438,7 +439,7 @@ impl Mirrored {
                         None => break,
                     },
                 };
-                let (next_sink, step) = {
+                let effect = {
                     let mut ws =
                         workspace.lock().expect("headless workspace lock");
                     let mut reactor_guard =
@@ -449,61 +450,62 @@ impl Mirrored {
                     };
                     reactor_guard.handle_ask(ask, &mut target)
                 };
-                if let Some(next) = next_sink {
-                    let on = next.is_some();
-                    *sink.lock().expect("mirror sink") = next;
-                    if !on {
-                        if let Some(tok) =
-                            heartbeat_cancel.lock().expect("heartbeat").take()
-                        {
-                            tok.cancel();
-                        }
-                    } else {
-                        let tok = closed.child_token();
-                        if let Some(prev) = heartbeat_cancel
-                            .lock()
-                            .expect("heartbeat")
-                            .replace(tok.clone())
-                        {
-                            prev.cancel();
-                        }
-                        let ws_hb = Arc::clone(&workspace);
-                        let reactor_hb = Arc::clone(&reactor);
-                        let send_hb = send.clone();
-                        rt.spawn(async move {
-                            let mut interval =
-                                tokio::time::interval(HEARTBEAT_INTERVAL);
-                            interval.tick().await;
-                            loop {
-                                tokio::select! {
-                                    biased;
-                                    () = tok.cancelled() => break,
-                                    _ = interval.tick() => {}
-                                }
-                                let feeds = {
-                                    let ws = ws_hb
-                                        .lock()
-                                        .expect("headless workspace lock");
-                                    let mut reactor_guard = reactor_hb
-                                        .lock()
-                                        .expect("mirror reactor");
-                                    reactor_guard.heartbeat_feeds(&ws.synced)
-                                };
-                                for feed in feeds {
-                                    send_hb(feed);
-                                }
-                            }
-                        });
+                match effect {
+                    MirrorEffect::Idle => {}
+                    MirrorEffect::Snapshot(reply, bytes) => reply(bytes),
+                    MirrorEffect::Phone(step, commit) => {
+                        step.deliver(commit, &events_tx, &send)
                     }
-                }
-                if let Some((reply, bytes)) = step.snapshot {
-                    reply(bytes);
-                }
-                for (event, commit) in step.events {
-                    events_tx.send_with_commit(event, commit);
-                }
-                for feed in step.feeds {
-                    send(feed);
+                    MirrorEffect::Sink(next) => {
+                        let on = next.is_some();
+                        *sink.lock().expect("mirror sink") = next;
+                        if !on {
+                            if let Some(tok) = heartbeat_cancel
+                                .lock()
+                                .expect("heartbeat")
+                                .take()
+                            {
+                                tok.cancel();
+                            }
+                        } else {
+                            let tok = closed.child_token();
+                            if let Some(prev) = heartbeat_cancel
+                                .lock()
+                                .expect("heartbeat")
+                                .replace(tok.clone())
+                            {
+                                prev.cancel();
+                            }
+                            let ws_hb = Arc::clone(&workspace);
+                            let reactor_hb = Arc::clone(&reactor);
+                            let send_hb = send.clone();
+                            rt.spawn(async move {
+                                let mut interval =
+                                    tokio::time::interval(HEARTBEAT_INTERVAL);
+                                interval.tick().await;
+                                loop {
+                                    tokio::select! {
+                                        biased;
+                                        () = tok.cancelled() => break,
+                                        _ = interval.tick() => {}
+                                    }
+                                    let feeds = {
+                                        let ws = ws_hb
+                                            .lock()
+                                            .expect("headless workspace lock");
+                                        let mut reactor_guard = reactor_hb
+                                            .lock()
+                                            .expect("mirror reactor");
+                                        reactor_guard
+                                            .heartbeat_feeds(&ws.synced)
+                                    };
+                                    for feed in feeds {
+                                        send_hb(feed);
+                                    }
+                                }
+                            });
+                        }
+                    }
                 }
             }
         });

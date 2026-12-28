@@ -697,27 +697,20 @@ impl SyncSeamHarness {
                 let step = self.mirror.handle_phone_up(
                     &device.id,
                     phone_up,
-                    None,
                     &mut target,
                 );
                 for feed in step.feeds {
                     self.dispatch_mirror_feed(feed);
                 }
-                if step.events.is_empty() {
-                    // Pure read-only/view request (no host driver durability needed).
-                    if let Some(dot) = dot {
-                        self.commit_dot_now(dot, true, true);
+                match (dot, step.event) {
+                    (Some(dot), Some(event)) => self
+                        .pending_host_ups
+                        .push_back(PendingHostUp { dot, event }),
+                    (Some(dot), None) => self.commit_dot_now(dot, true, true),
+                    (None, Some(event)) => {
+                        self.apply_host_workspace_event(&event)
                     }
-                } else {
-                    for (ws_ev, _) in step.events {
-                        if let Some(dot) = dot {
-                            self.pending_host_ups
-                                .push_back(PendingHostUp { dot, event: ws_ev });
-                        } else {
-                            // Ephemeral SyncClassA/event: apply immediately.
-                            self.apply_host_workspace_event(&ws_ev);
-                        }
-                    }
+                    (None, None) => {}
                 }
             }
             ServerEvent::Left { device } => {

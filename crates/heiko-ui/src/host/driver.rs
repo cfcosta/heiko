@@ -46,7 +46,7 @@ impl HostEventsTx {
 
     /// Enqueues `event` for the host event loop together with a phone
     /// [`Commit`] handle that is confirmed only once the change is durable.
-    pub fn send_with_commit(
+    pub(crate) fn send_with_commit(
         &self,
         event: WorkspaceEvent,
         commit: Option<Commit>,

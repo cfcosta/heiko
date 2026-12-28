@@ -35,7 +35,7 @@ struct ShownCode {
 }
 
 #[cfg(test)]
-use crate::mirror::{Ask, MirrorTarget};
+use crate::mirror::{Ask, MirrorEffect, MirrorTarget};
 use crate::{
     host::{Host, HostChannels},
     mirror::MirrorReactor,
@@ -173,18 +173,13 @@ impl HeadlessState {
             hlc: &mut self.hlc,
             now,
         };
-        let (next_sink, step) = self.reactor.handle_ask(ask, &mut target);
-        if let Some(next) = next_sink {
-            self.sink = next;
-        }
-        if let Some((reply, bytes)) = step.snapshot {
-            reply(bytes);
-        }
-        for (event, commit) in step.events {
-            events_tx.send_with_commit(event, commit);
-        }
-        for feed in step.feeds {
-            self.send_feed(feed);
+        match self.reactor.handle_ask(ask, &mut target) {
+            MirrorEffect::Idle => {}
+            MirrorEffect::Sink(next) => self.sink = next,
+            MirrorEffect::Snapshot(reply, bytes) => reply(bytes),
+            MirrorEffect::Phone(step, commit) => {
+                step.deliver(commit, events_tx, |feed| self.send_feed(feed))
+            }
         }
     }
 }
@@ -437,6 +432,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_mirror_answers_probes_but_cannot_confirm_a_disconnected_hosts_writes()
+    {
+        use heiko_crdt::{canonical, sync::Domain};
+        use heiko_ui_plugin::app::{App, Commit, Up};
+        use heiko_ui_state::phones::{PhoneEvent, PhoneUp};
+
+        let (app, mut mirror) = crate::mirror::Mirror::new();
+        let mut host = HeadlessState::empty(ReplicaId::random());
+        let offline = crate::host::HostEventsTx::disconnected();
+        let mut deliver = |up: PhoneUp| {
+            let (send, result) = std::sync::mpsc::channel();
+            let commit =
+                Commit::new(move |accepted| send.send(accepted).unwrap());
+            assert!(matches!(
+                app.up("phone", canonical::encode(&up).unwrap(), commit),
+                Up::Taken
+            ));
+            assert!(result.try_recv().is_err());
+            host.handle_ask(mirror.asked.try_recv().unwrap(), &offline);
+            result.try_recv().unwrap()
+        };
+
+        assert!(deliver(PhoneUp::MerkleProbe {
+            generation: 1,
+            domain: Domain::Catalog,
+            target_root: [0; 32],
+            prefixes: vec![],
+        }));
+        assert!(!deliver(PhoneUp::Event(PhoneEvent::CloseRun {
+            run: RunId("run".into()),
+            class_a: None
+        })));
+        assert!(!deliver(PhoneUp::SyncClassA(Box::default())));
+    }
+
+    #[test]
     fn parse_listen_handles_ip_only_and_ip_with_port() {
         assert_eq!(
             parse_listen("0.0.0.0").unwrap(),
@@ -646,12 +677,15 @@ mod tests {
                     );
                     feeds.lock().unwrap().clear();
                     headless.handle_ask(
-                        Ask::MerkleProbe {
+                        Ask::Phone {
                             device: device.to_owned(),
-                            generation: gen_id,
-                            domain,
-                            target_root,
-                            prefixes: probes,
+                            up: heiko_ui_state::phones::PhoneUp::MerkleProbe {
+                                generation: gen_id,
+                                domain,
+                                target_root,
+                                prefixes: probes,
+                            },
+                            commit: heiko_ui_plugin::app::Commit::noop(),
                         },
                         &events_tx,
                     );
@@ -684,13 +718,16 @@ mod tests {
                     if !fetch_keys.is_empty() {
                         feeds.lock().unwrap().clear();
                         headless.handle_ask(
-                            Ask::MerkleFetch {
-                                device: device.to_owned(),
+                        Ask::Phone {
+                           device: device.to_owned(),
+                           up: heiko_ui_state::phones::PhoneUp::MerkleFetch {
                                 generation: gen_id,
                                 domain,
                                 target_root,
                                 keys: fetch_keys,
                             },
+                           commit: heiko_ui_plugin::app::Commit::noop(),
+                        },
                             &events_tx,
                         );
                         let emitted =
