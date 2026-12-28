@@ -257,7 +257,7 @@ impl TranscriptText {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
-            let run = workspace.selected_client_run().run()?;
+            let run = workspace.selected_client_run()?;
             if run.items.len() > MAX_ROWS {
                 return None;
             }

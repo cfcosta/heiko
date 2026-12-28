@@ -199,7 +199,10 @@ impl InboxPreview {
             let reply = matches!(target, Target::Waiting(_))
                 && target_run.is_some_and(|run| {
                     run.ending.is_none()
-                        && workspace.composer_target_run().as_ref()
+                        && workspace
+                            .composer_target()
+                            .and_then(|t| t.run())
+                            .map(|r| &r.id)
                             == Some(&run.id)
                 });
             (target_run.map(|run| run.id.0.to_string()), reply)
@@ -288,11 +291,9 @@ impl InboxPreview {
                 && scope.active(state)
                 && state.with_workspace(|workspace| {
                     workspace
-                        .composer_target_run()
-                        .is_some_and(|id| id.0.as_ref() == run)
-                        && workspace.synced.runs.iter().any(|entry| {
-                            entry.id.0.as_ref() == run && entry.ending.is_none()
-                        })
+                        .composer_target()
+                        .and_then(|t| t.run())
+                        .is_some_and(|entry| entry.id.0.as_ref() == run)
                 })
         }))
     }

@@ -46,7 +46,7 @@ pub(super) fn apply(
                 let Route::Run(_) = ws.route() else {
                     return None;
                 };
-                let run = ws.selected_client_run().run()?;
+                let run = ws.selected_client_run()?;
                 let pr = ws.synced.reviews.get(&run.id);
                 crate::shell::luau_root::ui_state::review::offers_review(
                     run, pr,
@@ -97,7 +97,7 @@ pub(super) fn apply(
                 let Route::Run(_) = ws.route() else {
                     return None;
                 };
-                ws.selected_client_run().run().map(|run| run.items.len())
+                ws.selected_client_run().map(|run| run.items.len())
             });
             if let Some(count) = count {
                 state.transcript_follow_tail = true;
@@ -140,7 +140,7 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
         let Route::Run(_) = ws.route() else {
             return None;
         };
-        ws.selected_client_run().run().map(|run| run.id.clone())
+        ws.selected_client_run().map(|run| run.id.clone())
     })
 }
 
@@ -188,7 +188,7 @@ fn apply_open_link(state: &mut RuneShellState, url: &str) {
         let Route::Run(_) = ws.route() else {
             return false;
         };
-        let Some(run) = ws.selected_client_run().run() else {
+        let Some(run) = ws.selected_client_run() else {
             return false;
         };
         run.items.iter().any(|item| {

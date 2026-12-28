@@ -165,8 +165,8 @@ impl RuneShellState {
             return false;
         };
         let run = self.with_workspace(|ws| {
-            ws.composer_target_run()
-                .and_then(|id| ws.synced.runs.iter().find(|r| r.id == id))
+            ws.composer_target()
+                .and_then(|target| target.run())
                 .cloned()
         });
         let (handled, requests) = plugins::with_plugin(

@@ -55,7 +55,7 @@ impl Inspector {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
-            let live_run = workspace.selected_client_run().run()?.clone();
+            let live_run = workspace.selected_client_run()?.clone();
             Some((workspace.route().clone(), workspace.project, live_run))
         })?;
         let open = if allows_inspector {

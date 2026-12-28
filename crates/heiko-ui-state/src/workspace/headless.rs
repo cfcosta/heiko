@@ -41,14 +41,19 @@ use crate::{
     view::RunView,
 };
 
-/// An exact selected run borrowed from the canonical replica under the shell lock.
-pub struct SelectedRun<'a> {
-    run: Option<&'a RunView>,
+/// A composer may have a saved draft before it has a submission target.
+#[derive(Clone, Copy)]
+pub enum ComposerTarget<'a> {
+    NewRun(OwnerId),
+    Reply(&'a RunView),
 }
 
-impl<'a> SelectedRun<'a> {
-    pub fn run(&self) -> Option<&'a RunView> {
-        self.run
+impl<'a> ComposerTarget<'a> {
+    pub fn run(self) -> Option<&'a RunView> {
+        match self {
+            Self::NewRun(_) => None,
+            Self::Reply(run) => Some(run),
+        }
     }
 }
 
@@ -585,11 +590,6 @@ impl HeadlessWorkspace {
         replies(run).saturating_sub(seen)
     }
 
-    /// A fresh client has a personal draft before it has a host.
-    pub fn can_launch(&self) -> bool {
-        self.synced.catalog.owner(self.project).is_some()
-    }
-
     pub fn run_in_active_project(&self, run: &RunView) -> bool {
         run.project == self.project
     }
@@ -624,37 +624,37 @@ impl HeadlessWorkspace {
     /// Matches an explicit `item` id (`"inbox-<run_id>"` or `"<run_id>"`)
     /// against waiting inbox runs. The first waiting run is implicit only
     /// before an item has been selected.
-    pub fn inbox_preview_run(&self) -> Option<RunId> {
-        let Route::Inbox { done, item } = &self.route else {
+    pub fn inbox_preview_run(&self) -> Option<&RunView> {
+        let Route::Inbox { done: false, item } = &self.route else {
             return None;
         };
-        if *done {
-            return None;
-        }
-        if let Some(selected) = item {
-            let target = selected.strip_prefix("inbox-").unwrap_or(selected);
-            return self
-                .synced
-                .runs
-                .iter()
-                .find(|r| r.id.0.as_ref() == target && self.run_in_inbox(r))
-                .map(|run| run.id.clone());
-        }
-        self.synced
-            .runs
-            .iter()
-            .find(|r| self.run_in_inbox(r))
-            .map(|r| r.id.clone())
+        let target = item
+            .as_deref()
+            .map(|id| id.strip_prefix("inbox-").unwrap_or(id));
+        self.synced.runs.iter().find(|run| {
+            target.is_none_or(|id| run.id.0.as_ref() == id)
+                && self.run_in_inbox(run)
+        })
     }
 
-    /// The existing run targeted by the active composer (`Route::Run` or the
-    /// previewed run on `Route::Inbox`), if any.
-    pub fn composer_target_run(&self) -> Option<RunId> {
-        match &self.route {
-            Route::Run(run) => Some(run.clone()),
+    /// A run route grants access only while that run belongs to this workspace.
+    fn composer_run(&self) -> Option<&RunView> {
+        match self.route() {
+            Route::Run(_) => self.selected_client_run(),
             Route::Inbox { .. } => self.inbox_preview_run(),
             _ => None,
         }
+    }
+
+    /// Resolve text, image and slash-command submissions through one selection.
+    pub fn composer_target(&self) -> Option<ComposerTarget<'_>> {
+        if matches!(self.route(), Route::NewRun) {
+            self.synced.catalog.owner(self.project)?;
+            return Some(ComposerTarget::NewRun(self.project));
+        }
+        self.composer_run()
+            .filter(|run| run.ending.is_none())
+            .map(ComposerTarget::Reply)
     }
 
     fn run(&self, id: &RunId) -> Option<&RunView> {
@@ -1066,10 +1066,11 @@ impl HeadlessWorkspace {
 
     /// The run on screen has nothing unread.
     fn mark_open_seen(&mut self) {
-        if let Route::Run(id) = &self.route
-            && let Some(run) = self.synced.runs.iter().find(|run| &run.id == id)
+        if matches!(self.route, Route::Run(_))
+            && let Some(run) = self.selected_client_run()
         {
-            self.seen_replies.insert(run.id.clone(), replies(run));
+            let (id, count) = (run.id.clone(), replies(run));
+            self.seen_replies.insert(id, count);
         }
     }
 
@@ -1106,12 +1107,9 @@ impl HeadlessWorkspace {
     }
 
     /// A stale route cannot direct actions to another owner.
-    pub fn selected_client_run(&self) -> SelectedRun<'_> {
-        let id = self.route().run();
-        let run = id
-            .and_then(|id| self.run(id))
-            .filter(|run| self.run_in_active_project(run));
-        SelectedRun { run }
+    pub fn selected_client_run(&self) -> Option<&RunView> {
+        self.run(self.route.run()?)
+            .filter(|run| self.run_in_active_project(run))
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
@@ -1435,10 +1433,9 @@ impl HeadlessWorkspace {
     /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
-            Route::Run(run) => Some(format!("draft.run.{run}")),
-            Route::Inbox { .. } => self
-                .inbox_preview_run()
-                .map(|run| format!("draft.run.{run}")),
+            Route::Run(_) | Route::Inbox { .. } => self
+                .composer_run()
+                .map(|run| format!("draft.run.{}", run.id)),
             Route::NewRun => Some(format!("draft.new.{}", self.project)),
             Route::Issue { issue } => {
                 Some(format!("draft.issue.{}.{issue}", self.project))
@@ -1838,13 +1835,21 @@ mod inbox_scope_tests {
             ))),
             1,
         );
-        assert_eq!(ws.inbox_preview_run(), None);
-        assert_eq!(ws.composer_target_run(), None);
+        assert_eq!(ws.inbox_preview_run().map(|run| run.id.clone()), None);
+        assert_eq!(
+            ws.composer_target()
+                .and_then(|t| t.run())
+                .map(|r| r.id.clone()),
+            None
+        );
         let catalog = catalog_two_projects();
         ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
         assert_eq!(ws.project, OwnerId::Personal);
         ws.select_owner(docbert());
-        assert_eq!(ws.inbox_preview_run(), Some(run_id("peer-run")));
+        assert_eq!(
+            ws.inbox_preview_run().map(|run| run.id.clone()),
+            Some(run_id("peer-run"))
+        );
     }
 
     #[test]
@@ -1877,8 +1882,16 @@ mod inbox_scope_tests {
             .map(|r| r.id.0.as_ref())
             .collect();
         assert_eq!(waiting, vec!["heiko-run"]);
-        assert_eq!(ws.inbox_preview_run(), Some(RunId("heiko-run".into())));
-        assert_eq!(ws.composer_target_run(), Some(RunId("heiko-run".into())));
+        assert_eq!(
+            ws.inbox_preview_run().map(|run| run.id.clone()),
+            Some(RunId("heiko-run".into()))
+        );
+        assert_eq!(
+            ws.composer_target()
+                .and_then(|t| t.run())
+                .map(|r| r.id.clone()),
+            Some(RunId("heiko-run".into()))
+        );
 
         // Select an explicit item in Heiko, then switch to Docbert: preview & composer
         // target must switch to Docbert and never silently target Heiko.
@@ -1895,8 +1908,16 @@ mod inbox_scope_tests {
             .map(|r| r.id.0.as_ref())
             .collect();
         assert_eq!(waiting, vec!["docbert-run"]);
-        assert_eq!(ws.inbox_preview_run(), Some(RunId("docbert-run".into())));
-        assert_eq!(ws.composer_target_run(), Some(RunId("docbert-run".into())));
+        assert_eq!(
+            ws.inbox_preview_run().map(|run| run.id.clone()),
+            Some(RunId("docbert-run".into()))
+        );
+        assert_eq!(
+            ws.composer_target()
+                .and_then(|t| t.run())
+                .map(|r| r.id.clone()),
+            Some(RunId("docbert-run".into()))
+        );
     }
 
     #[hegel::test(test_cases = 100)]
@@ -1962,18 +1983,17 @@ mod inbox_scope_tests {
                     assert!(!ws.run_in_inbox(run));
                 }
             }
-            if let Some(preview_id) = ws.inbox_preview_run() {
-                let preview = ws
-                    .synced
-                    .runs
-                    .iter()
-                    .find(|r| r.id == preview_id)
-                    .expect("preview run exists");
+            if let Some(preview) = ws.inbox_preview_run() {
                 assert_eq!(preview.project, active);
                 assert!(ws.run_in_inbox(preview));
             }
             if matches!(ws.route(), Route::Inbox { .. }) {
-                assert_eq!(ws.composer_target_run(), ws.inbox_preview_run());
+                assert_eq!(
+                    ws.composer_target()
+                        .and_then(|t| t.run())
+                        .map(|r| r.id.clone()),
+                    ws.inbox_preview_run().map(|r| r.id.clone())
+                );
             }
         }
     }

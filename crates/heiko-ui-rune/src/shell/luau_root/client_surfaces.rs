@@ -66,7 +66,7 @@ fn convert_route(route: &Route) -> SurfaceRoute {
 }
 
 fn build_surface_run(workspace: &HeadlessWorkspace) -> Option<SurfaceRun> {
-    let run = workspace.selected_client_run().run()?;
+    let run = workspace.selected_client_run()?;
     let tool_cards = run
         .items
         .iter()
@@ -136,7 +136,7 @@ impl ClientSurfaceHost for RuneShellState {
 
     fn step_contribution(&self, call_id: &str) -> Option<Step> {
         let at = self.with_workspace(|ws| {
-            let run = ws.selected_client_run().run()?;
+            let run = ws.selected_client_run()?;
             let card = run.items.iter().find_map(|item| match item {
                 Item::Tool(c) if c.call_id == call_id => Some(c),
                 _ => None,

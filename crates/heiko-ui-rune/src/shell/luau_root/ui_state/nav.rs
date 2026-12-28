@@ -905,7 +905,8 @@ pub(in crate::shell::luau_root) fn inbox_preview_run_state(
         let reply = matches!(target, InboxPreviewTarget::Waiting(_))
             && target_run.is_some_and(|r| {
                 r.ending.is_none()
-                    && ws.composer_target_run().as_ref() == Some(&r.id)
+                    && ws.composer_target().and_then(|t| t.run()).map(|r| &r.id)
+                        == Some(&r.id)
             });
         (target_run.map(|r| r.id.0.to_string()), reply)
     })

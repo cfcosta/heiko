@@ -72,7 +72,7 @@ pub(super) fn insert(
         let Route::Run(_) = workspace.route() else {
             return None;
         };
-        let run = workspace.selected_client_run().run()?.clone();
+        let run = workspace.selected_client_run()?.clone();
         let checkout = run
             .checkout
             .as_ref()

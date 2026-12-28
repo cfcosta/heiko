@@ -12,7 +12,7 @@ use heiko_ui_plugin::points::{self, AtProject, AtRun};
 pub(crate) use heiko_ui_shell::ComposerMode as Mode;
 use heiko_ui_state::{
     route::Route,
-    view::{Ending, RunView},
+    view::Ending,
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{
@@ -118,29 +118,16 @@ pub(crate) fn draw_inbox_reply(
     )
 }
 
-pub(crate) fn composer_mode(
-    workspace: &HeadlessWorkspace,
-    run: Option<&RunView>,
-) -> Option<Mode> {
-    match workspace.route() {
-        Route::NewRun if workspace.can_launch() => Some(Mode::NewRun),
-        Route::Run(_) if run.is_some_and(|run| run.ending.is_none()) => {
-            Some(Mode::Run)
+pub(crate) fn composer_mode(workspace: &HeadlessWorkspace) -> Option<Mode> {
+    use heiko_ui_state::workspace::headless::ComposerTarget;
+    match workspace.composer_target()? {
+        ComposerTarget::NewRun(_) => Some(Mode::NewRun),
+        ComposerTarget::Reply(_)
+            if matches!(workspace.route(), Route::Inbox { .. }) =>
+        {
+            Some(Mode::Preview)
         }
-        Route::Inbox { done: false, .. } => {
-            let target = workspace.composer_target_run()?;
-            workspace
-                .synced
-                .runs
-                .iter()
-                .any(|entry| {
-                    entry.id == target
-                        && entry.ending.is_none()
-                        && workspace.run_in_active_project(entry)
-                })
-                .then_some(Mode::Preview)
-        }
-        _ => None,
+        ComposerTarget::Reply(_) => Some(Mode::Run),
     }
 }
 
@@ -150,9 +137,7 @@ pub(crate) fn draw_scoped_composer(
     theme: &Theme,
     permits: ComposerAuthority,
 ) -> Option<El> {
-    let mode = state.with_workspace(|workspace| {
-        composer_mode(workspace, workspace.selected_client_run().run())
-    })?;
+    let mode = state.with_workspace(|workspace| composer_mode(workspace))?;
     let (verb, placeholder, look) = match mode {
         Mode::NewRun => ("Start", "Describe the task", ComposerLook::New),
         Mode::Run => (
@@ -937,7 +922,9 @@ pub(crate) fn workspace_run_footer(
     t: &Theme,
 ) -> Option<El> {
     let run = s.with_workspace(|ws| {
-        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
+        ws.selected_client_run()
+            .filter(|r| &r.id == run_id)
+            .cloned()
     })?;
     let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
     let thread_w = size::THREAD.min(content_width(s, layout));

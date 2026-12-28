@@ -1247,30 +1247,19 @@ impl RuneShellState {
             },
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
-                let Some(draft_key) = self.active_draft_key() else {
+                let Some((draft_key, target)) = self.with_workspace(|ws| {
+                    let target = ws.composer_target()?;
+                    Some((
+                        ws.composer_draft_key()?,
+                        target.run().map(RunView::info),
+                    ))
+                }) else {
                     return;
                 };
                 if prompt.is_empty() && !self.has_active_composer_images() {
                     return;
                 }
                 if self.submit_command(&prompt) {
-                    return;
-                }
-                let (target_run, target_available) =
-                    self.with_workspace(|ws| {
-                        let target = ws.composer_target_run();
-                        let available = match target.as_ref() {
-                            Some(id) => ws.synced.runs.iter().any(|run| {
-                                &run.id == id && run.ending.is_none()
-                            }),
-                            None => {
-                                matches!(ws.route(), Route::NewRun)
-                                    && ws.can_launch()
-                            }
-                        };
-                        (target, available)
-                    });
-                if !target_available {
                     return;
                 }
                 self.clear_composer_draft_in_workspace();
@@ -1281,26 +1270,16 @@ impl RuneShellState {
                     .cloned()
                     .map(ComposerImage::into_image_content)
                     .collect();
-                if let Some(run) = target_run {
-                    let answer_target = self
-                        .with_workspace(|ws| {
-                            ws.synced
-                                .runs
-                                .iter()
-                                .find(|r| r.id == run)
-                                .map(|r| r.info())
-                        })
-                        .and_then(|info| {
-                            let at =
-                                heiko_ui_plugin::points::AtRun { run: info };
-                            crate::plugins::contributions_by(
-                                self,
-                                heiko_ui_plugin::points::COMPOSER_ANSWER,
-                                &at,
-                            )
-                            .into_iter()
-                            .next()
-                        });
+                if let Some(info) = target {
+                    let run = info.id.clone();
+                    let at = heiko_ui_plugin::points::AtRun { run: info };
+                    let answer_target = crate::plugins::contributions_by(
+                        self,
+                        heiko_ui_plugin::points::COMPOSER_ANSWER,
+                        &at,
+                    )
+                    .into_iter()
+                    .next();
                     if let Some((plugin, answer)) = answer_target {
                         let mut args = match answer.args {
                             serde_json::Value::Object(map) => map,
@@ -1361,9 +1340,7 @@ impl RuneShellState {
                 self.attach(image);
             }
             ShellAction::StopActiveRun => {
-                if let Route::Run(run) =
-                    self.with_workspace(|ws| ws.route().clone())
-                {
+                if let Some(run) = self.selected_chat_id() {
                     self.stop_run(&run);
                 }
             }
@@ -1481,7 +1458,7 @@ impl RuneShellState {
     /// opens the inspector panel on the active run.
     pub fn select_inspector_tab(&mut self, title: &str) {
         let Some(run) =
-            self.with_workspace(|ws| ws.selected_client_run().run().cloned())
+            self.with_workspace(|ws| ws.selected_client_run().cloned())
         else {
             return;
         };
@@ -1497,12 +1474,15 @@ impl RuneShellState {
         }
     }
 
-    /// The run id when the active route is a `Run` screen.
-    pub fn active_run_id(&self) -> Option<RunId> {
+    fn selected_chat_id(&self) -> Option<heiko_agent::tool::RunId> {
         self.with_workspace(|ws| match ws.route() {
-            Route::Run(id) => Some(id.0.to_string()),
+            Route::Run(_) => Some(ws.selected_client_run()?.id.clone()),
             _ => None,
         })
+    }
+
+    pub fn active_run_id(&self) -> Option<RunId> {
+        self.selected_chat_id().map(|id| id.0.to_string())
     }
 
     /// Whether the active run can currently be cancelled.
@@ -1663,12 +1643,7 @@ impl RuneShellState {
             return None;
         }
         self.with_workspace(|ws| {
-            let run_id = ws.inbox_preview_run()?;
-            let run = ws
-                .synced
-                .runs
-                .iter()
-                .find(|run| run.id == run_id && ws.run_in_inbox(run))?;
+            let run = ws.inbox_preview_run()?;
             let display = RunDisplay::of(run);
             let unread = ws.unread(run);
             Some(WaitingInboxRun {
@@ -2030,19 +2005,12 @@ impl RuneShellState {
 
     /// Opens a composer for a plugin request from a page that has none.
     pub(crate) fn put_plugin_composer_text(&mut self, mut text: String) {
-        let has_composer = {
-            self.with_workspace(|ws| {
-                ws.composer_draft_key().is_some()
+        let has_composer = self.with_workspace(|ws| {
+            matches!(ws.route(), Route::Issue { .. })
+                || (ws.composer_target().is_some()
                     && (!self.is_compact()
-                        || !matches!(ws.route(), Route::Inbox { .. }))
-                    && ws.composer_target_run().is_none_or(|target| {
-                        !ws.synced
-                            .runs
-                            .iter()
-                            .any(|run| run.id == target && run.ending.is_some())
-                    })
-            })
-        };
+                        || !matches!(ws.route(), Route::Inbox { .. })))
+        });
         if !has_composer {
             self.apply(ShellAction::Navigate(Route::NewRun));
             if self.composer.text.starts_with(&text) {
@@ -2216,5 +2184,51 @@ mod resolution_tests {
         assert_eq!(answers(&state), ["private"]);
         state.bind_client(scope(2));
         assert!(answers(&state).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod submission_tests {
+    use heiko_ui_plugin::agents::AgentId;
+    use heiko_ui_state::{catalog::OwnerCatalog, view::RunStatus};
+
+    use super::*;
+
+    #[test]
+    fn an_unavailable_peer_run_cannot_receive_input_or_a_stop() {
+        let mut state = RuneShellState::new_workspace(1280.);
+        let mut run = RunView::new(
+            heiko_agent::tool::RunId("peer".into()),
+            "Peer",
+            "coder",
+            "m",
+        );
+        run.project = AgentId::allocate().scope();
+        run.status = RunStatus::Running;
+        let id = run.id.clone();
+        state.update_workspace(|ws| {
+            ws.synced.catalog.owners =
+                Some(OwnerCatalog::new([(OwnerId::Personal, "Personal")]));
+            ws.synced.runs.push(run);
+            ((), Vec::new())
+        });
+        state.navigate_workspace(Route::Run(id));
+        assert_eq!(state.active_owner(), OwnerId::Personal);
+        state.take_workspace_events();
+        state.set_composer_text("personal");
+        state.apply(ShellAction::SubmitPrompt);
+        state.apply(ShellAction::StopActiveRun);
+        let events = state.take_workspace_events();
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                WorkspaceEvent::Say { .. } | WorkspaceEvent::Cancel { .. }
+            )),
+            "{events:?}"
+        );
+        assert!(state.with_workspace(|ws| {
+            ws.composer_draft_at("draft.run.peer").is_none()
+        }));
+        assert_eq!(state.active_run_id(), None);
     }
 }

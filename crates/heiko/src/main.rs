@@ -1528,7 +1528,10 @@ mod tests {
             state.navigate_workspace(route);
             state.apply(ShellAction::ActivateModel("before".into()));
             assert_eq!(
-                state.with_workspace(|ws| ws.composer_target_run()),
+                state.with_workspace(|ws| ws
+                    .composer_target()
+                    .and_then(|t| t.run())
+                    .map(|r| r.id.clone())),
                 Some(AgentRunId("a".into()))
             );
             let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));

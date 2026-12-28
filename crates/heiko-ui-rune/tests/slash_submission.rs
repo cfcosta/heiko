@@ -164,7 +164,10 @@ fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     )));
     navigate(&mut shell, 0, Surface::Preview(1));
     assert_eq!(
-        shell.with_workspace(|ws| ws.composer_target_run()),
+        shell.with_workspace(|ws| ws
+            .composer_target()
+            .and_then(|t| t.run())
+            .map(|r| r.id.clone())),
         Some(RunId("b".into()))
     );
 }

@@ -137,8 +137,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
         let Route::Run(_) = workspace.route() else {
             return None;
         };
-        let selected = workspace.selected_client_run();
-        let Some(run) = selected.run() else {
+        let Some(run) = workspace.selected_client_run() else {
             return Some(RunChromeState::Unavailable);
         };
         let catalog = &workspace.synced.catalog;

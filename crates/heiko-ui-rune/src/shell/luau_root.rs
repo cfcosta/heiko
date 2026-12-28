@@ -591,11 +591,10 @@ impl Input {
                 let selected_run = workspace.selected_client_run();
                 let run_header = client_run_header(
                     workspace,
-                    selected_run.run(),
+                    selected_run,
                     state.remote_connection().unwrap_or(true),
                 );
-                let selected_run_id =
-                    selected_run.run().map(|run| run.id.clone());
+                let selected_run_id = selected_run.map(|run| run.id.clone());
                 (workspace.route().clone(), run_header, selected_run_id)
             });
         capture_slices!(state, compact;

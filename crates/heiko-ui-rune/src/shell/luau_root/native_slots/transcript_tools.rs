@@ -303,7 +303,7 @@ impl TranscriptTools {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
-            let run = workspace.selected_client_run().run()?.clone();
+            let run = workspace.selected_client_run()?.clone();
             let project = workspace.project;
             Some((workspace.route().clone(), project, run))
         })?;
