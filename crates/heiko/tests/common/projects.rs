@@ -46,9 +46,6 @@ impl World {
         catalog.settle_projects();
         catalog.projects.append(&mut self.catalog.projects);
         catalog.repos.append(&mut self.catalog.repos);
-        if catalog.open_projects.is_empty() {
-            catalog.open_projects = self.catalog.open_projects;
-        }
         let runs = runs.into_iter().chain(self.runs).collect();
         Self { catalog, runs }
     }
@@ -71,7 +68,6 @@ pub mod host {
         if let Some(project) = catalog.project_mut(id) {
             project.hidden = true;
         }
-        catalog.open_projects.retain(|open| open != id);
     }
 
     /// The repository leaves its project, even its last: the project
@@ -224,7 +220,6 @@ pub fn world_of(
             ids,
         ));
     }
-    catalog.open_projects = vec![catalog.projects[0].id.clone()];
     World { catalog, runs }
 }
 

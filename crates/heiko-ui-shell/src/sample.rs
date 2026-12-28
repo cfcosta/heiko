@@ -63,7 +63,6 @@ fn catalog() -> Catalog {
             Project::new("docs", "docs", [docs.id.clone()]),
         ],
         repos: vec![heiko, plugins, docs],
-        open_projects: vec![ProjectId("heiko".into())],
         models: Models {
             options: [
                 ("claude-sonnet-4", "Claude Sonnet 4", "Anthropic", 200_000),

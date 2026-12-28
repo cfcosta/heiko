@@ -431,13 +431,6 @@ pub(super) fn handle_workspace_event(
                 ctx.take_commit(),
             );
         }
-        WorkspaceEvent::OpenProjects(open) => {
-            ctx.spawn_bg_save(
-                "cannot save the project list",
-                false,
-                async move |host| host.set_open_projects(open).await,
-            );
-        }
 
         // Runs and turns
         // The run is of the project its repository is in now: `project`

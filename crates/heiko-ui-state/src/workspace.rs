@@ -235,8 +235,7 @@ macro_rules! define_workspace_events {
         }
 
         /// The subset of [`WorkspaceEvent`]s that a paired phone may send to
-        /// the host over the wire. Desktop-only events (`OpenProjects`,
-        /// `Pair`,
+        /// the host over the wire. Desktop-only events (`Pair` and
         /// `AddLocalRepo`) are absent at compile time so they can neither be
         /// constructed nor CBOR-decoded on the phone boundary.
         #[derive(
@@ -499,9 +498,6 @@ define_workspace_events! {
         },
     }
     local {
-        /// The projects the sidebar shows open, to open them the same way
-        /// next time.
-        OpenProjects(Vec<heiko_ui_plugin::ProjectId>),
         /// Pair this phone with the heiko on a computer, or reach it again.
         /// Handled on the phone, never sent up.
         #[serde(skip)]

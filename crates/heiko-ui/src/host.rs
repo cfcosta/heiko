@@ -971,7 +971,6 @@ impl Host {
             plugins,
             projects,
             repos,
-            open_projects: list.open,
             closed_runs: list
                 .closed
                 .iter()
@@ -1935,12 +1934,6 @@ mod tests {
         for project in &list.projects {
             assert!(ids.insert(&project.id), "two projects share an id");
         }
-        for open in &list.open {
-            assert!(
-                list.project(open).is_some_and(|project| !project.hidden),
-                "an open project is not listed"
-            );
-        }
     }
 
     /// A list whose projects and repositories do not hold together is
@@ -2054,23 +2047,9 @@ mod tests {
                 });
             }
         }
-        // Only a listed project is open: one not hidden, with a
-        // repository that is not removed.
-        let shown = |project: &ListedProject| {
-            !project.hidden
-                && repos.iter().any(|listed| {
-                    !listed.hidden && project.repos.contains(&listed.id)
-                })
-        };
-        let open = projects
-            .iter()
-            .filter(|project| shown(project) && tc.draw(gs::booleans()))
-            .map(|project| project.id.clone())
-            .collect();
         ProjectList {
             projects,
             repos,
-            open,
             closed: tc.draw(gs::vecs(gs::text().max_size(6)).max_size(3)),
         }
     }
@@ -2279,13 +2258,6 @@ mod tests {
             let to = tc.draw(gs::sampled_from(projects).print_as_debug());
             let id = self.list.id_of(&name);
             let from = self.list.project_of(&id).unwrap().id.clone();
-            // The person may have the project it leaves open.
-            if self.list.lists(&from)
-                && !self.list.open.contains(&from)
-                && tc.draw(gs::booleans())
-            {
-                self.list.open.push(from.clone());
-            }
             let moved = self.list.move_repo(&name, &to);
             assert_eq!(moved, from != to);
             assert_eq!(self.list.project_of(&id).unwrap().id, to);
@@ -2311,10 +2283,7 @@ mod tests {
         /// A non-hidden project is listed even with 0 active repositories,
         /// and every open project is listed (ADR 0076).
         #[invariant]
-        fn an_open_project_is_listed(&mut self, _tc: hegel::TestCase) {
-            for id in &self.list.open {
-                assert!(self.list.lists(id), "{id:?}: {:#?}", self.list);
-            }
+        fn only_visible_projects_are_listed(&mut self, _tc: hegel::TestCase) {
             for project in &self.list.projects {
                 assert_eq!(
                     self.list.lists(&project.id),

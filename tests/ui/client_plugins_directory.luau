@@ -11,7 +11,7 @@ local function publish(app, entries, choices)
 		slots = if choices then {{name = slot, candidates = choices}} else empty,
 		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
 		projects = { {id = "acme-app", name = "Acme", repos = empty} },
-		repos = empty, open_projects = empty, closed_runs = empty,
+		repos = empty, closed_runs = empty,
 		store = {path = "", size = "", sample_query = ""},
 		pull_requests = false,
 		models = {options = empty, settings = {hidden = empty}, agents = empty,

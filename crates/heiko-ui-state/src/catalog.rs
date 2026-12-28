@@ -41,9 +41,6 @@ pub struct Catalog {
     /// person's.
     #[n(4)]
     pub repos: Vec<Repo>,
-    /// The projects the sidebar had open when the user last left it.
-    #[n(5)]
-    pub open_projects: Vec<ProjectId>,
     /// Conversations the user closed: History lists them, the sidebar
     /// does not.
     #[n(6)]

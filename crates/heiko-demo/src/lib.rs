@@ -740,7 +740,6 @@ pub fn catalog() -> Catalog {
             repo("docbert", None, 1, Some("main")),
             repo("homelab.nix", Some("homelab"), 0, None),
         ],
-        open_projects: vec!["heiko-agent".into()],
         store: StoreInfo {
             path: "runs.db".into(),
             size: "18.4 MB".into(),

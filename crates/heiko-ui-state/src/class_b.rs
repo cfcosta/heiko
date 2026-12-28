@@ -1341,7 +1341,6 @@ mod tests {
 
         let mut base = Synced::default();
         base.catalog.agent = "coder".into();
-        base.catalog.open_projects.push("repo-a".into());
         for i in 0..4 {
             base.runs.push(sample_run(&format!("run-{i}"), "init"));
         }
@@ -1372,7 +1371,7 @@ mod tests {
             host_synced.runs.push(sample_run("run-added", "new"));
         }
         if tc.draw(gs::booleans()) {
-            host_synced.catalog.open_projects.push("repo-b".into());
+            host_synced.catalog.agent = "writer".into();
         }
         if tc.draw(gs::booleans()) {
             host_views.remove(&title_view_key("heiko-memory", "notes"));

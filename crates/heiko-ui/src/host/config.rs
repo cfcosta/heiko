@@ -110,9 +110,6 @@ pub(super) struct ProjectList {
     /// In the switcher's order.
     pub(super) projects: Vec<ListedProject>,
     pub(super) repos: Vec<Listed>,
-    /// The projects the sidebar shows open.
-    #[serde(default)]
-    pub(super) open: Vec<ProjectId>,
     /// Conversations closed: History lists them, the sidebar does not.
     #[serde(default)]
     pub(super) closed: Vec<String>,
@@ -266,13 +263,6 @@ impl ProjectList {
                 hidden,
             });
         }
-        let projects: Vec<ProjectId> = self
-            .projects
-            .iter()
-            .filter(|project| self.lists(&project.id))
-            .map(|project| project.id.clone())
-            .collect();
-        self.open.retain(|id| projects.contains(id));
     }
 
     pub(super) async fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -580,9 +570,6 @@ impl ProjectList {
             return false;
         };
         project.hidden = hidden;
-        if hidden {
-            self.open.retain(|open| open != id);
-        }
         true
     }
 

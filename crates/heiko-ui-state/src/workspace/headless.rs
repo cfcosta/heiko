@@ -289,12 +289,8 @@ pub struct HeadlessWorkspace {
     pub pairing: Pairing,
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
-    /// The projects the sidebar or a phone's list shows open.
-    pub open_projects: HashSet<ProjectId>,
-    /// The project the switcher has selected.
+    /// The active workspace.
     pub project: Option<ProjectId>,
-    /// Whether the switcher's menu is open.
-    pub switcher_open: bool,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -340,9 +336,7 @@ impl HeadlessWorkspace {
             project_clone_requests: None,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
-            open_projects: HashSet::new(),
             project: None,
-            switcher_open: false,
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -417,7 +411,6 @@ impl HeadlessWorkspace {
         self.synced = Synced::default();
         self.views = views;
         self.seen_replies.clear();
-        self.open_projects.clear();
         self.project = None;
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
@@ -452,7 +445,6 @@ impl HeadlessWorkspace {
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
         self.seen_replies.clear();
-        self.open_projects.clear();
         self.project = None;
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
@@ -1206,9 +1198,6 @@ impl HeadlessWorkspace {
             .screen_project()
             .filter(|id| self.synced.catalog.is_listed_project(id))
         {
-            if self.open_projects.insert(project.clone()) {
-                events.push(self.open_projects_event());
-            }
             self.project = Some(project);
         }
         if !matches!(self.route, Route::Setup(_)) {
@@ -1275,21 +1264,7 @@ impl HeadlessWorkspace {
         }
     }
 
-    /// Opens the projects the host had open, or the selected one, and
-    /// forgets any no longer listed.
     fn restore_projects(&mut self) {
-        let catalog = &self.synced.catalog;
-        self.open_projects
-            .retain(|id| catalog.is_listed_project(id));
-        if self.open_projects.is_empty() {
-            self.open_projects.extend(
-                catalog
-                    .open_projects
-                    .iter()
-                    .filter(|id| catalog.is_listed_project(id))
-                    .cloned(),
-            );
-        }
         if self
             .project
             .as_ref()
@@ -1306,22 +1281,6 @@ impl HeadlessWorkspace {
                         .map(|project| project.id.clone())
                 });
         }
-        if self.open_projects.is_empty() {
-            self.open_projects.extend(self.project.clone());
-        }
-    }
-
-    /// The open projects, in the switcher's order, for the host to open
-    /// the same way next time.
-    fn open_projects_event(&self) -> WorkspaceEvent {
-        WorkspaceEvent::OpenProjects(
-            self.synced
-                .catalog
-                .listed_projects()
-                .filter(|project| self.open_projects.contains(&project.id))
-                .map(|project| project.id.clone())
-                .collect(),
-        )
     }
 
     /// The currently selected run borrowed from the canonical replica.
@@ -1338,21 +1297,13 @@ impl HeadlessWorkspace {
         SelectedRun { run }
     }
 
-    /// Opens `run` from Active work: its project becomes the open one,
-    /// and the run's page opens, so its sidebar is the run's project's.
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
         let Some(project) = self.run(run).map(|view| self.project_of(view))
         else {
             return Vec::new();
         };
-        self.project = Some(project.clone());
-        self.switcher_open = false;
-        let mut events = Vec::new();
-        if self.open_projects.insert(project) {
-            events.push(self.open_projects_event());
-        }
-        events.extend(self.navigate(Route::Run(run.clone())));
-        events
+        self.project = Some(project);
+        self.navigate(Route::Run(run.clone()))
     }
 
     /// Closes `run`: it leaves the sidebar and Active work (History keeps
@@ -1372,42 +1323,19 @@ impl HeadlessWorkspace {
         }
     }
 
-    /// Selects the project and opens it; a screen of another project
-    /// leaves for the inbox, and an in-progress inbox preview is cleared so
-    /// the composer never silently targets another project's run.
     pub fn select_project(&mut self, id: &ProjectId) -> Vec<WorkspaceEvent> {
         self.project = Some(id.clone());
-        self.switcher_open = false;
-        let mut events = Vec::new();
-        if self.open_projects.insert(id.clone()) {
-            events.push(self.open_projects_event());
-        }
         if self.screen_project().as_ref() != Some(id) {
             if matches!(self.route, Route::Inbox { .. }) {
                 self.route = Route::inbox();
-                events.extend(self.entered());
+                self.entered()
             } else {
-                events.extend(self.navigate(Route::inbox()));
+                self.navigate(Route::inbox())
             }
         } else {
             self.sync_composer_draft();
+            Vec::new()
         }
-        events
-    }
-
-    /// Opens or closes a project in the phone's list, and selects it.
-    pub fn toggle_project_open(&mut self, id: &ProjectId) -> WorkspaceEvent {
-        if !self.open_projects.remove(id) {
-            self.open_projects.insert(id.clone());
-        }
-        self.project = Some(id.clone());
-        self.sync_composer_draft();
-        self.open_projects_event()
-    }
-
-    /// Opens or closes the switcher's menu.
-    pub fn toggle_switcher(&mut self) {
-        self.switcher_open = !self.switcher_open;
     }
 
     // Onboarding.
@@ -1658,7 +1586,6 @@ impl HeadlessWorkspace {
                 repo.selected = false;
             }
         }
-        self.switcher_open = false;
         let first = plugin_steps
             .iter()
             .find(|found| {

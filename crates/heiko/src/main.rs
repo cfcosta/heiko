@@ -1640,12 +1640,10 @@ mod tests {
                 effects.as_slice(),
                 [
                     WorkspaceEvent::NewRun { project, model, request: Some(_), prompt, .. },
-                    WorkspaceEvent::OpenProjects(projects),
                     WorkspaceEvent::Cancel { run },
                 ] if project.as_str() == "heiko"
                     && model.model == "claude-sonnet-4"
                     && prompt == "start from heiko"
-                    && projects.iter().any(|project| project.as_str() == "docs")
                     && run.0.as_ref() == "run-1"
             ),
             "{sent:?}"

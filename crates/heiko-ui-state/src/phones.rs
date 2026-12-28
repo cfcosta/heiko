@@ -186,7 +186,6 @@ mod tests {
     #[test]
     fn desktop_only_events_are_rejected_at_phone_boundary() {
         let local_events = [
-            WorkspaceEvent::OpenProjects(vec!["heiko".into()]),
             WorkspaceEvent::Pair(crate::pairing::PairRequest::Scan),
             WorkspaceEvent::AddLocalRepo {
                 request: "folder-pick".into(),
@@ -221,7 +220,7 @@ mod tests {
             PhoneEvent::RefreshModels
         );
 
-        // Legacy desktop-only CBOR variant tags (OpenProjects=3, Pair=32,
+        // Retired and desktop-only CBOR variant tags (3, Pair=32,
         // OpenProjectTerminal=54, OpenProjectInEditor=55, AddLocalRepo=57)
         // must fail to decode into PhoneUp.
         for desktop_tag in [3u32, 32, 54, 55, 57] {

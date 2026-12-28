@@ -355,9 +355,8 @@ return h.ui.button("Select Home", nav.project("home"), "switch-home")
                     selected.0.as_ref().map(|project| project.as_str()),
                     Some("home")
                 );
-                let events = runner.state_mut().take_workspace_events();
-                assert_eq!(events.len(), 1);
-                results.push((selected, events));
+                assert!(runner.state_mut().take_workspace_events().is_empty());
+                results.push(selected);
             }
             assert_eq!(results[0], results[1]);
             assert_eq!(results[0], results[2]);

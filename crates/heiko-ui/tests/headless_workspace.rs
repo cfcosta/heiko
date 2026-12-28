@@ -166,25 +166,6 @@ impl NavigationModel {
             self.model_navigate(Route::inbox());
         }
         assert_eq!(self.ws.project.as_ref(), Some(&id));
-        assert!(self.ws.open_projects.contains(&id));
-        assert!(!self.ws.switcher_open);
-    }
-
-    #[rule(weight = 2)]
-    fn toggle_project_and_switcher(&mut self, tc: TestCase) {
-        let id = if tc.draw(gs::booleans()) {
-            ProjectId("proj-alpha".into())
-        } else {
-            ProjectId("proj-beta".into())
-        };
-        let was_open = self.ws.open_projects.contains(&id);
-        let event = self.ws.toggle_project_open(&id);
-        assert_eq!(self.ws.open_projects.contains(&id), !was_open);
-        assert!(matches!(event, WorkspaceEvent::OpenProjects(_)));
-
-        let before = self.ws.switcher_open;
-        self.ws.toggle_switcher();
-        assert_eq!(self.ws.switcher_open, !before);
     }
 
     #[rule(weight = 2)]

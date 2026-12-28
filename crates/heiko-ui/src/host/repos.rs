@@ -1041,13 +1041,4 @@ impl Host {
         })
         .await
     }
-
-    /// Remembers which projects the sidebar shows open.
-    pub async fn set_open_projects(
-        &self,
-        open: Vec<ProjectId>,
-    ) -> anyhow::Result<()> {
-        self.catalog_state().list.open = open;
-        self.save_list().await
-    }
 }

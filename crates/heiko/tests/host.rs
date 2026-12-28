@@ -592,18 +592,12 @@ fn repositories_are_listed_and_remembered() {
         host.project_of("proj-2").unwrap(),
     );
     assert_ne!(first_project, second_project, "a project each");
-    host.block_on(host.set_open_projects(vec![second_project.clone()]))
-        .unwrap();
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
-    assert_eq!(
-        host.block_on(host.catalog()).open_projects,
-        std::slice::from_ref(&second_project)
-    );
     assert_eq!(host.project_of("proj"), Some(first_project.clone()));
     host.block_on(host.remove_repo("proj")).unwrap();
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);

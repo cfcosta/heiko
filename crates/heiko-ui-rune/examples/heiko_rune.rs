@@ -12,7 +12,6 @@ use heiko_agent::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
-use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{RuneShellState, ShellAction, handle_key, view};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
@@ -48,7 +47,6 @@ fn init_sample() -> RuneShellState {
             Project::new("home", "home", [repos[3].id.clone()]),
         ],
         repos,
-        open_projects: vec![ProjectId("heiko-agent".into())],
         models: Models {
             options: vec![ModelOption {
                 id: "gpt-6.2-sol".into(),

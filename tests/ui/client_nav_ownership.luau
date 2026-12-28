@@ -43,17 +43,10 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 
-	-- 2. Switch project to proj-b via sidebar project switcher.
+	-- 2. Switch project to proj-b in the sidebar.
 	app:click("Beta")
 	t.equal(app:active_project(), "proj-b", "project switches to proj-b")
-	local events = app:take_events()
-	local saw_open_projects = false
-	for _, event in ipairs(events) do
-		if event.OpenProjects ~= nil then
-			saw_open_projects = true
-		end
-	end
-	t.equal(saw_open_projects, true, "project switch emits OpenProjects")
+	t.equal(#app:take_events(), 0, "changing workspaces stays local")
 	assert_no_legacy_body_when_luau(app)
 
 	-- 3. Open Search via Ctrl+K, search for historical run in proj-b, and open it.

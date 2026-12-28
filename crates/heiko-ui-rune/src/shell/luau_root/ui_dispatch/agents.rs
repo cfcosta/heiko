@@ -11,7 +11,6 @@ use heiko_ui_plugin::{
     tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
-use heiko_ui_state::route::Route;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -73,12 +72,7 @@ pub(super) fn apply(
                 });
                 if let Some(chat) = chat {
                     let run_id = RunId(chat.into());
-                    state.update_workspace(|ws| {
-                        ws.project = Some(project.clone());
-                        ws.switcher_open = false;
-                        ws.open_projects.insert(project);
-                        ((), ws.navigate(Route::Run(run_id)))
-                    });
+                    state.update_workspace(|ws| ((), ws.open_active(&run_id)));
                 } else {
                     ph::emit_plugin_act(
                         state,
