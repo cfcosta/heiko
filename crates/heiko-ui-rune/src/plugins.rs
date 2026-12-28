@@ -241,7 +241,9 @@ pub fn dispatch_plugin_action(
     let Some(erased) = registry().get(plugin) else {
         return;
     };
-    let run = action_run(state, origin);
+    let Ok(run) = action_run(state, origin) else {
+        return;
+    };
     let ((), requests) = with_plugin(
         state,
         erased.as_ref(),
@@ -256,12 +258,19 @@ pub fn dispatch_plugin_action(
     }
 }
 
-fn action_run(state: &RuneShellState, origin: &Origin) -> Option<RunView> {
-    origin.run.as_ref().and_then(|id| {
-        state.with_workspace(|ws| {
-            ws.synced.runs.iter().find(|run| &run.id == id).cloned()
+fn action_run(
+    state: &RuneShellState,
+    origin: &Origin,
+) -> Result<Option<RunView>, ActionRefusal> {
+    origin
+        .run
+        .as_ref()
+        .map(|id| {
+            state.with_workspace(|ws| {
+                ws.owned_run(id).cloned().ok_or(ActionRefusal::Unavailable)
+            })
         })
-    })
+        .transpose()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,7 +296,7 @@ pub(crate) fn dispatch_tracked_plugin_action(
     id: OperationId,
 ) -> Result<OperationId, ActionRefusal> {
     let erased = registry().get(plugin).ok_or(ActionRefusal::Unavailable)?;
-    let run = action_run(state, origin);
+    let run = action_run(state, origin)?;
     let requests: Rc<RefCell<Vec<Captured>>> = Rc::default();
     let ordinary = Rc::clone(&requests);
     let primary = Rc::clone(&requests);
@@ -594,17 +603,18 @@ pub fn apply_plugin_request(
                 },
             );
         }
-        Request::Steer { run, text } => {
-            state.update_workspace(|ws| {
-                let model = default_model_for_ws(ws);
-                ((), vec![say_event(run, text, model)])
-            });
-        }
         Request::Send { run, text } => {
             state.update_workspace(|ws| {
                 let model = default_model_for_ws(ws);
                 let ev = match run {
-                    Some(run) => say_event(run, text, model),
+                    Some(run)
+                        if ws
+                            .owned_run(&run)
+                            .is_some_and(|view| view.ending.is_none()) =>
+                    {
+                        say_event(run, text, model)
+                    }
+                    Some(_) => return ((), Vec::new()),
                     None => new_run_event(text, model, ws.project, None),
                 };
                 ((), vec![ev])
@@ -640,9 +650,9 @@ pub fn apply_plugin_request(
             state.push_desktop_action(DesktopAction::OpenPath(path));
         }
         Request::Cancel(run) => {
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::Cancel { run });
+            if state.with_workspace(|ws| ws.owned_run(&run).is_some()) {
+                state.stop_run(&run)
+            }
         }
         Request::SetupDone => {
             let steps = plugin_setup_meta(state);
@@ -720,8 +730,8 @@ pub fn link_to_route(
     }
     if let Some(run_p) = link.params.get_mut("run")
         && run_p.is_empty()
-        && let Some(active) =
-            state.with_workspace(|ws| ws.route().run().cloned())
+        && let Some(active) = state
+            .with_workspace(|ws| ws.selected_client_run().map(|v| v.id.clone()))
     {
         *run_p = active.0.to_string();
     }
@@ -1016,6 +1026,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plugin_requests_can_only_write_to_a_session_of_the_current_owner() {
+        use heiko_agent::tool::RunId;
+        use heiko_ui_plugin::{OwnerId, agents::AgentId};
+        use heiko_ui_state::{catalog::OwnerCatalog, view::RunStatus};
+        let mut state = RuneShellState::new_workspace(1280.);
+        let peer = AgentId::allocate().scope();
+        let own = RunId("mine".into());
+        let other = RunId("theirs".into());
+        state.update_workspace(|ws| {
+            ws.synced.catalog.owners = Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Me"),
+                (peer, "Peer"),
+            ]));
+            for (id, owner) in
+                [(own.clone(), OwnerId::Personal), (other.clone(), peer)]
+            {
+                let mut view = RunView::new(id, "Title", "coder", "m");
+                view.project = owner;
+                view.status = RunStatus::Running;
+                ws.synced.runs.push(view);
+            }
+            ((), Vec::new())
+        });
+        state.take_workspace_events();
+        for id in [other, RunId("missing".into()), own.clone()] {
+            apply_plugin_request(
+                &mut state,
+                "panel",
+                Request::Send {
+                    run: Some(id.clone()),
+                    text: "go".into(),
+                },
+            );
+            apply_plugin_request(&mut state, "panel", Request::Cancel(id));
+        }
+        let events = state.take_workspace_events();
+        assert!(
+            matches!(events.as_slice(),[ WorkspaceEvent::Say {run,..},WorkspaceEvent::Cancel{run:stopped} ] if *run==own && *stopped==own),
+            "{events:?}"
+        );
+    }
+
+    #[test]
     fn live_bridge_consumers_draw_and_dispatch_under_the_plugin_owner() {
         use heiko_ui_plugin::{
             Manifest,
@@ -1087,6 +1140,29 @@ mod tests {
             )
         };
         let mut state = RuneShellState::new_workspace(1200.0);
+        let origin = Origin {
+            run: Some(heiko_agent::tool::RunId("missing".into())),
+            ..Default::default()
+        };
+        dispatch_plugin_action(
+            &mut state,
+            DERIVED_OWNER,
+            "wrong",
+            &Value::Null,
+            &origin,
+        );
+        assert_eq!(
+            dispatch_tracked_plugin_action(
+                &mut state,
+                DERIVED_OWNER,
+                "wrong",
+                &Value::Null,
+                &origin,
+                OperationId::new()
+            ),
+            Err(ActionRefusal::Unavailable)
+        );
+        assert!(state.take_workspace_events().is_empty());
         let mut ui_state = UiState::default();
         ui_state.apply(&UiEvent {
             plugin: DERIVED_OWNER.into(),

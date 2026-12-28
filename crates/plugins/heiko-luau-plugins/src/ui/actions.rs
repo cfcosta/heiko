@@ -62,7 +62,7 @@ impl crate::InterfaceAction {
         match self {
             Self::Steer(text) => {
                 if let Some(run) = run {
-                    handle.steer(run, text);
+                    handle.send(Some(run), text);
                 }
             }
             Self::Send(text) => handle.send(run, text),

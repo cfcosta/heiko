@@ -248,8 +248,8 @@ fn a_trees_heiko_actions_ask_the_interface() {
     assert_eq!(
         asked[..3],
         [
-            Request::Steer {
-                run: run.clone(),
+            Request::Send {
+                run: Some(run.clone()),
                 text: "stop".into()
             },
             Request::Send {

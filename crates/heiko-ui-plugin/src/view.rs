@@ -313,11 +313,6 @@ pub enum Request {
         message: String,
     },
     Settings(crate::SettingsEdit),
-    /// Sends `text` to a run going on.
-    Steer {
-        run: RunId,
-        text: String,
-    },
     /// Sends `text` as the next message: to `run`, or as a new run.
     Send {
         run: Option<RunId>,
@@ -511,13 +506,6 @@ impl Handle {
                 self.alert("Could not encode settings", error.to_string())
             }
         }
-    }
-
-    pub fn steer(&self, run: &RunId, text: impl Into<String>) {
-        self.request(Request::Steer {
-            run: run.clone(),
-            text: text.into(),
-        });
     }
 
     pub fn send(&self, run: Option<&RunId>, text: impl Into<String>) {
