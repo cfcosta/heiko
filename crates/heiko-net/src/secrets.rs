@@ -30,14 +30,7 @@ pub const SCRUBBED_FROM: usize = 4;
 static WRITING: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Whether `name` can name a secret: letters, digits, `_`, `-` and `.`,
-/// 1 to 64 of them.
-pub fn valid_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-}
+pub use heiko_identity::SecretName;
 
 /// The secrets file. Every call reads or writes it, so a value saved
 /// from the page reaches the next request at once.
@@ -84,21 +77,24 @@ impl SecretStore {
     }
 
     /// The names it holds, in order.
-    pub async fn names(&self) -> io::Result<Vec<String>> {
-        Ok(self.read().await?.into_keys().collect())
+    pub async fn names(&self) -> io::Result<Vec<SecretName>> {
+        self.read()
+            .await?
+            .into_keys()
+            .map(|name| {
+                SecretName::try_from(name)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            })
+            .collect()
     }
 
     /// Saves `value` as `name`, in place of any before.
     pub async fn set(&self, name: &str, value: &str) -> io::Result<()> {
-        if !valid_name(name) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("`{name}` cannot name a secret"),
-            ));
-        }
+        let name = SecretName::try_from(name.to_owned())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let _writing = WRITING.lock().await;
         let mut secrets = self.read().await?;
-        secrets.insert(name.to_owned(), value.to_owned());
+        secrets.insert(name.as_str().to_owned(), value.to_owned());
         self.write(&secrets).await
     }
 

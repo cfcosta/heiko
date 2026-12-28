@@ -82,7 +82,7 @@ fn agent_with(
                 ..heiko_agents::Settings::default()
             },
             chat: None,
-            secrets: Vec::new(),
+            secrets: Default::default(),
             sandbox: None,
             notices,
             scheduled: Vec::new(),

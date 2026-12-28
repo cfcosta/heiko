@@ -8,7 +8,7 @@
 //! snapshots, or a disconnected outbox.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
@@ -26,7 +26,6 @@ use crate::{
     RuneShellState,
     shell::luau_root::{
         canonical_digest as digest,
-        display_capped,
         plugin_helpers::{
             emit_plugin_act,
             is_desktop_local,
@@ -38,7 +37,6 @@ use crate::{
             SecretScope,
             take_and_wipe_input,
             validate_no_control,
-            validate_no_whitespace_or_control,
             wipe_input,
         },
     },
@@ -49,13 +47,11 @@ pub(crate) const OVERVIEW_PAGE: &str = "agents";
 pub(crate) const SECTION_KEY: &str = "section";
 pub(crate) const KEYS_SECTION: &str = "keys";
 pub(crate) const SLOT: &str = "native/agent-keys-entry";
-const MAX_SECRETS: usize = 64;
-pub(crate) const MAX_NAME_BYTES: usize = 128;
+pub(crate) const MAX_NAME_BYTES: usize =
+    heiko_ui_plugin::agents::SecretName::MAX_BYTES;
 pub(crate) const MAX_VALUE_BYTES: usize = 4096;
 const NAME_INPUT_PREFIX: &str = "__heiko-agent-keys-name-";
 const VALUE_INPUT_PREFIX: &str = "__heiko-agent-keys-value-";
-const INVALID_NAME_ERROR: &str =
-    "Enter a key name without spaces or control characters.";
 const INVALID_VALUE_ERROR: &str =
     "Enter a non-empty secret value without control characters.";
 
@@ -271,7 +267,6 @@ impl Index {
         let secrets = resolved
             .secrets
             .iter()
-            .take(MAX_SECRETS)
             .map(|(name, is_set)| {
                 let pending = guard.as_ref().is_some_and(|slot| {
                     slot.pending
@@ -397,13 +392,14 @@ pub(crate) fn confirm_set(
             });
     };
 
-    let Some(valid_name) =
-        validate_no_whitespace_or_control(&raw_name, MAX_NAME_BYTES)
-            .map(str::to_owned)
-    else {
-        set_retry(INVALID_NAME_ERROR);
-        return;
-    };
+    let valid_name =
+        match heiko_ui_plugin::agents::SecretName::try_from(raw_name) {
+            Ok(name) => name,
+            Err(error) => {
+                set_retry(error);
+                return;
+            }
+        };
     let Some(valid_value) =
         validate_no_control(&raw_value, MAX_VALUE_BYTES).map(str::to_owned)
     else {
@@ -424,7 +420,7 @@ pub(crate) fn confirm_set(
         entry_state,
         ticket,
         agent,
-        valid_name,
+        valid_name.as_str().to_owned(),
         status_revision,
         action,
     );
@@ -528,14 +524,11 @@ fn build_resolved(
     agent: &Agent,
     project_id: String,
 ) -> ResolvedAgent {
-    let mut secrets = Vec::with_capacity(agent.secrets.len().min(MAX_SECRETS));
-    let mut seen = BTreeSet::new();
-    for secret in agent.secrets.iter().take(MAX_SECRETS) {
-        let name = display_capped(secret.name.trim(), MAX_NAME_BYTES);
-        if !name.is_empty() && seen.insert(name.clone()) {
-            secrets.push((name, secret.set));
-        }
-    }
+    let secrets: Vec<_> = agent
+        .secrets
+        .iter()
+        .map(|(name, set)| (name.as_str().to_owned(), *set))
+        .collect();
     let status_revision =
         digest((placement, &agent.name, &project_id, &secrets));
     ResolvedAgent {

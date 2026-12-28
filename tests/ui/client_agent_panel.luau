@@ -7,7 +7,6 @@ local find_button = ui.find_button
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local DIAGNOSTIC_CANARY = "PRIVATE_DIAGNOSTIC_CANARY_UI_362"
-local SECRET_CANARY = "PRIVATE_SECRET_CANARY_UI_362"
 local empty = json.decode("[]")
 
 local function long_event_message()
@@ -64,9 +63,7 @@ local function agent_entry(name, chat, status, used_today, daily_cap, sandbox)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = {
-			{ name = "GITHUB_TOKEN", set = true, value = SECRET_CANARY },
-		},
+		secrets = { GITHUB_TOKEN = true },
 		sandbox = sandbox,
 		notices = {
 			{
@@ -154,7 +151,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false, "private diagnostic canary must not leak")
-			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret canary must not leak")
 
 			local function expect_action(label, act, expected)
 				local button = assert(find_button(app, label), "missing " .. label)
@@ -195,7 +191,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 			t.equal(has_text(app, "Live version newest", nil), true)
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false)
-			t.equal(has_text(app, SECRET_CANARY, nil), false)
 			expect_action(
 				"Allow as much again today",
 				"allow_more",

@@ -883,7 +883,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
                 ..heiko_agents::Settings::default()
             },
             chat: Some(main.0.to_string()),
-            secrets: Vec::new(),
+            secrets: Default::default(),
             sandbox: None,
             notices: Vec::new(),
             scheduled: Vec::new(),

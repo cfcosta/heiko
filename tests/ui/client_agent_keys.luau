@@ -29,6 +29,7 @@ local function agent_entry(name, chat, secrets)
 		effort = "low",
 		chat = chat,
 		secrets = secrets,
+		secret_value = CANARY_INJECTED,
 		notices = empty,
 		scheduled = empty,
 	}
@@ -88,11 +89,11 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	publish_agents(
 		app,
 		{
-			{ name = "github", set = true, value = CANARY_INJECTED },
-			{ name = "linear", set = false },
+			github = true,
+			linear = false,
 		},
 		{
-			{ name = "github", set = true },
+			github = true,
 		}
 	)
 	open_triage_chat(app)
@@ -112,6 +113,15 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	app:take_events()
 	click_button(app, "Add key")
 	app:assert_hittable("agent-keys-name-input")
+	app:click("agent-keys-name-input")
+	app:type("not:valid")
+	app:click("agent-keys-value-input")
+	app:type(CANARY_ADD)
+	click_button(app, "Save key")
+	t.equal(#app:take_events(), 0, "reject a name the key store cannot accept")
+	assert_no_canary(app, CANARY_ADD)
+	click_button(app, "Cancel")
+	click_button(app, "Add key")
 	app:click("agent-keys-name-input")
 	app:type("slack")
 	app:assert_hittable("agent-keys-value-input")
@@ -134,12 +144,12 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	publish_agents(
 		app,
 		{
-			{ name = "github", set = true },
-			{ name = "linear", set = false },
-			{ name = "slack", set = true },
+			github = true,
+			linear = false,
+			slack = true,
 		},
 		{
-			{ name = "github", set = true },
+			github = true,
 		}
 	)
 	app:assert_text("slack")
@@ -169,11 +179,11 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	publish_agents(
 		app,
 		{
-			{ name = "github", set = true },
-			{ name = "slack", set = true },
+			github = true,
+			slack = true,
 		},
 		{
-			{ name = "github", set = true },
+			github = true,
 		}
 	)
 	app:take_events()
@@ -208,10 +218,10 @@ t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret
 	publish_agents(
 		app,
 		{
-			{ name = "github", set = true, value = CANARY_INJECTED },
+			github = true,
 		},
 		{
-			{ name = "github", set = true },
+			github = true,
 		}
 	)
 	open_triage_chat(app)

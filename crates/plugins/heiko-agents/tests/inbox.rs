@@ -9,7 +9,7 @@ use heiko_agents::{
     Agent,
     NAME,
     Overview,
-    SecretState,
+    SecretName,
     Status,
     ui::{self, AgentsUi, BROKEN_ITEM, KEYS, KEYS_ITEM, SECTION},
 };
@@ -29,10 +29,10 @@ fn agent(name: &str, status: Status, keys: &[Option<bool>]) -> Agent {
             .iter()
             .zip(keys)
             .filter_map(|(name, set)| {
-                Some(SecretState {
-                    name: (*name).into(),
-                    set: (*set)?,
-                })
+                Some((
+                    SecretName::try_from((*name).to_owned()).unwrap(),
+                    (*set)?,
+                ))
             })
             .collect(),
         ..crate::common::stub_agent(name)

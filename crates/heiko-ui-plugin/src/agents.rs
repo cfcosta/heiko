@@ -5,7 +5,15 @@ mod overview;
 pub mod work;
 
 use heiko_clock::ScheduleCadence;
-pub use heiko_identity::{Actor, AgentId, Hop, NoticeId, Purpose, ScheduleId};
+pub use heiko_identity::{
+    Actor,
+    AgentId,
+    Hop,
+    NoticeId,
+    Purpose,
+    ScheduleId,
+    SecretName,
+};
 pub use overview::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

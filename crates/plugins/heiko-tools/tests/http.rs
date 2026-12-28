@@ -23,7 +23,7 @@ use heiko_tools::{
     http::{self, INLINE_BODY_BYTES, Request},
     path::Root,
     plugin::CodingTools,
-    secrets::{Scrub, SecretStore},
+    secrets::{Scrub, SecretName, SecretStore},
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -124,6 +124,10 @@ async fn serve() -> (String, Seen) {
 }
 
 /// A secret store in a fresh directory, holding `github` = [`TOKEN`].
+fn keys<const N: usize>(names: [&str; N]) -> [SecretName; N] {
+    names.map(|name| SecretName::try_from(name.to_owned()).unwrap())
+}
+
 async fn store(dir: &std::path::Path) -> SecretStore {
     let store = SecretStore::in_dir(&dir.join("config"));
     store.set("github", TOKEN).await.unwrap();
@@ -558,10 +562,10 @@ fn the_store_is_owner_only_and_replaced_whole() {
         assert_eq!(mode & 0o777, 0o600);
         let config = std::fs::metadata(dir.path().join("config")).unwrap();
         assert_eq!(config.permissions().mode() & 0o777, 0o700);
-        assert_eq!(store.names().await.unwrap(), ["github", "linear"]);
+        assert_eq!(store.names().await.unwrap(), keys(["github", "linear"]));
         assert!(store.remove("github").await.unwrap());
         assert!(!store.remove("github").await.unwrap());
-        assert_eq!(store.names().await.unwrap(), ["linear"]);
+        assert_eq!(store.names().await.unwrap(), keys(["linear"]));
         // Only the file is left: no temporary file beside it.
         let left: Vec<_> = std::fs::read_dir(dir.path().join("config"))
             .unwrap()
@@ -777,7 +781,7 @@ fn each_agent_s_keys_are_its_own() {
         mine.path(),
         config.join("secrets").join(format!("{agent}.json"))
     );
-    assert_eq!(block_on(mine.names()).unwrap(), ["github"]);
+    assert_eq!(block_on(mine.names()).unwrap(), keys(["github"]));
     assert!(block_on(theirs.names()).unwrap().is_empty());
 }
 

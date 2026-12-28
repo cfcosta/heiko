@@ -30,7 +30,7 @@ pub fn stub_agent(name: &str) -> Agent {
             ..heiko_agents::Settings::default()
         },
         chat: None,
-        secrets: Vec::new(),
+        secrets: Default::default(),
         sandbox: None,
         notices: Vec::new(),
         scheduled: Vec::new(),

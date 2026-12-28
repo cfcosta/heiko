@@ -80,7 +80,7 @@ pub struct Declared {
     #[serde(default)]
     pub triggers: Vec<Declaration>,
     #[serde(default)]
-    pub secrets: Vec<String>,
+    pub secrets: std::collections::BTreeSet<crate::SecretName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

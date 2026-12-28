@@ -256,6 +256,39 @@ impl AgentId {
     }
 }
 
+/// The public name of an HTTP credential. Its value stays on the host.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(try_from = "String")]
+pub struct SecretName(String);
+
+impl SecretName {
+    pub const MAX_BYTES: usize = 64;
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SecretName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if (1..=Self::MAX_BYTES).contains(&name.len())
+            && name.bytes().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+            })
+        {
+            Ok(Self(name))
+        } else {
+            Err(
+                "Use 1 to 64 letters, digits, dots, dashes or underscores for a key name.",
+            )
+        }
+    }
+}
+
 /// A mutable roster label, never a storage key.
 #[derive(
     Debug,
@@ -368,6 +401,21 @@ impl Actor {
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+
+    #[test]
+    fn secret_names_share_one_alphabet_and_length_limit() {
+        for key in ["API.key-5_a".to_owned(), "z".repeat(64)] {
+            let parsed: SecretName =
+                serde_json::from_value(serde_json::json!(key)).unwrap();
+            assert_eq!(parsed.as_str(), key);
+        }
+        for key in ["", "a b", "a/x", "not:ok", "ñ", "aa\r", &"a".repeat(65)] {
+            assert!(
+                serde_json::from_value::<SecretName>(serde_json::json!(key))
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn every_transport_uses_the_same_owner_key() {

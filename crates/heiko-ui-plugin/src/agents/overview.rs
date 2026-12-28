@@ -209,7 +209,7 @@ pub struct Agent {
     /// The secrets its live version's triggers name, and whether heiko's
     /// secret store holds each: its page asks the person for the rest.
     #[serde(default)]
-    pub secrets: Vec<SecretState>,
+    pub secrets: std::collections::BTreeMap<super::SecretName, bool>,
     /// Why MCP servers using stdio cannot run on this machine.
     #[serde(default)]
     pub sandbox: Option<String>,
@@ -221,15 +221,6 @@ pub struct Agent {
     /// first.
     #[serde(default)]
     pub scheduled: Vec<Scheduled>,
-}
-
-/// A secret an agent names, by name only: its value never leaves heiko's
-/// secret store.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SecretState {
-    pub name: String,
-    /// The store holds a value for it.
-    pub set: bool,
 }
 
 /// The agents as the host last read them.

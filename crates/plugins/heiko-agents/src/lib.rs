@@ -35,7 +35,7 @@ pub use heiko_ui_plugin::{
         Resource,
         ScheduleId,
         Scheduled,
-        SecretState,
+        SecretName,
         Settings,
         Status,
         Stream,

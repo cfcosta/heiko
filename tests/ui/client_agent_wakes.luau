@@ -7,7 +7,6 @@ local make_run = fixtures.live_run
 local find_button = ui.find_button
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
-local SECRET_CANARY = "SECRET_WAKES_KEY_MUST_NOT_LEAK_363"
 local empty = json.decode("[]")
 
 local function seed_projects()
@@ -67,9 +66,7 @@ local function agent_entry(name, chat, triggers, scheduled)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = {
-			{ name = "API_KEY", set = true, value = SECRET_CANARY },
-		},
+		secrets = { API_KEY = true },
 		notices = empty,
 		scheduled = scheduled,
 	}
@@ -168,7 +165,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			open_timers(app, mode, min_x)
 			t.equal(has_text(app, "beta / What wakes it", min_x), true)
 			t.equal(has_text(app, "daily-digest", min_x), true)
-			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret values must never leak")
 
 			-- Request cancel on beta's "daily-digest" -> shows Confirm cancel & Keep, emits 0 events.
 			local cancel_btn = find_row_button(app, "daily-digest", "Cancel", min_x)

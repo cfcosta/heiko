@@ -41,7 +41,6 @@ use crate::{
     Agent,
     NAME,
     Overview,
-    SecretState,
     Settings,
     Status,
     Trigger,
@@ -892,15 +891,13 @@ impl Agents {
             let mut scheduled: Vec<_> =
                 kept.scheduled.values().cloned().collect();
             scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
-            let secrets = read
+            let mut secrets: BTreeMap<_, _> = read
                 .live()
                 .into_iter()
                 .flat_map(|live| &live.declared.secrets)
-                .map(|secret| SecretState {
-                    name: secret.clone(),
-                    set: stored.contains(secret),
-                })
+                .map(|name| (name.clone(), false))
                 .collect();
+            secrets.extend(stored.into_iter().map(|name| (name, true)));
             agents.push(Agent {
                 chat: kept.chat.clone(),
                 secrets,
@@ -995,10 +992,6 @@ impl Agents {
                     .await?;
             }
             Act::SetSecret { agent, name, value } => {
-                anyhow::ensure!(
-                    heiko_net::secrets::valid_name(&name),
-                    "`{name}` cannot name a secret: letters, digits, `_`, `-` and `.`"
-                );
                 self.0.env.secrets(agent).set(&name, &value).await?;
             }
             Act::RemoveSecret { agent, name } => {

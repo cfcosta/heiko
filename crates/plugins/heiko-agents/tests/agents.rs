@@ -786,7 +786,7 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
         f.agent()
             .secrets
             .into_iter()
-            .map(|secret| (secret.name, secret.set))
+            .map(|(name, set)| (name.as_str().to_owned(), set))
             .collect()
     };
     assert_eq!(names(&f), [("github".to_owned(), false)]);
@@ -828,6 +828,15 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
         }))
         .is_err()
     );
+    // A manually added key stays manageable even without a package declaration.
+    let other_overview = block_on_io(f.restarted().overview());
+    let saved = other_overview.agent("other").unwrap();
+    let keys: Vec<_> = saved
+        .secrets
+        .iter()
+        .map(|(name, set)| (name.as_str(), *set))
+        .collect();
+    assert_eq!(keys, [("github", true)]);
     // The other agent's key is still its own.
     let other = block_on_io(f.host.secrets(other).read()).unwrap();
     assert_eq!(

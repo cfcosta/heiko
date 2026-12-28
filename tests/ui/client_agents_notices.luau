@@ -5,7 +5,6 @@ local ui = require("ui")
 local fixtures = require("fixtures")
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
-local SECRET_CANARY = "SECRET_NOTICE_KEY_MUST_NOT_LEAK_361"
 local empty = json.decode("[]")
 
 local question = "0199b283-f06a-722b-8c75-476700ee0009"
@@ -38,9 +37,7 @@ local function agent_entry(name, notices)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = "run-" .. name,
-		secrets = {
-			{ name = "API_KEY", set = true, value = SECRET_CANARY },
-		},
+		secrets = { API_KEY = true },
 		notices = notices,
 		scheduled = empty,
 	}
@@ -105,7 +102,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 			t.equal(has_text(app, "Deploy to production now?", min_x), true)
 			t.equal(has_text(app, "Nightly build completed.", min_x), true)
-			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret values must never leak")
 
 			-- 1. Answer alpha's choices question -> exact PluginAct targeting (alpha, q-1).
 			local yes_btn = find_notice_button(app, "alpha", "Yes", min_x)

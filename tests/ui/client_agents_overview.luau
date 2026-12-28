@@ -6,7 +6,6 @@ local fixtures = require("fixtures")
 local make_run = fixtures.live_run
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
-local SECRET_CANARY = "SECRET_AGENT_KEY_MUST_NOT_LEAK_360"
 local empty = json.decode("[]")
 
 local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
@@ -31,9 +30,7 @@ local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = {
-			{ name = "GITHUB_TOKEN", set = true, value = SECRET_CANARY },
-		},
+		secrets = { GITHUB_TOKEN = true },
 		notices = empty,
 		scheduled = empty,
 	}
@@ -124,7 +121,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, "triage-bot-alpha", min_x), true)
 			t.equal(has_text(app, "triage-bot-beta", min_x), true)
 			t.equal(has_text(app, "Start chat", min_x), true)
-			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret values must never appear")
 
 			-- Allow more emits PluginAct for the exact second agent.
 			local allow_btn = find_row_button(app, "triage-bot-beta", "Allow as much again today", min_x)
@@ -204,5 +200,4 @@ t.screen("client_agents_overview renders empty state and omits removed agent wit
 	require_client_root(app)
 	app:assert_layout_clean()
 	t.equal(has_text(app, "No agents yet.", 244), true)
-	t.equal(has_text(app, SECRET_CANARY, nil), false)
 end)

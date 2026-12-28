@@ -151,12 +151,10 @@ impl UiPlugin for AgentsUi {
                 })
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = at.project;
-                Some(wakes_entry(agent_of(project, view)?))
+                Some(wakes_entry(agent_of(at.project, view)?))
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = at.project;
-                keys_entry(agent_of(project, view)?)
+                Some(keys_entry(agent_of(at.project, view)?))
             })
             // What of the agent itself waits on the person, in its own
             // project's inbox. What it left them is under WAITING.
@@ -206,17 +204,10 @@ pub fn wakes_entry(agent: &Agent) -> NavEntry {
         .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
-/// An agent's entry for the keys its triggers name, with how many
-/// they are; none for an agent that names no key. The keys the store
-/// lacks are an item of its inbox ([`inbox_items`]).
-pub fn keys_entry(agent: &Agent) -> Option<NavEntry> {
-    if agent.secrets.is_empty() {
-        return None;
-    }
-    Some(
-        NavEntry::new("Keys", Icon::Key, section_link(agent, KEYS))
-            .detail(agent.secrets.len().to_string()),
-    )
+/// A newly registered agent can receive a key before its first turn.
+fn keys_entry(agent: &Agent) -> NavEntry {
+    NavEntry::new("Keys", Icon::Key, section_link(agent, KEYS))
+        .detail(agent.secrets.len().to_string())
 }
 
 /// The id of an agent's missing keys among its project's inbox items.
@@ -258,8 +249,7 @@ pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
     let missing: Vec<&str> = agent
         .secrets
         .iter()
-        .filter(|key| !key.set)
-        .map(|key| key.name.as_str())
+        .filter_map(|(name, set)| (!*set).then_some(name.as_str()))
         .collect();
     if !missing.is_empty() {
         let line = match missing.len() {
