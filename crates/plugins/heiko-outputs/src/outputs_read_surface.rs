@@ -9,6 +9,7 @@ use heiko_agent::tool::RunId;
 use heiko_ui_plugin::client_surface::{
     ClientActionHost,
     ClientSurface,
+    ClientSurfaceExt,
     ClientSurfaceHost,
     ClientSurfaceOutput,
     MAX_LABEL_BYTES,

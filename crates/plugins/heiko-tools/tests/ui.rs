@@ -30,7 +30,6 @@ use heiko_ui_plugin::{
     client_surface::{
         ClientSurface,
         ClientSurfaceHost,
-        FetchedTreeState,
         NativeSlot,
         SurfaceConnection,
         SurfaceRoute,
@@ -52,9 +51,6 @@ impl ClientSurfaceHost for ArtifactsHost {
     fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
         (run_id == &self.run.id).then(|| self.run.clone())
     }
-    fn transcript_follow_tail(&self) -> bool {
-        false
-    }
     fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
         false
     }
@@ -63,13 +59,6 @@ impl ClientSurfaceHost for ArtifactsHost {
     }
     fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
         BTreeMap::new()
-    }
-    fn fetched_tree(
-        &self,
-        _plugin: &str,
-        _key: &str,
-    ) -> Option<FetchedTreeState> {
-        None
     }
     fn step_contribution(
         &self,

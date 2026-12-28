@@ -9,7 +9,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    sync::Arc,
 };
 
 use heiko_agent::tool::RunId;
@@ -18,7 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub use crate::view_types::{Project, ToolCard, ToolState};
-use crate::{PluginValue, step::Step, tree::Node};
+use crate::{PluginValue, step::Step};
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -254,24 +253,13 @@ pub struct PluginActionFinished {
     pub error: Option<String>,
 }
 
-/// Cached state of an asynchronous plugin tree fetch.
-#[derive(Clone, Debug)]
-pub enum FetchedTreeState {
-    Pending,
-    Loaded(Arc<Node>),
-    Failed(String),
-}
-
 /// Read-only host context provided to [`ClientSurface::capture`].
 pub trait ClientSurfaceHost {
     fn route(&self) -> SurfaceRoute;
     fn run(&self, run_id: &RunId) -> Option<SurfaceRun>;
-    fn transcript_follow_tail(&self) -> bool;
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool;
     fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value>;
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
-    fn fetched_tree(&self, plugin: &str, key: &str)
-    -> Option<FetchedTreeState>;
     fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step>;
     fn active_project_id(&self) -> Option<String>;
     fn project_row(&self, project_id: &str) -> Option<Project>;
@@ -304,10 +292,6 @@ pub trait ClientSurfaceHost {
             .and_then(|value| value.as_u64())
     }
 
-    fn is_plugin_disabled(&self, plugin: &str) -> bool {
-        let _ = plugin;
-        false
-    }
     fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
         let _ = plugin;
         None
@@ -320,16 +304,9 @@ pub trait ClientSurfaceHost {
         let _ = (plugin, project);
         None
     }
-    fn catalog_projects(&self) -> Vec<Project> {
-        Vec::new()
-    }
     fn plugin_input_text(&self, key: &str) -> String {
         let _ = key;
         String::new()
-    }
-    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
-        let _ = namespace;
-        BTreeMap::new()
     }
     fn manage_available(&self) -> bool {
         false
@@ -351,18 +328,14 @@ pub trait ClientActionHost: ClientSurfaceHost {
     );
     fn local_ui_remove(&mut self, namespace: &'static str, key: &str);
     fn set_plugin_ui(&mut self, plugin: &str, key: &str, value: Option<Value>);
-    fn emit_plugin_act(&mut self, plugin: &str, payload: Value);
+    fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
+        self.emit_plugin_act_with_request(plugin, payload, None)
+    }
     fn emit_plugin_act_with_request(
         &mut self,
         plugin: &str,
         payload: Value,
         request_id: Option<String>,
-    );
-    fn request_fetched_tree(
-        &mut self,
-        plugin: &str,
-        key: String,
-        action: Value,
     );
     fn navigate_run(&mut self, run_id: RunId);
     fn navigate_plugin(
@@ -392,11 +365,10 @@ pub trait ClientActionHost: ClientSurfaceHost {
     }
 }
 
-/// Typed convenience helpers for reading plugin data, settings, and local UI
-/// state from any [`ClientSurfaceHost`].
-impl dyn ClientSurfaceHost + '_ {
+/// Typed reads available to both renderers and action handlers.
+pub trait ClientSurfaceExt: ClientSurfaceHost {
     /// Reads typed catalog-level plugin data for `plugin`, if present.
-    pub fn plugin_data<T>(&self, plugin: &str) -> Option<T>
+    fn plugin_data<T>(&self, plugin: &str) -> Option<T>
     where
         T: Serialize
             + DeserializeOwned
@@ -410,27 +382,9 @@ impl dyn ClientSurfaceHost + '_ {
             .map(|pv| pv.get::<T>().clone())
     }
 
-    /// Reads typed project-scoped plugin data for `project_id` and `plugin`.
-    pub fn project_plugin_data<T>(
-        &self,
-        project_id: &str,
-        plugin: &str,
-    ) -> Option<T>
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.project_row(project_id)?.plugin_data::<T>(plugin)
-    }
-
     /// Reads typed plugin settings for `plugin` (global or project-scoped),
     /// defaulting when absent or null.
-    pub fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
+    fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
     where
         T: Serialize
             + DeserializeOwned
@@ -448,7 +402,7 @@ impl dyn ClientSurfaceHost + '_ {
 
     /// Reads typed local UI state stored under `(namespace, key)`, defaulting
     /// when absent or malformed.
-    pub fn local_ui<T: DeserializeOwned + Default>(
+    fn local_ui<T: DeserializeOwned + Default>(
         &self,
         namespace: &str,
         key: &str,
@@ -459,73 +413,9 @@ impl dyn ClientSurfaceHost + '_ {
     }
 }
 
-/// Typed convenience helpers for reading and persisting state on any
-/// [`ClientActionHost`].
+impl<T: ClientSurfaceHost + ?Sized> ClientSurfaceExt for T {}
+
 impl dyn ClientActionHost + '_ {
-    /// Reads typed catalog-level plugin data for `plugin`, if present.
-    pub fn plugin_data<T>(&self, plugin: &str) -> Option<T>
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.catalog_plugin_data(plugin)
-            .map(|pv| pv.get::<T>().clone())
-    }
-
-    /// Reads typed project-scoped plugin data for `project_id` and `plugin`.
-    pub fn project_plugin_data<T>(
-        &self,
-        project_id: &str,
-        plugin: &str,
-    ) -> Option<T>
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.project_row(project_id)?.plugin_data::<T>(plugin)
-    }
-
-    /// Reads typed plugin settings for `plugin` (global or project-scoped),
-    /// defaulting when absent or null.
-    pub fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
-    where
-        T: Serialize
-            + DeserializeOwned
-            + Default
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-    {
-        match self.catalog_plugin_settings(plugin, project) {
-            Some(pv) if !pv.is_null() => pv.get::<T>().clone(),
-            _ => T::default(),
-        }
-    }
-
-    /// Reads typed local UI state stored under `(namespace, key)`, defaulting
-    /// when absent or malformed.
-    pub fn local_ui<T: DeserializeOwned + Default>(
-        &self,
-        namespace: &str,
-        key: &str,
-    ) -> T {
-        self.local_ui_raw(namespace, key)
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
-    }
-
-    /// Persists typed local UI state under `(namespace, key)`.
     pub fn save_local_ui<T: Serialize>(
         &mut self,
         namespace: &'static str,
@@ -797,6 +687,8 @@ pub fn unique_tool_cards(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::CallData;
 

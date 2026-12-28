@@ -9,6 +9,7 @@ use heiko_ui_plugin::{
     client_surface::{
         ClientActionHost,
         ClientSurface,
+        ClientSurfaceExt,
         ClientSurfaceHost,
         ClientSurfaceOutput,
         MountedNativeSlot,
@@ -334,12 +335,7 @@ mod tests {
     use heiko_ui_plugin::{
         PluginValue,
         Project,
-        client_surface::{
-            FetchedTreeState,
-            SurfaceConnection,
-            SurfaceRun,
-            SurfaceRunSummary,
-        },
+        client_surface::{SurfaceConnection, SurfaceRun, SurfaceRunSummary},
     };
 
     use super::*;
@@ -361,9 +357,6 @@ mod tests {
         fn run(&self, _run_id: &RunId) -> Option<SurfaceRun> {
             None
         }
-        fn transcript_follow_tail(&self) -> bool {
-            false
-        }
         fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
             false
         }
@@ -374,13 +367,6 @@ mod tests {
         }
         fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
             BTreeMap::new()
-        }
-        fn fetched_tree(
-            &self,
-            _plugin: &str,
-            _key: &str,
-        ) -> Option<FetchedTreeState> {
-            None
         }
         fn step_contribution(
             &self,
@@ -435,9 +421,6 @@ mod tests {
             _value: Option<Value>,
         ) {
         }
-        fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
-            self.emitted.push((plugin.to_owned(), payload));
-        }
         fn emit_plugin_act_with_request(
             &mut self,
             plugin: &str,
@@ -445,13 +428,6 @@ mod tests {
             _request_id: Option<String>,
         ) {
             self.emitted.push((plugin.to_owned(), payload));
-        }
-        fn request_fetched_tree(
-            &mut self,
-            _plugin: &str,
-            _key: String,
-            _action: Value,
-        ) {
         }
         fn navigate_run(&mut self, _run_id: RunId) {}
         fn next_request_id(&mut self) -> String {

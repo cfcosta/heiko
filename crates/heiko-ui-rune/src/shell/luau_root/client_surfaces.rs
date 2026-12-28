@@ -12,7 +12,6 @@ use heiko_ui_plugin::{
     client_surface::{
         ClientActionHost,
         ClientSurfaceHost,
-        FetchedTreeState,
         MountedNativeSlot,
         NativeSlot,
         PluginActionFinished,
@@ -36,10 +35,9 @@ use uuid::Uuid;
 
 use crate::{
     RuneShellState,
-    plugins::{contributions_by, is_plugin_disabled},
+    plugins::contributions_by,
     shell::luau_root::{
         plugin_helpers::{
-            emit_plugin_act,
             emit_plugin_act_with_request,
             merged_plugin_ui,
             plugin_input_set,
@@ -116,59 +114,33 @@ fn read_connection(state: &RuneShellState) -> SurfaceConnection {
     })
 }
 
-struct RuneSurfaceHost<'a> {
-    state: &'a RuneShellState,
-}
-
-impl ClientSurfaceHost for RuneSurfaceHost<'_> {
+impl ClientSurfaceHost for RuneShellState {
     fn route(&self) -> SurfaceRoute {
-        self.state.with_workspace(|ws| convert_route(ws.route()))
+        self.with_workspace(|ws| convert_route(ws.route()))
     }
 
     fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
-        self.state
-            .with_workspace(|ws| build_surface_run(ws, run_id))
-    }
-
-    fn transcript_follow_tail(&self) -> bool {
-        self.state.transcript_follow_tail
+        self.with_workspace(|ws| build_surface_run(ws, run_id))
     }
 
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool {
-        self.state
-            .expanded_cards
+        self.expanded_cards
             .contains(&(run_id.0.to_string(), call_id.to_owned()))
     }
 
     fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value> {
-        self.state
-            .local_plugin_ui
+        self.local_plugin_ui
             .get(namespace)
             .and_then(|ns| ns.get(key))
             .cloned()
     }
 
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value> {
-        self.state
-            .with_workspace(|ws| merged_plugin_ui(self.state, ws, plugin))
-    }
-
-    fn fetched_tree(
-        &self,
-        plugin: &str,
-        key: &str,
-    ) -> Option<FetchedTreeState> {
-        let cache = self.state.fetched_trees.lock().ok()?;
-        let entry = cache.get(&(plugin.to_owned(), key.to_owned()))?;
-        Some(match entry {
-            None => FetchedTreeState::Pending,
-            Some(Ok(node)) => FetchedTreeState::Loaded(node.clone()),
-            Some(Err(err)) => FetchedTreeState::Failed(err.clone()),
-        })
+        self.with_workspace(|ws| merged_plugin_ui(self, ws, plugin))
     }
 
     fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step> {
-        let at = self.state.with_workspace(|ws| {
+        let at = self.with_workspace(|ws| {
             let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
             let card = run.items.iter().find_map(|item| match item {
                 Item::Tool(c) if c.call_id == call_id => Some(c),
@@ -184,18 +156,18 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
                 cut: card.cut.as_deref().cloned(),
             })
         })?;
-        contributions_by(self.state, points::CARD, &at)
+        contributions_by(self, points::CARD, &at)
             .into_iter()
             .next()
             .map(|(_, step)| step)
     }
 
     fn active_project_id(&self) -> Option<String> {
-        self.state.with_workspace(|ws| Some(ws.project.to_string()))
+        self.with_workspace(|ws| Some(ws.project.to_string()))
     }
 
     fn project_row(&self, project_id: &str) -> Option<Project> {
-        self.state.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             ws.synced
                 .catalog
                 .listed_projects()
@@ -205,7 +177,7 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
     }
 
     fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
-        self.state.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             let active = ws.project;
             ws.synced
                 .runs
@@ -223,21 +195,15 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
     }
 
     fn connection(&self) -> SurfaceConnection {
-        read_connection(self.state)
+        read_connection(self)
     }
 
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
-        self.state
-            .with_workspace(|ws| plugin_scope_denied(self.state, ws, plugin))
-    }
-
-    fn is_plugin_disabled(&self, plugin: &str) -> bool {
-        self.state
-            .with_workspace(|ws| is_plugin_disabled(&ws.synced.catalog, plugin))
+        self.with_workspace(|ws| plugin_scope_denied(self, ws, plugin))
     }
 
     fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
-        self.state.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             ws.synced.catalog.plugin_data.get(plugin).cloned()
         })
     }
@@ -247,143 +213,31 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
         plugin: &str,
         project: Option<&str>,
     ) -> Option<PluginValue> {
-        self.state.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             ws.synced.catalog.settings_in(plugin, project).cloned()
         })
     }
 
-    fn catalog_projects(&self) -> Vec<Project> {
-        self.state
-            .with_workspace(|ws| ws.synced.catalog.projects.clone())
-    }
-
     fn plugin_input_text(&self, key: &str) -> String {
-        plugin_input_text(self.state, key)
-    }
-
-    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
-        self.state
-            .local_plugin_ui
-            .get(namespace)
-            .cloned()
-            .unwrap_or_default()
+        plugin_input_text(self, key)
     }
 
     fn manage_available(&self) -> bool {
-        !self.state.phone_preview
+        !self.phone_preview
             && !cfg!(any(target_os = "android", target_os = "ios"))
-            && self.state.remote_connection().is_none()
+            && self.remote_connection().is_none()
     }
 
     fn selected_run_id(&self) -> Option<RunId> {
-        self.state.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             ws.selected_client_run().run().map(|r| r.id.clone())
         })
     }
 }
 
-struct RuneActionHost<'a> {
-    state: &'a mut RuneShellState,
-}
-
-impl ClientSurfaceHost for RuneActionHost<'_> {
-    fn route(&self) -> SurfaceRoute {
-        RuneSurfaceHost { state: self.state }.route()
-    }
-
-    fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
-        RuneSurfaceHost { state: self.state }.run(run_id)
-    }
-
-    fn transcript_follow_tail(&self) -> bool {
-        self.state.transcript_follow_tail
-    }
-
-    fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool {
-        RuneSurfaceHost { state: self.state }.is_card_expanded(run_id, call_id)
-    }
-
-    fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value> {
-        RuneSurfaceHost { state: self.state }.local_ui_raw(namespace, key)
-    }
-
-    fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value> {
-        RuneSurfaceHost { state: self.state }.merged_plugin_ui(plugin)
-    }
-
-    fn fetched_tree(
-        &self,
-        plugin: &str,
-        key: &str,
-    ) -> Option<FetchedTreeState> {
-        RuneSurfaceHost { state: self.state }.fetched_tree(plugin, key)
-    }
-
-    fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step> {
-        RuneSurfaceHost { state: self.state }.step_contribution(run_id, call_id)
-    }
-
-    fn active_project_id(&self) -> Option<String> {
-        RuneSurfaceHost { state: self.state }.active_project_id()
-    }
-
-    fn project_row(&self, project_id: &str) -> Option<Project> {
-        RuneSurfaceHost { state: self.state }.project_row(project_id)
-    }
-
-    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
-        RuneSurfaceHost { state: self.state }.synced_runs()
-    }
-
-    fn connection(&self) -> SurfaceConnection {
-        read_connection(self.state)
-    }
-
-    fn plugin_scope_denied(&self, plugin: &str) -> bool {
-        RuneSurfaceHost { state: self.state }.plugin_scope_denied(plugin)
-    }
-
-    fn is_plugin_disabled(&self, plugin: &str) -> bool {
-        RuneSurfaceHost { state: self.state }.is_plugin_disabled(plugin)
-    }
-
-    fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
-        RuneSurfaceHost { state: self.state }.catalog_plugin_data(plugin)
-    }
-
-    fn catalog_plugin_settings(
-        &self,
-        plugin: &str,
-        project: Option<&str>,
-    ) -> Option<PluginValue> {
-        RuneSurfaceHost { state: self.state }
-            .catalog_plugin_settings(plugin, project)
-    }
-
-    fn catalog_projects(&self) -> Vec<Project> {
-        RuneSurfaceHost { state: self.state }.catalog_projects()
-    }
-
-    fn plugin_input_text(&self, key: &str) -> String {
-        RuneSurfaceHost { state: self.state }.plugin_input_text(key)
-    }
-
-    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
-        RuneSurfaceHost { state: self.state }.local_ui_namespace(namespace)
-    }
-
-    fn manage_available(&self) -> bool {
-        RuneSurfaceHost { state: self.state }.manage_available()
-    }
-
-    fn selected_run_id(&self) -> Option<RunId> {
-        RuneSurfaceHost { state: self.state }.selected_run_id()
-    }
-}
-
-impl ClientActionHost for RuneActionHost<'_> {
+impl ClientActionHost for RuneShellState {
     fn toggle_card(&mut self, run_id: &RunId, call_id: &str) {
-        self.state.toggle_card(&run_id.0, call_id);
+        self.toggle_card(&run_id.0, call_id);
     }
 
     fn local_ui_set_raw(
@@ -392,31 +246,26 @@ impl ClientActionHost for RuneActionHost<'_> {
         key: &str,
         value: Value,
     ) {
-        self.state
-            .local_plugin_ui
+        self.local_plugin_ui
             .entry(namespace)
             .or_default()
             .insert(key.to_owned(), value);
     }
 
     fn local_ui_remove(&mut self, namespace: &'static str, key: &str) {
-        if let Some(ns) = self.state.local_plugin_ui.get_mut(namespace) {
+        if let Some(ns) = self.local_plugin_ui.get_mut(namespace) {
             ns.remove(key);
         }
     }
 
     fn set_plugin_ui(&mut self, plugin: &str, key: &str, value: Option<Value>) {
         let now = heiko_ui_state::class_a::now_nanos();
-        self.state.update_workspace(|ws| {
+        self.update_workspace(|ws| {
             (
                 (),
                 vec![ws.set_plugin_ui(plugin, key.to_owned(), value, now)],
             )
         });
-    }
-
-    fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
-        emit_plugin_act(self.state, plugin, payload);
     }
 
     fn emit_plugin_act_with_request(
@@ -425,43 +274,11 @@ impl ClientActionHost for RuneActionHost<'_> {
         payload: Value,
         request_id: Option<String>,
     ) {
-        emit_plugin_act_with_request(self.state, plugin, payload, request_id);
-    }
-
-    fn request_fetched_tree(
-        &mut self,
-        plugin: &str,
-        key: String,
-        action: Value,
-    ) {
-        let should_fetch =
-            self.state
-                .fetched_trees
-                .lock()
-                .ok()
-                .is_some_and(|mut cache| {
-                    use std::collections::hash_map::Entry;
-                    match cache.entry((plugin.to_owned(), key.clone())) {
-                        Entry::Vacant(slot) => {
-                            slot.insert(None);
-                            true
-                        }
-                        Entry::Occupied(_) => false,
-                    }
-                });
-        if should_fetch {
-            self.state.pending_workspace_events.push(
-                WorkspaceEvent::PluginFetch {
-                    plugin: plugin.to_owned(),
-                    key,
-                    action,
-                },
-            );
-        }
+        emit_plugin_act_with_request(self, plugin, payload, request_id);
     }
 
     fn navigate_run(&mut self, run_id: RunId) {
-        self.state.navigate_workspace(Route::Run(run_id));
+        self.navigate_workspace(Route::Run(run_id));
     }
 
     fn navigate_plugin(
@@ -470,7 +287,7 @@ impl ClientActionHost for RuneActionHost<'_> {
         page: &str,
         params: BTreeMap<String, String>,
     ) {
-        self.state.navigate_workspace(Route::Plugin {
+        self.navigate_workspace(Route::Plugin {
             plugin: plugin.to_owned(),
             page: page.to_owned(),
             params,
@@ -478,11 +295,11 @@ impl ClientActionHost for RuneActionHost<'_> {
     }
 
     fn set_plugin_input(&mut self, key: String, text: String, secure: bool) {
-        plugin_input_set(self.state, key, text, secure);
+        plugin_input_set(self, key, text, secure);
     }
 
     fn remove_plugin_input(&mut self, key: &str) {
-        self.state.plugin_inputs.remove(key);
+        self.plugin_inputs.remove(key);
     }
 
     fn emit_plugin_settings(
@@ -491,13 +308,12 @@ impl ClientActionHost for RuneActionHost<'_> {
         project: Option<String>,
         settings: Option<Value>,
     ) {
-        self.state.pending_workspace_events.push(
-            WorkspaceEvent::PluginSettings {
+        self.pending_workspace_events
+            .push(WorkspaceEvent::PluginSettings {
                 plugin: plugin.to_owned(),
                 project,
                 settings,
-            },
-        );
+            });
     }
 
     fn next_request_id(&mut self) -> String {
@@ -514,8 +330,7 @@ pub(crate) struct CapturedClientSurfaces {
 
 impl CapturedClientSurfaces {
     pub(crate) fn capture(state: &RuneShellState) -> Self {
-        let host = RuneSurfaceHost { state };
-        let captured = registry().capture_client_surfaces(&host);
+        let captured = registry().capture_client_surfaces(state);
         let mut views = BTreeMap::new();
         let mut slots = BTreeMap::new();
         for (key, output) in captured {
@@ -585,8 +400,7 @@ pub(crate) fn try_dispatch(state: &mut RuneShellState, value: &Value) -> bool {
     let Some(kind) = value.get("kind").and_then(Value::as_str) else {
         return false;
     };
-    let mut host = RuneActionHost { state };
-    registry().dispatch_client_surface(kind, value, &mut host)
+    registry().dispatch_client_surface(kind, value, state)
 }
 
 /// Broadcasts a completed host plugin action to registered plugin client surfaces.
@@ -601,6 +415,5 @@ pub(crate) fn notify_plugin_action_finished(
         request: request.to_owned(),
         error: error.map(str::to_owned),
     };
-    let mut host = RuneActionHost { state };
-    registry().notify_plugin_action_finished(&event, &mut host);
+    registry().notify_plugin_action_finished(&event, state);
 }

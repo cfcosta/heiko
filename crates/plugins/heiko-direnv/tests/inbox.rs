@@ -17,7 +17,6 @@ use heiko_ui_plugin::{
     client_surface::{
         ClientSurface,
         ClientSurfaceHost,
-        FetchedTreeState,
         SurfaceConnection,
         SurfaceRoute,
         SurfaceRun,
@@ -87,9 +86,6 @@ impl ClientSurfaceHost for InboxHost {
     fn run(&self, _run_id: &RunId) -> Option<SurfaceRun> {
         None
     }
-    fn transcript_follow_tail(&self) -> bool {
-        false
-    }
     fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
         false
     }
@@ -98,13 +94,6 @@ impl ClientSurfaceHost for InboxHost {
     }
     fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
         BTreeMap::new()
-    }
-    fn fetched_tree(
-        &self,
-        _plugin: &str,
-        _key: &str,
-    ) -> Option<FetchedTreeState> {
-        None
     }
     fn step_contribution(
         &self,

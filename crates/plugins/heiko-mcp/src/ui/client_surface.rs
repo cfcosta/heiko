@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use heiko_ui_plugin::client_surface::{
     ClientActionHost,
     ClientSurface,
+    ClientSurfaceExt,
     ClientSurfaceHost,
     ClientSurfaceOutput,
     InputKind,
