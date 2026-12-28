@@ -127,6 +127,26 @@ pub struct ReadView {
 }
 
 impl ReadView {
+    /// Builds a view from text and optional line counts. Missing counts
+    /// read as the whole file starting at line 1.
+    pub fn from_text(
+        text: &str,
+        offset: Option<usize>,
+        total_lines: Option<usize>,
+        returned_lines: Option<usize>,
+    ) -> Self {
+        let lines: Vec<String> = text
+            .lines()
+            .take(returned_lines.unwrap_or(usize::MAX))
+            .map(|line| line.replace('\t', "    "))
+            .collect();
+        Self {
+            first: offset.unwrap_or(1).max(1),
+            total: total_lines.unwrap_or(lines.len()),
+            lines,
+        }
+    }
+
     /// A finished text read's; none for a failed call or an image. A
     /// result without the counts reads as the whole file.
     pub fn of(data: &CallData) -> Option<Self> {
@@ -145,17 +165,12 @@ impl ReadView {
         {
             return None;
         }
-        let lines: Vec<String> = result
-            .text
-            .lines()
-            .take(count("returned_lines").unwrap_or(usize::MAX))
-            .map(|line| line.replace('\t', "    "))
-            .collect();
-        Some(Self {
-            first: count("offset").unwrap_or(1).max(1),
-            total: count("total_lines").unwrap_or(lines.len()),
-            lines,
-        })
+        Some(Self::from_text(
+            &result.text,
+            count("offset"),
+            count("total_lines"),
+            count("returned_lines"),
+        ))
     }
 
     /// The line's receipt (ADR 0060): `29 lines` for the whole file,
@@ -255,25 +270,32 @@ impl Needles {
     /// The characters that make a pattern more than its own text.
     const META: &str = r"\.^$*+?()[]{}";
 
+    /// From parsed `grep` arguments. None when the pattern is a regex
+    /// that says more than literals and `|`.
+    pub fn from_pattern(
+        pattern: &str,
+        literal: bool,
+        ignore_case: bool,
+    ) -> Option<Self> {
+        let literals: Vec<String> = if literal {
+            vec![pattern.to_owned()]
+        } else {
+            pattern.split('|').map(str::to_owned).collect()
+        };
+        let plain = literal || !pattern.chars().any(|c| Self::META.contains(c));
+        (plain && literals.iter().all(|lit| !lit.is_empty())).then_some(Self {
+            literals,
+            ignore_case,
+        })
+    }
+
     /// From a `grep` call's arguments. None when the pattern is a regex
     /// that says more than literals and `|`.
     pub fn of(args: &Value) -> Option<Self> {
         let pattern = args.get("pattern")?.as_str()?;
         let flag =
             |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let literals: Vec<String> = if flag("literal") {
-            vec![pattern.to_owned()]
-        } else {
-            pattern.split('|').map(str::to_owned).collect()
-        };
-        let plain =
-            flag("literal") || !pattern.chars().any(|c| Self::META.contains(c));
-        (plain && literals.iter().all(|literal| !literal.is_empty())).then(
-            || Self {
-                literals,
-                ignore_case: flag("ignoreCase"),
-            },
-        )
+        Self::from_pattern(pattern, flag("literal"), flag("ignoreCase"))
     }
 
     /// Where `text` holds one of the literals: the first and last byte
