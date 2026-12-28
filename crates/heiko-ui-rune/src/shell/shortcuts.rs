@@ -155,7 +155,6 @@ pub(super) fn has_overlay(state: &RuneShellState) -> bool {
     state.overlay != ShellOverlay::None
         || state.composer_popover.is_open()
         || !state.slash_suggestions().is_empty()
-        || !state.transient_plugin_ui.is_empty()
 }
 
 fn command(event: &KeyEvent, key: char) -> bool {

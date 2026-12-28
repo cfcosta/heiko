@@ -155,17 +155,6 @@ pub struct RuneShellState {
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
-    pub(crate) transient_plugin_ui: HashMap<
-        &'static str,
-        std::collections::BTreeMap<String, serde_json::Value>,
-    >,
-    pub(crate) transient_plugin_settings:
-        HashMap<&'static str, Option<heiko_ui_plugin::PluginValue>>,
-    pub(crate) transient_plugin_scope: Option<(Route, ProjectId)>,
-    pub(crate) page_plugin_ui: HashMap<
-        &'static str,
-        std::collections::BTreeMap<String, serde_json::Value>,
-    >,
     pub(crate) plugin_saves:
         HashMap<(&'static str, String), crate::plugins::PendingPluginSave>,
     pub plugin_inputs: HashMap<String, TextEdit>,
@@ -286,10 +275,6 @@ impl RuneShellState {
             pair_code: TextEdit::new("").secure(),
             search_input: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
-            transient_plugin_ui: HashMap::new(),
-            transient_plugin_settings: HashMap::new(),
-            transient_plugin_scope: None,
-            page_plugin_ui: HashMap::new(),
             plugin_saves: HashMap::new(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
@@ -717,7 +702,6 @@ impl RuneShellState {
         self.observe_ship_update(update);
         self.pending_workspace_events.extend(events);
         self.reconcile_workspace();
-        crate::plugins::update_active_plugin_page(self, update);
         derived
     }
 
@@ -728,11 +712,6 @@ impl RuneShellState {
         self.apply_steering_event(event);
         self.reconcile_workspace();
         applied.mirror_updates
-    }
-
-    fn clear_transient_plugin_ui(&mut self) {
-        self.transient_plugin_ui.clear();
-        self.transient_plugin_settings.clear();
     }
 
     /// Reconciles local UI controllers and `TextEdit` fields against
@@ -776,22 +755,6 @@ impl RuneShellState {
         }
         if ws.route() != &Route::Models {
             self.models_page_error = None;
-        }
-        if self.transient_plugin_scope.as_ref().is_some_and(
-            |(route, project)| route != ws.route() || *project != ws.project,
-        ) {
-            self.clear_transient_plugin_ui();
-            self.page_plugin_ui.clear();
-            self.transient_plugin_scope = None;
-        } else {
-            self.transient_plugin_settings.retain(|plugin, settings| {
-                let unchanged = settings.as_ref()
-                    == ws.synced.catalog.settings_in(plugin, None);
-                if !unchanged {
-                    self.transient_plugin_ui.remove(plugin);
-                }
-                unchanged
-            });
         }
         if self.repo_row_menu.as_ref().is_some_and(|id| {
             !ws.synced.catalog.listed().any(|repo| &repo.id == id)
@@ -1493,9 +1456,7 @@ impl RuneShellState {
                     });
                 }
                 None | Some(ShellOverlay::None) => {
-                    if !self.transient_plugin_ui.is_empty() {
-                        self.clear_transient_plugin_ui();
-                    } else if !self.dismiss_slash_suggestions()
+                    if !self.dismiss_slash_suggestions()
                         && !self.composer_popover.close()
                     {
                         self.apply(ShellAction::GoBack);

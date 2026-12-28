@@ -316,16 +316,6 @@ pub enum Request {
     /// The plugin's host half carries it out (`UiPlugin::act`).
     #[n(0)]
     Act(#[cbor(n(0), with = "heiko_cbor_json")] Value),
-    /// Dispatches an action with a request ID and tracks it on the current page.
-    #[n(1)]
-    TrackAction {
-        #[cbor(n(0), with = "heiko_cbor_json")]
-        action: Value,
-        #[n(1)]
-        key: String,
-        #[cbor(n(2), with = "heiko_cbor_json")]
-        data: Value,
-    },
 
     #[n(2)]
     Navigate(#[n(0)] Link),
@@ -436,22 +426,6 @@ pub enum Request {
         #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
-    /// Sets window-local UI state that expires when its page is left.
-    #[n(24)]
-    TransientUi {
-        #[n(0)]
-        key: String,
-        #[cbor(n(1), with = "heiko_cbor_json::option")]
-        value: Option<Value>,
-    },
-    /// Sets state that follows the current page even when settings change.
-    #[n(25)]
-    PageUi {
-        #[n(0)]
-        key: String,
-        #[cbor(n(1), with = "heiko_cbor_json::option")]
-        value: Option<Value>,
-    },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
     #[n(26)]
@@ -500,9 +474,6 @@ impl Request {
                 | Self::SetupDone
                 | Self::Prefill { .. }
                 | Self::LocalUi { .. }
-                | Self::TransientUi { .. }
-                | Self::PageUi { .. }
-                | Self::TrackAction { .. }
                 | Self::SaveUi { .. }
         )
     }
@@ -560,43 +531,9 @@ impl Handle {
         });
     }
 
-    /// Starts an action tracked in this window and page under `key`.
-    pub fn track_action(
-        &self,
-        action: impl Serialize,
-        key: impl Into<String>,
-        data: Value,
-    ) {
-        self.request(Request::TrackAction {
-            action: serde_json::to_value(action).unwrap_or_default(),
-            key: key.into(),
-            data,
-        });
-    }
-
     /// Sets a window-local UI value without writing it to shared state.
     pub fn set_local_ui(&self, key: impl Into<String>, value: Option<Value>) {
         self.request(Request::LocalUi {
-            key: key.into(),
-            value,
-        });
-    }
-
-    /// Sets window-local UI state scoped to the current page.
-    pub fn set_transient_ui(
-        &self,
-        key: impl Into<String>,
-        value: Option<Value>,
-    ) {
-        self.request(Request::TransientUi {
-            key: key.into(),
-            value,
-        });
-    }
-
-    /// Sets a window-local value until this page is left.
-    pub fn set_page_ui(&self, key: impl Into<String>, value: Option<Value>) {
-        self.request(Request::PageUi {
             key: key.into(),
             value,
         });
@@ -744,15 +681,6 @@ pub const SCOPE: &str = "scope";
 /// A settings pane's parameter: the plugin's own entry it is of.
 pub const ENTRY: &str = "entry";
 
-/// An event sent to the active plugin page after applying a host update.
-pub enum PageUpdate<'a> {
-    DataChanged,
-    ActionFinished {
-        request: &'a str,
-        error: Option<&'a str>,
-    },
-}
-
 /// What a contribution, a page or a command reaches as it runs: the
 /// plugin's values, the run, the page's parameters and UI state to read,
 /// and a [`Handle`] for what an action, a command or a key asks. A view
@@ -781,7 +709,6 @@ pub struct ViewCx<'a, P: UiPlugin> {
     others: &'a BTreeMap<String, crate::PluginValue>,
     /// The plugin's UI state: see [`Self::ui_value`].
     ui_state: &'a BTreeMap<String, Value>,
-    transient_ui: &'a BTreeMap<String, Value>,
 }
 
 /// No plugin's data, for a view made without it.
@@ -820,7 +747,6 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             cards,
             others: &NO_OTHERS,
             ui_state: &NO_UI_STATE,
-            transient_ui: &NO_UI_STATE,
         }
     }
 
@@ -831,20 +757,6 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
     ) -> Self {
         self.ui_state = ui_state;
         self
-    }
-
-    /// The same view, reading its window's page-scoped state.
-    pub fn with_transient_ui(
-        mut self,
-        ui: &'a BTreeMap<String, Value>,
-    ) -> Self {
-        self.transient_ui = ui;
-        self
-    }
-
-    /// A page-scoped value from this window.
-    pub fn transient_ui_value(&self, key: &str) -> Option<&'a Value> {
-        self.transient_ui.get(key)
     }
 
     /// `key` of the plugin's UI state, as every interface has it

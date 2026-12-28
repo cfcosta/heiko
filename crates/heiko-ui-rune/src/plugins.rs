@@ -134,14 +134,6 @@ fn with_plugin_handle<R>(
                     .insert(key.to_owned(), Value::String(edit.text.clone()));
             }
         }
-        let mut transient_ui = state
-            .transient_plugin_ui
-            .get(name)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(page_ui) = state.page_plugin_ui.get(name) {
-            transient_ui.extend(page_ui.clone());
-        }
         let env = Env {
             state: run_state.or(run.map(|_| &no_state)),
             data,
@@ -156,7 +148,6 @@ fn with_plugin_handle<R>(
             cards: &cards,
             others: &ws.synced.catalog.plugin_data,
             ui_state: &ui_state,
-            transient_ui: &transient_ui,
         };
         f(plugin, env)
     })
@@ -445,55 +436,6 @@ pub(crate) fn local_plugin_page(
     ))
 }
 
-/// Runs the active page's event handler with its current view data.
-pub(crate) fn update_active_plugin_page(
-    state: &mut RuneShellState,
-    update: &heiko_ui_state::update::HostUpdate,
-) {
-    use heiko_ui_plugin::view::PageUpdate;
-    use heiko_ui_state::update::HostUpdate;
-    let (event, source) = match update {
-        HostUpdate::Catalog(_)
-        | HostUpdate::Run(_)
-        | HostUpdate::Launched { .. }
-        | HostUpdate::Snapshot(_)
-        | HostUpdate::History(_) => (PageUpdate::DataChanged, None),
-        HostUpdate::PluginActionFinished {
-            plugin,
-            request,
-            error,
-        } => (
-            PageUpdate::ActionFinished {
-                request,
-                error: error.as_deref(),
-            },
-            Some(plugin),
-        ),
-        _ => return,
-    };
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = state.with_workspace(|ws| ws.route().clone())
-    else {
-        return;
-    };
-    if source.is_some_and(|source| source != &plugin) {
-        return;
-    }
-    let Some(erased) = registry().get(&plugin) else {
-        return;
-    };
-    let (_, requests) =
-        with_plugin(state, erased.as_ref(), None, &params, |p, env| {
-            p.page_updated(&page, event, env);
-        });
-    for (plugin, request) in requests {
-        apply_plugin_request(state, plugin, request);
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct PendingPluginSave {
     request: String,
@@ -598,67 +540,12 @@ pub fn apply_plugin_request(
         Request::Act(action) => {
             queue_plugin_action(state, plugin, action, None);
         }
-        Request::TrackAction { action, key, data } => {
-            let request = uuid::Uuid::new_v4().to_string();
-            apply_plugin_request(
-                state,
-                plugin,
-                Request::PageUi {
-                    key,
-                    value: Some(json!({"request": request, "data": data})),
-                },
-            );
-            queue_plugin_action(state, plugin, action, Some(request));
-        }
         Request::Prefill { field, text } => {
             let key = plugin_input_key(plugin, &field, false);
             state.plugin_inputs.insert(key, rune::TextEdit::new(text));
         }
         Request::LocalUi { key, value } => {
             set_local_ui(state, plugin, key, value);
-        }
-        Request::PageUi { key, value } => {
-            if let Some(value) = value {
-                let scope = state.with_workspace(|ws| {
-                    (ws.route().clone(), ws.project.clone())
-                });
-                state.transient_plugin_scope = Some(scope);
-                state
-                    .page_plugin_ui
-                    .entry(plugin)
-                    .or_default()
-                    .insert(key, value);
-            } else if let Some(values) = state.page_plugin_ui.get_mut(plugin) {
-                values.remove(&key);
-                if values.is_empty() {
-                    state.page_plugin_ui.remove(plugin);
-                }
-            }
-        }
-        Request::TransientUi { key, value } => {
-            if let Some(value) = value {
-                let (scope, settings) = state.with_workspace(|ws| {
-                    (
-                        (ws.route().clone(), ws.project.clone()),
-                        ws.synced.catalog.settings_in(plugin, None).cloned(),
-                    )
-                });
-                state.transient_plugin_scope = Some(scope);
-                state.transient_plugin_settings.insert(plugin, settings);
-                state
-                    .transient_plugin_ui
-                    .entry(plugin)
-                    .or_default()
-                    .insert(key, value);
-            } else if let Some(values) =
-                state.transient_plugin_ui.get_mut(plugin)
-            {
-                values.remove(&key);
-                if values.is_empty() {
-                    state.transient_plugin_ui.remove(plugin);
-                    state.transient_plugin_settings.remove(plugin);
-                }
-            }
         }
         Request::SaveUi {
             action,
