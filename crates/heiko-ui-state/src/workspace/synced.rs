@@ -299,7 +299,6 @@ impl Synced {
             | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::Picture { .. }
-            | HostUpdate::Views { .. }
             | HostUpdate::PluginFetched { .. }
             | HostUpdate::PluginActionFinished { .. }
             | HostUpdate::PluginReply { .. }

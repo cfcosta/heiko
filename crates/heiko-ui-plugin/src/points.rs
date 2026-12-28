@@ -9,18 +9,13 @@ use crate::{
     manifest::{Point, PointCx},
     tree::Node,
     view::{NavEntry, PluginStatus, RunInfo, Waiting},
-    wire::AtKey,
 };
 
 /// No context: the app as a whole.
 #[derive(Debug, Clone, Default)]
 pub struct AtApp;
 
-impl PointCx for AtApp {
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::App)
-    }
-}
+impl PointCx for AtApp {}
 
 /// A project (ADR 0075): the scope of a plugin's data and pages.
 #[derive(Debug, Clone)]
@@ -37,12 +32,6 @@ impl AtProject {
 impl PointCx for AtProject {
     fn key(&self) -> String {
         self.project.to_string()
-    }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Project {
-            project: self.project,
-        })
     }
 }
 
@@ -139,12 +128,6 @@ impl PointCx for AtRun {
     fn key(&self) -> String {
         self.run.id.0.to_string()
     }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Run {
-            run: self.run.id.clone(),
-        })
-    }
 }
 
 /// A message the person sent, in a run's transcript.
@@ -164,13 +147,6 @@ impl PointCx for AtMessage {
     fn key(&self) -> String {
         format!("{}-{}", self.run.id.0, self.index)
     }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Message {
-            run: self.run.id.clone(),
-            index: self.index,
-        })
-    }
 }
 
 /// One of the plugin's anchors in a run's transcript.
@@ -189,14 +165,6 @@ impl PointCx for AtAnchor {
 
     fn key(&self) -> String {
         format!("{}-{}", self.run.id.0, self.key)
-    }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Anchor {
-            run: self.run.id.clone(),
-            key: self.key.clone(),
-            index: self.index,
-        })
     }
 }
 
@@ -246,13 +214,6 @@ impl PointCx for AtCard {
 
     fn key(&self) -> String {
         format!("{}-{}", self.run.id.0, self.call_id)
-    }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Card {
-            run: self.run.id.clone(),
-            call: self.call_id.clone(),
-        })
     }
 }
 

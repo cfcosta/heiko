@@ -1,7 +1,5 @@
 //! Shared `#[cfg(test)]` fixture builders for `heiko-ui-state` unit tests.
 
-use std::collections::BTreeMap;
-
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     dot::{DotContext, Hlc, ReplicaId},
@@ -52,11 +50,7 @@ pub(crate) fn phone_digest(
     synced: &Synced,
 ) -> (u64, RootDigest) {
     let (_, generation, root) = index
-        .root_digests_for_devices(
-            synced,
-            &synced.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        )
+        .root_digests_for_devices(synced, [("phone".into(), DotContext::new())])
         .swap_remove(0);
     (generation, root)
 }
@@ -76,7 +70,6 @@ pub(crate) fn answer_phone_up(
             prefixes,
         } => {
             let ans = index.answer_probe_pinned(
-                "phone",
                 generation,
                 domain,
                 target_root,
@@ -101,7 +94,6 @@ pub(crate) fn answer_phone_up(
             keys,
         } => {
             let (batches, deleted) = index.answer_fetch_pinned(
-                "phone",
                 generation,
                 domain,
                 target_root,

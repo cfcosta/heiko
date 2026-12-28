@@ -1209,7 +1209,7 @@ mod tests {
             catalog,
             ..Default::default()
         };
-        let root = ClassBMerkle::from_synced(&host, &Default::default())
+        let root = ClassBMerkle::from_synced(&host)
             .root_digest(&host.crdt, &DotContext::new());
         let outs = [
             RemoteOut::Host(HostUpdate::Titled {
@@ -1477,30 +1477,6 @@ mod tests {
         run
     }
 
-    fn test_view_key(name: &str) -> heiko_ui_plugin::wire::ViewKey {
-        heiko_ui_plugin::wire::ViewKey {
-            view: heiko_ui_plugin::wire::View::Point {
-                point: name.into(),
-                at: heiko_ui_plugin::wire::AtKey::Run {
-                    run: AgentRunId("r-view".into()),
-                },
-            },
-            layout: heiko_ui_plugin::wire::Layout::of(true, 390.),
-        }
-    }
-
-    fn test_built_view(
-        plugin: &str,
-        text: &str,
-    ) -> heiko_ui_plugin::wire::Built {
-        heiko_ui_plugin::wire::Built::Outs {
-            outs: vec![heiko_ui_plugin::wire::Contributed {
-                plugin: plugin.to_owned(),
-                out: heiko_ui_plugin::wire::WireOut::Text(text.to_owned()),
-            }],
-        }
-    }
-
     fn test_computer(
         name: &str,
         addr: &str,
@@ -1514,16 +1490,10 @@ mod tests {
         }
     }
 
-    /// Reconciles `phone` against an in-process authoritative host (`host_synced`,
-    /// `host_views`) via `RootHeartbeat` -> `SyncClassA` / `MerkleProbe` /
-    /// `MerkleFetch` -> `ClassADelta` / `MerkleReply` / `MerklePut`.
+    /// Drive an offline phone through the real reconciliation protocol.
     fn run_in_process_reconciliation(
         phone: &mut PhoneRuneState,
         host_synced: &mut heiko_ui_state::workspace::Synced,
-        host_views: &std::collections::BTreeMap<
-            heiko_ui_plugin::wire::ViewKey,
-            heiko_ui_plugin::wire::Built,
-        >,
     ) -> usize {
         use heiko_crdt::{dot::DotContext, store::JoinSemilattice as _};
         use heiko_ui_state::class_b::ClassBMerkle;
@@ -1532,8 +1502,7 @@ mod tests {
             phone.shell.with_workspace(|ws| ws.confirmed_generation()) + 1;
         let mut rounds = 0usize;
         for generation in base_gen..=(base_gen + 1) {
-            let host_merkle =
-                ClassBMerkle::from_synced(host_synced, host_views);
+            let host_merkle = ClassBMerkle::from_synced(host_synced);
             let host_root =
                 host_merkle.root_digest(&host_synced.crdt, &DotContext::new());
             phone.apply_remote_out(RemoteOut::RootHeartbeat {
@@ -1640,12 +1609,7 @@ mod tests {
             stamp_b,
         );
         synced.crdt.project_ui(&mut synced.ui_state);
-        let mut views = std::collections::BTreeMap::new();
-        views.insert(
-            test_view_key("home"),
-            test_built_view("heiko-test", "cached view"),
-        );
-        let replica = PersistedReplica::new(None, hlc_b, synced, views.clone());
+        let replica = PersistedReplica::new(None, hlc_b, synced);
 
         assert!(
             phone
@@ -1656,7 +1620,6 @@ mod tests {
             assert!(ws.hlc().last() >= hlc_b.last());
             assert_eq!(ws.synced.runs.len(), 1);
             assert_eq!(ws.synced.runs[0].id, AgentRunId("r-restored".into()));
-            assert_eq!(ws.views, views);
         });
         assert_eq!(phone.shell.composer_text(), "Draft from Replica");
     }
@@ -1677,7 +1640,7 @@ mod tests {
             name: "Pixel 9".to_owned(),
         };
 
-        // Session 1: boot live phone adapter, receive durable snapshot + draft + view,
+        // Session 1: boot live phone adapter, receive durable snapshot and draft,
         // honor PersistReplica, and close cleanly.
         let mut phone =
             PhoneRuneState::connect(make_platform()).expect("connect 1");
@@ -1696,15 +1659,11 @@ mod tests {
             stamp,
         );
         synced.crdt.project_ui(&mut synced.ui_state);
-        let view_key = test_view_key("summary");
-        let built = test_built_view("heiko-test", "offline widget");
+        synced.catalog.person = "Saved account".into();
 
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(synced),
         )));
-        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
-            answers: vec![(view_key.clone(), built.clone())],
-        }));
         phone.apply_remote_out(RemoteOut::PersistReplica);
         let saved_hlc_time = phone.shell.with_workspace(|ws| ws.hlc().last());
         phone.stop();
@@ -1721,7 +1680,7 @@ mod tests {
                 .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
             Some(Some("Persisted offline draft"))
         );
-        assert_eq!(on_disk.views.get(&view_key), Some(&built));
+        assert_eq!(on_disk.synced.catalog.person, "Saved account");
         assert!(
             (on_disk.hlc.last().millis, on_disk.hlc.last().logical)
                 >= (saved_hlc_time.millis, saved_hlc_time.logical)
@@ -1741,7 +1700,7 @@ mod tests {
                     .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
                 Some(Some("Persisted offline draft"))
             );
-            assert_eq!(ws.views.get(&view_key), Some(&built));
+            assert_eq!(ws.synced.catalog.person, "Saved account");
             assert!(
                 (ws.hlc().last().millis, ws.hlc().last().logical)
                     >= (saved_hlc_time.millis, saved_hlc_time.logical)
@@ -1791,16 +1750,10 @@ mod tests {
             stamp_a,
         );
         synced_a.crdt.project_ui(&mut synced_a.ui_state);
-
+        synced_a.catalog.person = "Host A".into();
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(synced_a.clone()),
         )));
-        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
-            answers: vec![(
-                test_view_key("a-view"),
-                test_built_view("plugin-a", "A"),
-            )],
-        }));
         assert_eq!(phone.shell.composer_text(), "Host A secret draft");
         assert_eq!(phone.shell.with_workspace(|ws| ws.synced.runs.len()), 1);
 
@@ -1837,7 +1790,7 @@ mod tests {
             assert!(ws.synced.runs.is_empty());
             assert!(ws.synced.crdt.is_empty());
             assert_eq!(ws.synced.ui_state.get("plugin-a", "mode"), None);
-            assert!(ws.views.is_empty());
+            assert_ne!(ws.synced.catalog.person, "Host A");
             assert_ne!(ws.replica(), replica_before_reset);
             assert_eq!(ws.hlc().last().millis, 0);
         });
@@ -1887,18 +1840,15 @@ mod tests {
                 ws.synced.ui_state.get("plugin-b", "mode"),
                 Some(&serde_json::json!("beta"))
             );
-            assert!(ws.views.is_empty());
+            assert_ne!(ws.synced.catalog.person, "Host A");
         });
 
         // Outgoing reconciliation (`PhoneUp::SyncClassA`) also contains ZERO A state.
-        let mut empty_b_root = ClassBMerkle::from_synced(
-            &synced_b,
-            &std::collections::BTreeMap::new(),
-        )
-        .root_digest(
-            &heiko_ui_state::class_a::ClassAState::new(),
-            &DotContext::new(),
-        );
+        let mut empty_b_root = ClassBMerkle::from_synced(&synced_b)
+            .root_digest(
+                &heiko_ui_state::class_a::ClassAState::new(),
+                &DotContext::new(),
+            );
         empty_b_root.crdt_state = [0u8; 32]; // force crdt mismatch
         phone.apply_remote_out(RemoteOut::RootHeartbeat {
             generation: 1,
@@ -2013,24 +1963,13 @@ mod tests {
         host_synced
             .runs
             .push(test_run("r-stale", "Will Be Deleted", "old"));
-        let mut host_views = std::collections::BTreeMap::new();
-        let vk_keep = test_view_key("v-keep");
-        let vk_stale = test_view_key("v-stale");
-        host_views.insert(vk_keep.clone(), test_built_view("p1", "v1"));
-        host_views.insert(vk_stale.clone(), test_built_view("p1", "stale"));
 
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(host_synced.clone()),
         )));
-        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
-            answers: host_views
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
-        }));
 
         // Confirm matching heartbeat emits ZERO anti-entropy requests.
-        let initial_root = ClassBMerkle::from_synced(&host_synced, &host_views)
+        let initial_root = ClassBMerkle::from_synced(&host_synced)
             .root_digest(&host_synced.crdt, &DotContext::new());
         phone.apply_remote_out(RemoteOut::RootHeartbeat {
             generation: 1,
@@ -2086,29 +2025,20 @@ mod tests {
             "missed body",
         ));
 
-        // 4. Class B Views: host deletes `vk_stale` and adds `vk_new`.
-        host_views.remove(&vk_stale);
-        let vk_new = test_view_key("v-new");
-        host_views.insert(vk_new.clone(), test_built_view("p2", "fresh"));
+        host_synced.catalog.person = "Updated profile".into();
 
         // Run production heartbeat + Merkle reconciliation loop on `PhoneRuneState`.
-        let rounds = run_in_process_reconciliation(
-            &mut phone,
-            &mut host_synced,
-            &host_views,
-        );
+        let rounds =
+            run_in_process_reconciliation(&mut phone, &mut host_synced);
         assert!(rounds >= 1);
 
-        // Verify ALL 4 reconciled domains match the host's root digest bit-for-bit!
-        let final_host_root =
-            ClassBMerkle::from_synced(&host_synced, &host_views)
-                .root_digest(&host_synced.crdt, &DotContext::new());
+        let final_host_root = ClassBMerkle::from_synced(&host_synced)
+            .root_digest(&host_synced.crdt, &DotContext::new());
         let final_phone_root =
             phone.shell.with_workspace(|ws| ws.root_digest());
         assert_eq!(final_phone_root.crdt_state, final_host_root.crdt_state);
         assert_eq!(final_phone_root.catalog, final_host_root.catalog);
         assert_eq!(final_phone_root.runs, final_host_root.runs);
-        assert_eq!(final_phone_root.views, final_host_root.views);
 
         // Bidirectional Class A merge: host received phone's local edit AND phone
         // received host's drifted draft.
@@ -2126,8 +2056,7 @@ mod tests {
             assert!(
                 !ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "r-stale")
             );
-            assert!(ws.views.contains_key(&vk_new));
-            assert!(!ws.views.contains_key(&vk_stale));
+            assert_eq!(ws.synced.catalog.person, "Updated profile");
         });
 
         // A follow-up heartbeat now emits ZERO anti-entropy requests.
@@ -2142,8 +2071,6 @@ mod tests {
     fn phone_rune_state_replica_lifecycle_and_reconciliation_model(
         tc: hegel::TestCase,
     ) {
-        use std::collections::BTreeMap;
-
         use hegel::generators as gs;
         use heiko_crdt::dot::{DotContext, HlcClock};
         use heiko_ui_state::{
@@ -2156,10 +2083,6 @@ mod tests {
             id: heiko_crdt::dot::ReplicaId,
             hlc: HlcClock,
             synced: Synced,
-            views: BTreeMap<
-                heiko_ui_plugin::wire::ViewKey,
-                heiko_ui_plugin::wire::Built,
-            >,
             tag: &'static str,
         }
 
@@ -2170,7 +2093,6 @@ mod tests {
                     id,
                     hlc: HlcClock::new(id),
                     synced: Synced::default(),
-                    views: BTreeMap::new(),
                     tag,
                 }
             }
@@ -2240,50 +2162,27 @@ mod tests {
                         ));
                     }
                 }
-                // 2: Mutate active host's Class B views (optionally dropped).
+                // Catalog changes may be lost before the next heartbeat.
                 2 => {
                     let host = &mut hosts[active_host];
-                    let slot = tc.draw(gs::integers::<u8>().max_value(2));
-                    let key = test_view_key(&format!("{}-v{slot}", host.tag));
+                    host.synced.catalog.person =
+                        format!("{}-person-{step_idx}", host.tag);
                     if tc.draw(gs::booleans()) {
-                        host.views.remove(&key);
-                    } else {
-                        host.views.insert(
-                            key.clone(),
-                            test_built_view(
-                                "heiko-test",
-                                &format!("v-{}-{step_idx}", host.tag),
-                            ),
-                        );
-                        if tc.draw(gs::booleans()) {
-                            phone.apply_remote_out(RemoteOut::Host(
-                                HostUpdate::Views {
-                                    answers: vec![(
-                                        key.clone(),
-                                        host.views[&key].clone(),
-                                    )],
-                                },
-                            ));
-                        }
+                        phone.apply_remote_out(RemoteOut::Host(
+                            HostUpdate::catalog(host.synced.catalog.clone()),
+                        ));
                     }
                 }
-                // 3: Heartbeat + Merkle & Class A reconciliation must converge all 4 domains.
                 3 => {
                     let host = &mut hosts[active_host];
-                    run_in_process_reconciliation(
-                        &mut phone,
-                        &mut host.synced,
-                        &host.views,
-                    );
-                    let host_root =
-                        ClassBMerkle::from_synced(&host.synced, &host.views)
-                            .root_digest(&host.synced.crdt, &DotContext::new());
+                    run_in_process_reconciliation(&mut phone, &mut host.synced);
+                    let host_root = ClassBMerkle::from_synced(&host.synced)
+                        .root_digest(&host.synced.crdt, &DotContext::new());
                     let phone_root =
                         phone.shell.with_workspace(|ws| ws.root_digest());
                     assert_eq!(phone_root.crdt_state, host_root.crdt_state);
                     assert_eq!(phone_root.catalog, host_root.catalog);
                     assert_eq!(phone_root.runs, host_root.runs);
-                    assert_eq!(phone_root.views, host_root.views);
                 }
                 // 4: Persist replica to disk and reopen offline via RestoreReplica.
                 4 => {
@@ -2315,7 +2214,6 @@ mod tests {
                         );
                         assert_eq!(after_root.catalog, before_root.catalog);
                         assert_eq!(after_root.runs, before_root.runs);
-                        assert_eq!(after_root.views, before_root.views);
                     });
                     phone = reopened;
                 }
@@ -2327,7 +2225,9 @@ mod tests {
                     phone.shell.with_workspace(|ws| {
                         assert!(ws.synced.runs.is_empty());
                         assert!(ws.synced.crdt.is_empty());
-                        assert!(ws.views.is_empty());
+                        assert!(
+                            !ws.synced.catalog.person.starts_with(prev_tag)
+                        );
                         assert_eq!(ws.hlc().last().millis, 0);
                     });
                     let next = &hosts[active_host];

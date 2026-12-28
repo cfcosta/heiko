@@ -15,7 +15,6 @@ use heiko_crdt::dot::{ReplicaId, WallNanos};
 use heiko_ui_plugin::app::{Feed, Sink};
 use heiko_ui_state::{
     class_a::ClassAState,
-    class_b::ClassBMerkle,
     workspace::{Synced, headless::HeadlessWorkspace, is_streaming_delta},
 };
 use tokio_util::sync::CancellationToken;
@@ -31,9 +30,7 @@ use crate::{
         MirrorReactor,
         MirrorTarget,
         Mirrored,
-        PhoneViewSubscriptions,
     },
-    phones::PhoneUp,
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
@@ -535,59 +532,6 @@ pub fn app(
     let (mirror, mirrored) = Mirror::new();
     let _ = mirrored.attach_headless(workspace, events_tx, runtime, closed);
     mirror
-}
-
-/// Answers a phone's anti-entropy ask (ADR 0072 §6) from `ws` and `phones`.
-pub fn answer_phone(
-    ws: &mut HeadlessWorkspace,
-    phones: &PhoneViewSubscriptions,
-    device: &str,
-    up: PhoneUp,
-    emit: impl FnOnce(WorkspaceEvent),
-) -> Option<HostUpdate> {
-    match up {
-        PhoneUp::MerkleProbe {
-            generation,
-            domain,
-            target_root,
-            prefixes,
-        } => {
-            let views = phones.views_for(device);
-            let merkle = ClassBMerkle::from_synced(&ws.synced, &views);
-            let answers = merkle.answer_probe(domain, &prefixes);
-            Some(HostUpdate::MerkleReply {
-                generation,
-                domain,
-                target_root,
-                answers,
-            })
-        }
-        PhoneUp::MerkleFetch {
-            generation,
-            domain,
-            target_root,
-            keys,
-        } => {
-            let views = phones.views_for(device);
-            let (entries, deleted) =
-                ClassBMerkle::from_synced(&ws.synced, &views)
-                    .answer_fetch(domain, &keys);
-            Some(HostUpdate::MerklePut {
-                generation,
-                domain,
-                target_root,
-                entries,
-                chunks: Vec::new(),
-                deleted,
-            })
-        }
-        PhoneUp::SyncClassA(state) => {
-            emit(WorkspaceEvent::SyncClassA(state.clone()));
-            ws.apply(&HostUpdate::ClassADelta(state), now_wall().as_nanos());
-            Some(HostUpdate::ClassADelta(Box::new(ws.synced.crdt.clone())))
-        }
-        PhoneUp::Event(_) | PhoneUp::Name(_) => None,
-    }
 }
 
 #[cfg(test)]

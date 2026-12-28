@@ -8,8 +8,8 @@ use super::{CardMark, Dropped, Item, OutputCut, RunView, ToolState};
 
 /// One structural mutation a plugin's `fold` made to a [`RunView`] through
 /// [`heiko_ui_plugin::RunCx`]. Broadcast from the computer to phones inside
-/// [`crate::update::HostUpdate::PluginFolded`] so a pluginless phone keeps
-/// identical transcript items, card marks/anchors/cuts/drops, and `AtKey`
+/// [`crate::update::HostUpdate::PluginFolded`] so a phone keeps
+/// identical transcript items, card marks/anchors/cuts/drops, and their
 /// indices on live updates without running plugin code locally.
 #[derive(
     Debug,
@@ -275,7 +275,7 @@ impl RunView {
 
     /// Like [`Self::fold`], returning the new folded state and every
     /// [`FoldEffect`] applied to this view so the computer can mirror
-    /// them to pluginless phones.
+    /// them to phones.
     pub fn fold_collecting(
         &mut self,
         plugin: &str,

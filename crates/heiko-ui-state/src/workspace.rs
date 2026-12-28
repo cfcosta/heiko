@@ -318,11 +318,6 @@ define_workspace_events! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             4 => request: Option<String>,
         },
-        /// A phone asks the computer for the plugins' views it drew without
-        /// (ADR 0046).
-        12 => AskViews(0 => Vec<heiko_ui_plugin::wire::ViewKey>),
-        /// A phone no longer draws these views (ADR 0046).
-        13 => DropViews(0 => Vec<heiko_ui_plugin::wire::ViewKey>),
         /// A tree's image asks its plugin's host half for the picture `key`
         /// with `action` (ADR 0045).
         14 => PluginFetch {

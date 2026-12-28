@@ -4,6 +4,5 @@
 
 mod common;
 mod headless_workspace;
-mod phone_views;
 mod sync_seam_model;
 mod title_policy_picker;

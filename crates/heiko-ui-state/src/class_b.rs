@@ -1,15 +1,12 @@
 //! Class B host-authoritative BLAKE3 Merkle sync and offline phone replica
 //! persistence (`replica.cbor`, ADR 0072 Phase 4).
 //!
-//! Every host-derived piece of phone-visible state (`runs`, `catalog`,
-//! auxiliary synced maps, and ADR 0046 `ViewCache` entries) is committed into
-//! deterministic, insertion-order-independent BLAKE3 [`MerkleMap`]s over
-//! canonical RFC 8949 §4.2.1 CBOR payloads.
+//! Both devices derive the catalog and session maps from the same
+//! phone-visible data. Each client renders its plugins from those maps.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::Path,
-    sync::Arc,
 };
 
 use heiko_agent::tool::RunId;
@@ -20,10 +17,7 @@ use heiko_crdt::{
     merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerklePutBatch, pack_merkle_puts},
 };
-use heiko_ui_plugin::{
-    UiState,
-    wire::{Built, ViewKey},
-};
+use heiko_ui_plugin::UiState;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -126,62 +120,11 @@ const KEY_REVIEWS: &[u8] = b"reviews";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
 
-/// Strips computer-only plugin contributions from one `(key, built)` pair in
-/// place, matching [`crate::update::HostUpdate::for_phones`].
-pub(crate) fn strip_built_in_place(key: &ViewKey, built: &mut Built) {
-    let kept = |plugin: &str| !crate::update::computer_only(plugin);
-    if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
-        *built = Built::Nothing;
-        return;
-    }
-    if let Built::Outs { outs } = built {
-        outs.retain(|out| kept(&out.plugin));
-    }
-}
-
-/// Strips computer-only plugin contributions from one `(key, built)` pair,
-/// matching [`crate::update::HostUpdate::for_phones`].
-pub(crate) fn strip_built_for_phones(key: &ViewKey, built: &Built) -> Built {
-    let mut out = built.clone();
-    strip_built_in_place(key, &mut out);
-    out
-}
-
-/// Strips computer-only plugin contributions from a `ViewKey -> Built` map so
-/// host and phone compute identical `views` Merkle roots, matching
-/// [`crate::update::HostUpdate::for_phones`].
-pub fn strip_views_for_phones(
-    views: &BTreeMap<ViewKey, Built>,
-) -> BTreeMap<ViewKey, Built> {
-    views
-        .iter()
-        .map(|(key, built)| (key.clone(), strip_built_for_phones(key, built)))
-        .collect()
-}
-
-/// Builds a canonical BLAKE3 [`MerkleMap`] over `ViewKey -> Built` entries,
-/// stripping computer-only contributions on the fly without allocating an
-/// intermediate map.
-pub fn views_merkle_map(views: &BTreeMap<ViewKey, Built>) -> MerkleMap {
-    let mut map = MerkleMap::new();
-    for (key, built) in views {
-        let stripped = strip_built_for_phones(key, built);
-        let k =
-            canonical::encode(key).expect("ViewKey encodes to canonical CBOR");
-        let v = canonical::encode(&stripped)
-            .expect("Built view encodes to canonical CBOR");
-        map.insert(k, v);
-    }
-    map
-}
-
-/// Host-authoritative Class B BLAKE3 Merkle state spanning the three Class B
-/// domains (`catalog`, `runs`, `views`) of ADR 0072 §3.
+/// The catalog and sessions the computer publishes to every paired phone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClassBMerkle {
     pub catalog: MerkleMap,
     pub runs: MerkleMap,
-    pub views: MerkleMap,
 }
 
 impl ClassBMerkle {
@@ -189,25 +132,14 @@ impl ClassBMerkle {
         Self::default()
     }
 
-    /// Builds a phone-visible [`ClassBMerkle`] from `synced` and `views`.
+    /// Build a phone-visible snapshot from the current synced state.
     ///
     /// Computer-only plugin state is stripped and every unordered `HashMap` /
     /// `HashSet` is canonicalized (`BTreeMap` / `BTreeSet` + RFC 8949 §4.2.1
     /// canonical CBOR) so desktop and phone always derive bit-for-bit equal
     /// 32-byte BLAKE3 roots regardless of hash seed or history.
-    pub fn from_synced(
-        synced: &Synced,
-        views: &BTreeMap<ViewKey, Built>,
-    ) -> Self {
-        Self::from_synced_owned(synced.clone(), views)
-    }
-
-    /// Owned counterpart to [`Self::from_synced`], avoiding an extra clone of
-    /// `Synced` when the caller already built an owned snapshot.
-    pub fn from_synced_owned(
-        mut phone_synced: Synced,
-        views: &BTreeMap<ViewKey, Built>,
-    ) -> Self {
+    pub fn from_synced(synced: &Synced) -> Self {
+        let mut phone_synced = synced.clone();
         phone_synced.strip_for_phones();
 
         let mut catalog = MerkleMap::new();
@@ -233,11 +165,7 @@ impl ClassBMerkle {
             }
         }
 
-        Self {
-            catalog,
-            runs,
-            views: views_merkle_map(views),
-        }
+        Self { catalog, runs }
     }
 
     /// Reconstructs a full [`Synced`] from this Merkle replica plus `crdt`.
@@ -335,24 +263,10 @@ impl ClassBMerkle {
         })
     }
 
-    /// Decodes all cached `ViewKey -> Built` entries stored in `self.views`.
-    pub fn views_map(
-        &self,
-    ) -> Result<BTreeMap<ViewKey, Built>, CanonicalError> {
-        let mut out = BTreeMap::new();
-        for (k, v) in self.views.iter() {
-            let key: ViewKey = canonical::decode(k)?;
-            let built: Built = canonical::decode(v)?;
-            out.insert(key, built);
-        }
-        Ok(out)
-    }
-
     pub fn map(&self, domain: Domain) -> &MerkleMap {
         match domain {
             Domain::Catalog => &self.catalog,
             Domain::Runs => &self.runs,
-            Domain::Views => &self.views,
         }
     }
 
@@ -360,7 +274,6 @@ impl ClassBMerkle {
         match domain {
             Domain::Catalog => &mut self.catalog,
             Domain::Runs => &mut self.runs,
-            Domain::Views => &mut self.views,
         }
     }
 
@@ -434,47 +347,31 @@ impl ClassBMerkle {
         }
     }
 
-    /// Computes the unified 5-domain BLAKE3 [`RootDigest`] commitment
-    /// (ADR 0072 §3) combining Class A CRDT state, executed Class C intents,
-    /// and the three Class B Merkle maps (`catalog`, `runs`, `views`).
-    pub fn root_digest(
+    /// Compute the shared roots once and add each phone's acknowledgements.
+    fn digest_for(
         &self,
         crdt: &ClassAState,
-        executed_intents: &DotContext,
-    ) -> RootDigest {
-        let mut phone_crdt = crdt.clone();
-        phone_crdt.strip_for_phones(crate::update::computer_only);
-        RootDigest {
-            crdt_state: phone_crdt.root_hash(),
-            intents_ack: canonical::hash_value(executed_intents)
+    ) -> impl Fn(&DotContext) -> RootDigest + use<> {
+        let mut visible = crdt.clone();
+        visible.strip_for_phones(crate::update::computer_only);
+        let crdt_state = visible.root_hash();
+        let catalog = self.catalog.root();
+        let runs = self.runs.root();
+        move |executed| RootDigest {
+            crdt_state,
+            catalog,
+            runs,
+            intents_ack: canonical::hash_value(executed)
                 .expect("DotContext encodes to canonical CBOR"),
-            catalog: self.catalog.root(),
-            runs: self.runs.root(),
-            views: self.views.root(),
         }
     }
 
-    /// Computes per-device [`RootDigest`]s sharing a single `catalog`, `runs`,
-    /// and `crdt_state` hash pass across all connected phones, computing each
-    /// phone's scoped `intents_ack` and `views` hashes individually so no
-    /// phone sees a false empty frontier or another phone's intent state.
-    pub fn root_digests_for_devices(
-        synced: Synced,
+    pub fn root_digest(
+        &self,
         crdt: &ClassAState,
-        per_device: Vec<(String, DotContext, BTreeMap<ViewKey, Built>)>,
-    ) -> Vec<(String, RootDigest)> {
-        let base = Self::from_synced_owned(synced, &BTreeMap::new())
-            .root_digest(crdt, &DotContext::new());
-        per_device
-            .into_iter()
-            .map(|(device, executed_intents, views)| {
-                let mut digest = base;
-                digest.intents_ack = canonical::hash_value(&executed_intents)
-                    .expect("DotContext encodes to canonical CBOR");
-                digest.views = views_merkle_map(&views).root();
-                (device, digest)
-            })
-            .collect()
+        executed: &DotContext,
+    ) -> RootDigest {
+        self.digest_for(crdt)(executed)
     }
 }
 
@@ -516,7 +413,6 @@ pub struct ClassBMerkleMetrics {
     pub runs_meta_encoded: u64,
     pub runs_items_encoded: u64,
     pub catalog_fields_encoded: u64,
-    pub views_encoded: u64,
     pub snapshot_generations_published: u64,
 }
 
@@ -525,9 +421,7 @@ pub struct ClassBMerkleMetrics {
 #[derive(Debug, Clone)]
 struct RetainedGeneration {
     generation: u64,
-    catalog: Arc<MerkleMap>,
-    runs: Arc<MerkleMap>,
-    views_by_device: HashMap<String, Arc<MerkleMap>>,
+    state: ClassBMerkle,
 }
 
 #[derive(Debug, Clone)]
@@ -545,28 +439,14 @@ struct CachedRun {
     items: Vec<Item>,
 }
 
-#[derive(Debug, Clone, Default)]
-struct CachedDeviceViews {
-    raw_views: BTreeMap<ViewKey, Built>,
-    merkle: Arc<MerkleMap>,
-}
-
-/// Incremental, generation-pinned host Class B BLAKE3 Merkle index (issues
-/// #78 and #82).
-///
-/// Reuses the shared `catalog` and `runs` [`MerkleMap`]s and per-device
-/// `views` [`MerkleMap`]s across heartbeats and reconciliation requests,
-/// canonical-encoding only fields/items/views that actually changed, and
-/// retaining the last [`MAX_RETAINED_GENERATIONS`] immutable snapshots so
-/// in-flight phone probes and fetches never observe hybrid state.
+/// Incremental index. Each published generation keeps its own immutable
+/// catalog and run maps so in-flight responses cannot mix revisions.
 #[derive(Debug, Default)]
 pub struct ClassBMerkleIndex {
     generation: u64,
-    catalog: MerkleMap,
-    runs: MerkleMap,
+    current: ClassBMerkle,
     cached_catalog: Option<CachedCatalogFields>,
     cached_runs: BTreeMap<RunId, CachedRun>,
-    device_views: HashMap<String, CachedDeviceViews>,
     retained: VecDeque<RetainedGeneration>,
     metrics: ClassBMerkleMetrics,
 }
@@ -586,11 +466,6 @@ impl ClassBMerkleIndex {
 
     pub fn reset_metrics(&mut self) {
         self.metrics = ClassBMerkleMetrics::default();
-    }
-
-    /// Removes cached view state for a disconnected/forgotten device.
-    pub fn invalidate_device(&mut self, device: &str) {
-        self.device_views.remove(device);
     }
 
     /// Incrementally updates the shared `catalog` and `runs` Merkle maps from
@@ -613,26 +488,30 @@ impl ClassBMerkleIndex {
             if prev.raw_catalog != synced.catalog {
                 let mut stripped = synced.catalog.clone();
                 stripped.strip_for_phones();
-                insert_cbor(&mut self.catalog, KEY_CATALOG, &stripped);
+                insert_cbor(&mut self.current.catalog, KEY_CATALOG, &stripped);
                 self.metrics.catalog_fields_encoded += 1;
                 prev.raw_catalog = synced.catalog.clone();
                 changed = true;
             }
             if prev.run_order != run_order {
-                insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
+                insert_cbor(
+                    &mut self.current.catalog,
+                    KEY_RUN_ORDER,
+                    &run_order,
+                );
                 self.metrics.catalog_fields_encoded += 1;
                 prev.run_order = run_order;
                 changed = true;
             }
             if prev.reviews != reviews {
-                insert_cbor(&mut self.catalog, KEY_REVIEWS, &reviews);
+                insert_cbor(&mut self.current.catalog, KEY_REVIEWS, &reviews);
                 self.metrics.catalog_fields_encoded += 1;
                 prev.reviews = reviews;
                 changed = true;
             }
             if prev.query_result != synced.query_result {
                 insert_cbor(
-                    &mut self.catalog,
+                    &mut self.current.catalog,
                     KEY_QUERY_RESULT,
                     &synced.query_result,
                 );
@@ -643,7 +522,7 @@ impl ClassBMerkleIndex {
             if prev.raw_ui_state != synced.ui_state {
                 let mut stripped = synced.ui_state.clone();
                 crate::update::strip_ui_state(&mut stripped);
-                insert_cbor(&mut self.catalog, KEY_UI_STATE, &stripped);
+                insert_cbor(&mut self.current.catalog, KEY_UI_STATE, &stripped);
                 self.metrics.catalog_fields_encoded += 1;
                 prev.raw_ui_state = synced.ui_state.clone();
                 changed = true;
@@ -651,18 +530,23 @@ impl ClassBMerkleIndex {
         } else {
             let mut stripped_catalog = synced.catalog.clone();
             stripped_catalog.strip_for_phones();
-            insert_cbor(&mut self.catalog, KEY_CATALOG, &stripped_catalog);
-            insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
-            insert_cbor(&mut self.catalog, KEY_REVIEWS, &reviews);
             insert_cbor(
-                &mut self.catalog,
+                &mut self.current.catalog,
+                KEY_CATALOG,
+                &stripped_catalog,
+            );
+            insert_cbor(&mut self.current.catalog, KEY_RUN_ORDER, &run_order);
+            insert_cbor(&mut self.current.catalog, KEY_REVIEWS, &reviews);
+            insert_cbor(
+                &mut self.current.catalog,
                 KEY_QUERY_RESULT,
                 &synced.query_result,
             );
             let mut stripped_ui = synced.ui_state.clone();
             crate::update::strip_ui_state(&mut stripped_ui);
-            insert_cbor(&mut self.catalog, KEY_UI_STATE, &stripped_ui);
-            self.metrics.catalog_fields_encoded += self.catalog.len() as u64;
+            insert_cbor(&mut self.current.catalog, KEY_UI_STATE, &stripped_ui);
+            self.metrics.catalog_fields_encoded +=
+                self.current.catalog.len() as u64;
             self.cached_catalog = Some(CachedCatalogFields {
                 raw_catalog: synced.catalog.clone(),
                 run_order,
@@ -684,9 +568,9 @@ impl ClassBMerkleIndex {
             .collect();
         for id in removed_ids {
             if let Some(old) = self.cached_runs.remove(&id) {
-                self.runs.remove(&run_meta_key(&id));
+                self.current.runs.remove(&run_meta_key(&id));
                 for idx in 0..old.items.len() {
-                    self.runs.remove(&run_item_key(&id, idx));
+                    self.current.runs.remove(&run_item_key(&id, idx));
                 }
                 changed = true;
             }
@@ -700,7 +584,7 @@ impl ClassBMerkleIndex {
                         || prev.items.len() != run.items.len();
                     if meta_changed {
                         Self::insert_run_meta(
-                            &mut self.runs,
+                            &mut self.current.runs,
                             &mut self.metrics,
                             &run.id,
                             &raw_meta,
@@ -712,7 +596,7 @@ impl ClassBMerkleIndex {
                     // Update changed or appended items.
                     for (idx, item) in run.items.iter().enumerate() {
                         if prev.items.get(idx) != Some(item) {
-                            self.runs.insert(
+                            self.current.runs.insert(
                                 run_item_key(&run.id, idx),
                                 encode_run_item_leaf(item),
                             );
@@ -723,7 +607,9 @@ impl ClassBMerkleIndex {
                     // Remove truncated tail items.
                     if run.items.len() < prev.items.len() {
                         for idx in run.items.len()..prev.items.len() {
-                            self.runs.remove(&run_item_key(&run.id, idx));
+                            self.current
+                                .runs
+                                .remove(&run_item_key(&run.id, idx));
                         }
                         changed = true;
                     }
@@ -733,14 +619,14 @@ impl ClassBMerkleIndex {
                 }
                 None => {
                     Self::insert_run_meta(
-                        &mut self.runs,
+                        &mut self.current.runs,
                         &mut self.metrics,
                         &run.id,
                         &raw_meta,
                         run.items.len(),
                     );
                     for (idx, item) in run.items.iter().enumerate() {
-                        self.runs.insert(
+                        self.current.runs.insert(
                             run_item_key(&run.id, idx),
                             encode_run_item_leaf(item),
                         );
@@ -783,157 +669,36 @@ impl ClassBMerkleIndex {
     fn publish_generation(&mut self) {
         self.generation += 1;
         self.metrics.snapshot_generations_published += 1;
-        let views_by_device = self
-            .device_views
-            .iter()
-            .map(|(dev, cached)| (dev.clone(), Arc::clone(&cached.merkle)))
-            .collect();
         self.retained.push_back(RetainedGeneration {
             generation: self.generation,
-            catalog: Arc::new(self.catalog.clone()),
-            runs: Arc::new(self.runs.clone()),
-            views_by_device,
+            state: self.current.clone(),
         });
         while self.retained.len() > MAX_RETAINED_GENERATIONS {
             self.retained.pop_front();
         }
     }
 
-    /// Incrementally updates `device`'s scoped `views` [`MerkleMap`], encoding
-    /// only added or modified `ViewKey -> Built` entries.
-    fn sync_device_views(
-        &mut self,
-        device: &str,
-        views: &BTreeMap<ViewKey, Built>,
-    ) -> (Arc<MerkleMap>, bool) {
-        let entry = self.device_views.entry(device.to_owned()).or_default();
-        if entry.raw_views == *views {
-            return (Arc::clone(&entry.merkle), false);
-        }
-
-        let mut next_map = (*entry.merkle).clone();
-        // Remove deleted view keys.
-        for old_key in entry.raw_views.keys() {
-            if !views.contains_key(old_key) {
-                let k = canonical::encode(old_key)
-                    .expect("ViewKey encodes to canonical CBOR");
-                next_map.remove(&k);
-            }
-        }
-        // Insert added or changed view keys.
-        for (key, built) in views {
-            if entry.raw_views.get(key) != Some(built) {
-                let stripped = strip_built_for_phones(key, built);
-                let k = canonical::encode(key)
-                    .expect("ViewKey encodes to canonical CBOR");
-                let v = canonical::encode(&stripped)
-                    .expect("Built view encodes to canonical CBOR");
-                next_map.insert(k, v);
-                self.metrics.views_encoded += 1;
-            }
-        }
-        entry.raw_views = views.clone();
-        let arc = Arc::new(next_map);
-        entry.merkle = Arc::clone(&arc);
-        (arc, true)
-    }
-
-    /// Computes per-device `(device, generation, RootDigest)` triples using the
-    /// incremental index without re-encoding unchanged runs, catalog fields, or
-    /// device views.
     pub fn root_digests_for_devices(
         &mut self,
         synced: &Synced,
-        crdt: &ClassAState,
-        per_device: Vec<(String, DotContext, BTreeMap<ViewKey, Built>)>,
+        per_device: impl IntoIterator<Item = (String, DotContext)>,
     ) -> Vec<(String, u64, RootDigest)> {
-        let gen_before = self.generation;
-        self.sync_shared(synced);
-        let shared_bumped = self.generation != gen_before;
-
-        let mut any_views_changed = false;
-        let mut device_arcs: Vec<(String, DotContext, Arc<MerkleMap>)> =
-            Vec::with_capacity(per_device.len());
-        for (device, executed_intents, views) in per_device {
-            let (arc, changed) = self.sync_device_views(&device, &views);
-            any_views_changed |= changed;
-            device_arcs.push((device, executed_intents, arc));
-        }
-
-        if any_views_changed && !shared_bumped {
-            // Bump generation sharing O(1) Arc clones of catalog & runs so the
-            // new views root is immutably pinned under its own generation.
-            let (catalog_arc, runs_arc) = self
-                .retained
-                .back()
-                .map(|g| (Arc::clone(&g.catalog), Arc::clone(&g.runs)))
-                .unwrap_or_else(|| {
-                    (
-                        Arc::new(self.catalog.clone()),
-                        Arc::new(self.runs.clone()),
-                    )
-                });
-            self.generation += 1;
-            self.metrics.snapshot_generations_published += 1;
-            let views_map = self
-                .device_views
-                .iter()
-                .map(|(dev, cached)| (dev.clone(), Arc::clone(&cached.merkle)))
-                .collect();
-            self.retained.push_back(RetainedGeneration {
-                generation: self.generation,
-                catalog: catalog_arc,
-                runs: runs_arc,
-                views_by_device: views_map,
-            });
-            while self.retained.len() > MAX_RETAINED_GENERATIONS {
-                self.retained.pop_front();
-            }
-        } else if let Some(latest) = self.retained.back_mut() {
-            for (device, _, arc) in &device_arcs {
-                latest
-                    .views_by_device
-                    .insert(device.clone(), Arc::clone(arc));
-            }
-        }
-
-        let mut phone_crdt = crdt.clone();
-        phone_crdt.strip_for_phones(crate::update::computer_only);
-        let crdt_state = phone_crdt.root_hash();
-        let catalog_root = self.catalog.root();
-        let runs_root = self.runs.root();
-        let gen_id = self.generation;
-
-        device_arcs
+        let generation = self.sync_shared(synced);
+        let digest = self.current.digest_for(&synced.crdt);
+        per_device
             .into_iter()
-            .map(|(device, executed_intents, views_arc)| {
-                let intents_ack = canonical::hash_value(&executed_intents)
-                    .expect("DotContext encodes to canonical CBOR");
-                let digest = RootDigest {
-                    crdt_state,
-                    intents_ack,
-                    catalog: catalog_root,
-                    runs: runs_root,
-                    views: views_arc.root(),
-                };
-                (device, gen_id, digest)
-            })
+            .map(|(device, executed)| (device, generation, digest(&executed)))
             .collect()
     }
 
     fn pinned_map(
         &self,
-        device: &str,
         generation: u64,
         domain: Domain,
         target_root: Hash,
     ) -> Option<&MerkleMap> {
         let snap = self.retained.iter().find(|g| g.generation == generation)?;
-        let map: &MerkleMap = match domain {
-            Domain::Catalog => &snap.catalog,
-            Domain::Runs => &snap.runs,
-            Domain::Views => snap.views_by_device.get(device)?.as_ref(),
-        };
+        let map = snap.state.map(domain);
         (map.root() == target_root).then_some(map)
     }
 
@@ -942,13 +707,12 @@ impl ClassBMerkleIndex {
     /// was evicted or `target_root` does not match that generation.
     pub fn answer_probe_pinned(
         &self,
-        device: &str,
         generation: u64,
         domain: Domain,
         target_root: Hash,
         prefixes: &[NibblePrefix],
     ) -> Option<Vec<(NibblePrefix, NodeSummary)>> {
-        let map = self.pinned_map(device, generation, domain, target_root)?;
+        let map = self.pinned_map(generation, domain, target_root)?;
         Some(
             prefixes
                 .iter()
@@ -962,14 +726,13 @@ impl ClassBMerkleIndex {
     /// Returns `None` if `generation` was evicted or `target_root` mismatches.
     pub fn answer_fetch_pinned(
         &self,
-        device: &str,
         generation: u64,
         domain: Domain,
         target_root: Hash,
         keys: &[Vec<u8>],
         max_frame_bytes: usize,
     ) -> Option<(Vec<MerklePutBatch>, Vec<Vec<u8>>)> {
-        let map = self.pinned_map(device, generation, domain, target_root)?;
+        let map = self.pinned_map(generation, domain, target_root)?;
         Some(answer_map_fetch_bounded(
             map,
             generation,
@@ -980,21 +743,9 @@ impl ClassBMerkleIndex {
         ))
     }
 
-    /// Builds a [`ClassBMerkle`] view of the latest generation for `device`
-    /// (O(1) clone of cached maps, zero re-encoding on unchanged state).
-    pub fn class_b_merkle_for(
-        &mut self,
-        synced: &Synced,
-        device: &str,
-        views: &BTreeMap<ViewKey, Built>,
-    ) -> ClassBMerkle {
+    pub fn snapshot(&mut self, synced: &Synced) -> ClassBMerkle {
         self.sync_shared(synced);
-        let (views_arc, _) = self.sync_device_views(device, views);
-        ClassBMerkle {
-            catalog: self.catalog.clone(),
-            runs: self.runs.clone(),
-            views: (*views_arc).clone(),
-        }
+        self.current.clone()
     }
 }
 
@@ -1042,7 +793,7 @@ impl From<Option<ReplicaId>> for ReplicaOwner {
     }
 }
 
-/// Snapshot of a phone workspace, including the drafts, views and
+/// Snapshot of a phone workspace, including drafts and
 /// conversations to restore offline from `replica.cbor`.
 #[derive(
     Debug,
@@ -1062,8 +813,6 @@ pub struct PersistedReplica {
     pub hlc: HlcClock,
     #[n(2)]
     pub synced: Synced,
-    #[n(3)]
-    pub views: BTreeMap<ViewKey, Built>,
 }
 
 impl PersistedReplica {
@@ -1071,17 +820,11 @@ impl PersistedReplica {
         self.owner == ReplicaOwner::from(host)
     }
 
-    pub fn new(
-        host: Option<ReplicaId>,
-        hlc: HlcClock,
-        synced: Synced,
-        views: BTreeMap<ViewKey, Built>,
-    ) -> Self {
+    pub fn new(host: Option<ReplicaId>, hlc: HlcClock, synced: Synced) -> Self {
         Self {
             owner: host.into(),
             hlc,
             synced,
-            views,
         }
     }
 
@@ -1120,9 +863,9 @@ impl PersistedReplica {
             .await
     }
 
-    /// Computes the 5-domain BLAKE3 [`RootDigest`] of this persisted replica.
+    /// Computes the four-domain BLAKE3 [`RootDigest`] of this persisted replica.
     pub fn root_digest(&self, executed_intents: &DotContext) -> RootDigest {
-        let merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
+        let merkle = ClassBMerkle::from_synced(&self.synced);
         merkle.root_digest(&self.synced.crdt, executed_intents)
     }
 }
@@ -1131,7 +874,6 @@ impl PersistedReplica {
 mod tests {
     use hegel::{TestCase, generators as gs};
     use heiko_crdt::sync::reconcile_merkle_reply;
-    use heiko_ui_plugin::wire::{Contributed, Layout, View};
     use serde_json::json;
 
     use super::*;
@@ -1154,19 +896,8 @@ mod tests {
         run
     }
 
-    fn title_view_key(plugin: &str, page: &str) -> ViewKey {
-        ViewKey {
-            view: View::Title {
-                plugin: plugin.into(),
-                page: page.into(),
-                params: BTreeMap::new(),
-            },
-            layout: Layout::of(true, 400.),
-        }
-    }
-
     #[test]
-    fn class_b_merkle_round_trips_synced_and_views_deterministically() {
+    fn class_b_merkle_round_trips_synced_deterministically() {
         let mut synced = Synced::default();
         synced.runs.push(sample_run("r1", "hello"));
         synced.runs.push(sample_run("r2", "world"));
@@ -1176,29 +907,9 @@ mod tests {
             value: Some(json!("text")),
         });
 
-        let mut views = BTreeMap::new();
-        views.insert(
-            ViewKey {
-                view: View::Point {
-                    point: "run.banner".into(),
-                    at: heiko_ui_plugin::wire::AtKey::Run {
-                        run: RunId("r1".into()),
-                    },
-                },
-                layout: Layout::of(true, 400.),
-            },
-            Built::Outs {
-                outs: vec![Contributed {
-                    plugin: "plugin-a".into(),
-                    out: heiko_ui_plugin::wire::WireOut::Text("banner".into()),
-                }],
-            },
-        );
-
-        let m1 = ClassBMerkle::from_synced(&synced, &views);
+        let m1 = ClassBMerkle::from_synced(&synced);
         let restored = m1.to_synced(ClassAState::new()).unwrap();
         assert_eq!(restored, synced);
-        assert_eq!(m1.views_map().unwrap(), views);
 
         // Closing a run changes only the causal state. A delayed host
         // snapshot cannot override the phone's own winning toggle.
@@ -1207,7 +918,7 @@ mod tests {
         synced
             .crdt
             .set_closed(&run, true, clock.replica(), clock.tick(123));
-        let after = ClassBMerkle::from_synced(&synced, &views);
+        let after = ClassBMerkle::from_synced(&synced);
         assert_eq!(after.catalog.root(), m1.catalog.root());
         let restored = m1.to_synced(synced.crdt).unwrap();
         assert!(restored.is_closed(&run));
@@ -1228,16 +939,10 @@ mod tests {
             replica,
             stamp,
         );
-        let mut views = BTreeMap::new();
-        views.insert(
-            title_view_key("plugin-a", "home"),
-            Built::Title { title: "ok".into() },
-        );
         let persisted = PersistedReplica {
             owner: ReplicaOwner::Computer(replica),
             hlc,
             synced,
-            views,
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
@@ -1285,11 +990,11 @@ mod tests {
             host_synced.runs.push(extra);
         }
 
-        let host = ClassBMerkle::from_synced(&host_synced, &BTreeMap::new());
-        let mut phone = ClassBMerkle::from_synced(&base, &BTreeMap::new());
+        let host = ClassBMerkle::from_synced(&host_synced);
+        let mut phone = ClassBMerkle::from_synced(&base);
 
         let mut fetched_keys = BTreeSet::new();
-        for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+        for domain in [Domain::Catalog, Domain::Runs] {
             let mut probes = vec![NibblePrefix::root()];
             while !probes.is_empty() {
                 let answers = host.answer_probe(domain, &probes);
@@ -1318,34 +1023,22 @@ mod tests {
         );
     }
 
-    /// Multi-domain (`Catalog`, `Runs`, `Views`) incremental Merkle sync with
+    /// Multi-domain (`Catalog`, `Runs`) incremental Merkle sync with
     /// inserts, updates, deletions, duplicated/reordered replies, and
     /// `PersistedReplica` crash/reload converges to identical digests and
-    /// never exposes computer-only plugin views.
+    /// preserves offline data through a reopen.
     #[hegel::test(test_cases = 100)]
     fn multi_domain_merkle_sync_handles_deletions_reordering_and_persistence(
         tc: TestCase,
     ) {
-        let make_view = |label: &str| Built::Title {
-            title: label.to_owned(),
-        };
-
         let mut base = Synced::default();
         base.catalog.agent = "coder".into();
         for i in 0..4 {
             base.runs.push(sample_run(&format!("run-{i}"), "init"));
         }
-        let mut base_views = BTreeMap::new();
-        base_views
-            .insert(title_view_key("heiko-issues", "board"), make_view("v0"));
-        base_views
-            .insert(title_view_key("heiko-memory", "notes"), make_view("m0"));
 
         let mut host_synced = base.clone();
-        let mut host_views = base_views.clone();
 
-        // Random mutations across Runs (add/edit/delete), Catalog (add/remove
-        // open_projects), and Views (edit/delete/add).
         if tc.draw(gs::booleans()) {
             let rm = tc.draw(gs::integers::<usize>().max_value(3));
             host_synced.runs.remove(rm);
@@ -1364,23 +1057,13 @@ mod tests {
         if tc.draw(gs::booleans()) {
             host_synced.catalog.agent = "writer".into();
         }
-        if tc.draw(gs::booleans()) {
-            host_views.remove(&title_view_key("heiko-memory", "notes"));
-        }
-        if tc.draw(gs::booleans()) {
-            host_views.insert(
-                title_view_key("heiko-issues", "board"),
-                make_view("v1"),
-            );
-        }
-        let phone_host_views = strip_views_for_phones(&host_views);
 
-        let host = ClassBMerkle::from_synced(&host_synced, &phone_host_views);
-        let mut phone = ClassBMerkle::from_synced(&base, &base_views);
+        let host = ClassBMerkle::from_synced(&host_synced);
+        let mut phone = ClassBMerkle::from_synced(&base);
 
-        // Reconcile all 3 domains, reversing reply order and applying puts twice
+        // Reconcile both domains, reversing reply order and applying puts twice
         // (idempotence under duplicate delivery).
-        for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+        for domain in [Domain::Catalog, Domain::Runs] {
             let mut probes = vec![NibblePrefix::root()];
             let mut rounds = 0;
             while !probes.is_empty() {
@@ -1413,9 +1096,7 @@ mod tests {
             host.root_digest(&ClassAState::new(), &DotContext::new()),
         );
         let synced_out = phone.to_synced(ClassAState::new()).unwrap();
-        let views_out = phone.views_map().unwrap();
         assert_eq!(synced_out, host_synced);
-        assert_eq!(views_out, phone_host_views);
 
         // Crash/reload through PersistedReplica preserves exact root hash.
         let dir = tempfile::tempdir().unwrap();
@@ -1424,7 +1105,6 @@ mod tests {
             owner: ReplicaOwner::Computer(replica),
             hlc: HlcClock::new(replica),
             synced: synced_out,
-            views: views_out,
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
@@ -1454,17 +1134,11 @@ mod tests {
             }
             synced.runs.push(run);
         }
-        let mut views = BTreeMap::new();
-        views.insert(
-            title_view_key("heiko-issues", "board"),
-            Built::Title { title: "v0".into() },
-        );
 
         let mut index = ClassBMerkleIndex::new();
         let initial = index.root_digests_for_devices(
             &synced,
-            &synced.crdt,
-            vec![("phone-1".into(), DotContext::new(), views.clone())],
+            vec![("phone-1".into(), DotContext::new())],
         );
         let (_, gen1, root1) = initial[0];
         assert_eq!(gen1, 1);
@@ -1473,21 +1147,18 @@ mod tests {
         index.reset_metrics();
         let second = index.root_digests_for_devices(
             &synced,
-            &synced.crdt,
-            vec![("phone-1".into(), DotContext::new(), views.clone())],
+            vec![("phone-1".into(), DotContext::new())],
         );
         assert_eq!(second[0].1, gen1);
         assert_eq!(second[0].2, root1);
         assert_eq!(index.metrics().runs_meta_encoded, 0);
         assert_eq!(index.metrics().runs_items_encoded, 0);
         assert_eq!(index.metrics().catalog_fields_encoded, 0);
-        assert_eq!(index.metrics().views_encoded, 0);
         assert_eq!(index.metrics().snapshot_generations_published, 0);
 
         // 2. Answering one prefix and one key from pinned generation: ZERO encodings!
         let ans = index
             .answer_probe_pinned(
-                "phone-1",
                 gen1,
                 Domain::Runs,
                 root1.runs,
@@ -1497,7 +1168,6 @@ mod tests {
         assert_eq!(ans.len(), 1);
         let (batches, deleted) = index
             .answer_fetch_pinned(
-                "phone-1",
                 gen1,
                 Domain::Runs,
                 root1.runs,
@@ -1515,21 +1185,18 @@ mod tests {
         synced.runs[17].items[4] = Item::Text("edited-item-4".into());
         let third = index.root_digests_for_devices(
             &synced,
-            &synced.crdt,
-            vec![("phone-1".into(), DotContext::new(), views.clone())],
+            vec![("phone-1".into(), DotContext::new())],
         );
         let (_, gen2, root2) = third[0];
         assert_eq!(gen2, 2);
         assert_ne!(root2.runs, root1.runs);
         assert_eq!(root2.catalog, root1.catalog);
-        assert_eq!(root2.views, root1.views);
         assert_eq!(index.metrics().runs_meta_encoded, 0);
         assert_eq!(index.metrics().runs_items_encoded, 1);
         assert_eq!(index.metrics().catalog_fields_encoded, 0);
-        assert_eq!(index.metrics().views_encoded, 0);
 
         // Full rebuild oracle matches bit-for-bit.
-        let full = ClassBMerkle::from_synced(&synced, &views)
+        let full = ClassBMerkle::from_synced(&synced)
             .root_digest(&synced.crdt, &DotContext::new());
         assert_eq!(root2, full);
     }
@@ -1538,17 +1205,12 @@ mod tests {
     fn class_b_merkle_index_matches_full_rebuild_over_random_mutations(
         tc: TestCase,
     ) {
-        let make_key =
-            |idx: u8| title_view_key("heiko-issues", &format!("p-{idx}"));
-
         let mut synced = Synced::default();
-        let mut views_a: BTreeMap<ViewKey, Built> = BTreeMap::new();
-        let mut views_b: BTreeMap<ViewKey, Built> = BTreeMap::new();
         let mut index = ClassBMerkleIndex::new();
 
         let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(25));
         for step in 0..steps {
-            match tc.draw(gs::integers::<u8>().max_value(6)) {
+            match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 => {
                     // Add or append to a run.
                     let rid = RunId(
@@ -1601,71 +1263,33 @@ mod tests {
                         }
                     }
                 }
-                3 => {
-                    synced.catalog.person = format!("person-{step}");
-                }
-                4 => {
-                    // Device A view scope change.
-                    let vk =
-                        make_key(tc.draw(gs::integers::<u8>().max_value(3)));
-                    if tc.draw(gs::booleans()) {
-                        views_a.insert(
-                            vk,
-                            Built::Title {
-                                title: format!("a-{step}"),
-                            },
-                        );
-                    } else {
-                        views_a.remove(&vk);
-                    }
-                }
-                5 => {
-                    // Device B view scope change.
-                    let vk =
-                        make_key(tc.draw(gs::integers::<u8>().max_value(3)));
-                    if tc.draw(gs::booleans()) {
-                        views_b.insert(
-                            vk,
-                            Built::Title {
-                                title: format!("b-{step}"),
-                            },
-                        );
-                    } else {
-                        views_b.remove(&vk);
-                    }
-                }
                 _ => {
-                    // Device invalidation / reconnect.
-                    index.invalidate_device("dev-b");
+                    synced.catalog.person = format!("person-{step}");
                 }
             }
 
             let digests = index.root_digests_for_devices(
                 &synced,
-                &synced.crdt,
                 vec![
-                    ("dev-a".into(), DotContext::new(), views_a.clone()),
-                    ("dev-b".into(), DotContext::new(), views_b.clone()),
+                    ("dev-a".into(), DotContext::new()),
+                    ("dev-b".into(), DotContext::new()),
                 ],
             );
             for (dev, gen_id, got) in digests {
-                let views = if dev == "dev-a" { &views_a } else { &views_b };
-                let full = ClassBMerkle::from_synced(&synced, views);
+                let full = ClassBMerkle::from_synced(&synced);
                 let expected =
                     full.root_digest(&synced.crdt, &DotContext::new());
                 assert_eq!(
                     got, expected,
                     "step {step} {dev} root digest diverged"
                 );
-                for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+                for domain in [Domain::Catalog, Domain::Runs] {
                     let target = match domain {
                         Domain::Catalog => got.catalog,
                         Domain::Runs => got.runs,
-                        Domain::Views => got.views,
                     };
                     let pinned = index
                         .answer_probe_pinned(
-                            &dev,
                             gen_id,
                             domain,
                             target,
@@ -1706,8 +1330,8 @@ mod tests {
         // Change ONE item in place in the 120-item run.
         updated.runs[0].items[77] = Item::Text("single-item-edit".into());
 
-        let host = ClassBMerkle::from_synced(&updated, &BTreeMap::new());
-        let mut phone = ClassBMerkle::from_synced(&base, &BTreeMap::new());
+        let host = ClassBMerkle::from_synced(&updated);
+        let mut phone = ClassBMerkle::from_synced(&base);
         let mut rec = heiko_crdt::VerifiedReconciler::new(
             phone.runs.clone(),
             host.runs.root(),
@@ -1761,7 +1385,7 @@ mod tests {
         let tight_budget = 512usize;
         let mut oversize = updated.clone();
         oversize.runs[0].items.push(Item::Text("Z".repeat(4_096)));
-        let host2 = ClassBMerkle::from_synced(&oversize, &BTreeMap::new());
+        let host2 = ClassBMerkle::from_synced(&oversize);
         let mut rec2 = heiko_crdt::VerifiedReconciler::new(
             phone.runs.clone(),
             host2.runs.root(),
@@ -1842,7 +1466,7 @@ mod tests {
         // Even though host has moved to gen2, gen1's remaining probes/fetches
         // are answered from retained immutable gen1 (never mixed with gen2!).
         let valid_roots = [
-            ClassBMerkle::from_synced(&s0, &BTreeMap::new())
+            ClassBMerkle::from_synced(&s0)
                 .root_digest(&s0.crdt, &DotContext::new()),
             root1,
             root2,

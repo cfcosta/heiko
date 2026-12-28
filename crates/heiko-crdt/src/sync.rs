@@ -108,8 +108,6 @@ pub enum Domain {
     Catalog,
     #[n(1)]
     Runs,
-    #[n(2)]
-    Views,
 }
 
 /// Output of one phone-side step handling a host `MerkleReply`.

@@ -1620,10 +1620,7 @@ fn dropped_broadcast_converges_via_mirror_reactor_heartbeat_and_merkle_sync() {
     assert!(h.drop_next_down());
     assert_ne!(
         h.phone_ws.root_digest().runs,
-        h.mirror
-            .class_b_merkle_for(&h.host_synced, h.device_id.as_deref().unwrap())
-            .runs
-            .root()
+        h.mirror.class_b_snapshot(&h.host_synced).runs.root()
     );
 
     // Heartbeat detects the drift and drives MerkleProbe -> MerkleFetch -> MerklePut.
@@ -1813,12 +1810,8 @@ fn unreadable_numbered_update_reconnects_from_last_applied_and_converges() {
 #[test]
 fn merkle_reconcile_across_a_moving_host_generation_never_shows_a_mix() {
     let mut h = SyncSeamHarness::settled();
-    let device = h.device_id.clone().expect("paired");
     let host_runs_root = |h: &mut SyncSeamHarness| {
-        h.mirror
-            .class_b_merkle_for(&h.host_synced, &device)
-            .runs
-            .root()
+        h.mirror.class_b_snapshot(&h.host_synced).runs.root()
     };
 
     // Drift: three runs the phone never heard about.

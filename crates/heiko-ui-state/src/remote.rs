@@ -1269,7 +1269,7 @@ mod tests {
             phone.crdt.join(host_crdt.clone());
             assert_eq!(phone.crdt, host_crdt);
 
-            for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+            for domain in [Domain::Catalog, Domain::Runs] {
                 let mut probes = vec![NibblePrefix::root()];
                 let mut rounds = 0usize;
                 while !probes.is_empty() {
@@ -1296,7 +1296,6 @@ mod tests {
                 host_class_b.catalog.root()
             );
             assert_eq!(phone.class_b.runs.root(), host_class_b.runs.root());
-            assert_eq!(phone.class_b.views.root(), host_class_b.views.root());
         }
     }
 }

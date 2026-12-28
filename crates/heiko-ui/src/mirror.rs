@@ -6,10 +6,7 @@
 //! Nothing here touches the toolkit: the window's half, which answers
 //! what phones ask from a workspace, is `host::attach`'s.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::{
@@ -19,17 +16,14 @@ use heiko_crdt::{
     dot::{DotContext, HlcClock},
     merkle::RootDigest,
 };
-use heiko_ui_plugin::{
-    app::{App, Commit, ExecutedLookup, Reply, Sink, Up},
-    wire::{Built, ViewKey},
-};
+use heiko_ui_plugin::app::{App, Commit, ExecutedLookup, Reply, Sink, Up};
 use heiko_ui_state::{
     class_a::ClassAState,
     class_b::{ClassBMerkle, ClassBMerkleIndex, ClassBMerkleMetrics},
 };
 use tokio::sync::mpsc;
 
-pub use crate::host::attach::{answer_phone, app};
+pub use crate::host::attach::app;
 use crate::{
     phones::{PhoneEvent, PhoneUp},
     update::{HostUpdate, computer_only},
@@ -51,14 +45,6 @@ pub(crate) enum Ask {
         device: String,
         event: WorkspaceEvent,
         commit: Option<Commit>,
-    },
-    Views {
-        device: String,
-        keys: Vec<ViewKey>,
-    },
-    DropViews {
-        device: String,
-        keys: Vec<ViewKey>,
     },
     MerkleProbe {
         device: String,
@@ -117,16 +103,6 @@ impl App for Mirror {
     fn up(&self, device: &str, body: Vec<u8>, commit: Commit) -> Up {
         let device = device.to_owned();
         match from_phone(body) {
-            // The plugins' views a phone draws, built here for it, and
-            // those it stopped drawing.
-            Some(PhoneUp::Event(PhoneEvent::AskViews(keys))) => {
-                self.ask(Ask::Views { device, keys });
-                commit.confirm();
-            }
-            Some(PhoneUp::Event(PhoneEvent::DropViews(keys))) => {
-                self.ask(Ask::DropViews { device, keys });
-                commit.confirm();
-            }
             Some(PhoneUp::Event(event)) => self.ask(Ask::Event {
                 device,
                 event: event.into(),
@@ -185,143 +161,6 @@ impl App for Mirror {
 pub(crate) const HEARTBEAT_INTERVAL: std::time::Duration =
     std::time::Duration::from_secs(30);
 
-/// The phones heard from, and the plugins' views each draws, each as it
-/// was last built (ADR 0046): which phones are sent a view, which views
-/// are built again after a change, and which phones a heartbeat goes to.
-/// Toolkit-free, so the window ([`Mirrored`]) and `heiko serve` keep
-/// phones alike.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PhoneViewSubscriptions {
-    /// The phones heard from since they last left.
-    devices: BTreeSet<String>,
-    /// Each view a phone draws, as last built, and the phones that draw
-    /// it. A view no phone draws is dropped.
-    views: BTreeMap<ViewKey, (Built, BTreeSet<String>)>,
-}
-
-impl PhoneViewSubscriptions {
-    /// `device` was heard from.
-    pub fn see(&mut self, device: &str) {
-        if !self.devices.contains(device) {
-            self.devices.insert(device.to_owned());
-        }
-    }
-
-    /// `device` asks for `keys`: each is built with `build`, kept to
-    /// build again after a change, and answered to `device`.
-    pub fn ask(
-        &mut self,
-        device: &str,
-        keys: Vec<ViewKey>,
-        mut build: impl FnMut(&ViewKey) -> Built,
-    ) -> HostUpdate {
-        self.see(device);
-        let answers: Vec<(ViewKey, Built)> = keys
-            .into_iter()
-            .map(|key| {
-                let built = build(&key);
-                let (kept, by) = self
-                    .views
-                    .entry(key.clone())
-                    .or_insert_with(|| (built.clone(), BTreeSet::new()));
-                kept.clone_from(&built);
-                by.insert(device.to_owned());
-                (key, built)
-            })
-            .collect();
-        HostUpdate::Views { answers }
-    }
-
-    /// `device` no longer draws `keys`: each is built again only for
-    /// the phones that still do.
-    pub fn drop_views(&mut self, device: &str, keys: &[ViewKey]) {
-        self.see(device);
-        for key in keys {
-            if let Some((_, by)) = self.views.get_mut(key) {
-                by.remove(device);
-                if by.is_empty() {
-                    self.views.remove(key);
-                }
-            }
-        }
-    }
-
-    /// `device` left: no view is built for it any more, and it asks
-    /// again for what it draws when it comes back.
-    pub fn leave(&mut self, device: &str) {
-        self.devices.remove(device);
-        self.views.retain(|_, (_, by)| {
-            by.remove(device);
-            !by.is_empty()
-        });
-    }
-
-    /// No phone is connected: every phone and view is forgotten.
-    pub fn forget_all(&mut self) {
-        self.devices.clear();
-        self.views.clear();
-    }
-
-    /// Builds every view phones draw again with `build`, and gives the
-    /// answers that changed since each was last built, if any did: a
-    /// view built the same is not sent again.
-    pub fn rebuild(
-        &mut self,
-        mut build: impl FnMut(&ViewKey) -> Built,
-    ) -> Option<HostUpdate> {
-        let answers: Vec<_> = self
-            .changed_views(|key| Some(build(key)))
-            .map(|(key, built, _)| (key.clone(), built))
-            .collect();
-        (!answers.is_empty()).then_some(HostUpdate::Views { answers })
-    }
-
-    fn changed_views<'a>(
-        &'a mut self,
-        mut build: impl FnMut(&ViewKey) -> Option<Built> + 'a,
-    ) -> impl Iterator<Item = (&'a ViewKey, Built, &'a BTreeSet<String>)> + 'a
-    {
-        self.views.iter_mut().filter_map(move |(key, (kept, by))| {
-            let built = build(key)?;
-            (*kept != built).then(|| {
-                kept.clone_from(&built);
-                (key, built, &*by)
-            })
-        })
-    }
-
-    /// The views `device` draws, as last built, without what plugins
-    /// only the computer may reach put in them: what its view cache
-    /// holds.
-    pub fn views_for(&self, device: &str) -> BTreeMap<ViewKey, Built> {
-        let drawn: BTreeMap<ViewKey, Built> = self
-            .views
-            .iter()
-            .filter(|(_, (_, by))| by.contains(device))
-            .map(|(key, (built, _))| (key.clone(), built.clone()))
-            .collect();
-        heiko_ui_state::class_b::strip_views_for_phones(&drawn)
-    }
-
-    /// The views phones draw, each with the phones that draw it.
-    pub fn subscribers(&self) -> BTreeMap<ViewKey, BTreeSet<String>> {
-        self.views
-            .iter()
-            .map(|(key, (_, by))| (key.clone(), by.clone()))
-            .collect()
-    }
-
-    /// The phones a heartbeat goes to: those heard from, and those that
-    /// draw a view.
-    pub fn heartbeat_targets(&self) -> BTreeSet<String> {
-        let mut targets = self.devices.clone();
-        for (_, by) in self.views.values() {
-            targets.extend(by.iter().cloned());
-        }
-        targets
-    }
-}
-
 /// Host state backed by [`Synced`] that [`MirrorReactor`] reads and updates.
 pub trait MirrorTarget {
     fn synced(&self) -> &Synced;
@@ -344,14 +183,12 @@ pub struct MirrorStep {
 /// Pure, toolkit-free, Tokio-free reactor unifying phone mirroring across
 /// desktop (`host::attach`) and headless (`serve`) hosts (ADR 0046, ADR 0072).
 ///
-/// Owns per-phone view subscriptions ([`PhoneViewSubscriptions`]) and mirrored
-/// state; dispatches `Ask` / `PhoneUp` requests, answers Class B BLAKE3 Merkle
-/// probes/fetches/heartbeats, and encodes [`Synced`] updates into
+/// Tracks connected devices, answers sync requests and encodes updates into
 /// [`heiko_ui_plugin::app::Feed`]s without touching sockets, channels, or
 /// timers.
 #[derive(Default)]
 pub struct MirrorReactor {
-    phones: PhoneViewSubscriptions,
+    phones: BTreeSet<String>,
     mirrored: bool,
     executed_lookup: Option<ExecutedLookup>,
     merkle_index: ClassBMerkleIndex,
@@ -385,12 +222,11 @@ impl MirrorReactor {
         self.mirrored
     }
 
-    /// Toggles mirroring on or off; turning mirroring off forgets all phone
-    /// subscriptions and clears any executed-intent lookup.
+    /// Turning mirroring off forgets connected phones and their acknowledgements.
     pub fn set_mirrored(&mut self, mirrored: bool) {
         self.mirrored = mirrored;
         if !mirrored {
-            self.phones.forget_all();
+            self.phones.clear();
             self.executed_lookup = None;
             self.merkle_index = ClassBMerkleIndex::new();
         }
@@ -400,14 +236,6 @@ impl MirrorReactor {
     /// frontier (canonical CBOR `DotContext`).
     pub fn set_executed_lookup(&mut self, lookup: Option<ExecutedLookup>) {
         self.executed_lookup = lookup;
-    }
-
-    pub fn phones(&self) -> &PhoneViewSubscriptions {
-        &self.phones
-    }
-
-    pub fn phones_mut(&mut self) -> &mut PhoneViewSubscriptions {
-        &mut self.phones
     }
 
     /// Waits for and applies one request from the attached app carrier.
@@ -526,15 +354,8 @@ impl MirrorReactor {
             .collect()
     }
 
-    /// Builds `device`'s Class B BLAKE3 Merkle view of `synced` scoped to the
-    /// plugin views `device` is subscribed to, reusing the incremental index.
-    pub fn class_b_merkle_for(
-        &mut self,
-        synced: &Synced,
-        device: &str,
-    ) -> ClassBMerkle {
-        let views = self.phones.views_for(device);
-        self.merkle_index.class_b_merkle_for(synced, device, &views)
+    pub fn class_b_snapshot(&mut self, synced: &Synced) -> ClassBMerkle {
+        self.merkle_index.snapshot(synced)
     }
 
     /// Computes per-device `(device, generation, RootDigest)` triples for all
@@ -561,21 +382,11 @@ impl MirrorReactor {
         synced: &Synced,
         mut executed_for: impl FnMut(&str) -> DotContext,
     ) -> Vec<(String, u64, RootDigest)> {
-        let per_device = self
+        let targets = self
             .phones
-            .heartbeat_targets()
-            .into_iter()
-            .map(|device| {
-                let executed = executed_for(&device);
-                let views = self.phones.views_for(&device);
-                (device, executed, views)
-            })
-            .collect();
-        self.merkle_index.root_digests_for_devices(
-            synced,
-            &synced.crdt,
-            per_device,
-        )
+            .iter()
+            .map(|device| (device.clone(), executed_for(device)));
+        self.merkle_index.root_digests_for_devices(synced, targets)
     }
 
     /// Encodes periodic `RootHeartbeat` feeds for all heartbeat targets when
@@ -605,13 +416,14 @@ impl MirrorReactor {
 
     /// Marks `device` as heard from.
     pub fn see(&mut self, device: &str) {
-        self.phones.see(device);
+        if !self.phones.contains(device) {
+            self.phones.insert(device.into());
+        }
     }
 
-    /// Removes `device` and its view subscriptions.
+    /// Stop sending heartbeats to this device.
     pub fn leave(&mut self, device: &str) {
-        self.phones.leave(device);
-        self.merkle_index.invalidate_device(device);
+        self.phones.remove(device);
     }
 
     /// Pure dispatch for a decoded [`PhoneUp`] from `device`, returning feeds
@@ -625,20 +437,8 @@ impl MirrorReactor {
     ) -> MirrorStep {
         let mut step = MirrorStep::default();
         match up {
-            PhoneUp::Event(PhoneEvent::AskViews(keys)) => {
-                self.push_views_reply(target.synced(), device, keys, &mut step);
-                if let Some(commit) = commit {
-                    commit.confirm();
-                }
-            }
-            PhoneUp::Event(PhoneEvent::DropViews(keys)) => {
-                self.phones.drop_views(device, &keys);
-                if let Some(commit) = commit {
-                    commit.confirm();
-                }
-            }
             PhoneUp::Event(event) => {
-                self.phones.see(device);
+                self.see(device);
                 step.events.push((event.into(), commit));
             }
             PhoneUp::MerkleProbe {
@@ -685,7 +485,7 @@ impl MirrorReactor {
                 );
             }
             PhoneUp::Name(_) => {
-                self.phones.see(device);
+                self.see(device);
                 if let Some(commit) = commit {
                     commit.confirm();
                 }
@@ -714,25 +514,14 @@ impl MirrorReactor {
                 let bytes = self.snapshot(target.synced());
                 step.snapshot = Some((reply, bytes));
             }
-            Ask::Seen(device) => self.phones.see(&device),
+            Ask::Seen(device) => self.see(&device),
             Ask::Event {
                 device,
                 event,
                 commit,
             } => {
-                self.phones.see(&device);
+                self.see(&device);
                 step.events.push((event, commit));
-            }
-            Ask::Views { device, keys } => {
-                self.push_views_reply(
-                    target.synced(),
-                    &device,
-                    keys,
-                    &mut step,
-                );
-            }
-            Ask::DropViews { device, keys } => {
-                self.phones.drop_views(&device, &keys);
             }
             Ask::MerkleProbe {
                 device,
@@ -782,29 +571,6 @@ impl MirrorReactor {
         (None, step)
     }
 
-    fn push_views_reply(
-        &mut self,
-        _synced: &Synced,
-        device: &str,
-        keys: Vec<ViewKey>,
-        step: &mut MirrorStep,
-    ) {
-        let update = self.phones.ask(device, keys, |_| Built::Nothing);
-        step.feeds
-            .extend(Self::view_feed(device.to_owned(), update));
-    }
-
-    fn view_feed(
-        device: String,
-        update: HostUpdate,
-    ) -> Option<heiko_ui_plugin::app::Feed> {
-        to_phones_owned(update).map(|body| heiko_ui_plugin::app::Feed {
-            body,
-            transient: true,
-            target: Some(device),
-        })
-    }
-
     fn push_fresh_heartbeat(
         &mut self,
         device: &str,
@@ -817,12 +583,9 @@ impl MirrorReactor {
             .and_then(|lookup| lookup(device))
             .and_then(|bytes| canonical::decode::<DotContext>(&bytes).ok())
             .unwrap_or_default();
-        let views = self.phones.views_for(device);
-        let digests = self.merkle_index.root_digests_for_devices(
-            synced,
-            &synced.crdt,
-            vec![(device.to_owned(), executed, views)],
-        );
+        let digests = self
+            .merkle_index
+            .root_digests_for_devices(synced, [(device.to_owned(), executed)]);
         if let Some((_, generation, root)) = digests.into_iter().next()
             && let Some(body) =
                 to_phones_owned(HostUpdate::RootHeartbeat { generation, root })
@@ -846,9 +609,8 @@ impl MirrorReactor {
         synced: &Synced,
         step: &mut MirrorStep,
     ) {
-        self.phones.see(device);
+        self.see(device);
         let Some(answers) = self.merkle_index.answer_probe_pinned(
-            device,
             generation,
             domain,
             target_root,
@@ -884,9 +646,8 @@ impl MirrorReactor {
         synced: &Synced,
         step: &mut MirrorStep,
     ) {
-        self.phones.see(device);
+        self.see(device);
         let Some((batches, deleted)) = self.merkle_index.answer_fetch_pinned(
-            device,
             generation,
             domain,
             target_root,
@@ -941,7 +702,7 @@ impl MirrorReactor {
         target: &mut impl MirrorTarget,
         step: &mut MirrorStep,
     ) {
-        self.phones.see(device);
+        self.see(device);
         step.events
             .push((WorkspaceEvent::SyncClassA(state.clone()), commit));
         target.apply_class_a(state);
@@ -987,7 +748,6 @@ pub fn transient(update: &HostUpdate) -> bool {
             )
             | HostUpdate::PluginReply { .. }
             | HostUpdate::PluginFetched { .. }
-            | HostUpdate::Views { .. }
             | HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
             | HostUpdate::RootHeartbeat { .. }
@@ -1027,6 +787,8 @@ pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
 
     use super::*;

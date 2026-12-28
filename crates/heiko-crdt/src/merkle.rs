@@ -1,8 +1,8 @@
 //! Domain-separated BLAKE3 Radix-16 Merkle Search Tree ([`MerkleMap`]) and
-//! unified 5-domain commitment ([`RootDigest`]) (ADR 0072).
+//! unified four-domain commitment ([`RootDigest`]) (ADR 0072).
 //!
 //! [`MerkleMap`] is a canonical, insertion-order-independent prefix trie keyed
-//! by `blake3(key)` for dynamic maps (`runs`, `catalog`, `views`), reconciling
+//! by `blake3(key)` for dynamic maps (`runs`, `catalog`), reconciling
 //! $k$ changed entries out of $N$ in $O(k \log_{16} N)$ round-trip work.
 
 use std::collections::BTreeMap;
@@ -636,10 +636,10 @@ impl MerkleMap {
 }
 
 // ---------------------------------------------------------------------------
-// Unified 5-domain commitment (`RootDigest`)
+// Unified four-domain commitment (`RootDigest`)
 // ---------------------------------------------------------------------------
 
-/// Top-level 5-domain commitment summarizing an entire Heiko replica's state
+/// Top-level four-domain commitment summarizing an entire Heiko replica's state
 /// (ADR 0072).
 #[derive(
     Debug,
@@ -662,19 +662,16 @@ pub struct RootDigest {
     pub catalog: Hash,
     #[cbor(n(3), with = "minicbor::bytes")]
     pub runs: Hash,
-    #[cbor(n(4), with = "minicbor::bytes")]
-    pub views: Hash,
 }
 
 impl RootDigest {
-    /// Computes the single 32-byte BLAKE3 commitment over all 5 domains.
+    /// Computes the single 32-byte BLAKE3 commitment over all four domains.
     pub fn root_hash(&self) -> Hash {
         let mut hasher = blake3::Hasher::new_keyed(&DOMAIN_ROOT);
         hasher.update(&self.crdt_state);
         hasher.update(&self.intents_ack);
         hasher.update(&self.catalog);
         hasher.update(&self.runs);
-        hasher.update(&self.views);
         *hasher.finalize().as_bytes()
     }
 }

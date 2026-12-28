@@ -224,8 +224,8 @@ pub enum HostUpdate {
     },
     /// The folded state and structural [`crate::view::FoldEffect`]s the
     /// computer produced when folding a plugin's report/record/restate into
-    /// `run`. Applied by pluginless phones so live transcript items, card
-    /// marks/anchors/cuts/drops, and `AtKey` indices stay identical to the
+    /// `run`. Applied by phones so live transcript items, card
+    /// marks/anchors/cuts/drops, and their indices stay identical to the
     /// computer without running plugin code locally.
     #[n(34)]
     PluginFolded {
@@ -258,14 +258,6 @@ pub enum HostUpdate {
         request: String,
         #[n(2)]
         error: Option<String>,
-    },
-    /// Plugins' views the computer built for phones, each for the key a
-    /// phone asked by (ADR 0046).
-    #[n(38)]
-    Views {
-        #[n(0)]
-        answers:
-            Vec<(heiko_ui_plugin::wire::ViewKey, heiko_ui_plugin::wire::Built)>,
     },
     /// The picture `key` a plugin's host half answered a tree's image
     /// with (ADR 0045).
@@ -356,7 +348,7 @@ pub enum HostUpdate {
         #[serde(default)]
         deleted: Vec<Vec<u8>>,
     },
-    /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection,
+    /// Periodic 32-byte four-domain BLAKE3 root commitment for drift detection,
     /// tagged with the host's monotonic Class B snapshot `generation`.
     #[n(51)]
     RootHeartbeat {
@@ -405,7 +397,6 @@ impl HostUpdate {
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
             Self::PluginActionFinished { .. } => "plugin action finished",
-            Self::Views { .. } => "views",
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
             Self::Repo(_) => "repo",
@@ -442,7 +433,7 @@ impl HostUpdate {
     /// This update as phones are sent it: without what plugins that only
     /// the computer may reach keep (`Declaration::computer_only`), such as
     /// a sign-in or the pairing code, in the catalog, in runs, in the
-    /// interface's state or in their views. One that is only such a
+    /// interface's state or in settings. One that is only such a
     /// plugin's, such as its reply or its record, is not sent at all.
     pub fn for_phones(mut self) -> Option<Self> {
         let kept = |plugin: &str| !computer_only(plugin);
@@ -458,11 +449,6 @@ impl HostUpdate {
             }
             Self::UiState(state) => strip_ui_state(state),
             Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
-            Self::Views { answers } => {
-                for (key, built) in answers.iter_mut() {
-                    crate::class_b::strip_built_in_place(key, built);
-                }
-            }
             Self::PluginRecord { plugin, .. }
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
@@ -574,19 +560,14 @@ pub fn event_kind(event: &RunEvent) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_plugin::{
-        PluginValue,
-        UiEvent,
-        UiState,
-        wire::{AtKey, Built, Contributed, Layout, View, ViewKey},
-    };
+    use heiko_ui_plugin::{PluginValue, UiEvent, UiState};
     use serde_json::json;
 
     use super::*;
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 21;
+    const KINDS: u8 = 19;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -599,27 +580,6 @@ mod tests {
         let only: Vec<String> = names().filter(|n| computer_only(n)).collect();
         let open = names().find(|n| !computer_only(n)).expect("a plugin");
         (only, open)
-    }
-
-    fn view(plugin: &str) -> ViewKey {
-        ViewKey {
-            view: View::Page {
-                plugin: plugin.into(),
-                page: "any".into(),
-                params: Default::default(),
-            },
-            layout: Layout::default(),
-        }
-    }
-
-    fn point() -> ViewKey {
-        ViewKey {
-            view: View::Point {
-                point: heiko_ui_plugin::points::MODELS.name.into(),
-                at: AtKey::App,
-            },
-            layout: Layout::default(),
-        }
     }
 
     /// An update of kind `kind` that holds `secret` as `plugin`'s: each
@@ -655,29 +615,8 @@ mod tests {
                 synced.ui_state.apply(&event);
                 HostUpdate::Snapshot(Box::new(synced))
             }
-            4 => HostUpdate::Views {
-                answers: vec![(
-                    view(&plugin),
-                    Built::Title {
-                        title: secret.into(),
-                    },
-                )],
-            },
-            5 => HostUpdate::Views {
-                answers: vec![(
-                    point(),
-                    Built::Outs {
-                        outs: vec![Contributed {
-                            plugin,
-                            out: heiko_ui_plugin::wire::WireOut::Text(
-                                secret.into(),
-                            ),
-                        }],
-                    },
-                )],
-            },
-            6 => HostUpdate::PluginRecord { run, plugin, body },
-            7 => HostUpdate::PluginFolded {
+            4 => HostUpdate::PluginRecord { run, plugin, body },
+            5 => HostUpdate::PluginFolded {
                 run,
                 plugin,
                 state: Some(value()),
@@ -686,18 +625,18 @@ mod tests {
                     by: None,
                 }],
             },
-            8 => HostUpdate::PluginFolded {
+            6 => HostUpdate::PluginFolded {
                 run,
                 plugin,
                 state: Some(value()),
                 effects: Vec::new(),
             },
-            9 => HostUpdate::PluginReply {
+            7 => HostUpdate::PluginReply {
                 plugin,
                 reply: body,
                 setup_scope: None,
             },
-            10 => {
+            8 => {
                 let mut catalog = Catalog::default();
                 let mut project = crate::catalog::Project::new(
                     heiko_ui_plugin::OwnerId::Personal,
@@ -707,42 +646,42 @@ mod tests {
                 catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
-            11 => HostUpdate::PluginFetched {
+            9 => HostUpdate::PluginFetched {
                 plugin,
                 key: "picture".into(),
                 reply: body,
             },
-            12 => HostUpdate::Ui(event),
-            13 => {
+            10 => HostUpdate::Ui(event),
+            11 => {
                 let mut state = UiState::default();
                 state.apply(&event);
                 HostUpdate::UiState(state)
             }
-            14 => HostUpdate::Event(RunEvent::PluginReport {
+            12 => HostUpdate::Event(RunEvent::PluginReport {
                 run,
                 plugin: plugin.into(),
                 body,
             }),
-            15 => HostUpdate::Event(RunEvent::PluginError {
+            13 => HostUpdate::Event(RunEvent::PluginError {
                 run,
                 plugin: plugin.into(),
                 message: secret.into(),
             }),
-            16 | 17 => {
+            14 | 15 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
-                if kind == 16 {
+                if kind == 14 {
                     HostUpdate::Run(Box::new(view))
                 } else {
                     HostUpdate::History(vec![view])
                 }
             }
-            18 => {
+            16 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
                 HostUpdate::started(view, Some("launch-id".into()))
             }
-            19 => {
+            17 => {
                 let mut catalog = Catalog::default();
                 catalog.jobs.push(heiko_ui_plugin::JobInfo {
                     plugin,

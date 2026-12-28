@@ -1230,12 +1230,11 @@ fn cbor_binary_types_encode_as_byte_strings() {
         intents_ack: [2; 32],
         catalog: [3; 32],
         runs: [4; 32],
-        views: [5; 32],
     };
     let root_bytes = canonical::encode(&root).unwrap();
     let mut d = minicbor::Decoder::new(&root_bytes);
-    assert_eq!(d.array().unwrap(), Some(5));
-    for expected in [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]] {
+    assert_eq!(d.array().unwrap(), Some(4));
+    for expected in [[1; 32], [2; 32], [3; 32], [4; 32]] {
         assert_eq!(d.bytes().unwrap(), &expected);
     }
 

@@ -162,7 +162,6 @@ impl HeadlessWorkspace {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use heiko_crdt::{dot::DotContext, sync::Domain};
     use heiko_remote::ReplicaId;
@@ -260,8 +259,7 @@ mod tests {
     #[test]
     fn merkle_answers_are_stale_rejected_or_published_never_partial() {
         let host = host_with_projects(&["alpha", "beta"]);
-        let views = BTreeMap::new();
-        let merkle = ClassBMerkle::from_synced(&host, &views);
+        let merkle = ClassBMerkle::from_synced(&host);
         let root = merkle.root_digest(&host.crdt, &DotContext::new());
         let mut ws = phone();
         let before = ws.synced.clone();
@@ -359,7 +357,7 @@ mod tests {
 
         // A forged answer for a fresh reconcile is rejected whole.
         let moved = host_with_projects(&["gamma"]);
-        let moved_merkle = ClassBMerkle::from_synced(&moved, &views);
+        let moved_merkle = ClassBMerkle::from_synced(&moved);
         let moved_root =
             moved_merkle.root_digest(&moved.crdt, &DotContext::new());
         let shown = ws.synced.clone();

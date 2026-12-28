@@ -283,8 +283,6 @@ struct PersistedPhone {
     catalog: Vec<(Vec<u8>, Vec<u8>)>,
     #[n(6)]
     runs: Vec<(Vec<u8>, Vec<u8>)>,
-    #[n(7)]
-    views: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 struct PhoneNode {
@@ -299,7 +297,6 @@ struct PhoneNode {
     executed_ack: DotContext,
     catalog: MerkleMap,
     runs: MerkleMap,
-    views: MerkleMap,
 }
 
 impl PhoneNode {
@@ -315,7 +312,6 @@ impl PhoneNode {
             executed_ack: DotContext::new(),
             catalog: MerkleMap::new(),
             runs: MerkleMap::new(),
-            views: MerkleMap::new(),
         }
     }
 
@@ -325,7 +321,6 @@ impl PhoneNode {
             intents_ack: canonical::hash_value(&self.executed_ack).unwrap(),
             catalog: self.catalog.root(),
             runs: self.runs.root(),
-            views: self.views.root(),
         }
     }
 
@@ -340,7 +335,6 @@ impl PhoneNode {
             executed_ack: self.executed_ack.clone(),
             catalog: merkle_to_vec(&self.catalog),
             runs: merkle_to_vec(&self.runs),
-            views: merkle_to_vec(&self.views),
         };
         let loaded = cbor_roundtrip(&saved);
 
@@ -351,7 +345,6 @@ impl PhoneNode {
         self.executed_ack = loaded.executed_ack;
         self.catalog = merkle_from_entries(loaded.catalog);
         self.runs = merkle_from_entries(loaded.runs);
-        self.views = merkle_from_entries(loaded.views);
     }
 }
 
@@ -363,7 +356,6 @@ struct OfflineCrdtSyncMachine {
     host_executed: ExecutedIntents,
     host_catalog: MerkleMap,
     host_runs: MerkleMap,
-    host_views: MerkleMap,
     phones: Vec<PhoneNode>,
     /// Ground-truth model of every intent pushed by any phone and every
     /// execution observed on the host (to assert exact once semantics!).
@@ -387,7 +379,6 @@ impl OfflineCrdtSyncMachine {
             host_executed: ExecutedIntents::new(),
             host_catalog: MerkleMap::new(),
             host_runs: MerkleMap::new(),
-            host_views: MerkleMap::new(),
             phones,
             submitted_intents: BTreeSet::new(),
             executed_log: Vec::new(),
@@ -402,7 +393,6 @@ impl OfflineCrdtSyncMachine {
                 .unwrap(),
             catalog: self.host_catalog.root(),
             runs: self.host_runs.root(),
-            views: self.host_views.root(),
         }
     }
 
@@ -467,7 +457,6 @@ impl OfflineCrdtSyncMachine {
         // 3. Class B: Interactive BLAKE3 Merkle reconciliation per domain!
         run_merkle_reconcile(&self.host_catalog, &mut self.phones[idx].catalog);
         run_merkle_reconcile(&self.host_runs, &mut self.phones[idx].runs);
-        run_merkle_reconcile(&self.host_views, &mut self.phones[idx].views);
     }
 }
 
@@ -504,7 +493,6 @@ impl OfflineCrdtSyncMachine {
         }
     }
 
-    /// Host updates Class B host-derived state (runs, catalog, views).
     #[rule(weight = 4)]
     fn host_updates_derived_state(&mut self, tc: TestCase) {
         self.seq += 1;
@@ -513,10 +501,10 @@ impl OfflineCrdtSyncMachine {
                 .into_bytes();
         let val = canonical::encode(&("v", self.seq)).unwrap();
         let remove = tc.draw(gs::integers::<u8>().max_value(4)) == 0;
-        let map = match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => &mut self.host_catalog,
-            1 => &mut self.host_runs,
-            _ => &mut self.host_views,
+        let map = if tc.draw(gs::booleans()) {
+            &mut self.host_catalog
+        } else {
+            &mut self.host_runs
         };
         if remove {
             map.remove(&key);
@@ -609,7 +597,7 @@ impl OfflineCrdtSyncMachine {
             assert_eq!(
                 p.root_digest(),
                 host_root,
-                "phone {idx} 5-domain RootDigest diverged from host"
+                "phone {idx} four-domain RootDigest diverged from host"
             );
             assert_eq!(
                 p.root_digest().root_hash(),
@@ -625,7 +613,6 @@ impl OfflineCrdtSyncMachine {
                 "phone {idx} catalog diverged"
             );
             assert_eq!(p.runs, self.host_runs, "phone {idx} runs diverged");
-            assert_eq!(p.views, self.host_views, "phone {idx} views diverged");
             assert!(
                 p.intents.is_empty(),
                 "phone {idx} still has unacked intents"

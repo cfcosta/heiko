@@ -19,13 +19,7 @@ use heiko_crdt::{
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
-use heiko_ui_plugin::{
-    OwnerId,
-    RepoId,
-    UiEvent,
-    points::SetupAt,
-    wire::{Built, ViewKey},
-};
+use heiko_ui_plugin::{OwnerId, RepoId, UiEvent, points::SetupAt};
 
 use super::{
     AppliedUpdate,
@@ -116,15 +110,13 @@ pub struct Applied {
 /// #78 and #79).
 ///
 /// Keeps all in-flight deletions, verified summaries, and fetched leaf bytes
-/// isolated from [`HeadlessWorkspace::synced`] and [`HeadlessWorkspace::views`]
-/// until all three Class B domains (`Catalog`, `Runs`, `Views`) converge to
+/// isolated from [`HeadlessWorkspace::synced`] until both maps converge to
 /// the advertised `target` roots and decode cleanly.
 struct ClassBReconcileSession {
     generation: u64,
     target: RootDigest,
     catalog: VerifiedReconciler,
     runs: VerifiedReconciler,
-    views: VerifiedReconciler,
     /// True if live streamed Class B `HostUpdate`s mutated local state while
     /// this pinned round was in flight (prevents rolling back newer updates).
     live_stream_mutated: bool,
@@ -137,7 +129,6 @@ impl ClassBReconcileSession {
             target,
             catalog: VerifiedReconciler::new(local.catalog, target.catalog),
             runs: VerifiedReconciler::new(local.runs, target.runs),
-            views: VerifiedReconciler::new(local.views, target.views),
             live_stream_mutated: false,
         }
     }
@@ -146,7 +137,6 @@ impl ClassBReconcileSession {
         match domain {
             Domain::Catalog => self.target.catalog,
             Domain::Runs => self.target.runs,
-            Domain::Views => self.target.views,
         }
     }
 
@@ -154,17 +144,14 @@ impl ClassBReconcileSession {
         match domain {
             Domain::Catalog => &mut self.catalog,
             Domain::Runs => &mut self.runs,
-            Domain::Views => &mut self.views,
         }
     }
 
     fn initial_probes(&self) -> Vec<PhoneUp> {
         let mut ups = Vec::new();
-        for (domain, rec) in [
-            (Domain::Catalog, &self.catalog),
-            (Domain::Runs, &self.runs),
-            (Domain::Views, &self.views),
-        ] {
+        for (domain, rec) in
+            [(Domain::Catalog, &self.catalog), (Domain::Runs, &self.runs)]
+        {
             let prefixes = rec.initial_probes();
             if !prefixes.is_empty() {
                 ups.push(PhoneUp::MerkleProbe {
@@ -182,11 +169,9 @@ impl ClassBReconcileSession {
     /// host repeats the heartbeat it is pinned to.
     fn outstanding_requests(&self) -> Vec<PhoneUp> {
         let mut ups = Vec::new();
-        for (domain, rec) in [
-            (Domain::Catalog, &self.catalog),
-            (Domain::Runs, &self.runs),
-            (Domain::Views, &self.views),
-        ] {
+        for (domain, rec) in
+            [(Domain::Catalog, &self.catalog), (Domain::Runs, &self.runs)]
+        {
             let (prefixes, keys) = rec.outstanding();
             let target_root = self.target_root(domain);
             if !prefixes.is_empty() {
@@ -210,16 +195,13 @@ impl ClassBReconcileSession {
     }
 
     fn is_converged(&self) -> bool {
-        self.catalog.is_converged()
-            && self.runs.is_converged()
-            && self.views.is_converged()
+        self.catalog.is_converged() && self.runs.is_converged()
     }
 
     fn finish(self) -> Result<ClassBMerkle, heiko_crdt::MerkleVerifyError> {
         Ok(ClassBMerkle {
             catalog: self.catalog.finish()?,
             runs: self.runs.finish()?,
-            views: self.views.finish()?,
         })
     }
 }
@@ -264,8 +246,6 @@ struct NavigationEntry {
 pub struct HeadlessWorkspace {
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
-    /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
-    pub views: BTreeMap<ViewKey, Built>,
     /// This device's hybrid logical clock, for its Class A edits.
     hlc: HlcClock,
     route: Route,
@@ -314,7 +294,6 @@ impl HeadlessWorkspace {
     fn at(replica: ReplicaId, route: Route) -> Self {
         let mut workspace = Self {
             synced: Synced::default(),
-            views: BTreeMap::new(),
             hlc: HlcClock::new(replica),
             route,
             back_stack: Vec::new(),
@@ -366,28 +345,18 @@ impl HeadlessWorkspace {
         &self,
         host: Option<ReplicaId>,
     ) -> PersistedReplica {
-        PersistedReplica::new(
-            host,
-            self.hlc,
-            self.synced.clone(),
-            self.views.clone(),
-        )
+        PersistedReplica::new(host, self.hlc, self.synced.clone())
     }
 
-    /// Restores a persisted offline phone replica (`replica.cbor`), replacing
-    /// the workspace's HLC clock, synced state, and cached plugin views, then
-    /// re-projecting projects and the collaborative composer draft.
+    /// Restore the offline clock and workspace, including the composer draft.
     pub fn restore_replica(
         &mut self,
         replica: PersistedReplica,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
-        let PersistedReplica {
-            hlc, synced, views, ..
-        } = replica;
+        let PersistedReplica { hlc, synced, .. } = replica;
         self.hlc = hlc;
         self.synced = Synced::default();
-        self.views = views;
         self.seen_replies.clear();
         self.project = OwnerId::Personal;
         self.fields.composer.clear();
@@ -425,9 +394,9 @@ impl HeadlessWorkspace {
     }
 
     /// Computes this phone workspace's BLAKE3 [`RootDigest`] over Class A CRDT
-    /// state and the three Class B Merkle domains (`catalog`, `runs`, `views`).
+    /// state and the Class B catalog and session maps.
     pub fn root_digest(&self) -> RootDigest {
-        ClassBMerkle::from_synced(&self.synced, &self.views)
+        ClassBMerkle::from_synced(&self.synced)
             .root_digest(&self.synced.crdt, &DotContext::new())
     }
 
@@ -443,7 +412,7 @@ impl HeadlessWorkspace {
         if generation < self.confirmed_generation {
             return Vec::new();
         }
-        let local_merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
+        let local_merkle = ClassBMerkle::from_synced(&self.synced);
         let local_root =
             local_merkle.root_digest(&self.synced.crdt, &DotContext::new());
         let mut ups = Vec::new();
@@ -452,7 +421,6 @@ impl HeadlessWorkspace {
         }
         if local_root.catalog == host_root.catalog
             && local_root.runs == host_root.runs
-            && local_root.views == host_root.views
         {
             self.confirmed_generation =
                 self.confirmed_generation.max(generation);
@@ -604,10 +572,6 @@ impl HeadlessWorkspace {
         else {
             return (MerkleOutcome::Rejected, Vec::new());
         };
-        let Ok(rebuilt_views) = merkle.views_map() else {
-            return (MerkleOutcome::Rejected, Vec::new());
-        };
-        self.views = rebuilt_views;
         let events = self
             .apply(&HostUpdate::Snapshot(Box::new(rebuilt_synced)), now)
             .events;
@@ -764,11 +728,6 @@ impl HeadlessWorkspace {
             }
             HostUpdate::LaunchFailed { request, error } => {
                 self.launches.failed(request, error.clone());
-            }
-            HostUpdate::Views { answers } => {
-                for (key, built) in answers {
-                    self.views.insert(key.clone(), built.clone());
-                }
             }
             _ => {}
         }

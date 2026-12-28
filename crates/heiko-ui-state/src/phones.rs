@@ -72,10 +72,7 @@ impl PhoneUp {
                 | Self::MerkleFetch { .. }
                 | Self::SyncClassA(_)
                 | Self::Event(
-                    PhoneEvent::AskViews(_)
-                        | PhoneEvent::DropViews(_)
-                        | PhoneEvent::Picture { .. }
-                        | PhoneEvent::PluginFetch { .. }
+                    PhoneEvent::Picture { .. } | PhoneEvent::PluginFetch { .. }
                 )
         )
     }

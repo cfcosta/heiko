@@ -444,7 +444,7 @@ impl ChunkReassembler {
 
 /// Phone to host: either a durable numbered intent from the phone's
 /// [`Outbox`](crate::outbox::Outbox) (executed at-most-once and persisted in
-/// `phones.cbor`), or an ephemeral read-only RPC (`AskViews`, `DropViews`,
+/// `phones.cbor`), or an ephemeral read-only RPC (
 /// `Picture`, `PluginFetch`, `MerkleProbe`, `MerkleFetch`) that bypasses
 /// `Outbox` and `phones.cbor` `fsync`.
 #[derive(

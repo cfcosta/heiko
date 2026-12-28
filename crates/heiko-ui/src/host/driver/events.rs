@@ -540,9 +540,7 @@ pub(super) fn handle_workspace_event(
             }
         }
 
-        WorkspaceEvent::AskViews(_)
-        | WorkspaceEvent::DropViews(_)
-        | WorkspaceEvent::Pair(_) => {}
+        WorkspaceEvent::Pair(_) => {}
     }
     ctx.finish();
 }

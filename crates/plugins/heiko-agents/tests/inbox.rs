@@ -20,7 +20,6 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{AtProject, InboxItem, InboxMark},
     tree::{Node, State},
-    wire::Wired as _,
 };
 
 /// The keys an agent may name.
@@ -117,14 +116,6 @@ fn inbox_of(
     ui::inbox(&AtProject::new(project), &mut view)
 }
 
-/// An item as the phone reads it: its wire form, read back.
-fn crossed(item: &InboxItem) {
-    let wire = item.to_wire().expect("an inbox item crosses");
-    let json = serde_json::to_string(&wire).unwrap();
-    let back = serde_json::from_str(&json).unwrap();
-    assert_eq!(InboxItem::from_wire(back).as_ref(), Some(item));
-}
-
 /// However two agents look, over a few looks: each one's own project
 /// has one item for its missing keys while any is missing, saying how
 /// many and which, under one id; one more while nothing wakes it; and
@@ -171,7 +162,6 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
                 assert_eq!(item.title, name);
                 assert!(item.actions.is_empty() && item.prompt.is_empty());
                 assert_eq!((&item.run, &item.issue), (&None, &None));
-                crossed(item);
             }
             if let Some(keys) = items.iter().find(|item| item.id == KEYS_ITEM) {
                 assert_eq!(

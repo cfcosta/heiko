@@ -64,7 +64,6 @@ pub mod vcs;
 pub mod view;
 pub mod view_types;
 pub mod waiting;
-pub mod wire;
 pub mod wire_dto;
 
 pub use declare::{Declaration, Reach, StoreReach};

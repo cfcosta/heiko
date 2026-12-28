@@ -183,14 +183,14 @@ pub fn updates(down: Down) -> Vec<HostUpdate> {
 }
 
 /// Whether applying `update` mutates durable offline replica state
-/// (`Synced` or cached plugin `views`) that must be persisted to
+/// ([`crate::workspace::Synced`]) that must be persisted to
 /// `replica.cbor`.
 ///
 /// Uses an exhaustive `match` so any future [`HostUpdate`] variant forces an
 /// explicit durability classification.
 pub fn persists_replica(update: &HostUpdate) -> bool {
     match update {
-        // Mutates `Synced` or `PersistedReplica::views`:
+        // Mutates `Synced`.
         HostUpdate::Event(_)
         | HostUpdate::Reasoned { .. }
         | HostUpdate::History(_)
@@ -206,7 +206,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Pictures { .. }
         | HostUpdate::PluginRecord { .. }
         | HostUpdate::PluginFolded { .. }
-        | HostUpdate::Views { .. }
         | HostUpdate::Titled { .. }
         | HostUpdate::Repo(_)
         | HostUpdate::Snapshot(_)

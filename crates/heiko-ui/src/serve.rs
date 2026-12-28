@@ -88,8 +88,7 @@ pub struct HeadlessState {
     synced: Synced,
     hlc: HlcClock,
     clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
-    /// Shared mirror reactor owning phone view subscriptions and Class B
-    /// Merkle / Class A sync dispatch.
+    /// Shares device tracking and sync dispatch with the desktop.
     reactor: MirrorReactor,
     sink: Option<Sink>,
 }
@@ -428,12 +427,11 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    use std::collections::{BTreeSet, HashMap};
 
     use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
     use heiko_crdt::dot::DotContext;
-    use heiko_ui_plugin::wire::{Built, ViewKey};
     use heiko_ui_state::{
         catalog::Catalog,
         class_b::ClassBMerkle,
@@ -562,7 +560,7 @@ mod tests {
     }
 
     #[hegel::test(test_cases = 50)]
-    fn headless_state_syncs_per_device_views_and_merkle_probes_to_multiple_phones(
+    fn headless_tracks_heartbeat_recipients_and_repairs_their_sessions(
         tc: hegel::TestCase,
     ) {
         use std::sync::{Arc, Mutex};
@@ -573,7 +571,6 @@ mod tests {
             NibblePrefix,
             sync::{Domain, reconcile_merkle_reply},
         };
-        use heiko_ui_plugin::wire::{Layout, View};
         use heiko_ui_state::view::RunView;
 
         let mut headless = HeadlessState::empty(ReplicaId::random());
@@ -587,135 +584,41 @@ mod tests {
             &events_tx,
         );
 
-        let make_key = |page: &str| ViewKey {
-            view: View::Title {
-                plugin: "heiko-goal".into(),
-                page: page.into(),
-                params: BTreeMap::new(),
-            },
-            layout: Layout::of(true, 400.),
-        };
-        let key_a = make_key("a-only");
-        let key_b = make_key("b-only");
-        let key_shared = make_key("shared");
-        let all_keys = [key_a.clone(), key_b.clone(), key_shared.clone()];
-
-        let mut sub_a: BTreeSet<ViewKey> = BTreeSet::new();
-        let mut sub_b: BTreeSet<ViewKey> = BTreeSet::new();
-
+        let mut connected = BTreeSet::new();
         let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(18));
         for step in 0..steps {
-            match tc.draw(gs::integers::<u8>().max_value(5)) {
+            let device = if tc.draw(gs::booleans()) {
+                "phone-a"
+            } else {
+                "phone-b"
+            };
+            match tc.draw(gs::integers::<u8>().max_value(2)) {
                 0 => {
-                    // Phone A or B subscribes to a key.
-                    let is_a = tc.draw(gs::booleans());
-                    let key = if is_a {
-                        if tc.draw(gs::booleans()) {
-                            key_a.clone()
-                        } else {
-                            key_shared.clone()
-                        }
-                    } else if tc.draw(gs::booleans()) {
-                        key_b.clone()
-                    } else {
-                        key_shared.clone()
-                    };
-                    let device = if is_a {
-                        sub_a.insert(key.clone());
-                        "phone-a"
-                    } else {
-                        sub_b.insert(key.clone());
-                        "phone-b"
-                    };
-                    headless.handle_ask(
-                        Ask::Views {
-                            device: device.to_owned(),
-                            keys: vec![key],
-                        },
-                        &events_tx,
-                    );
-                }
-                1 => {
-                    // Phone A or B drops a subscribed key.
-                    let is_a = tc.draw(gs::booleans());
-                    let key = all_keys
-                        [tc.draw(gs::integers::<usize>().max_value(2))]
-                    .clone();
-                    let device = if is_a {
-                        sub_a.remove(&key);
-                        "phone-a"
-                    } else {
-                        sub_b.remove(&key);
-                        "phone-b"
-                    };
-                    headless.handle_ask(
-                        Ask::DropViews {
-                            device: device.to_owned(),
-                            keys: vec![key],
-                        },
-                        &events_tx,
-                    );
-                }
-                2 => {
-                    // Host updates view contents.
-                    let key = all_keys
-                        [tc.draw(gs::integers::<usize>().max_value(2))]
-                    .clone();
-                    let built = Built::Title {
-                        title: format!("v-{step}"),
-                    };
-                    headless.apply(&HostUpdate::Views {
-                        answers: vec![(key, built)],
-                    });
-                }
-                3 => {
                     // Host adds or updates a run.
                     let id = RunId(format!("run-{}", step % 3).into());
                     let mut rv = RunView::new(id, "coder", "repo", "gpt-5");
                     rv.title = format!("title-{step}");
                     headless.apply(&HostUpdate::Run(Box::new(rv)));
                 }
-                4 => {
-                    // Phone disconnects and clears its subscriptions.
-                    if tc.draw(gs::booleans()) {
-                        sub_a.clear();
-                        headless.handle_ask(
-                            Ask::Left("phone-a".into()),
-                            &events_tx,
-                        );
-                    } else {
-                        sub_b.clear();
-                        headless.handle_ask(
-                            Ask::Left("phone-b".into()),
-                            &events_tx,
-                        );
-                    }
+                1 => {
+                    connected.remove(device);
+                    headless.handle_ask(Ask::Left(device.into()), &events_tx);
                 }
                 _ => {
-                    // Phone reconnects.
-                    let device = if tc.draw(gs::booleans()) {
-                        "phone-a"
-                    } else {
-                        "phone-b"
-                    };
+                    connected.insert(device);
                     headless.handle_ask(Ask::Seen(device.into()), &events_tx);
                 }
             }
 
-            // Per-device view isolation invariant: phone-a never sees b-only,
-            // phone-b never sees a-only.
-            let views_a = headless.reactor.phones().views_for("phone-a");
-            let views_b = headless.reactor.phones().views_for("phone-b");
-            assert!(
-                !views_a.contains_key(&key_b),
-                "step {step}: phone-a leaked b-only view"
+            let targets: BTreeSet<_> = headless
+                .root_digests()
+                .into_iter()
+                .map(|(phone, _, _)| phone)
+                .collect();
+            assert_eq!(
+                targets.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                connected
             );
-            assert!(
-                !views_b.contains_key(&key_a),
-                "step {step}: phone-b leaked a-only view"
-            );
-            assert_eq!(views_a.keys().cloned().collect::<BTreeSet<_>>(), sub_a);
-            assert_eq!(views_b.keys().cloned().collect::<BTreeSet<_>>(), sub_b);
         }
 
         // Ensure both phones are registered, then sync each phone from empty
@@ -734,11 +637,10 @@ mod tests {
             let &(gen_id, expected) =
                 digests.get(device).expect("device present in root_digests");
             let mut phone = ClassBMerkle::default();
-            for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+            for domain in [Domain::Catalog, Domain::Runs] {
                 let target_root = match domain {
                     Domain::Catalog => expected.catalog,
                     Domain::Runs => expected.runs,
-                    Domain::Views => expected.views,
                 };
                 let mut probes = vec![NibblePrefix::root()];
                 let mut rounds = 0usize;
@@ -826,7 +728,6 @@ mod tests {
 
             assert_eq!(phone.catalog.root(), expected.catalog);
             assert_eq!(phone.runs.root(), expected.runs);
-            assert_eq!(phone.views.root(), expected.views);
         }
     }
 
@@ -951,18 +852,14 @@ mod tests {
                 .into_iter()
                 .map(|(dev, _, root)| (dev, root))
                 .collect();
-            let ws_roots = ClassBMerkle::root_digests_for_devices(
-                self.ws.synced.clone(),
-                &self.ws.synced.crdt,
-                vec![(
-                    "phone-1".to_owned(),
-                    DotContext::new(),
-                    Default::default(),
-                )],
-            );
+            let ws_roots = vec![(
+                "phone-1".to_owned(),
+                ClassBMerkle::from_synced(&self.ws.synced)
+                    .root_digest(&self.ws.synced.crdt, &DotContext::new()),
+            )];
             assert_eq!(
                 hl_roots, ws_roots,
-                "{label}: 5-domain Merkle RootDigests diverged"
+                "{label}: phone sync roots diverged"
             );
         }
 
