@@ -54,10 +54,7 @@ pub use types::{
 };
 
 pub use self::folding::FoldEffect;
-use self::{
-    folding::Folding,
-    types::{LOG_LIMIT, first_line, line_count},
-};
+use self::types::{LOG_LIMIT, first_line, line_count};
 
 /// One run, as the transcript, the inspector and the run list show it.
 #[derive(
@@ -146,11 +143,6 @@ impl RunView {
         drop: impl Fn(&str) -> bool,
     ) {
         self.pending_rewrites.retain(|plugin, _| !drop(plugin));
-    }
-
-    /// The run's tool calls, as a plugin sees them.
-    pub fn cards(&self) -> Vec<heiko_ui_plugin::CardInfo> {
-        Folding::cards_of(self)
     }
 
     /// The run, as a plugin's UI sees it.

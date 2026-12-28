@@ -553,7 +553,7 @@ mod cases {
         assert!(matches!(marks[0].mark, CardMark::Blocked { .. }));
         {
             use heiko_ui_plugin::RunCx as _;
-            let mut folding = Folding {
+            let mut folding = folding::Folding {
                 view: &mut view,
                 plugin: FAKE_VIEW,
                 anchors: true,

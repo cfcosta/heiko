@@ -1067,17 +1067,9 @@ fn a_views_call_lays_over_the_kept_step() {
 /// shown yet is marked once it is, and a mark is not made twice.
 #[test]
 fn a_views_calls_mark_their_cards() {
-    let card = |id: &str| heiko_ui_plugin::CardInfo {
-        call_id: id.into(),
-        tool: "write".into(),
-        args: json!({}),
-        summary: String::new(),
-        size: 0,
-        turn: 1,
-    };
     let mut state = State::default();
-    let mut run =
-        heiko_ui_plugin::testing::FakeRun::with_cards(vec![card("c1")]);
+    let mut run = heiko_ui_plugin::testing::FakeRun::default();
+    run.calls.insert("c1".into());
     let view = || Record::View {
         plugin: "rules".into(),
         view: json!({ "calls": {
@@ -1098,7 +1090,7 @@ fn a_views_calls_mark_their_cards() {
     let marked = &state.plugins["rules"].marked;
     assert!(marked.contains_key("c1") && !marked.contains_key("c2"));
     // c2's card shows; the next view marks it, and leaves c1 be.
-    run.cards.push(card("c2"));
+    run.calls.insert("c2".into());
     run.marks.clear();
     state.apply(view(), &mut run);
     assert_eq!(run.marks.keys().collect::<Vec<_>>(), ["c2"]);

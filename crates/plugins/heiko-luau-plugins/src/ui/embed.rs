@@ -19,10 +19,6 @@ use super::{
 /// card or in the transcript acts on the run it is drawn in.
 pub(super) const LUAU: &str = "luau/";
 
-/// [`LUAU`] for the tree on a plugin's own page, which acts on the newest
-/// run that drew one ([`page_run`]).
-pub(super) const LUAU_PAGE: &str = "luau-page/";
-
 /// What the actions of a Luau plugin's page of a project start with
 /// ([`embed_project`]): carried out in the project the page shows.
 pub(super) const LUAU_PROJECT: &str = "luau-project/";

@@ -40,10 +40,6 @@ pub struct Env<'a> {
     /// The window's width, in pixels.
     pub width: f32,
     pub handle: Handle,
-    /// Every run, with the plugin's state in it.
-    pub runs: &'a dyn Fn() -> Vec<(RunInfo, PluginValue)>,
-    /// A run's tool calls.
-    pub cards: &'a dyn Fn(&heiko_agent::tool::RunId) -> Vec<crate::CardInfo>,
     /// Every plugin's data, by plugin.
     pub others: &'a BTreeMap<String, PluginValue>,
     /// The plugin's UI state (ADR 0045).

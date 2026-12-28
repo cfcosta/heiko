@@ -134,17 +134,6 @@ pub(super) fn luau_action(
     });
 }
 
-/// The most recent session that drew this page.
-pub(super) fn page_run(
-    plugin: &str,
-    view: &ViewCx<'_, LuauPluginsUi>,
-) -> Option<RunId> {
-    view.runs().into_iter().find_map(|(run, state)| {
-        let page = state.plugins.get(plugin)?.view.get("page")?;
-        (!page.is_null()).then_some(run.id)
-    })
-}
-
 /// Canonicalizes `path` and verifies it resides inside one of `roots`.
 pub(super) fn reveal_path(
     path: &std::path::Path,

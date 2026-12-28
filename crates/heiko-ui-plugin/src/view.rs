@@ -599,8 +599,6 @@ pub struct ViewCx<'a, P: UiPlugin> {
     /// The window's width, in pixels: where a table no longer fits.
     pub width: f32,
     pub handle: Handle,
-    runs: &'a dyn Fn() -> Vec<(RunInfo, crate::PluginValue)>,
-    cards: &'a dyn Fn(&RunId) -> Vec<crate::CardInfo>,
     /// Every plugin's data, by plugin: see [`Self::data_of`].
     others: &'a BTreeMap<String, crate::PluginValue>,
     /// The plugin's UI state: see [`Self::ui_value`].
@@ -620,8 +618,6 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             compact: env.compact,
             width: env.width,
             handle: env.handle,
-            runs: env.runs,
-            cards: env.cards,
             others: env.others,
             ui_state: env.ui_state,
         }
@@ -662,19 +658,6 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             Ok(scope) => self.handle.save_settings_in(scope, settings),
             Err(error) => self.handle.alert("Invalid settings owner", error),
         }
-    }
-
-    /// The tool calls of `run`, in order.
-    pub fn cards(&self, run: &RunId) -> Vec<crate::CardInfo> {
-        (self.cards)(run)
-    }
-
-    /// Every run the interface has, with the plugin's state in it.
-    pub fn runs(&self) -> Vec<(RunInfo, P::State)> {
-        (self.runs)()
-            .into_iter()
-            .map(|(run, state)| (run, state.get::<P::State>().clone()))
-            .collect()
     }
 
     /// This plugin's data for the owner addressed by the contribution.

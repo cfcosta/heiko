@@ -7,7 +7,6 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use heiko_ui_client::operation::OperationId;
 pub use heiko_ui_plugin::client_surface::plugin_input_key;
 use heiko_ui_plugin::{
-    CardInfo,
     Env,
     ErasedPlugin,
     Handle,
@@ -16,7 +15,6 @@ use heiko_ui_plugin::{
     Point,
     PointCx,
     Request,
-    RunInfo,
     points::{self, AtSetup, SetupView},
     tree::Node,
 };
@@ -94,26 +92,6 @@ fn with_plugin_handle<R>(
             .ok()
             .and_then(|scope| ws.synced.catalog.settings.get(name, scope))
             .unwrap_or(&no_settings);
-        let runs = || -> Vec<(RunInfo, PluginValue)> {
-            ws.synced
-                .runs
-                .iter()
-                .map(|r| {
-                    (
-                        r.info(),
-                        r.plugin_states.get(name).cloned().unwrap_or_default(),
-                    )
-                })
-                .collect()
-        };
-        let cards = |id: &heiko_agent::tool::RunId| -> Vec<CardInfo> {
-            ws.synced
-                .runs
-                .iter()
-                .find(|r| &r.id == id)
-                .map(RunView::cards)
-                .unwrap_or_default()
-        };
         let mut ui_state = ws.synced.ui_state.of(name).clone();
         if let Some(local) = state.local_plugin_ui.get(name) {
             ui_state.extend(local.clone());
@@ -134,8 +112,6 @@ fn with_plugin_handle<R>(
             compact,
             width,
             handle,
-            runs: &runs,
-            cards: &cards,
             others: &ws.synced.catalog.plugin_data,
             ui_state: &ui_state,
         };

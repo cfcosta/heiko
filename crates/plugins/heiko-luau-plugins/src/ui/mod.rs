@@ -49,7 +49,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use actions::{kernel_action, luau_action, page_action, page_run, reveal};
+use actions::{kernel_action, luau_action, page_action, reveal};
 #[cfg(test)]
 use chrome::setup_step;
 use chrome::{
@@ -63,7 +63,7 @@ use chrome::{
 };
 pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
-use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_PROJECT, allow_card};
+use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
 use pages::page;
 pub use pages::{app_page_link, entry_link, project_page_link};
@@ -161,26 +161,6 @@ impl UiPlugin for LuauPluginsUi {
             }
             let Some(run) = run else { return };
             luau_action(plugin, own, args, Some(run), view);
-            return;
-        }
-        if let Some((plugin, own)) = action
-            .strip_prefix(LUAU_PAGE)
-            .and_then(|rest| rest.split_once('/'))
-        {
-            let run = page_run(plugin, view);
-            let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(
-                own,
-                args,
-                run.as_ref(),
-                (&decl, built_in),
-                &view.handle,
-            ) {
-                return;
-            }
-            if let Some(run) = run {
-                luau_action(plugin, own, args, Some(run), view);
-            }
             return;
         }
         if let Some((plugin, own)) = action

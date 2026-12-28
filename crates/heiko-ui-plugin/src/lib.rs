@@ -122,7 +122,6 @@ pub use registry::{Env, ErasedPlugin, NoHost, Registry};
 pub use run::{
     CallData,
     CallResult,
-    CardInfo,
     CardMark,
     Dropped,
     Later,

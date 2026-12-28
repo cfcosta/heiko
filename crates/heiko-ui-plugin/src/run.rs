@@ -6,35 +6,6 @@ use heiko_ai::message::InputBlock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A tool call the run made, as a fold reads it.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct CardInfo {
-    #[n(0)]
-    pub call_id: String,
-    #[n(1)]
-    pub tool: String,
-    /// The arguments the model sent.
-    #[cbor(n(2), with = "heiko_cbor_json")]
-    pub args: Value,
-    /// The argument worth reading at a glance.
-    #[n(3)]
-    pub summary: String,
-    /// Characters the call and its result take in the context.
-    #[n(4)]
-    pub size: usize,
-    /// The turn it was made in.
-    #[n(5)]
-    pub turn: u32,
-}
-
 /// What a tool call sent, as its card shows it: its arguments, what it
 /// reported while it ran, and its result.
 ///
@@ -482,12 +453,6 @@ pub trait RunCx {
     /// about to make, or, folding a stored rewrite's details
     /// ([`crate::REWRITE`]), the one history placed.
     fn rewrite(&mut self, key: &str);
-    /// The run's tool calls so far, in order.
-    fn cards(&self) -> Vec<CardInfo>;
-    /// The assistant's last text, if any.
-    fn last_text(&self) -> Option<String>;
-    /// The turn the run is in.
-    fn turn(&self) -> u32;
 }
 
 /// Picks the argument a person would want to see first: a call's

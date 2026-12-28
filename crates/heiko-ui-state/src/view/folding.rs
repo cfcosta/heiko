@@ -197,18 +197,6 @@ impl heiko_ui_plugin::RunCx for Folding<'_> {
             key: key.to_owned(),
         });
     }
-
-    fn cards(&self) -> Vec<heiko_ui_plugin::CardInfo> {
-        Folding::cards_of(self.view)
-    }
-
-    fn last_text(&self) -> Option<String> {
-        self.view.last_text().map(str::to_owned)
-    }
-
-    fn turn(&self) -> u32 {
-        self.view.turn
-    }
 }
 
 /// Marks what `plugin` decided about the call `call_id` on its card. A
@@ -240,29 +228,6 @@ fn mark_card(
         CardMark::Flagged => ToolState::Flagged { plugin },
     };
     true
-}
-
-impl Folding<'_> {
-    /// `view`'s tool calls, in order, with the turn of each.
-    pub(super) fn cards_of(view: &RunView) -> Vec<heiko_ui_plugin::CardInfo> {
-        let mut turn = 1;
-        let mut cards = Vec::new();
-        for item in &view.items {
-            match item {
-                Item::TurnEnd { turn: ended } => turn = ended + 1,
-                Item::Tool(card) => cards.push(heiko_ui_plugin::CardInfo {
-                    call_id: card.call_id.clone(),
-                    tool: card.tool.clone(),
-                    args: card.args().clone(),
-                    summary: card.summary.clone(),
-                    size: card.size,
-                    turn,
-                }),
-                _ => {}
-            }
-        }
-        cards
-    }
 }
 
 impl RunView {

@@ -1,11 +1,10 @@
 //! Fakes for testing a plugin's UI half (feature `testing`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use crate::{
-    CardInfo,
     CardMark,
     Dropped,
     OutputCut,
@@ -17,14 +16,12 @@ use crate::{
     UiPlugin,
 };
 
-/// A run a fold reaches: the cards and turn it shows, and everything
+/// The tool call ids in a session and everything
 /// the fold did to it. A call-targeted change lands when a card has
 /// that call id.
 #[derive(Debug, Clone, Default)]
 pub struct FakeRun {
-    pub cards: Vec<CardInfo>,
-    pub last_text: Option<String>,
-    pub turn: u32,
+    pub calls: BTreeSet<String>,
     /// The anchors placed in the transcript, in order.
     pub anchors: Vec<String>,
     /// `(call_id, key)` of the anchors attached to cards, in order.
@@ -36,20 +33,6 @@ pub struct FakeRun {
     pub rewrites: Vec<String>,
 }
 
-impl FakeRun {
-    /// A run showing `cards`.
-    pub fn with_cards(cards: Vec<CardInfo>) -> Self {
-        Self {
-            cards,
-            ..Self::default()
-        }
-    }
-
-    fn has(&self, call_id: &str) -> bool {
-        self.cards.iter().any(|card| card.call_id == call_id)
-    }
-}
-
 impl RunCx for FakeRun {
     fn transcript(&mut self, key: &str) {
         self.anchors.push(key.to_owned());
@@ -57,38 +40,26 @@ impl RunCx for FakeRun {
 
     fn attach(&mut self, call_id: &str, key: &str) -> bool {
         self.attached.push((call_id.to_owned(), key.to_owned()));
-        self.has(call_id)
+        self.calls.contains(call_id)
     }
 
     fn mark(&mut self, call_id: &str, mark: CardMark) -> bool {
         self.marks.insert(call_id.to_owned(), mark);
-        self.has(call_id)
+        self.calls.contains(call_id)
     }
 
     fn dropped(&mut self, call_id: &str, dropped: Dropped) -> bool {
         self.dropped.insert(call_id.to_owned(), dropped);
-        self.has(call_id)
+        self.calls.contains(call_id)
     }
 
     fn cut(&mut self, call_id: &str, cut: OutputCut) -> bool {
         self.cut.insert(call_id.to_owned(), cut);
-        self.has(call_id)
+        self.calls.contains(call_id)
     }
 
     fn rewrite(&mut self, key: &str) {
         self.rewrites.push(key.to_owned());
-    }
-
-    fn cards(&self) -> Vec<CardInfo> {
-        self.cards.clone()
-    }
-
-    fn last_text(&self) -> Option<String> {
-        self.last_text.clone()
-    }
-
-    fn turn(&self) -> u32 {
-        self.turn
     }
 }
 
@@ -146,8 +117,6 @@ pub fn with_view<P: UiPlugin, R>(
         compact: false,
         width: 1400.,
         handle,
-        runs: &Vec::new,
-        cards: &|_| Vec::new(),
         others: &BTreeMap::new(),
         ui_state: &BTreeMap::new(),
     };

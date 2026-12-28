@@ -793,7 +793,6 @@ impl<'a> PieceLowerer<'a> {
 
     fn qualify_action(&self, action: &str) -> String {
         if action.starts_with("luau/")
-            || action.starts_with("luau-page/")
             || action.starts_with("luau-project/")
             || action.starts_with("luau-app/")
         {
