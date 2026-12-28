@@ -14,7 +14,6 @@ use heiko_ui_plugin::{
     PluginHost,
     PluginInfo,
     Provide,
-    RepoCtx,
     RunCommands,
     RunCtx,
     RunWake,
@@ -168,12 +167,7 @@ impl HostHalf for ToolsHost {
 
     /// Ends the commands left running in the workspace at `dir`.
     #[cfg(unix)]
-    async fn workspace_closed(
-        &self,
-        host: &Tools,
-        _repo: &RepoCtx,
-        dir: &Path,
-    ) {
+    async fn workspace_closed(&self, host: &Tools, dir: &Path) {
         let ended = host.processes.lock().expect("not poisoned").remove(dir);
         if let Some(processes) = ended {
             processes.terminate_all();

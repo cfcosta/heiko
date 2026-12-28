@@ -398,19 +398,10 @@ impl Host {
         }
     }
 
-    /// Tells every plugin that the workspace at `dir` of `run`'s
-    /// repository closed (`HostHalf::workspace_closed`): what it kept
-    /// there, such as the commands left running, ends.
-    pub(super) async fn workspace_closed(&self, run: &RunId, dir: &Path) {
-        let Ok(slot) = self.checkout_for(run).await else {
-            return;
-        };
-        let repo = self.repo_ctx(&slot);
+    /// Release the session's background commands and environment caches.
+    pub(super) async fn workspace_closed(&self, dir: &Path) {
         for hosted in &self.hosted {
-            hosted
-                .plugin
-                .workspace_closed(&hosted.state, &repo, dir)
-                .await;
+            hosted.plugin.workspace_closed(&hosted.state, dir).await;
         }
     }
 

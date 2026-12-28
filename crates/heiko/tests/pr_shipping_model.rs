@@ -571,6 +571,32 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     assert_eq!(follow_up.total_prs(), 1);
 }
 
+#[test]
+fn publication_releases_the_session_and_preserves_local_files_and_head() {
+    let mut m = PrShippingMachine::fixture(Destination::Local);
+    commit_file(&mut m, ".gitignore", "scratch.txt\n");
+    let run = m.run.clone();
+    let dir = m.host().block_on(m.host().workspace(&run)).unwrap();
+    let draft = m.prepare(&run);
+    let head = heiko_vcs::Head::Run(run.clone());
+    let checkout = common::checkout(m.host(), m.name);
+    let before = checkout.blocking().head(&head).unwrap().unwrap();
+    drop(checkout);
+    let scratch = dir.join("scratch.txt");
+    std::fs::write(&scratch, "after review").unwrap();
+    m.try_ship(&run, &draft, false, false).unwrap();
+    assert!(m.host().block_on(m.host().workspace(&run)).is_none());
+    m.restart_and_restore();
+    assert_eq!(std::fs::read_to_string(scratch).unwrap(), "after review");
+    assert_eq!(
+        common::checkout(m.host(), m.name)
+            .blocking()
+            .head(&head)
+            .unwrap(),
+        Some(before)
+    );
+}
+
 /// Issue #5: Local shipping allocates unique `ship/<tail>` names (`-2`, ...)
 /// and CAS-guards against overwriting another run's or user's bookmark.
 #[test]

@@ -120,11 +120,10 @@ pub trait ErasedPlugin: Send + Sync {
         run: &'a RunCtx,
         settings: &'a PluginValue,
     ) -> HostFuture<'a, anyhow::Result<Vec<Box<dyn Plugin>>>>;
-    /// The workspace at `dir` in `repo` closed.
+    /// The session using `dir` closed.
     fn workspace_closed<'a>(
         &'a self,
         host: &'a HostState,
-        repo: &'a RepoCtx,
         dir: &'a std::path::Path,
     ) -> HostFuture<'a, ()>;
     /// Stable instructions contributed by enabled plugins.
@@ -415,10 +414,9 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn workspace_closed<'a>(
         &'a self,
         host: &'a HostState,
-        repo: &'a RepoCtx,
         dir: &'a std::path::Path,
     ) -> HostFuture<'a, ()> {
-        Box::pin(self.half.workspace_closed(self.host_of(host), repo, dir))
+        Box::pin(self.half.workspace_closed(self.host_of(host), dir))
     }
 
     fn checkout_instructions(&self) -> Option<&'static str> {

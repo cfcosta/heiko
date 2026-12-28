@@ -383,20 +383,6 @@ impl ShipVcs for FakeShipVcs {
         })();
         Box::pin(async move { res })
     }
-
-    fn forget_workspaces(
-        &self,
-        _names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        _run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
 }
 
 // ---------------------------------------------------------------------------

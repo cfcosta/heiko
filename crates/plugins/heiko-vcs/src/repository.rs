@@ -259,38 +259,6 @@ impl vcs::ShipVcs for JjRepository {
         })
     }
 
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async move {
-            self.checkout
-                .run(move |checkout| {
-                    names.iter().try_for_each(|name| {
-                        match crate::RunWorkspaceName::new(name) {
-                            Some(name) => checkout.forget_workspace(&name),
-                            None => Ok(()),
-                        }
-                    })
-                })
-                .await?;
-            Ok(())
-        })
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let head = Head::Run(run.clone());
-            let removed = self
-                .checkout
-                .run(move |checkout| checkout.remove_head(&head));
-            Ok(removed.await?)
-        })
-    }
-
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         Box::pin(async move {
             self.checkout
@@ -445,30 +413,6 @@ impl vcs::Repository for JjRepository {
             self.identity.clone(),
         )?
         .into_checkout())
-    }
-
-    fn conflicts<'a>(
-        &'a self,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        Box::pin(
-            async move { Ok(self.open(workspace).await?.conflicts().await?) },
-        )
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let name = name.to_owned();
-            self.checkout
-                .run(move |checkout| {
-                    checkout.add_workspace(&name, &checkout.trunk()?)?;
-                    anyhow::Ok(())
-                })
-                .await
-        })
     }
 
     fn commit_folder_on_trunk<'a>(

@@ -404,26 +404,6 @@ impl ShipVcs for FusedRepository {
     ) -> HostFuture<'a, anyhow::Result<Newest>> {
         self.inner.newest(run, workspace)
     }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        match self.fuse.write("forget_workspaces") {
-            Ok(()) => self.inner.forget_workspaces(names),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        match self.fuse.write("forget_run") {
-            Ok(()) => self.inner.forget_run(run),
-            Err(error) => closed(error),
-        }
-    }
 }
 
 impl Repository for FusedRepository {
@@ -453,28 +433,11 @@ impl Repository for FusedRepository {
         }
     }
 
-    fn conflicts<'a>(
-        &'a self,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        self.inner.conflicts(workspace)
-    }
-
     // A run's own workspace and what it does in it go straight to the
     // checkout, as before the slot: the fuse stands only between the
     // kernel and the checkout.
     fn run_workspace(&self, name: String) -> anyhow::Result<SessionCheckout> {
         self.inner.run_workspace(name)
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        match self.fuse.write("ready_workspace") {
-            Ok(()) => self.inner.ready_workspace(name),
-            Err(error) => closed(error),
-        }
     }
 
     fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {

@@ -388,11 +388,8 @@ pub enum Newest {
     Uncommitted,
 }
 
-/// What shipping a run asks of a repository: pull requests across
-/// repositories, keep-pushing, unshipped-work detection and the cleanup
-/// of shipped workspaces. Every [`Repository`] is one; the shipping
-/// coordinator and its model tests take `Arc<dyn ShipVcs>`, so a small
-/// in-memory fake can stand in.
+/// Operations for preparing and publishing a change. The publisher has
+/// no authority to discard the checkout or its head.
 pub trait ShipVcs: Send + Sync {
     /// Where the workspace `name` is, whether or not it exists.
     fn workspace_dir(&self, name: &str) -> PathBuf;
@@ -440,18 +437,6 @@ pub trait ShipVcs: Send + Sync {
         run: &'a RunId,
         workspace: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Newest>>;
-
-    /// Removes these run workspaces, by name. Their commits stay.
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
-
-    /// Removes `run`'s head. Its commits stay.
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// Whether the remote has an upstream default branch (`origin/<trunk>`)
     /// that a pull request can target.
@@ -505,10 +490,9 @@ pub trait ShipVcs: Send + Sync {
     }
 }
 
-/// One repository's checkout, as the kernel asks it: its workspaces, and
-/// its runs' landings. What shipping asks of it is [`ShipVcs`]'s.
+/// A checkout provides session workspaces and revision snapshots.
 pub trait Repository: ShipVcs {
-    /// The name of the main chat's workspace.
+    /// The default workspace mirrors the repository's trunk.
     fn main_workspace(&self) -> &str;
 
     /// Where the checkout keeps its repository and runs' workspaces.
@@ -547,18 +531,6 @@ pub trait Repository: ShipVcs {
 
     /// Bind the session to a single checkout.
     fn run_workspace(&self, name: String) -> anyhow::Result<SessionCheckout>;
-
-    /// The paths `workspace`'s working copy holds in conflict.
-    fn conflicts<'a>(
-        &'a self,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>>;
-
-    /// Makes the workspace `name` on trunk, unless it is there.
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// The commit id of the repository's trunk branch.
     fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>>;

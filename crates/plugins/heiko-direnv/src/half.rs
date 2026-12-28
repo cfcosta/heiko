@@ -107,12 +107,7 @@ impl HostHalf for DirenvHost {
         Ok(None)
     }
 
-    async fn workspace_closed(
-        &self,
-        host: &Host,
-        _repo: &RepoCtx,
-        dir: &std::path::Path,
-    ) {
+    async fn workspace_closed(&self, host: &Host, dir: &std::path::Path) {
         host.forget_workspace(dir);
     }
 }

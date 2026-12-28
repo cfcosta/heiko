@@ -608,12 +608,11 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(Ok(Vec::new()))
     }
 
-    /// The workspace at `dir` in `repo` closed: what the plugin keeps for
-    /// it, such as the commands left running there, ends.
+    /// Release session resources such as commands running in `dir`.
+    /// The checkout and its files remain available for recovery.
     fn workspace_closed(
         &self,
         _host: &Self::Host,
-        _repo: &RepoCtx,
         _dir: &std::path::Path,
     ) -> impl Future<Output = ()> + Send {
         std::future::ready(())

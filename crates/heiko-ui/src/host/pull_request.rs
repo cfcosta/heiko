@@ -223,16 +223,19 @@ impl ShippingPort for HostShippingPort<'_> {
             self.0
                 .record_ending(run, &Ending::Merged { prs: prs_count })
                 .await?;
-            {
+            let session = {
                 let mut rt = self.0.run_table();
                 let entry = rt.entry(run);
                 if !record.prs.is_empty() {
                     entry.shipping.mark_merged(record.prs.len());
                 }
                 entry.bump_shipping_epoch();
-            }
+                entry.session.take()
+            };
             self.0.emit_pr_update(run, record);
-            self.0.cleanup_shipped_workspaces(run).await;
+            if let Some(local) = session {
+                self.0.workspace_closed(&local.workspace).await;
+            }
             self.0
                 .notify_pr_stage(
                     run,
@@ -854,8 +857,8 @@ impl Host {
     /// all non-merged pull requests of `run` (including closed PRs so
     /// external reopens are observed — issue #17). Persists head-only and
     /// draft-only changes (issue #2), discards stale polls if `shipping_epoch`
-    /// moved while awaiting the forge (issue #50), and skips destructive
-    /// cleanup if unshipped local work exists when externally merged (issue #4).
+    /// moved while awaiting the forge (issue #50), and keeps a session
+    /// open if it still has unpublished work (issue #4).
     pub async fn refresh_pull_requests(
         &self,
         run: &RunId,
@@ -967,7 +970,7 @@ impl Host {
     }
 
     /// Finalizes a run whose PR set is fully merged. Returns `Ok(Some(count))`
-    /// when the run was finalized and cleaned up, or `Ok(None)` when unshipped
+    /// when the session was released, or `Ok(None)` when unshipped
     /// local work or an active turn kept the run non-finalized (issue #4).
     async fn finalize_merged_run_locked(
         &self,
@@ -982,24 +985,6 @@ impl Host {
         {
             FinalizeOutcome::DeferredUnshipped(_) => Ok(None),
             FinalizeOutcome::Finalized { prs_count, .. } => Ok(Some(prs_count)),
-        }
-    }
-
-    async fn cleanup_shipped_workspaces(&self, run: &RunId) {
-        let Ok(slot) = self.checkout_for(run).await else {
-            return;
-        };
-        let Ok(repository) = self.repository(&slot).await else {
-            return;
-        };
-        let workspace = run.storage_key();
-        self.workspace_closed(run, &repository.workspace_dir(&workspace))
-            .await;
-        if repository.forget_workspaces(vec![workspace]).await.is_ok() {
-            if let Some(entry) = self.run_table().get_mut(run) {
-                entry.session = None;
-            }
-            let _ = repository.forget_run(run).await;
         }
     }
 

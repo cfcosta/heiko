@@ -79,11 +79,10 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
             .await
             .unwrap();
         assert!(saved.is_some());
-        repository
-            .forget_workspaces(vec!["run".to_owned()])
-            .await
+        checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new("run").unwrap())
             .unwrap();
-        repository.forget_run(run).await.unwrap();
+        checkout.remove_head(&Head::Run(run.clone())).unwrap();
         assert_eq!(checkout.trunk().unwrap(), before);
         assert_eq!(checkout.bookmark("ship/feature").unwrap(), saved);
     });
