@@ -96,6 +96,7 @@ pub struct RuneShellState {
     pub fetched_trees: FetchedTreeCache,
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
+    pub(crate) triage: HashMap<(&'static str, heiko_ui_client::bridge::command::IssueTarget),crate::shell::luau_root::ui_dispatch::issues::Triage>,
     pub(crate) issue_edits: HashMap<
         (&'static str, String, String),
         crate::shell::luau_root::ui_dispatch::issues::PendingIssueEdit,
@@ -251,6 +252,7 @@ impl RuneShellState {
             remote_connection: None,
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
+            triage:HashMap::new(),
             issue_edits: HashMap::new(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),

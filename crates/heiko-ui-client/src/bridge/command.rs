@@ -168,7 +168,6 @@ pub enum ModelsCommand {
     },
 }
 
-/// Issues board, issue detail, and issue triage commands.
 /// Issue IDs are local to a tracker. A retained control always carries
 /// the workspace it was rendered for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, Deserialize)]
@@ -220,9 +219,7 @@ pub enum IssuesCommand {
     },
     IssueTriageMove {
         target: IssueTarget,
-        to: String,
-        #[serde(default)]
-        reason: Option<String>,
+        revision: String,
     },
     IssueTriageAnswer {
         revision: String,

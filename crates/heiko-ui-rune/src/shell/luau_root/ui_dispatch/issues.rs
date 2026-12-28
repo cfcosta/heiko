@@ -4,7 +4,11 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_client::{
-    bridge::command::{IssueTarget, MoveChoice},
+    bridge::{
+        IssuesCommand as IssuesDispatchEvent,
+        command::{IssueTarget, MoveChoice},
+        state::issues::IssueFeedback,
+    },
     operation::OperationId,
 };
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
@@ -13,24 +17,15 @@ use heiko_ui_state::{
     plugins::Origin,
     route::{IssuesView, PROJECT_PARAM, Route},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::{
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::{local_ui_get, local_ui_set, plugin_input_text},
-    tracker::{linked_runs, proposals, tracker},
+    plugin_helpers::plugin_input_text,
+    tracker::{PRIORITIES, linked_runs, moves, proposals, reason_key, tracker},
 };
-use crate::{
-    RuneShellState,
-    plugins::{ActionRefusal, dispatch_tracked_plugin_action},
-};
-
-const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
-const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
-
-use heiko_ui_client::bridge::IssuesCommand as IssuesDispatchEvent;
+use crate::{RuneShellState, plugins::dispatch_tracked_plugin_action};
 
 /// Applies an Issues command against live shell state.
 pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
@@ -104,8 +99,8 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssueTriageSetPriority { target, priority } => {
             apply_triage_set_priority(state, &target, &priority);
         }
-        IssuesDispatchEvent::IssueTriageMove { target, to, reason } => {
-            apply_triage_move(state, &target, &to, reason.as_deref());
+        IssuesDispatchEvent::IssueTriageMove { target, revision } => {
+            apply_triage_move(state, &target, &revision);
         }
         IssuesDispatchEvent::IssueTriageAnswer { revision, choice } => {
             apply_triage_proposal(state, &revision, choice)
@@ -284,108 +279,70 @@ fn apply_detail_start_run(state: &mut RuneShellState, target: &IssueTarget) {
 // Issue Triage
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PendingTriage {
-    project: String,
-    issue: String,
-    label: String,
+/// At most one result per issue is visible. A newer action replaces the
+/// previous request and a delayed receipt can no longer match it.
+#[derive(Clone)]
+pub(crate) enum Triage {
+    Pending {
+        request: OperationId,
+        label: String,
+        reason: Option<String>,
+    },
+    Applied(String),
+    Failed(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredFeedback {
-    request: Option<String>,
-    feedback: Value,
-}
-
-fn triage_reason_input_key(project: &str, issue: &str) -> String {
-    format!("{TRIAGE_UI_NAMESPACE}:reason:{project}:{issue}")
-}
-
-fn triage_pending_key(plugin: &str, request: &str) -> String {
-    format!("pending:{plugin}:{request}")
-}
-
-fn triage_feedback_key(project: &str, issue: &str) -> String {
-    format!("feedback:{project}:{issue}")
-}
-
-fn write_triage_feedback(
-    state: &mut RuneShellState,
-    project: &str,
-    issue: &str,
-    request: Option<String>,
-    tone: &str,
-    message: String,
-) {
-    let stored = StoredFeedback {
-        request,
-        feedback: json!({
-            "tone": tone,
-            "message": message,
-        }),
-    };
-    local_ui_set(
-        state,
-        TRIAGE_UI_NAMESPACE,
-        triage_feedback_key(project, issue),
-        &stored,
-    );
+impl Triage {
+    pub(crate) fn feedback(&self) -> IssueFeedback {
+        let (tone, message) = match self {
+            Self::Pending { label, .. } => ("info", format!("{label}…")),
+            Self::Applied(label) => ("good", format!("{label} applied.")),
+            Self::Failed(message) => ("bad", message.clone()),
+        };
+        IssueFeedback { tone, message }
+    }
 }
 
 fn dispatch_triage_action(
     state: &mut RuneShellState,
     plugin: &'static str,
-    project: &str,
-    issue: &str,
+    target: &IssueTarget,
     action: &str,
-    args: &Value,
+    mut args: Value,
     label: String,
+    needs_reason: bool,
 ) {
     if action.is_empty() {
         return;
     }
+    let reason = needs_reason
+        .then(|| plugin_input_text(state, &reason_key(plugin, target)))
+        .filter(|s| !s.trim().is_empty());
+    if let Some(text) = &reason {
+        args["reason"] = Value::String(text.trim().to_owned());
+    }
     let mut origin = Origin::default();
     origin
         .params
-        .insert("project".to_owned(), project.to_owned());
-    let op_id = OperationId::new();
-    match dispatch_tracked_plugin_action(
-        state, plugin, action, args, &origin, op_id,
+        .insert(PROJECT_PARAM.to_owned(), target.owner.to_string());
+    let status = match dispatch_tracked_plugin_action(
+        state,
+        plugin,
+        action,
+        &args,
+        &origin,
+        OperationId::new(),
     ) {
-        Ok(id) => {
-            let request = id.to_string();
-            let pending = PendingTriage {
-                project: project.to_owned(),
-                issue: issue.to_owned(),
-                label: label.clone(),
-            };
-            local_ui_set(
-                state,
-                TRIAGE_UI_NAMESPACE,
-                triage_pending_key(plugin, &request),
-                &pending,
-            );
-            write_triage_feedback(
-                state,
-                project,
-                issue,
-                Some(request),
-                "info",
-                format!("{label}…"),
-            );
+        Ok(request) => Triage::Pending {
+            request,
+            label,
+            reason,
+        },
+        Err(_) => {
+            Triage::Failed("The triage request could not be sent.".to_owned())
         }
-        Err(ActionRefusal::NoPrimaryAction) => {}
-        Err(ActionRefusal::Unavailable | ActionRefusal::Ambiguous) => {
-            write_triage_feedback(
-                state,
-                project,
-                issue,
-                None,
-                "bad",
-                "The triage request could not be sent.".to_owned(),
-            );
-        }
-    }
+    };
+    state.triage.insert((plugin, target.clone()), status);
 }
 
 fn apply_triage_set_priority(
@@ -409,73 +366,35 @@ fn apply_triage_set_priority(
     dispatch_triage_action(
         state,
         plugin,
-        &target.owner.to_string(),
-        &target.id,
+        target,
         edit_action,
-        &json!({ "issue": &target.id, "priority": priority }),
+        json!({ "issue": target.id, "priority": priority }),
         format!("Priority {priority}"),
+        false,
     );
 }
 
 fn apply_triage_move(
     state: &mut RuneShellState,
     target: &IssueTarget,
-    to: &str,
-    reason: Option<&str>,
+    revision: &str,
 ) {
-    let Some((plugin, _book, head)) = resolve_live_issue(state, target) else {
+    let Some((plugin, _, head)) = resolve_live_issue(state, target) else {
         return;
     };
-    let Some(offered) = head.triage.iter().find(|answer| {
-        !answer.action.is_empty()
-            && answer.args.get("to").and_then(Value::as_str) == Some(to)
-    }) else {
-        return;
-    };
-    let label = if offered.label.is_empty() {
-        display(to, 64)
-    } else {
-        display(&offered.label, 64)
-    };
-    let needs_reason = to == "blocked"
-        || offered
-            .args
-            .get("needs_reason")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-    let mut args = offered.args.clone();
-    let effective_reason = reason
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            needs_reason.then(|| {
-                plugin_input_text(
-                    state,
-                    &triage_reason_input_key(
-                        &target.owner.to_string(),
-                        &target.id,
-                    ),
-                )
-                .trim()
-                .to_owned()
-            })
-        })
-        .filter(|text| !text.is_empty());
-    if let Some(reason_text) = effective_reason
-        && let Some(obj) = args.as_object_mut()
+    if let Some((view, answer)) = moves(plugin, target.owner, &head)
+        .find(|(view, _)| view.revision == revision)
     {
-        obj.insert("reason".to_owned(), Value::String(reason_text));
+        dispatch_triage_action(
+            state,
+            plugin,
+            target,
+            &answer.action,
+            answer.args.clone(),
+            view.label,
+            view.needs_reason,
+        );
     }
-    dispatch_triage_action(
-        state,
-        plugin,
-        &target.owner.to_string(),
-        &target.id,
-        &offered.action,
-        &args,
-        label,
-    );
 }
 
 fn apply_triage_proposal(
@@ -510,11 +429,14 @@ fn apply_triage_proposal(
     dispatch_triage_action(
         state,
         plugin,
-        &owner.to_string(),
-        &proposed.issue,
+        &IssueTarget {
+            owner,
+            id: proposed.issue.clone(),
+        },
         &answer.action,
-        &answer.args,
+        answer.args.clone(),
         label,
+        false,
     );
 }
 
@@ -524,52 +446,37 @@ pub(crate) fn finish_issue_triage(
     request: &str,
     error: Option<&str>,
 ) {
-    let key = triage_pending_key(plugin, request);
-    let pending: Option<PendingTriage> = state
-        .local_plugin_ui
-        .get_mut(TRIAGE_UI_NAMESPACE)
-        .and_then(|map| map.remove(&key))
-        .and_then(|value| serde_json::from_value(value).ok());
-    let Some(pending) = pending else {
+    let Ok(request) = request.parse::<OperationId>() else {
         return;
     };
-
-    let current: Option<StoredFeedback> = local_ui_get(
-        state,
-        TRIAGE_UI_NAMESPACE,
-        &triage_feedback_key(&pending.project, &pending.issue),
-    );
-    if let Some(current) = &current
-        && current.request.as_deref() != Some(request)
-    {
+    for ((provider, target), status) in &mut state.triage {
+        let Triage::Pending {
+            request: pending,
+            label,
+            reason,
+        } = status
+        else {
+            continue;
+        };
+        if *provider != plugin || *pending != request {
+            continue;
+        }
+        *status = if let Some(message) = error {
+            Triage::Failed(display(message, 240))
+        } else {
+            if let Some(sent) = reason {
+                let key = reason_key(plugin, target);
+                if state
+                    .plugin_inputs
+                    .get(&key)
+                    .is_some_and(|draft| draft.text == *sent)
+                {
+                    state.plugin_inputs.remove(&key);
+                }
+            }
+            Triage::Applied(std::mem::take(label))
+        };
         return;
-    }
-
-    match error {
-        Some(message) => {
-            write_triage_feedback(
-                state,
-                &pending.project,
-                &pending.issue,
-                None,
-                "bad",
-                display(message, 240),
-            );
-        }
-        None => {
-            state.plugin_inputs.remove(&triage_reason_input_key(
-                &pending.project,
-                &pending.issue,
-            ));
-            write_triage_feedback(
-                state,
-                &pending.project,
-                &pending.issue,
-                None,
-                "good",
-                format!("{} applied.", pending.label),
-            );
-        }
     }
 }
 

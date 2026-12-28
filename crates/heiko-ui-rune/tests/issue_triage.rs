@@ -268,6 +268,56 @@ fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
 }
 
 #[test]
+fn triage_keeps_unsent_text_when_another_request_finishes() {
+    let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
+    let type_reason = |runner: &mut RuneScreenRunner, text: &str| {
+        runner.click("issue-triage-reason-input").unwrap();
+        crate::common::type_str(runner, text);
+    };
+    type_reason(&mut runner, "First");
+    click_label(&mut runner, "Priority P0");
+    let first = actions(&mut runner);
+    update(&mut runner, first[0].1.as_deref().unwrap(), None);
+    click_label(&mut runner, "Block");
+    let second = actions(&mut runner);
+    assert_eq!(second[0].0["args"]["reason"], "First");
+    type_reason(&mut runner, " draft");
+    update(&mut runner, second[0].1.as_deref().unwrap(), None);
+    click_label(&mut runner, "Block");
+    let third = actions(&mut runner);
+    assert_eq!(third[0].0["args"]["reason"], "First draft");
+    update(&mut runner, third[0].1.as_deref().unwrap(), None);
+    click_label(&mut runner, "Block");
+    assert!(actions(&mut runner)[0].0["args"].get("reason").is_none());
+}
+
+#[test]
+fn triage_uses_the_offer_drawn_even_if_the_destination_is_reused() {
+    let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
+    runner.settle();
+    let [x, y, w, h] = button_by_label(&runner, "Close").unwrap().rect;
+    let mut changed = book();
+    changed["issues"][0]["triage"][1]["action"] = json!("archive");
+    let mut catalog = make_catalog(&[("personal", "heiko")]);
+    catalog.plugin_data.insert(
+        PLUGIN.into(),
+        PluginValue::from_json(json!({"personal":changed})),
+    );
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+    runner.click_xy(x + w / 2., y + h / 2.);
+    assert!(
+        actions(&mut runner).is_empty(),
+        "a retained Close button fired a different action"
+    );
+    runner.invalidate();
+    runner.settle();
+    click_label(&mut runner, "Close");
+    assert_eq!(actions(&mut runner)[0].0["action"], "archive");
+}
+
+#[test]
 fn a_proposal_click_belongs_to_the_offer_drawn() {
     for route in [Route::board(), Route::issue("is-1")] {
         let mut before = book();

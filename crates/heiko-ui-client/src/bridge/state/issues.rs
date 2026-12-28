@@ -127,14 +127,19 @@ pub struct IssueTriageProposal {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct IssueTriageState {
     pub target: IssueTarget,
-    pub revision: String,
-    pub current_column: String,
     pub priority: String,
     pub can_edit_priority: bool,
     pub priorities: &'static [&'static str],
     pub moves: Vec<IssueTriageMove>,
     pub proposals: Vec<IssueTriageProposal>,
-    pub has_reason_slot: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub feedback: Option<serde_json::Value>,
+    pub reason_input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<IssueFeedback>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IssueFeedback {
+    pub tone: &'static str,
+    pub message: String,
 }

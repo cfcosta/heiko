@@ -94,20 +94,17 @@ t.screen("a proposed issue move emits the selected Confirm or Refuse action", fu
 	for _, decision in ipairs({ "confirm", "refuse" }) do
 		app:open("issues-proposed")
 		app:take_events()
-		local selector = "move-" .. decision .. "-mv-1"
-		app:assert_hittable(selector)
-		app:click(selector)
-
-		local matched = false
-		for _, event in ipairs(app:take_events()) do
-			local act = type(event) == "table" and event.PluginAct or nil
-			local action = act and act.action
-			if act and act.plugin == "heiko-luau-plugins" and action.act == "page_action" and action.scope.owner == "personal"
-				and action.plugin == "heiko-issues" and action.action == decision and action.args.move == "mv-1" then
-				matched = true
-			end
-		end
-		t.equal(matched, true, decision .. " emits the exact action for the seeded move")
+		ui.click_button(app, if decision == "confirm" then "Move to Done" else "Leave in In review", 244)
+		local events = app:take_events()
+		t.equal(#events, 1)
+		local act = assert(events[1].PluginAct)
+		t.equal(act.plugin, "heiko-luau-plugins")
+		assert(act.request)
+		t.equal(act.action.act, "page_action")
+		t.equal(act.action.scope, { owner = "personal" })
+		t.equal(act.action.plugin, "heiko-issues")
+		t.equal(act.action.action, decision)
+		t.equal(act.action.args.move, "mv-1")
 	end
 end)
 

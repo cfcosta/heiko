@@ -23,10 +23,16 @@ local function proposal_card(proposal: any): heiko.Piece
 			{ accessible_name = label, variant = if choice == "confirm" then "primary" else "secondary" }
 		)
 	end
-	table.insert(items, ui.style(ui.row({
-		answer(proposal.confirm_label, "confirm"),
-		answer(proposal.refuse_label, "refuse"),
-	}), { spacing = "small", align = "center" }))
+	table.insert(
+		items,
+		ui.style(
+			ui.row({
+				answer(proposal.confirm_label, "confirm"),
+				answer(proposal.refuse_label, "refuse"),
+			}),
+			{ spacing = "small", align = "center" }
+		)
+	)
 	return kit.stack(items, "small")
 end
 
@@ -74,7 +80,7 @@ local function render(
 					kit.dispatch({
 						kind = "issue_triage_move",
 						target = triage.target,
-						to = mv.to,
+						revision = mv.revision,
 					}),
 					"issue-triage-" .. triage.target.id .. "-" .. mv.to
 				),
@@ -90,7 +96,7 @@ local function render(
 		table.insert(sections, ui.style(ui.row(move_items), { spacing = "small", align = "center" }))
 	end
 
-	if triage.has_reason_slot then
+	if triage.reason_input ~= nil then
 		local reason_slot = children["native/issue-triage-reason"]
 		if reason_slot ~= nil then
 			table.insert(sections, reason_slot)
@@ -98,10 +104,7 @@ local function render(
 	end
 
 	if type(triage.feedback) == "table" and kit.non_empty(triage.feedback.message) then
-		table.insert(
-			sections,
-			kit.caption(triage.feedback.message, triage.feedback.tone)
-		)
+		table.insert(sections, kit.caption(triage.feedback.message, triage.feedback.tone))
 	end
 
 	for _, proposal in triage.proposals do

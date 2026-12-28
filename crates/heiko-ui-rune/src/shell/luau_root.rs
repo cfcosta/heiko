@@ -515,6 +515,10 @@ const DEDICATED_PLACEMENTS: &[(&str, &str)] = &[
 ];
 
 const STATE_KEY_SLOTS: &[(&str, &str)] = &[
+    (
+        "issue_triage",
+        native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT,
+    ),
     ("sidebar", native_slots::widgets::SIDEBAR_BRAND_SLOT),
     (
         "setup_repos",
@@ -532,11 +536,6 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
         "review_status",
         "editable",
         native_slots::review_draft::BODY,
-    ),
-    (
-        "issue_triage",
-        "has_reason_slot",
-        native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT,
     ),
     (
         "new_run",
@@ -1446,6 +1445,12 @@ impl Live {
                 Some(native_slots::widgets::draw_issue_triage_reason_input(
                     state,
                     target,
+                    input?
+                        .ui_state
+                        .get("issue_triage")?
+                        .get("reason_input")?
+                        .as_str()?
+                        .to_owned(),
                     frame.theme,
                 ))
             }

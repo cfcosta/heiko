@@ -38,13 +38,11 @@ pub(crate) struct TranscriptScrollState {
 pub(crate) fn draw_issue_triage_reason_input(
     state: &RuneShellState,
     target: heiko_ui_client::bridge::command::IssueTarget,
+    field_key: String,
     theme: &Theme,
 ) -> El {
-    let field_key =
-        format!("heiko-issue-triage:reason:{}:{}", target.owner, target.id);
     let fallback = TextEdit::new("");
     let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
-    let edit_key = field_key.clone();
     draw_bordered_input_col(
         theme,
         text_input(edit_ref, text_style(Type::BODY))
@@ -66,7 +64,7 @@ pub(crate) fn draw_issue_triage_reason_input(
                 if !active_matches {
                     return &mut s.ignored_edit;
                 }
-                s.plugin_inputs.entry(edit_key.clone()).or_default()
+                s.plugin_inputs.entry(field_key.clone()).or_default()
             })),
     )
 }

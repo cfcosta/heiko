@@ -1,7 +1,11 @@
 //! Both tracker screens use the same provider and the same live proposals.
+use heiko_ui_client::bridge::{
+    command::IssueTarget,
+    state::issues::IssueTriageMove,
+};
 use heiko_ui_plugin::{
     OwnerId,
-    points::{self, AtProject, IssueBook, IssueHead, ProposedMove},
+    points::{self, AtProject, IssueBook, IssueHead, MoveAnswer, ProposedMove},
 };
 
 use super::canonical_digest;
@@ -45,4 +49,46 @@ pub(super) fn linked_runs(
         .iter()
         .map(|id| (id, "working"))
         .chain(origin.map(|id| (id, "created in")))
+}
+
+pub(super) const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
+
+pub(super) fn reason_key(plugin: &str, target: &IssueTarget) -> String {
+    format!(
+        "heiko-issue-triage:reason:{plugin}:{}:{}",
+        target.owner, target.id
+    )
+}
+
+pub(super) fn moves<'a>(
+    plugin: &'a str,
+    owner: OwnerId,
+    issue: &'a IssueHead,
+) -> impl Iterator<Item = (IssueTriageMove, &'a MoveAnswer)> + 'a {
+    use heiko_ui_plugin::client_surface::{bool_field, str_field};
+    issue.triage.iter().filter_map(move |answer| {
+        let to = str_field(&answer.args, "to")?;
+        if to.is_empty() || answer.action.is_empty() {
+            return None;
+        }
+        let label = if answer.label.is_empty() {
+            to
+        } else {
+            &answer.label
+        };
+        let view = IssueTriageMove {
+            to: to.to_owned(),
+            label: super::display_capped(label, 64),
+            needs_reason: to == "blocked"
+                || bool_field(&answer.args, "needs_reason"),
+            revision: canonical_digest((
+                plugin,
+                owner,
+                &issue.id,
+                &issue.column,
+                answer,
+            )),
+        };
+        Some((view, answer))
+    })
 }

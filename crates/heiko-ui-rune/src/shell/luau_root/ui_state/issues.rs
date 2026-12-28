@@ -14,7 +14,6 @@ use heiko_ui_client::bridge::{
         IssuePrLink,
         IssueRunLink,
         IssueSavedView,
-        IssueTriageMove,
         IssueTriageProposal,
         IssueTriageState,
         IssuesBoardState,
@@ -22,7 +21,7 @@ use heiko_ui_client::bridge::{
 };
 use heiko_ui_plugin::{
     OwnerId,
-    client_surface::{bool_field, display_multiline_capped, str_field},
+    client_surface::display_multiline_capped,
     points::{IssueBook, IssueHead, ProposedMove},
 };
 use heiko_ui_state::{
@@ -36,15 +35,18 @@ use super::{
     super::{
         canonical_digest as digest,
         display_capped as display,
-        plugin_helpers::local_ui_get_raw,
-        tracker::{linked_runs, proposals, tracker},
+        tracker::{
+            PRIORITIES,
+            linked_runs,
+            moves,
+            proposals,
+            reason_key,
+            tracker,
+        },
     },
     insert_view,
 };
 use crate::RuneShellState;
-
-const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
-const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
 
 /// Populates `window.state` with Issues projections for the active route.
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
@@ -590,77 +592,37 @@ fn capture_issue_triage(
     state: &RuneShellState,
     issue_id: &str,
     owner: OwnerId,
-    plugin: &str,
+    plugin: &'static str,
     book: &IssueBook,
     issue: &IssueHead,
 ) -> IssueTriageState {
-    let current_column = &issue.column;
-    let priority = display(&issue.priority, 32);
-    let can_edit_priority = book.edit.as_deref().is_some_and(|a| !a.is_empty());
-
-    let mut moves = Vec::new();
-    let mut has_reason_slot = false;
-    for answer in &issue.triage {
-        let to = str_field(&answer.args, "to").unwrap_or_default();
-        if to.is_empty() || answer.action.is_empty() {
-            continue;
-        }
-        let label = label_or(&answer.label, &display(to, 64), 64);
-        let needs_reason =
-            to == "blocked" || bool_field(&answer.args, "needs_reason");
-        has_reason_slot |= needs_reason;
-        let move_rev = digest((
-            owner,
-            issue_id,
-            current_column,
-            to,
-            &label,
-            needs_reason,
-            &answer.action,
-            &answer.args,
-        ));
-        moves.push(IssueTriageMove {
-            to: to.to_owned(),
-            label,
-            needs_reason,
-            revision: move_rev,
-        });
-    }
-
-    let proposals: Vec<_> = proposals(plugin, owner, book, Some(issue_id))
-        .map(proposal_view)
-        .collect();
-    let feedback = local_ui_get_raw(
-        state,
-        TRIAGE_UI_NAMESPACE,
-        &format!("feedback:{owner}:{issue_id}"),
-    )
-    .and_then(|v| v.get("feedback").cloned());
-
-    let revision = digest((
+    let target = IssueTarget {
         owner,
-        issue_id,
-        current_column,
-        &priority,
-        can_edit_priority,
-        &moves,
-        &proposals,
-        &feedback,
-    ));
-
+        id: issue_id.to_owned(),
+    };
+    let moves: Vec<_> =
+        moves(plugin, owner, issue).map(|(view, _)| view).collect();
+    let reason_input = moves
+        .iter()
+        .any(|view| view.needs_reason)
+        .then(|| reason_key(plugin, &target));
+    let feedback = state
+        .triage
+        .get(&(plugin, target.clone()))
+        .map(|status| status.feedback());
     IssueTriageState {
-        target: IssueTarget {
-            owner,
-            id: issue_id.to_owned(),
-        },
-        revision,
-        current_column: current_column.clone(),
-        priority,
-        can_edit_priority,
+        target,
+        priority: display(&issue.priority, 32),
+        can_edit_priority: book
+            .edit
+            .as_ref()
+            .is_some_and(|action| !action.is_empty()),
         priorities: PRIORITIES,
         moves,
-        proposals,
-        has_reason_slot,
+        reason_input,
+        proposals: proposals(plugin, owner, book, Some(issue_id))
+            .map(proposal_view)
+            .collect(),
         feedback,
     }
 }
