@@ -63,19 +63,21 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         files: std::sync::Arc::new(files),
     });
     let context = Context {
-        run: json!({ "kind": "main", "owner": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "call": "c1" }),
-        owner: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
+        site: crate::turn(
+            heiko_ui_plugin::OwnerId::Personal,
+            "skills",
+            Default::default(),
+        ),
         now: json!({}),
         settings: json!({}),
         state: json!({}),
-        secrets: None,
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: Some(std::sync::Arc::new(
-            SearchIndex::in_memory().unwrap(),
-        )),
-        job: None,
+        app: heiko_luau_plugins::runtime::Data {
+            store: None,
+            search: Some(std::sync::Arc::new(
+                SearchIndex::in_memory().unwrap(),
+            )),
+        },
+        ..Default::default()
     };
     let call = |hook: Hook| {
         block_on_io(loaded.call(

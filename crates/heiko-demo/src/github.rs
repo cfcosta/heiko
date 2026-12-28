@@ -129,17 +129,15 @@ impl GitHub {
         }
         session.commit().await.map_err(anyhow::Error::msg)?;
         let context = Context {
-            owner: serde_json::Value::Null,
-            run: json!({ "kind": "app" }),
             now: json!({}),
             settings: self.active.settings.clone(),
             state: json!({}),
             secrets: Some(secrets),
-            store: Some(kv.clone()),
-            app_store: Some(kv),
-            search: None,
-            app_search: None,
-            job: None,
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(kv),
+                search: None,
+            },
+            ..Default::default()
         };
         let files =
             Files::new(&self.active.loaded.declaration.uses.files, None, None);

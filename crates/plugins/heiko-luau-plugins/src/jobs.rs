@@ -180,13 +180,14 @@ pub async fn run(
         Some(state) if tick => Kept { state, ran_at: 0 },
         _ => kept(dir, plugin, job).await,
     };
-    let mut cx = registry.outside_session(&active).await;
+    let mut cx = registry
+        .context(&active, crate::place::Site::Job(reach))
+        .await;
     cx.state = if before.state.is_null() {
         json!({})
     } else {
         before.state.clone()
     };
-    cx.job = Some(reach);
     let began = cx.state.clone();
     let hook = Hook::Job(job.to_owned());
     let (outcome, tick_vm) = if tick {

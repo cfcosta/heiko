@@ -23,6 +23,7 @@ use crate::{
     PackageSource,
     PluginOrigin,
     agent::Active,
+    place::{Activity, Checkout, OwnerSummary, Session, Site},
     runtime::{Files, Loaded, load},
 };
 pub use crate::{
@@ -235,14 +236,6 @@ impl State {
             .active()
             .find(|active| active.loaded.declaration.name == plugin)
     }
-}
-
-/// Resolve once per draw. All hooks see the same label and a rename
-/// invalidates the cached view immediately, even without store writes.
-#[derive(Debug, serde::Serialize)]
-struct PageOwner {
-    id: OwnerId,
-    name: String,
 }
 
 /// Every draw retains its own generation while awaiting hooks. Writes
@@ -527,7 +520,7 @@ impl Registry {
         }
     }
 
-    fn page_owner(&self, owner: OwnerId) -> PageOwner {
+    fn page_owner(&self, owner: OwnerId) -> OwnerSummary {
         let name = match owner {
             OwnerId::Personal => OwnerId::PERSONAL_LABEL.to_owned(),
             OwnerId::Agent(id) => self
@@ -540,7 +533,7 @@ impl Registry {
                     |entry| entry.name.as_str().to_owned(),
                 ),
         };
-        PageOwner { id: owner, name }
+        OwnerSummary { id: owner, name }
     }
 
     /// The bound autonomous-agent runtime control bridge, if any.
@@ -844,63 +837,31 @@ impl Registry {
         )
     }
 
-    /// Resolve the store and search index independently of checkout access.
-    async fn build_context(
+    pub(crate) async fn context(
         &self,
-        declaration: &crate::Declaration,
-        settings: serde_json::Value,
-        owner_id: Option<OwnerId>,
-        run: serde_json::Value,
-        owner: serde_json::Value,
-        state: serde_json::Value,
+        active: &Active,
+        site: Site,
     ) -> crate::runtime::Context {
+        let declaration = &active.loaded.declaration;
         crate::runtime::Context {
-            run,
-            owner,
+            site,
             now: crate::agent::now(),
-            settings,
-            state,
+            settings: active.settings.clone(),
+            state: serde_json::json!({}),
             secrets: self.secrets_of(&declaration.name),
             ..Default::default()
         }
-        .with_data(
-            declaration,
-            owner_id,
-            Some(&self.0.stores),
-            Some(&self.0.searches),
-        )
+        .with_data(declaration, Some(&self.0.stores), Some(&self.0.searches))
         .await
     }
 
-    pub(crate) async fn outside_session(
-        &self,
-        active: &Active,
-    ) -> crate::runtime::Context {
-        self.build_context(
-            &active.loaded.declaration,
-            active.settings.clone(),
-            None,
-            serde_json::json!({}),
-            serde_json::Value::Null,
-            serde_json::json!({}),
-        )
-        .await
-    }
-
-    async fn page_context(
-        &self,
-        active: &Active,
-        owner: &PageOwner,
-    ) -> crate::runtime::Context {
-        self.build_context(
-            &active.loaded.declaration,
-            active.settings.clone(),
-            Some(owner.id),
-            serde_json::json!({"owner":owner.id}),
-            serde_json::json!(owner),
-            serde_json::json!({}),
-        )
-        .await
+    fn page_site(&self, scope: crate::Scope) -> Site {
+        match scope {
+            crate::Scope::App => Site::App,
+            crate::Scope::Owner(id) => {
+                Site::workspace(self.page_owner(id), None)
+            }
+        }
     }
 
     /// Render and cache one catalog revision, including its app hooks.
@@ -951,22 +912,9 @@ impl Registry {
                 None => files,
             }
         });
-        let context = self.app_context(active).await;
+        let context = self.context(active, Site::App).await;
         let reach = self.reach(active, None, None, None);
         app_view_with(active, files.root_paths(), reach, &context).await
-    }
-
-    /// What an `app` hook of `active`'s runs in: no run, no workspace.
-    async fn app_context(&self, active: &Active) -> crate::runtime::Context {
-        self.build_context(
-            &active.loaded.declaration,
-            active.settings.clone(),
-            None,
-            serde_json::json!({ "kind": "app" }),
-            serde_json::Value::Null,
-            serde_json::json!({}),
-        )
-        .await
     }
 
     fn interface_sink(
@@ -1018,18 +966,8 @@ impl Registry {
         let active = self
             .plugin(plugin, scope)
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let mut context = match scope {
-            crate::Scope::Owner(owner) => {
-                self.page_context(&active, &self.page_owner(owner)).await
-            }
-            crate::Scope::App => self.app_context(&active).await,
-        };
-        if let Some(run) = context.run.as_object_mut() {
-            run.insert(
-                "decide".into(),
-                serde_json::json!(decide.is_some() || self.decide().is_some()),
-            );
-        }
+        let mut context = self.context(&active, self.page_site(scope)).await;
+        context.decide = decide.is_some() || self.decide().is_some();
         let (recorded, sink) =
             self.interface_sink(&active.loaded.declaration, plugin);
         let reach = self.action_reach(
@@ -1089,7 +1027,9 @@ impl Registry {
         {
             let name = active.loaded.declaration.name.clone();
             let active = self.with_effective_settings(active.clone(), &key.1);
-            let context = self.page_context(&active, &page).await;
+            let context = self
+                .context(&active, Site::workspace(page.clone(), None))
+                .await;
             let reach = self.reach(&active, Some(owner), None, None);
             let outcome = active
                 .loaded
@@ -1146,7 +1086,7 @@ impl Registry {
                     &self.settings(owner.into()),
                 );
                 let context =
-                    self.page_context(&active, &self.page_owner(owner)).await;
+                    self.context(&active, self.page_site(owner.into())).await;
                 let outcome = active
                     .loaded
                     .call(
@@ -1172,7 +1112,7 @@ impl Registry {
         hook: &crate::runtime::Hook,
         input: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let context = self.page_context(active, &self.page_owner(owner)).await;
+        let context = self.context(active, self.page_site(owner.into())).await;
         let outcome = active
             .loaded
             .call(
@@ -1218,13 +1158,8 @@ impl Registry {
         let Some(active) = self.plugin(plugin, scope) else {
             return failed(format!("{plugin} is not active"));
         };
-        let mut context = match owner {
-            Some(owner) => {
-                self.page_context(&active, &self.page_owner(owner)).await
-            }
-            None => self.app_context(&active).await,
-        };
-        context.run["decide"] = serde_json::json!(decide);
+        let mut context = self.context(&active, self.page_site(scope)).await;
+        context.decide = decide;
         let mut input = serde_json::json!(params);
         if let Some(owner) = owner {
             input[crate::ui::OWNER_PARAM] = serde_json::json!(owner);
@@ -1568,30 +1503,29 @@ impl Registry {
                     Delivery::Live(live) => Some(live.clone()),
                     Delivery::Idle { .. } => None,
                 });
-        let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
-        if let Some(id) = owner {
-            info["owner"] = serde_json::json!(id);
-        }
-        if let Some(repo) = checkout {
-            info["checkout"] = crate::place::checkout_info(repo);
-        }
-        let context = self
-            .build_context(
-                &loaded.declaration,
-                crate::settings::effective(&loaded.declaration, settings).0,
-                owner,
-                info,
-                serde_json::json!(owner.map(|id| self.page_owner(id))),
-                state.clone(),
+        let site = session.as_ref().map_or(Site::App, |s| {
+            Site::workspace(
+                self.page_owner(s.owner),
+                Some(Session {
+                    id: s.id.clone(),
+                    checkout: s.checkout.as_ref().map(Checkout::from),
+                    activity: Activity::Action {
+                        live: live.is_some(),
+                    },
+                }),
             )
-            .await;
-        let (recorded, sink) = self.interface_sink(&loaded.declaration, plugin);
-        let active_for_reach = Active {
+        });
+        let active = Active {
             loaded: loaded.clone(),
-            settings: context.settings.clone(),
+            settings: crate::settings::effective(&loaded.declaration, settings)
+                .0,
         };
+        let mut context = self.context(&active, site).await;
+        context.decide = decide.is_some();
+        context.state = state.clone();
+        let (recorded, sink) = self.interface_sink(&loaded.declaration, plugin);
         let reach = self.action_reach(
-            &active_for_reach,
+            &active,
             owner,
             checkout,
             decide.clone(),

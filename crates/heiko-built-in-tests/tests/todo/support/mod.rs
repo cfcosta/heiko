@@ -60,17 +60,18 @@ impl Plugin {
             search::SearchIndex,
         };
         let context = Context {
-            run: json!({ "id": run, "kind": "chat", "owner": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "model": "m", "turn": 1 }),
-            owner: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
             now: json!({ "unix": now, "iso": "", "weekday": "Monday" }),
             settings: json!({}),
             state: json!({}),
-            secrets: None,
-            store: Some(store.clone()),
-            app_store: None,
-            search: Some(Arc::new(SearchIndex::in_memory().unwrap())),
-            app_search: None,
-            job: None,
+            site: crate::turn(
+                heiko_ui_plugin::OwnerId::Personal,
+                run,
+                heiko_luau_plugins::runtime::Data {
+                    store: Some(store.clone()),
+                    search: Some(Arc::new(SearchIndex::in_memory().unwrap())),
+                },
+            ),
+            ..Default::default()
         };
         let outcome = self
             .loaded

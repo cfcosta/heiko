@@ -31,19 +31,16 @@ fn the_host_draws_its_commands_page_and_folders() {
         loaded,
     };
     let context = Context {
-        run: json!({ "kind": "app" }),
-        owner: serde_json::Value::Null,
         now: json!({}),
         settings: json!({}),
         state: json!({}),
-        secrets: None,
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: Some(std::sync::Arc::new(
-            SearchIndex::in_memory().unwrap(),
-        )),
-        job: None,
+        app: heiko_luau_plugins::runtime::Data {
+            store: None,
+            search: Some(std::sync::Arc::new(
+                SearchIndex::in_memory().unwrap(),
+            )),
+        },
+        ..Default::default()
     };
     let view = block_on_io(heiko_luau_plugins::registry::app_view(
         &active, files, &context,

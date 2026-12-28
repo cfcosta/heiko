@@ -60,20 +60,18 @@ fn in_chat(
     kv: Arc<heiko_luau_plugins::store::Kv>,
 ) -> Context {
     Context {
-        run: json!({
-            "id": chat_of(owner), "kind": "chat", "owner": owner,
-            "call": "call_1",
-        }),
-        owner: json!({ "id": owner, "name": "Home" }),
+        site: crate::turn(
+            owner.parse().unwrap(),
+            &chat_of(owner),
+            heiko_luau_plugins::runtime::Data {
+                store: Some(kv),
+                search: None,
+            },
+        ),
         now: now.clone(),
         settings: json!({}),
         state: json!({}),
-        secrets: None,
-        store: Some(kv),
-        app_store: None,
-        search: None,
-        app_search: None,
-        job: None,
+        ..Default::default()
     }
 }
 
@@ -177,21 +175,15 @@ fn chats_of_two_owners_are_woken_on_their_own_notes_through_the_host() {
         woken: Mutex::default(),
     });
     let in_job = Context {
-        run: json!({}),
-        owner: Value::Null,
         now: later,
         settings: json!({}),
         state: json!({}),
-        secrets: None,
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: None,
-        job: Some(JobRef {
+        site: heiko_luau_plugins::place::Site::Job(JobRef {
             stores: stores.clone(),
             searches: None,
             conversations: Some(chats.clone()),
         }),
+        ..Default::default()
     };
     call(&loaded, Hook::Job("wake".into()), Value::Null, &in_job);
     let mut woken = chats.woken.lock().unwrap().clone();

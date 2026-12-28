@@ -381,7 +381,10 @@ return heiko.plugin({
         let loaded = load("checks", files).await.unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
-            store: Some(kv.clone()),
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(kv.clone()),
+                search: None,
+            },
             ..Context::default()
         };
         let decide = Arc::new(Held {
@@ -1149,7 +1152,10 @@ return heiko.plugin({{
             // this would deadlock immediately!
             let _held_store_session = kv.session().await;
             let context = Context {
-                store: Some(kv.clone()),
+                app: heiko_luau_plugins::runtime::Data {
+                    store: Some(kv.clone()),
+                    search: None,
+                },
                 ..Context::default()
             };
             let decide = Arc::new(Held {
@@ -1240,7 +1246,10 @@ return heiko.plugin({
             let fuse = Fuse::after(0);
             let kv = Arc::new(Kv::memory(fuse).await.unwrap());
             let context = Context {
-                store: Some(kv),
+                app: heiko_luau_plugins::runtime::Data {
+                    store: Some(kv),
+                    search: None,
+                },
                 ..Context::default()
             };
             let executor = Executor::new(
@@ -1460,7 +1469,10 @@ return heiko.plugin({{
             session.commit().await.unwrap();
         });
         let ctx = Context {
-            store: Some(store),
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(store),
+                search: None,
+            },
             ..Context::default()
         };
         let out = block_on_io(loaded.call(
@@ -1679,7 +1691,10 @@ return heiko.plugin({
         let loaded = load("chatty", files).await.unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let cx = Context {
-            store: Some(kv),
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(kv),
+                search: None,
+            },
             ..Context::default()
         };
         loaded

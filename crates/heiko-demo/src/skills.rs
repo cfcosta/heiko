@@ -70,20 +70,17 @@ pub fn app_view(
         loaded,
     };
     let context = runtime::Context {
-        owner: serde_json::Value::Null,
-        run: serde_json::json!({ "kind": "app" }),
         now: serde_json::json!({}),
         settings: active.settings.clone(),
         state: serde_json::json!({}),
-        secrets: None,
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: Some(std::sync::Arc::new(
-            heiko_luau_plugins::search::SearchIndex::in_memory()
-                .map_err(anyhow::Error::msg)?,
-        )),
-        job: None,
+        app: heiko_luau_plugins::runtime::Data {
+            store: None,
+            search: Some(std::sync::Arc::new(
+                heiko_luau_plugins::search::SearchIndex::in_memory()
+                    .map_err(anyhow::Error::msg)?,
+            )),
+        },
+        ..Default::default()
     };
     let drawn = runtime.block_on(heiko_luau_plugins::registry::app_view(
         &active, files, &context,

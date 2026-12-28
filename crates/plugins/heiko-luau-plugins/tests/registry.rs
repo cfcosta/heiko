@@ -1185,7 +1185,7 @@ return heiko.plugin { uses = { store = true },
       for _, item in ipairs(heiko.await(heiko.cmd.store.list("item/"))) do
         table.insert(rows, ui.button(item.value, "drop", { key = item.key }))
       end
-      table.insert(rows, env.run.decide and "keyed" or "no key")
+      table.insert(rows, env.decide and "keyed" or "no key")
       return ui.stack(rows)
     end,
   },
@@ -1458,9 +1458,9 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
   pages = {
     notes = function(params, model, env)
       return ui.stack({
-        ui.text("owner " .. tostring(params.owner) .. "/" .. tostring(env.run.owner)),
+        ui.text("owner " .. tostring(params.owner) .. "/" .. tostring(env.owner and env.owner.id)),
         ui.text("named " .. tostring(env.owner and env.owner.name)),
-        ui.text("checkout " .. tostring(env.run.checkout)),
+        ui.text("session " .. tostring(env.run)),
         ui.text("search " .. tostring((params.drafts or {}).search)),
         ui.text("here " .. tostring(heiko.await(heiko.cmd.files.roots())["repository/greet"])),
         ui.link("Open", "notes", { params = { note = "a" } }),
@@ -1533,7 +1533,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let tree = shop.value().to_string();
     assert!(tree.contains("owner personal/personal"), "{tree}");
     assert!(tree.contains("named Personal"), "{tree}");
-    assert!(tree.contains("checkout nil"), "{tree}");
+    assert!(tree.contains("session nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-owner/greet/tick"), "{tree}");
     // Its links open its pages of that owner.

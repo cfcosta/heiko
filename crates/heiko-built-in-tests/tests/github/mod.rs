@@ -97,17 +97,15 @@ impl Luau {
             }
         }
         let context = Context {
-            run: json!({ "kind": "app" }),
-            owner: Value::Null,
             now: json!({ "unix": self.now.get() }),
             settings: json!({}),
             state: json!({}),
             secrets: Some(self.secrets.clone()),
-            store: Some(self.store.clone()),
-            app_store: Some(self.store.clone()),
-            search: None,
-            app_search: None,
-            job: None,
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(self.store.clone()),
+                search: None,
+            },
+            ..Default::default()
         };
         let outcome = block_on_io(self.loaded.call(
             &hook,

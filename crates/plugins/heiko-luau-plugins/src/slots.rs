@@ -355,7 +355,7 @@ async fn call_slot_raw(
         hook.declared_in(&active.loaded.declaration),
         "{plugin} has no `{label}` hook"
     );
-    let context = registry.outside_session(active).await;
+    let context = registry.context(active, crate::place::Site::App).await;
     let outcome = active
         .loaded
         .call(hook, input, &context, reach, CancellationToken::new())

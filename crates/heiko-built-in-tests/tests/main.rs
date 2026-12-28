@@ -16,3 +16,30 @@ mod package;
 mod schedule;
 mod skills;
 mod todo;
+
+/// A tool turn on the real hook boundary, independent of any checkout.
+fn turn(
+    owner: heiko_ui_plugin::OwnerId,
+    run: &str,
+    data: heiko_luau_plugins::runtime::Data,
+) -> heiko_luau_plugins::place::Site {
+    use heiko_luau_plugins::place::{Activity, OwnerSummary, Session, Site};
+
+    Site::Workspace {
+        owner: OwnerSummary {
+            id: owner,
+            name: owner.to_string(),
+        },
+        session: Some(Session {
+            id: heiko_agent::tool::RunId(run.into()),
+            checkout: None,
+            activity: Activity::Turn {
+                model: "m".into(),
+                external: false,
+                turn: 1,
+                call: Some("call_1".into()),
+            },
+        }),
+        data,
+    }
+}

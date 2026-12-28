@@ -150,17 +150,14 @@ impl Inner {
         run: &RunId,
         turn: u32,
         active: &Active,
+        call: Option<&str>,
     ) -> Context {
-        let mut info = self.chat.info(run, self.bindings.decide.is_some());
-        info["turn"] = json!(turn);
-        info["live"] = json!(true);
         let name = &active.loaded.declaration.name;
         Context {
-            run: info,
-            owner: self.chat.label(),
+            site: self.chat.site(run, turn, call),
+            decide: self.bindings.decide.is_some(),
             now: now(),
             settings: active.settings.clone(),
-            state: Value::Null,
             secrets: self
                 .config
                 .as_deref()
@@ -169,7 +166,6 @@ impl Inner {
         }
         .with_data(
             &active.loaded.declaration,
-            Some(self.chat.owner.id()),
             self.bindings.stores.as_deref(),
             self.bindings.searches.as_deref(),
         )
@@ -228,10 +224,7 @@ impl Inner {
                 state.live_turn.load(std::sync::atomic::Ordering::Relaxed),
             )
         };
-        let mut context = self.context(&ctx.run, turn, active).await;
-        if let Some(call) = call {
-            context.run["call"] = json!(call);
-        }
+        let context = self.context(&ctx.run, turn, active, call).await;
         let started = std::time::Instant::now();
         let mailbox = match self.mailbox(active, shared, ctx).await {
             Ok(mailbox) => mailbox,
@@ -504,9 +497,9 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Mailbox {
         if active.loaded.declaration.hooks.view {
-            let run_base =
-                self.chat.info(&ctx.run, self.bindings.decide.is_some());
-            let owner = self.chat.label();
+            let id = ctx.run.clone();
+            let chat = self.chat.clone();
+            let decide = self.bindings.decide.is_some();
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
@@ -516,9 +509,7 @@ impl Inner {
                 .as_ref()
                 .map(|dispatch| dispatch.registry.clone());
             mailbox = mailbox.drawing(Hook::View.path(), move || {
-                let mut run = run_base.clone();
-                run["turn"] =
-                    json!(live_turn.load(std::sync::atomic::Ordering::Relaxed));
+                let turn = live_turn.load(std::sync::atomic::Ordering::Relaxed);
                 let settings = active_ref
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -530,13 +521,14 @@ impl Inner {
                     crate::runtime::plan_models,
                     crate::registry::Registry::models_env,
                 );
-                json!({
-                    "run": run,
-                    "owner": owner,
-                    "now": now(),
-                    "settings": settings,
-                    "models": models,
-                })
+                Context {
+                    site: chat.site(&id, turn, None),
+                    decide,
+                    now: now(),
+                    settings,
+                    ..Default::default()
+                }
+                .env(models)
             });
         }
         mailbox
@@ -588,7 +580,7 @@ impl Inner {
         // The hooks the journal had under way go on, each awaiting what
         // it awaited: what answers them now, they take.
         if replay.is_some() {
-            let context = self.context(&ctx.run, turn, active).await;
+            let context = self.context(&ctx.run, turn, active, None).await;
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,

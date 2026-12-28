@@ -304,7 +304,10 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
         assert!(loaded.declaration.uses.store);
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
-            store: Some(kv.clone()),
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(kv.clone()),
+                search: None,
+            },
             ..Context::default()
         };
         let bumps = (0..20).map(|i| {
@@ -412,7 +415,10 @@ fn a_commit_writes_only_while_what_it_expects_holds() {
                 .unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
-            store: Some(kv.clone()),
+            app: heiko_luau_plugins::runtime::Data {
+                store: Some(kv.clone()),
+                search: None,
+            },
             ..Context::default()
         };
         let commit = |args: Value| {

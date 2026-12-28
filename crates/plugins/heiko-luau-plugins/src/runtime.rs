@@ -35,6 +35,7 @@ use crate::{
     HEIKO_MODULE,
     HEIKO_TEST_HEGEL_MODULE,
     HEIKO_TEST_MODULE,
+    place::Site,
 };
 
 /// A folder's modules, by name: what its scripts run against.
@@ -836,100 +837,83 @@ impl std::fmt::Debug for JobRef {
     }
 }
 
-/// What a hook's `ctx` holds, besides what it may reach.
-#[derive(Debug, Clone, Default)]
-pub struct Context {
-    /// `{ id, kind, owner, repos, model, turn }`: the workspace's id,
-    /// and the repositories the hook has there (`{ id, name, path }`
-    /// each): a run's, its home first, or all the workspace's outside one.
-    pub run: Value,
-    /// `{ id, name, repos }`, the workspace the hook works in with all its
-    /// repositories; null in a hook with no workspace.
-    pub owner: Value,
-    /// `{ unix, iso, weekday, local, offset }`.
-    pub now: Value,
-    pub settings: Value,
-    pub state: Value,
-    /// The plugin's own secret store, which its HTTP requests name
-    /// secrets from ([`secrets_of`]); none where the host keeps none.
-    pub secrets: Option<std::path::PathBuf>,
-    /// The plugin's store in the workspace the hook works in, when it
-    /// has one and the plugin uses it (`uses.store`).
+/// Data a package can open in one scope.
+#[derive(Clone, Debug, Default)]
+pub struct Data {
     pub store: Option<Arc<crate::store::Kv>>,
-    /// The plugin's store of the whole app (`Scope::App`), when the plugin
-    /// uses one (`uses.store`).
-    pub app_store: Option<Arc<crate::store::Kv>>,
-    /// The plugin's full-text search index in the workspace the hook works in,
-    /// when it has one and the plugin uses it (`uses.search`).
     pub search: Option<Arc<crate::search::SearchIndex>>,
-    /// The plugin's app-wide full-text search index (`Scope::App`), when the
-    /// plugin uses one (`uses.search`).
-    pub app_search: Option<Arc<crate::search::SearchIndex>>,
-    /// What a job reaches beyond that, when the hook is a job.
-    pub job: Option<JobRef>,
 }
 
-impl Context {
-    /// A hook sees only the data its plugin declares. App hooks share one
-    /// handle for their own data and app data. Session hooks get both.
-    pub(crate) async fn with_data(
-        mut self,
+impl Data {
+    async fn open(
+        scope: crate::Scope,
         declaration: &Declaration,
-        owner: Option<heiko_ui_plugin::OwnerId>,
         stores: Option<&crate::store::Stores>,
         searches: Option<&crate::search::SearchIndexes>,
     ) -> Self {
-        use crate::Scope;
         let name = &declaration.name;
-        if declaration.uses.store
-            && let Some(stores) = stores
-        {
-            let open = |scope: Scope| async move {
-                stores
-                    .of(name, scope)
-                    .await
-                    .inspect_err(|why| {
-                        eprintln!("{name} store in {scope}: {why}")
-                    })
-                    .ok()
-            };
-            self.app_store = open(Scope::App).await;
-            self.store = match owner {
-                Some(id) => open(Scope::Owner(id)).await,
-                None => self.app_store.clone(),
-            };
-        }
-        if declaration.uses.search
-            && let Some(searches) = searches
-        {
-            let open = |scope: Scope| {
-                searches
-                    .of(name, scope)
-                    .inspect_err(|why| {
-                        eprintln!("{name} search in {scope}: {why}")
-                    })
-                    .ok()
-            };
-            self.app_search = open(Scope::App);
-            self.search = match owner {
-                Some(id) => open(Scope::Owner(id)),
-                None => self.app_search.clone(),
-            };
+        let store = match stores.filter(|_| declaration.uses.store) {
+            Some(stores) => stores
+                .of(name, scope)
+                .await
+                .inspect_err(|why| eprintln!("{name} store in {scope}: {why}"))
+                .ok(),
+            None => None,
+        };
+        let search =
+            searches
+                .filter(|_| declaration.uses.search)
+                .and_then(|indexes| {
+                    indexes
+                        .of(name, scope)
+                        .inspect_err(|why| {
+                            eprintln!("{name} search in {scope}: {why}")
+                        })
+                        .ok()
+                });
+        Self { store, search }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    pub site: Site,
+    pub app: Data,
+    pub decide: bool,
+    pub now: Value,
+    pub settings: Value,
+    pub state: Value,
+    pub secrets: Option<std::path::PathBuf>,
+}
+
+impl Context {
+    pub(crate) async fn with_data(
+        mut self,
+        declaration: &Declaration,
+        stores: Option<&crate::store::Stores>,
+        searches: Option<&crate::search::SearchIndexes>,
+    ) -> Self {
+        self.app =
+            Data::open(crate::Scope::App, declaration, stores, searches).await;
+        if let Site::Workspace { owner, data, .. } = &mut self.site {
+            *data = Data::open(owner.id.into(), declaration, stores, searches)
+                .await;
         }
         self
     }
 
-    /// What a hook reads as `env`: the run, the workspace when the hook has
-    /// one, the time, the person's settings and `models`.
     pub fn env(&self, models: Value) -> Value {
         let mut env = json!({
-            "run": self.run,
+            "decide": self.decide,
             "now": self.now,
             "settings": self.settings,
             "models": models,
         });
-        if !self.owner.is_null() {
-            env["owner"] = self.owner.clone();
+        if let Site::Workspace { owner, session, .. } = &self.site {
+            env["owner"] = json!(owner);
+            if let Some(run) = session {
+                env["run"] = json!(run);
+            }
         }
         env
     }
@@ -1867,10 +1851,8 @@ pub struct Executor {
     declaration: Arc<Declaration>,
     reach: Arc<dyn Reach>,
     secrets: Option<heiko_net::secrets::SecretStore>,
-    store: Option<Arc<crate::store::Kv>>,
-    app_store: Option<Arc<crate::store::Kv>>,
-    search: Option<Arc<crate::search::SearchIndex>>,
-    app_search: Option<Arc<crate::search::SearchIndex>>,
+    current: Data,
+    app: Data,
     job: Option<JobRef>,
 }
 
@@ -1896,6 +1878,11 @@ impl Executor {
         context: &Context,
         reach: Arc<dyn Reach>,
     ) -> Self {
+        let (current, job) = match &context.site {
+            Site::App => (context.app.clone(), None),
+            Site::Job(job) => (context.app.clone(), Some(job.clone())),
+            Site::Workspace { data, .. } => (data.clone(), None),
+        };
         Self {
             declaration: loaded.declaration.clone(),
             reach,
@@ -1903,11 +1890,9 @@ impl Executor {
                 .secrets
                 .as_ref()
                 .map(heiko_net::secrets::SecretStore::new),
-            store: context.store.clone(),
-            app_store: context.app_store.clone(),
-            search: context.search.clone(),
-            app_search: context.app_search.clone(),
-            job: context.job.clone(),
+            current,
+            app: context.app.clone(),
+            job,
         }
     }
 
@@ -2008,10 +1993,14 @@ mod tests {
             declaration: Arc::new(declaration),
             reach: Arc::new(EmptyReach),
             secrets: None,
-            store: Some(own.clone()),
-            app_store: Some(own),
-            search: None,
-            app_search: None,
+            current: Data {
+                store: Some(own.clone()),
+                search: None,
+            },
+            app: Data {
+                store: Some(own),
+                search: None,
+            },
             job: Some(JobRef {
                 stores,
                 searches: None,

@@ -101,17 +101,10 @@ fn files(name: &str, plugin: &str) -> Files {
 
 fn context(weekday: &str) -> Context {
     Context {
-        run: json!({ "id": "r1", "kind": "main", "turn": 1 }),
-        owner: Value::Null,
         now: json!({ "unix": 0, "iso": "2026-10-09T10:00:00Z", "weekday": weekday }),
         settings: json!({ "days": ["Friday"] }),
         state: json!({}),
-        secrets: None,
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: None,
-        job: None,
+        ..Default::default()
     }
 }
 

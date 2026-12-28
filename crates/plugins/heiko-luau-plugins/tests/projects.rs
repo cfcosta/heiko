@@ -94,8 +94,7 @@ const STORED: &str = "agent-0199b283-f06a-722b-8c75-476700ee0005";
 
 /// The workspace metadata is visible. No checkout folder was granted.
 fn assert_hook_is_in(seen: &Value, owner: &OwnerId) {
-    assert_eq!(seen["run"]["owner"], owner.to_string());
-    assert!(seen["run"].get("checkout").is_none());
+    assert!(seen.get("run").is_none(), "{seen}");
     assert_eq!(seen["owner"], json!({"id":*owner,"name":owner.to_string()}));
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
@@ -143,7 +142,7 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     for owner in &owners {
         let kept = block_on_io(registry.owner_data(*owner));
         assert_hook_is_in(&kept.0["probe"], owner);
-        assert_eq!(kept.0["probe"]["run"], json!({"owner":*owner}));
+        assert!(kept.0["probe"].get("run").is_none());
         let acted = block_on_io(registry.page_action(
             "probe",
             heiko_luau_plugins::Scope::Owner(*owner),
@@ -164,7 +163,7 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let never = block_on_io(registry.owner_data(unknown));
     let seen = &never.0["probe"];
-    assert_eq!(seen["run"]["owner"], unknown.to_string(), "{seen}");
+    assert!(seen.get("run").is_none(), "{seen}");
     assert_eq!(seen["owner"]["id"], unknown.to_string(), "{seen}");
     assert_eq!(seen["owner"]["name"], unknown.to_string(), "{seen}");
     assert_eq!(seen["roots"].get("repository/probe"), None, "{seen}");
@@ -277,10 +276,7 @@ fn a_job_reads_each_owners_independent_store() {
     );
 }
 
-/// ADR 0075, `recover`: as heiko starts, each plugin's `recover` runs in
-/// each workspace by id, with `env.run = { owner }` and the store
-/// it keeps there; a workspace it keeps a store in is recovered whether or
-/// not heiko lists it yet.
+/// Recovery includes owners known only through their persisted data.
 #[test]
 fn recover_runs_in_each_owner_by_id() {
     let home = tempfile::tempdir().unwrap();
@@ -301,12 +297,8 @@ fn recover_runs_in_each_owner_by_id() {
         let kept = block_on_io(kv.everything()).unwrap();
         let recovered = &kept["recovered"];
         assert_eq!(recovered["runs"], json!(["r-dead"]));
-        assert_eq!(
-            recovered["run"],
-            json!({
-                "owner": *owner,
-            })
-        );
+        assert!(recovered.get("run").is_none());
+        assert_eq!(recovered["owner"]["id"], json!(*owner));
         assert_eq!(recovered["owner"]["name"], json!(owner.to_string()));
     }
     let kv = block_on_io(
@@ -316,7 +308,7 @@ fn recover_runs_in_each_owner_by_id() {
     )
     .unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
-    assert_eq!(kept["recovered"]["run"]["owner"], STORED, "{kept:?}");
+    assert_eq!(kept["recovered"]["owner"]["id"], STORED, "{kept:?}");
 }
 
 use crate::common::FakeChats as Chats;
@@ -491,7 +483,8 @@ fn an_action_uses_only_the_attached_checkout() {
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
     let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
-    assert_eq!(seen["run"]["owner"], "personal", "{seen}");
+    assert_eq!(seen["owner"]["id"], "personal", "{seen}");
+    assert_eq!(seen["run"]["live"], false);
     assert_eq!(
         seen["run"]["checkout"],
         json!({"id":"id-docs","name":"docs"})
@@ -586,12 +579,11 @@ fn a_run_sees_its_owner_and_optional_checkout() {
         "id": "id-docs", "name": "docs",
     });
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
-    assert_eq!(seen["run"]["kind"], "chat");
-    assert_eq!(seen["run"]["owner"], ALPHA);
-    assert_eq!(seen["run"]["agent"], "acme");
+    assert_eq!(seen["run"]["external"], false);
+    assert!(seen["run"]["turn"].is_number());
     assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
-    assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
+
     assert_eq!(
         seen["owner"],
         json!({
@@ -752,12 +744,11 @@ return heiko.plugin({
     );
     use heiko_ui_plugin::{OwnerId, agents::AgentId};
     let agent = AgentId::allocate();
-    for (spec, id, label, actor) in [
+    for (spec, id, label) in [
         (
             json!({ "model": [{ "text": "Done." }] }),
             OwnerId::Personal,
             "Personal",
-            None,
         ),
         (
             json!({ "model": [{ "text": "Done." }], "agent": {
@@ -765,7 +756,6 @@ return heiko.plugin({
             } }),
             agent.scope(),
             "review",
-            Some("review"),
         ),
     ] {
         let came = heiko_luau_plugins::looping::run(&files, &spec)
@@ -773,10 +763,11 @@ return heiko.plugin({
             .unwrap();
         assert_eq!(came["owner"], json!(id), "{came}");
         let state = &came["state"];
-        assert_eq!(state["run"]["owner"], json!(id), "{state}");
+        assert!(state["run"]["id"].is_string(), "{state}");
         assert!(state["run"].get("checkout").is_none());
         assert_eq!(state["owner"], json!({"id":id,"name":label}));
-        assert_eq!(state["run"].get("agent"), actor.map(|a| json!(a)).as_ref());
+        assert!(state["run"].get("owner").is_none());
+        assert!(state["run"].get("agent").is_none());
     }
 }
 
