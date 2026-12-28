@@ -5,6 +5,7 @@
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::NavCommand as NavDispatch;
 use heiko_ui_plugin::{
+    luau::Act,
     points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
 };
@@ -26,7 +27,7 @@ use crate::{
     shell::luau_root::{
         inbox::{InboxPage, InboxPreview},
         phone_layout,
-        ui_state::nav::{MANAGER, address_id, directory_target},
+        ui_state::nav::{address_id, directory_target},
     },
 };
 
@@ -148,12 +149,12 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 })
             });
             if let Some(name) = name {
-                super::super::plugin_helpers::emit_plugin_act(
+                super::manage(
                     state,
-                    MANAGER,
-                    serde_json::json!({
-                        "act": "set_enabled", "plugin": name, "enabled": enabled,
-                    }),
+                    Act::SetEnabled {
+                        plugin: name,
+                        enabled,
+                    },
                 );
             }
         }
@@ -409,12 +410,6 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
         Some(choice)
     });
     if let Some(choice) = effect {
-        super::super::plugin_helpers::emit_plugin_act(
-            state,
-            MANAGER,
-            serde_json::json!({
-                "act": "set_title_policy", "choice": choice,
-            }),
-        );
+        super::manage(state, Act::SetTitlePolicy { choice });
     }
 }

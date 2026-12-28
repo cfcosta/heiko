@@ -126,13 +126,9 @@ impl UiPlugin for LuauPluginsUi {
                 .unwrap_or_default()
         };
         if action == ANSWER {
-            let text = |key: &str| args[key].as_str().unwrap_or_default();
-            view.handle.act(Act::Answer {
-                run: text("run").to_owned(),
-                call: text("call").to_owned(),
-                allowed: args["allowed"].as_bool().unwrap_or(false),
-                reason: text("reason").to_owned(),
-            });
+            if let Ok(reply) = serde_json::from_value(args.clone()) {
+                view.handle.act(Act::Answer(reply));
+            }
             return;
         }
         if let Some((plugin, own)) = action

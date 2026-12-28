@@ -599,20 +599,17 @@ impl HostHalf for LuauPluginsHost {
                     return Ok(Some(reply));
                 }
             }
-            Act::Answer {
-                run,
-                call,
-                allowed,
-                reason,
-            } => {
-                // From whichever device answers first; a later answer, or
-                // one for a run that ended, finds nothing to take.
-                let _ = host.allows().answer(
-                    &run,
-                    &call,
-                    crate::chats::Answer { allowed, reason },
-                );
+            Act::Answer(reply) => {
+                host.allows().answer(
+                    &reply.run.0,
+                    &reply.call,
+                    crate::chats::Answer {
+                        allowed: reply.allowed,
+                        reason: String::new(),
+                    },
+                )?;
             }
+
             Act::SetSecret {
                 plugin,
                 name,

@@ -1801,3 +1801,33 @@ fn a_run_action_cannot_supply_a_session_identity_or_model() {
         assert!(serde_json::from_value::<Act>(forged).is_err(), "{key}");
     }
 }
+
+#[test]
+fn approval_requires_a_complete_decision_before_contacting_the_host() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use heiko_ui_plugin::Request;
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let sink = sent.clone();
+    heiko_ui_plugin::testing::with_view(
+        &LuauPluginsUi,
+        Overview::default(),
+        Handle::new(NAME, Rc::new(move |_, req| sink.borrow_mut().push(req))),
+        |view| {
+            for args in [
+                json!({"run":"r","call":"c"}),
+                json!({"run":"r","call":"c","allowed":"yes"}),
+                json!({"run":"r","call":"c","allowed":true,"plugin":"other"}),
+                json!({"run":"r","call":"c","allowed":false}),
+            ] {
+                LuauPluginsUi.on_action(ANSWER, &args, view);
+            }
+        },
+    );
+    assert_eq!(
+        *sent.borrow(),
+        [Request::Act(
+            json!({"act":"answer","run":"r","call":"c","allowed":false})
+        )]
+    );
+}

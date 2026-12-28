@@ -157,7 +157,10 @@ pub const HEIKO_TEST_HEGEL_MODULE: &str = include_str!("heiko_test_hegel.luau");
 /// plugin authors, printed or written by `heiko-plugin types`.
 pub const HEIKO_TYPES: &str = include_str!("heiko.d.luau");
 
-pub use heiko_ui_plugin::{Scope, luau::catalog::*};
+pub use heiko_ui_plugin::{
+    Scope,
+    luau::{Act, Approval, catalog::*},
+};
 
 /// The only queries that can draw a remote view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,56 +182,6 @@ pub enum Fetch {
         /// What the inputs its `drafts` names hold, by id.
         #[serde(default)]
         drafts: BTreeMap<String, String>,
-    },
-}
-
-/// What the plugins page asks the host.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Act {
-    /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
-    SetEnabled { plugin: String, enabled: bool },
-    /// Changes the host's preference among already approved title policies.
-    SetTitlePolicy {
-        choice: heiko_ui_plugin::title::TitlePolicyChoice,
-    },
-    /// Copies the shipped built-in `plugin` into the plugins repository so the
-    /// person can customize and override it (ADR 0066).
-    ForkBuiltIn { plugin: String },
-    /// Removes a forked override of built-in `plugin` from the plugins
-    /// repository, restoring the shipped built-in (ADR 0066).
-    RevertBuiltIn { plugin: String },
-    /// Keeps `value` as `plugin`'s secret `name`, which only its HTTP
-    /// requests reach.
-    SetSecret {
-        plugin: String,
-        name: String,
-        value: String,
-    },
-    /// A page runs outside a session. The required scope selects exactly
-    /// one data store and never grants authority to act as its owner.
-    PageAction {
-        plugin: String,
-        scope: Scope,
-        action: String,
-        args: Value,
-    },
-    /// The person's answer to what the call `call` of `run` asked them
-    /// to allow (`heiko.allow`): from whichever device answers first.
-    Answer {
-        run: String,
-        call: String,
-        allowed: bool,
-        #[serde(default)]
-        reason: String,
-    },
-    /// Resolve the session, settings and state on the host. Standalone
-    /// commands have no session and retain no model.
-    Action {
-        plugin: String,
-        action: String,
-        args: Value,
-        run: Option<heiko_agent::tool::RunId>,
     },
 }
 
