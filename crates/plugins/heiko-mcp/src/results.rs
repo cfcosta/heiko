@@ -13,7 +13,8 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{ImageContent, InputBlock};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 /// The most text the model gets from one call, in tokens (about
 /// 20 KB). Past it, the text is cut in the middle.
@@ -86,6 +87,171 @@ pub struct Mapped {
     pub is_error: bool,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCallToolResult {
+    #[serde(default, deserialize_with = "ok_or_default")]
+    content: Vec<Value>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    is_error: bool,
+    #[serde(default, deserialize_with = "some_value")]
+    structured_content: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StructuredResult<'a> {
+    content: &'a [Value],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured_content: Option<&'a Value>,
+    is_error: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ContentBlock {
+    Text {
+        #[serde(default, deserialize_with = "ok_or_default")]
+        text: String,
+    },
+    Image {
+        #[serde(default, deserialize_with = "ok_or_default")]
+        data: Option<String>,
+        #[serde(
+            default,
+            rename = "mimeType",
+            deserialize_with = "ok_or_default"
+        )]
+        mime_type: Option<String>,
+    },
+    Audio {
+        #[serde(default, deserialize_with = "ok_or_default")]
+        data: Option<String>,
+        #[serde(
+            default,
+            rename = "mimeType",
+            deserialize_with = "ok_or_default"
+        )]
+        mime_type: Option<String>,
+    },
+    ResourceLink(ResourceLink),
+    Resource {
+        #[serde(default, deserialize_with = "ok_or_default")]
+        resource: ResourceContent,
+    },
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceLink {
+    #[serde(default, deserialize_with = "ok_or_default")]
+    uri: String,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    mime_type: Option<String>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    size: Option<u64>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    description: Option<String>,
+}
+
+impl ResourceLink {
+    fn format(&self, server: &str) -> String {
+        let mut text = format!("[Resource {}", self.uri);
+        if let Some(title) = self.title.as_deref().or(self.name.as_deref()) {
+            text.push_str(&format!(" \"{title}\""));
+        }
+        let mut about = Vec::new();
+        if let Some(mime) = &self.mime_type {
+            about.push(mime.clone());
+        }
+        if let Some(size) = self.size {
+            about.push(size.to_string());
+        }
+        if !about.is_empty() {
+            text.push_str(&format!(" ({})", about.join(", ")));
+        }
+        if let Some(description) = &self.description {
+            text.push_str(&format!(": {}", description.trim_end_matches('.')));
+        }
+        text.push_str(&format!(
+            ". Read it with read_mcp_resource (server \"{server}\")]"
+        ));
+        text
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceContent {
+    #[serde(default, deserialize_with = "ok_or_default")]
+    uri: String,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    mime_type: Option<String>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    text: Option<String>,
+    #[serde(default, deserialize_with = "ok_or_default")]
+    blob: Option<String>,
+}
+
+impl ResourceContent {
+    fn into_input_block(
+        self,
+        spill: &Spill,
+        inline_images: bool,
+    ) -> InputBlock {
+        if let Some(text) = self.text {
+            return InputBlock::text(text);
+        }
+        let mime = self
+            .mime_type
+            .as_deref()
+            .unwrap_or("application/octet-stream");
+        if inline_images
+            && mime.starts_with("image/")
+            && let Some(data) = self.blob
+        {
+            return InputBlock::Image(ImageContent {
+                data: data.trim().to_owned(),
+                mime_type: mime.to_owned(),
+            });
+        }
+        InputBlock::text(match save(self.blob.as_deref(), mime, spill) {
+            Ok(path) => format!(
+                "[Resource {} ({mime}) saved to {}]",
+                self.uri,
+                path.display()
+            ),
+            Err(error) => format!("[Resource {} ({mime}): {error}]", self.uri),
+        })
+    }
+}
+
+/// Deserializes a field leniently, falling back to `T::default()` if the
+/// wire value has an unexpected JSON type.
+fn ok_or_default<'de, T, D>(deserializer: D) -> Result<T, D::Error>
+where
+    T: DeserializeOwned + Default,
+    D: Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)
+        .ok()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default())
+}
+
+/// Distinguishes a present `null` field (`Some(Value::Null)`) from an absent
+/// field (`None`, via `#[serde(default)]`).
+fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
 /// Maps a `CallToolResult`, as JSON, for the model and for scripts.
 pub fn map_result(
     server: &str,
@@ -93,35 +259,29 @@ pub fn map_result(
     result: &Value,
     spill: &Spill,
 ) -> Mapped {
-    let blocks = result
-        .get("content")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let is_error = result
-        .get("isError")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let mut structured = Map::new();
-    structured.insert("content".into(), Value::Array(blocks.clone()));
-    if let Some(value) = result.get("structuredContent") {
-        structured.insert("structuredContent".into(), value.clone());
-    }
-    structured.insert("isError".into(), json!(is_error));
+    let raw = RawCallToolResult::deserialize(result).unwrap_or_default();
+    let structured = serde_json::to_value(StructuredResult {
+        content: &raw.content,
+        structured_content: raw.structured_content.as_ref(),
+        is_error: raw.is_error,
+    })
+    .ok();
 
-    let mut items: Vec<InputBlock> = blocks
+    let mut items: Vec<InputBlock> = raw
+        .content
         .iter()
         .map(|block| content_block(server, block, spill))
         .collect();
     if items.is_empty()
-        && let Some(value) = result.get("structuredContent")
+        && let Some(value) = &raw.structured_content
     {
         items.push(InputBlock::text(
             serde_json::to_string_pretty(value).unwrap_or_default(),
         ));
     }
     let mut items = limit_text(items, spill);
-    if is_error && !items.iter().any(|item| matches!(item, InputBlock::Text(_)))
+    if raw.is_error
+        && !items.iter().any(|item| matches!(item, InputBlock::Text(_)))
     {
         items.insert(0, InputBlock::text(error_text(server, tool)));
     }
@@ -129,9 +289,9 @@ pub fn map_result(
         output: ToolOutput {
             content: items,
             details: None,
-            structured: Some(Value::Object(structured)),
+            structured,
         },
-        is_error,
+        is_error: raw.is_error,
     }
 }
 
@@ -139,58 +299,33 @@ pub(crate) fn text_block(text: impl Into<String>) -> InputBlock {
     InputBlock::text(text)
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
-}
-
 /// One content block for the model.
 fn content_block(server: &str, block: &Value, spill: &Spill) -> InputBlock {
-    match str_field(block, "type") {
-        Some("text") => {
-            InputBlock::text(str_field(block, "text").unwrap_or_default())
+    match ContentBlock::deserialize(block) {
+        Ok(ContentBlock::Text { text }) => InputBlock::text(text),
+        Ok(ContentBlock::Image {
+            data: Some(data),
+            mime_type: Some(mime_type),
+        }) => InputBlock::Image(ImageContent { data, mime_type }),
+        Ok(ContentBlock::Image { .. }) => {
+            InputBlock::text("[An image without data or type]")
         }
-        Some("image") => {
-            match (str_field(block, "data"), str_field(block, "mimeType")) {
-                (Some(data), Some(mime)) => InputBlock::Image(ImageContent {
-                    data: data.to_owned(),
-                    mime_type: mime.to_owned(),
-                }),
-                _ => InputBlock::text("[An image without data or type]"),
-            }
+        Ok(ContentBlock::Audio { data, mime_type }) => {
+            let mime = mime_type.as_deref().unwrap_or("audio");
+            InputBlock::text(match save(data.as_deref(), mime, spill) {
+                Ok(path) => {
+                    format!("[Audio ({mime}) saved to {}]", path.display())
+                }
+                Err(error) => format!("[Audio ({mime}): {error}]"),
+            })
         }
-        Some("audio") => {
-            let mime = str_field(block, "mimeType").unwrap_or("audio");
-            InputBlock::text(
-                match save(str_field(block, "data"), mime, spill) {
-                    Ok(path) => {
-                        format!("[Audio ({mime}) saved to {}]", path.display())
-                    }
-                    Err(error) => format!("[Audio ({mime}): {error}]"),
-                },
-            )
+        Ok(ContentBlock::ResourceLink(link)) => {
+            InputBlock::text(link.format(server))
         }
-        Some("resource_link") => InputBlock::text(resource_link(server, block)),
-        Some("resource") => {
-            let resource = block.get("resource").unwrap_or(&Value::Null);
-            let uri = str_field(resource, "uri").unwrap_or_default();
-            if let Some(text) = str_field(resource, "text") {
-                return InputBlock::text(text);
-            }
-            let mime = str_field(resource, "mimeType")
-                .unwrap_or("application/octet-stream");
-            InputBlock::text(
-                match save(str_field(resource, "blob"), mime, spill) {
-                    Ok(path) => {
-                        format!(
-                            "[Resource {uri} ({mime}) saved to {}]",
-                            path.display()
-                        )
-                    }
-                    Err(error) => format!("[Resource {uri} ({mime}): {error}]"),
-                },
-            )
+        Ok(ContentBlock::Resource { resource }) => {
+            resource.into_input_block(spill, false)
         }
-        _ => InputBlock::text(block.to_string()),
+        Err(_) => InputBlock::text(block.to_string()),
     }
 }
 
@@ -199,30 +334,9 @@ fn content_block(server: &str, block: &Value, spill: &Spill) -> InputBlock {
 /// the link does not have it. The title is the link's `title`, else its
 /// `name`.
 pub fn resource_link(server: &str, block: &Value) -> String {
-    let mut text =
-        format!("[Resource {}", str_field(block, "uri").unwrap_or_default());
-    if let Some(title) =
-        str_field(block, "title").or_else(|| str_field(block, "name"))
-    {
-        text.push_str(&format!(" \"{title}\""));
-    }
-    let mut about = Vec::new();
-    if let Some(mime) = str_field(block, "mimeType") {
-        about.push(mime.to_owned());
-    }
-    if let Some(size) = block.get("size").and_then(Value::as_u64) {
-        about.push(size.to_string());
-    }
-    if !about.is_empty() {
-        text.push_str(&format!(" ({})", about.join(", ")));
-    }
-    if let Some(description) = str_field(block, "description") {
-        text.push_str(&format!(": {}", description.trim_end_matches('.')));
-    }
-    text.push_str(&format!(
-        ". Read it with read_mcp_resource (server \"{server}\")]"
-    ));
-    text
+    ResourceLink::deserialize(block)
+        .unwrap_or_default()
+        .format(server)
 }
 
 /// What a `ReadResourceResult`'s `contents` become for the model: text as
@@ -232,36 +346,16 @@ pub fn resource_link(server: &str, block: &Value) -> String {
 pub fn resource_contents(contents: &[Value], spill: &Spill) -> Vec<InputBlock> {
     let items = contents
         .iter()
+        .map(|content| {
+            ResourceContent::deserialize(content).unwrap_or_default()
+        })
         .filter(|content| {
             !crate::resources::is_app(
-                str_field(content, "uri").unwrap_or_default(),
-                str_field(content, "mimeType"),
+                &content.uri,
+                content.mime_type.as_deref(),
             )
         })
-        .map(|content| {
-            let uri = str_field(content, "uri").unwrap_or_default();
-            if let Some(text) = str_field(content, "text") {
-                return InputBlock::text(text);
-            }
-            let mime = str_field(content, "mimeType")
-                .unwrap_or("application/octet-stream");
-            let blob = str_field(content, "blob");
-            if mime.starts_with("image/")
-                && let Some(data) = blob
-            {
-                return InputBlock::Image(ImageContent {
-                    data: data.trim().to_owned(),
-                    mime_type: mime.to_owned(),
-                });
-            }
-            InputBlock::text(match save(blob, mime, spill) {
-                Ok(path) => format!(
-                    "[Resource {uri} ({mime}) saved to {}]",
-                    path.display()
-                ),
-                Err(error) => format!("[Resource {uri} ({mime}): {error}]"),
-            })
-        })
+        .map(|content| content.into_input_block(spill, true))
         .collect();
     limit_text(items, spill)
 }
@@ -304,4 +398,103 @@ fn limit_text(items: Vec<InputBlock>, spill: &Spill) -> Vec<InputBlock> {
     budget_blocks(items, TEXT_TOKENS, |full| {
         spill.write(full.as_bytes(), "txt")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn test_spill() -> (tempfile::TempDir, Spill) {
+        let dir = tempfile::tempdir().unwrap();
+        let spill = Spill::new(dir.path(), "heiko-mcp");
+        (dir, spill)
+    }
+
+    fn text_of(block: &InputBlock) -> &str {
+        match block {
+            InputBlock::Text(t) => &t.text,
+            other => panic!("expected text block, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn wire_edge_cases_match_lenient_mcp_contract() {
+        let (_dir, spill) = test_spill();
+        let audio_b64 =
+            base64::engine::general_purpose::STANDARD.encode(b"RIFF");
+        let img_b64 = base64::engine::general_purpose::STANDARD.encode(b"PNG");
+        let result = json!({
+            "content": [
+                {"type": "text", "text": 123},
+                {"type": "image", "data": "aGk="},
+                {"type": "image", "data": 42, "mimeType": "image/png"},
+                {"type": "audio", "data": audio_b64, "mimeType": "audio/wav"},
+                {"type": "audio", "data": "!!!not-base64!!!"},
+                {"type": "audio"},
+                {"type": "resource_link", "uri": "file:///x", "size": "not-a-u64"},
+                {"type": "resource"},
+                {"type": "resource", "resource": "not-an-object"},
+                {"type": "resource", "resource": {"uri": "file:///p.png", "mimeType": "image/png", "blob": img_b64}},
+                {"type": "future_block", "foo": "bar"},
+                "raw-string-block"
+            ],
+            "isError": "not-a-bool"
+        });
+        let mapped = map_result("srv", "tool", &result, &spill);
+        assert!(!mapped.is_error);
+        let items = &mapped.output.content;
+        assert_eq!(items.len(), 12);
+        assert_eq!(text_of(&items[0]), "");
+        assert_eq!(text_of(&items[1]), "[An image without data or type]");
+        assert_eq!(text_of(&items[2]), "[An image without data or type]");
+        assert!(text_of(&items[3]).starts_with("[Audio (audio/wav) saved to "));
+        assert!(text_of(&items[3]).ends_with(".wav]"));
+        assert_eq!(
+            text_of(&items[4]),
+            "[Audio (audio): its data is not valid base64]"
+        );
+        assert_eq!(text_of(&items[5]), "[Audio (audio): no data]");
+        assert_eq!(
+            text_of(&items[6]),
+            "[Resource file:///x. Read it with read_mcp_resource (server \"srv\")]"
+        );
+        assert_eq!(
+            text_of(&items[7]),
+            "[Resource  (application/octet-stream): no data]"
+        );
+        assert_eq!(
+            text_of(&items[8]),
+            "[Resource  (application/octet-stream): no data]"
+        );
+        // Embedded resource images in tool results are saved to spill, not inlined.
+        assert!(
+            text_of(&items[9])
+                .starts_with("[Resource file:///p.png (image/png) saved to ")
+        );
+        assert!(text_of(&items[9]).ends_with(".png]"));
+        assert_eq!(
+            text_of(&items[10]),
+            json!({"type": "future_block", "foo": "bar"}).to_string()
+        );
+        assert_eq!(text_of(&items[11]), "\"raw-string-block\"");
+    }
+
+    #[test]
+    fn structured_content_null_and_non_array_content_preserved() {
+        let (_dir, spill) = test_spill();
+        let result = json!({
+            "content": "not-an-array",
+            "structuredContent": null,
+            "isError": false
+        });
+        let mapped = map_result("srv", "tool", &result, &spill);
+        assert_eq!(mapped.output.content.len(), 1);
+        assert_eq!(text_of(&mapped.output.content[0]), "null");
+        assert_eq!(
+            mapped.output.structured.unwrap(),
+            json!({"content": [], "structuredContent": null, "isError": false})
+        );
+    }
 }
