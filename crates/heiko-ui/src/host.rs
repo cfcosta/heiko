@@ -1092,7 +1092,7 @@ impl Host {
             to inspect a recursive inference. File edits never change your context.";
         let is_external = self.is_external_model(&choice.model);
         let mut instructions = registered.instructions();
-        if let entering::Target::Agent(acting) = target {
+        if let Some(acting) = target.acting() {
             let profile = &acting.profile;
             anyhow::ensure!(
                 !is_external,
@@ -1132,12 +1132,6 @@ impl Host {
             .map(|option| option.context)
             .or_else(|| find(&choice.model).map(|model| model.context_window));
         let tracking = self.tracking(&mut run, issue.as_ref());
-        let owner = match target {
-            entering::Target::Agent(acting) => {
-                heiko_ui_plugin::SessionOwner::Agent(acting.profile.id)
-            }
-            _ => heiko_ui_plugin::SessionOwner::Local(run.project.id.clone()),
-        };
         let plan = SessionPlan {
             choice: choice.clone(),
             access: models.provider_label_for(&choice.model).to_owned(),
@@ -1145,10 +1139,7 @@ impl Host {
             window,
         };
         let tag = RunTag {
-            origin: SessionOrigin {
-                owner,
-                checkout: run.checkout.as_ref().map(|repo| repo.id.clone()),
-            },
+            origin: target.origin(),
             issue: issue.clone(),
             plan: plan.clone(),
             tracking,
@@ -1205,7 +1196,7 @@ impl Host {
         self.start_session(
             prompt.into(),
             choice,
-            entering::Target::Agent(profile.into()),
+            entering::Target::agent(profile, None),
             issue,
         )
         .await
@@ -1253,7 +1244,7 @@ impl Host {
         self.start_session(
             prompt,
             choice,
-            entering::Target::Directory(ctx),
+            entering::Target::personal(ctx, None),
             issue,
         )
         .await
@@ -1266,22 +1257,21 @@ impl Host {
             .await
             .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
         use heiko_ui_plugin::SessionOwner;
-        Ok(match (start.origin.owner, start.origin.checkout) {
-            (SessionOwner::Agent(id), None) => {
-                entering::Target::Agent(self.identity(id)?.into())
+        let checkout = start
+            .origin
+            .checkout
+            .as_ref()
+            .map(|id| self.checkout_by_id(id))
+            .transpose()?;
+        Ok(match start.origin.owner {
+            SessionOwner::Agent(id) => {
+                entering::Target::agent(self.identity(id)?, checkout)
             }
-            (SessionOwner::Agent(_), Some(_)) => {
-                anyhow::bail!("Unexpected agent checkout for {run}")
-            }
-            (SessionOwner::Local(project), None) => {
-                entering::Target::Directory(
-                    self.project_ctx(&project)
-                        .ok_or_else(|| anyhow::anyhow!("No owner {project}"))?,
-                )
-            }
-            (SessionOwner::Local(_), Some(id)) => {
-                entering::Target::Checkout(self.checkout_by_id(&id)?)
-            }
+            SessionOwner::Local(project) => entering::Target::personal(
+                self.project_ctx(&project)
+                    .ok_or_else(|| anyhow::anyhow!("No owner {project}"))?,
+                checkout,
+            ),
         })
     }
 
@@ -1300,7 +1290,7 @@ impl Host {
         self.start_session(
             prompt,
             choice,
-            entering::Target::Checkout(repo),
+            entering::Target::personal(self.project_ctx_of(&repo), Some(repo)),
             issue,
         )
         .await

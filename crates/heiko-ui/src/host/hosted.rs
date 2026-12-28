@@ -417,13 +417,8 @@ impl Host {
 
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
-        let (project, checkout) = match target {
-            entering::Target::Agent(acting) => (acting.profile.context(), None),
-            entering::Target::Directory(project) => (project.clone(), None),
-            entering::Target::Checkout(repo) => {
-                (self.project_ctx_of(repo), Some(self.repo_ctx(repo)))
-            }
-        };
+        let project = target.context();
+        let checkout = target.checkout.as_ref().map(|slot| self.repo_ctx(slot));
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
             let project_plugins = settings.project_plugins.get(&project.id.0);

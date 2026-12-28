@@ -3,14 +3,23 @@
 use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
+use heiko_ui_plugin::{
+    ProjectCtx,
+    SessionOwner,
+    agents::{Acting, Identity},
+};
 
 use super::*;
 
-/// A directory needs no repository or workspace adapter.
-pub(super) enum Target {
-    Agent(heiko_ui_plugin::agents::Acting),
-    Directory(heiko_ui_plugin::ProjectCtx),
-    Checkout(RepoSlot),
+/// Who owns the session is independent of where its files live.
+pub(super) struct Target {
+    owner: Owner,
+    pub(super) checkout: Option<RepoSlot>,
+}
+
+enum Owner {
+    Personal(ProjectCtx),
+    Agent(Acting),
 }
 
 pub(super) struct Built {
@@ -31,14 +40,55 @@ pub(super) struct Resources {
 }
 
 impl Target {
+    pub(super) fn personal(
+        scope: ProjectCtx,
+        checkout: Option<RepoSlot>,
+    ) -> Self {
+        Self {
+            owner: Owner::Personal(scope),
+            checkout,
+        }
+    }
+
+    pub(super) fn agent(profile: Identity, checkout: Option<RepoSlot>) -> Self {
+        Self {
+            owner: Owner::Agent(profile.into()),
+            checkout,
+        }
+    }
+
+    pub(super) fn acting(&self) -> Option<&Acting> {
+        match &self.owner {
+            Owner::Agent(agent) => Some(agent),
+            Owner::Personal(_) => None,
+        }
+    }
+
+    pub(super) fn context(&self) -> ProjectCtx {
+        match &self.owner {
+            Owner::Agent(agent) => agent.profile.context(),
+            Owner::Personal(ctx) => ctx.clone(),
+        }
+    }
+
+    pub(super) fn origin(&self) -> SessionOrigin {
+        SessionOrigin {
+            owner: match &self.owner {
+                Owner::Agent(agent) => SessionOwner::Agent(agent.profile.id),
+                Owner::Personal(ctx) => SessionOwner::Local(ctx.id.clone()),
+            },
+            checkout: self.checkout.as_ref().map(|slot| slot.id.clone()),
+        }
+    }
+
     /// Bind the inbox to its persisted owner before sending anything
     /// to the model, history or connected clients.
     pub(super) fn deliver(
         &mut self,
         actor: heiko_ui_plugin::agents::Actor,
     ) -> anyhow::Result<()> {
-        match self {
-            Self::Agent(acting) if acting.profile.id == actor.id => {
+        match &mut self.owner {
+            Owner::Agent(acting) if acting.profile.id == actor.id => {
                 acting.via = actor.via;
                 Ok(())
             }
@@ -46,58 +96,57 @@ impl Target {
         }
     }
 
+    fn services(&self, host: &Host) -> anyhow::Result<Services> {
+        let services = Services::default();
+        let Some(acting) = self.acting() else {
+            return Ok(services);
+        };
+        let id = acting.profile.id;
+        let access = host
+            .provided(Services::default())
+            .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
+            .and_then(|control| control.server_access(id))
+            .ok_or_else(|| anyhow::anyhow!("Unknown agent {id}"))?;
+        Ok(services
+            .offer(names::ACTOR, acting.clone())
+            .offer(names::AGENT_SERVERS, access))
+    }
+
     pub(super) async fn open(
         &self,
         host: &Host,
         run: &RunId,
     ) -> anyhow::Result<Resources> {
+        use heiko_ui_plugin::RunCommands;
+        let mut services = self.services(host)?;
         let name = run.storage_key();
-        let Self::Checkout(repo) = self else {
+        let Some(repo) = &self.checkout else {
             let dir = host.runs_dir().join(name);
             tokio::fs::create_dir_all(&dir).await?;
-            let services = Services::default()
-                .offer(names::RUN_COMMANDS, heiko_ui_plugin::RunCommands::Off);
-            let services = match self {
-                Self::Agent(acting) => {
-                    let access = host
-                        .provided(Services::default())
-                        .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>(
-                        )
-                        .and_then(|control| {
-                            control.server_access(acting.profile.id)
-                        })
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "Unknown agent {}",
-                                acting.profile.id
-                            )
-                        })?;
-                    services
-                        .offer(names::ACTOR, acting.clone())
-                        .offer(names::AGENT_SERVERS, access)
-                }
-                _ => services,
-            };
             return Ok(Resources {
                 dir,
-                services,
+                services: services.offer(names::RUN_COMMANDS, RunCommands::Off),
                 plugins: Vec::new(),
             });
         };
-        let mut services = Services::default();
         let workspace = repo.repository().await?.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
-        let commands = match host.launcher_of(repo).await {
-            Some(launcher) => {
-                if let Some(repo_launcher) =
-                    host.repo_launcher(repo, launcher.clone()).await
-                {
-                    services =
-                        services.offer(names::REPO_LAUNCHER, repo_launcher);
+        let commands = match self.owner {
+            // A checkout grants file changes. Never inherit a person's
+            // shell, repo launcher or environment from the checkout.
+            Owner::Agent(_) => RunCommands::Off,
+            Owner::Personal(_) => match host.launcher_of(repo).await {
+                Some(launcher) => {
+                    if let Some(repo_launcher) =
+                        host.repo_launcher(repo, launcher.clone()).await
+                    {
+                        services =
+                            services.offer(names::REPO_LAUNCHER, repo_launcher);
+                    }
+                    RunCommands::Through(launcher)
                 }
-                heiko_ui_plugin::RunCommands::Through(launcher)
-            }
-            None => heiko_ui_plugin::RunCommands::Direct,
+                None => RunCommands::Direct,
+            },
         };
         services = services
             .offer(names::TURN_HOOKS, workspace.turns)
@@ -121,14 +170,14 @@ mod tests {
     #[test]
     fn a_delivery_cannot_borrow_another_sessions_identity() {
         let owner = AgentId::allocate();
-        let mut target = Target::Agent(
+        let mut target = Target::agent(
             Identity {
                 id: owner,
                 name: "review".to_owned().try_into().unwrap(),
                 purpose: "Review changes".to_owned().try_into().unwrap(),
                 servers: Default::default(),
-            }
-            .into(),
+            },
+            None,
         );
         let expected = Actor {
             id: owner,
@@ -136,9 +185,6 @@ mod tests {
         };
         target.deliver(expected).unwrap();
         assert!(target.deliver(Actor::direct(AgentId::allocate())).is_err());
-        let Target::Agent(acting) = target else {
-            unreachable!()
-        };
-        assert_eq!(acting.actor(), expected);
+        assert_eq!(target.acting().unwrap().actor(), expected);
     }
 }
