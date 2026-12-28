@@ -607,6 +607,35 @@ mod tests {
     }
 
     #[test]
+    fn a_settled_owner_cannot_change_its_record_or_its_successor() {
+        for replacement in [true, false] {
+            let budget = AttemptBudget::default();
+            let mut old = socket(&budget);
+            refused(&mut old, lane::CONNECTION_LIMIT_REACHED);
+            let next = replacement.then(|| budget.recover(1).unwrap());
+            let before = budget.history();
+
+            old.received(128);
+            old.dispatch();
+            assert!(!old.acknowledge());
+            assert!(!old.observe(&crate::event::AssistantEvent::TextDelta {
+                index: 0,
+                delta: "late".into(),
+            }));
+            old.finish(AttemptOutcome::Completed);
+            drop(old);
+            assert_eq!(budget.history(), before);
+
+            if let Some(mut next) = next {
+                next.dispatch();
+                assert!(next.acknowledge());
+                next.finish(AttemptOutcome::Completed);
+                assert_eq!(budget.history()[1].delivery, Delivery::Completed);
+            }
+        }
+    }
+
+    #[test]
     fn only_the_owner_can_act_on_the_latest_refusal() {
         let budget = AttemptBudget::default();
         let mut first = socket(&budget);

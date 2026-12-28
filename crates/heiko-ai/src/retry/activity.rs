@@ -7,15 +7,22 @@ use tokio::time::Instant;
 use super::{Attempt, AttemptBudget, AttemptOutcome, InFlight, TransportKind};
 use crate::event::AssistantEvent;
 
+/// Local milestones only advance. A new attempt starts with a new owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Progress {
+    Waiting,
+    Accepted,
+    Output,
+    Finished,
+}
+
 #[derive(Debug)]
 pub(crate) struct Activity {
     pub(crate) budget: AttemptBudget,
     pub(crate) number: u32,
     started: Instant,
     bytes: usize,
-    accepted: bool,
-    output: bool,
-    finished: bool,
+    progress: Progress,
     work: Option<InFlight>,
 }
 
@@ -36,9 +43,7 @@ impl Activity {
             number,
             started: Instant::now(),
             bytes: 0,
-            accepted: false,
-            output: false,
-            finished: false,
+            progress: Progress::Waiting,
         }
     }
 
@@ -59,6 +64,9 @@ impl Activity {
     }
 
     pub(crate) fn dispatch(&self) {
+        if self.progress != Progress::Waiting {
+            return;
+        }
         self.budget.current(|record| {
             record.queued_for = self.started.elapsed();
             record.dispatch();
@@ -71,10 +79,10 @@ impl Activity {
 
     /// Report the first acknowledgement even when it has no response id.
     pub(crate) fn acknowledge(&mut self) -> bool {
-        if self.accepted {
+        if self.progress != Progress::Waiting {
             return false;
         }
-        self.accepted = true;
+        self.progress = Progress::Accepted;
         self.budget.current(|record| {
             record.accepted_after = Some(self.started.elapsed());
             record.accept();
@@ -83,15 +91,17 @@ impl Activity {
     }
 
     pub(crate) fn observe(&mut self, event: &AssistantEvent) -> bool {
-        let progress = is_output(event);
-        if !self.output && progress {
+        if self.progress == Progress::Finished || !is_output(event) {
+            return false;
+        }
+        if self.progress != Progress::Output {
             self.acknowledge();
-            self.output = true;
+            self.progress = Progress::Output;
             self.budget.current(|record| {
                 record.first_output_after = Some(self.started.elapsed());
             });
         }
-        progress
+        true
     }
 
     pub(crate) fn finish(&mut self, outcome: AttemptOutcome) {
@@ -102,7 +112,11 @@ impl Activity {
         &mut self,
         update: impl FnOnce(&mut Attempt) -> AttemptOutcome,
     ) {
-        self.finished = true;
+        if std::mem::replace(&mut self.progress, Progress::Finished)
+            == Progress::Finished
+        {
+            return;
+        }
         self.budget.current(|record| {
             record.elapsed = Some(self.started.elapsed());
             record.response_bytes = self.bytes;
@@ -114,9 +128,7 @@ impl Activity {
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        if !self.finished {
-            self.finish(AttemptOutcome::Cancelled);
-        }
+        self.finish(AttemptOutcome::Cancelled);
     }
 }
 
