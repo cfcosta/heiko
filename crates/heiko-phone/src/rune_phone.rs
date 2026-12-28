@@ -156,7 +156,7 @@ impl PhoneBridge {
 
     fn persist_replica(&self, shell: &RuneShellState) {
         if let Some(remote) = &self.remote {
-            let replica = shell.with_workspace(|ws| ws.persisted_replica());
+            let replica = shell.phone_replica();
             remote.events_tx.save_replica(replica);
         }
     }
@@ -992,6 +992,41 @@ mod tests {
     }
 
     #[test]
+    fn a_late_save_from_a_previous_computer_cannot_replace_the_current_snapshot()
+     {
+        use heiko_ui_state::class_b::PersistedReplica;
+        let dir = tempfile::tempdir().unwrap();
+        let mut previous = PhoneRuneState::new("phone");
+        previous
+            .apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(7))));
+        previous.apply_remote_out(RemoteOut::Host(HostUpdate::Run(Box::new(
+            test_run("old", "Private", "do not restore"),
+        ))));
+        let late = previous.shell.phone_replica();
+        assert_eq!(late.synced.runs.len(), 1);
+
+        let mut current = PhoneRuneState::connect(Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Ok(None)),
+            name: "phone".into(),
+        })
+        .unwrap();
+        current.apply_remote_out(RemoteOut::PersistReplica);
+        current
+            .bridge
+            .remote
+            .as_ref()
+            .unwrap()
+            .events_tx
+            .save_replica(late);
+        current.stop();
+
+        let saved =
+            PersistedReplica::load(dir.path()).expect("current workspace");
+        assert!(saved.synced.runs.is_empty());
+    }
+
+    #[test]
     fn a_host_switch_discards_old_input_even_when_session_ids_match() {
         let mut phone = PhoneRuneState::new_with_embedded_client("phone");
         let connect = |phone: &mut PhoneRuneState, id| {
@@ -1610,7 +1645,7 @@ mod tests {
             test_view_key("home"),
             test_built_view("heiko-test", "cached view"),
         );
-        let replica = PersistedReplica::new(hlc_b, synced, views.clone());
+        let replica = PersistedReplica::new(None, hlc_b, synced, views.clone());
 
         assert!(
             phone
@@ -2256,8 +2291,7 @@ mod tests {
                         phone.shell.with_workspace(|ws| ws.root_digest());
                     let before_hlc =
                         phone.shell.with_workspace(|ws| ws.hlc().last());
-                    let persisted =
-                        phone.shell.with_workspace(|ws| ws.persisted_replica());
+                    let persisted = phone.shell.phone_replica();
                     persisted.store(dir.path()).expect("store replica.cbor");
 
                     let loaded = PersistedReplica::load(dir.path())

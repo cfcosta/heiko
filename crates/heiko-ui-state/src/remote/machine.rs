@@ -880,7 +880,6 @@ mod session_flow {
             if switched {
                 self.commands.push(DriverCommand::DeleteReplica);
                 self.outs.push(RemoteOut::ResetWorkspace);
-                self.outs.push(RemoteOut::PersistReplica);
             }
             self.outbox.acknowledge(&paired.executed);
             self.commands.push(DriverCommand::ActivatePairedConnection {
@@ -1488,21 +1487,23 @@ impl RemoteMachine {
         let switched = credentials
             .as_ref()
             .is_some_and(|creds| outbox.bind_host(creds.host_id));
-        if switched {
+        let host = credentials.as_ref().map(|creds| creds.host_id);
+        let foreign = persisted_replica
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.belongs_to(host));
+        if switched || foreign {
             step.outs.push(RemoteOut::ResetWorkspace);
-            if waiting > 0 {
-                step.outs.push(dropped_alert(waiting));
-            }
+            step.commands.push(DriverCommand::DeleteReplica);
         } else if let Some(replica) = persisted_replica {
             step.outs.push(RemoteOut::RestoreReplica(Box::new(replica)));
         }
-
+        if switched && waiting > 0 {
+            step.outs.push(dropped_alert(waiting));
+        }
         let unsent = outbox.len();
         let mut machine = Self::new(phone_name.clone(), outbox);
         if switched {
-            step.commands.push(DriverCommand::DeleteReplica);
             machine.request_save(&mut step);
-            step.outs.push(RemoteOut::PersistReplica);
         }
         step.outs.push(RemoteOut::PhoneName(phone_name));
 
@@ -1745,7 +1746,6 @@ impl RemoteMachine {
                 self.outbox.taken(u64::MAX);
                 self.request_save(&mut step);
                 step.outs.push(RemoteOut::ResetWorkspace);
-                step.outs.push(RemoteOut::PersistReplica);
                 step.outs.push(unsent_changed());
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             }

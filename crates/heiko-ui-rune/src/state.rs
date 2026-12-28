@@ -855,6 +855,13 @@ impl RuneShellState {
         *self = next;
     }
 
+    /// Capture the computer alongside the workspace before the snapshot
+    /// crosses the asynchronous driver queue.
+    pub fn phone_replica(&self) -> heiko_ui_state::class_b::PersistedReplica {
+        let host = self.client_scope.as_ref().map(|client| client.host);
+        self.with_workspace(|ws| ws.persisted_replica(host))
+    }
+
     pub fn bind_client(
         &mut self,
         scope: Option<heiko_ui_state::pairing::ClientScope>,

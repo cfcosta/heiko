@@ -16,7 +16,7 @@ use heiko_agent::tool::RunId;
 use heiko_crdt::{
     Hash,
     canonical::{self, CanonicalError},
-    dot::{DotContext, HlcClock},
+    dot::{DotContext, HlcClock, ReplicaId},
     merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerklePutBatch, pack_merkle_puts},
 };
@@ -1021,18 +1021,32 @@ fn decode_or_default<T: for<'b> minicbor::Decode<'b, ()> + Default>(
     }
 }
 
-/// On-disk offline phone replica persisted atomically as canonical binary CBOR
-/// in `replica.cbor` (ADR 0072 §5, zero SQLite in the mobile APK).
-///
-/// Cold-start loads this file immediately so the phone renders cached runs,
-/// transcripts, catalog, Class A edits, and ADR 0046 plugin views in airplane
-/// mode before any network connection is established.
-const REPLICA_FORMAT_VERSION: u32 = 1;
-
-fn replica_format_version() -> u32 {
-    REPLICA_FORMAT_VERSION
+/// The outbox and replica are separate files and may survive different
+/// writes. The snapshot must identify its own computer, even offline.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+enum ReplicaOwner {
+    #[n(0)]
+    Unpaired,
+    #[n(1)]
+    Computer(#[n(0)] ReplicaId),
 }
 
+impl From<Option<ReplicaId>> for ReplicaOwner {
+    fn from(host: Option<ReplicaId>) -> Self {
+        host.map_or(Self::Unpaired, Self::Computer)
+    }
+}
+
+/// Snapshot of a phone workspace, including the drafts, views and
+/// conversations to restore offline from `replica.cbor`.
 #[derive(
     Debug,
     Clone,
@@ -1044,8 +1058,7 @@ fn replica_format_version() -> u32 {
 )]
 pub struct PersistedReplica {
     #[n(0)]
-    #[serde(default = "replica_format_version")]
-    pub version: u32,
+    owner: ReplicaOwner,
     /// This phone's monotonic [`HlcClock`] (Class A CRDT state lives once in
     /// `synced.crdt`, avoiding duplicate serialization).
     #[n(1)]
@@ -1057,14 +1070,18 @@ pub struct PersistedReplica {
 }
 
 impl PersistedReplica {
-    /// Creates a versioned [`PersistedReplica`] snapshot.
+    pub(crate) fn belongs_to(&self, host: Option<ReplicaId>) -> bool {
+        self.owner == ReplicaOwner::from(host)
+    }
+
     pub fn new(
+        host: Option<ReplicaId>,
         hlc: HlcClock,
         synced: Synced,
         views: BTreeMap<ViewKey, Built>,
     ) -> Self {
         Self {
-            version: REPLICA_FORMAT_VERSION,
+            owner: host.into(),
             hlc,
             synced,
             views,
@@ -1116,7 +1133,7 @@ impl PersistedReplica {
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
-    use heiko_crdt::{dot::ReplicaId, sync::reconcile_merkle_reply};
+    use heiko_crdt::sync::reconcile_merkle_reply;
     use heiko_ui_plugin::wire::{Contributed, Layout, View};
     use serde_json::json;
 
@@ -1220,7 +1237,7 @@ mod tests {
             Built::Title { title: "ok".into() },
         );
         let persisted = PersistedReplica {
-            version: REPLICA_FORMAT_VERSION,
+            owner: ReplicaOwner::Computer(replica),
             hlc,
             synced,
             views,
@@ -1407,7 +1424,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let replica = replica(7);
         let persisted = PersistedReplica {
-            version: REPLICA_FORMAT_VERSION,
+            owner: ReplicaOwner::Computer(replica),
             hlc: HlcClock::new(replica),
             synced: synced_out,
             views: views_out,

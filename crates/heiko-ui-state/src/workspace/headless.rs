@@ -362,8 +362,16 @@ impl HeadlessWorkspace {
 
     /// Snapshots this workspace into a [`PersistedReplica`] for atomic CBOR
     /// persistence (`replica.cbor`).
-    pub fn persisted_replica(&self) -> PersistedReplica {
-        PersistedReplica::new(self.hlc, self.synced.clone(), self.views.clone())
+    pub fn persisted_replica(
+        &self,
+        host: Option<ReplicaId>,
+    ) -> PersistedReplica {
+        PersistedReplica::new(
+            host,
+            self.hlc,
+            self.synced.clone(),
+            self.views.clone(),
+        )
     }
 
     /// Restores a persisted offline phone replica (`replica.cbor`), replacing

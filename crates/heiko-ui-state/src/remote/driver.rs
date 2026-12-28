@@ -484,7 +484,11 @@ impl DriverActor {
                 self.apply_step(step).await;
             }
             RemoteIn::SaveReplica(replica) => {
-                self.disk.save_replica(*replica);
+                let host =
+                    self.machine.credentials().map(|creds| creds.host_id);
+                if replica.belongs_to(host) {
+                    self.disk.save_replica(*replica);
+                }
             }
             RemoteIn::Forget => {
                 let step = self.machine.handle(MachineEvent::Forget);

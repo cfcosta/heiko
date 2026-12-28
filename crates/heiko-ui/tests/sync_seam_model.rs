@@ -563,8 +563,14 @@ impl SyncSeamHarness {
             follow_up_ups.extend(applied.ups);
             if applied.persist_replica {
                 self.phone_disk_replica = Some(
-                    canonical::encode(&self.phone_ws.persisted_replica())
-                        .expect("encode replica"),
+                    canonical::encode(
+                        &self.phone_ws.persisted_replica(
+                            self.phone_machine
+                                .credentials()
+                                .map(|creds| creds.host_id),
+                        ),
+                    )
+                    .expect("encode replica"),
                 );
             }
         }

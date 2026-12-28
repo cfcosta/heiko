@@ -1568,6 +1568,49 @@ mod outbox_view_tests {
         assert!(machine.waiting().is_empty());
     }
 
+    #[test]
+    fn a_missing_outbox_cannot_restore_another_computers_drafts() {
+        use crate::{
+            class_b::PersistedReplica,
+            workspace::headless::HeadlessWorkspace,
+        };
+        let computer = default_credentials();
+        let host = Some(computer.host_id);
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = HeadlessWorkspace::new(replica(2));
+        for saved_host in [Some(replica(5)), None, host] {
+            workspace
+                .persisted_replica(saved_host)
+                .store(dir.path())
+                .unwrap();
+            let saved = PersistedReplica::load(dir.path())
+                .expect("read the offline workspace");
+            let (_, step) = RemoteMachine::boot(
+                "phone".into(),
+                Some(computer.clone()),
+                Outbox::with_replica(replica(4)),
+                Some(saved),
+            );
+            let matches = saved_host == host;
+            assert_eq!(
+                step.outs
+                    .iter()
+                    .any(|out| matches!(out, RemoteOut::RestoreReplica(_))),
+                matches
+            );
+            assert_eq!(
+                step.outs.contains(&RemoteOut::ResetWorkspace),
+                !matches
+            );
+            assert_eq!(
+                step.commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, DriverCommand::DeleteReplica)),
+                !matches
+            );
+        }
+    }
+
     /// Requests made for another computer are dropped when the phone
     /// pairs with a new one, and the person is told how many.
     #[test]
