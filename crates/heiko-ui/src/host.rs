@@ -50,7 +50,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 
 use crate::{
     accounts::Credentials,
-    catalog::{Catalog, CheckoutStatus, PluginInfo, Repo, Seam, StoreInfo},
+    catalog::{Catalog, PluginInfo, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     pull_request::PrState,
     setup::{CloneState, RepoClone, SetupUpdate},
@@ -405,25 +405,7 @@ impl Host {
         host.given_llm = false;
         host.host_plugins();
         host.runtime.block_on(host.list_managed_repos());
-        let host = host.with_listed_repos()?;
         Ok((host, events))
-    }
-
-    /// Begin opening each listed checkout once on the host runtime.
-    pub fn with_listed_repos(self) -> anyhow::Result<Self> {
-        // Importing clones can take a while; the window opens first.
-        let listed: Vec<Listed> = self
-            .catalog_state()
-            .list
-            .repos
-            .iter()
-            .filter(|listed| !listed.hidden)
-            .cloned()
-            .collect();
-        for listed in &listed {
-            self.open_listed(listed);
-        }
-        Ok(self)
     }
 
     /// A host over an agent built elsewhere: another model, other
@@ -928,44 +910,22 @@ impl Host {
             accent: None,
         }];
         let source = self.access_label();
-        let (slots, list, updating, last_update) = {
+        let (checkouts, list, updating, last_update) = {
             let cat = self.catalog_state();
             (
-                cat.repos.clone(),
+                cat.checkouts.clone(),
                 cat.list.clone(),
-                cat.updating.first().cloned(),
+                cat.updating.clone(),
                 cat.last_update.clone(),
             )
         };
-        // An import going on shows first, then an update, then a failed
-        // import.
-        let importing = slots.iter().find(|slot| {
-            matches!(slot.checkout.peek(), CheckoutState::Importing)
-        });
-        let failed = slots.iter().find(|slot| {
-            matches!(slot.checkout.peek(), CheckoutState::Failed(_))
-        });
-        let checkout = match (importing, updating, failed) {
-            (Some(slot), _, _) => CheckoutStatus::Importing(slot.name.clone()),
-            (None, Some(name), _) => CheckoutStatus::Updating(name),
-            (None, None, Some(slot)) => {
-                CheckoutStatus::Failed(slot.name.clone())
-            }
-            (None, None, None) => CheckoutStatus::Unknown,
-        };
-        // In the list's order, which adding a repository again keeps.
-        // A removed repository is among them, marked: History names it.
-        let mut repos: Vec<Repo> = Vec::new();
+        let mut repos = Vec::with_capacity(list.repos.len());
         for listed in &list.repos {
-            let slot = slots.iter().find(|slot| slot.name == listed.name);
-            if slot.is_none() && !listed.hidden {
-                continue;
-            }
-            let Ok(mut repo) = self.repo_entry(&listed.name) else {
-                continue;
-            };
-            if let Some(slot) = slot.filter(|_| !listed.hidden) {
-                if let Some(repository) = slot.checkout.ready() {
+            let mut repo = list.describe(listed);
+            if !listed.hidden {
+                if let Some(repository) =
+                    checkouts.get(&listed.id).and_then(|cell| cell.get())
+                {
                     repo.trunk = repository.trunk_name().await.ok();
                 }
                 repo.open_prs = self.open_pr_count(&listed.name);
@@ -1030,7 +990,7 @@ impl Host {
             pull_requests: signed_in.is_some(),
             forge: self.forge().map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
-            checkout,
+            updating,
             update: last_update,
             models: self.models(),
             jobs: self.plugin_jobs.running(),
@@ -1251,7 +1211,8 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
         let repo = self
-            .slot(repo)
+            .listed(repo)
+            .filter(|listed| !listed.hidden)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.start_session(
             prompt,

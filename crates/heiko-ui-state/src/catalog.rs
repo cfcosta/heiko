@@ -72,9 +72,10 @@ pub struct Catalog {
     #[n(11)]
     #[serde(default)]
     pub slots: Vec<SlotInfo>,
-    /// Where runs work.
+    /// All remote fetches in progress.
     #[n(12)]
-    pub checkout: CheckoutStatus,
+    #[serde(default)]
+    pub updating: Vec<String>,
     /// What the latest update of a repository found, for the status bar:
     /// `heiko-agent is up to date`.
     #[n(13)]
@@ -416,35 +417,6 @@ impl Repo {
             .find(|c| c.is_alphanumeric())
             .map_or("?".into(), |c| c.to_lowercase().to_string())
     }
-}
-
-/// Where the host's runs work, for the status bar.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum CheckoutStatus {
-    /// No host, or one that says nothing.
-    #[default]
-    #[n(0)]
-    Unknown,
-    /// The clone named this is being imported.
-    #[n(1)]
-    Importing(#[n(0)] String),
-    /// The repository named this is taking in new commits from the forge.
-    #[n(2)]
-    Updating(#[n(0)] String),
-    /// The clone named this could not be imported; runs cannot
-    /// start in it.
-    #[n(3)]
-    Failed(#[n(0)] String),
 }
 
 pub use heiko_ui_plugin::{PluginInfo, Seam};

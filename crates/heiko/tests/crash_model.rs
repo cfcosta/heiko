@@ -816,7 +816,7 @@ impl Life {
             )),
             fuse: fuse.clone(),
         });
-        let host = host.with_repository(REPO, repository.clone());
+        let host = host.with_repository(REPO, repository.clone()).unwrap();
         // The other repositories, whose checkouts no fuse stands before:
         // what closes heiko is a write of the chats' own.
         let host = disk.others().fold(host, |host, repo| {
@@ -830,6 +830,7 @@ impl Life {
                 repo,
                 Arc::new(JjRepository::new(checkout, Identity::default())),
             )
+            .unwrap()
         });
         // Each is listed as a project of its own: the first time, a
         // project's others join its home. Later starts find them where

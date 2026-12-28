@@ -222,14 +222,33 @@ impl Host {
         )
     }
 
-    pub(super) fn repo_ctx(&self, slot: &RepoSlot) -> RepoCtx {
+    pub(super) fn repo_ctx(&self, slot: &Listed) -> RepoCtx {
         let project = self
             .catalog_state()
             .list
             .project_of(&slot.id)
             .map(|project| project.id.clone())
             .unwrap_or_default();
-        repo_ctx_of(&self.config, slot, project)
+        self.repo_details(slot, project)
+    }
+
+    fn repo_details(&self, slot: &Listed, project: ProjectId) -> RepoCtx {
+        let local = slot.source.local().is_some();
+        let dir = if local {
+            self.config.local_dir(&slot.id)
+        } else {
+            slot.path.clone()
+        };
+        RepoCtx {
+            id: slot.id.clone(),
+            project,
+            name: slot.name.clone(),
+            remote: self.remote_of(slot),
+            folder: local.then(|| slot.path.clone()),
+            checkout: slot.path.clone(),
+            dir: dir.clone(),
+            workspaces: dir,
+        }
     }
 
     fn agent_directory(
@@ -272,12 +291,7 @@ impl Host {
                     .list
                     .repos_of(&project.id)
                     .into_iter()
-                    .filter_map(|listed| {
-                        cat.repos.iter().find(|slot| slot.id == listed.id)
-                    })
-                    .map(|slot| {
-                        repo_ctx_of(&self.config, slot, project.id.clone())
-                    })
+                    .map(|slot| self.repo_details(slot, project.id.clone()))
                     .collect(),
             })
             .chain(profiles.iter().map(|profile| profile.context()))
@@ -289,7 +303,7 @@ impl Host {
     /// not listed (removed) is a project of its own for its runs.
     pub(super) fn project_ctx_of(
         &self,
-        slot: &RepoSlot,
+        slot: &Listed,
     ) -> heiko_ui_plugin::ProjectCtx {
         let repo = self.repo_ctx(slot);
         self.project_ctxs()
@@ -332,7 +346,7 @@ impl Host {
 
     /// The listed repository `name`, as plugins' host halves see it.
     pub fn repo(&self, name: &str) -> Option<RepoCtx> {
-        self.slot(name).map(|slot| self.repo_ctx(&slot))
+        self.listed(name).map(|slot| self.repo_ctx(&slot))
     }
 
     /// Where `plugin` keeps its own files on this host.
@@ -381,7 +395,7 @@ impl Host {
     /// Combine the personal checkout's launchers in registration order.
     pub(super) async fn launcher_of(
         &self,
-        repo: &RepoSlot,
+        repo: &Listed,
     ) -> Option<Arc<dyn heiko_agent::launch::Launcher>> {
         let ctx = self.repo_ctx(repo);
         let mut launchers: Vec<Arc<dyn heiko_agent::launch::Launcher>> =
@@ -434,10 +448,10 @@ impl Host {
 
     pub(super) async fn repo_launcher(
         &self,
-        repo: &RepoSlot,
+        repo: &Listed,
+        repository: &dyn Repository,
         launcher: Arc<dyn heiko_agent::launch::Launcher>,
-    ) -> Option<heiko_ui_plugin::RepoLauncher> {
-        let repository = repo.checkout.ready()?;
+    ) -> heiko_ui_plugin::RepoLauncher {
         let main = repository.main_workspace().to_owned();
         if repo.source.local().is_none()
             && let Err(error) = repository.catch_up(&main).await
@@ -447,17 +461,17 @@ impl Host {
                 repo.name
             );
         }
-        Some(heiko_ui_plugin::RepoLauncher {
+        heiko_ui_plugin::RepoLauncher {
             launcher,
             dir: repository.workspace_dir(&main),
-        })
+        }
     }
 
     /// Tells every plugin that the workspace at `dir` of `run`'s
     /// repository closed (`HostHalf::workspace_closed`): what it kept
     /// there, such as the commands left running, ends.
     pub(super) async fn workspace_closed(&self, run: &RunId, dir: &Path) {
-        let Ok(slot) = self.slot_of_run(run).await else {
+        let Ok(slot) = self.checkout_for(run).await else {
             return;
         };
         let repo = self.repo_ctx(&slot);
@@ -687,43 +701,5 @@ pub(super) fn apply_push(
         Push::OpenUrl(url) => {
             let _ = out.send(super::driver::HostOut::OpenUrl(url));
         }
-    }
-}
-
-/// The repository in `slot`, as plugins see it. A local repository
-/// (ADR 0043) is the person's folder, and heiko's directory for it, which
-/// holds its workspaces too, is under [`HostConfig::local_dir`].
-fn repo_ctx_of(
-    config: &HostConfig,
-    slot: &RepoSlot,
-    project: ProjectId,
-) -> RepoCtx {
-    if slot.source.local().is_some() {
-        let dir = config.local_dir(&slot.id);
-        return RepoCtx {
-            id: slot.id.clone(),
-            project,
-            name: slot.name.clone(),
-            remote: slot.remote.clone(),
-            folder: Some(slot.path.clone()),
-            checkout: slot.path.clone(),
-            dir: dir.clone(),
-            workspaces: dir,
-        };
-    }
-    RepoCtx {
-        id: slot.id.clone(),
-        project,
-        name: slot.name.clone(),
-        remote: slot.remote.clone(),
-        folder: None,
-        checkout: slot.path.clone(),
-        dir: slot.checkout_dir.clone(),
-        // The checkout's root once imported; until then, where it
-        // will be.
-        workspaces: match slot.checkout.ready() {
-            Some(repository) => repository.root().to_owned(),
-            None => slot.checkout_dir.clone(),
-        },
     }
 }

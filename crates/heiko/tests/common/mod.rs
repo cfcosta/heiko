@@ -12,23 +12,11 @@ pub mod host;
 pub mod projects;
 pub mod screen;
 
-use std::time::{Duration, Instant};
-
 use heiko_ui::host::Host;
 use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 
-/// The checkout of the repository `host` lists as `repo`, once every
-/// import ends, opened again where its workspaces are: for checks that
-/// read it. A clone's, not a local one's (ADR 0043).
+/// Open the independent jj view of a saved clone for assertions.
 pub fn checkout(host: &Host, repo: &str) -> Checkout {
-    let started = Instant::now();
-    while host.is_importing() {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "{repo}'s import never ends"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
     let root = host
         .repo(repo)
         .expect("the repository is listed")

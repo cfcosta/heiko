@@ -480,8 +480,9 @@ fn runs_come_back_under_their_repository() {
         .turn(|t| t.text("one"))
         .turn(|t| t.text("two"));
     let (host, mut events) = host(llm);
-    let host =
-        host.with_repository("other", jj_repo(checkout_of(other.path())));
+    let host = host
+        .with_repository("other", jj_repo(checkout_of(other.path())))
+        .unwrap();
 
     let here = host
         .block_on(host.start("in the first", &ModelChoice::default(), REPO))
@@ -783,7 +784,9 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     let account = heiko_chatgpt::plan_account(&credentials.dir).unwrap();
     assert_eq!(account, plan);
     let (host, _events) = Host::new(config).unwrap();
-    let host = host.with_repository(REPO, jj_repo(fresh_checkout()));
+    let host = host
+        .with_repository(REPO, jj_repo(fresh_checkout()))
+        .unwrap();
     assert!(host.models().access.signed_in);
 
     // Switching to an account that declined plan usage leaves nothing
@@ -840,15 +843,10 @@ fn github_repositories_clone_into_heiko() {
             .iter()
             .any(|listed| listed.name == "hello")
     );
-    // Waiting for the checkout is what blocks, not cloning.
+    // The saved clone opens in a separate jj view.
     let checkout = common::checkout(&host, "hello");
     assert!(checkout.root().starts_with(data.path().join("repos")));
     assert!(!checkout.blocking().trunk().unwrap().is_empty());
-    assert!(!host.is_importing());
-    assert_eq!(
-        host.block_on(host.catalog()).checkout,
-        heiko_ui_state::catalog::CheckoutStatus::Unknown
-    );
     // Cloning it again lists the same repository, without fetching.
     assert_eq!(
         host.block_on(host.clone_from_forge("cfcosta/hello"))
@@ -879,8 +877,8 @@ fn a_finished_run_goes_on_in_its_workspace() {
         .turn(|t| t.tool_call("write", write_x("b.txt")))
         .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
         .turn(|t| t.text("wrote b"));
-    let (host, mut events) = host_on(llm.clone(), src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout));
+    let (host, mut events) =
+        common::host::host_in_dir(repos.path(), llm.clone(), checkout);
 
     let chat = host
         .block_on(host.start("write a.txt", &ModelChoice::default(), REPO))
@@ -999,8 +997,8 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             t.tool_call("codemode", common::script_call("exec_command", &exec))
         })
         .turn(|t| t.text("changed"));
-    let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout));
+    let (host, mut events) =
+        common::host::host_in_dir(repos.path(), llm, checkout);
     // What memory keeps of the project, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
@@ -1514,6 +1512,20 @@ fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
 }
 
 #[test]
+fn a_saved_name_cannot_be_reassigned_to_another_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, _events) = common::host::host_in_dir(
+        root.path(),
+        ScriptedModel::new(),
+        fresh_checkout(),
+    );
+    assert!(
+        host.with_repository(REPO, jj_repo(fresh_checkout()))
+            .is_err()
+    );
+}
+
+#[test]
 fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
     let data = tempfile::tempdir().unwrap();
     let checkout = fresh_checkout();
@@ -1533,14 +1545,12 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
             store,
             Agent::new(llm.clone()).name("coder"),
         );
-        (
-            host.with_repository(REPO, jj_repo(checkout.clone())),
-            events,
-        )
+        (host, events)
     };
     let choice = ModelChoice::default();
     let (owner, repo, change, dir) = {
         let (host, mut events) = open();
+        let host = host.with_repository(REPO, jj_repo(checkout)).unwrap();
         let owner = register(&host, "dev");
         let peer = register(&host, "review");
         let repo = host.block_on(host.catalog()).repo(REPO).unwrap().id.clone();
@@ -1591,6 +1601,16 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
     assert_eq!(
         std::fs::read_to_string(dir.join("draft")).unwrap(),
         "unfinished"
+    );
+    assert!(
+        host.block_on(host.start_as(
+            "another",
+            &choice,
+            owner,
+            Some(&repo),
+            None
+        ))
+        .is_err()
     );
     let requests = llm.requests();
     let resumed = requests.last().unwrap();

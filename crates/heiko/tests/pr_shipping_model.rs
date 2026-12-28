@@ -56,10 +56,7 @@ fn open_host(
     heiko::install();
     let (host, events) =
         Host::with_agent_no_jobs(rt, agent, Arc::new(store), host_config(data));
-    let host = disable_memory_after_run(host)
-        .with_forge(forge)
-        .with_listed_repos()
-        .unwrap();
+    let host = disable_memory_after_run(host).with_forge(forge);
     (host, events)
 }
 

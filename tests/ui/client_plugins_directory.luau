@@ -13,7 +13,7 @@ local function publish(app, entries, choices)
 		projects = { {id = "acme-app", name = "Acme", repos = empty} },
 		repos = empty, open_projects = empty, closed_runs = empty,
 		store = {path = "", size = "", sample_query = ""},
-		pull_requests = false, checkout = "Unknown",
+		pull_requests = false,
 		models = {options = empty, settings = {hidden = empty}, agents = empty,
 			access = {label = "", signed_in = false}},
 	}})

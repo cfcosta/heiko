@@ -61,7 +61,8 @@ impl Disk {
         let (host, events) =
             host_in(root, rt, store, Agent::new(llm).name("coder"));
         (
-            host.with_repository(REPO, jj_repo(self.checkout.clone())),
+            host.with_repository(REPO, jj_repo(self.checkout.clone()))
+                .unwrap(),
             events,
         )
     }

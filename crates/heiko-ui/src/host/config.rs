@@ -201,6 +201,21 @@ pub(super) enum PushTo {
 }
 
 impl ProjectList {
+    pub(super) fn describe(&self, listed: &Listed) -> Repo {
+        let mut repo =
+            Repo::new(&listed.name, listed.path.display().to_string());
+        repo.id = listed.id.clone();
+        repo.project = self
+            .project_of(&listed.id)
+            .map(|project| project.id.clone())
+            .unwrap_or_default();
+        repo.kind = (listed.source == RepoSource::Plugins)
+            .then(|| "plugins".to_owned());
+        repo.forge = listed.source.forge().map(str::to_owned);
+        repo.hidden = listed.hidden;
+        repo
+    }
+
     /// The list `path` keeps, or an empty one. A file that does not read
     /// is set aside. What it says of projects and repositories is made to
     /// hold together ([`Self::settle`]).

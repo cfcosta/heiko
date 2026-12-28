@@ -20,7 +20,6 @@ local function make_catalog(models, default_model, global_settings, person)
 		closed_runs = empty,
 		store = { path = "", size = "", sample_query = "" },
 		pull_requests = false,
-		checkout = "Unknown",
 		plugin_data = {
 			["heiko-agents"] = {
 				agents = empty,

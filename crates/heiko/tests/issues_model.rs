@@ -297,7 +297,8 @@ impl Disk {
         std::fs::write(disabled, serde_json::to_string(&off).unwrap()).unwrap();
         let (host, events) = host_in(root, rt, store, agent);
         (
-            host.with_repository(REPO, jj_repo(self.checkout.clone())),
+            host.with_repository(REPO, jj_repo(self.checkout.clone()))
+                .unwrap(),
             events,
         )
     }

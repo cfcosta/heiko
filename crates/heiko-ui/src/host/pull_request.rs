@@ -69,11 +69,8 @@ const SHIPPED_JOURNAL: super::durable_op::StoreJournal<ShippedRecord> =
 struct HostShippingPort<'a>(&'a Host);
 
 impl HostShippingPort<'_> {
-    async fn handle_for(
-        &self,
-        slot: RepoSlot,
-    ) -> anyhow::Result<ShipRepoHandle> {
-        let vcs = slot.repository().await?;
+    async fn handle_for(&self, slot: Listed) -> anyhow::Result<ShipRepoHandle> {
+        let vcs = self.0.repository(&slot).await?;
         let forge_repo = self.0.forge_of(&slot.name);
         Ok(ShipRepoHandle {
             repo_name: slot.name,
@@ -93,7 +90,7 @@ impl ShippingPort for HostShippingPort<'_> {
         run: &'a RunId,
     ) -> HostFuture<'a, anyhow::Result<Vec<ShipRepoHandle>>> {
         Box::pin(async move {
-            let slot = self.0.slot_of_run(run).await?;
+            let slot = self.0.checkout_for(run).await?;
             Ok(vec![self.handle_for(slot).await?])
         })
     }
@@ -116,10 +113,10 @@ impl ShippingPort for HostShippingPort<'_> {
         repo_name: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Option<Arc<dyn ShipVcs>>>> {
         Box::pin(async move {
-            let Some(slot) = self.0.slot(repo_name) else {
+            let Some(slot) = self.0.listed(repo_name) else {
                 return Ok(None);
             };
-            let repository = slot.repository().await?;
+            let repository = self.0.repository(&slot).await?;
             Ok(Some(repository as Arc<dyn ShipVcs>))
         })
     }
@@ -323,7 +320,7 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<PullRequest> {
-        let slot = self.slot_of_run(run).await?;
+        let slot = self.checkout_for(run).await?;
 
         let issue_head = self.issue_head_of(run).await;
         let issue_id = issue_head.as_ref().map(|h| h.id.clone());
@@ -367,7 +364,7 @@ impl Host {
         let mut draft_snapshot = DraftSnapshot::new();
 
         {
-            let repository = slot.repository().await?;
+            let repository = self.repository(&slot).await?;
             let run_head = repository.run_head(run).await?;
             draft_snapshot.insert(slot.name.clone(), run_head);
 
@@ -601,8 +598,8 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
-        let slot = self.slot_of_run(run).await?;
-        let head = slot.repository().await?.run_head(run).await?;
+        let slot = self.checkout_for(run).await?;
+        let head = self.repository(&slot).await?.run_head(run).await?;
         Ok(head
             .into_iter()
             .map(|head| (slot.name.clone(), head))
@@ -986,10 +983,10 @@ impl Host {
     }
 
     async fn cleanup_shipped_workspaces(&self, run: &RunId) {
-        let Ok(slot) = self.slot_of_run(run).await else {
+        let Ok(slot) = self.checkout_for(run).await else {
             return;
         };
-        let Ok(repository) = slot.repository().await else {
+        let Ok(repository) = self.repository(&slot).await else {
             return;
         };
         let workspace = run.storage_key();
@@ -1006,19 +1003,19 @@ impl Host {
         run: &RunId,
         repo_name: &str,
         forge_repo: &str,
-    ) -> anyhow::Result<RepoSlot> {
+    ) -> anyhow::Result<Listed> {
         if !repo_name.is_empty()
-            && let Some(slot) = self.slot(repo_name)
+            && let Some(slot) = self.listed(repo_name)
         {
             return Ok(slot);
         }
-        let slots = self.catalog_state().repos.clone();
+        let slots = self.catalog_state().list.repos.clone();
         for slot in slots {
             if self.forge_of(&slot.name).as_deref() == Some(forge_repo) {
                 return Ok(slot);
             }
         }
-        self.slot_of_run(run).await
+        self.checkout_for(run).await
     }
 
     pub(super) async fn store_shipped(

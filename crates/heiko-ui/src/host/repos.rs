@@ -51,66 +51,13 @@ pub(super) async fn stored_start(
     HostRecord::load(store, run).await.ok()
 }
 
-/// The checkout runs work in, which may still be importing. Anything
-/// that needs it awaits [`CheckoutSlot::wait`].
-pub(super) struct CheckoutSlot {
-    state: tokio::sync::watch::Sender<CheckoutState>,
-}
+type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 
-#[derive(Clone)]
-pub(super) enum CheckoutState {
-    Importing,
-    Ready(Arc<dyn Repository>),
-    /// The clone could not be imported, for this reason; runs
-    /// cannot start in it.
-    Failed(String),
-}
-
-impl CheckoutSlot {
-    pub(super) fn new(state: CheckoutState) -> Arc<Self> {
-        Arc::new(Self {
-            state: tokio::sync::watch::Sender::new(state),
-        })
-    }
-
-    pub(super) fn set(&self, state: CheckoutState) {
-        self.state.send_replace(state);
-    }
-
-    pub(super) fn peek(&self) -> CheckoutState {
-        self.state.borrow().clone()
-    }
-
-    /// The repository if it is imported now, without waiting.
-    pub(super) fn ready(&self) -> Option<Arc<dyn Repository>> {
-        match &*self.state.borrow() {
-            CheckoutState::Ready(repository) => Some(repository.clone()),
-            _ => None,
-        }
-    }
-
-    /// The repository, once the import is over; `None` if it failed.
-    pub(super) async fn wait(&self) -> Option<Arc<dyn Repository>> {
-        let mut state = self.state.subscribe();
-        let state = state
-            .wait_for(|state| !matches!(state, CheckoutState::Importing))
-            .await
-            .ok()?;
-        match &*state {
-            CheckoutState::Ready(repository) => Some(repository.clone()),
-            _ => None,
-        }
-    }
-}
-
-/// All repository/project catalog state guarded by one lock so `repos`,
-/// `list`, `updating`, and `last_update` never observe torn snapshots or
-/// lock-ordering conflicts.
+/// A saved listing outlives its in-memory checkout. A failed open may be
+/// retried. Concurrent opens of one checkout share the same repository.
 #[derive(Default)]
 pub(super) struct CatalogState {
-    /// The repositories of this session, in the list's order. Removed
-    /// ones stay here, unlisted, for their runs.
-    pub(super) repos: Vec<RepoSlot>,
+    pub(super) checkouts: std::collections::BTreeMap<RepoId, Checkout>,
     pub(super) list: ProjectList,
     /// Repositories taking in new commits now.
     pub(super) updating: Vec<String>,
@@ -118,44 +65,13 @@ pub(super) struct CatalogState {
     pub(super) last_update: Option<String>,
 }
 
-/// A listed repository: its clone, and the checkout runs in it work in.
-#[derive(Clone)]
-pub(super) struct RepoSlot {
-    pub(super) id: RepoId,
-    pub(super) name: String,
-    /// Where it is fetched from: the forge's URL for a clone from there,
-    /// and for a local repository whose pushes go there.
-    pub(super) remote: Option<String>,
-    pub(super) path: PathBuf,
-    /// Resolved checkout directory (cached once at slot creation so reading
-    /// slots under `self.repos` never runs blocking `canonicalize`).
-    pub(super) checkout_dir: PathBuf,
-    pub(super) source: RepoSource,
-    pub(super) checkout: Arc<CheckoutSlot>,
-}
-
-impl RepoSlot {
-    /// The repository's checkout, as the kernel asks it, once imported.
-    pub(super) async fn repository(
-        &self,
-    ) -> anyhow::Result<Arc<dyn Repository>> {
-        self.checkout
-            .wait()
-            .await
-            .ok_or_else(|| match self.checkout.peek() {
-                CheckoutState::Failed(why) => {
-                    anyhow::anyhow!(
-                        "{} could not be imported: {why}",
-                        self.name
-                    )
-                }
-                _ => anyhow::anyhow!("{} is not imported", self.name),
-            })
+impl CatalogState {
+    fn ready(&mut self, id: RepoId, repo: Arc<dyn Repository>) {
+        self.checkouts
+            .insert(id, Arc::new(tokio::sync::OnceCell::new_with(Some(repo))));
     }
 }
 
-/// Why a repository's checkout cannot be opened: no plugin fills the
-/// `heiko.vcs` slot.
 pub(super) fn no_vcs() -> anyhow::Error {
     anyhow::anyhow!(
         "No plugin fills {}: heiko has nothing to open repositories with",
@@ -274,120 +190,79 @@ pub(super) fn clone_into_heiko(
 }
 
 impl Host {
-    pub(super) fn opening(&self, listed: &Listed) -> RepoSlot {
-        RepoSlot {
-            id: listed.id.clone(),
-            name: listed.name.clone(),
-            remote: self.remote_of(listed),
-            path: listed.path.clone(),
-            checkout_dir: match &listed.source {
-                RepoSource::Local { .. } => self.config.local_dir(&listed.id),
-                _ => listed.path.clone(),
-            },
-            source: listed.source.clone(),
-            checkout: CheckoutSlot::new(CheckoutState::Importing),
-        }
+    pub(super) async fn repository(
+        &self,
+        listed: &Listed,
+    ) -> anyhow::Result<Arc<dyn Repository>> {
+        let cell = self
+            .catalog_state()
+            .checkouts
+            .entry(listed.id.clone())
+            .or_default()
+            .clone();
+        let repository = cell
+            .get_or_try_init(|| async {
+                let vcs = self.vcs().ok_or_else(no_vcs)?;
+                let how = match &listed.source {
+                    RepoSource::Local { setup } => Open::Local {
+                        folder: listed.path.clone(),
+                        main_dir: setup.main_dir.clone(),
+                        runs_dir: setup.runs_dir.clone(),
+                    },
+                    RepoSource::Plugins => {
+                        let plugin = self
+                            .config
+                            .managed_repo(&listed.path)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "The plugin source is unavailable"
+                                )
+                            })?;
+                        Open::OrInit((plugin.first_files)())
+                    }
+                    RepoSource::Existing | RepoSource::Clone { .. } => {
+                        Open::Existing
+                    }
+                };
+                vcs.open(&listed.path, how).await
+            })
+            .await?;
+        Ok(repository.clone())
     }
 
-    pub(super) fn open_listed(&self, listed: &Listed) {
-        let slot = self.opening(listed);
-        let mut cat = self.catalog_state();
-        if cat.repos.iter().any(|open| open.id == slot.id) {
-            return;
-        }
-        cat.repos.push(slot.clone());
-        drop(cat);
-        self.spawn_import(&slot);
-    }
-
-    /// Opens or copies a repository's checkout on the host's runtime;
-    /// the catalog follows once it is done. A local repository opens
-    /// where it was set up, laid out as it was listed.
-    pub(super) fn spawn_import(&self, slot: &RepoSlot) {
-        let checkout = slot.checkout.clone();
-        let source = slot.path.to_string_lossy().into_owned();
-        let dir = slot.checkout_dir.clone();
-        let how = match &slot.source {
-            RepoSource::Local { setup } => Ok(Open::Local {
-                folder: slot.path.clone(),
-                main_dir: setup.main_dir.clone(),
-                runs_dir: setup.runs_dir.clone(),
-            }),
-            RepoSource::Plugins => self
-                .config
-                .managed_repo(&slot.path)
-                .map(|repo| Open::OrInit((repo.first_files)()))
-                .ok_or_else(|| {
-                    anyhow::anyhow!("The plugin source is unavailable")
-                }),
-            RepoSource::Existing | RepoSource::Clone { .. } => {
-                Ok(Open::Existing)
-            }
-        };
-        let catalog = self.catalog_wanted.clone();
-        let vcs = self.vcs();
-        self.runtime.spawn(async move {
-            let opened =
-                async { vcs.ok_or_else(no_vcs)?.open(&dir, how?).await }.await;
-            checkout.set(match opened {
-                Ok(repository) => CheckoutState::Ready(repository),
-                Err(error) => {
-                    eprintln!("heiko-ui: cannot import {source}: {error:#}");
-                    CheckoutState::Failed(format!("{error:#}"))
-                }
-            });
-            catalog.notify_one();
-        });
-    }
-
-    /// Lists `repository` as the repository `name`, in place of any
-    /// listed under that name, for a host built elsewhere: runs in it get
-    /// a workspace each there, as in a clone from the forge.
+    /// Supply an already open checkout for a host built elsewhere. A
+    /// saved name continues to identify its original checkout on restart.
     pub fn with_repository(
         self,
         name: &str,
         repository: Arc<dyn Repository>,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let path = repository.root().to_owned();
-        let id = {
+        {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
-            let before = list.repos.iter().find(|listed| listed.name == name);
-            let id = before.map_or_else(new_id, |listed| listed.id.clone());
-            // Removed from its project before, it stays removed.
-            let hidden = before.is_some_and(|listed| listed.hidden);
-            list.repos.retain(|listed| listed.name != name);
-            list.repos.push(Listed {
-                id: id.clone(),
-                name: name.to_owned(),
-                path: path.clone(),
-                hidden,
-                source: RepoSource::Existing,
-            });
-            // In the project it was in, or one of its own.
-            list.settle();
-            id
-        };
-        let checkout_dir = path.clone();
-        let mut cat = self.catalog_state();
-        let repos = &mut cat.repos;
-        repos.retain(|slot| slot.name != name);
-        repos.push(RepoSlot {
-            id,
-            name: name.to_owned(),
-            remote: None,
-            path,
-            checkout_dir,
-            source: RepoSource::Existing,
-            checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
-        });
-        drop(cat);
-        // Kept, so the next start lists it under the same id: its runs
-        // and its project's records name it by that.
-        if let Err(error) = self.setting_up(self.save_list()) {
-            eprintln!("heiko-ui: cannot save the list with {name}: {error:#}");
+            let entry = if let Some(entry) = list.repo(name) {
+                anyhow::ensure!(
+                    entry.path == path,
+                    "cannot rebind the same name to another checkout"
+                );
+                entry.id.clone()
+            } else {
+                let id = new_id();
+                list.repos.push(Listed {
+                    id: id.clone(),
+                    name: name.to_owned(),
+                    path,
+                    hidden: false,
+                    source: RepoSource::Existing,
+                });
+                list.settle();
+                id
+            };
+            cat.ready(entry, repository);
         }
-        self
+        self.setting_up(self.save_list())?;
+        Ok(self)
     }
 
     /// Check the recorded owner on every reopen, including idle sessions.
@@ -472,20 +347,12 @@ impl Host {
         Ok(view)
     }
 
-    pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {
-        self.catalog_state()
-            .repos
-            .iter()
-            .find(|slot| slot.name == name)
-            .cloned()
-    }
-
     /// The repository `run` works in: as this session started it, or as
     /// the store recorded it.
-    pub(super) async fn slot_of_run(
+    pub(super) async fn checkout_for(
         &self,
         run: &RunId,
-    ) -> anyhow::Result<RepoSlot> {
+    ) -> anyhow::Result<Listed> {
         let id = match self.session_of(run).checkout {
             Some(id) => id,
             None => stored_start(&self.store, &run.0)
@@ -496,25 +363,21 @@ impl Host {
         self.checkout_by_id(&id)
     }
 
-    /// A removed checkout remains available to its existing sessions.
-    /// Only listed repositories accept new changes.
-    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<RepoSlot> {
+    /// A new change needs a live listing. An existing change can reopen its
+    /// own checkout after removal, even across a host restart.
+    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<Listed> {
         let cat = self.catalog_state();
-        cat.repos
-            .iter()
-            .find(|slot| slot.id == *id && cat.list.shows(&slot.name))
+        cat.list
+            .repo_by_id(id)
+            .filter(|repo| cat.list.shows(&repo.name))
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
     }
 
-    pub(super) fn checkout_by_id(
-        &self,
-        id: &RepoId,
-    ) -> anyhow::Result<RepoSlot> {
+    pub(super) fn checkout_by_id(&self, id: &RepoId) -> anyhow::Result<Listed> {
         self.catalog_state()
-            .repos
-            .iter()
-            .find(|slot| &slot.id == id)
+            .list
+            .repo_by_id(id)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("No listed repository {}", id.0))
     }
@@ -543,13 +406,6 @@ impl Host {
         Ok(SessionOrigin {
             checkout: Some(listed.id.clone()),
             owner: heiko_ui_plugin::SessionOwner::Local(project.id.clone()),
-        })
-    }
-
-    /// Whether a repository is still being imported.
-    pub fn is_importing(&self) -> bool {
-        self.catalog_state().repos.iter().any(|slot| {
-            matches!(slot.checkout.peek(), CheckoutState::Importing)
         })
     }
 
@@ -583,7 +439,6 @@ impl Host {
         };
         self.save_list().await?;
         let name = listed.name.clone();
-        self.open_listed(&listed);
         self.show_project_of_repo(&name).await;
         self.repo_entry(&name)
     }
@@ -597,18 +452,7 @@ impl Host {
         let listed = list
             .repo(name)
             .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-        let mut repo =
-            Repo::new(&listed.name, listed.path.display().to_string());
-        repo.id = listed.id.clone();
-        repo.project = list
-            .project_of(&listed.id)
-            .map(|project| project.id.clone())
-            .unwrap_or_default();
-        repo.kind = (listed.source == RepoSource::Plugins)
-            .then(|| "plugins".to_owned());
-        repo.forge = listed.source.forge().map(str::to_owned);
-        repo.hidden = listed.hidden;
-        Ok(repo)
+        Ok(list.describe(listed))
     }
 
     /// The project `id` as the catalog has it, with each plugin's data
@@ -868,31 +712,17 @@ impl Host {
         let name = {
             let mut cat = self.catalog_state();
             ensure_target(&cat.list)?;
-            cat.list.list_local(
-                id.clone(),
-                folder.clone(),
-                local.clone(),
-                &into,
-            )
+            let name = cat.list.list_local(id.clone(), folder, local, &into);
+            cat.ready(id.clone(), repository);
+            name
         };
-        let checkout_dir = self.config.local_dir(&id);
-        let slot = RepoSlot {
-            id: id.clone(),
-            name: name.clone(),
-            remote: self.listed(&name).and_then(|l| self.remote_of(&l)),
-            path: folder,
-            checkout_dir,
-            source: RepoSource::Local { setup: local },
-            checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
-        };
-        self.catalog_state().repos.push(slot);
         // Kept, or not listed at all: the next start lists what this
         // one did.
         if let Err(error) = self.save_list().await {
             let mut cat = self.catalog_state();
             cat.list.repos.retain(|listed| listed.name != name);
             cat.list.settle();
-            cat.repos.retain(|slot| slot.name != name);
+            cat.checkouts.remove(&id);
             return Err(NotAdded::Failed(error));
         }
         // Added into a project hidden before, it shows the project
@@ -910,7 +740,7 @@ impl Host {
         name: &str,
         into: &AddTo,
     ) -> anyhow::Result<Repo> {
-        let listed = {
+        {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
             if let AddTo::Project(project) = into {
@@ -924,13 +754,11 @@ impl Host {
                 .repo_mut(name)
                 .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
             listed.hidden = false;
-            let listed = listed.clone();
-            list.relist_into(&listed.id, name, was_shown, into);
-            listed
-        };
+            let id = listed.id.clone();
+            list.relist_into(&id, name, was_shown, into);
+        }
         self.show_project_of_repo(name).await;
         self.save_list().await?;
-        self.open_listed(&listed);
         self.catalog_changed();
         self.repo_entry(name)
     }
@@ -992,10 +820,10 @@ impl Host {
                     "Repository has changed"
                 );
             }
-            catalog.repos.iter().find(|slot| slot.name == name).cloned()
+            catalog.list.repo(name).cloned()
         }
         .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-        let repository = slot.repository().await?;
+        let repository = self.repository(&slot).await?;
         if let Some(error) = self.local_has_no_remote(name) {
             return Err(error);
         }

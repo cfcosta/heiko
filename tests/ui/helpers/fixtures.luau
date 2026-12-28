@@ -46,7 +46,6 @@ function fixtures.catalog(fields)
 			closed_runs = empty,
 			store = { path = "", size = "", sample_query = "" },
 			pull_requests = false,
-			checkout = "Unknown",
 			models = {
 				options = empty,
 				settings = { hidden = empty },

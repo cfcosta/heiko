@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
-    catalog::{Catalog, CheckoutStatus, Repo},
+    catalog::{Catalog, Repo},
     route::Route,
     workspace::{RepoOperation, WorkspaceEvent},
 };
@@ -284,8 +284,7 @@ impl RepositoryOperations {
             _ => None,
         };
         local.or_else(|| {
-            matches!(&catalog.checkout, CheckoutStatus::Updating(name) if name == &repo.name)
-                .then_some("Updating…")
+            catalog.updating.contains(&repo.name).then_some("Updating…")
         })
     }
 

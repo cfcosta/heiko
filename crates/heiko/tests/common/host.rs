@@ -154,7 +154,10 @@ pub(crate) fn host_in_dir(
     checkout: Checkout,
 ) -> (Host, heiko_ui::host::SessionEvents) {
     let (host, events) = host_in_memory(dir, llm);
-    (host.with_repository(REPO, jj_repo(checkout)), events)
+    (
+        host.with_repository(REPO, jj_repo(checkout)).unwrap(),
+        events,
+    )
 }
 
 pub(crate) fn host_on(
@@ -242,7 +245,8 @@ fn host_given(
     let (host, events) = Host::with_agent(runtime, agent, store, config);
     let host = disable_memory_after_run(host);
     (
-        host.with_repository(REPO, jj_repo(checkout_of(root))),
+        host.with_repository(REPO, jj_repo(checkout_of(root)))
+            .unwrap(),
         events,
     )
 }

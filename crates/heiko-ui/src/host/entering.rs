@@ -14,7 +14,7 @@ use super::*;
 /// Who owns the session is independent of where its files live.
 pub(super) struct Target {
     owner: Owner,
-    pub(super) checkout: Option<RepoSlot>,
+    pub(super) checkout: Option<Listed>,
 }
 
 enum Owner {
@@ -42,7 +42,7 @@ pub(super) struct Resources {
 impl Target {
     pub(super) fn personal(
         scope: ProjectCtx,
-        checkout: Option<RepoSlot>,
+        checkout: Option<Listed>,
     ) -> Self {
         Self {
             owner: Owner::Personal(scope),
@@ -50,7 +50,7 @@ impl Target {
         }
     }
 
-    pub(super) fn agent(profile: Identity, checkout: Option<RepoSlot>) -> Self {
+    pub(super) fn agent(profile: Identity, checkout: Option<Listed>) -> Self {
         Self {
             owner: Owner::Agent(profile.into()),
             checkout,
@@ -129,7 +129,8 @@ impl Target {
                 plugins: Vec::new(),
             });
         };
-        let workspace = repo.repository().await?.run_workspace(name)?;
+        let repository = host.repository(repo).await?;
+        let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
         let commands = match self.owner {
             // A checkout grants file changes. Never inherit a person's
@@ -137,12 +138,15 @@ impl Target {
             Owner::Agent(_) => RunCommands::Off,
             Owner::Personal(_) => match host.launcher_of(repo).await {
                 Some(launcher) => {
-                    if let Some(repo_launcher) =
-                        host.repo_launcher(repo, launcher.clone()).await
-                    {
-                        services =
-                            services.offer(names::REPO_LAUNCHER, repo_launcher);
-                    }
+                    let repo_launcher = host
+                        .repo_launcher(
+                            repo,
+                            repository.as_ref(),
+                            launcher.clone(),
+                        )
+                        .await;
+                    services =
+                        services.offer(names::REPO_LAUNCHER, repo_launcher);
                     RunCommands::Through(launcher)
                 }
                 None => RunCommands::Direct,
