@@ -2009,3 +2009,80 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     drop(handle2);
     drop(restarted);
 }
+
+fn folder_fixture(root: &Path, name: &str) -> PathBuf {
+    let path = root.join(name);
+    std::fs::create_dir(&path).unwrap();
+    git(&path, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(path.join("README.md"), name).unwrap();
+    git(&path, &["add", "README.md"]);
+    git(&path, &["commit", "--quiet", "-m", "first"]);
+    path
+}
+
+#[test]
+fn failed_relist_preserves_visibility_and_can_retry() {
+    heiko::install();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let folder = folder_fixture(root, "lib");
+    let config = host_config(root);
+    let path = config.project_list.clone();
+    let (host, _events) = Host::new(config).unwrap();
+    let add = || {
+        host.block_on(
+            host.add_local(&folder, |_| std::ops::ControlFlow::Continue(())),
+        )
+    };
+    let first = add().unwrap();
+    host.block_on(host.remove_repo(&first.name)).unwrap();
+
+    std::fs::rename(&path, root.join("before.json")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(matches!(add(), Err(heiko_ui::host::NotAdded::Failed(_))));
+    let catalog = host.block_on(host.catalog());
+    assert!(!catalog.listed().any(|repo| repo.id == first.id));
+    std::fs::remove_dir(&path).unwrap();
+    assert_eq!(add().unwrap().id, first.id);
+}
+
+#[test]
+fn another_folder_can_finish_while_a_local_import_is_paused() {
+    heiko::install();
+    let dir = tempfile::tempdir().unwrap();
+    let first = folder_fixture(dir.path(), "one");
+    let second = folder_fixture(dir.path(), "two");
+    let (host, _events) = Host::new(host_config(dir.path())).unwrap();
+    let (reached, ready) = tokio::sync::oneshot::channel();
+    let mut reached = Some(reached);
+    let (go, wait) = std::sync::mpsc::channel();
+
+    let (one, two) = host.block_on(async {
+        let timeout = Duration::from_secs(12);
+        tokio::join!(
+            host.add_local(&first, move |_| {
+                if let Some(reached) = reached.take() {
+                    reached.send(()).unwrap();
+                    wait.recv_timeout(timeout * 2).unwrap();
+                }
+                std::ops::ControlFlow::Continue(())
+            }),
+            async {
+                tokio::time::timeout(timeout, ready).await.unwrap().unwrap();
+                let result = tokio::time::timeout(
+                    timeout,
+                    host.add_local(&second, |_| {
+                        std::ops::ControlFlow::Continue(())
+                    }),
+                )
+                .await;
+                go.send(()).unwrap();
+                result
+            }
+        )
+    });
+    let two = two
+        .expect("an unrelated folder was blocked by the first")
+        .unwrap();
+    assert_ne!(one.unwrap().id, two.id);
+}

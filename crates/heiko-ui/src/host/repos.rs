@@ -55,7 +55,7 @@ type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 
 /// A saved listing outlives its in-memory checkout. A failed open may be
 /// retried. Concurrent opens of one checkout share the same repository.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct CatalogState {
     pub(super) checkouts: std::collections::BTreeMap<RepoId, Checkout>,
     pub(super) list: ProjectList,
@@ -352,18 +352,6 @@ impl Host {
         })
     }
 
-    /// The repository listed as `name`, as the catalog has it, without
-    /// what is read from its checkout (its main chat, trunk, and what is
-    /// not pushed).
-    pub(super) fn repo_entry(&self, name: &str) -> anyhow::Result<Repo> {
-        let cat = self.catalog_state();
-        let list = &cat.list;
-        let listed = list
-            .repo(name)
-            .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-        Ok(list.describe(listed))
-    }
-
     /// The project `id` as the catalog has it, with each plugin's data
     /// for it; an empty one when it is not listed.
     pub async fn project_entry(
@@ -453,7 +441,8 @@ impl Host {
         }
         let dir = tokio::fs::canonicalize(dir).await?;
         let into = into.clone();
-        self.edit_project_list(move |list| {
+        self.edit_catalog(move |catalog| {
+            let list = &mut catalog.list;
             if let AddTo::Project(project) = &into {
                 anyhow::ensure!(
                     list.lists(project),
@@ -494,33 +483,40 @@ impl Host {
         + Send
         + 'static,
     ) -> Result<Repo, NotAdded> {
-        let _turn = self.adding_local_repo.lock().await;
-        let vcs = self.vcs().ok_or_else(no_vcs);
-        let vcs = vcs.map_err(NotAdded::Failed)?;
+        let vcs = self.vcs().ok_or_else(no_vcs).map_err(NotAdded::Failed)?;
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
-        let listed = {
-            let cat = self.catalog_state();
-            let list = &cat.list;
-            list.repos
-                .iter()
-                .find(|listed| {
-                    listed.source.local().is_some() && listed.path == found.root
-                })
-                // Removed from its project, or its project hidden:
-                // adding it again lists it again.
-                .map(|listed| (listed.name.clone(), !list.shows(&listed.name)))
-        };
-        match listed {
-            Some((name, false)) => {
+        let gate = self.catalog_state().importing(&found.root);
+        let _turn = gate.lock().await;
+
+        let existing = self
+            .catalog_state()
+            .list
+            .repos
+            .iter()
+            .find(|repo| repo.path == found.root)
+            .cloned();
+        if let Some(existing) = existing {
+            if existing.source.local().is_none()
+                || self.catalog_state().list.shows(&existing.name)
+            {
                 return Err(NotAdded::Listed {
                     folder: found.root,
-                    name,
+                    name: existing.name,
                 });
             }
-            Some((name, true)) => {
-                return self.list_again(&name).await.map_err(NotAdded::Failed);
-            }
-            None => {}
+            let added = self
+                .edit_catalog(move |catalog| {
+                    let entry = catalog.list.register(
+                        &found.root,
+                        existing.source,
+                        &AddTo::Own,
+                    )?;
+                    Ok(catalog.list.describe(&entry))
+                })
+                .await
+                .map_err(NotAdded::Failed)?;
+            self.catalog_changed();
+            return Ok(added);
         }
         let push = self.push_to(&found).await;
         let folder = found.root;
@@ -531,8 +527,7 @@ impl Host {
         let adopted = vcs
             .existing_local_setup(&folder)
             .await
-            .ok()
-            .flatten()
+            .map_err(NotAdded::Failed)?
             .and_then(|existing| {
                 let is_main = existing.main_dir.file_name()
                     == Some(std::ffi::OsStr::new("main"));
@@ -583,44 +578,21 @@ impl Host {
             runs_dir,
             push,
         };
-        let name = {
-            let mut cat = self.catalog_state();
-            let name =
-                cat.list.list_local(id.clone(), folder, local, &AddTo::Own);
-            cat.ready(id.clone(), repository);
-            name
-        };
-        // Kept, or not listed at all: the next start lists what this
-        // one did.
-        if let Err(error) = self.save_list().await {
-            let mut cat = self.catalog_state();
-            cat.list.repos.retain(|listed| listed.name != name);
-            cat.list.settle();
-            cat.checkouts.remove(&id);
-            return Err(NotAdded::Failed(error));
-        }
+        let added = self
+            .edit_catalog(move |catalog| {
+                let entry = catalog.list.list_local(
+                    id.clone(),
+                    folder,
+                    local,
+                    &AddTo::Own,
+                )?;
+                catalog.ready(id, repository);
+                Ok(catalog.list.describe(&entry))
+            })
+            .await
+            .map_err(NotAdded::Failed)?;
         self.catalog_changed();
-        self.repo_entry(&name).map_err(NotAdded::Failed)
-    }
-
-    /// Lists the repository `name` again, which the person removed from
-    /// the list, into `into` (or where it was for [`AddTo::Own`]).
-    /// Returns it as the sidebar shows it.
-    async fn list_again(&self, name: &str) -> anyhow::Result<Repo> {
-        {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            let was_shown = list.shows(name);
-            let listed = list
-                .repo_mut(name)
-                .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-            listed.hidden = false;
-            let id = listed.id.clone();
-            list.relist_into(&id, name, was_shown, &AddTo::Own);
-        }
-        self.save_list().await?;
-        self.catalog_changed();
-        self.repo_entry(name)
+        Ok(added)
     }
 
     /// The repository listed as `name`, as the list keeps it.
@@ -787,7 +759,8 @@ impl Host {
         request: Option<uuid::Uuid>,
     ) -> anyhow::Result<ProjectId> {
         let name = name.to_owned();
-        self.edit_project_list(move |next| {
+        self.edit_catalog(move |catalog| {
+            let next = &mut catalog.list;
             // The UUID is also the persisted project ID, so retransmission
             // returns the same project after a restart or rename.
             if let Some(request) = request {
@@ -804,9 +777,9 @@ impl Host {
         .await
     }
 
-    async fn edit_project_list<T: Send + 'static>(
+    async fn edit_catalog<T: Send + 'static>(
         &self,
-        edit: impl FnOnce(&mut ProjectList) -> anyhow::Result<T> + Send + 'static,
+        edit: impl FnOnce(&mut CatalogState) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
         let catalog = Arc::clone(&self.catalog_state);
         let saving = self.list_saving.clone();
@@ -816,13 +789,13 @@ impl Host {
             // leaves the catalog in the state other clients last saw.
             let _turn = saving.0.blocking_lock();
             let mut catalog = catalog.lock().expect("not poisoned");
-            let mut next = catalog.list.clone();
+            let mut next = catalog.clone();
             let result = edit(&mut next)?;
-            if next != catalog.list {
-                let data = serde_json::to_vec_pretty(&next)?;
+            if next.list != catalog.list {
+                let data = serde_json::to_vec_pretty(&next.list)?;
                 heiko_ai::files::write_private(&path, &data)?;
-                catalog.list = next;
             }
+            *catalog = next;
             Ok(result)
         })
         .await?
@@ -857,7 +830,8 @@ impl Host {
     }
 
     pub(super) async fn remove_listed(&self, id: RepoId) -> anyhow::Result<()> {
-        self.edit_project_list(move |list| {
+        self.edit_catalog(move |catalog| {
+            let list = &mut catalog.list;
             let name = list
                 .manageable(&id)
                 .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))?

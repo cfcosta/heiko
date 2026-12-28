@@ -233,8 +233,6 @@ pub struct Host {
     mirrored: Option<crate::mirror::Mirrored>,
     /// Requests the host has seen, so a repeated launch or message is not sent twice.
     request_ids: Mutex<HashSet<String>>,
-    /// Serializes local additions through inspection, setup, and catalog save.
-    adding_local_repo: tokio::sync::Mutex<()>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
     /// declaration order).
@@ -568,7 +566,6 @@ impl Host {
             mirrored: Some(mirrored),
             interrupted,
             request_ids: Mutex::default(),
-            adding_local_repo: tokio::sync::Mutex::default(),
         };
         (host, receiver)
     }

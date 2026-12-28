@@ -520,26 +520,28 @@ impl ProjectList {
         })
     }
 
-    /// Lists the local repository `local` as `id`, under its folder's
-    /// name made unique, in the project `into` says, and returns the
-    /// name.
+    /// Local setup allocates the ID before it creates any directories.
     pub(super) fn list_local(
         &mut self,
         id: RepoId,
         folder: PathBuf,
         local: Local,
         into: &AddTo,
-    ) -> String {
-        let name = self.free_name(&folder);
-        self.repos.push(Listed {
+    ) -> anyhow::Result<Listed> {
+        anyhow::ensure!(
+            self.repo_by_id(&id).is_none(),
+            "Local setup already belongs to another folder"
+        );
+        let entry = Listed {
             id: id.clone(),
-            name: name.clone(),
+            name: self.free_name(&folder),
             path: folder,
             hidden: false,
             source: RepoSource::Local { setup: local },
-        });
-        self.put_into(id, &name, into);
-        name
+        };
+        self.repos.push(entry.clone());
+        self.put_into(id, &entry.name, into);
+        Ok(entry)
     }
 
     /// Removes the project from the switcher, or lists it again. Says
