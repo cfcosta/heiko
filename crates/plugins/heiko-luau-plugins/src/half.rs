@@ -622,19 +622,6 @@ impl HostHalf for LuauPluginsHost {
         host.run_landed(project.id.as_str(), landed).await;
     }
 
-    async fn record_stored(
-        &self,
-        host: &Self::Host,
-        run: &heiko_agent::tool::RunId,
-        body: &Value,
-    ) {
-        if let Ok(crate::Record::State { plugin, state }) =
-            serde_json::from_value(body.clone())
-        {
-            host.sync_state(&run.0, &plugin, state).await;
-        }
-    }
-
     async fn act(
         &self,
         host: &Self::Host,

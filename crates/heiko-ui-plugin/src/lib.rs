@@ -635,18 +635,6 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(())
     }
 
-    /// A plugin record (`body`) was stored for `run` from an interface
-    /// (`WorkspaceEvent::PluginRecord`): update any live in-memory run state
-    /// so subsequent hooks see the new state rather than clobbering it.
-    fn record_stored(
-        &self,
-        _host: &Self::Host,
-        _run: &heiko_agent::tool::RunId,
-        _body: &Value,
-    ) -> impl Future<Output = ()> + Send {
-        std::future::ready(())
-    }
-
     /// Instructions for a session working in a checkout.
     const CHECKOUT_INSTRUCTIONS: Option<&'static str> = None;
 

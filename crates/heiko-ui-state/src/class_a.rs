@@ -13,7 +13,6 @@
 //! - `model_defaults`: per-agent default model `agent -> ModelChoice`.
 //! - `model_hidden`: per-model hidden toggle `model_id -> bool`.
 //! - `hidden_projects`: observed-remove add-wins set of hidden project ids.
-//! - `plugin_records`: keyed LWW plugin run-state records
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
 
@@ -68,25 +67,35 @@ pub fn now_nanos() -> u64 {
     WallNanos::now().as_nanos()
 }
 
-/// Extracts the LWW subkey for a keyed whole-state plugin record, if any.
-///
-/// Any record shaped `{ "kind": "state", "plugin": "<name>", .. }` is treated
-/// as a last-writer-wins state snapshot keyed by `<name>`; append-only records
-/// (such as mailbox logs or checkpoints) return `None` and pass through.
-pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
-    if body.get("kind").and_then(Value::as_str) == Some("state") {
-        return body
-            .get("plugin")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+/// One assigned UI value. JSON null represents an explicit clear.
+/// A key that has never been assigned is absent from the map.
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct UiValue(#[cbor(n(0), with = "heiko_cbor_json")] Value);
+
+impl UiValue {
+    pub fn value(&self) -> Option<&Value> {
+        match &self.0 {
+            Value::Null => None,
+            value => Some(value),
+        }
     }
-    None
 }
 
 /// All Class A multi-writer shared state in Heiko (ADR 0072 §1).
 ///
 /// Serializes natively as binary CBOR across both disk persistence
-/// (`crdt.cbor`, `replica.cbor`, `outbox.cbor`) and `heiko-remote` v4 frames,
+/// (`crdt.cbor`, `replica.cbor`, `outbox.cbor`) and `heiko-remote` frames,
 /// preserving non-string map keys (`ReplicaId`, `Dot`, tuples) directly.
 ///
 /// ## Causal visibility contract
@@ -100,192 +109,6 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
 ///   provides strong eventual consistency (temporarily observing the later
 ///   write without its predecessor) until `RootHeartbeat` -> `SyncClassA`
 ///   delivers a covering state and restores causal closure.
-mod cbor_lww_json {
-    use std::collections::BTreeMap;
-
-    use heiko_crdt::{
-        dot::{Dot, DotContext, Hlc},
-        store::{Causal, DotFun, DotMap},
-        types::CausalLwwMap,
-    };
-    use minicbor::{
-        Decode,
-        Decoder,
-        Encode,
-        Encoder,
-        data::Type,
-        decode as mc_decode,
-        encode as mc_encode,
-    };
-    use serde_json::Value;
-
-    fn encode_with<K, V, C, W, F>(
-        map: &CausalLwwMap<K, V>,
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-        mut encode_val: F,
-    ) -> Result<(), mc_encode::Error<W::Error>>
-    where
-        K: Ord + Encode<C>,
-        W: mc_encode::Write,
-        F: FnMut(
-            &V,
-            &mut Encoder<W>,
-            &mut C,
-        ) -> Result<(), mc_encode::Error<W::Error>>,
-    {
-        e.array(1)?;
-        e.array(2)?;
-        e.map(map.inner.store.0.len() as u64)?;
-        for (k, dot_fun) in &map.inner.store.0 {
-            k.encode(e, ctx)?;
-            e.map(dot_fun.0.len() as u64)?;
-            for (dot, (hlc, val)) in &dot_fun.0 {
-                dot.encode(e, ctx)?;
-                e.array(2)?;
-                hlc.encode(e, ctx)?;
-                encode_val(val, e, ctx)?;
-            }
-        }
-        map.inner.context.encode(e, ctx)?;
-        Ok(())
-    }
-
-    fn decode_with<'b, K, V, C, F>(
-        d: &mut Decoder<'b>,
-        ctx: &mut C,
-        mut decode_val: F,
-    ) -> Result<CausalLwwMap<K, V>, mc_decode::Error>
-    where
-        K: Ord + Decode<'b, C>,
-        F: FnMut(&mut Decoder<'b>, &mut C) -> Result<V, mc_decode::Error>,
-    {
-        if d.array()? != Some(1) {
-            return Err(mc_decode::Error::message(
-                "expected 1-element CausalLwwMap array",
-            ));
-        }
-        if d.array()? != Some(2) {
-            return Err(mc_decode::Error::message(
-                "expected 2-element Causal array",
-            ));
-        }
-        let mut store = BTreeMap::new();
-        let decode_fun =
-            |d: &mut Decoder<'b>,
-             ctx: &mut C,
-             decode_val: &mut F|
-             -> Result<DotFun<(Hlc, V)>, mc_decode::Error> {
-                let mut fun = BTreeMap::new();
-                let decode_entry = |d: &mut Decoder<'b>,
-                                    ctx: &mut C,
-                                    decode_val: &mut F|
-                 -> Result<
-                    (Dot, (Hlc, V)),
-                    mc_decode::Error,
-                > {
-                    let dot = Dot::decode(d, ctx)?;
-                    if d.array()? != Some(2) {
-                        return Err(mc_decode::Error::message(
-                            "expected 2-element (Hlc, V) tuple",
-                        ));
-                    }
-                    let hlc = Hlc::decode(d, ctx)?;
-                    let val = decode_val(d, ctx)?;
-                    Ok((dot, (hlc, val)))
-                };
-                match d.map()? {
-                    Some(n) => {
-                        for _ in 0..n {
-                            let (dot, pair) = decode_entry(d, ctx, decode_val)?;
-                            fun.insert(dot, pair);
-                        }
-                    }
-                    None => {
-                        while d.datatype()? != Type::Break {
-                            let (dot, pair) = decode_entry(d, ctx, decode_val)?;
-                            fun.insert(dot, pair);
-                        }
-                        d.skip()?;
-                    }
-                }
-                Ok(DotFun(fun))
-            };
-        match d.map()? {
-            Some(n) => {
-                for _ in 0..n {
-                    let k = K::decode(d, ctx)?;
-                    let fun = decode_fun(d, ctx, &mut decode_val)?;
-                    store.insert(k, fun);
-                }
-            }
-            None => {
-                while d.datatype()? != Type::Break {
-                    let k = K::decode(d, ctx)?;
-                    let fun = decode_fun(d, ctx, &mut decode_val)?;
-                    store.insert(k, fun);
-                }
-                d.skip()?;
-            }
-        }
-        let context = DotContext::decode(d, ctx)?;
-        Ok(CausalLwwMap {
-            inner: Causal {
-                store: DotMap(store),
-                context,
-            },
-        })
-    }
-
-    pub fn encode<K, C, W>(
-        map: &CausalLwwMap<K, Value>,
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-    ) -> Result<(), mc_encode::Error<W::Error>>
-    where
-        K: Ord + Encode<C>,
-        W: mc_encode::Write,
-    {
-        encode_with(map, e, ctx, heiko_cbor_json::encode)
-    }
-
-    pub fn decode<'b, K, C>(
-        d: &mut Decoder<'b>,
-        ctx: &mut C,
-    ) -> Result<CausalLwwMap<K, Value>, mc_decode::Error>
-    where
-        K: Ord + Decode<'b, C>,
-    {
-        decode_with(d, ctx, heiko_cbor_json::decode)
-    }
-
-    pub mod option {
-        use super::*;
-
-        pub fn encode<K, C, W>(
-            map: &CausalLwwMap<K, Option<Value>>,
-            e: &mut Encoder<W>,
-            ctx: &mut C,
-        ) -> Result<(), mc_encode::Error<W::Error>>
-        where
-            K: Ord + Encode<C>,
-            W: mc_encode::Write,
-        {
-            encode_with(map, e, ctx, heiko_cbor_json::option::encode)
-        }
-
-        pub fn decode<'b, K, C>(
-            d: &mut Decoder<'b>,
-            ctx: &mut C,
-        ) -> Result<CausalLwwMap<K, Option<Value>>, mc_decode::Error>
-        where
-            K: Ord + Decode<'b, C>,
-        {
-            decode_with(d, ctx, heiko_cbor_json::option::decode)
-        }
-    }
-}
-
 #[derive(
     Debug,
     Clone,
@@ -297,8 +120,8 @@ mod cbor_lww_json {
     minicbor::Decode,
 )]
 pub struct ClassAState {
-    #[cbor(n(0), with = "cbor_lww_json::option")]
-    pub ui: CausalLwwMap<(String, String), Option<Value>>,
+    #[n(0)]
+    pub ui: CausalLwwMap<(String, String), UiValue>,
     #[n(1)]
     #[serde(default)]
     pub drafts: BTreeMap<(String, String), DraftSlot>,
@@ -310,8 +133,6 @@ pub struct ClassAState {
     pub model_hidden: CausalLwwMap<String, bool>,
     #[n(5)]
     pub hidden_projects: AwSet<String>,
-    #[cbor(n(6), with = "cbor_lww_json")]
-    pub plugin_records: CausalLwwMap<(String, String, String), Value>,
 }
 
 impl ClassAState {
@@ -326,13 +147,11 @@ impl ClassAState {
             && self.model_defaults.is_empty()
             && self.model_hidden.is_empty()
             && self.hidden_projects.is_empty()
-            && self.plugin_records.is_empty()
             && self.ui.context().is_empty()
             && self.closed.context().is_empty()
             && self.model_defaults.context().is_empty()
             && self.model_hidden.context().is_empty()
             && self.hidden_projects.context().is_empty()
-            && self.plugin_records.context().is_empty()
     }
 
     /// Maximum [`Hlc`] across all live entries, for advancing a receiver's
@@ -344,7 +163,6 @@ impl ClassAState {
             self.closed.max_hlc(),
             self.model_defaults.max_hlc(),
             self.model_hidden.max_hlc(),
-            self.plugin_records.max_hlc(),
         ]
         .into_iter()
         .flatten()
@@ -408,7 +226,12 @@ impl ClassAState {
                 ..Self::default()
             };
         }
-        let delta = self.ui.set((plugin, key), normalized, replica, stamp);
+        let delta = self.ui.set(
+            (plugin, key),
+            UiValue(normalized.unwrap_or(Value::Null)),
+            replica,
+            stamp,
+        );
         Self {
             ui: CausalLwwMap::from_delta(delta),
             ..Self::default()
@@ -486,33 +309,11 @@ impl ClassAState {
         }
     }
 
-    /// Mutates one keyed plugin run-state record and returns the minimal delta.
-    pub fn set_plugin_record(
-        &mut self,
-        run: &RunId,
-        plugin: impl Into<String>,
-        subkey: impl Into<String>,
-        body: Value,
-        replica: ReplicaId,
-        stamp: Hlc,
-    ) -> Self {
-        let delta = self.plugin_records.set(
-            (run.0.to_string(), plugin.into(), subkey.into()),
-            body,
-            replica,
-            stamp,
-        );
-        Self {
-            plugin_records: CausalLwwMap::from_delta(delta),
-            ..Self::default()
-        }
-    }
-
     /// Returns the winning non-draft UI value for `(plugin, key)`, if any.
     pub fn ui_value(&self, plugin: &str, key: &str) -> Option<Option<&Value>> {
         self.ui
             .get(&(plugin.to_owned(), key.to_owned()))
-            .map(|opt| opt.as_ref().filter(|v| !v.is_null()))
+            .map(UiValue::value)
     }
 
     /// Returns the winning collaborative draft value for `(plugin, key)`, if
@@ -535,7 +336,7 @@ impl ClassAState {
             target.apply(&UiEvent {
                 plugin: plugin.clone(),
                 key: key.clone(),
-                value: value.clone(),
+                value: value.value().cloned(),
             });
         }
         for ((plugin, key), slot) in &self.drafts {
@@ -589,8 +390,6 @@ impl ClassAState {
         self.ui.retain_keys(|(plugin, _)| !is_computer_only(plugin));
         self.drafts
             .retain(|(plugin, _), _| !is_computer_only(plugin));
-        self.plugin_records
-            .retain_keys(|(_, plugin, _)| !is_computer_only(plugin));
     }
 }
 
@@ -609,7 +408,6 @@ impl JoinSemilattice for ClassAState {
         self.model_defaults.join(other.model_defaults);
         self.model_hidden.join(other.model_hidden);
         self.hidden_projects.join(other.hidden_projects);
-        self.plugin_records.join(other.plugin_records);
     }
 }
 
@@ -670,6 +468,27 @@ mod tests {
     use super::*;
     use crate::{models::Effort, test_support::replica};
 
+    #[test]
+    fn ui_values_round_trip_with_an_explicit_clear_and_a_missing_key() {
+        let mut state = ClassAState::new();
+        let mut clock = HlcClock::new(replica(1));
+        let view = json!({"text":["hi",null], "count":3});
+        for (key, value) in [
+            ("cleared", None),
+            ("null", Some(Value::Null)),
+            ("view", Some(view.clone())),
+        ] {
+            state.set_ui("p", key, value, clock.replica(), clock.tick(1));
+        }
+        let bytes = minicbor::to_vec(&state).unwrap();
+        let read: ClassAState = minicbor::decode(&bytes).unwrap();
+        assert_eq!(read.ui_value("p", "missing"), None);
+        assert_eq!(read.ui_value("p", "cleared"), Some(None));
+        assert_eq!(read.ui_value("p", "null"), Some(None));
+        assert_eq!(read.ui_value("p", "view"), Some(Some(&view)));
+        assert_eq!(state.root_hash(), read.root_hash());
+    }
+
     fn apply_random_ops(
         tc: &TestCase,
         state: &mut ClassAState,
@@ -682,7 +501,7 @@ mod tests {
             let wall: u64 = tc.draw(gs::integers().min_value(1).max_value(50));
             let stamp = clock.tick(wall);
             let rep = clock.replica();
-            match tc.draw(gs::integers::<u8>().max_value(5)) {
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
                 0 => {
                     let key = tc.draw(gs::sampled_from(vec![
                         "draft.name".to_owned(),
@@ -746,7 +565,7 @@ mod tests {
                         stamp,
                     );
                 }
-                4 => {
+                _ => {
                     let repo = tc.draw(gs::sampled_from(vec![
                         "repo-a".to_owned(),
                         "repo-b".to_owned(),
@@ -756,18 +575,6 @@ mod tests {
                     } else {
                         state.show_project(&repo);
                     }
-                }
-                _ => {
-                    let run = RunId("r1".into());
-                    let cond = format!("g{}", tc.draw(gs::integers::<u8>()));
-                    state.set_plugin_record(
-                        &run,
-                        "plugin-host",
-                        "sub-plugin",
-                        json!({"kind": "state", "plugin": "sub-plugin", "state": {"cond": cond}}),
-                        rep,
-                        stamp,
-                    );
                 }
             }
         }

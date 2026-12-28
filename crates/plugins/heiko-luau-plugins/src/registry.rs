@@ -2006,17 +2006,6 @@ impl Registry {
         lock.lock_owned().await
     }
 
-    pub(crate) async fn sync_state(
-        &self,
-        run: &str,
-        plugin: &str,
-        state: serde_json::Value,
-    ) {
-        if let Some(mailbox) = self.live(run, plugin) {
-            let _ = mailbox.replace_model(state).await;
-        }
-    }
-
     /// Carries out `action` of `plugin`'s active version with `args`, on
     /// the `state` it has in `run`, under the person's `settings`, then
     /// draws its view from the state it left (ADR 0045). An action that

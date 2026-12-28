@@ -572,29 +572,6 @@ impl Host {
         .await
     }
 
-    /// Stores `body` as `plugin`'s record with `run`: a change the
-    /// interface made and folded already.
-    pub async fn store_plugin_record(
-        &self,
-        run: &RunId,
-        plugin: &str,
-        body: &Value,
-    ) -> anyhow::Result<()> {
-        let entry = Entry::Plugin {
-            plugin: plugin.to_owned(),
-            body: body.to_string(),
-        };
-        self.store
-            .append_turn(&run.0, &[entry], heiko_store::TurnUsage::default())
-            .await?;
-        if let Some(hosted) =
-            self.hosted.iter().find(|h| h.plugin.name() == plugin)
-        {
-            hosted.plugin.record_stored(&hosted.state, run, body).await;
-        }
-        Ok(())
-    }
-
     /// What plugins say as `run` goes on, on `choice`.
     pub async fn starting_of(
         &self,

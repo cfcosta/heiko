@@ -386,15 +386,6 @@ define_workspace_events! {
             1 => project: Option<String>,
             2 [with = "heiko_cbor_json::option"] => settings: Option<serde_json::Value>,
         },
-        /// Store `body` as `plugin`'s record with `run`; every interface
-        /// folds it once stored.
-        16 => PluginRecord {
-            0 => run: RunId,
-            1 => plugin: String,
-            2 [with = "heiko_cbor_json"] => body: serde_json::Value,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            3 => class_a: Option<ClassAStamp>,
-        },
         /// Close the conversation: it leaves the sidebar (History keeps it),
         /// and stops if it is going. A message to it opens it again.
         17 => CloseRun {
@@ -536,7 +527,6 @@ impl WorkspaceEvent {
     pub fn class_a_stamp(&self) -> Option<(Hlc, Option<ClassAState>)> {
         let stamp = match self {
             Self::Ui { class_a, .. }
-            | Self::PluginRecord { class_a, .. }
             | Self::CloseRun { class_a, .. }
             | Self::Say { class_a, .. }
             | Self::SetDefaultModel { class_a, .. }

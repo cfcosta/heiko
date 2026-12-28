@@ -126,9 +126,6 @@ impl PhoneEvent {
                 format!("Open pull request {}", quoted(title)),
                 Some(run.clone()),
             ),
-            Self::PluginRecord { run, plugin, .. } => {
-                (format!("Record for {plugin}"), Some(run.clone()))
-            }
             Self::PluginAct { plugin, .. }
             | Self::PluginCall { plugin, .. } => {
                 (format!("Action of {plugin}"), None)
@@ -175,8 +172,7 @@ impl PhoneEvent {
             Self::PluginAct { plugin, .. }
             | Self::PluginCall { plugin, .. }
             | Self::PluginFetch { plugin, .. }
-            | Self::PluginSettings { plugin, .. }
-            | Self::PluginRecord { plugin, .. } => Some(plugin),
+            | Self::PluginSettings { plugin, .. } => Some(plugin),
             Self::Ui { event, .. } => Some(&event.plugin),
             _ => None,
         }

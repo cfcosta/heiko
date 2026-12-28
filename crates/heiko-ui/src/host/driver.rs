@@ -1425,12 +1425,7 @@ mod tests {
         let bytes = std::fs::read(path).ok()?;
         let persisted: heiko_ui_state::class_a::PersistedClassA =
             heiko_crdt::canonical::decode(&bytes).ok()?;
-        persisted
-            .state
-            .ui
-            .get(&("todo".to_owned(), "filter".to_owned()))
-            .cloned()
-            .flatten()
+        persisted.state.ui_value("todo", "filter")?.cloned()
     }
 
     #[test]

@@ -755,53 +755,6 @@ pub(super) fn handle_workspace_event(
                 saved
             });
         }
-        WorkspaceEvent::PluginRecord {
-            run, plugin, body, ..
-        } => {
-            let mut save_crdt = false;
-            if !heiko_ui_state::update::computer_only(&plugin)
-                && let Some(subkey) =
-                    heiko_ui_state::class_a::plugin_record_key(&plugin, &body)
-            {
-                let (won, delta) = ctx.host.apply_plugin_record_crdt(
-                    &run,
-                    &plugin,
-                    &subkey,
-                    &body,
-                    ctx.incoming.clone(),
-                );
-                ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
-                if !won {
-                    save_crdt_bg(ctx.host, false, false, ctx.take_commit());
-                    return;
-                }
-                save_crdt = true;
-            }
-            let (job_run, job_plugin, job_body) =
-                (run.clone(), plugin.clone(), body.clone());
-            let failed =
-                alert_handler(format!("Could not save what {plugin} changed"));
-            let commit = ctx.take_commit();
-            ctx.spawn_job(
-                async move |host| {
-                    if save_crdt {
-                        host.save_crdt().await?;
-                    }
-                    host.store_plugin_record(&job_run, &job_plugin, &job_body)
-                        .await
-                },
-                move |(), out| {
-                    if let Some(commit) = commit {
-                        commit.confirm();
-                    }
-                    send_update(
-                        out,
-                        HostUpdate::PluginRecord { run, plugin, body },
-                    );
-                },
-                failed,
-            );
-        }
         WorkspaceEvent::SetDefaultModel {
             ref choice,
             catalog_provider: Some(ref provider),

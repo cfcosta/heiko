@@ -129,13 +129,6 @@ pub trait ErasedPlugin: Send + Sync {
         repo: &'a RepoCtx,
         dir: &'a std::path::Path,
     ) -> HostFuture<'a, ()>;
-    /// A plugin record was stored for `run` from an interface.
-    fn record_stored<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a heiko_agent::tool::RunId,
-        body: &'a Value,
-    ) -> HostFuture<'a, ()>;
     /// Stable instructions contributed by enabled plugins.
     fn checkout_instructions(&self) -> Option<&'static str>;
     fn starting<'a>(
@@ -464,15 +457,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         dir: &'a std::path::Path,
     ) -> HostFuture<'a, ()> {
         Box::pin(self.half.workspace_closed(self.host_of(host), repo, dir))
-    }
-
-    fn record_stored<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a heiko_agent::tool::RunId,
-        body: &'a Value,
-    ) -> HostFuture<'a, ()> {
-        Box::pin(self.half.record_stored(self.host_of(host), run, body))
     }
 
     fn checkout_instructions(&self) -> Option<&'static str> {

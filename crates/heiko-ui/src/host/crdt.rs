@@ -250,7 +250,7 @@ impl Host {
                     ..ClassAState::default()
                 };
                 delta.join(winner);
-                let value = after.clone().flatten();
+                let value = after.as_ref().and_then(|v| v.value()).cloned();
                 (after != before, value, delta)
             }
         };
@@ -342,44 +342,6 @@ impl Host {
         delta
     }
 
-    /// Merges a keyed plugin run-state record into `Host.crdt`. Returns
-    /// `(won, broadcast_delta)` where `won` is `true` iff this record is the
-    /// new HLC winner and should be stored and folded; stale offline records
-    /// return `won = false` so they never overwrite newer state.
-    pub fn apply_plugin_record_crdt(
-        &self,
-        run: &RunId,
-        plugin: &str,
-        subkey: &str,
-        body: &Value,
-        incoming: Option<(Hlc, Option<ClassAState>)>,
-    ) -> (bool, ClassAState) {
-        let key = (run.0.to_string(), plugin.to_owned(), subkey.to_owned());
-        let mut guard = self.crdt.lock().expect("not poisoned");
-        let prev_stamp = guard
-            .state
-            .plugin_records
-            .get_with_stamp(&key)
-            .map(|(stamp, _)| stamp);
-        let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
-            s.set_plugin_record(run, plugin, subkey, body.clone(), r, t)
-        });
-        let new_stamp = guard
-            .state
-            .plugin_records
-            .get_with_stamp(&key)
-            .map(|(stamp, _)| stamp);
-        let winner = ClassAState {
-            plugin_records: CausalLwwMap::from_delta(
-                guard.state.plugin_records.entry_delta(&key),
-            ),
-            ..ClassAState::default()
-        };
-        delta.join(winner);
-        let won = new_stamp.is_some() && new_stamp != prev_stamp;
-        (won, delta)
-    }
-
     /// Merges a `HideProject` edit into `Host.crdt` and returns the delta
     /// to broadcast.
     pub fn hide_project_crdt(
@@ -427,7 +389,7 @@ impl Host {
                     if plugin == heiko_ui_plugin::slots::PICKS {
                         slots.pick(
                             key,
-                            value.as_ref().and_then(serde_json::Value::as_str),
+                            value.value().and_then(serde_json::Value::as_str),
                         );
                     }
                 }

@@ -63,7 +63,6 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
     // map keys. Tests read the actual edit from the containing Ui command.
     let class_a = match &mut event {
         WorkspaceEvent::Ui { class_a, .. }
-        | WorkspaceEvent::PluginRecord { class_a, .. }
         | WorkspaceEvent::CloseRun { class_a, .. }
         | WorkspaceEvent::Say { class_a, .. }
         | WorkspaceEvent::SetDefaultModel { class_a, .. }

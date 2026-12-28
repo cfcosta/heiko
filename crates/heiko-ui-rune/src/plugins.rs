@@ -728,16 +728,6 @@ pub fn apply_plugin_request(
                 },
             );
         }
-        Request::Record { run, body } => {
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::PluginRecord {
-                    run,
-                    plugin: plugin.to_owned(),
-                    body,
-                    class_a: None,
-                });
-        }
         Request::Steer { run, text } => {
             state.update_workspace(|ws| {
                 let model = default_model_for_ws(ws);

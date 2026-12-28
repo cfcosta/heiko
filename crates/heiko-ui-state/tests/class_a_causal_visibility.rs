@@ -100,10 +100,10 @@ fn assert_workspace_matches_oracle(
         );
     }
     for ((plugin, k), val) in ws.synced.crdt.ui.iter() {
-        if plugin == "p" && val.is_some() {
+        if plugin == "p" && val.value().is_some() {
             assert_eq!(
                 oracle.ui.get(k).map(|v| json!(v)),
-                val.clone(),
+                val.value().cloned(),
                 "extra unexpected ui key {k} in workspace"
             );
         }

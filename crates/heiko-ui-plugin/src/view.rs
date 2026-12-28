@@ -345,16 +345,6 @@ pub enum Request {
         #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
-    /// Folds `body` into the run's state now, and stores it as the
-    /// plugin's record with the run: a change the interface makes
-    /// (pause a goal).
-    #[n(5)]
-    Record {
-        #[n(0)]
-        run: RunId,
-        #[cbor(n(1), with = "heiko_cbor_json")]
-        body: Value,
-    },
     /// Sends `text` to a run going on.
     #[n(6)]
     Steer {
@@ -668,14 +658,6 @@ impl Handle {
         self.request(Request::Settings {
             project: project.map(str::to_owned),
             value: Some(value),
-        });
-    }
-
-    pub fn record(&self, run: &RunId, body: impl Serialize) {
-        let body = serde_json::to_value(body).unwrap_or_default();
-        self.request(Request::Record {
-            run: run.clone(),
-            body,
         });
     }
 
