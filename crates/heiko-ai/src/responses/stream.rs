@@ -179,6 +179,7 @@ pub struct StreamProcessor {
     latest_usage: Usage,
     response_id: Option<String>,
     error_code: Option<String>,
+    pub(crate) error_status: Option<u16>,
     slots: HashMap<u64, Slot>,
     calls: calls::Calls,
 }
@@ -246,6 +247,7 @@ impl StreamProcessor {
             latest_usage: Usage::default(),
             response_id: None,
             error_code: None,
+            error_status: None,
             slots: HashMap::new(),
             calls: calls::Calls::default(),
         }
@@ -346,6 +348,10 @@ impl StreamProcessor {
         if let Err(reason) = check {
             self.emit_error(reason, Class::Fatal, &mut events);
             return events;
+        }
+        if matches!(frame_type, "error" | "response.failed") {
+            self.error_status =
+                frame["status"].as_u64().and_then(|n| n.try_into().ok());
         }
         match frame_type {
             "response.output_item.added" => {
@@ -918,10 +924,7 @@ impl StreamProcessor {
         let class = classify(&Failure::Api {
             code,
             kind: field("type"),
-            status: frame
-                .get("status")
-                .and_then(Value::as_u64)
-                .and_then(|status| u16::try_from(status).ok()),
+            status: self.error_status,
         });
         let message = if refuses_model(message, &self.model) {
             unavailable_model(&self.model)

@@ -158,6 +158,10 @@ impl SseParser for SseResponsesParser {
             .or_else(|| self.processor.error_code())
     }
 
+    fn error_status(&self) -> Option<u16> {
+        self.processor.error_status
+    }
+
     fn http_error_usage(&self, usage: &Value) -> Usage {
         self.provider.usage(usage)
     }

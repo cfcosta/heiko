@@ -53,8 +53,8 @@ use crate::{
     responses::request::LITE_MARKER,
     retry::{
         AttemptBudget,
+        AttemptOutcome,
         Class,
-        Delivery,
         Recovery,
         TransportKind,
         activity::Activity,
@@ -908,11 +908,7 @@ impl Command {
             ..
         } = self
         {
-            activity.finish(|attempt| {
-                attempt.queued_for = attempt.elapsed.unwrap_or_default();
-                attempt.delivery = Delivery::Rejected;
-                attempt.class = Some(Class::Fatal);
-            });
+            activity.finish(AttemptOutcome::Rejected(Class::Fatal));
             events.reject(model, timestamp, reason);
         }
     }

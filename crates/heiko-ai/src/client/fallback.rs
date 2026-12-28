@@ -175,7 +175,7 @@ impl Fallback {
                     ..
                 })
             ) && let Some(number) = socket.attempt
-                && let Some((generation, activity)) =
+                && let Some((activity, generation)) =
                     budget.http_fallback(number)
             {
                 drop(socket);

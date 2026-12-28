@@ -18,7 +18,7 @@ use crate::{
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::{input::response_items, stream::StreamProcessor},
-    retry::{AttemptReason, Class, Delivery, activity::Activity},
+    retry::{AttemptOutcome, Class, activity::Activity},
     ws::{
         io::connection::SocketError,
         proto::{lane, pool::ConnectionId},
@@ -190,15 +190,7 @@ impl Request {
         reason: &'static str,
         usage: Usage,
     ) -> Outcome<State> {
-        self.activity.finish(|record| {
-            record.class = Some(Class::Fatal);
-            if record.delivery == Delivery::Preparing {
-                record.delivery = Delivery::Rejected;
-                record.queued_for = record.elapsed.unwrap_or_default();
-            } else if record.delivery == Delivery::Dispatched {
-                record.delivery = Delivery::Ambiguous;
-            }
-        });
+        self.activity.finish(AttemptOutcome::Interrupted);
         self.send(AssistantEvent::Start {
             model: self.model.clone(),
             response_id: None,
@@ -221,14 +213,14 @@ impl Request {
         retry_after: Option<std::time::Duration>,
         generation: Option<u64>,
     ) {
-        self.activity.finish(|attempt| {
-            attempt.delivery = Delivery::Rejected;
+        self.activity.finish_with(|attempt| {
             attempt.refusal(refusal);
             attempt.hint(retry_after);
             // Never suppress an earlier stream's start to switch transports.
             if !self.start_sent {
                 attempt.upgrade_generation = generation;
             }
+            AttemptOutcome::Rejected(refusal.class())
         });
         self.send(AssistantEvent::Start {
             model: self.model.clone(),
@@ -245,18 +237,12 @@ impl Request {
 
     /// Ends the request as `attempt`'s stream stands.
     fn close(&mut self, attempt: &mut Attempt, error: Option<SocketError>) {
-        self.activity.finish(|record| {
-            if record.delivery != Delivery::Accepted {
-                // These two local checks precede the first write, even
-                // on an already-open socket. A write timeout does not.
-                record.delivery = match error {
-                    Some(
-                        SocketError::RequestTooLarge | SocketError::QueueFull,
-                    ) => Delivery::Rejected,
-                    _ => Delivery::Ambiguous,
-                };
+        self.activity.finish(match error {
+            // Only these local checks prove there was no write.
+            Some(SocketError::RequestTooLarge | SocketError::QueueFull) => {
+                AttemptOutcome::Rejected(Class::Fatal)
             }
-            record.class = Some(Class::Fatal);
+            _ => AttemptOutcome::Interrupted,
         });
         let events = match error {
             Some(error) => attempt.processor.fail(error.to_string()),
@@ -382,16 +368,7 @@ impl Request {
     ) -> Outcome<State> {
         match event {
             Input::Sent(on) => {
-                let reason = self.activity.budget.current(|record| {
-                    if record.code.as_deref()
-                        == Some(lane::CONNECTION_LIMIT_REACHED)
-                    {
-                        AttemptReason::Reconnect
-                    } else {
-                        AttemptReason::FullResend
-                    }
-                });
-                if self.activity.recover(reason) {
+                if self.activity.recover() {
                     Transition(State::sent(*on, self.attempt()))
                 } else {
                     self.send(error.clone());
@@ -444,21 +421,15 @@ impl Request {
             match event {
                 AssistantEvent::Error { class, .. } => {
                     let code = attempt.processor.error_code();
-                    self.activity.finish(|record| {
-                        if record.delivery != Delivery::Accepted {
-                            record.delivery = Delivery::Rejected;
-                        }
-                        record.recovery = context
-                            .refusal
-                            .as_ref()
-                            .map(|refusal| refusal.recovery);
-                        record.class = Some(class);
-                        record.code = code.map(str::to_owned);
-                        record.status = frame["status"]
-                            .as_u64()
-                            .and_then(|status| status.try_into().ok());
+                    self.activity.finish_with(|record| {
+                        record.status = attempt.processor.error_status;
                         record.request_id =
                             frame["request_id"].as_str().map(str::to_owned);
+                        record.stream_error(
+                            class,
+                            code,
+                            context.refusal.as_ref(),
+                        )
                     });
                     context.lane.push(lane::Event::ServerError {
                         code: code
@@ -480,12 +451,7 @@ impl Request {
                         // done: the request fails as the server's answer
                         // would.
                         Err(error) => {
-                            self.activity.finish(|record| {
-                                record.class = Some(Class::Fatal);
-                                if record.delivery != Delivery::Accepted {
-                                    record.delivery = Delivery::Ambiguous;
-                                }
-                            });
+                            self.activity.finish(AttemptOutcome::Interrupted);
                             context
                                 .lane
                                 .push(lane::Event::ServerError { code: None });
@@ -501,8 +467,7 @@ impl Request {
                             ));
                         }
                     };
-                    self.activity
-                        .finish(|record| record.delivery = Delivery::Completed);
+                    self.activity.finish(AttemptOutcome::Completed);
                     self.send(event);
                     context.lane.push(lane::Event::Completed {
                         response_id: message

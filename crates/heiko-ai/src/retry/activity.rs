@@ -4,15 +4,7 @@
 
 use tokio::time::Instant;
 
-use super::{
-    Attempt,
-    AttemptBudget,
-    AttemptReason,
-    Class,
-    Delivery,
-    InFlight,
-    TransportKind,
-};
+use super::{Attempt, AttemptBudget, AttemptOutcome, InFlight, TransportKind};
 use crate::event::AssistantEvent;
 
 #[derive(Debug)]
@@ -52,11 +44,11 @@ impl Activity {
 
     /// A recoverable refusal ended one attempt. Start the clock for
     /// its replacement only when the budget authorized the resend.
-    pub(crate) fn recover(&mut self, reason: AttemptReason) -> bool {
-        if !self.finished || !self.budget.recover(reason) {
+    pub(crate) fn recover(&mut self) -> bool {
+        let Some(next) = self.budget.recover(self.number) else {
             return false;
-        }
-        *self = Self::new(self.budget.clone(), self.number + 1);
+        };
+        *self = next;
         true
     }
 
@@ -69,7 +61,7 @@ impl Activity {
     pub(crate) fn dispatch(&self) {
         self.budget.current(|record| {
             record.queued_for = self.started.elapsed();
-            record.delivery = Delivery::Dispatched;
+            record.dispatch();
         });
     }
 
@@ -85,7 +77,7 @@ impl Activity {
         self.accepted = true;
         self.budget.current(|record| {
             record.accepted_after = Some(self.started.elapsed());
-            record.delivery = Delivery::Accepted;
+            record.accept();
         });
         true
     }
@@ -102,38 +94,29 @@ impl Activity {
         progress
     }
 
-    pub(crate) fn finish<T>(
+    pub(crate) fn finish(&mut self, outcome: AttemptOutcome) {
+        self.finish_with(|_| outcome);
+    }
+
+    pub(crate) fn finish_with(
         &mut self,
-        update: impl FnOnce(&mut Attempt) -> T,
-    ) -> T {
+        update: impl FnOnce(&mut Attempt) -> AttemptOutcome,
+    ) {
         self.finished = true;
         self.budget.current(|record| {
             record.elapsed = Some(self.started.elapsed());
             record.response_bytes = self.bytes;
-            update(record)
-        })
+            let outcome = update(record);
+            record.settle(outcome);
+        });
     }
 }
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        if self.finished {
-            return;
+        if !self.finished {
+            self.finish(AttemptOutcome::Cancelled);
         }
-        self.finish(|record| {
-            record.cancelled = true;
-            record.class = Some(Class::Fatal);
-            record.delivery = match record.delivery {
-                Delivery::Preparing => {
-                    if record.transport == Some(TransportKind::WebSocket) {
-                        record.queued_for = record.elapsed.unwrap_or_default();
-                    }
-                    Delivery::Rejected
-                }
-                Delivery::Dispatched => Delivery::Ambiguous,
-                phase => phase,
-            };
-        });
     }
 }
 

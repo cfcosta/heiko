@@ -772,3 +772,115 @@ async fn another_lane_cannot_claim_the_original_upgrade_refusal() {
     let body = &requests[1].body;
     assert!(body.contains("original") && !body.contains("another"));
 }
+
+async fn socket_failure(
+    frames: &[Value],
+) -> (Vec<AssistantEvent>, AttemptBudget) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let account = Account::new(listener.local_addr().unwrap().port()).await;
+    let mut session = account.session().await;
+    let budget = AttemptBudget::default();
+    let serve = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let request: Value = serde_json::from_str(
+            &ws.next().await.unwrap().unwrap().into_text().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(request["input"], Value::Array(to_input(&hello())));
+        for frame in frames {
+            ws.send(Frame::text(frame.to_string())).await.unwrap();
+        }
+    };
+    let (events, ()) =
+        tokio::join!(read(session.respond_with(&hello(), 3, &budget)), serve);
+    assert_eq!(budget.number(), 1);
+    account.assert_dials(&["wss"]);
+    (events, budget)
+}
+
+async fn http_failure(
+    frames: &[Value],
+) -> (Vec<AssistantEvent>, AttemptBudget) {
+    let body = frames.iter().map(sse_data_frame).collect::<String>();
+    let (port, requests) =
+        spawn_mock_server(vec![unsupported(), MockReply::sse(body)]).await;
+    let account = Account::new(port).await;
+    let mut session = account.session().await;
+    let budget = AttemptBudget::default();
+    let events = read(session.respond_with(&hello(), 3, &budget)).await;
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert_eq!(budget.number(), 2);
+    assert_eq!(budget.history()[1].reason, AttemptReason::HttpFallback);
+    (events, budget)
+}
+
+#[tokio::test]
+async fn identical_responses_failures_have_the_same_delivery_and_retry_rights()
+{
+    for (failure, before_ack, retryable) in [
+        (
+            json!({"type":"error","status":405,"message":"POST required"}),
+            Delivery::Rejected,
+            false,
+        ),
+        (
+            json!({"type":"error","error":{"code":"invalid_api_key","type":"invalid_request_error","message":"bad key"}}),
+            Delivery::Rejected,
+            false,
+        ),
+        (
+            json!({"type":"error","error":{"code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}),
+            Delivery::Rejected,
+            false,
+        ),
+        (
+            json!({"type":"error","error":{"code":"rate_limit_exceeded","message":"busy"}}),
+            Delivery::Rejected,
+            true,
+        ),
+        (
+            json!({"type":"response.failed","response":{"id":"r1","error":{"code":"server_error","message":"stopped"},"usage":{"input_tokens":8,"output_tokens":4,"total_tokens":12}}}),
+            Delivery::Accepted,
+            false,
+        ),
+        (
+            json!({"type":"response.function_call_arguments.delta","delta":"{"}),
+            Delivery::Ambiguous,
+            false,
+        ),
+    ] {
+        for ack in [false, true] {
+            let mut frames = Vec::new();
+            if ack {
+                frames.push(
+                    json!({"type":"response.created","response":{"id":"r1"}}),
+                );
+            }
+            frames.push(failure.clone());
+            let (events, socket) = socket_failure(&frames).await;
+            let (http_events, http) = http_failure(&frames).await;
+            assert_eq!(events, http_events, "{frames:?}");
+            let Some(AssistantEvent::Error { class, usage, .. }) =
+                events.last()
+            else {
+                panic!("missing terminal error for {frames:?}");
+            };
+            if failure["response"]["usage"].is_object() {
+                assert_eq!(usage.total_tokens, 12);
+            }
+            let expected = if ack { Delivery::Accepted } else { before_ack };
+            for budget in [socket, http] {
+                budget.wait_for_idle().await;
+                let record = budget.history().pop().unwrap();
+                assert_eq!(record.delivery, expected, "{frames:?} {record:?}");
+                assert_eq!(record.class, Some(*class));
+                assert_eq!(
+                    budget.retry(*class, 0.).is_some(),
+                    !ack && retryable,
+                    "{frames:?} {record:?}"
+                );
+            }
+        }
+    }
+}

@@ -319,6 +319,11 @@ pub trait SseParser: Send + 'static {
         None
     }
 
+    /// A status carried inside an error event, distinct from HTTP headers.
+    fn error_status(&self) -> Option<u16> {
+        None
+    }
+
     /// Decode a usage object reported on a non-success HTTP response.
     /// Even providers with no decoder block replay when usage is present.
     fn http_error_usage(&self, _usage: &Value) -> Usage {

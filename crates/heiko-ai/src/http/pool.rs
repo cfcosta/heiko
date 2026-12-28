@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     admission::Admission,
-    retry::{AttemptBudget, Delivery, Quota, RetryRate},
+    retry::{Attempt, AttemptBudget, Quota, RetryRate},
 };
 
 /// HTTP limits per client, shared by its clones. Account refresh and
@@ -304,7 +304,7 @@ async fn dispatch<D: Dialer>(
 ) -> io::Result<http::Response<hyper::body::Incoming>> {
     let captured = gate.map(|ready| (ready, capture_connection(&mut request)));
     let mut send = std::pin::pin!(async {
-        budget.current(|record| record.delivery = Delivery::Dispatched);
+        budget.current(Attempt::dispatch);
         pool.request(request).await
     });
 
@@ -330,7 +330,7 @@ async fn dispatch<D: Dialer>(
     result.map_err(|err| {
         // Only a proven connection failure is known to precede dispatch.
         if err.is_connect() {
-            budget.current(|record| record.delivery = Delivery::Rejected);
+            budget.current(Attempt::connect_failed);
         }
         let kind = err
             .source()

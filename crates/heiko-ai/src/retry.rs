@@ -73,6 +73,7 @@ use std::time::Duration;
 
 pub(crate) mod activity;
 mod attempt;
+mod outcome;
 mod quota;
 pub(crate) use attempt::InFlight;
 pub use attempt::{
@@ -82,6 +83,7 @@ pub use attempt::{
     Delivery,
     TransportKind,
 };
+pub(crate) use outcome::AttemptOutcome;
 pub(crate) use quota::Quota;
 pub use quota::RetryRate;
 

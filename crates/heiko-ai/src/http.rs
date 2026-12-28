@@ -436,9 +436,7 @@ where
                 "inference deadline exceeded",
             ));
         }
-        budget.current(|attempt| {
-            attempt.delivery = crate::retry::Delivery::Dispatched
-        });
+        budget.current(crate::retry::Attempt::dispatch);
     }
     let response_fut = sender.send_request(http_request);
     let driver = AbortOnDrop(tokio::spawn(async move {

@@ -113,7 +113,6 @@ impl Attempt {
             self.request_id = Some(id.clone());
         }
         self.code = refusal.code.clone();
-        self.class = Some(refusal.class());
     }
 
     fn may_repeat(&self) -> bool {
@@ -332,16 +331,32 @@ impl AttemptBudget {
         f(attempts.last_mut().expect("initial attempt"))
     }
 
-    // Claim only after all other checks. A denied attempt is terminal.
-    // Never queue another waiter or silently delay an observer's decision.
-    fn reserve_extra(&self, last: &mut Attempt) -> bool {
-        if !last.retry_limited
-            && self.shared.quota.get().is_none_or(Quota::take)
+    /// Commit every kind of extra send here, after checking its evidence.
+    /// A denied quota reservation is terminal even if the bucket refills.
+    fn reserve(
+        &self,
+        attempts: &mut Vec<Attempt>,
+        next: Attempt,
+        now: Instant,
+    ) -> Option<u32> {
+        let n = attempts.len() as u32;
+        let last = attempts.last_mut()?;
+        if !last.may_repeat()
+            || !self.policy.allows(n)
+            || self
+                .deadline
+                .is_some_and(|at| next.not_before.unwrap_or(now) >= at)
         {
-            return true;
+            return None;
         }
-        last.retry_limited = true;
-        false
+        if last.retry_limited
+            || !self.shared.quota.get().is_none_or(Quota::take)
+        {
+            last.retry_limited = true;
+            return None;
+        }
+        attempts.push(next);
+        Some(n + 1)
     }
 
     /// Reserve the next attempt, if safe and within policy. A server's
@@ -366,8 +381,6 @@ impl AttemptBudget {
         }
         if class != Class::Retryable
             || last.class != Some(Class::Retryable)
-            || !last.may_repeat()
-            || !self.policy.allows(n)
             || last
                 .retry_after
                 .is_some_and(|hint| hint > self.policy.max_delay)
@@ -380,82 +393,96 @@ impl AttemptBudget {
             .map(|at| at.saturating_duration_since(now))
             .or(last.retry_after);
         let delay = self.policy.delay_with_hint(n, jitter, remaining);
-        let ready = now.checked_add(delay)?;
-        if self.deadline.is_some_and(|at| ready >= at)
-            || !self.reserve_extra(last)
-        {
-            return None;
-        }
-        attempts.push(Attempt {
-            reason: AttemptReason::Backoff,
-            not_before: Some(ready),
-            ..Attempt::default()
-        });
+        self.reserve(
+            &mut attempts,
+            Attempt {
+                reason: AttemptReason::Backoff,
+                not_before: Some(now.checked_add(delay)?),
+                ..Attempt::default()
+            },
+            now,
+        )?;
         Some(delay)
     }
 
-    fn immediate(&self, attempts: &[Attempt]) -> bool {
+    /// Only the owner of a settled socket refusal may replace it, and
+    /// only with the recovery justified by that refusal. The replacement
+    /// goes directly to its driver, with no unclaimed slot in between.
+    fn replace<T>(
+        &self,
+        owner: u32,
+        transport: TransportKind,
+        decide: impl FnOnce(&Attempt) -> Option<(AttemptReason, T)>,
+    ) -> Option<(Activity, T)> {
+        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
+        let last = attempts.last()?;
+        if self.observed
+            || owner != attempts.len() as u32
+            || last.transport != Some(TransportKind::WebSocket)
+            || last.elapsed.is_none()
+            || last.retry_after.is_some_and(|delay| !delay.is_zero())
+        {
+            return None;
+        }
+        let (reason, value) = decide(last)?;
+        let number = self.reserve(
+            &mut attempts,
+            Attempt {
+                transport: Some(transport),
+                reason,
+                ..Attempt::default()
+            },
+            Instant::now(),
+        )?;
+        Some((Activity::new(self.clone(), number), value))
+    }
+
+    pub(crate) fn http_fallback(&self, owner: u32) -> Option<(Activity, u64)> {
+        self.replace(owner, TransportKind::Http, |last| {
+            let generation = last.upgrade_generation?;
+            (last.code.is_none() && last.retry_after.is_none())
+                .then_some((AttemptReason::HttpFallback, generation))
+        })
+    }
+
+    pub(crate) fn can_recover(&self) -> bool {
+        let attempts = self.shared.attempts.lock().expect("not poisoned");
         let last = attempts.last().expect("initial attempt");
         !self.observed
             && !self.expired()
             && self.policy.allows(attempts.len() as u32)
             && last.delivery == Delivery::Rejected
-            && last.retry_after.is_none_or(|hint| hint.is_zero())
+            && last.retry_after.is_none_or(|delay| delay.is_zero())
+            && last.socket_recovery().is_some()
     }
 
-    /// Consume the proof and the next attempt in a single decision.
-    pub(crate) fn http_fallback(&self, owner: u32) -> Option<(u64, Activity)> {
-        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
-        let last = attempts.last()?;
-        let generation = last.upgrade_generation?;
-        if attempts.len() as u32 != owner
-            || !self.immediate(&attempts)
-            || last.transport != Some(TransportKind::WebSocket)
-            || last.code.is_some()
-            || last.retry_after.is_some()
-            || !self.reserve_extra(attempts.last_mut()?)
-        {
-            return None;
-        }
-        attempts.push(Attempt {
-            reason: AttemptReason::HttpFallback,
-            transport: Some(TransportKind::Http),
-            ..Attempt::default()
-        });
-        // Hand off the reserved HTTP attempt directly. Another caller
-        // cannot claim it while the fallback stream is being built.
-        Some((
-            generation,
-            Activity::new(self.clone(), attempts.len() as u32),
-        ))
-    }
-
-    pub(crate) fn can_recover(&self) -> bool {
-        self.immediate(&self.shared.attempts.lock().expect("not poisoned"))
-    }
-
-    pub(crate) fn recover(&self, reason: AttemptReason) -> bool {
-        let mut attempts = self.shared.attempts.lock().expect("not poisoned");
-        if !self.immediate(&attempts) {
-            return false;
-        }
-        let previous = attempts.last_mut().expect("initial attempt");
-        if !self.reserve_extra(previous) {
-            return false;
-        }
-        let transport = previous.transport;
-        attempts.push(Attempt {
-            transport,
-            reason,
-            ..Attempt::default()
-        });
-        true
+    pub(super) fn recover(&self, owner: u32) -> Option<Activity> {
+        self.replace(owner, TransportKind::WebSocket, |last| {
+            Some((last.socket_recovery()?, ()))
+        })
+        .map(|(activity, ())| activity)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{retry::AttemptOutcome, ws::proto::lane};
+
+    fn socket(budget: &AttemptBudget) -> Activity {
+        Activity::claim(
+            budget.clone(),
+            TransportKind::WebSocket,
+            &Quota::new(None),
+        )
+        .unwrap()
+    }
+
+    fn refused(activity: &mut Activity, code: &str) {
+        activity.dispatch();
+        activity
+            .finish_with(|a| a.stream_error(Class::Fatal, Some(code), None));
+    }
 
     #[test]
     fn only_an_authorized_fallback_spends_the_shared_token() {
@@ -465,21 +492,23 @@ mod tests {
         }));
         let refused = || {
             let budget = AttemptBudget::default();
-            budget.claim(TransportKind::WebSocket, &quota).unwrap();
-            budget.current(|record| {
-                record.delivery = Delivery::Rejected;
+            let mut activity = Activity::claim(
+                budget.clone(),
+                TransportKind::WebSocket,
+                &quota,
+            )
+            .unwrap();
+            activity.finish_with(|record| {
                 record.upgrade_generation = Some(15);
+                AttemptOutcome::Rejected(Class::Fatal)
             });
             budget
         };
         let first = refused();
         assert!(first.http_fallback(2).is_none());
-        let (generation, mut post) = first.http_fallback(1).unwrap();
+        let (mut post, generation) = first.http_fallback(1).unwrap();
         assert_eq!(generation, 15);
-        post.finish(|record| {
-            record.delivery = Delivery::Rejected;
-            record.class = Some(Class::Retryable);
-        });
+        post.finish(AttemptOutcome::Rejected(Class::Retryable));
         assert_eq!(first.retry(Class::Retryable, 0.), None);
         assert!(first.history()[1].retry_limited);
         let other = refused();
@@ -497,8 +526,10 @@ mod tests {
             Delivery::Ambiguous,
         ] {
             let budget = AttemptBudget::default();
+            let mut activity = socket(&budget);
+            refused(&mut activity, lane::PREVIOUS_RESPONSE_NOT_FOUND);
             budget.current(|attempt| attempt.delivery = phase);
-            assert!(!budget.recover(AttemptReason::FullResend));
+            assert!(budget.recover(1).is_none());
             assert_eq!(budget.retry(Class::Retryable, 0.0), None);
             assert!(!budget.can_repair());
         }
@@ -507,11 +538,15 @@ mod tests {
     #[test]
     fn a_typed_refusal_cannot_be_overridden_by_a_caller_or_overflow_text() {
         let budget = AttemptBudget::default();
-        budget.current(|attempt| {
-            attempt.delivery = Delivery::Rejected;
-            attempt.transport = Some(TransportKind::Http);
+        let mut activity = Activity::claim(
+            budget.clone(),
+            TransportKind::Http,
+            &Quota::new(None),
+        )
+        .unwrap();
+        activity.finish_with(|attempt| {
             attempt.status = Some(401);
-            attempt.class = Some(Class::Fatal);
+            AttemptOutcome::Rejected(Class::Fatal)
         });
         assert!(!budget.can_repair());
         assert_eq!(budget.retry(Class::Retryable, 0.0), None);
@@ -530,20 +565,43 @@ mod tests {
 
     #[test]
     fn recovery_and_backoff_share_a_limit() {
-        let budget = AttemptBudget::default();
-        let transport = budget.clone();
-        transport.current(|attempt| attempt.delivery = Delivery::Rejected);
-        assert!(transport.recover(AttemptReason::Reconnect));
-        let wait = Duration::from_secs(12);
-        transport.current(|attempt| {
-            attempt.delivery = Delivery::Rejected;
-            attempt.retry_after = Some(wait);
+        heiko_testing::block_on(async {
+            let budget = AttemptBudget::default();
+            let mut activity = socket(&budget);
+            refused(&mut activity, lane::CONNECTION_LIMIT_REACHED);
+            assert!(activity.recover());
+            assert_eq!(budget.history()[1].reason, AttemptReason::Reconnect);
+            let wait = Duration::from_secs(12);
+            activity.finish_with(|record| {
+                record.hint(Some(wait));
+                AttemptOutcome::Rejected(Class::Retryable)
+            });
+            assert_eq!(budget.retry(Class::Retryable, 0.0), Some(wait));
+            assert_eq!(budget.history()[2].retry_after, None);
+            assert!(budget.recover(2).is_none());
+            assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+            assert_eq!(budget.number(), 3);
+            tokio::time::advance(wait).await;
+            let mut last = socket(&budget);
+            refused(&mut last, lane::PREVIOUS_RESPONSE_NOT_FOUND);
+            assert!(!last.recover());
+            assert_eq!(budget.retry(Class::Retryable, 0.), None);
         });
-        assert_eq!(budget.retry(Class::Retryable, 0.0), Some(wait));
-        assert_eq!(budget.history()[2].retry_after, None);
-        transport.current(|attempt| attempt.delivery = Delivery::Rejected);
-        assert!(!transport.recover(AttemptReason::FullResend));
-        assert_eq!(budget.retry(Class::Retryable, 0.0), None);
+    }
+
+    #[test]
+    fn only_the_owner_can_act_on_the_latest_refusal() {
+        let budget = AttemptBudget::default();
+        let mut first = socket(&budget);
+        refused(&mut first, lane::CONNECTION_LIMIT_REACHED);
+        let mut second = budget.recover(1).unwrap();
+        refused(&mut second, lane::PREVIOUS_RESPONSE_NOT_FOUND);
+        assert!(!first.recover());
+        assert_eq!(budget.number(), 2);
+        assert!(second.recover());
+        assert_eq!(budget.history()[2].reason, AttemptReason::FullResend);
+        refused(&mut second, lane::CONNECTION_LIMIT_REACHED);
+        assert!(!second.recover());
         assert_eq!(budget.number(), 3);
     }
 
@@ -555,15 +613,18 @@ mod tests {
                 .with_deadline(at)
                 .with_deadline(at + Duration::from_secs(1));
             assert_eq!(budget.deadline(), Some(at));
-            budget.current(|attempt| {
-                attempt.retry_after = Some(Duration::from_secs(2));
-                attempt.delivery = Delivery::Rejected;
+            let mut activity = socket(&budget);
+            activity.finish_with(|attempt| {
+                attempt.hint(Some(Duration::from_secs(2)));
+                attempt.code =
+                    Some(lane::PREVIOUS_RESPONSE_NOT_FOUND.to_owned());
+                AttemptOutcome::Rejected(Class::Retryable)
             });
             assert_eq!(budget.retry(Class::Retryable, 0.), None);
-            budget.current(|attempt| attempt.retry_after = None);
+            budget.current(|attempt| attempt.hint(None));
             assert!(budget.can_recover());
             tokio::time::sleep_until(at).await;
-            assert!(!budget.recover(AttemptReason::FullResend));
+            assert!(!activity.recover());
             assert_eq!(budget.retry(Class::Retryable, 0.), None);
             assert!(!budget.can_repair());
             assert_eq!(budget.number(), 1);

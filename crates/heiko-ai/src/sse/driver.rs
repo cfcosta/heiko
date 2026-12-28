@@ -18,6 +18,7 @@ use crate::{
     llm::EventStream,
     refusal::Refusal,
     retry::{
+        AttemptOutcome,
         Class,
         Delivery,
         TransportKind,
@@ -52,27 +53,21 @@ where
     fn decoded(&mut self, event: &AssistantEvent) -> bool {
         match event {
             AssistantEvent::Done { .. } => {
-                self.activity
-                    .finish(|attempt| attempt.delivery = Delivery::Completed);
+                self.activity.finish(AttemptOutcome::Completed);
             }
             AssistantEvent::Error { class, .. } => {
                 let mut refusal = self.turn.parser.take_refusal();
-                self.activity.finish(|attempt| {
+                self.activity.finish_with(|attempt| {
                     if let Some(refusal) = &mut refusal {
                         refusal.request_id.clone_from(&attempt.request_id);
-                        attempt.refusal(refusal);
                     }
-                    if let Some(code) = self.turn.parser.error_code() {
-                        attempt.code = Some(code.to_owned());
-                    }
-                    attempt.class = Some(*class);
-                    if attempt.delivery != Delivery::Accepted {
-                        attempt.delivery = if *class == Class::Fatal {
-                            Delivery::Ambiguous
-                        } else {
-                            Delivery::Rejected
-                        };
-                    }
+                    attempt.status =
+                        self.turn.parser.error_status().or(attempt.status);
+                    attempt.stream_error(
+                        *class,
+                        self.turn.parser.error_code(),
+                        refusal.as_ref(),
+                    )
                 });
                 if let Some(refusal) = refusal {
                     *self.refusal.lock().expect("not poisoned") = Some(refusal);
@@ -261,12 +256,11 @@ where
         let (req, lease) = match prepared {
             Ok(admitted) => admitted,
             Err((message, class, refusal)) => {
-                activity.finish(|attempt| {
-                    attempt.delivery = Delivery::Rejected;
+                activity.finish_with(|attempt| {
                     if let Some(refusal) = &refusal {
                         attempt.refusal(refusal);
                     }
-                    attempt.class = Some(class);
+                    AttemptOutcome::Rejected(class)
                 });
                 let (events, refusal) =
                     turn.fail_before_open(message, class, refusal);
@@ -280,20 +274,16 @@ where
         let mut streaming = match client.submit(req, lease, &budget).await {
             Ok(streaming) => streaming,
             Err(error) => {
-                let class = activity.finish(|attempt| {
-                    let class = if attempt.delivery == Delivery::Dispatched {
-                        attempt.delivery = Delivery::Ambiguous;
-                        Class::Fatal
-                    } else {
-                        attempt.delivery = Delivery::Rejected;
-                        if budget.expired() {
-                            Class::Fatal
-                        } else {
-                            crate::retry::connect_recovery(error.kind()).class()
-                        }
-                    };
-                    attempt.class = Some(class);
-                    class
+                let mut class = Class::Fatal;
+                activity.finish_with(|attempt| {
+                    if attempt.delivery == Delivery::Dispatched {
+                        return AttemptOutcome::Interrupted;
+                    }
+                    if !budget.expired() {
+                        class = crate::retry::connect_recovery(error.kind())
+                            .class();
+                    }
+                    AttemptOutcome::Rejected(class)
                 });
                 let (events, _) = turn.fail_before_open(
                     format!("{provider_name} request failed: {error}"),
@@ -362,14 +352,16 @@ where
             if delivery == Delivery::Accepted {
                 activity.acknowledge();
             }
-            activity.finish(|attempt| {
-                attempt.delivery = delivery;
+            activity.finish_with(|attempt| {
                 if let Some(refusal) = &refusal {
                     attempt.refusal(refusal);
                 }
-                if let Some(AssistantEvent::Error { class, .. }) = events.last()
-                {
-                    attempt.class = Some(*class);
+                match (delivery, events.last()) {
+                    (
+                        Delivery::Rejected,
+                        Some(AssistantEvent::Error { class, .. }),
+                    ) => AttemptOutcome::Rejected(*class),
+                    _ => AttemptOutcome::Interrupted,
                 }
             });
             if let Some(r) = refusal {
@@ -383,10 +375,7 @@ where
                 mime.trim().eq_ignore_ascii_case("text/event-stream")
             })
         }) {
-            activity.finish(|attempt| {
-                attempt.delivery = Delivery::Ambiguous;
-                attempt.class = Some(Class::Fatal);
-            });
+            activity.finish(AttemptOutcome::Interrupted);
             let (events, _) = turn.fail_before_open(
                 format!("{provider_name} did not return text/event-stream"),
                 Class::Fatal,
