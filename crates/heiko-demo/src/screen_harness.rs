@@ -1453,6 +1453,10 @@ fn build_seeded_run(
     if spec["inbox_status"].as_str() == Some("waiting") {
         view.items
             .push(heiko_ui_state::view::Item::Text("Unread reply".into()));
+        // This simulated reply has already ended. New deltas start a
+        // separate text item, just as they do after a replayed turn.
+        view.items
+            .push(heiko_ui_state::view::Item::TurnEnd { turn: 0 });
     }
     Ok(view)
 }

@@ -2,8 +2,14 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
-local fixtures = require("fixtures")
-local setup_catalog = fixtures.seed_alpha_beta
+local function setup_catalog(app)
+	app:seed_catalog({
+		projects = {
+			{ id = "proj-a", name = "Alpha", repos = { { id = "alpha-code", name = "alpha" } } },
+			{ id = "proj-b", name = "Beta" },
+		},
+	})
+end
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
 
 -- The run title is drawn exactly twice in the main pane: once as text in
@@ -39,6 +45,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		id = "run-b",
 		title = "Unrelated beta run",
 		project = "proj-a",
+		repo = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Other prompt",
 	})
@@ -46,6 +53,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		id = "run-a",
 		title = "Initial alpha run",
 		project = "proj-a",
+		repo = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Long transcript prompt content",
 	})
@@ -113,6 +121,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-waiting",
 		title = "Waiting work",
 		project = "proj-a",
+		repo = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Waiting prompt",
 	})
@@ -133,6 +142,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-vanish",
 		title = "Soon replaced run",
 		project = "proj-a",
+		repo = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Prompt",
 	})
@@ -145,6 +155,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-vanish",
 		title = "Replacement live run",
 		project = "proj-a",
+		repo = "alpha-code",
 		prompt = "Running again",
 	})
 	t.equal(has_text(app, "Soon replaced run", 244), false, "no stale title after replacement")
