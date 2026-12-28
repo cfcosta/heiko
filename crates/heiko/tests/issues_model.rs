@@ -765,7 +765,7 @@ fn only_explicit_assignments_notify_the_tracker() {
 #[test]
 fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     use heiko_ui::host::HostOut;
-    use heiko_ui_plugin::points::{AtProject, ISSUES};
+    use heiko_ui_plugin::points::ISSUES;
     use heiko_ui_state::{
         HostCommand,
         WorkspaceEvent,
@@ -790,7 +790,7 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
         heiko_ui_rune::plugins::contributions_by(
             screen.state(),
             ISSUES,
-            &AtProject { project },
+            &project,
         )
         .into_iter()
         .flat_map(|(_, book)| book.issues)

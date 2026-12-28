@@ -11,7 +11,7 @@ use heiko_ui_client::{
     bridge::search::{self, Binding, View},
 };
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-use heiko_ui_plugin::points::{self, AtApp, AtProject};
+use heiko_ui_plugin::points::{self, AtApp};
 use heiko_ui_state::route::{IssuesView, Route};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 
@@ -296,7 +296,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Repositories", SearchTarget::Route(Route::Repositories)),
         ("Phones", phones_target),
     ];
-    let selected_project = s.active_owner();
+    let selected_owner = s.active_owner();
     routes.insert(
         2,
         (
@@ -315,18 +315,18 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
-    // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
-    let at = AtProject {
-        project: selected_project,
-    };
-    for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at) {
+    // Plugin pages for the selected owner.
+
+    for (plugin, entry) in
+        contributions_by(s, points::SIDEBAR_OWNER, &selected_owner)
+    {
         if entry.label.eq_ignore_ascii_case("Issues") {
             continue;
         }
         if matches(&entry.label) || matches(plugin) {
             push_result(
                 entry.label.clone(),
-                "project",
+                "workspace",
                 SearchTarget::Route(link_to_route(s, plugin, entry.to)),
             );
         }
@@ -346,11 +346,10 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     });
 
-    // 4. Project issues (match by title or id).
-    let at = AtProject {
-        project: selected_project,
-    };
-    for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
+    // Local issues for the same owner.
+
+    for (_plugin, book) in contributions_by(s, points::ISSUES, &selected_owner)
+    {
         for issue in &book.issues {
             if matches(&issue.title) || matches(&issue.id) {
                 push_result(
@@ -373,14 +372,14 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
-    // 6. Projects & repositories (shown when filtering so default list stays focused).
+    // 6. Workspaces and repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
-            for (id, proj) in ws.synced.catalog.owners() {
-                if matches(&proj.name) || matches(&id.to_string()) {
+            for (id, owner) in ws.synced.catalog.owners() {
+                if matches(&owner.name) || matches(&id.to_string()) {
                     push_result(
-                        proj.name.clone(),
-                        "project",
+                        owner.name.clone(),
+                        "workspace",
                         SearchTarget::Owner(id),
                     );
                 }

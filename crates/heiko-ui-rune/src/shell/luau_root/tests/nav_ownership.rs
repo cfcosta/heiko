@@ -240,7 +240,7 @@ fn inbox_with_notices() -> RuneShellState {
         Manifest,
         Registry,
         UiPlugin,
-        points::{AtProject, INBOX},
+        points::INBOX,
     };
     use serde_json::json;
     struct Notices(&'static str);
@@ -265,7 +265,7 @@ fn inbox_with_notices() -> RuneShellState {
         }
         fn manifest(&self) -> Manifest<Self> {
             let by = self.0;
-            Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
+            Manifest::new().contribute_many(INBOX, move |_, _| {
                 READS.fetch_add(1, Ordering::Relaxed);
                 let mut notices =
                     vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":format!("Yes {by}"),"action":"accept"}]})];

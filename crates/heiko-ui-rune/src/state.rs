@@ -1380,11 +1380,11 @@ impl RuneShellState {
         })
     }
 
-    /// Project-scoped plugin items waiting in `points::INBOX`.
+    /// Owner-scoped plugin items waiting in `points::INBOX`.
     pub(crate) fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
-        let at = heiko_ui_plugin::points::AtProject::new(self.active_owner());
+        let at = self.active_owner();
         use heiko_ui_plugin::points::{INBOX, ISSUES};
         let mut items = crate::plugins::contributions_by(self, INBOX, &at);
         if let Some((plugin, book)) =

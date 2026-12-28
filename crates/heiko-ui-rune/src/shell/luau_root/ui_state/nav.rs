@@ -22,7 +22,7 @@ use heiko_ui_client::bridge::state::nav::{
 use heiko_ui_plugin::{
     ENTRY,
     Group,
-    points::{self, AtApp, AtProject},
+    points::{self, AtApp},
 };
 use heiko_ui_state::{
     plugins::registry,
@@ -499,11 +499,7 @@ fn capture_sidebar(
         Some("Issues"),
         None,
         &route,
-        contributions_by(
-            state,
-            points::SIDEBAR_PROJECT,
-            &AtProject::new(project),
-        ),
+        contributions_by(state, points::SIDEBAR_OWNER, &project),
     );
 
     let phones_selected = match crate::shell::phones_route(compact) {
@@ -559,11 +555,8 @@ fn phone_plugin_title(
     params: &BTreeMap<String, String>,
     ws_route: &Route,
 ) -> String {
-    let mut nav_entries = contributions_by(
-        state,
-        points::SIDEBAR_PROJECT,
-        &AtProject::new(active_project),
-    );
+    let mut nav_entries =
+        contributions_by(state, points::SIDEBAR_OWNER, &active_project);
     nav_entries.extend(contributions_by(state, points::EVERYWHERE, &AtApp));
 
     let mut fallback_label: Option<String> = None;
@@ -1008,11 +1001,7 @@ fn capture_phone_list(
             Some("Issues"),
             Some(80),
             &route,
-            contributions_by(
-                state,
-                points::SIDEBAR_PROJECT,
-                &AtProject::new(project),
-            ),
+            contributions_by(state, points::SIDEBAR_OWNER, &project),
         );
         sb.plugin_links(
             state,

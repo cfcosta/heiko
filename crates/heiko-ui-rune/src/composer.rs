@@ -8,7 +8,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize, ComposerLook, Phrase},
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
-use heiko_ui_plugin::points::{self, AtProject, AtRun};
+use heiko_ui_plugin::points::{self, AtRun};
 use heiko_ui_state::{route::Route, workspace::headless::ComposerTarget};
 use rune::{
     Cursor,
@@ -295,9 +295,7 @@ fn new_work_picker(
                         t,
                     ),
                 );
-            for (_, book) in
-                contributions_by(s, points::ISSUES, &AtProject { project })
-            {
+            for (_, book) in contributions_by(s, points::ISSUES, &project) {
                 for issue in &book.issues {
                     picker = picker.child(
                         work_option(

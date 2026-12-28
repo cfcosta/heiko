@@ -10,7 +10,7 @@ use heiko_ui_plugin::{
     Registry,
     UiPlugin,
     ViewCx,
-    points::{self, AtProject, IssueBook},
+    points::{self, IssueBook},
 };
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
@@ -51,8 +51,8 @@ impl UiPlugin for Issues {
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new().contribute(
             points::ISSUES,
-            |at: &AtProject, view: &mut ViewCx<'_, Self>| {
-                view.data.get(&at.project.to_string()).cloned()
+            |&owner, view: &mut ViewCx<'_, Self>| {
+                view.data.get(&owner.to_string()).cloned()
             },
         )
     }

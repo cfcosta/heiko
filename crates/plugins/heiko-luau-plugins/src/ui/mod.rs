@@ -14,16 +14,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{
-        self,
-        AtAnchor,
-        AtApp,
-        AtCard,
-        AtMessage,
-        AtProject,
-        AtRun,
-        AtSetup,
-    },
+    points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtRun, AtSetup},
     step::{Body, Step},
     tree::{Node, Tone},
 };
@@ -436,18 +427,18 @@ impl UiPlugin for LuauPluginsUi {
                 nav_entries(view.data).collect()
             })
             // What each plugin puts in the project's inbox (ADR 0075).
-            .contribute_many(points::INBOX, |at: &AtProject, view| {
-                inbox_items(view.data, view.owner_data(at.project), at.project)
+            .contribute_many(points::INBOX, |&owner, view| {
+                inbox_items(view.data, view.owner_data(owner), owner)
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
-            .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
-                composer_hint(view.data, view.owner_data(at.project))
+            .contribute(points::COMPOSER_HINT, |&owner, view| {
+                composer_hint(view.data, view.owner_data(owner))
             })
             // The project's issues, from the plugin that keeps them (ADR
             // 0075).
-            .contribute(points::ISSUES, |at: &AtProject, view| {
-                issue_book(view.data, view.owner_data(at.project), at.project)
+            .contribute(points::ISSUES, |&owner, view| {
+                issue_book(view.data, view.owner_data(owner), owner)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
@@ -458,13 +449,9 @@ impl UiPlugin for LuauPluginsUi {
                 chrome::app_run_status(view.data, at.run.project).collect()
             })
             // Under each project, the plugins' entries for it.
-            .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                project_nav_entries(
-                    view.data,
-                    view.owner_data(at.project),
-                    at.project,
-                )
-                .collect()
+            .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
+                project_nav_entries(view.data, view.owner_data(owner), owner)
+                    .collect()
             })
     }
 }

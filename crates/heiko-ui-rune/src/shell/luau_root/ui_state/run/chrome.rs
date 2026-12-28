@@ -85,12 +85,11 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
     });
 
     let project_id = project.to_string();
-    let at = heiko_ui_plugin::points::AtProject::new(project);
     let ready_issues: Vec<NewRunReadyIssueRow> =
         crate::plugins::contributions_by(
             state,
             heiko_ui_plugin::points::ISSUES,
-            &at,
+            &project,
         )
         .into_iter()
         .next()

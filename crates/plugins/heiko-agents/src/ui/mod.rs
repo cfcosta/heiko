@@ -18,7 +18,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{self, AtApp, AtProject, AtRun, InboxItem, InboxMark, InboxOpen},
+    points::{self, AtApp, AtRun, InboxItem, InboxMark, InboxOpen},
     tree::{self, Node},
 };
 use serde_json::Value;
@@ -151,11 +151,11 @@ impl UiPlugin for AgentsUi {
                     tone: tone(&agent.status),
                 })
             })
-            .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                Some(wakes_entry(agent_of(at.project, view)?))
+            .contribute(points::SIDEBAR_OWNER, |&owner, view| {
+                Some(wakes_entry(agent_of(owner, view)?))
             })
-            .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                Some(keys_entry(agent_of(at.project, view)?))
+            .contribute(points::SIDEBAR_OWNER, |&owner, view| {
+                Some(keys_entry(agent_of(owner, view)?))
             })
             // What of the agent itself waits on the person, in its own
             // project's inbox. What it left them is under WAITING.
@@ -219,10 +219,10 @@ pub const BROKEN_ITEM: &str = "broken";
 /// What the inbox of an agent's own project holds of the agent
 /// ([`inbox_items`]); nothing in a project that is no agent's.
 pub fn inbox(
-    at: &AtProject,
+    owner: &heiko_ui_plugin::OwnerId,
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Vec<InboxItem> {
-    let project = at.project;
+    let project = *owner;
     agent_of(project, view).map(inbox_items).unwrap_or_default()
 }
 

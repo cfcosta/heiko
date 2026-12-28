@@ -6,7 +6,7 @@ use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::NavCommand as NavDispatch;
 use heiko_ui_plugin::{
     luau::Act,
-    points::{self, AtApp, AtProject},
+    points::{self, AtApp},
     title::TitlePolicyChoice,
 };
 use heiko_ui_state::{
@@ -327,11 +327,7 @@ fn resolve_sidebar_target(
         "nav-plugin",
         "Issues",
         row_id,
-        contributions_by(
-            state,
-            points::SIDEBAR_PROJECT,
-            &AtProject::new(project),
-        ),
+        contributions_by(state, points::SIDEBAR_OWNER, &project),
     ) {
         return Some(target);
     }

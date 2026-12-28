@@ -1533,7 +1533,7 @@ fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
 #[test]
 fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
 {
-    use heiko_ui_plugin::points::{AtProject, ISSUES};
+    use heiko_ui_plugin::points::ISSUES;
     use heiko_ui_state::update::HostUpdate;
     let mut m = PrShippingMachine::fixture(Destination::Local);
     let run = m.run.clone();
@@ -1566,9 +1566,7 @@ fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
         heiko_ui_rune::plugins::contributions_by(
             &state,
             ISSUES,
-            &AtProject {
-                project: heiko_ui_plugin::OwnerId::Personal,
-            },
+            &heiko_ui_plugin::OwnerId::Personal,
         )
         .into_iter()
         .flat_map(|(_, book)| book.moves)
