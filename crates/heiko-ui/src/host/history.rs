@@ -2,6 +2,30 @@
 
 use super::*;
 
+const CALL_END: &str = "heiko-call-end";
+
+impl Host {
+    /// The tool can finish before the run reads a wake, or after it stops.
+    /// Save the result independently of any eventual model input.
+    pub async fn record_call_end(
+        &self,
+        run: &RunId,
+        ended: &heiko_ui_plugin::LaterEnd,
+    ) -> anyhow::Result<()> {
+        self.store
+            .append_turn(
+                &run.0,
+                &[Entry::Plugin {
+                    plugin: CALL_END.into(),
+                    body: serde_json::to_string(ended)?,
+                }],
+                TurnUsage::default(),
+            )
+            .await?;
+        Ok(())
+    }
+}
+
 fn origin(entries: &[Entry], run: &str) -> anyhow::Result<Option<HostRecord>> {
     let mut origins = entries
         .iter()
@@ -35,27 +59,30 @@ pub(super) async fn stored_view(
     let timeline: Vec<Stored> = entries
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Message(message) => Some(Stored::Message(message)),
+            Entry::Message(message) => Some(Ok(Stored::Message(message))),
+            Entry::Plugin { plugin, body } if plugin == CALL_END => {
+                Some(serde_json::from_str(&body).map(Stored::CallEnded))
+            }
             Entry::Plugin { plugin, body }
-                if plugin == crate::view::HEIKO_MESSAGE_RECORD
-                    || crate::plugins::registry().get(&plugin).is_some() =>
+                if crate::plugins::registry().get(&plugin).is_some() =>
             {
-                serde_json::from_str(&body)
-                    .ok()
-                    .map(|body| Stored::Record { plugin, body })
+                Some(
+                    serde_json::from_str(&body)
+                        .map(|body| Stored::Record { plugin, body }),
+                )
             }
             // A rewrite carries its plugin's details, and what it did.
-            Entry::Context { plugin, edit } => Some(Stored::Rewrite {
+            Entry::Context { plugin, edit } => Some(Ok(Stored::Rewrite {
                 plugin,
                 body: edit.details,
                 idle: edit.trigger == heiko_agent::plugin::Trigger::Idle,
                 model_edited: edit.trigger
                     == heiko_agent::plugin::Trigger::Model,
                 tokens: Some((edit.tokens_before, edit.tokens_after)),
-            }),
+            })),
             _ => None,
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let title = record.title.clone().unwrap_or_else(|| {
         let prompt = timeline
             .iter()

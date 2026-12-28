@@ -379,6 +379,7 @@ fn steering_delivery_state_machine_property() {
                     if let Some(pos) = target {
                         let (request, text, _) = pending.remove(pos);
                         state.apply_run_event(&RunEvent::Steered {
+                            source: heiko_ai::message::InputSource::Person,
                             run: run.clone(),
                             text: text.clone(),
                             request: Some(request.clone()),

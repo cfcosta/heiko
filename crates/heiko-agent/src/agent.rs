@@ -13,6 +13,7 @@ use heiko_ai::{
     message::{
         ImageContent,
         InputBlock,
+        InputSource,
         Message,
         TextContent,
         Usage,
@@ -93,6 +94,7 @@ pub enum AgentError {
 /// A user message that starts, resumes or steers a session.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prompt {
+    pub(crate) source: InputSource,
     pub text: String,
     pub images: Vec<ImageContent>,
     /// Identifies this message for delivery feedback, when submitted by an interface.
@@ -103,9 +105,26 @@ impl Prompt {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            images: Vec::new(),
-            request: None,
+            ..Self::default()
         }
+    }
+
+    pub fn heiko(text: impl Into<String>) -> Self {
+        Self {
+            source: InputSource::Heiko,
+            ..Self::new(text)
+        }
+    }
+
+    pub fn background(text: impl Into<String>) -> Self {
+        Self {
+            source: InputSource::Background,
+            ..Self::new(text)
+        }
+    }
+
+    pub fn source(&self) -> &InputSource {
+        &self.source
     }
 
     /// Sends `images` with the text.
@@ -890,11 +909,12 @@ async fn run_task(
         charged: shared.charged,
         idle: false,
     };
-    let start = |input, history| Start {
+    let start = |content, history| Start {
         record: &mut record,
         limits: agent.0.limits,
         agent: agent.0.name.clone(),
-        input,
+        input: content,
+        source: input.source,
         with_input,
         history,
         turns_before,

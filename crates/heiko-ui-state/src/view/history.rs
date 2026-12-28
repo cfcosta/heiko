@@ -9,7 +9,6 @@ use serde_json::Value;
 use super::{
     CallResult,
     ContextWindow,
-    HEIKO_MESSAGE_RECORD,
     Item,
     Limits,
     PlanField,
@@ -54,7 +53,6 @@ impl RunView {
             pending_rewrites: Default::default(),
             ending: None,
             revision: None,
-            unread_ends: Vec::new(),
         }
     }
 
@@ -96,12 +94,7 @@ impl RunView {
         let mut during: Vec<(&str, &Value)> = Vec::new();
         // Whether the turn the records in `during` belong to has begun.
         let mut begun = false;
-        // The words of the messages heiko is about to send, as it said
-        // them, each with whether it told of a call's later end, which
-        // the call's row says in its place.
-        let mut heiko_prompts: Vec<(String, bool)> = Vec::new();
-        // The later ends of calls, folded once their cards are in.
-        let mut ended: Vec<heiko_ui_plugin::LaterEnd> = Vec::new();
+        let mut pending = Vec::new();
         let flush = |view: &mut Self, during: &mut Vec<(&str, &Value)>| {
             for (plugin, body) in during.drain(..) {
                 view.report(plugin, body);
@@ -151,22 +144,9 @@ impl RunView {
                     flush(&mut view, &mut during);
                     view.report(plugin, body);
                 }
-                Stored::Record { plugin, body }
-                    if plugin == HEIKO_MESSAGE_RECORD =>
-                {
-                    let end = body.get("ended").and_then(|end| {
-                        serde_json::from_value::<heiko_ui_plugin::LaterEnd>(
-                            end.clone(),
-                        )
-                        .ok()
-                    });
-                    if let Some(prompt) = body["prompt"].as_str() {
-                        heiko_prompts.push((prompt.to_owned(), end.is_some()));
-                    }
-                    if let Some(end) = end
-                        && !view.call_ended(&end, None)
-                    {
-                        ended.push(end);
+                Stored::CallEnded(end) => {
+                    if !view.call_ended(end) {
+                        pending.push(end);
                     }
                 }
                 Stored::Record { plugin, body } => {
@@ -184,40 +164,20 @@ impl RunView {
                         Message::Assistant(_) => begun = true,
                         Message::ToolResult(_) => {}
                     }
-                    let heiko = match message {
-                        Message::User(user) => {
-                            let words = user_words(&user.content);
-                            heiko_prompts
-                                .iter()
-                                .position(|(said, _)| *said == words)
-                                .map(|at| heiko_prompts.remove(at))
-                        }
-                        _ => None,
-                    };
-                    match heiko {
-                        // A call's later end: its row says it.
-                        Some((_, true)) => {}
-                        Some((words, false)) => {
-                            view.items.push(Item::Heiko(words));
-                        }
-                        None => view.push_message(remaining),
-                    }
+                    view.push_message(remaining);
                     remaining = &remaining[1..];
                     if matches!(message, Message::User(_)) {
                         for (plugin, body) in starting.drain(..) {
                             view.report(plugin, body);
                         }
                     }
-                    ended.retain(|end| !view.call_ended(end, None));
+                    pending.retain(|end| !view.call_ended(end));
                 }
             }
         }
         flush(&mut view, &mut during);
         for (plugin, body) in starting {
             view.report(plugin, body);
-        }
-        for end in &ended {
-            view.call_ended(end, None);
         }
         for (plugin, details) in rewrites {
             view.fold(
@@ -244,10 +204,7 @@ impl RunView {
         let view = self;
         match rows[0].borrow() {
             Message::User(user) => {
-                let words = user_words(&user.content);
-                if !words.trim().is_empty() {
-                    view.push_user(words);
-                }
+                view.push_input(&user.source, user_words(&user.content));
                 view.push_pictures(pictures(&user.content));
             }
             Message::Assistant(reply) => {

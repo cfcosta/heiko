@@ -377,6 +377,37 @@ fn a_run_can_be_cancelled_from_the_ui() {
     assert_eq!(ends, [StopReason::Cancelled]);
 }
 
+#[test]
+fn an_unread_background_result_cannot_silence_a_person() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("hi"))
+        .turn(|t| t.text("noted"));
+    let (host, mut events) = host(llm);
+    let run = top_level(&host, "hello");
+    finish_run(&host, &mut events, &run);
+
+    // The process exited, but its steering input never reached the model.
+    let words = "Process 3 ended";
+    let end = heiko_ui_plugin::LaterEnd {
+        call: "bg".into(),
+        details: serde_json::json!({"exit": 0}),
+    };
+    host.block_on(host.record_call_end(&run, &end)).unwrap();
+    host.block_on(host.resume(&run, words, &ModelChoice::default()))
+        .unwrap();
+    finish_run(&host, &mut events, &run);
+
+    let history = host.block_on(host.history()).unwrap();
+    let view = history.iter().find(|view| view.id == run).unwrap();
+    assert!(
+        view.items
+            .iter()
+            .any(|item| matches!(item, Item::User(text) if text == words)),
+        "the person's message vanished: {:?}",
+        view.items
+    );
+}
+
 /// A message heiko started a turn with (a report, an agent's events) is
 /// heiko's in the stored run too, not the person's: reloaded, it reads as
 /// it did live.

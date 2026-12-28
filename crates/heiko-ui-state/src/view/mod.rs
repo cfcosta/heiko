@@ -36,7 +36,6 @@ pub use types::{
     ContextParts,
     ContextWindow,
     Ending,
-    HEIKO_MESSAGE_RECORD,
     Item,
     Limits,
     LogLine,
@@ -138,12 +137,6 @@ pub struct RunView {
     #[n(28)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
-    /// What heiko steered the run with to tell it of a call's later end,
-    /// until the run reads it: the steer it reads with these words draws
-    /// nothing, as the call's row says the end ([`Self::call_ended`]).
-    #[n(29)]
-    #[serde(default)]
-    pub unread_ends: Vec<String>,
 }
 
 impl RunView {
@@ -238,17 +231,9 @@ impl RunView {
         }
     }
 
-    /// The work the call `ended.call` left going ended: its card keeps
-    /// the end, for its tool's plugin to draw in the call's row. `steered`
-    /// is what heiko steered the run with to tell it, which the
-    /// transcript never draws ([`Self::unread_ends`]). False when no card
-    /// has that id: a nested call's, which has no row.
-    pub fn call_ended(
-        &mut self,
-        ended: &heiko_ui_plugin::LaterEnd,
-        steered: Option<String>,
-    ) -> bool {
-        self.unread_ends.extend(steered);
+    /// Attach a background result to the tool card that started the work.
+    /// A false result means the card has not arrived yet.
+    pub fn call_ended(&mut self, ended: &heiko_ui_plugin::LaterEnd) -> bool {
         for item in self.items.iter_mut().rev() {
             let Item::Tool(card) = item else {
                 continue;
@@ -285,17 +270,6 @@ impl RunView {
                     Some(heiko_ui_plugin::Later::Unseen);
             }
         }
-    }
-
-    /// The run read a steer with `text`: true when it was heiko's word of
-    /// a call's later end ([`Self::call_ended`]), which draws nothing.
-    pub fn read_end(&mut self, text: &str) -> bool {
-        let Some(at) = self.unread_ends.iter().position(|said| said == text)
-        else {
-            return false;
-        };
-        self.unread_ends.remove(at);
-        true
     }
 
     /// Adds the user's message. The run's own events never carry it. A

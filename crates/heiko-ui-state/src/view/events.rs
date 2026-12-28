@@ -1,7 +1,7 @@
 //! Live [`RunEvent`] folding into [`RunView`] and tool output completion.
 
 use heiko_agent::{event::RunEvent, plugin::Trigger};
-use heiko_ai::message::Usage;
+use heiko_ai::message::{InputSource, Usage};
 use serde_json::Value;
 
 use super::{
@@ -22,9 +22,32 @@ use super::{
 };
 
 impl RunView {
-    /// Folds one run event into the view. Events of other runs are
-    /// ignored, except a child's start and end, which update
-    /// [`RunView::children`].
+    /// The message's role belongs to the model protocol. Its source controls display.
+    pub(super) fn push_input(&mut self, source: &InputSource, text: String) {
+        match source {
+            InputSource::Person => {
+                if !text.trim().is_empty() {
+                    self.push_user(text);
+                }
+            }
+            InputSource::Heiko => self.items.push(Item::Heiko(text)),
+            InputSource::Background => {}
+            InputSource::Continuation(plugin) => self.continued(plugin, &text),
+        }
+    }
+
+    fn continued(&mut self, plugin: &str, message: &str) {
+        if !crate::plugins::has_ui(plugin) {
+            self.push_note(PluginNote {
+                plugin: plugin.to_owned(),
+                text: format!("held the stop: {message}"),
+                detail: Some("before_stop".into()),
+                tone: Tone::Warn,
+            });
+        }
+    }
+
+    /// Fold an event for this run and ignore other sessions.
     pub fn apply(&mut self, event: &RunEvent) {
         let _ = self.apply_with_plugins(event, true);
     }
@@ -189,13 +212,9 @@ impl RunView {
                 delay: *delay,
                 error: error.clone(),
             }),
-            // heiko's word of a call's later end is the call's row's.
-            RunEvent::Steered { text, .. } if self.read_end(text) => {}
-            // What the person steered with, read by the run.
-            RunEvent::Steered { text, .. } => self.push_user(text.clone()),
-            // A plugin with its UI says it in what it publishes.
-            RunEvent::Continued { plugin, .. }
-                if crate::plugins::has_ui(plugin) => {}
+            RunEvent::Steered { source, text, .. } => {
+                self.push_input(source, text.clone())
+            }
             // The run's issue, once it has one (ADR 0075): one its agent
             // opened as it works shows as soon as the run says it.
             RunEvent::PluginReport { plugin, body, .. }
@@ -216,12 +235,7 @@ impl RunView {
             }
             RunEvent::Continued {
                 plugin, message, ..
-            } => self.push_note(PluginNote {
-                plugin: plugin.to_string(),
-                text: format!("held the stop: {message}"),
-                detail: Some("before_stop".into()),
-                tone: Tone::Warn,
-            }),
+            } => self.continued(plugin, message),
             RunEvent::PluginCharged { usage, .. } => {
                 self.usage.plugin_cost += usage.cost.total;
             }

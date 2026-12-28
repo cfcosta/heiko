@@ -980,7 +980,9 @@ impl RuneShellState {
 
     fn apply_steering_event(&mut self, event: &RunEvent) {
         match event {
-            RunEvent::Steered { run, text, request } => {
+            RunEvent::Steered {
+                run, text, request, ..
+            } => {
                 if let Some(request) = request {
                     self.finish_steer(run.0.as_ref(), request, None);
                 } else {

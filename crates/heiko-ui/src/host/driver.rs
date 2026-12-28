@@ -447,13 +447,8 @@ pub(super) fn title_in_background(
     });
 }
 
-/// Tells `run` that a command it left running ended: read in its turn if
-/// one is going, else in one heiko starts. The message is heiko's: stored
-/// so before the run reads it. When it tells of a call's later end, the
-/// interfaces draw the end in that call's row and the message nowhere; a
-/// wake with no message only tells them of the end. Wakes go one at a
-/// time: a second end that comes while the first starts a turn is read
-/// in that turn, not refused as a second start.
+/// A background result belongs to its tool card, independently of whether
+/// it also needs to reach the model.
 fn wake(
     host: &Arc<Host>,
     run: RunId,
@@ -466,55 +461,23 @@ fn wake(
         out,
         async move |host| {
             let _one_at_a_time = host.waking.lock().await;
-            host.record_heiko_message(&run, text.as_deref(), ended.as_ref())
+            host.record_call_end(&run, &ended).await?;
+            if let Some(text) = text
+                && matches!(
+                    host.steer(&run, Prompt::background(&text)).await?,
+                    Delivery::GoOn
+                )
+            {
+                let choice = host.choice_of(&run);
+                host.resume_as(
+                    &run,
+                    Prompt::new(text),
+                    &choice,
+                    Resumer::Background(ended),
+                )
                 .await?;
-            let Some(text) = text else {
-                if let Some(ended) = ended {
-                    send_update(
-                        &told,
-                        HostUpdate::CallEnded {
-                            run,
-                            ended,
-                            text: None,
-                        },
-                    );
-                }
-                return Ok(());
-            };
-            match host.steer(&run, &text).await? {
-                Delivery::Steered => send_update(
-                    &told,
-                    match ended {
-                        Some(ended) => HostUpdate::CallEnded {
-                            run,
-                            ended,
-                            text: Some(text),
-                        },
-                        None => HostUpdate::Steered {
-                            run,
-                            text,
-                            request: None,
-                        },
-                    },
-                ),
-                Delivery::GoOn => {
-                    let choice = host.choice_of(&run);
-                    if let Err(error) = host
-                        .resume_as(
-                            &run,
-                            Prompt::new(text),
-                            &choice,
-                            Resumer::Recorded(ended),
-                        )
-                        .await
-                    {
-                        send_alert(
-                            &told,
-                            "Could not wake the run",
-                            format!("{error:#}"),
-                        );
-                    }
-                }
+            } else {
+                send_update(&told, HostUpdate::CallEnded { run, ended });
             }
             Ok(())
         },
@@ -1100,7 +1063,7 @@ impl Host {
                         _ => None,
                     };
                     let steered = match &event {
-                        RunEvent::Steered { run, text, request } => host_ref
+                        RunEvent::Steered { run, text, request, .. } => host_ref
                             .steer_read_request(run, text, request.as_deref())
                             .filter(|prompt| !prompt.images.is_empty())
                             .map(|prompt| HostUpdate::Pictures {

@@ -271,6 +271,8 @@ pub enum RunEvent {
             serde(default, skip_serializing_if = "Option::is_none")
         )]
         request: Option<String>,
+        #[n(3)]
+        source: heiko_ai::message::InputSource,
     },
     /// A plugin kept the run from stopping: `message` goes to the model
     /// as the user's, and another turn starts. Comes after the turn's
@@ -547,6 +549,7 @@ mod tests {
             },
             11 => RunEvent::Steered {
                 run,
+                source: heiko_ai::message::InputSource::Person,
                 text: text(tc),
                 request: Some(text(tc)),
             },

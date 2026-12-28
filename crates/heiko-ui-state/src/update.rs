@@ -140,8 +140,6 @@ pub enum HostUpdate {
         run: RunId,
         #[n(1)]
         ended: heiko_ui_plugin::LaterEnd,
-        #[n(2)]
-        text: Option<String>,
     },
     /// The host took a message for a live run, which reads it as its
     /// next turn starts.

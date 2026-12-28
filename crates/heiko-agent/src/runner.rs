@@ -436,7 +436,11 @@ impl<'run> RunningSession<'run> {
                 .sink
                 .steer(
                     &mut state.history,
-                    UserMessage::new(content, timestamp),
+                    UserMessage {
+                        content,
+                        timestamp,
+                        source: prompt.source,
+                    },
                     prompt.text,
                     prompt.request,
                     &handles,

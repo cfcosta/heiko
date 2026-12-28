@@ -54,7 +54,7 @@ use crate::{
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     setup::SetupUpdate,
     update::{HostUpdate, Input, Resumption},
-    view::{Ending, HEIKO_MESSAGE_RECORD, Picture, RunView, Stored},
+    view::{Ending, Picture, RunView, Stored},
     workspace::WorkspaceEvent,
 };
 
@@ -1184,38 +1184,6 @@ impl Host {
             .await
     }
 
-    /// Stores that the message heiko is about to send `run` with `prompt`
-    /// is heiko's, and, when `ended` says so, that it tells of a call's
-    /// later end: history draws that end in the call's row and the
-    /// message nowhere. With no `prompt` it stores only the end, which a
-    /// call reported to the model already. Stored before the run reads
-    /// it, as the run stores the message once it reads it.
-    pub async fn record_heiko_message(
-        &self,
-        run: &RunId,
-        prompt: Option<&str>,
-        ended: Option<&heiko_ui_plugin::LaterEnd>,
-    ) -> anyhow::Result<()> {
-        let mut body = serde_json::Map::new();
-        if let Some(prompt) = prompt {
-            body.insert("prompt".into(), prompt.into());
-        }
-        if let Some(ended) = ended {
-            body.insert("ended".into(), serde_json::to_value(ended)?);
-        }
-        self.store
-            .append_turn(
-                &run.0,
-                &[Entry::Plugin {
-                    plugin: HEIKO_MESSAGE_RECORD.to_owned(),
-                    body: serde_json::Value::Object(body).to_string(),
-                }],
-                TurnUsage::default(),
-            )
-            .await?;
-        Ok(())
-    }
-
     async fn resume_as(
         &self,
         run: &RunId,
@@ -1235,19 +1203,21 @@ impl Host {
         let built = self
             .agent_for_run(choice, &target, run, record.issue)
             .await?;
-        if matches!(resumer, Resumer::Heiko | Resumer::Delivery(..)) {
-            self.record_heiko_message(run, Some(&prompt.text), None)
-                .await?;
-        }
-        let input = match resumer {
-            Resumer::Person => Input::Person {
-                prompt: prompt.text.clone(),
-                pictures: prompt.images.iter().map(Picture::of).collect(),
-            },
-            Resumer::Recorded(Some(ended)) => Input::Background(ended),
-            Resumer::Heiko | Resumer::Recorded(None) | Resumer::Delivery(_) => {
-                Input::Heiko(prompt.text.clone())
+        let (prompt, input) = match resumer {
+            Resumer::Person => {
+                let input = Input::Person {
+                    prompt: prompt.text.clone(),
+                    pictures: prompt.images.iter().map(Picture::of).collect(),
+                };
+                (prompt, input)
             }
+            Resumer::Background(ended) => {
+                (Prompt::background(prompt.text), Input::Background(ended))
+            }
+            Resumer::Heiko | Resumer::Delivery(_) => (
+                Prompt::heiko(prompt.text.clone()),
+                Input::Heiko(prompt.text),
+            ),
         };
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));
@@ -1827,5 +1797,5 @@ enum Resumer {
     /// heiko, with a message of its own.
     Heiko,
     /// heiko, with a message whose record is stored already.
-    Recorded(Option<heiko_ui_plugin::LaterEnd>),
+    Background(heiko_ui_plugin::LaterEnd),
 }

@@ -6,7 +6,14 @@
 use std::sync::{Arc, Mutex};
 
 use heiko_ai::{
-    message::{AssistantMessage, Message, Usage, UserContent, UserMessage},
+    message::{
+        AssistantMessage,
+        InputSource,
+        Message,
+        Usage,
+        UserContent,
+        UserMessage,
+    },
     responses::request::Settings,
 };
 use heiko_store::{
@@ -59,6 +66,7 @@ pub(crate) struct Start<'run> {
     pub limits: Limits,
     pub agent: Arc<str>,
     pub input: UserContent,
+    pub source: InputSource,
     pub with_input: Vec<Entry>,
     pub history: History,
     pub turns_before: u32,
@@ -104,11 +112,16 @@ impl RunSink {
             limits,
             agent,
             input,
+            source,
             with_input,
             mut history,
             turns_before,
         } = start;
-        let user = UserMessage::new(input, timestamp);
+        let user = UserMessage {
+            content: input,
+            timestamp,
+            source,
+        };
         self.store_user(&user, &own, handles, with_input).await?;
         history.push_prompt(user);
         record.input_stored();
@@ -169,8 +182,10 @@ impl RunSink {
     ) -> Result<(), StoreError> {
         self.store_user(&user, &Usage::default(), handles, Vec::new())
             .await?;
+        let source = user.source.clone();
         history.push_prompt(user);
         self.emit(RunEvent::Steered {
+            source,
             run: self.run.clone(),
             text,
             request,
@@ -194,7 +209,11 @@ impl RunSink {
         let Some((plugin, message)) = self.before_stop(answer).await else {
             return Ok(None);
         };
-        let user = self.user(message.clone());
+        let user = UserMessage {
+            content: UserContent::Text(message.clone()),
+            timestamp: (self.clock)(),
+            source: InputSource::Continuation(plugin.to_string()),
+        };
         self.store_user(&user, &Usage::default(), &[], Vec::new())
             .await?;
         session.history.push_continuation(user);

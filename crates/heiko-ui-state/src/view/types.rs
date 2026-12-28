@@ -283,15 +283,6 @@ pub enum Item {
     },
 }
 
-/// The plugin name of the record stored as heiko starts a turn with a
-/// message of its own (a report, an agent's events): `{ "prompt": … }`.
-/// The message that follows with those words is heiko's, not the person's,
-/// in a stored run as in a live one. One that tells of a call's later end
-/// carries it, `{ "prompt": …, "ended": LaterEnd }`, and draws nothing: the
-/// call's row says the end. One with no `prompt` only tells of the end,
-/// which a call reported to the model already.
-pub const HEIKO_MESSAGE_RECORD: &str = "heiko-message";
-
 /// A plugin speaking in the transcript. Lighter than a tool card, and
 /// always named.
 #[derive(
@@ -504,6 +495,8 @@ impl From<RunEvent> for RunUpdate {
 pub enum Stored {
     #[n(0)]
     Message(#[n(0)] Message),
+    #[n(3)]
+    CallEnded(#[n(0)] heiko_ui_plugin::LaterEnd),
     #[n(1)]
     Record {
         #[n(0)]

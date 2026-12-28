@@ -600,6 +600,7 @@ fn ensure_empty_seeded(
     if let Some(text) = steered {
         let _ = ws.apply(
             &HostUpdate::Event(RunEvent::Steered {
+                source: heiko_ai::message::InputSource::Person,
                 run: run.clone(),
                 text: text.into(),
                 request: None,
@@ -994,7 +995,6 @@ fn open_background_commands(ws: &mut HeadlessWorkspace) {
                 &HostUpdate::CallEnded {
                     run: run.clone(),
                     ended,
-                    text: None,
                 },
                 0,
             );
@@ -1073,6 +1073,7 @@ fn open_uploads(ws: &mut HeadlessWorkspace) {
     }
     let _ = ws.apply(
         &HostUpdate::Event(RunEvent::Steered {
+            source: heiko_ai::message::InputSource::Person,
             run: run.clone(),
             text: "This is what the dashboard shows after the change: the \
                    p99 still climbs on the third attempt."

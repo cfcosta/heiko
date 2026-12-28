@@ -515,15 +515,26 @@ mod tests {
                 call: "bg".into(),
                 details: serde_json::json!({"term": {"status": "exited"}}),
             },
-            text: Some("Process 3 ended".into()),
         });
         headless.apply(&HostUpdate::Event(RunEvent::Steered {
+            source: heiko_ai::message::InputSource::Background,
             run: run.clone(),
             text: "Process 3 ended".into(),
             request: None,
         }));
         let items = &headless.synced().runs[0].items;
-        assert!(items.is_empty(), "heiko's word draws nothing: {items:?}");
+        assert!(
+            items.is_empty(),
+            "the result belongs on the tool card: {items:?}"
+        );
+        headless.apply(&HostUpdate::Event(RunEvent::Steered {
+            source: heiko_ai::message::InputSource::Person,
+            run,
+            text: "Process 3 ended".into(),
+            request: None,
+        }));
+        assert!(matches!(headless.synced().runs[0].items.as_slice(),
+            [crate::view::Item::User(text)] if text == "Process 3 ended"));
     }
 
     /// Pinned: a turn heiko started showed on phones as the person's
@@ -1264,7 +1275,6 @@ mod tests {
                             HostUpdate::CallEnded {
                                 run: main_id.clone(),
                                 ended,
-                                text: Some(format!("ended-{step}")),
                             }
                         } else {
                             HostUpdate::Resumed(Box::new(Resumption {

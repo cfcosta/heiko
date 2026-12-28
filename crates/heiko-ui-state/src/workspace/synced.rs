@@ -160,7 +160,7 @@ impl Synced {
                 view.items.push(Item::Heiko(prompt.clone()))
             }
             Input::Background(ended) => {
-                view.call_ended(ended, None);
+                view.call_ended(ended);
             }
         }
         view.status = RunStatus::Planning;
@@ -237,11 +237,11 @@ impl Synced {
             HostUpdate::Resumed(resume) => {
                 out.runs_shape_changed = self.resumed(resume)
             }
-            HostUpdate::CallEnded { run, ended, text } => {
+            HostUpdate::CallEnded { run, ended } => {
                 if let Some(view) =
                     self.runs.iter_mut().find(|view| &view.id == run)
                 {
-                    view.call_ended(ended, text.clone());
+                    view.call_ended(ended);
                 }
             }
             HostUpdate::Steered { .. } => {}

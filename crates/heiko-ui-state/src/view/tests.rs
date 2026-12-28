@@ -972,6 +972,12 @@ mod cases {
         }))
     }
 
+    fn background(text: &str) -> Stored {
+        stored(
+            json!({"role": "user", "content": text, "source": "background", "timestamp": 0}),
+        )
+    }
+
     fn said(text: &str) -> Stored {
         stored(json!({"role": "user", "content": text, "timestamp": 0}))
     }
@@ -1040,35 +1046,22 @@ mod cases {
             let ended = later_end(n, code);
             let (_, process, cmd) = build(n);
             let text = note(process, &cmd, code);
-            let prompt = (told != Told::Read).then(|| text.clone());
-            timeline.push(Stored::Record {
-                plugin: HEIKO_MESSAGE_RECORD.into(),
-                body: match &prompt {
-                    Some(prompt) => json!({"prompt": prompt, "ended": ended}),
-                    None => json!({"ended": ended}),
-                },
-            });
+            live.call_ended(&ended);
+            timeline.push(Stored::CallEnded(ended));
             match told {
-                Told::Turn => {
-                    live.call_ended(&ended, None);
-                    timeline.push(said(&text));
-                }
-                Told::Steered => {
-                    live.call_ended(&ended, Some(text.clone()));
-                    unread.push(text);
-                }
-                Told::Read => {
-                    live.call_ended(&ended, None);
-                }
+                Told::Turn => timeline.push(background(&text)),
+                Told::Steered => unread.push(text),
+                Told::Read => {}
             }
         }
         for text in unread {
             live.apply(&RunEvent::Steered {
+                source: heiko_ai::message::InputSource::Background,
                 run: run(),
                 text: text.clone(),
                 request: None,
             });
-            timeline.push(said(&text));
+            timeline.push(background(&text));
         }
         timeline
             .push(assistant(json!([{"type": "text", "text": "ok"}]), "stop"));
@@ -1162,7 +1155,6 @@ mod cases {
         }
         assert_eq!(ends_of(&live), ends_of(&stored));
         assert_eq!(ends_of(&live), ends_of(&phone));
-        assert!(live.unread_ends.is_empty());
     }
 
     /// The person's case: two background nix builds, processes 3 and 5,
@@ -1468,12 +1460,9 @@ mod cases {
                     }),
                 };
                 let text = note(pid, &cmd, code);
-                timeline.push(Stored::Record {
-                    plugin: HEIKO_MESSAGE_RECORD.into(),
-                    body: json!({ "prompt": text, "ended": ended }),
-                });
-                live.call_ended(&ended, None);
-                timeline.push(said(&text));
+                live.call_ended(&ended);
+                timeline.push(Stored::CallEnded(ended));
+                timeline.push(background(&text));
             }
 
             timeline.push(assistant(

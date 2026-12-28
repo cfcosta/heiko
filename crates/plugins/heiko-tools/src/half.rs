@@ -138,11 +138,10 @@ impl HostHalf for ToolsHost {
                     // The call's row says the end: the note is the
                     // model's alone.
                     let later = later_end(&ended);
-                    if ended.reported {
-                        wake.ended(later);
-                    } else {
-                        wake.wake_ended(ended_note(&ended), later);
-                    }
+                    wake.ended(
+                        later,
+                        (!ended.reported).then(|| ended_note(&ended)),
+                    );
                 }))
             }
             None => tools,
