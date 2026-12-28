@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
 use heiko_ui_plugin::{
+    OwnerId,
     PluginValue,
-    Project,
     client_surface::{
         ClientActionHost,
         ClientSurfaceHost,
@@ -157,17 +157,18 @@ impl ClientSurfaceHost for RuneShellState {
             .map(|(_, step)| step)
     }
 
-    fn active_project_id(&self) -> Option<String> {
-        self.with_workspace(|ws| Some(ws.project.to_string()))
-    }
-
-    fn project_row(&self, project_id: &str) -> Option<Project> {
+    fn active_owner_data(
+        &self,
+        plugin: &str,
+    ) -> (OwnerId, Option<PluginValue>) {
         self.with_workspace(|ws| {
-            ws.synced
+            let data = ws
+                .synced
                 .catalog
-                .listed_projects()
-                .find(|row| row.id.to_string() == project_id)
-                .cloned()
+                .project(&ws.project)
+                .and_then(|entry| entry.plugins.get(plugin))
+                .cloned();
+            (ws.project, data)
         })
     }
 
@@ -407,7 +408,7 @@ pub(crate) fn notify_plugin_action_finished(
 #[cfg(test)]
 #[test]
 fn native_surfaces_only_see_the_selected_owners_sessions() {
-    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    use heiko_ui_plugin::agents::AgentId;
     use heiko_ui_state::view::RunView;
     let peer = AgentId::allocate().scope();
     let mut state = RuneShellState::new_workspace(1280.);

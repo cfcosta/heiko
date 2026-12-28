@@ -16,8 +16,8 @@ use heiko_ui_data::theme::ToolKind;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-pub use crate::view_types::{Project, ToolCard, ToolState};
-use crate::{PluginValue, step::Step};
+pub use crate::view_types::{ToolCard, ToolState};
+use crate::{OwnerId, PluginValue, step::Step};
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -238,8 +238,9 @@ pub trait ClientSurfaceHost {
     fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value>;
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
     fn step_contribution(&self, call_id: &str) -> Option<Step>;
-    fn active_project_id(&self) -> Option<String>;
-    fn project_row(&self, project_id: &str) -> Option<Project>;
+    /// The selected owner and only this plugin's data for that owner.
+    fn active_owner_data(&self, plugin: &str)
+    -> (OwnerId, Option<PluginValue>);
     fn active_runs(&self, plugin: &str) -> Vec<SurfaceRunSummary>;
     fn connection(&self) -> SurfaceConnection;
     fn plugin_scope_denied(&self, plugin: &str) -> bool {

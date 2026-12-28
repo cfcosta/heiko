@@ -100,6 +100,14 @@ function fixtures.live_run(id, project)
 	})
 end
 
+function fixtures.outputs_owner(meta)
+	return {
+		id = "personal",
+		name = "Personal",
+		plugins = { ["heiko-luau-plugins"] = { ["heiko-outputs"] = meta or { outputs = empty } } },
+	}
+end
+
 -- A finished run titled by its id that handed over `outputs`.
 function fixtures.outputs_run(id, project, outputs)
 	return fixtures.run({
@@ -109,8 +117,16 @@ function fixtures.outputs_run(id, project, outputs)
 		project = project,
 		status = { Finished = "Stop" },
 		plugin_states = {
-			["heiko-outputs"] = {
-				outputs = outputs,
+			["heiko-luau-plugins"] = {
+				plugins = {
+					["heiko-outputs"] = {
+						state = { outputs = outputs },
+						view = {},
+						logs = empty,
+						errors = empty,
+						flags = {},
+					},
+				},
 			},
 		},
 	})

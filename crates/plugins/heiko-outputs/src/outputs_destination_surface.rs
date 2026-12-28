@@ -5,24 +5,29 @@
 
 use std::collections::BTreeMap;
 
+use heiko_luau_plugins::Act;
 use heiko_ui_client::operation::OperationId;
-use heiko_ui_plugin::client_surface::{
-    ClientActionHost,
-    ClientSurface,
-    ClientSurfaceExt,
-    ClientSurfaceHost,
-    ClientSurfaceOutput,
-    MAX_ERROR_BYTES,
-    PluginActionFinished,
-    bool_field,
-    display_capped,
-    non_empty_str,
-    trim_non_empty,
+use heiko_ui_plugin::{
+    OwnerId,
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        MAX_ERROR_BYTES,
+        PluginActionFinished,
+        bool_field,
+        display_capped,
+        non_empty_str,
+        trim_non_empty,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::outputs_read_surface::{
+    LUAU_HOST,
     MAX_OUTPUTS,
     OutputRow,
     PLUGIN,
@@ -30,6 +35,7 @@ use super::outputs_read_surface::{
     SortOrder,
     canonical_digest,
     collect_active_outputs,
+    output_context,
     outputs_route_context,
     safe_saved_label,
     sort_rows,
@@ -98,7 +104,7 @@ struct PendingSaveConfirm {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct View {
-    project: String,
+    owner: OwnerId,
     revision: String,
     host_id: String,
     host_label: String,
@@ -111,7 +117,7 @@ struct View {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct SaveTarget {
-    project: String,
+    owner: OwnerId,
     #[serde(flatten)]
     confirm: PendingSaveConfirm,
 }
@@ -119,12 +125,12 @@ struct SaveTarget {
 impl SaveTarget {
     fn matches_row(
         &self,
-        project: &str,
+        owner: &OwnerId,
         host_id: &str,
         row_key: &str,
         version: u32,
     ) -> bool {
-        self.project == project
+        &self.owner == owner
             && self.confirm.host_id == host_id
             && self.confirm.row_key == row_key
             && self.confirm.version == version
@@ -133,7 +139,7 @@ impl SaveTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredOutcome {
-    project: String,
+    owner: OwnerId,
     host_id: String,
     row_key: String,
     version: u32,
@@ -151,12 +157,12 @@ struct Tracker {
 }
 
 fn outcome_key(
-    project: &str,
+    owner: &OwnerId,
     host_id: &str,
     row_key: &str,
     version: u32,
 ) -> String {
-    format!("{project}\0{host_id}\0{row_key}\0{version}")
+    format!("{owner}\0{host_id}\0{row_key}\0{version}")
 }
 
 fn read_tracker(host: &dyn ClientSurfaceHost) -> Tracker {
@@ -244,7 +250,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
         .as_ref()
         .is_some_and(|j| bool_field(j, "offline") || bool_field(j, "stale"));
 
-    let connection = if !ctx.project_allowed || grant_revoked {
+    let connection = if ctx.plugin_meta.is_none() || grant_revoked {
         Connection::Denied
     } else if host.connection().offline || plugin_offline {
         Connection::Offline
@@ -252,7 +258,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
         Connection::Connected
     };
 
-    let raw_rows = if !ctx.project_allowed {
+    let raw_rows = if ctx.plugin_meta.is_none() {
         Vec::new()
     } else {
         collect_active_rows(host, ctx.plugin_meta.as_ref())
@@ -263,13 +269,13 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
         .map(|raw| {
             let status =
                 if let Some(entry) = tracker.in_flight.values().find(|e| {
-                    e.matches_row(&ctx.project, &host_id, &raw.key, raw.version)
+                    e.matches_row(&ctx.owner, &host_id, &raw.key, raw.version)
                 }) {
                     SaveRowStatus::Saving {
                         operation_id: entry.confirm.operation_id.clone(),
                     }
                 } else if let Some(outcome) = tracker.outcomes.get(
-                    &outcome_key(&ctx.project, &host_id, &raw.key, raw.version),
+                    &outcome_key(&ctx.owner, &host_id, &raw.key, raw.version),
                 ) {
                     outcome.status.clone()
                 } else if let SavedStatus::Saved { label } = raw.saved {
@@ -300,7 +306,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
         .flatten()
         .filter(|s| {
             let c = &s.confirm;
-            s.project == ctx.project
+            s.owner == ctx.owner
                 && c.host_id == host_id
                 && c.destination_label == dest_label
                 && rows.iter().any(|r| {
@@ -314,7 +320,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
         .map(|s| s.confirm.clone());
 
     let revision = canonical_digest((
-        &ctx.project,
+        &ctx.owner,
         &host_id,
         &host_label,
         &dest_label,
@@ -324,7 +330,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
     ));
 
     Some(View {
-        project: ctx.project,
+        owner: ctx.owner,
         revision,
         host_id,
         host_label,
@@ -349,9 +355,7 @@ fn stage_outputs_save(
     let Some(live) = capture_view(host) else {
         return;
     };
-    let allowed = !live.project.is_empty()
-        && !live.revision.is_empty()
-        && live.revision == revision
+    let allowed = live.revision == revision
         && live.connection == Connection::Connected
         && !live.host_id.is_empty()
         && live.host_id == host_id
@@ -378,7 +382,7 @@ fn stage_outputs_save(
     if allowed {
         let mut tracker = read_tracker(host);
         tracker.pending_confirm = Some(SaveTarget {
-            project: live.project,
+            owner: live.owner,
             confirm: PendingSaveConfirm {
                 operation_id: OperationId::new().to_string(),
                 host_id,
@@ -405,10 +409,7 @@ fn confirm_outputs_save(
     let Some(live) = capture_view(host) else {
         return;
     };
-    if live.project.is_empty()
-        || live.revision.is_empty()
-        || live.revision != revision
-    {
+    if live.revision != revision {
         return;
     }
     let Some(pending) = live.pending_confirm.as_ref() else {
@@ -436,33 +437,27 @@ fn confirm_outputs_save(
         return;
     }
     let target = SaveTarget {
-        project: live.project,
+        owner: live.owner,
         confirm: pending.clone(),
     };
     let c = &target.confirm;
     let already_in_flight = tracker.in_flight.values().any(|e| {
-        e.matches_row(&target.project, &c.host_id, &c.row_key, c.version)
+        e.matches_row(&target.owner, &c.host_id, &c.row_key, c.version)
     });
     if already_in_flight || tracker.in_flight.contains_key(&c.operation_id) {
         write_tracker(host, &tracker);
         return;
     }
     let op_id = c.operation_id.clone();
-    let payload = json!({
-        "action": "save",
-        "args": {
-            "run": c.run,
-            "path": c.path,
-            "version": c.version,
-            "host_id": c.host_id,
-            "host": c.host_label,
-            "operation_id": c.operation_id,
-            "destination": c.destination_label,
-        }
+    let payload = json!(Act::PageAction {
+        plugin: PLUGIN.into(),
+        scope: target.owner.into(),
+        action: "save".into(),
+        args: json!({ "run": c.run, "path": c.path, "version": c.version }),
     });
     tracker.in_flight.insert(op_id.clone(), target);
     write_tracker(host, &tracker);
-    host.emit_plugin_act_with_request(PLUGIN, payload, Some(op_id));
+    host.emit_plugin_act_with_request(LUAU_HOST, payload, Some(op_id));
 }
 
 #[allow(
@@ -585,8 +580,6 @@ impl ClientSurface for OutputsDestinationSurface {
                 revision,
             } => {
                 if let Some(live) = capture_view(host)
-                    && !live.project.is_empty()
-                    && !live.revision.is_empty()
                     && live.revision == revision
                     && live
                         .pending_confirm
@@ -608,7 +601,7 @@ impl ClientSurface for OutputsDestinationSurface {
         event: &PluginActionFinished,
         host: &mut dyn ClientActionHost,
     ) {
-        if event.plugin != PLUGIN || event.request.is_empty() {
+        if event.plugin != LUAU_HOST || event.request.is_empty() {
             return;
         }
         let mut tracker = read_tracker(host);
@@ -617,10 +610,12 @@ impl ClientSurface for OutputsDestinationSurface {
         };
         let c = &in_flight.confirm;
 
-        let plugin_meta =
-            host.project_row(&in_flight.project).and_then(|row| {
-                row.plugins.get(PLUGIN).map(|pv| pv.json().clone())
-            });
+        let ctx = output_context(host);
+        if ctx.owner != in_flight.owner || ctx.plugin_meta.is_none() {
+            write_tracker(host, &tracker);
+            return;
+        }
+        let plugin_meta = ctx.plugin_meta;
         let (live_host_id, _) =
             resolve_host_identity(host, plugin_meta.as_ref());
         let version_still_current = live_host_id == c.host_id
@@ -652,11 +647,11 @@ impl ClientSurface for OutputsDestinationSurface {
         };
 
         let key =
-            outcome_key(&in_flight.project, &c.host_id, &c.row_key, c.version);
+            outcome_key(&in_flight.owner, &c.host_id, &c.row_key, c.version);
         tracker.outcomes.insert(
             key,
             StoredOutcome {
-                project: in_flight.project,
+                owner: in_flight.owner,
                 host_id: in_flight.confirm.host_id,
                 row_key: in_flight.confirm.row_key,
                 version: in_flight.confirm.version,

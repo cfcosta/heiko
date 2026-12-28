@@ -6,25 +6,32 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::client_surface::{
-    ClientActionHost,
-    ClientSurface,
-    ClientSurfaceExt,
-    ClientSurfaceHost,
-    ClientSurfaceOutput,
-    SurfaceRoute,
-    array_field,
-    bool_field,
-    display_capped,
-    paginate,
-    trim_non_empty,
+pub(crate) use heiko_luau_plugins::{
+    NAME as LUAU_HOST,
+    names::OUTPUTS as PLUGIN,
+};
+use heiko_luau_plugins::{ProjectValues, ui as luau};
+use heiko_ui_plugin::{
+    ENTRY,
+    OwnerId,
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        SurfaceRoute,
+        array_field,
+        bool_field,
+        display_capped,
+        paginate,
+        trim_non_empty,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-pub(crate) const PLUGIN: &str = "heiko-outputs";
 const PAGE: &str = "outputs";
-const LUAU_HOST: &str = "heiko-luau-plugins";
+
 pub(crate) const MAX_OUTPUTS: usize = 128;
 const MAX_PAGE_SIZE: usize = 50;
 const UI_NAMESPACE: &str = "heiko-outputs-read";
@@ -88,7 +95,7 @@ pub(crate) struct OutputRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct View {
-    pub(crate) project: String,
+    pub(crate) owner: OwnerId,
     pub(crate) revision: String,
     pub(crate) phase: Phase,
     pub(crate) stale: bool,
@@ -104,7 +111,7 @@ pub(crate) struct View {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct OutputsReadState {
     #[serde(default)]
-    project: Option<String>,
+    owner: Option<OwnerId>,
     #[serde(default)]
     selected_key: Option<String>,
     #[serde(default)]
@@ -114,10 +121,18 @@ struct OutputsReadState {
 }
 
 pub(crate) struct OutputsRouteContext {
-    pub(crate) project: String,
-    pub(crate) requested_present: bool,
-    pub(crate) project_allowed: bool,
+    pub(crate) owner: OwnerId,
     pub(crate) plugin_meta: Option<Value>,
+}
+
+pub(crate) fn output_context(
+    host: &dyn ClientSurfaceHost,
+) -> OutputsRouteContext {
+    let (owner, data) = host.active_owner_data(LUAU_HOST);
+    let plugin_meta = data
+        .filter(|_| !host.plugin_scope_denied(PLUGIN))
+        .and_then(|data| data.get::<ProjectValues>().0.get(PLUGIN).cloned());
+    OutputsRouteContext { owner, plugin_meta }
 }
 
 pub(crate) fn outputs_route_context(
@@ -131,35 +146,21 @@ pub(crate) fn outputs_route_context(
     else {
         return None;
     };
-    let is_outputs = (plugin == PLUGIN && page == PAGE)
-        || (plugin == LUAU_HOST
-            && params.get("entry").map(String::as_str) == Some(PLUGIN)
-            && params.get("page").map(String::as_str) == Some(PAGE));
-    if !is_outputs {
+    if plugin != LUAU_HOST
+        || page != luau::PAGE
+        || params.get(ENTRY)?.as_str() != PLUGIN
+        || params.get(luau::PAGE_PARAM)?.as_str() != PAGE
+    {
         return None;
     }
-
-    let active = host.active_project_id();
-    let active_str = active.as_deref();
-    let route_project = params
-        .get("project")
-        .map(String::as_str)
-        .filter(|p| !p.is_empty());
-    let requested = route_project.or(active_str);
-    let project_row = requested.and_then(|proj| host.project_row(proj));
-    let plugin_meta = project_row
-        .as_ref()
-        .and_then(|row| row.plugins.get(PLUGIN))
-        .map(|pv| pv.json().clone());
-
-    Some(OutputsRouteContext {
-        project: requested.unwrap_or_default().to_owned(),
-        requested_present: requested.is_some(),
-        project_allowed: requested.is_some()
-            && active_str == requested
-            && project_row.is_some(),
-        plugin_meta,
-    })
+    let mut ctx = output_context(host);
+    if params
+        .get(luau::PROJECT_PARAM)
+        .is_none_or(|raw| raw.parse::<OwnerId>().ok() != Some(ctx.owner))
+    {
+        ctx.plugin_meta = None;
+    }
+    Some(ctx)
 }
 
 /// The Luau handover owns the file identity. Only labels and notes can
@@ -271,21 +272,21 @@ pub(crate) fn collect_active_outputs(
         }
     };
 
+    for run in host.active_runs(LUAU_HOST) {
+        if let Some(state) = run.state
+            && let Some(plugin) = state.get::<luau::State>().plugins.get(PLUGIN)
+            && let Some(list) = array_field(&plugin.state, "outputs")
+        {
+            ingest(list, Some(run.id.0.as_ref()));
+        }
+    }
+    // A page action updates the owner's store without rewriting run history.
+    // Prefer that receipt when the run still shows the same handed version.
     if let Some(list) =
         plugin_meta.and_then(|json| array_field(json, "outputs"))
     {
         ingest(list, None);
     }
-    for run in host.active_runs(PLUGIN) {
-        if let Some(list) = run
-            .state
-            .as_ref()
-            .and_then(|st| array_field(st.json(), "outputs"))
-        {
-            ingest(list, Some(run.id.0.as_ref()));
-        }
-    }
-
     deduped.into_values().collect()
 }
 
@@ -297,11 +298,10 @@ fn write_state(host: &mut dyn ClientActionHost, state: &OutputsReadState) {
     host.save_local_ui(UI_NAMESPACE, STATE_KEY, state);
 }
 
-fn status_view(project: String, phase: Phase, sort: SortOrder) -> View {
-    let revision =
-        canonical_digest((&project, phase, false, 0u32, 0usize, sort));
+fn status_view(owner: OwnerId, phase: Phase, sort: SortOrder) -> View {
+    let revision = canonical_digest((&owner, phase, false, 0u32, 0usize, sort));
     View {
-        project,
+        owner,
         revision,
         phase,
         stale: false,
@@ -317,19 +317,14 @@ fn status_view(project: String, phase: Phase, sort: SortOrder) -> View {
 fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
     let ctx = outputs_route_context(host)?;
     let ui_state = read_state(host);
-    let scoped_state = (ui_state.project.as_deref()
-        == Some(ctx.project.as_str()))
-    .then_some(&ui_state);
+    let scoped_state = (ui_state.owner == Some(ctx.owner)).then_some(&ui_state);
     let sort = scoped_state.map_or(SortOrder::NewestFirst, |st| st.sort);
     let requested_page = scoped_state.map_or(0, |st| st.page);
     let requested_selected =
         scoped_state.and_then(|st| st.selected_key.as_deref());
 
-    if !ctx.requested_present {
-        return Some(status_view(ctx.project, Phase::Loading, sort));
-    }
-    if !ctx.project_allowed || host.plugin_scope_denied(PLUGIN) {
-        return Some(status_view(ctx.project, Phase::Denied, sort));
+    if ctx.plugin_meta.is_none() {
+        return Some(status_view(ctx.owner, Phase::Denied, sort));
     }
 
     let offline = host.connection().offline;
@@ -339,7 +334,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
             .as_ref()
             .is_some_and(|j| bool_field(j, "loading"))
     {
-        return Some(status_view(ctx.project, Phase::Loading, sort));
+        return Some(status_view(ctx.owner, Phase::Loading, sort));
     }
 
     let mut all_rows = collect_active_outputs(host, ctx.plugin_meta.as_ref());
@@ -360,18 +355,11 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
             .as_ref()
             .is_some_and(|j| bool_field(j, "stale"));
     let phase = if stale { Phase::Cached } else { Phase::Ready };
-    let revision = canonical_digest((
-        &ctx.project,
-        phase,
-        stale,
-        page,
-        total,
-        sort,
-        &items,
-    ));
+    let revision =
+        canonical_digest((&ctx.owner, phase, stale, page, total, sort, &items));
 
     Some(View {
-        project: ctx.project,
+        owner: ctx.owner,
         revision,
         phase,
         stale,
@@ -387,17 +375,7 @@ fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
 fn capture_ready(host: &dyn ClientSurfaceHost, revision: &str) -> Option<View> {
     let live = capture_view(host)?;
     let ready = matches!(live.phase, Phase::Ready | Phase::Cached);
-    (ready && !live.project.is_empty() && live.revision == revision)
-        .then_some(live)
-}
-
-fn can_open_run(view: &View, host: &dyn ClientSurfaceHost, run: &str) -> bool {
-    matches!(view.phase, Phase::Ready | Phase::Cached)
-        && host.active_project_id().as_deref() == Some(view.project.as_str())
-        && host
-            .active_runs(PLUGIN)
-            .iter()
-            .any(|candidate| candidate.id.0.as_ref() == run)
+    (ready && live.revision == revision).then_some(live)
 }
 
 fn save_state(
@@ -409,7 +387,7 @@ fn save_state(
     write_state(
         host,
         &OutputsReadState {
-            project: Some(live.project),
+            owner: Some(live.owner),
             selected_key,
             page,
             sort: live.sort,
@@ -497,10 +475,11 @@ impl ClientSurface for OutputsReadSurface {
                 run,
                 revision,
             } => {
-                if let Some(live) = capture_view(host)
-                    && can_open_run(&live, host, &run)
-                    && !live.project.is_empty()
-                    && live.revision == revision
+                if let Some(live) = capture_ready(host, &revision)
+                    && host
+                        .active_runs(LUAU_HOST)
+                        .iter()
+                        .any(|candidate| candidate.id.0.as_ref() == run)
                     && live.items.iter().any(|r| r.key == key && r.run == run)
                 {
                     let page = live.page;

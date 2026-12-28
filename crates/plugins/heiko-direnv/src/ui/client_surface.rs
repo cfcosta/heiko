@@ -331,8 +331,8 @@ impl ClientSurface for DirenvContributionsSurface {
 mod tests {
     use heiko_agent::tool::RunId;
     use heiko_ui_plugin::{
+        OwnerId,
         PluginValue,
-        Project,
         client_surface::{SurfaceConnection, SurfaceRun, SurfaceRunSummary},
     };
 
@@ -342,7 +342,6 @@ mod tests {
         route: SurfaceRoute,
         data: Option<PluginValue>,
         settings: Option<PluginValue>,
-        active_project: Option<String>,
         runs: Vec<SurfaceRunSummary>,
         local_ui: BTreeMap<(String, String), Value>,
         emitted: Vec<(String, Value)>,
@@ -372,11 +371,11 @@ mod tests {
         ) -> Option<heiko_ui_plugin::step::Step> {
             None
         }
-        fn active_project_id(&self) -> Option<String> {
-            self.active_project.clone()
-        }
-        fn project_row(&self, _: &str) -> Option<Project> {
-            None
+        fn active_owner_data(
+            &self,
+            _: &str,
+        ) -> (OwnerId, Option<heiko_ui_plugin::PluginValue>) {
+            (OwnerId::Personal, None)
         }
         fn catalog_plugin_data(&self, _: &str) -> Option<PluginValue> {
             self.data.clone()
@@ -447,7 +446,6 @@ mod tests {
             settings: Some(PluginValue::from_json(
                 json!({ "repos": { "repo-a": false } }),
             )),
-            active_project: Some("proj-alpha".to_owned()),
             runs: Vec::new(),
             local_ui: BTreeMap::new(),
             emitted: Vec::new(),
@@ -501,7 +499,6 @@ mod tests {
             route: SurfaceRoute::Other,
             data: None,
             settings: None,
-            active_project: Some("proj-alpha".to_owned()),
             runs: vec![SurfaceRunSummary {
                 id: run_id,
                 is_live: true,

@@ -11,8 +11,8 @@ use heiko_direnv::{
     ui::{State, client_surface::DirenvContributionsSurface},
 };
 use heiko_ui_plugin::{
+    OwnerId,
     PluginValue,
-    Project,
     client_surface::{
         ClientSurface,
         ClientSurfaceHost,
@@ -74,7 +74,6 @@ fn state(run: usize, look: &Look) -> State {
 }
 
 struct InboxHost {
-    active_project: String,
     runs: Vec<SurfaceRunSummary>,
 }
 
@@ -100,11 +99,11 @@ impl ClientSurfaceHost for InboxHost {
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
     }
-    fn active_project_id(&self) -> Option<String> {
-        Some(self.active_project.clone())
-    }
-    fn project_row(&self, project_id: &str) -> Option<Project> {
-        Some(Project::new(project_id.parse().ok()?, project_id))
+    fn active_owner_data(
+        &self,
+        _: &str,
+    ) -> (OwnerId, Option<heiko_ui_plugin::PluginValue>) {
+        (OwnerId::Personal, None)
     }
     fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
         self.runs.clone()
@@ -126,10 +125,7 @@ fn inbox_of(project: &str, looks: &[Look]) -> Vec<Value> {
             state: Some(PluginValue::typed(state(run, look))),
         })
         .collect();
-    let host = InboxHost {
-        active_project: project.to_owned(),
-        runs,
-    };
+    let host = InboxHost { runs };
     DirenvContributionsSurface
         .capture(&host)
         .and_then(|output| output.view["inbox_pending"].as_array().cloned())

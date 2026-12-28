@@ -15,7 +15,7 @@ local function make_output(run, path, title, at, version, saved)
 	return {
 		run = run,
 		path = path,
-		name = "summary.md",
+		name = "summary  file.md",
 		title = title,
 		blob = {
 			id = "SECRET_BLOB_308/" .. run,
@@ -32,7 +32,7 @@ end
 local function save_events(events)
 	local out = {}
 	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginAct ~= nil and ev.PluginAct.plugin == "heiko-outputs" then
+		if type(ev) == "table" and ev.PluginAct ~= nil and ev.PluginAct.plugin == "heiko-luau-plugins" then
 			table.insert(out, ev.PluginAct)
 		end
 	end
@@ -46,21 +46,13 @@ t.screen(
 		app:open("client-inbox")
 		app:open("outputs-page")
 
-		app:host_update(make_catalog({
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-308",
-						host_label = "cfcosta-desk",
-					},
-				},
-			},
-		}))
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+		}) }))
 		app:host_update({
 			Run = make_run("run-alpha", "personal", {
-				make_output("run-alpha", "reports/summary.md", "Summary report", 200, 2, nil),
+				make_output("run-alpha", "reports/summary  file.md", "Summary report", 200, 2, nil),
 			}),
 		})
 		app:take_events()
@@ -81,7 +73,7 @@ t.screen(
 		app:click(save_btn.id)
 		t.equal(#save_events(app:take_events()), 0, "RequestSave emits 0 host requests before confirmation")
 		t.equal(
-			has_text(app, "Save reports/summary.md (v2) to ~/Downloads on cfcosta-desk?", 244),
+			has_text(app, "Save reports/summary  file.md (v2) to ~/Downloads on cfcosta-desk?", 244),
 			true,
 			"confirm prompt names exact file, version, and host destination"
 		)
@@ -106,41 +98,36 @@ t.screen(
 
 		local sent = save_events(app:take_events())
 		t.equal(#sent, 1, "native confirmation emits exactly one heiko-outputs PluginAct")
+		t.equal(sent[1].action.act, "page_action")
+		t.equal(sent[1].action.plugin, "heiko-outputs")
+		t.equal(sent[1].action.scope, { owner = "personal" })
 		t.equal(sent[1].action.action, "save", "action is save")
 		t.equal(sent[1].action.args.run, "run-alpha", "exact run pinned")
-		t.equal(sent[1].action.args.path, "reports/summary.md", "exact path pinned")
+		t.equal(sent[1].action.args.path, "reports/summary  file.md", "exact path pinned")
 		t.equal(sent[1].action.args.version, 2, "exact version pinned")
-		t.equal(sent[1].action.args.host_id, "host-desk-308", "exact host_id pinned")
+		t.equal(sent[1].action.args.destination, nil, "the host chooses the Downloads path")
 		assert(type(sent[1].request) == "string" and sent[1].request ~= "", "operation_id attached")
 
 		-- Complete save -> shows host + version receipt.
 		app:host_update({
 			PluginActionFinished = {
-				plugin = "heiko-outputs",
+				plugin = "heiko-luau-plugins",
 				request = sent[1].request,
 				error = nil,
 			},
 		})
 		t.equal(
-			has_text(app, "Saved to ~/Downloads/summary.md on cfcosta-desk (v2)"),
+			has_text(app, "Saved to ~/Downloads/summary  file.md on cfcosta-desk (v2)"),
 			true,
 			"saved receipt names host and version"
 		)
 
 		-- Go offline -> Save disabled with explicit unavailable copy and 0 queued events.
-		app:host_update(make_catalog({
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-308",
-						host_label = "cfcosta-desk",
-						offline = true,
-					},
-				},
-			},
-		}))
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+			offline = true,
+		}) }))
 		app:take_events()
 		t.equal(
 			has_text(
@@ -154,19 +141,11 @@ t.screen(
 		app:assert_layout_clean()
 
 		-- Reconnect -> Save control returns cleanly.
-		app:host_update(make_catalog({
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-308",
-						host_label = "cfcosta-desk",
-						offline = false,
-					},
-				},
-			},
-		}))
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+			offline = false,
+		}) }))
 		app:take_events()
 		assert(find_button(app, "Save on cfcosta-desk") ~= nil, "Save button returns on reconnect")
 		app:assert_layout_clean()
@@ -181,22 +160,14 @@ t.screen(
 		app:open("outputs-page")
 
 		-- 1. Denied file grant blocks Save immediately.
-		app:host_update(make_catalog({
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-308",
-						host_label = "cfcosta-desk",
-						file_grant = false,
-					},
-				},
-			},
-		}))
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+			file_grant = false,
+		}) }))
 		app:host_update({
 			Run = make_run("run-alpha", "personal", {
-				make_output("run-alpha", "reports/summary.md", "Summary report", 200, 1, nil),
+				make_output("run-alpha", "reports/summary  file.md", "Summary report", 200, 1, nil),
 			}),
 		})
 		app:take_events()
@@ -209,19 +180,11 @@ t.screen(
 		t.equal(find_button(app, "Save on cfcosta-desk", 244), nil, "no Save button when file grant is revoked")
 
 		-- 2. Restore grant, start save on v1, advance to v2 before v1 finishes -> v2 must NOT be marked saved.
-		app:host_update(make_catalog({
-			{
-				id = "personal",
-				name = "Personal",
-				plugins = {
-					["heiko-outputs"] = {
-						host_id = "host-desk-308",
-						host_label = "cfcosta-desk",
-						file_grant = true,
-					},
-				},
-			},
-		}))
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+			file_grant = true,
+		}) }))
 		app:take_events()
 		local save_v1 = find_button(app, "Save on cfcosta-desk", 244)
 		assert(save_v1 ~= nil, "Save button visible after grant restored")
@@ -234,23 +197,23 @@ t.screen(
 
 		app:host_update({
 			Run = make_run("run-alpha", "personal", {
-				make_output("run-alpha", "reports/summary.md", "Summary report", 300, 2, nil),
+				make_output("run-alpha", "reports/summary  file.md", "Summary report", 300, 2, nil),
 			}),
 		})
 		app:host_update({
 			PluginActionFinished = {
-				plugin = "heiko-outputs",
+				plugin = "heiko-luau-plugins",
 				request = sent_v1[1].request,
 				error = nil,
 			},
 		})
 		t.equal(
-			has_text(app, "Saved to ~/Downloads/summary.md on cfcosta-desk (v1)", 244),
+			has_text(app, "Saved to ~/Downloads/summary  file.md on cfcosta-desk (v1)", 244),
 			false,
 			"stale v1 completion must not mark v2 saved"
 		)
 		t.equal(
-			has_text(app, "Saved to ~/Downloads/summary.md on cfcosta-desk (v2)", 244),
+			has_text(app, "Saved to ~/Downloads/summary  file.md on cfcosta-desk (v2)", 244),
 			false,
 			"v2 must remain unsaved after stale v1 completion"
 		)
@@ -267,7 +230,7 @@ t.screen(
 
 		app:host_update({
 			PluginActionFinished = {
-				plugin = "heiko-outputs",
+				plugin = "heiko-luau-plugins",
 				request = sent_v2[1].request,
 				error = "uncertain: host disconnected after write",
 			},

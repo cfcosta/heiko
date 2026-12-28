@@ -3860,6 +3860,7 @@ name = "heiko-outputs"
 version = "0.1.0"
 dependencies = [
  "heiko-agent",
+ "heiko-luau-plugins",
  "heiko-ui-client",
  "heiko-ui-plugin",
  "serde",

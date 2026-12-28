@@ -47,7 +47,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "personal", name = "Personal" },
+		fixtures.outputs_owner(),
 		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
@@ -85,13 +85,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 
 	-- Simulate offline/stale cached projection and reorder outputs.
 	app:host_update(make_catalog({
-		{
-			id = "personal",
-			name = "Personal",
-			plugins = {
-				["heiko-outputs"] = { stale = true },
-			},
-		},
+		fixtures.outputs_owner({ stale = true }),
 		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
@@ -135,7 +129,7 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "personal", name = "Personal" },
+		fixtures.outputs_owner(),
 		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
@@ -169,7 +163,7 @@ t.screen("client_outputs_read: a run cannot publish another owner's output", fun
 	app:open("outputs-page")
 	local peer = fixtures.scope("beta")
 	app:host_update(make_catalog({
-		{ id = "personal", name = "Personal" },
+		fixtures.outputs_owner(),
 		{ id = peer, name = "Reviewer" },
 	}))
 	app:host_update({ Run = make_run("foreign", peer, empty) })

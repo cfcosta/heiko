@@ -23,8 +23,8 @@ use heiko_ui_plugin::{
     CallData,
     CallResult,
     Fold,
+    OwnerId,
     PluginValue,
-    Project,
     ToolCard,
     ToolState,
     client_surface::{
@@ -66,11 +66,11 @@ impl ClientSurfaceHost for ArtifactsHost {
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
     }
-    fn active_project_id(&self) -> Option<String> {
-        None
-    }
-    fn project_row(&self, _project_id: &str) -> Option<Project> {
-        None
+    fn active_owner_data(
+        &self,
+        _: &str,
+    ) -> (OwnerId, Option<heiko_ui_plugin::PluginValue>) {
+        (OwnerId::Personal, None)
     }
     fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
         Vec::new()

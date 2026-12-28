@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 heiko-agent.workspace = true
+heiko-luau-plugins = { path = "../heiko-luau-plugins", default-features = false }
 heiko-ui-client.workspace = true
 heiko-ui-plugin.workspace = true
 serde.workspace = true
