@@ -95,35 +95,28 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 	local actions: { heiko.Piece } = {}
 	local footer: { heiko.Piece } = {}
 
-	if view.placement == "setup" then
-		if view.can_continue then
-			table.insert(actions, kit.button("Continue", kit.dispatch({ kind = "chatgpt_continue" }), "primary", "chatgpt-continue"))
-		end
-		if view.can_enable_plan_use then
-			table.insert(actions, kit.button("Enable ChatGPT plan use", kit.dispatch({ kind = "chatgpt_sign_in", consent = true }), "primary", "chatgpt-enable-plan-use"))
-		end
-		if view.can_sign_in then
-			local label = if view.phase == "plan_disabled"
-				then "Use another account"
-				elseif view.phase == "not_eligible" then "Use another ChatGPT account"
-				else "Continue with ChatGPT →"
-			table.insert(actions, kit.button(label, kit.dispatch({ kind = "chatgpt_sign_in", consent = false }), "primary", "chatgpt-sign-in"))
-		end
-		if view.can_cancel then
-			table.insert(actions, kit.button("Cancel", kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }), "ghost", "chatgpt-cancel"))
-		end
-	else
-		if view.can_sign_in then
-			local label = if #view.accounts == 0 then "Continue with ChatGPT" else "Add account"
-			table.insert(actions, ui.button(label, kit.dispatch({ kind = "chatgpt_sign_in", consent = false }), "chatgpt-sign-in"))
-		end
-		if view.can_cancel then
-			table.insert(actions, ui.button("Cancel", kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }), "chatgpt-cancel"))
-		end
-		local footer_actions: { heiko.Piece } = {}
-		if view.can_enable_plan_use then
-			table.insert(footer_actions, ui.button("Enable ChatGPT plan use", kit.dispatch({ kind = "chatgpt_sign_in", consent = true }), "chatgpt-enable-plan-use"))
-		end
+	local setup = view.placement == "setup"
+	if setup and view.can_continue then
+		table.insert(actions, kit.button("Continue", kit.dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue", "primary"))
+	end
+	local footer_actions: { heiko.Piece } = {}
+	if view.can_enable_plan_use then
+		table.insert(if setup then actions else footer_actions, kit.button("Enable ChatGPT plan use",
+			kit.dispatch({ kind = "chatgpt_sign_in", consent = true }), "chatgpt-enable-plan-use", if setup then "primary" else nil))
+	end
+	if view.can_sign_in then
+		local label = if not setup then (if #view.accounts == 0 then "Continue with ChatGPT" else "Add account")
+			elseif view.phase == "plan_disabled" then "Use another account"
+			elseif view.phase == "not_eligible" then "Use another ChatGPT account"
+			else "Continue with ChatGPT →"
+		table.insert(actions, kit.button(label, kit.dispatch({ kind = "chatgpt_sign_in", consent = false }),
+			"chatgpt-sign-in", if setup then "primary" else nil))
+	end
+	if view.can_cancel then
+		table.insert(actions, kit.button("Cancel", kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+			"chatgpt-cancel", if setup then "ghost" else nil))
+	end
+	if not setup then
 		if view.can_reauth then
 			table.insert(footer_actions, ui.button("Sign in again", kit.dispatch({ kind = "chatgpt_sign_in", consent = false }), "chatgpt-reauth"))
 		end
