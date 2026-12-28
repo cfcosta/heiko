@@ -9,7 +9,7 @@ pub mod protocol;
 #[cfg(feature = "host")]
 mod runner;
 
-use heiko_ai::responses::request::ReasoningEffort;
+use heiko_ai_types::ReasoningEffort;
 use heiko_cli_agent::{
     step::claude_code_step,
     ui::{CliPlugin, CliUi},

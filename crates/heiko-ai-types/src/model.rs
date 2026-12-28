@@ -34,7 +34,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 
-use crate::responses::request::ReasoningEffort;
+use crate::request::ReasoningEffort;
 
 /// The vendored models.dev snapshot: `openai` provider models, reduced to
 /// the fields this module reads.
@@ -121,7 +121,7 @@ impl ServiceTier {
     /// The cost multiplier for this tier, given the model it applies to.
     /// Mirrors pi's `getServiceTierCostMultiplier`
     /// (`packages/ai/src/api/openai-responses.ts:367-378`).
-    pub(crate) fn multiplier(self, model_id: &str) -> f64 {
+    pub fn multiplier(self, model_id: &str) -> f64 {
         let overrides = &overrides().service_tier_multipliers;
         match self {
             Self::Default => overrides.default,
@@ -267,8 +267,9 @@ fn round_cost(value: f64) -> f64 {
 
 fn overrides() -> &'static Overrides {
     static OVERRIDES: LazyLock<Overrides> = LazyLock::new(|| {
-        serde_json::from_str(OVERRIDES_JSON)
-            .expect("crates/heiko-ai/data/openai-overrides.json is malformed")
+        serde_json::from_str(OVERRIDES_JSON).expect(
+            "crates/heiko-ai-types/data/openai-overrides.json is malformed",
+        )
     });
     &OVERRIDES
 }
@@ -282,7 +283,7 @@ struct Efforts {
 fn efforts_of(id: &str, reasoning: bool) -> Vec<ReasoningEffort> {
     static EFFORTS: LazyLock<Efforts> = LazyLock::new(|| {
         serde_json::from_str(EFFORTS_JSON).expect(
-            "crates/heiko-ai/data/openai-reasoning-efforts.json is malformed",
+            "crates/heiko-ai-types/data/openai-reasoning-efforts.json is malformed",
         )
     });
     if !reasoning {
@@ -302,7 +303,9 @@ fn efforts_of(id: &str, reasoning: bool) -> Vec<ReasoningEffort> {
 
 fn build_models() -> Vec<Model> {
     let catalog: VendoredCatalog = serde_json::from_str(VENDORED_MODELS_JSON)
-        .expect("crates/heiko-ai/data/models-dev-openai.json is malformed");
+        .expect(
+            "crates/heiko-ai-types/data/models-dev-openai.json is malformed",
+        );
     let overrides = overrides();
 
     let mut models: Vec<Model> = catalog

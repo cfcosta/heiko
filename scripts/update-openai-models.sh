@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refreshes crates/heiko-ai/data/models-dev-openai.json from models.dev.
+# Refreshes crates/heiko-ai-types/data/models-dev-openai.json from models.dev.
 #
 # Ported from pi's `packages/ai/scripts/generate-models.ts` (checkout at
 # 2b0a123): that script fetches https://models.dev/api.json, walks
@@ -14,7 +14,7 @@ set -euo pipefail
 
 script_path="$(realpath -- "${BASH_SOURCE[0]}")"
 root_dir="$(dirname -- "$(dirname -- "$script_path")")"
-out_file="$root_dir/crates/heiko-ai/data/models-dev-openai.json"
+out_file="$root_dir/crates/heiko-ai-types/data/models-dev-openai.json"
 source_url="https://models.dev/api.json"
 fetched_date="$(date -u +%Y-%m-%d)"
 

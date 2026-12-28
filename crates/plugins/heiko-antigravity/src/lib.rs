@@ -10,7 +10,7 @@ pub mod protocol;
 #[cfg(feature = "host")]
 mod runner;
 
-use heiko_ai::responses::request::ReasoningEffort;
+use heiko_ai_types::ReasoningEffort;
 use heiko_cli_agent::{
     step::antigravity_step,
     ui::{CliPlugin, CliUi},

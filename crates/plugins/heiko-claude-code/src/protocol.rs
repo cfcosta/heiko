@@ -1,7 +1,7 @@
 //! Pure NDJSON parser for `claude -p --output-format stream-json --verbose
 //! --include-partial-messages`.
 
-use heiko_ai::message::{Usage, UsageCost};
+use heiko_ai_types::message::{Usage, UsageCost};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 

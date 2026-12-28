@@ -27,7 +27,7 @@ use heiko_agent::{
     plugin::{AskAttemptEnd, AskObserver, AskPermit, PluginCtx},
     tool::{AgentTool, Exposure, ToolCtx, ToolOutput, ToolUpdates},
 };
-use heiko_ai::{
+use heiko_ai_types::{
     message::{
         InputBlock,
         Message,
@@ -37,7 +37,7 @@ use heiko_ai::{
         UserContent,
         UserMessage,
     },
-    responses::request::{ReasoningEffort, Settings, ToolDefinition},
+    request::{ReasoningEffort, Settings, ToolDefinition},
 };
 use heiko_decide::Decider;
 use heiko_ui_plugin::vcs::{RepoTreeReader, RepoTreeSource};
@@ -715,7 +715,7 @@ impl InferEngine {
                 turn_result = Err("inference deadline reached".into());
                 break;
             }
-            let tool_calls: Vec<heiko_ai::message::ToolCall> =
+            let tool_calls: Vec<heiko_ai_types::message::ToolCall> =
                 answer.tool_calls().cloned().collect();
             if !tool_calls.is_empty() {
                 transcript.push(Message::Assistant(answer));

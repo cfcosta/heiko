@@ -4,7 +4,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use heiko_agent::output::{Spill, budget_items, estimate_tokens};
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use serde_json::{Value, json};
 
 use crate::{image::Image, store::Writes};

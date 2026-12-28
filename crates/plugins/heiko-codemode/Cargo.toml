@@ -30,7 +30,7 @@ sha2.workspace = true
 tree-sitter.workspace = true
 tree-sitter-luau.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
-heiko-ai.workspace = true
+heiko-ai-types.workspace = true
 heiko-decide = { path = "../heiko-decide", default-features = false }
 heiko-luau.workspace = true
 heiko-ui-data.workspace = true
@@ -47,6 +47,7 @@ tokio = { workspace = true, optional = true, features = ["rt", "sync", "time"] }
 tokio-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+heiko-ai.workspace = true
 futures-util.workspace = true
 mlua.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }

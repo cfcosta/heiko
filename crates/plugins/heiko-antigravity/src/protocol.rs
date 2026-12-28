@@ -1,6 +1,6 @@
 //! Pure NDJSON parser for `agy --output-format stream-json`.
 
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use serde::Deserialize;
 use serde_json::Value;
 

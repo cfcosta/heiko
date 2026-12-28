@@ -141,7 +141,7 @@ pub struct ComposerImage {
     pub label: String,
     /// Image MIME type (e.g. `"image/png"`, `"image/jpeg"`).
     pub mime_type: String,
-    /// Base64-encoded image bytes for [`heiko_ai::message::ImageContent`].
+    /// Base64-encoded image bytes for [`heiko_messages::ImageContent`].
     pub data: String,
     /// Decoded byte length, used for compact size display.
     pub byte_len: usize,
@@ -171,7 +171,7 @@ impl ComposerImage {
     /// An attachment from the wire image `image`, labelled `label`.
     pub fn from_image_content(
         label: impl Into<String>,
-        image: heiko_ai::message::ImageContent,
+        image: heiko_messages::ImageContent,
     ) -> Self {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let byte_len = STANDARD
@@ -186,9 +186,9 @@ impl ComposerImage {
         }
     }
 
-    /// Converts this attachment into the wire [`heiko_ai::message::ImageContent`].
-    pub fn into_image_content(self) -> heiko_ai::message::ImageContent {
-        heiko_ai::message::ImageContent {
+    /// Converts this attachment into the wire [`heiko_messages::ImageContent`].
+    pub fn into_image_content(self) -> heiko_messages::ImageContent {
+        heiko_messages::ImageContent {
             data: self.data,
             mime_type: self.mime_type,
         }

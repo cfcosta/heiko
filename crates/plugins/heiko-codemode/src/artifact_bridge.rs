@@ -16,7 +16,7 @@ use heiko_agent::{
     plugin::PluginCtx,
     symbolic_io::line_count,
 };
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas, strip_handle};
 use heiko_decide::Decider;
 use heiko_luau::{

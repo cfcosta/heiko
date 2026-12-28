@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::{Instant, sleep_until},

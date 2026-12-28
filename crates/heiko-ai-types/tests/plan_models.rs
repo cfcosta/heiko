@@ -2,7 +2,7 @@
 //! version the table knows.
 
 use hegel::{TestCase, generators as gs};
-use heiko_ai::model::{self, Model, PLAN_FAMILIES};
+use heiko_ai_types::model::{self, Model, PLAN_FAMILIES};
 
 /// A table row with id `id`; everything but the id is irrelevant here.
 fn row(id: String) -> Model {
@@ -24,7 +24,7 @@ fn version(tc: &TestCase) -> Vec<u32> {
 }
 
 /// `[6, 1, 0]` → `[6, 1]`: the version with trailing zeros dropped,
-/// written out apart from `heiko_ai::model::family_version`.
+/// written out apart from `heiko_ai_types::model::family_version`.
 fn normalized(mut version: Vec<u32>) -> Vec<u32> {
     while version.last() == Some(&0) {
         version.pop();

@@ -261,7 +261,7 @@ fi
             .map(|pair| {
                 (
                     pair.call().arguments["file_path"].as_str().unwrap(),
-                    heiko_ai::message::text_of(&pair.result().content),
+                    heiko_ai_types::message::text_of(&pair.result().content),
                 )
             })
             .collect::<Vec<_>>();

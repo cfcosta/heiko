@@ -17,7 +17,7 @@ host = [
   "dep:globset",
   "dep:grep-regex",
   "dep:grep-searcher",
-  "dep:heiko-ai",
+  "dep:heiko-messages",
   "dep:heiko-net",
   "dep:heiko-store",
   "dep:heiko-terminal",
@@ -57,7 +57,7 @@ ignore = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 similar = { workspace = true, optional = true }
-heiko-ai = { workspace = true, optional = true }
+heiko-messages = { workspace = true, optional = true }
 heiko-net = { workspace = true, optional = true }
 heiko-terminal = { workspace = true, optional = true }
 heiko-terminal-pty = { workspace = true, optional = true }
@@ -74,6 +74,7 @@ unicode-normalization = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 
 [dev-dependencies]
+heiko-ai.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 base64.workspace = true

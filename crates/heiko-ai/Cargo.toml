@@ -14,6 +14,7 @@ bytes = "1.12.2"
 etcetera.workspace = true
 futures-util.workspace = true
 getrandom = "0.4.3"
+heiko-ai-types.workspace = true
 heiko-messages.workspace = true
 hex.workspace = true
 http = "1.5.0"

@@ -11,7 +11,7 @@ host = ["dep:heiko-agent", "dep:heiko-store", "heiko-cli-agent/host"]
 
 [dependencies]
 heiko-agent = { workspace = true, optional = true }
-heiko-ai.workspace = true
+heiko-ai-types.workspace = true
 heiko-cli-agent = { workspace = true, default-features = false }
 heiko-store = { workspace = true, optional = true }
 heiko-ui-plugin.workspace = true
@@ -19,5 +19,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+heiko-ai.workspace = true
 heiko-store-sqlite.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

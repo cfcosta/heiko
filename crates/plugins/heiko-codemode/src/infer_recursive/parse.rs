@@ -1,6 +1,6 @@
 //! Input parsing and JSON schemas for single and batched `tools.infer` calls.
 
-use heiko_ai::responses::request::ReasoningEffort;
+use heiko_ai_types::ReasoningEffort;
 use serde_json::{Map, Value, json};
 
 use crate::inference::{InferRequest, parse_effort, parse_model_choice};

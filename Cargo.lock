@@ -3332,6 +3332,7 @@ dependencies = [
  "getrandom 0.4.3",
  "h2",
  "hegeltest",
+ "heiko-ai-types",
  "heiko-messages",
  "heiko-testing",
  "hex",
@@ -3362,11 +3363,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-ai-types"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "heiko-messages",
+ "minicbor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "heiko-antigravity"
 version = "0.1.0"
 dependencies = [
  "heiko-agent",
  "heiko-ai",
+ "heiko-ai-types",
  "heiko-cli-agent",
  "heiko-store",
  "heiko-store-sqlite",
@@ -3401,10 +3414,10 @@ dependencies = [
  "futures-util",
  "hegeltest",
  "heiko-agent",
- "heiko-ai",
  "heiko-codemode",
  "heiko-decide",
  "heiko-luau",
+ "heiko-messages",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "schemars",
@@ -3481,6 +3494,7 @@ version = "0.1.0"
 dependencies = [
  "heiko-agent",
  "heiko-ai",
+ "heiko-ai-types",
  "heiko-cli-agent",
  "heiko-store",
  "heiko-store-sqlite",
@@ -3533,6 +3547,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
+ "heiko-ai-types",
  "heiko-artifacts",
  "heiko-decide",
  "heiko-luau",
@@ -3735,7 +3750,7 @@ dependencies = [
  "futures-util",
  "hegeltest",
  "heiko-agent",
- "heiko-ai",
+ "heiko-ai-types",
  "heiko-artifacts",
  "heiko-decide",
  "heiko-perf",
@@ -4125,6 +4140,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-artifacts",
+ "heiko-messages",
  "heiko-net",
  "heiko-store",
  "heiko-store-sqlite",
@@ -4313,8 +4329,8 @@ dependencies = [
  "base64 0.23.1",
  "hegeltest",
  "heiko-agent",
- "heiko-ai",
  "heiko-crdt",
+ "heiko-messages",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-ui-state",

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

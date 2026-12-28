@@ -33,7 +33,7 @@ use heiko_agent::{
     },
     tool::{AgentTool, Catalog, ExecutionMode, Exposure, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::{ImageContent, InputBlock, Usage};
+use heiko_ai_types::message::{ImageContent, InputBlock, Usage};
 use heiko_decide::Decider;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -258,7 +258,7 @@ struct CodemodeRun;
 impl PluginRun for CodemodeRun {
     async fn rewritten(
         &mut self,
-        _before: &[heiko_ai::message::Message],
+        _before: &[heiko_ai_types::message::Message],
         rewrite: &heiko_agent::plugin::Rewrite,
         ctx: &PluginCtx,
     ) -> Result<(), PluginError> {

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

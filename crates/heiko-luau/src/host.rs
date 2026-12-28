@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use heiko_artifacts::Artifact;
 use heiko_decide::Decider;
 use serde_json::Value;

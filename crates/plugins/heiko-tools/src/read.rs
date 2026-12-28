@@ -22,8 +22,8 @@ use heiko_agent::{
     error::ToolError,
     tool::{ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
-use heiko_ai::message::{ImageContent, InputBlock};
 use heiko_artifacts::Bytes;
+use heiko_messages::{ImageContent, InputBlock};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};

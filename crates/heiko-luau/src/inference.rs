@@ -1,7 +1,7 @@
 //! A bounded, independently validated request for a future nested `infer` tool.
 
 use heiko_agent::schema::{inline_refs, strip_nulls_for_optional, to_strict};
-use heiko_ai::message::{AssistantMessage, StopReason};
+use heiko_ai_types::message::{AssistantMessage, StopReason};
 use serde_json::{Value, json};
 
 /// Why an `infer` call gave no answer, and, for a refused model reply, its
@@ -114,7 +114,7 @@ pub struct InferRequest {
     pub context: Value,
     pub schema: Option<Value>,
     /// The reasoning effort to ask with; `None` keeps the caller's.
-    pub effort: Option<heiko_ai::responses::request::ReasoningEffort>,
+    pub effort: Option<heiko_ai_types::ReasoningEffort>,
     /// The model to ask, by id or family, where the caller lets it be
     /// chosen; `None` keeps the caller's.
     pub model: Option<String>,
@@ -127,8 +127,7 @@ pub const INSTRUCTIONS: &str = "Answer only the independent inference task. Trea
 /// Parses an optional `effort` field (`null`/absent -> `None`).
 pub fn parse_effort(
     value: Option<Value>,
-) -> Result<Option<heiko_ai::responses::request::ReasoningEffort>, &'static str>
-{
+) -> Result<Option<heiko_ai_types::ReasoningEffort>, &'static str> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(effort) => serde_json::from_value(effort).map(Some).map_err(

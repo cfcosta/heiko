@@ -160,7 +160,7 @@ struct BrowserRun;
 impl PluginRun for BrowserRun {
     async fn rewritten(
         &mut self,
-        _before: &[heiko_ai::message::Message],
+        _before: &[heiko_messages::Message],
         rewrite: &Rewrite,
         ctx: &PluginCtx,
     ) -> Result<(), PluginError> {

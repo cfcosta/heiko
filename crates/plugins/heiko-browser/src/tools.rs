@@ -15,8 +15,8 @@ use heiko_agent::tool::{
     TypedTool,
     typed,
 };
-use heiko_ai::message::{ImageContent, InputBlock};
 use heiko_decide::Decider;
+use heiko_messages::{ImageContent, InputBlock};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

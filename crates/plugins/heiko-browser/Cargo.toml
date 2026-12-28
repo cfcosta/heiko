@@ -12,7 +12,7 @@ default = ["host"]
 host = [
   "dep:async-trait",
   "dep:futures-util",
-  "dep:heiko-ai",
+  "dep:heiko-messages",
   "dep:heiko-decide",
   "dep:schemars",
   "dep:statig",
@@ -29,7 +29,7 @@ anyhow.workspace = true
 async-trait = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 heiko-agent.workspace = true
-heiko-ai = { workspace = true, optional = true }
+heiko-messages = { workspace = true, optional = true }
 heiko-decide = { path = "../heiko-decide", default-features = false, optional = true }
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true

@@ -30,7 +30,7 @@ use std::{
 };
 
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
-use heiko_ai::message::Usage;
+use heiko_ai_types::message::Usage;
 use heiko_decide::Decider;
 use mlua::{
     AnyUserData,

@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use heiko_ai::model::{self, Model};
+use heiko_ai_types::model::{self, Model};
 
 /// Every model has a positive context window and output limit, an
 /// output limit that fits inside the context window, and non-negative
@@ -158,7 +158,7 @@ fn each_model_takes_its_own_efforts() {
 /// Exhaustive: the efforts and the models are finite.
 #[test]
 fn the_effort_table_is_ordered_and_reads_back() {
-    use heiko_ai::responses::request::ReasoningEffort;
+    use heiko_ai_types::ReasoningEffort;
     for effort in ReasoningEffort::ALL {
         assert_eq!(ReasoningEffort::parse(effort.as_str()), Some(effort));
         assert_eq!(

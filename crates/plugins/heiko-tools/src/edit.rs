@@ -15,7 +15,7 @@ use heiko_agent::{
     error::ToolError,
     tool::{Exposure, ToolCtx, ToolOutput, TypedAdapter, TypedTool, typed},
 };
-use heiko_ai::message::{InputBlock, TextContent};
+use heiko_messages::{InputBlock, TextContent};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
