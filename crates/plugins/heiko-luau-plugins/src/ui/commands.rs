@@ -9,15 +9,15 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::{LuauPluginsUi, actions::luau_action, embed::embed};
-use crate::Overview;
+use crate::{ActivePackage, Overview};
 
 /// The active plugins' slash commands, for the composer's menu.
 pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
     available(overview)
-        .map(|(name, command)| ListedCommand {
+        .map(|(package, command)| ListedCommand {
             name: command.name.clone(),
             hint: if command.description.is_empty() {
-                name.to_owned()
+                package.name.to_owned()
             } else {
                 command.description.clone()
             },
@@ -81,20 +81,20 @@ fn unquote(text: &str) -> Option<String> {
 pub(super) fn command_of<'a>(
     overview: &'a Overview,
     command: &str,
-) -> Option<(&'a str, &'a crate::CommandSpec)> {
+) -> Option<(ActivePackage<'a>, &'a crate::CommandSpec)> {
     available(overview).find(|(_, spec)| spec.name == command)
 }
 
 fn available(
     overview: &Overview,
-) -> impl Iterator<Item = (&str, &crate::CommandSpec)> {
+) -> impl Iterator<Item = (ActivePackage<'_>, &crate::CommandSpec)> {
     overview.active().flat_map(|plugin| {
         plugin
             .declaration
             .commands
             .iter()
             .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
-            .map(move |spec| (plugin.name, spec))
+            .map(move |spec| (plugin, spec))
     })
 }
 
@@ -111,7 +111,7 @@ pub(super) fn command_popover(
     } else {
         &popover.no_decide
     };
-    Some(embed(pieces, plugin))
+    Some(embed(pieces, plugin.name))
 }
 
 /// The ids of the inputs among `pieces`, at any depth.
@@ -160,13 +160,12 @@ pub(super) fn run_command(
     args: &str,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) {
-    let Some((plugin, drafts)) = command_of(view.data, command)
-        .map(|(plugin, spec)| (plugin.to_owned(), drafts(plugin, spec, view)))
-    else {
+    let Some((package, spec)) = command_of(view.data, command) else {
         return;
     };
+    let drafts = drafts(package.name, spec, view);
     luau_action(
-        &plugin,
+        package,
         &format!("/{command}"),
         &json!({ "text": args, "drafts": drafts }),
         view.run.map(|run| run.id.clone()),

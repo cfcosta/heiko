@@ -90,7 +90,7 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         scope,
         params: view.params.clone().into(),
         decide: heiko_decide::keyed(view),
-        drafts: page_drafts(entry, view),
+        drafts: page_drafts(package, view),
     });
     Node::Fetched {
         key: canonical_digest((&fetch, kept)),
@@ -101,12 +101,10 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
 /// What the inputs `plugin`'s `drafts` names hold, by id: its pages are
 /// drawn again as they change, and its run actions read them.
 pub(super) fn page_drafts(
-    plugin: &str,
+    package: crate::ActivePackage<'_>,
     view: &ViewCx<'_, LuauPluginsUi>,
 ) -> BTreeMap<String, String> {
-    let Some(package) = view.data.package(plugin) else {
-        return BTreeMap::new();
-    };
+    let plugin = package.name;
     package
         .declaration
         .drafts

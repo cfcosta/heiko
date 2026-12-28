@@ -72,7 +72,7 @@ impl<'a> Click<'a> {
         }
         match target {
             Target::Chat(Some(id)) => {
-                luau_action(package.name, action, args, Some(id.clone()), view)
+                luau_action(package, action, args, Some(id.clone()), view)
             }
             Target::Chat(None) => {}
             Target::Page(scope) => {
@@ -113,9 +113,15 @@ pub(super) fn kernel_action(
         return false;
     };
     if let Some(id) = kernel.strip_prefix("submit/") {
-        let text = args["text"].as_str().unwrap_or_default();
-        handle.set_ui(draft_key(id), (!text.is_empty()).then(|| text.into()));
-        handle.request(heiko_ui_plugin::Request::Submit);
+        if let Some((plugin, field)) = id.split_once('/')
+            && plugin == declaration.name
+            && !field.is_empty()
+            && let Some(text) = args["text"].as_str()
+        {
+            handle
+                .set_ui(draft_key(id), (!text.is_empty()).then(|| text.into()));
+            handle.request(heiko_ui_plugin::Request::Submit);
+        }
     } else {
         match crate::InterfaceAction::parse(declaration, built_in, kernel, args)
         {
@@ -174,7 +180,7 @@ impl crate::InterfaceAction {
 }
 
 pub(super) fn luau_action(
-    plugin: &str,
+    package: crate::ActivePackage<'_>,
     action: &str,
     args: &Value,
     run: Option<RunId>,
@@ -186,13 +192,13 @@ pub(super) fn luau_action(
     if let Some(fields) = args.as_object_mut()
         && !fields.contains_key("drafts")
     {
-        let drafts = super::pages::page_drafts(plugin, view);
+        let drafts = super::pages::page_drafts(package, view);
         if !drafts.is_empty() {
             fields.insert("drafts".into(), json!(drafts));
         }
     }
     view.handle.act(Act::Action {
-        plugin: plugin.to_owned(),
+        plugin: package.name.to_owned(),
         action: action.to_owned(),
         args,
         run,

@@ -406,7 +406,7 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
     assert_eq!(listed[0].name, "release-notes");
     assert_eq!(listed[0].hint, "Writes release notes");
     assert_eq!(
-        command_of(&overview, "release-notes").map(|(plugin, _)| plugin),
+        command_of(&overview, "release-notes").map(|(plugin, _)| plugin.name),
         Some("heiko-skills")
     );
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
@@ -1882,8 +1882,17 @@ fn only_the_active_package_can_dispatch_an_action_or_submit_a_form() {
             // This surface has neither a selected owner nor a run.
             send("luau-owner/live/heiko.submit/input", view);
             send("luau/live/tick", view);
+            send("luau/live/heiko.submit/other/id", view);
+            LuauPluginsUi.on_action(
+                "luau/live/heiko.submit/live/id",
+                &json!({}),
+                view,
+            );
             send("luau-app/live/", view);
             assert!(sent.borrow().is_empty());
+            send("luau/live/heiko.submit/live/id", view);
+            assert!(matches!(sent.borrow().last(), Some(Request::Submit)));
+            sent.borrow_mut().clear();
             send("luau-app/live/tick", view);
         },
     );
