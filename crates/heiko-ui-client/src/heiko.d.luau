@@ -89,8 +89,8 @@ export type RootChildren = { [string]: Piece }
 
 export type Navigation = {
 	search: (action: { kind: "open", row: string } | { kind: "close" }) -> Action,
-	route: { route: string, [string]: any },
-	project: string?,
+	owner: (id: string) -> Action,
+	run: (id: string) -> Action,
 	go: (target: { route: string, [string]: any }) -> Action,
 	back: (() -> Action)?,
 	[string]: any,
@@ -132,7 +132,6 @@ export type DirenvContributions = {
 
 export type Window = {
 	viewport: { width: number, height: number, compact: boolean? },
-	navigation: Navigation,
 	virtual_lists: { [string]: VirtualViewport },
 	state: { [string]: any }?,
 	settings: { [string]: any }?,
@@ -270,7 +269,7 @@ export type HeikoUi = {
 		body: any,
 		editors: { any }?,
 	}) -> { [string]: any },
-	root: (spec: { id: string, render: (window: any, children: any, nav: any) -> Piece, shortcuts: any? }) -> { [string]: any },
+	root: (spec: { id: string, render: (window: Window, nav: Navigation, bindings: any, children: RootChildren) -> Piece, shortcuts: any? }) -> { [string]: any },
 	text: (text: any) -> Piece,
 	badge: (text: any, hot: boolean?) -> Piece,
 	stack: (children: { Child }?) -> Piece,

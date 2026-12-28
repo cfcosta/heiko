@@ -19,7 +19,7 @@ pub struct Owner {
     pub surface: String,
     pub package: PackageId,
     pub contribution: ContributionId,
-    pub project: Option<String>,
+    pub workspace: Option<heiko_identity::OwnerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -237,13 +237,13 @@ mod tests {
 
     use super::*;
 
-    fn owner(window: u64, project: &str) -> Owner {
+    fn owner(window: u64, workspace: heiko_identity::OwnerId) -> Owner {
         Owner {
             window,
             surface: "main".to_owned(),
             package: PackageId::new("checklist"),
             contribution: ContributionId::new("page"),
-            project: Some(project.to_owned()),
+            workspace: Some(workspace),
         }
     }
 
@@ -258,11 +258,11 @@ mod tests {
     fn client_binding_lifetime_paints_one_key_set_and_retains_only_on_request()
     {
         let mut registry = Registry::default();
-        let page_owner = owner(1, "garden");
+        let page_owner = owner(1, heiko_identity::OwnerId::Personal);
         let page = registry.mount(page_owner.clone()).unwrap();
         let root_owner = Owner {
             surface: "root".into(),
-            project: None,
+            workspace: None,
             ..page_owner.clone()
         };
         let root = registry.mount(root_owner.clone()).unwrap();
@@ -333,22 +333,23 @@ mod tests {
         let mut captured =
             Vec::<(usize, usize, Owner, LocalControl, u8, Handle)>::new();
         let mut model = [BTreeMap::new(), BTreeMap::new()];
+        let agent = heiko_identity::AgentId::allocate().scope();
         for event in events {
             let window = usize::from(event & 1);
             let action = event >> 1;
             match action {
                 0..=2 => {
-                    let project = if action == 0 {
-                        "garden"
+                    let workspace = if action == 0 {
+                        heiko_identity::OwnerId::Personal
                     } else if action == 1 {
-                        "garage"
+                        agent
                     } else {
                         mounted[window]
                             .as_ref()
-                            .and_then(|(_, owner)| owner.project.as_deref())
-                            .unwrap_or("garden")
+                            .and_then(|(_, owner)| owner.workspace)
+                            .unwrap_or(heiko_identity::OwnerId::Personal)
                     };
-                    let owner = owner(window as u64, project);
+                    let owner = owner(window as u64, workspace);
                     mounted[window] =
                         Some((registry.mount(owner.clone()).unwrap(), owner));
                     cursors[window] += 1;

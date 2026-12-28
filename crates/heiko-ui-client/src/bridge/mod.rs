@@ -27,8 +27,8 @@ pub use shell::search;
 
 /// Workspace summary exposed to Luau navigation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectSummary {
-    pub id: String,
+pub struct OwnerSummary {
+    pub id: heiko_identity::OwnerId,
     pub name: String,
 }
 
@@ -50,8 +50,8 @@ pub struct CapabilitiesState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UiStateSnapshot {
     pub route: crate::route::Route,
-    pub project: Option<String>,
-    pub projects: Vec<ProjectSummary>,
+    pub owner: OwnerSummary,
+    pub owners: Vec<OwnerSummary>,
     pub viewport: ViewportState,
     pub capabilities: CapabilitiesState,
     #[serde(skip_serializing_if = "Option::is_none")]

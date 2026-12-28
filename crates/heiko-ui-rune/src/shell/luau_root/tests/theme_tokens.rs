@@ -155,7 +155,7 @@ fn client_theme_tokens_use_native_geometry_focus_and_accessibility() {
             surface: "theme tokens".into(),
             package: PackageId::new("theme-tokens"),
             contribution: identity("theme-tokens").contribution,
-            project: None,
+            workspace: None,
         };
         let mut registry = Registry::default();
         let mount = registry.mount(owner.clone()).unwrap();

@@ -59,10 +59,10 @@ fn populate_oauth<P: OAuthProvider>(
 pub(super) fn populate(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
-    project: Option<&str>,
+    owner: heiko_ui_plugin::OwnerId,
 ) {
     let route = state.with_workspace(|ws| ws.route().clone());
-    let accounts = models_page::Accounts::capture(state, &route, project)
+    let accounts = models_page::Accounts::capture(state, &route, owner)
         .map_or(0, |accounts| accounts.count());
 
     let phone = super::super::phone_layout(state);

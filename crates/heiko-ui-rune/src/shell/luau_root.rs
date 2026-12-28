@@ -656,18 +656,18 @@ impl Input {
                     .and_then(serde_json::Value::as_str)
                     == Some(*placement)
             });
-        let project = ui_state.project.as_deref();
+        let owner = ui_state.owner.id;
         let settings_slot = (!dedicated_plugin_route)
             .then(|| {
-                native_slots::settings::Page::capture(state, &route, project)
+                native_slots::settings::Page::capture(state, &route, owner)
             })
             .flatten();
         let model_accounts = ui_state::models::models_page::Accounts::capture(
-            state, &route, project,
+            state, &route, owner,
         );
         let setup_provider_slot =
             native_slots::setup::SetupProviderSlot::capture(
-                state, &route, project,
+                state, &route, owner,
             );
         Self {
             run_header,
@@ -948,28 +948,22 @@ impl Live {
             return Ok(());
         }
         if let Some(previous) = &self.input {
-            let changed_project =
-                previous.ui_state.project != input.ui_state.project;
-            if changed_project
-                || previous.ui_state.route != input.ui_state.route
+            let changed_owner =
+                previous.ui_state.owner.id != input.ui_state.owner.id;
+            if changed_owner || previous.ui_state.route != input.ui_state.route
             {
                 self.suspend_overlays();
                 self.viewports.retain(|key, _| {
-                    !changed_project
-                        && NAVIGATION_LISTS.contains(&key.0.as_str())
+                    !changed_owner && NAVIGATION_LISTS.contains(&key.0.as_str())
                 });
             }
-            if changed_project {
+            if changed_owner {
                 self.history_selected = None;
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
+                self.expire_frame();
             }
-        }
-        if self.input.as_ref().is_some_and(|previous| {
-            previous.ui_state.project != input.ui_state.project
-        }) {
-            self.expire_frame();
         }
         let result = self.replace(&input);
         if result.is_err() {
@@ -1195,22 +1189,13 @@ impl Live {
             .map_err(|error| shortcut_failure(error.clone()))?;
         let selected =
             Specification::select(specs, &frame).map_err(shortcut_failure)?;
-        let project = &input.ui_state.project;
-        if self
-            .rendered
-            .as_ref()
-            .is_some_and(|current| &current.owner.project != project)
-        {
-            let current = self.rendered.take().expect("previous root");
-            self.registry.unmount(current.mount);
-        }
         let id = self.root.identity();
         let owner = Owner {
             window: self.installation,
             surface: "window".to_owned(),
             package: id.package.clone(),
             contribution: id.contribution.clone(),
-            project: project.clone(),
+            workspace: Some(input.ui_state.owner.id),
         };
         self.overlays.reconcile(&frame);
         let visible = self.overlays.visible(&frame);
@@ -2271,8 +2256,7 @@ impl Live {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
                         == input.ui_state.route
-                        && input.ui_state.project.as_ref()
-                            == Some(&workspace.project.to_string())
+                        && input.ui_state.owner.id == workspace.project
                 })
             })
     }
@@ -2378,8 +2362,8 @@ local ui = require("heiko").ui
 return ui.root {{ id = "window", render = function(view, nav, body, children)
     assert(view.viewport.width >= 390 and view.viewport.height > 0)
     local controls = {{ ui.button("Layout back", nav.back()) }}
-    for _, project in ipairs(view.state.projects or {{}}) do
-        table.insert(controls, ui.button(project.name, nav.owner(project.id)))
+    for _, owner in ipairs(view.state.owners) do
+        table.insert(controls, ui.button(owner.name, nav.owner(owner.id)))
     end
     local sb = view.state.sidebar or view.state.phone_drawer
     local is_phone = view.state.phone_drawer ~= nil

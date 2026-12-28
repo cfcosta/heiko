@@ -69,26 +69,6 @@ local function render_launch_row(
 	return kit.stack(items, "small")
 end
 
-local function active_project_name(view: any, window: any): string
-	local state = if window ~= nil then window.state else nil
-	local target: any = if type(view.project) == "string" and #view.project > 0
-		then view.project
-		elseif state ~= nil then state.project
-		else nil
-	if type(target) == "string" and #target > 0 then
-		local projects = if state ~= nil then state.projects else nil
-		if type(projects) == "table" then
-			for _, project in projects do
-				if project.id == target and type(project.name) == "string" and #project.name > 0 then
-					return project.name
-				end
-			end
-		end
-		return target
-	end
-	return ""
-end
-
 local function render_recent_row(
 	recent: any,
 	revision: string,
@@ -137,20 +117,17 @@ local function render_ready_issue_row(
 end
 
 local function render(
-	view_arg: any,
+	view: any,
 	window: any,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local view = if window and window.state and window.state.new_run ~= nil
-		then window.state.new_run
-		else view_arg
+	local owner_name = window.state.owner.name
 	local compact = window.viewport.width < 720
-	local project_name = active_project_name(view, window)
 
 	local top_parts: { heiko.Piece } = {}
-	if project_name ~= "" then
-		table.insert(top_parts, kit.caption(project_name))
+	if owner_name ~= "" then
+		table.insert(top_parts, kit.caption(owner_name))
 		table.insert(top_parts, kit.caption("/"))
 	end
 	table.insert(top_parts, kit.body("New run"))

@@ -68,7 +68,7 @@ pub(super) fn insert(
     allows_inspector: bool,
     inspector_drawer_open: bool,
 ) {
-    let Some((project_id, run, checkout)) = state.with_workspace(|workspace| {
+    let Some((run, checkout)) = state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
         };
@@ -77,32 +77,22 @@ pub(super) fn insert(
             .checkout
             .as_ref()
             .map(|id| capped(workspace.synced.catalog.checkout_name(id), 128));
-        Some((Some(workspace.project.to_string()), run, checkout))
+        Some((run, checkout))
     }) else {
         return;
     };
-    let project = project_id.as_deref();
-    insert_view(
-        map,
-        "transcript_page",
-        capture_transcript_page(state, project, &run),
-    );
-    insert_opt(
-        map,
-        "transcript_text",
-        capture_transcript_text(state, project, &run),
-    );
+    insert_view(map, "transcript_page", capture_transcript_page(state, &run));
+    insert_opt(map, "transcript_text", capture_transcript_text(state, &run));
     insert_view(
         map,
         "transcript_tools",
-        capture_transcript_tools(state, project, &run),
+        capture_transcript_tools(state, &run),
     );
     insert_view(
         map,
         "inspector",
         capture_inspector(
             state,
-            project,
             &run,
             checkout,
             allows_inspector,
@@ -135,7 +125,6 @@ fn stop_notice_parts(
 
 fn capture_transcript_page(
     state: &RuneShellState,
-    project_id: Option<&str>,
     run: &RunView,
 ) -> TranscriptPageState {
     let count = run.items.len();
@@ -170,7 +159,7 @@ fn capture_transcript_page(
     }
 
     let revision = digest((
-        project_id,
+        run.project,
         run.id.0.as_ref(),
         count,
         start,
@@ -302,7 +291,6 @@ fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
 
 fn capture_transcript_text(
     state: &RuneShellState,
-    project_id: Option<&str>,
     run: &RunView,
 ) -> Option<TranscriptTextState> {
     if run.items.len() > MAX_TEXT_ROWS {
@@ -437,7 +425,7 @@ fn capture_transcript_text(
     let has_context =
         !contributions_by(state, points::CONTEXT, &at_run).is_empty();
     let revision =
-        digest((project_id, run.id.0.as_ref(), ended, &row_ids, has_context));
+        digest((run.project, run.id.0.as_ref(), ended, &row_ids, has_context));
     for row in &mut rows {
         row.revision.clone_from(&revision);
     }
@@ -567,7 +555,6 @@ fn plain_preview(blocks: &[Block]) -> String {
 
 fn capture_transcript_tools(
     state: &RuneShellState,
-    project: Option<&str>,
     run: &RunView,
 ) -> TranscriptToolsState {
     let selected = select_tool_items(&run.items, state.transcript_follow_tail);
@@ -584,7 +571,7 @@ fn capture_transcript_tools(
     let run_str = run.id.0.as_ref();
     TranscriptToolsState {
         run: run_str.to_owned(),
-        revision: digest((project, run_str, &row_digests)),
+        revision: digest((run.project, run_str, &row_digests)),
         rows,
     }
 }
@@ -676,7 +663,6 @@ fn project_tool_row(
 
 fn capture_inspector(
     state: &RuneShellState,
-    project: Option<&str>,
     live_run: &RunView,
     checkout: Option<String>,
     allows_inspector: bool,
@@ -820,7 +806,7 @@ fn capture_inspector(
     let run_str = live_run.id.0.as_ref();
     InspectorState {
         revision: digest((
-            project,
+            live_run.project,
             run_str,
             placement,
             open,

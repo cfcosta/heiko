@@ -131,7 +131,7 @@ fn sandbox_owner() -> Owner {
         surface: "tree-sandbox".into(),
         package: PackageId::new("tree-sandbox"),
         contribution: ContributionId::new("sandbox"),
-        project: None,
+        workspace: None,
     }
 }
 

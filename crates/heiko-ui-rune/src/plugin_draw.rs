@@ -178,7 +178,7 @@ fn draw_plugin_tree(
         surface: format!("plugin-{id}"),
         package: PackageId::new(plugin),
         contribution: ContributionId::new(id),
-        project: None,
+        workspace: None,
     };
     let on_press = {
         let origin = origin.clone();

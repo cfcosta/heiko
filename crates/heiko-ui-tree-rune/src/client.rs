@@ -1972,7 +1972,7 @@ mod tests {
             surface: surface.to_owned(),
             package: PackageId::new("checklist"),
             contribution: ContributionId::new("page"),
-            project: Some("garden".to_owned()),
+            workspace: Some(heiko_ui_plugin::OwnerId::Personal),
         }
     }
 

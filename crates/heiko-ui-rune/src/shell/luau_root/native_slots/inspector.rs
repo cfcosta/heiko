@@ -56,18 +56,14 @@ impl Inspector {
                 return None;
             };
             let live_run = workspace.selected_client_run().run()?.clone();
-            Some((
-                workspace.route().clone(),
-                Some(workspace.project.to_string()),
-                live_run,
-            ))
+            Some((workspace.route().clone(), workspace.project, live_run))
         })?;
         let open = if allows_inspector {
             state.inspector_open
         } else {
             drawer_open
         };
-        let scope = scoped_plugin::Scope::new(state, route, project.as_deref());
+        let scope = scoped_plugin::Scope::new(state, route, project);
 
         let mut selected_panel = None;
         if open && let Some(selected) = selected_section {

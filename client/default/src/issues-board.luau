@@ -8,20 +8,6 @@ local LIST_KEY = "issues-list"
 local COLUMN_LIST_KEY = "issues-column-list"
 local chunk_rows = kit.chunk_rows
 
-local function active_project_name(board: any, window: heiko.Window): string
-	local state: any = (window :: any).state
-	local target: any = if kit.non_empty(board.project) then board.project elseif state ~= nil then state.project else nil
-	if type(target) == "string" and #target > 0 then
-		for _, project in ((state and state.projects) or {}) do
-			if project.id == target and type(project.name) == "string" and #project.name > 0 then
-				return project.name
-			end
-		end
-		return target
-	end
-	return ""
-end
-
 -- The mark an issue with runs draws when the newest is not on this
 -- computer: what its column says of it.
 local function column_mark(column: string): string
@@ -273,17 +259,16 @@ local function column_button(column: any): heiko.Piece
 end
 
 local function render(
-	legacy_board: any,
+	board: any,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local state: any = (window :: any).state
-	local board: any = if state ~= nil and state.issues_board ~= nil then state.issues_board else legacy_board
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 
-	local project_name = active_project_name(board, window)
+	local owner_name = state.owner.name
 
 	local any_contrib_selected = false
 	for _, view in board.views do
@@ -344,8 +329,8 @@ local function render(
 
 	if not compact and available >= 640 then
 		local breadcrumb_items: { heiko.Piece } = {}
-		if project_name ~= "" then
-			table.insert(breadcrumb_items, kit.caption(project_name))
+		if owner_name ~= "" then
+			table.insert(breadcrumb_items, kit.caption(owner_name))
 			table.insert(breadcrumb_items, kit.caption("/"))
 		end
 		table.insert(breadcrumb_items, kit.body("Issues"))

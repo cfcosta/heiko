@@ -135,7 +135,7 @@ mod tests {
             surface: "page".to_owned(),
             package: PackageId::new("client"),
             contribution: ContributionId::new("checklist"),
-            project: Some("work".to_owned()),
+            workspace: Some(heiko_identity::OwnerId::Personal),
         }
     }
 

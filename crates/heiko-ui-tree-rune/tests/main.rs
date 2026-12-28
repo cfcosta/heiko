@@ -38,7 +38,7 @@ pub(crate) fn render_harness(state: &Harness, _cx: &mut Cx<Harness>) -> El {
             surface: "test".to_owned(),
             package: PackageId::new("test"),
             contribution: ContributionId::new("page"),
-            project: None,
+            workspace: None,
         })
         .unwrap();
     let rendered = client::Draw {

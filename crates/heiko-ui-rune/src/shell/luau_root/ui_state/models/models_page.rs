@@ -437,7 +437,7 @@ impl Accounts {
     pub(crate) fn capture(
         state: &RuneShellState,
         route: &Route,
-        project: Option<&str>,
+        owner: heiko_ui_plugin::OwnerId,
     ) -> Option<Self> {
         if !matches!(route, Route::Models | Route::Accounts) {
             return None;
@@ -465,7 +465,7 @@ impl Accounts {
             scope: crate::shell::luau_root::scoped_plugin::Scope::new(
                 state,
                 route.clone(),
-                project,
+                owner,
             ),
             panels,
         })

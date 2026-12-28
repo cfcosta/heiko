@@ -35,7 +35,7 @@ impl Page {
     pub(crate) fn capture(
         state: &RuneShellState,
         route: &Route,
-        project: Option<&str>,
+        owner: heiko_ui_plugin::OwnerId,
     ) -> Option<Self> {
         let Route::Plugin {
             plugin,
@@ -54,7 +54,7 @@ impl Page {
             return None;
         };
         Some(Self {
-            scope: Scope::new(state, route.clone(), project),
+            scope: Scope::new(state, route.clone(), owner),
             title,
             provider,
             tree: Arc::new(tree),

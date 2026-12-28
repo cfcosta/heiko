@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::bridge::{
     CapabilitiesState,
-    ProjectSummary,
+    OwnerSummary,
     UiStateSnapshot,
     ViewportState,
 };
@@ -52,7 +52,7 @@ pub(super) fn capture(
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
-    let (route, project, projects) = state.with_workspace(|ws| {
+    let (route, owner, owners) = state.with_workspace(|ws| {
         let catalog_plugins =
             crate::plugins::catalog_plugins(&ws.synced.catalog);
         if !catalog_plugins.is_empty() {
@@ -75,8 +75,8 @@ pub(super) fn capture(
                     enabled_plugins.push(name.clone());
                 }
             }
-            for (_, project) in ws.synced.catalog.owners() {
-                for name in project.plugins.keys() {
+            for (_, owner) in ws.synced.catalog.owners() {
+                for name in owner.plugins.keys() {
                     if !disabled.contains(name.as_str())
                         && seen.insert(name.clone())
                     {
@@ -93,32 +93,40 @@ pub(super) fn capture(
             enabled_plugins_opt = Some(enabled_plugins);
         }
         let route = heiko_ui_client::route::Route::from(ws.route());
-        let project = ws.project;
-        let projects = ws
+        let owner = OwnerSummary {
+            id: ws.project,
+            name: ws
+                .synced
+                .catalog
+                .owner(ws.project)
+                .map(|o| o.name.clone())
+                .unwrap_or_default(),
+        };
+        let owners = ws
             .synced
             .catalog
             .owners()
-            .map(|(id, p)| ProjectSummary {
-                id: id.to_string(),
-                name: p.name.clone(),
+            .map(|(id, entry)| OwnerSummary {
+                id,
+                name: entry.name.clone(),
             })
             .collect();
-        (route, project, projects)
+        (route, owner, owners)
     });
     let mut map = Map::new();
     review::insert(&mut map, state);
-    models::populate(&mut map, state, Some(&project.to_string()));
+    models::populate(&mut map, state, owner.id);
     issues::insert(state, &mut map);
     setup::populate(state, &mut map);
-    nav::populate(&mut map, state, &route, project);
+    nav::populate(&mut map, state, &route, owner.id);
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
     UiStateSnapshot {
         route,
-        project: Some(project.to_string()),
-        projects,
+        owner,
+        owners,
         viewport: ViewportState {
             width,
             height,

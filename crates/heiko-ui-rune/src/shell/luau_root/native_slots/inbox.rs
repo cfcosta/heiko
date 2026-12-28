@@ -136,7 +136,6 @@ impl InboxList {
 pub(crate) struct InboxPreview {
     pub(crate) has_reply: bool,
     scope: scoped_plugin::Scope,
-    project: Option<String>,
     target: Target,
     open_run: Option<String>,
 }
@@ -165,9 +164,7 @@ impl InboxPreview {
         if compact && item.is_none() {
             return None;
         }
-        let project = Some(project.to_string());
-        let scope =
-            scoped_plugin::Scope::new(state, route.clone(), project.as_deref());
+        let scope = scoped_plugin::Scope::new(state, route.clone(), project);
         let target = if *done {
             Target::Done(state.done_preview_item()?)
         } else if let Some(selected) =
@@ -210,7 +207,6 @@ impl InboxPreview {
         Some(Self {
             has_reply,
             scope,
-            project,
             target,
             open_run,
         })
@@ -250,9 +246,9 @@ impl InboxPreview {
                     run: item.run.clone(),
                     params: Default::default(),
                 };
-                if let Some(project) = &self.project {
-                    origin.params.insert("project".into(), project.clone());
-                }
+                origin
+                    .params
+                    .insert("project".into(), self.scope.owner.to_string());
                 let width = if frame.layout.is_phone() {
                     frame.viewport.0 - 32.0
                 } else {

@@ -113,12 +113,9 @@ impl PluginDetailsSettingsSlot {
             }
             let mut settings_params = params.clone();
             settings_params.insert(ENTRY.to_owned(), entry_name.to_owned());
-            let project = Some(workspace.project.to_string());
-            let scope = Scope::new(
-                state,
-                workspace.route().clone(),
-                project.as_deref(),
-            );
+
+            let scope =
+                Scope::new(state, workspace.route().clone(), workspace.project);
             Some((scope, settings_params))
         })?;
 

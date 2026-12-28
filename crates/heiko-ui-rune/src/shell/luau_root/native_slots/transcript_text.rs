@@ -262,11 +262,10 @@ impl TranscriptText {
                 return None;
             }
             let run = run.clone();
-            let project_id = Some(workspace.project.to_string());
+            let project_id = workspace.project;
             Some((workspace.route().clone(), project_id, run))
         })?;
-        let scope =
-            scoped_plugin::Scope::new(state, route, project_id.as_deref());
+        let scope = scoped_plugin::Scope::new(state, route, project_id);
         let run_info = run.info();
         let ended = run.ending.is_some();
 
@@ -362,7 +361,7 @@ impl TranscriptText {
         }
 
         let revision = digest((
-            project_id.as_deref(),
+            project_id,
             run.id.0.as_ref(),
             ended,
             &row_digests,

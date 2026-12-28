@@ -14,7 +14,7 @@ use crate::{RuneShellState, plugins::TreeScope, state::FetchedTreeCache};
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Scope {
     pub(super) route: Route,
-    project: Option<String>,
+    pub(super) owner: heiko_ui_plugin::OwnerId,
     peer: Option<ClientScope>,
     setup_revision: Option<u64>,
 }
@@ -23,11 +23,11 @@ impl Scope {
     pub(super) fn new(
         state: &RuneShellState,
         route: Route,
-        project: Option<&str>,
+        owner: heiko_ui_plugin::OwnerId,
     ) -> Self {
         Self {
             route,
-            project: project.map(str::to_owned),
+            owner,
             peer: state.client_scope.clone(),
             setup_revision: None,
         }
@@ -44,8 +44,7 @@ impl Scope {
             && self.peer == state.client_scope
             && state.with_workspace(|workspace| {
                 workspace.route() == &self.route
-                    && self.project.as_ref()
-                        == Some(&workspace.project.to_string())
+                    && self.owner == workspace.project
             })
             && (self.setup_revision.is_none()
                 || crate::plugins::plugin_setup_steps(state).iter().any(

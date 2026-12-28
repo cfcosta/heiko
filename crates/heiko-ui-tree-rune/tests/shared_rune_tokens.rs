@@ -109,7 +109,7 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
             surface: "tokens".to_owned(),
             package: PackageId::new("tokens"),
             contribution: ContributionId::new("page"),
-            project: None,
+            workspace: None,
         })
         .unwrap();
     client::Draw {

@@ -307,8 +307,7 @@ impl TranscriptTools {
             let project = workspace.project;
             Some((workspace.route().clone(), project, run))
         })?;
-        let scope =
-            scoped_plugin::Scope::new(state, route, Some(&project.to_string()));
+        let scope = scoped_plugin::Scope::new(state, route, project);
 
         let mut slots = BTreeMap::new();
         for (_, card) in
