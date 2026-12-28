@@ -1170,18 +1170,11 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 match &declaration.forge {
                     None => Some("a `forge` table"),
                     Some(forge)
-                        if [
-                            &forge.name,
-                            &forge.id,
-                            &forge.host,
-                            &forge.token,
-                        ]
-                        .iter()
-                        .any(|field| field.is_empty()) =>
+                        if [&forge.name, &forge.host, &forge.token]
+                            .iter()
+                            .any(|field| field.is_empty()) =>
                     {
-                        Some(
-                            "its `forge` table's `name`, `id`, `host` and `token`",
-                        )
+                        Some("its `forge` table's `name`, `host` and `token`")
                     }
                     Some(forge)
                         if !declaration.uses.secrets.contains(&forge.token) =>

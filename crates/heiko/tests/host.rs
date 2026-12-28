@@ -821,6 +821,10 @@ fn github_repositories_clone_into_heiko() {
     let forge = std::sync::Arc::new(FakeForge::at(web));
     let host = host.with_forge(forge.clone());
     let error = host
+        .block_on(host.clone_from_forge("owner/../escape"))
+        .unwrap_err();
+    assert!(error.to_string().contains("owner/name"), "{error}");
+    let error = host
         .block_on(host.clone_from_forge("cfcosta/hello"))
         .unwrap_err();
     assert!(error.to_string().contains("Sign in to GitHub"), "{error}");

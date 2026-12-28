@@ -73,8 +73,8 @@ impl HostConfig {
 
     /// Where clones from the forge `id` (`Forge::id`) live, each a
     /// checkout of its own, under its full name, such as `<owner>/<name>`.
-    pub fn forge_dir(&self, id: &str) -> PathBuf {
-        self.repos.join(id)
+    pub fn forge_dir(&self, id: &heiko_ui_plugin::forge::ForgeId) -> PathBuf {
+        self.repos.join(id.as_str())
     }
 
     /// heiko's own directory for the local repository `id` (ADR 0043), out
@@ -147,7 +147,7 @@ pub(super) enum RepoSource {
     /// A caller supplied an existing jj repository.
     Existing,
     Clone {
-        remote: String,
+        remote: heiko_ui_plugin::forge::RepositoryName,
     },
     Local {
         setup: Local,
@@ -163,7 +163,9 @@ impl RepoSource {
         }
     }
 
-    pub(super) fn forge(&self) -> Option<&str> {
+    pub(super) fn forge(
+        &self,
+    ) -> Option<&heiko_ui_plugin::forge::RepositoryName> {
         match self {
             Self::Clone { remote } => Some(remote),
             _ => None,
@@ -194,7 +196,7 @@ pub(super) enum PushTo {
     Nowhere,
     /// The forge's repository, by its full name (`owner/name`), reached
     /// with the sign-in's token.
-    Forge(String),
+    Forge(heiko_ui_plugin::forge::RepositoryName),
 }
 
 impl ProjectList {
@@ -208,7 +210,7 @@ impl ProjectList {
             .unwrap_or_default();
         repo.kind = (listed.source == RepoSource::Plugins)
             .then(|| "plugins".to_owned());
-        repo.forge = listed.source.forge().map(str::to_owned);
+        repo.forge = listed.source.forge().map(ToString::to_string);
         repo.hidden = listed.hidden;
         repo
     }
@@ -679,7 +681,7 @@ mod tests {
         let mut list = ProjectList::default();
         let path = Path::new("source");
         let source = RepoSource::Clone {
-            remote: "me/source".to_owned(),
+            remote: "me/source".parse().unwrap(),
         };
         let first = list.register(path, source.clone(), &AddTo::Own).unwrap();
         let saved = list.clone();

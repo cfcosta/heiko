@@ -10,32 +10,110 @@ use crate::{registry::HostFuture, slots::Slot, vcs::Remote};
 /// The slot the host reaches where repositories are hosted through.
 pub const FORGE: Slot<dyn Forge> = Slot::new("heiko.forge");
 
-/// A repository the signed-in account reaches.
+/// Two portable path components. The same name is used in the forge API,
+/// the credential lookup and the host's checkout path.
 #[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
+#[serde(try_from = "String")]
+pub struct RepositoryName(String);
+
+impl RepositoryName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn component(part: &str) -> bool {
+    (1..=255).contains(&part.len())
+        && !matches!(part, "." | "..")
+        && !part.eq_ignore_ascii_case(".git")
+        && !part.eq_ignore_ascii_case(".jj")
+        && part.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+        })
+}
+
+impl TryFrom<String> for RepositoryName {
+    type Error = &'static str;
+
+    fn try_from(full_name: String) -> Result<Self, Self::Error> {
+        if full_name.split_once('/').is_some_and(|(owner, repo)| {
+            component(owner) && !owner.starts_with('-') && component(repo)
+        }) {
+            Ok(Self(full_name))
+        } else {
+            Err("Expected a repository name of the form owner/name")
+        }
+    }
+}
+
+impl std::str::FromStr for RepositoryName {
+    type Err = &'static str;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        name.to_owned().try_into()
+    }
+}
+
+impl std::fmt::Display for RepositoryName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl<C> minicbor::Encode<C> for RepositoryName {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(self.as_str())?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for RepositoryName {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        d.str()?.parse().map_err(minicbor::decode::Error::message)
+    }
+}
+
+/// A forge's namespace underneath the host's repository cache.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ForgeId(String);
+
+impl TryFrom<String> for ForgeId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        if component(&id) && !id.eq_ignore_ascii_case("local") {
+            Ok(Self(id))
+        } else {
+            Err("Expected one directory name for the forge")
+        }
+    }
+}
+
+impl ForgeId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A repository the signed-in account reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeRepo {
-    /// Its full name, such as `owner/name`.
-    #[n(0)]
-    pub name: String,
-    #[n(1)]
+    pub name: RepositoryName,
+    #[serde(default)]
     pub description: String,
-    /// Its default branch.
-    #[n(2)]
     pub branch: String,
-    /// When it was last pushed to, as the forge writes it; empty when
-    /// it does not say.
-    #[n(3)]
+    #[serde(default)]
     pub pushed_at: String,
-    /// The URL it clones from, when the forge says.
-    #[n(4)]
     pub remote: Option<String>,
 }
 
@@ -220,14 +298,14 @@ pub trait Forge: Send + Sync {
 
     /// A name for its clones' directory under heiko's repositories, such
     /// as `github`.
-    fn id(&self) -> &str;
+    fn id(&self) -> anyhow::Result<ForgeId>;
 
     /// The URL `full_name` clones from.
-    fn clone_url(&self, full_name: &str) -> String;
+    fn clone_url(&self, full_name: &RepositoryName) -> String;
 
     /// The full name of the repository the Git URL `url` names, when it
     /// is one of the forge's, in any form Git takes (HTTPS, SSH, …).
-    fn repository_of(&self, url: &str) -> Option<String>;
+    fn repository_of(&self, url: &str) -> Option<RepositoryName>;
 
     /// The account signed in, if any.
     fn signed_in(&self) -> HostFuture<'_, Option<String>>;
@@ -236,7 +314,7 @@ pub trait Forge: Send + Sync {
     /// an error that says to sign in when no one is.
     fn remote<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<Remote>>;
 
     /// Why a push to `full_name` the forge refused (an HTTP 403) was
@@ -257,7 +335,7 @@ pub trait Forge: Send + Sync {
     /// Whether the sign-in can push to `full_name`; false signed out.
     fn can_push<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<bool>>;
 
     /// The repositories the sign-in reaches, the most recently pushed
@@ -334,5 +412,59 @@ pub trait Forge: Send + Sync {
         Box::pin(async move {
             anyhow::bail!("{name} does not implement `fetch_issue`")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forge_names_have_the_same_grammar_at_every_boundary() {
+        for invalid in [
+            "../repo",
+            "org/..",
+            "org/.Git",
+            ".jj/name",
+            "org/./repo",
+            "org/name/extra",
+            "a/",
+            "/repo",
+            "org//repo",
+            "me/dir\\file",
+            "-org/name",
+            "org/name?token=x",
+            "org/%2e%2e",
+            "org/é",
+        ] {
+            assert!(invalid.parse::<RepositoryName>().is_err(), "{invalid}");
+            assert!(
+                serde_json::from_value::<ForgeRepo>(
+                    serde_json::json!({"name":invalid,"branch":"main"})
+                )
+                .is_err(),
+                "{invalid}"
+            );
+            assert!(
+                minicbor::decode::<RepositoryName>(
+                    &minicbor::to_vec(invalid).unwrap()
+                )
+                .is_err(),
+                "{invalid}"
+            );
+        }
+        let expected = "org_v2/.github";
+        let remote: RepositoryName = expected.parse().unwrap();
+        assert_eq!(remote.as_str(), expected);
+        assert_eq!(
+            minicbor::decode::<RepositoryName>(
+                &minicbor::to_vec(&remote).unwrap()
+            )
+            .unwrap(),
+            remote
+        );
+        for id in [".", "..", "../cache", "foo/bar", "local", ".git", ".jj"] {
+            assert!(ForgeId::try_from(id.to_owned()).is_err());
+        }
     }
 }

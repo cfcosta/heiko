@@ -305,10 +305,13 @@ impl Host {
             return Err(error);
         }
         let forge = self.forge().ok_or_else(no_forge)?;
-        let full_name = self.forge_of(repo).ok_or_else(|| {
+        let listed = self
+            .listed(repo)
+            .ok_or_else(|| anyhow::anyhow!("Unknown repository {repo}"))?;
+        let full_name = listed.source.forge().ok_or_else(|| {
             anyhow::anyhow!("{repo} was not cloned from {}", forge.name())
         })?;
-        forge.remote(&full_name).await
+        forge.remote(full_name).await
     }
 
     /// Writes a multi-repository pull request draft set from `run` (ADR

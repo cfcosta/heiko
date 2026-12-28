@@ -1987,11 +1987,11 @@ mod tests {
                 tc.draw(text())
             )),
             push: if tc.draw(gs::booleans()) {
-                PushTo::Forge(format!(
-                    "{}/{}",
-                    tc.draw(text()),
-                    tc.draw(text())
-                ))
+                PushTo::Forge(
+                    format!("org-{}/{}", tc.draw(text()), tc.draw(text()))
+                        .parse()
+                        .unwrap(),
+                )
             } else {
                 PushTo::Nowhere
             },
@@ -2003,7 +2003,7 @@ mod tests {
             hidden: tc.draw(gs::booleans()),
             source: match kind {
                 0 => RepoSource::Clone {
-                    remote: format!("o/{n}"),
+                    remote: format!("o/{n}").parse().unwrap(),
                 },
                 1 => RepoSource::Plugins,
                 2 => RepoSource::Local {

@@ -37,12 +37,14 @@ use heiko_ui_plugin::{
     forge::{
         Checks as ForgeChecks,
         Forge,
+        ForgeId,
         ForgeRepo,
         MergeMethod,
         OpenPull,
         Opened,
         PullState,
         PullStatus,
+        RepositoryName,
         ReviewDecision,
     },
     registry::HostFuture,
@@ -482,15 +484,15 @@ impl Forge for FakeShipForge {
         "FakeGitHub"
     }
 
-    fn id(&self) -> &str {
-        "fake-github"
+    fn id(&self) -> anyhow::Result<ForgeId> {
+        Ok(ForgeId::try_from("fake-github".to_owned()).unwrap())
     }
 
-    fn clone_url(&self, full_name: &str) -> String {
+    fn clone_url(&self, full_name: &RepositoryName) -> String {
         format!("https://fake.example/{full_name}.git")
     }
 
-    fn repository_of(&self, _url: &str) -> Option<String> {
+    fn repository_of(&self, _url: &str) -> Option<RepositoryName> {
         None
     }
 
@@ -500,7 +502,7 @@ impl Forge for FakeShipForge {
 
     fn remote<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<Remote>> {
         let url = self.clone_url(full_name);
         Box::pin(async move { Ok(Remote { url, token: None }) })
@@ -508,7 +510,7 @@ impl Forge for FakeShipForge {
 
     fn can_push<'a>(
         &'a self,
-        _full_name: &'a str,
+        _full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async { Ok(true) })
     }

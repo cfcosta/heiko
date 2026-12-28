@@ -14,6 +14,7 @@ use heiko_ui_plugin::{
     forge::{
         Checks,
         Forge,
+        ForgeId,
         ForgeIssue,
         ForgeRepo,
         MergeMethod,
@@ -21,6 +22,7 @@ use heiko_ui_plugin::{
         Opened,
         PullState,
         PullStatus,
+        RepositoryName,
         ReviewDecision,
     },
     registry::HostFuture,
@@ -339,20 +341,20 @@ impl Forge for FakeForge {
         "GitHub"
     }
 
-    fn id(&self) -> &str {
-        "github"
+    fn id(&self) -> anyhow::Result<ForgeId> {
+        Ok(ForgeId::try_from("github".to_owned()).unwrap())
     }
 
-    fn clone_url(&self, full_name: &str) -> String {
+    fn clone_url(&self, full_name: &RepositoryName) -> String {
         format!("{}/{full_name}.git", self.web)
     }
 
-    fn repository_of(&self, url: &str) -> Option<String> {
+    fn repository_of(&self, url: &str) -> Option<RepositoryName> {
         let own = url
             .strip_prefix(&format!("{}/", self.web))
             .and_then(|path| path.strip_suffix(".git"))
             .map(str::to_owned);
-        own.or_else(|| github_repository(url))
+        own.or_else(|| github_repository(url))?.try_into().ok()
     }
 
     fn signed_in(&self) -> HostFuture<'_, Option<String>> {
@@ -361,7 +363,7 @@ impl Forge for FakeForge {
 
     fn remote<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<Remote>> {
         Box::pin(async move {
             Ok(Remote {
@@ -373,7 +375,7 @@ impl Forge for FakeForge {
 
     fn can_push<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
             self.ask(format!("can_push {full_name}"));

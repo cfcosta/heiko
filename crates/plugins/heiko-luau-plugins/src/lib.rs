@@ -673,10 +673,10 @@ pub struct Nav {
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
 /// clones' directory, the host repositories clone from, the secret that
 /// signs in, and which of [`FORGE_HOOKS`] it has.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeFill {
     pub name: String,
-    pub id: String,
+    pub id: heiko_ui_plugin::forge::ForgeId,
     pub host: String,
     pub token: String,
     #[serde(default)]

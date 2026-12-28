@@ -647,37 +647,34 @@ fn a_plugin_fills_the_forge_slot() {
     let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
     let forge = LuauForge(registry.clone());
-    assert_eq!((forge.name(), forge.id()), ("Gitea at home", "home"));
+    let me = "me/heiko".parse().unwrap();
     assert_eq!(
-        forge.clone_url("me/heiko"),
-        "https://git.home.lan/me/heiko.git"
+        (forge.name(), forge.id().unwrap().as_str()),
+        ("Gitea at home", "home")
     );
+    assert_eq!(forge.clone_url(&me), "https://git.home.lan/me/heiko.git");
     assert_eq!(
-        forge
-            .repository_of("git@git.home.lan:me/heiko.git")
-            .as_deref(),
-        Some("me/heiko")
+        forge.repository_of("git@git.home.lan:me/heiko.git"),
+        Some(me.clone())
     );
     assert_eq!(forge.repository_of("https://github.com/me/heiko"), None);
 
     // Signed out until its secret is set.
     assert_eq!(block_on_io(forge.signed_in()), None);
-    let error = block_on_io(forge.remote("me/heiko"))
-        .unwrap_err()
-        .to_string();
+    let error = block_on_io(forge.remote(&me)).unwrap_err().to_string();
     assert!(error.contains("forge-token"), "{error}");
     block_on_io(registry.set_secret("greet", "forge-token", "t0k3n")).unwrap();
     assert_eq!(block_on_io(forge.signed_in()).as_deref(), Some("cainã"));
-    let remote = block_on_io(forge.remote("me/heiko")).unwrap();
+    let remote = block_on_io(forge.remote(&me)).unwrap();
     assert_eq!(remote.token.as_deref(), Some("t0k3n"));
     // A secret it does not name is refused.
     assert!(block_on_io(registry.set_secret("greet", "github", "x")).is_err());
 
     let repos = block_on_io(forge.repos()).unwrap();
-    assert_eq!(repos[0].name, "me/heiko");
+    assert_eq!(repos[0].name, me);
     assert_eq!(repos[0].branch, "trunk");
-    assert!(block_on_io(forge.can_push("me/heiko")).unwrap());
-    assert!(!block_on_io(forge.can_push("you/x")).unwrap());
+    assert!(block_on_io(forge.can_push(&me)).unwrap());
+    assert!(!block_on_io(forge.can_push(&"you/x".parse().unwrap())).unwrap());
     assert_eq!(
         block_on_io(forge.checks("me/heiko", "abc")).unwrap(),
         Checks::Passed
@@ -709,8 +706,8 @@ fn a_forge_reads_its_own_urls() {
         "git@git.home.lan:me/heiko.git",
     ] {
         assert_eq!(
-            repository_of("git.home.lan", url).as_deref(),
-            Some("me/heiko"),
+            repository_of("git.home.lan", url),
+            Some("me/heiko".parse().unwrap()),
             "{url}"
         );
     }
@@ -720,9 +717,8 @@ fn a_forge_reads_its_own_urls() {
         repository_of(
             "git.home.lan",
             &format!("https://git.home.lan/{long_owner}/heiko.git")
-        )
-        .as_deref(),
-        Some(format!("{long_owner}/heiko").as_str())
+        ),
+        Some(format!("{long_owner}/heiko").try_into().unwrap())
     );
     for url in [
         "https://git.home.lan.evil/me/heiko",

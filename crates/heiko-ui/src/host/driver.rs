@@ -259,7 +259,7 @@ fn repo_choice(
     repo: heiko_ui_plugin::forge::ForgeRepo,
 ) -> crate::setup::RepoChoice {
     crate::setup::RepoChoice {
-        name: repo.name,
+        name: repo.name.to_string(),
         description: repo.description,
         branch: repo.branch,
         selected: false,

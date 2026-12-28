@@ -5,6 +5,7 @@
 //! hook that fails or runs out of time answers nothing.
 
 use heiko_ui_plugin::{
+    forge::{ForgeId, RepositoryName},
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
@@ -570,16 +571,18 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
             .map_or("A Luau forge", |(_, fill)| interned(&fill.name))
     }
 
-    fn id(&self) -> &str {
-        self.active().map_or("luau", |(_, fill)| interned(&fill.id))
+    fn id(&self) -> anyhow::Result<ForgeId> {
+        self.active()
+            .map(|(_, fill)| fill.id)
+            .ok_or_else(|| anyhow::anyhow!("No forge is active"))
     }
 
-    fn clone_url(&self, full_name: &str) -> String {
+    fn clone_url(&self, full_name: &RepositoryName) -> String {
         let host = self.active().map(|(_, fill)| fill.host).unwrap_or_default();
         format!("https://{host}/{full_name}.git")
     }
 
-    fn repository_of(&self, url: &str) -> Option<String> {
+    fn repository_of(&self, url: &str) -> Option<RepositoryName> {
         let (_, fill) = self.active()?;
         repository_of(&fill.host, url)
     }
@@ -602,7 +605,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
 
     fn remote<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> heiko_ui_plugin::registry::HostFuture<
         'a,
         anyhow::Result<heiko_ui_plugin::vcs::Remote>,
@@ -641,7 +644,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
 
     fn can_push<'a>(
         &'a self,
-        full_name: &'a str,
+        full_name: &'a RepositoryName,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
             let answer =
@@ -658,27 +661,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
     > {
         Box::pin(async move {
             let answer = self.ask("repos", json!({})).await?;
-            let repos = answer
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|repo| {
-                    let text = |key: &str| {
-                        repo[key].as_str().unwrap_or_default().to_owned()
-                    };
-                    Some(heiko_ui_plugin::forge::ForgeRepo {
-                        name: repo["name"].as_str()?.to_owned(),
-                        description: text("description"),
-                        branch: repo["branch"]
-                            .as_str()
-                            .unwrap_or("main")
-                            .to_owned(),
-                        pushed_at: text("pushed_at"),
-                        remote: repo["remote"].as_str().map(str::to_owned),
-                    })
-                })
-                .collect();
-            Ok(repos)
+            Ok(serde_json::from_value(answer)?)
         })
     }
 
@@ -865,7 +848,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
 /// HTTPS, HTTP, `git://` or SSH URL, or Git's `git@host:owner/name` form,
 /// on `host` (`www.` and `ssh.` too, any case), with or without `.git` and
 /// a closing `/`; an owner and a name the forge allows.
-pub fn repository_of(host: &str, url: &str) -> Option<String> {
+pub fn repository_of(host: &str, url: &str) -> Option<RepositoryName> {
     use gix::bstr::{BStr, ByteSlice as _};
     let parsed = gix::url::parse(BStr::new(url.trim())).ok()?;
     use gix::url::Scheme;
@@ -886,23 +869,7 @@ pub fn repository_of(host: &str, url: &str) -> Option<String> {
     let path = parsed.path.to_str().ok()?;
     let path = path.strip_prefix('/').unwrap_or(path);
     let path = path.strip_suffix('/').unwrap_or(path);
-    let (owner, name) = path.split_once('/')?;
-    let name = name.strip_suffix(".git").unwrap_or(name);
-    let owner_ok = !owner.is_empty()
-        && owner.len() <= 255
-        && owner != "."
-        && owner != ".."
-        && !owner.starts_with('-')
-        && owner
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    let name_ok = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    (owner_ok && name_ok).then(|| format!("{owner}/{name}"))
+    path.strip_suffix(".git").unwrap_or(path).parse().ok()
 }
 
 #[cfg(test)]

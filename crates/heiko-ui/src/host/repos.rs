@@ -414,7 +414,7 @@ impl Host {
     pub(super) async fn list_clone(
         &self,
         dir: &Path,
-        full_name: &str,
+        full_name: heiko_ui_plugin::forge::RepositoryName,
         into: &AddTo,
     ) -> anyhow::Result<Repo> {
         let dir = tokio::fs::canonicalize(dir)
@@ -429,13 +429,7 @@ impl Host {
                     "The destination project is no longer listed"
                 );
             }
-            list.register(
-                &dir,
-                RepoSource::Clone {
-                    remote: full_name.to_owned(),
-                },
-                into,
-            )?
+            list.register(&dir, RepoSource::Clone { remote: full_name }, into)?
         };
         self.save_list().await?;
         let name = listed.name.clone();
@@ -524,19 +518,11 @@ impl Host {
             );
         }
         let forge = self.forge().ok_or_else(no_forge)?;
-        let remote = forge.remote(full_name).await?;
-        let (owner, name) = full_name
-            .split_once('/')
-            .filter(|(owner, name)| {
-                [owner, name].iter().all(|part| {
-                    !part.is_empty()
-                        && !part.starts_with('.')
-                        && !part.contains('/')
-                })
-            })
-            .ok_or_else(|| anyhow::anyhow!("{full_name} is not owner/name"))?;
+        let full_name: heiko_ui_plugin::forge::RepositoryName =
+            full_name.parse().map_err(anyhow::Error::msg)?;
+        let dir = self.config.forge_dir(&forge.id()?).join(full_name.as_str());
+        let remote = forge.remote(&full_name).await?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;
-        let dir = self.config.forge_dir(forge.id()).join(owner).join(name);
         if !vcs.is_checkout(&dir) {
             vcs.clone_repository(remote, &dir).await?;
         }
@@ -791,7 +777,6 @@ impl Host {
         slot: &Listed,
     ) -> anyhow::Result<Updated> {
         let name = &slot.name;
-        let repository = self.repository(slot).await?;
         if let Some(error) = self.local_has_no_remote(name) {
             return Err(error);
         }
@@ -809,8 +794,7 @@ impl Host {
                 token: None,
             },
         };
-        let updated = repository.update(remote).await?;
-        Ok(updated)
+        self.repository(slot).await?.update(remote).await
     }
 
     /// Register each plugin's managed repository once at startup.
@@ -885,7 +869,7 @@ impl Host {
             .repos
             .iter()
             .find(|listed| listed.name == name)
-            .and_then(|listed| listed.source.forge().map(str::to_owned))
+            .and_then(|listed| listed.source.forge().map(ToString::to_string))
     }
 
     /// Creates a new project with 0 repositories under `name` (ADR 0076).

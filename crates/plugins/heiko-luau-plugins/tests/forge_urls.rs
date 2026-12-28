@@ -91,7 +91,7 @@ fn a_url_names_a_github_repository_in_any_form(tc: TestCase) {
         .clone()
         .map(|(owner, name)| format!("{owner}/{name}"));
     assert_eq!(
-        repository_of("github.com", &url.url),
+        repository_of("github.com", &url.url).map(|repo| repo.to_string()),
         expected,
         "{}",
         url.url
