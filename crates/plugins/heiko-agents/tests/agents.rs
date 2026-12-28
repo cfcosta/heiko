@@ -202,7 +202,7 @@ impl Env for Host {
         Box::pin(async { Ok(()) })
     }
 
-    fn secrets(&self, agent: &str) -> SecretStore {
+    fn secrets(&self, agent: heiko_ui_plugin::agents::AgentId) -> SecretStore {
         let store = self.secrets.get().expect("the fixture sets it").clone();
         common::agent_secrets(&store, agent)
     }
@@ -229,7 +229,7 @@ impl Env for Host {
 
     fn fetch<'a>(
         &'a self,
-        agent: &'a str,
+        agent: heiko_ui_plugin::agents::AgentId,
         spec: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
@@ -713,7 +713,7 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
         .is_err()
     );
     // The other agent's key is still its own.
-    let other = block_on_io(f.host.secrets(&other.to_string()).read()).unwrap();
+    let other = block_on_io(f.host.secrets(other).read()).unwrap();
     assert_eq!(
         other.get("github").map(String::as_str),
         Some("another-agents-value")
@@ -943,12 +943,8 @@ fn an_http_poll_sends_its_secret_and_fires_what_is_new() {
     ]);
     let f = Fixture::with(&http_agent(&server.url));
     f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(
-        f.host
-            .secrets(&f.id().to_string())
-            .set("github", "tok-value-1234"),
-    )
-    .unwrap();
+    block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
+        .unwrap();
     f.tick();
     assert_eq!(f.trigger("releases").error, None);
     let sent = server.seen.lock().unwrap().clone();
@@ -979,12 +975,8 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
     )]);
     let f = Fixture::with(&http_agent(&server.url));
     f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(
-        f.host
-            .secrets(&f.id().to_string())
-            .set("github", "tok-value-1234"),
-    )
-    .unwrap();
+    block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
+        .unwrap();
     f.tick();
     let error = f.trigger("releases").error.unwrap();
     assert!(error.contains("500"), "{error}");

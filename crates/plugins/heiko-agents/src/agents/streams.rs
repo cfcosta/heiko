@@ -95,7 +95,7 @@ impl Agents {
         let secrets = self
             .0
             .env
-            .secrets(&agent.to_string())
+            .secrets(agent)
             .read()
             .await
             .map_err(|error| format!("heiko's secret store: {error}"))?;

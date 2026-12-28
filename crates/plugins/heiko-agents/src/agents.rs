@@ -497,7 +497,7 @@ impl Agents {
                 self.0.env.call_tool(&access, tool, args).await
             }
             crate::PollSource::Http(spec) => {
-                self.0.env.fetch(&agent.to_string(), spec.clone()).await
+                self.0.env.fetch(agent, spec.clone()).await
             }
         };
         let items = match result {
@@ -784,18 +784,14 @@ impl Agents {
                     Err(e) => (Kept::default(), Some(format!("{e:#}"))),
                 };
             // Names only: the values stay in its store.
-            let stored = self
-                .0
-                .env
-                .secrets(&name.to_string())
-                .names()
-                .await
-                .unwrap_or_else(|error| {
+            let stored = self.0.env.secrets(name).names().await.unwrap_or_else(
+                |error| {
                     eprintln!(
                         "{NAME}: cannot read {name}'s secret store: {error}"
                     );
                     Vec::new()
-                });
+                },
+            );
             let (used, usage_error) = match self.usage(name).map(|u| u.count) {
                 None => (0, None),
                 Some(Ok(used)) => (used, None),
@@ -960,14 +956,10 @@ impl Agents {
                     heiko_net::secrets::valid_name(&name),
                     "`{name}` cannot name a secret: letters, digits, `_`, `-` and `.`"
                 );
-                self.0
-                    .env
-                    .secrets(&agent.to_string())
-                    .set(&name, &value)
-                    .await?;
+                self.0.env.secrets(agent).set(&name, &value).await?;
             }
             Act::RemoveSecret { agent, name } => {
-                self.0.env.secrets(&agent.to_string()).remove(&name).await?;
+                self.0.env.secrets(agent).remove(&name).await?;
             }
             Act::Answer {
                 agent,

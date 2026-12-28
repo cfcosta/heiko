@@ -666,7 +666,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         assert_eq!(reused.queued, 0);
         assert!(reused.scheduled.is_empty());
         let keys = |id: heiko_agents::AgentId| {
-            common::agent_secrets(&f.host.secrets, &id.to_string())
+            common::agent_secrets(&f.host.secrets, id)
         };
         assert_eq!(
             keys(original.id)

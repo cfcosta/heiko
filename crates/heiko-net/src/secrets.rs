@@ -39,29 +39,16 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// Whether `name` can safely name an agent's secret file (a single
-/// relative filename component with no path separators or leading dot).
-pub fn valid_agent_name(name: &str) -> bool {
-    (1..=128).contains(&name.len())
-        && !name.starts_with('.')
-        && !name.contains("..")
-        && !name.contains(['/', '\\', '\0'])
-}
-
 /// The secrets file. Every call reads or writes it, so a value saved
 /// from the page reaches the next request at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretStore {
     path: PathBuf,
-    invalid: Option<String>,
 }
 
 impl SecretStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            invalid: None,
-        }
+        Self { path: path.into() }
     }
 
     /// `<dir>/secrets.json`.
@@ -69,15 +56,8 @@ impl SecretStore {
         Self::new(dir.join(SECRETS_FILE))
     }
 
-    /// The agent `agent`'s own store in heiko's configuration directory
-    /// `dir`: `<dir>/secrets/<agent>.json`. Rejects path traversal names.
-    pub fn of_agent(dir: &Path, agent: &str) -> Self {
-        if !valid_agent_name(agent) {
-            return Self {
-                path: dir.join(AGENTS_DIR).join("invalid.json"),
-                invalid: Some(format!("`{agent}` cannot name an agent")),
-            };
-        }
+    /// A renamed agent keeps its own secrets. Names never enter this path.
+    pub fn of_agent(dir: &Path, agent: heiko_identity::AgentId) -> Self {
         Self::new(dir.join(AGENTS_DIR).join(format!("{agent}.json")))
     }
 
@@ -85,19 +65,8 @@ impl SecretStore {
         &self.path
     }
 
-    fn check_valid(&self) -> io::Result<()> {
-        if let Some(reason) = &self.invalid {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                reason.clone(),
-            ));
-        }
-        Ok(())
-    }
-
     /// Every secret, by name. No file is none.
     pub async fn read(&self) -> io::Result<BTreeMap<String, String>> {
-        self.check_valid()?;
         let text = match tokio::fs::read_to_string(&self.path).await {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -121,7 +90,6 @@ impl SecretStore {
 
     /// Saves `value` as `name`, in place of any before.
     pub async fn set(&self, name: &str, value: &str) -> io::Result<()> {
-        self.check_valid()?;
         if !valid_name(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -136,7 +104,6 @@ impl SecretStore {
 
     /// Forgets `name`. Whether it was there.
     pub async fn remove(&self, name: &str) -> io::Result<bool> {
-        self.check_valid()?;
         let _writing = WRITING.lock().await;
         let mut secrets = self.read().await?;
         let was = secrets.remove(name).is_some();
@@ -431,59 +398,5 @@ mod tests {
         )]));
         let scrubbed = scrub.text(r#"{"echo":"ab\/cd\/ef"}"#);
         assert_eq!(scrubbed, r#"{"echo":"[secret:key]"}"#);
-    }
-
-    #[hegel::test(test_cases = 100)]
-    fn of_agent_confines_paths_to_secrets_dir_and_rejects_traversal(
-        tc: TestCase,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let secrets_root = dir.path().join(AGENTS_DIR);
-        let name = tc.draw(hegel::one_of!(
-            gs::from_regex("[a-zA-Z0-9_-]{1,20}").fullmatch(true),
-            gs::sampled_from(vec![
-                "".to_owned(),
-                ".".to_owned(),
-                "..".to_owned(),
-                "../escape".to_owned(),
-                "a/b".to_owned(),
-                "a\\b".to_owned(),
-                ".hidden".to_owned(),
-                "foo..bar".to_owned(),
-                "bad\0name".to_owned(),
-            ]),
-        ));
-        let store = SecretStore::of_agent(dir.path(), &name);
-        assert_eq!(
-            store.path().parent(),
-            Some(secrets_root.as_path()),
-            "agent store path escaped secrets root for {name:?}: {:?}",
-            store.path()
-        );
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "synchronous hegel property test entry point"
-        )]
-        rt.block_on(async {
-            if valid_agent_name(&name) {
-                store.set("API_KEY", "secret-value-1234").await.unwrap();
-                let loaded = store.read().await.unwrap();
-                assert_eq!(
-                    loaded.get("API_KEY").map(String::as_str),
-                    Some("secret-value-1234")
-                );
-                store.remove("API_KEY").await.unwrap();
-                assert!(!store.read().await.unwrap().contains_key("API_KEY"));
-            } else {
-                assert!(
-                    store.set("API_KEY", "secret-value-1234").await.is_err(),
-                    "invalid agent name {name:?} must be refused"
-                );
-            }
-        });
     }
 }

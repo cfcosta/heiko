@@ -61,7 +61,7 @@ impl Fixture {
         let id =
             common::register(&agents, "watch", source, host.settings.clone())
                 .await;
-        SecretStore::of_agent(&config_dir, &id.to_string())
+        SecretStore::of_agent(&config_dir, id)
             .set(SECRET, VALUE)
             .await
             .unwrap();

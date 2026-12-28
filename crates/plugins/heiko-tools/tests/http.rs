@@ -747,76 +747,23 @@ fn a_mark_and_the_text_after_it_never_spell_a_secret() {
 fn each_agent_s_keys_are_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config");
-    let mine = SecretStore::of_agent(&config, "triage");
-    let theirs = SecretStore::of_agent(&config, "digest");
+    let agent = heiko_ui_plugin::agents::AgentId::allocate();
+    let mine = SecretStore::of_agent(&config, agent);
+    let theirs = SecretStore::of_agent(
+        &config,
+        heiko_ui_plugin::agents::AgentId::allocate(),
+    );
     block_on(mine.set("github", "mine-value-1234")).unwrap();
-    assert_eq!(mine.path(), config.join("secrets").join("triage.json"));
+    assert_eq!(
+        mine.path(),
+        config.join("secrets").join(format!("{agent}.json"))
+    );
     assert_eq!(block_on(mine.names()).unwrap(), ["github"]);
     assert!(block_on(theirs.names()).unwrap().is_empty());
 }
 
-/// Adversarial property: `SecretStore::of_agent` rejects path traversal,
-/// hidden dotfiles, NUL bytes, and separators without touching disk, and every
-/// accepted agent name writes strictly inside the canonical `secrets/` folder.
-#[hegel::test(test_cases = 120)]
-fn secret_store_of_agent_rejects_traversal_names(tc: hegel::TestCase) {
-    let dir = tempfile::tempdir().unwrap();
-    let segments = [
-        "",
-        ".",
-        "..",
-        "/",
-        "\\",
-        "\0",
-        ".env",
-        "a",
-        "b1",
-        "-",
-        "_",
-        "foo/bar",
-        "../escape",
-        "a\\b",
-        ".hidden",
-        "ok_agent",
-    ];
-    let parts: Vec<usize> = tc.draw(
-        gs::vecs(gs::integers::<usize>().max_value(segments.len() - 1))
-            .min_size(0)
-            .max_size(4),
-    );
-    let name: String = parts.into_iter().map(|i| segments[i]).collect();
-    let store = SecretStore::of_agent(dir.path(), &name);
-    let valid = heiko_tools::secrets::valid_agent_name(&name);
-    if !valid {
-        assert!(block_on(store.read()).is_err(), "accepted {name:?}");
-        assert!(
-            block_on(store.set("k", "secret-val")).is_err(),
-            "wrote for {name:?}"
-        );
-    } else {
-        block_on(store.set("k", "secret-val")).unwrap();
-        let canonical_root =
-            std::fs::canonicalize(dir.path().join("secrets")).unwrap();
-        let canonical_file = std::fs::canonicalize(store.path()).unwrap();
-        assert!(
-            canonical_file.starts_with(&canonical_root),
-            "{canonical_file:?} escaped {canonical_root:?}"
-        );
-        assert_eq!(canonical_file.parent(), Some(canonical_root.as_path()));
-    }
-}
-
-/// Pin: `SecretStore::of_agent` refuses traversal names and `Request::ready`
-/// refuses sending secrets over plaintext non-loopback `http://`.
 #[test]
-fn secrets_reject_traversal_agent_names_and_plaintext_remote_http() {
-    let dir = tempfile::tempdir().unwrap();
-    for bad in ["", ".", "..", "../other", "a/b", r"a\b", ".hidden"] {
-        let store = SecretStore::of_agent(dir.path(), bad);
-        assert!(block_on(store.read()).is_err(), "{bad:?}");
-        assert!(block_on(store.set("tok", "value-1234")).is_err(), "{bad:?}");
-    }
-
+fn remote_plaintext_http_cannot_carry_secrets() {
     let mut secrets = std::collections::BTreeMap::new();
     secrets.insert("tok".to_owned(), "super-secret-value".to_owned());
 

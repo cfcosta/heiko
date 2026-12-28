@@ -113,7 +113,7 @@ impl Env for Host {
         common::default_luau_packages()
     }
 
-    fn secrets(&self, agent: &str) -> SecretStore {
+    fn secrets(&self, agent: heiko_ui_plugin::agents::AgentId) -> SecretStore {
         common::agent_secrets(&self.secrets, agent)
     }
 
@@ -128,7 +128,7 @@ impl Env for Host {
 
     fn fetch<'a>(
         &'a self,
-        _agent: &'a str,
+        _agent: heiko_ui_plugin::agents::AgentId,
         _spec: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async { Err("no requests here".into()) })

@@ -3831,6 +3831,7 @@ dependencies = [
  "aho-corasick",
  "hegeltest",
  "heiko-ai",
+ "heiko-identity",
  "regex",
  "reqwest",
  "serde_json",

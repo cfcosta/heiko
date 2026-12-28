@@ -40,7 +40,7 @@ pub trait Env: Send + Sync {
     fn conversations(&self) -> Option<Arc<dyn Conversations>>;
 
     /// `agent`'s own secret store, which its requests name keys from.
-    fn secrets(&self, agent: &str) -> SecretStore;
+    fn secrets(&self, agent: AgentId) -> SecretStore;
 
     fn call_tool<'a>(
         &'a self,
@@ -53,7 +53,7 @@ pub trait Env: Send + Sync {
     /// [`Self::secrets`]: what its poll reads ([`crate::poll::fetch`]).
     fn fetch<'a>(
         &'a self,
-        agent: &'a str,
+        agent: AgentId,
         spec: Value,
     ) -> HostFuture<'a, Result<Value, String>>;
 
@@ -187,7 +187,7 @@ impl Env for HostEnv {
         self.cx.conversations()
     }
 
-    fn secrets(&self, agent: &str) -> SecretStore {
+    fn secrets(&self, agent: AgentId) -> SecretStore {
         let dir = self.cx.config_dir().map_or_else(
             || self.cx.dir.join("config"),
             std::path::Path::to_path_buf,
@@ -211,7 +211,7 @@ impl Env for HostEnv {
 
     fn fetch<'a>(
         &'a self,
-        agent: &'a str,
+        agent: AgentId,
         spec: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
