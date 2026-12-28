@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn client_api_version_dependency_boundary() {
+    fn client_and_identity_stay_independent_of_the_app_and_runtime() {
         let output = std::process::Command::new(env!("CARGO"))
             .args([
                 "tree",
@@ -265,15 +265,25 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        for line in String::from_utf8(output.stdout).unwrap().lines() {
-            let name = line.split_whitespace().next().unwrap();
-            assert!(
-                name == "heiko-ui-client" || !name.starts_with("heiko-"),
-                "{line}"
-            );
+        let tree = String::from_utf8(output.stdout).unwrap();
+        let packages: std::collections::BTreeSet<_> = tree
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        // The same RequestId crosses the client, wire, and host. Both
+        // value crates must stay free of app and renderer dependencies.
+        assert_eq!(
+            packages
+                .iter()
+                .copied()
+                .filter(|name| name.starts_with("heiko-"))
+                .collect::<Vec<_>>(),
+            ["heiko-identity", "heiko-ui-client"],
+        );
+        for name in packages {
             assert!(
                 !matches!(name, "mlua" | "mlua-sys" | "rune" | "rune-core"),
-                "{line}"
+                "{name}"
             );
         }
     }
