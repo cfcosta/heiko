@@ -22,6 +22,42 @@ fn object(body: &str, json: bool) -> Result<Option<Value>, ()> {
     value.is_object().then_some(Some(value)).ok_or(())
 }
 
+/// Preserve delivery evidence alongside the caller's message. No transport
+/// decision needs to pattern match the public event stream.
+pub(super) struct Failure {
+    pub delivery: Delivery,
+    pub class: Class,
+    pub message: String,
+    pub usage: Usage,
+    pub refusal: Option<Refusal>,
+}
+
+impl Failure {
+    pub fn fatal(message: String, delivery: Delivery) -> Self {
+        Self {
+            message,
+            delivery,
+            class: Class::Fatal,
+            usage: Usage::default(),
+            refusal: None,
+        }
+    }
+}
+
+impl From<(String, Class, Option<Refusal>)> for Failure {
+    fn from(
+        (message, class, refusal): (String, Class, Option<Refusal>),
+    ) -> Self {
+        Self {
+            message,
+            class,
+            refusal,
+            delivery: Delivery::Rejected,
+            usage: Usage::default(),
+        }
+    }
+}
+
 impl<P, F> SseTurn<P, F>
 where
     P: SseParser,
@@ -35,29 +71,36 @@ where
         request_id: Option<String>,
         body: &str,
     ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        let (events, refusal, _) =
-            self.post_error(status, request_id, body, false);
-        (events, refusal)
+        if !self.reject() {
+            return (Vec::new(), None);
+        }
+        let failure =
+            self.post_error(status, request_id.as_deref(), body, false);
+        self.failed(failure)
+    }
+
+    pub(super) fn failed(
+        &self,
+        failure: Failure,
+    ) -> (Vec<AssistantEvent>, Option<Refusal>) {
+        let events = self.single_error_events(
+            failure.message,
+            failure.class,
+            failure.usage,
+        );
+        (events, failure.refusal)
     }
 
     pub(super) fn post_error(
-        &mut self,
+        &self,
         status: u16,
-        request_id: Option<String>,
+        request_id: Option<&str>,
         body: &str,
         json: bool,
-    ) -> (Vec<AssistantEvent>, Option<Refusal>, Delivery) {
-        if !self.reject() {
-            return (Vec::new(), None, Delivery::Ambiguous);
-        }
+    ) -> Failure {
         let Ok(parsed) = object(body, json) else {
-            return (
-                self.single_error_events(
-                    format!("HTTP {status} returned a malformed error object"),
-                    Class::Fatal,
-                    Usage::default(),
-                ),
-                None,
+            return Failure::fatal(
+                format!("HTTP {status} returned a malformed error object"),
                 Delivery::Ambiguous,
             );
         };
@@ -94,13 +137,15 @@ where
         if let Some(ref mut r) = refusal
             && r.request_id.is_none()
         {
-            r.request_id = request_id;
+            r.request_id = request_id.map(str::to_owned);
         }
-        (
-            self.single_error_events(message, class, usage),
+        Failure {
+            message,
+            class,
+            usage,
             refusal,
             delivery,
-        )
+        }
     }
 }
 

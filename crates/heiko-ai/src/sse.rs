@@ -23,6 +23,10 @@ use crate::{
     retry::{AttemptBudget, Class},
 };
 
+/// Result of credential lookup and serialization before an SSE request is sent.
+pub type Prepared =
+    Result<crate::http::Request, (String, Class, Option<Refusal>)>;
+
 /// One decoded Server-Sent Events block (`event:` optional, `data:` joined
 /// with `\n`). Comment-only blocks (such as OpenRouter's
 /// `: OPENROUTER PROCESSING`) are skipped.

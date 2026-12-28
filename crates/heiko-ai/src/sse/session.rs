@@ -6,7 +6,7 @@ use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::{Map, Value};
 use url::Url;
 
-use super::{SseLimits, SseParser, SseTurn, drive_sse_with_client};
+use super::{Prepared, SseLimits, SseParser, SseTurn, drive_sse_with_client};
 use crate::{
     files::AccountId,
     history::Transcript,
@@ -116,9 +116,7 @@ impl<D: Dialer, A: Send + Sync + 'static> Endpoint<D, A> {
     where
         P: SseParser,
         F: Fn(u16, &str) -> (Class, String, Option<Refusal>) + Send + 'static,
-        Fut: Future<Output = Result<Request, (String, Class, Option<Refusal>)>>
-            + Send
-            + 'static,
+        Fut: Future<Output = Prepared> + Send + 'static,
     {
         let account = self.account.clone();
         let (http, refusal, limits) =

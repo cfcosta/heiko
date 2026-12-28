@@ -5,16 +5,17 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{
-    FutureExt,
-    StreamExt,
-    stream::{self, BoxStream},
-};
+use futures_util::{FutureExt, StreamExt, stream};
 
-use super::{SseParser, SseTurn};
+use super::{
+    Prepared,
+    SseParser,
+    SseTurn,
+    rejection::{Failure, post_delivery},
+};
 use crate::{
     event::AssistantEvent,
-    http::{self, Dialer, Request},
+    http::{self, Dialer},
     llm::EventStream,
     refusal::Refusal,
     retry::{
@@ -48,6 +49,120 @@ where
     P: SseParser,
     F: Fn(u16, &str) -> (Class, String, Option<Refusal>),
 {
+    /// Start only on demand. Admission precedes credentials and the body
+    /// limit applies before dispatch. Every failure settles the same attempt.
+    async fn open<D: Dialer<Stream = S>, Fut: Future<Output = Prepared>>(
+        &mut self,
+        client: http::Client<D>,
+        name: &'static str,
+        prepare: impl FnOnce() -> Fut,
+    ) -> Result<(), Box<Failure>> {
+        let budget = &self.activity.budget;
+        let local = |error: std::io::Error| {
+            Failure::fatal(error.to_string(), Delivery::Rejected)
+        };
+        let lease = client.admit(budget).await.map_err(local)?;
+        let request = budget
+            .until_deadline(async { prepare().await })
+            .await
+            .map_err(local)?
+            .map_err(Failure::from)?;
+        let mut stream = match client.submit(request, lease, budget).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                let message = format!("{name} request failed: {error}");
+                if budget
+                    .current(|attempt| attempt.delivery == Delivery::Dispatched)
+                {
+                    return Err(
+                        Failure::fatal(message, Delivery::Ambiguous).into()
+                    );
+                }
+                let class = if budget.expired() {
+                    Class::Fatal
+                } else {
+                    crate::retry::connect_recovery(error.kind()).class()
+                };
+                return Err(Failure::from((message, class, None)).into());
+            }
+        };
+        let status = stream.status;
+        budget.current(|attempt| {
+            attempt.request_id = stream.request_id().map(str::to_owned);
+            attempt.status = Some(status);
+            attempt.http_version = Some(stream.version);
+            attempt.hint(
+                stream
+                    .headers
+                    .iter()
+                    .filter_map(|(key, value)| parse_retry_after(key, value))
+                    .max(),
+            );
+        });
+        let mime = stream
+            .header("content-type")
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !stream.is_success() {
+            let json = mime.eq_ignore_ascii_case("application/json")
+                || mime.to_ascii_lowercase().ends_with("+json");
+            let unavailable = |error: &str| {
+                Failure::fatal(
+                    format!(
+                        "{name} HTTP {status} error body unavailable: {error}"
+                    ),
+                    post_delivery(status),
+                )
+            };
+            let body = budget
+                .until_deadline(
+                    stream.read_limited(64 * 1024, Duration::from_secs(15)),
+                )
+                .await
+                .flatten()
+                .map_err(|e| unavailable(&e.to_string()))?;
+            self.activity.received(body.len());
+            let text = std::str::from_utf8(&body)
+                .map_err(|_| unavailable("invalid UTF-8"))?;
+            return Err(self
+                .turn
+                .post_error(status, stream.request_id(), text, json)
+                .into());
+        }
+        if !mime.eq_ignore_ascii_case("text/event-stream") {
+            return Err(Failure::fatal(
+                format!("{name} did not return text/event-stream"),
+                Delivery::Ambiguous,
+            )
+            .into());
+        }
+        self.streaming = Some(stream);
+        Ok(())
+    }
+
+    fn fail(&mut self, failure: Failure) -> Vec<AssistantEvent> {
+        if failure.delivery == Delivery::Accepted {
+            self.activity.acknowledge();
+        }
+        self.activity.finish_with(|attempt| {
+            if let Some(refusal) = &failure.refusal {
+                attempt.refusal(refusal);
+            }
+            match failure.delivery {
+                Delivery::Rejected => AttemptOutcome::Rejected(failure.class),
+                _ => AttemptOutcome::Interrupted,
+            }
+        });
+        let (events, refusal) = self.turn.failed(failure);
+        if refusal.is_some() {
+            *self.refusal.lock().expect("not poisoned") = refusal;
+        }
+        events
+    }
+
     /// Capture the outcome at decode time. An unread terminal in a
     /// complete body still belongs to the attempt that received it.
     fn decoded(&mut self, event: &AssistantEvent) -> bool {
@@ -159,7 +274,7 @@ where
     }
 }
 
-/// Async transport adapter that drives [`SseTurn`] over `http::open`.
+/// Drive [`SseTurn`] over a single unpooled HTTP connection.
 ///
 /// Clears `last_refusal` at the start of every turn, records any refusal from
 /// `prepare` or a non-2xx HTTP response, and polls for data on demand.
@@ -175,10 +290,7 @@ where
     P: SseParser,
     F: Fn(u16, &str) -> (Class, String, Option<Refusal>) + Send + 'static,
     Prep: FnOnce() -> PrepFut + Send + 'static,
-    PrepFut: std::future::Future<
-            Output = Result<Request, (String, Class, Option<Refusal>)>,
-        > + Send
-        + 'static,
+    PrepFut: Future<Output = Prepared> + Send + 'static,
 {
     let client = http::Client::new(
         dialer,
@@ -204,196 +316,49 @@ where
     P: SseParser,
     F: Fn(u16, &str) -> (Class, String, Option<Refusal>) + Send + 'static,
     Prep: FnOnce() -> PrepFut + Send + 'static,
-    PrepFut: std::future::Future<
-            Output = Result<Request, (String, Class, Option<Refusal>)>,
-        > + Send
-        + 'static,
+    PrepFut: Future<Output = Prepared> + Send + 'static,
 {
-    let deadline =
-        turn.reservation
-            .as_ref()
-            .and_then(|reservation| match reservation {
-                Reservation::Fallback(activity) => activity.budget.deadline(),
-                Reservation::Pending(budget) => budget.deadline(),
-            });
+    let (budget, reserved) = match turn.reservation.take() {
+        Some(Reservation::Fallback(activity)) => {
+            (activity.budget.clone(), Some(activity))
+        }
+        Some(Reservation::Pending(budget)) => (budget, None),
+        None => Default::default(),
+    };
+    let deadline = budget.deadline();
     let fut = async move {
-        let claimed = match turn.reservation.take() {
-            Some(Reservation::Fallback(activity)) => Ok(activity),
-            Some(Reservation::Pending(budget)) => Activity::claim(
+        let activity = match reserved {
+            Some(activity) => activity,
+            None => match Activity::claim(
                 budget,
                 TransportKind::Http,
                 client.retry_quota(),
-            ),
-            None => Activity::claim(
-                Default::default(),
-                TransportKind::Http,
-                client.retry_quota(),
-            ),
-        };
-        let mut activity = match claimed {
-            Ok(activity) => activity,
-            Err(reason) => {
-                let (events, _) = turn.fail_before_open(
-                    reason.to_owned(),
-                    Class::Fatal,
-                    None,
-                );
-                return stream::iter([events]).boxed();
-            }
-        };
-        let budget = activity.budget.clone();
-        *last_refusal.lock().expect("not poisoned") = None;
-
-        let prepared = match client.admit(&budget).await {
-            Ok(lease) => {
-                match budget.until_deadline(async { prepare().await }).await {
-                    Ok(result) => result.map(|req| (req, lease)),
-                    Err(err) => Err((err.to_string(), Class::Fatal, None)),
-                }
-            }
-            Err(err) => Err((err.to_string(), Class::Fatal, None)),
-        };
-        let (req, lease) = match prepared {
-            Ok(admitted) => admitted,
-            Err((message, class, refusal)) => {
-                activity.finish_with(|attempt| {
-                    if let Some(refusal) = &refusal {
-                        attempt.refusal(refusal);
-                    }
-                    AttemptOutcome::Rejected(class)
-                });
-                let (events, refusal) =
-                    turn.fail_before_open(message, class, refusal);
-                if let Some(r) = refusal {
-                    *last_refusal.lock().expect("not poisoned") = Some(r);
-                }
-                return stream::iter([events]).boxed();
-            }
-        };
-
-        let mut streaming = match client.submit(req, lease, &budget).await {
-            Ok(streaming) => streaming,
-            Err(error) => {
-                let mut class = Class::Fatal;
-                activity.finish_with(|attempt| {
-                    if attempt.delivery == Delivery::Dispatched {
-                        return AttemptOutcome::Interrupted;
-                    }
-                    if !budget.expired() {
-                        class = crate::retry::connect_recovery(error.kind())
-                            .class();
-                    }
-                    AttemptOutcome::Rejected(class)
-                });
-                let (events, _) = turn.fail_before_open(
-                    format!("{provider_name} request failed: {error}"),
-                    class,
-                    None,
-                );
-                return stream::iter([events]).boxed();
-            }
-        };
-
-        budget.current(|attempt| {
-            attempt.request_id = streaming.request_id().map(str::to_owned);
-            attempt.status = Some(streaming.status);
-            attempt.http_version = Some(streaming.version);
-            attempt.hint(
-                streaming
-                    .headers
-                    .iter()
-                    .filter_map(|(name, value)| parse_retry_after(name, value))
-                    .max(),
-            );
-        });
-
-        if !streaming.is_success() {
-            let status = streaming.status;
-            let request_id = streaming.request_id().map(str::to_owned);
-            let body = budget
-                .until_deadline(
-                    streaming.read_limited(64 * 1024, Duration::from_secs(15)),
-                )
-                .await
-                .flatten()
-                .and_then(|bytes| {
-                    activity.received(bytes.len());
-                    String::from_utf8(bytes).map_err(|_| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "invalid UTF-8",
-                        )
-                    })
-                });
-            let (events, refusal, delivery) = match body {
-                Ok(body) => {
-                    let json =
-                        streaming.header("content-type").is_some_and(|mime| {
-                            let kind = mime
-                                .split(';')
-                                .next()
-                                .unwrap_or("")
-                                .trim()
-                                .to_ascii_lowercase();
-                            kind == "application/json"
-                                || kind.ends_with("+json")
-                        });
-                    turn.post_error(status, request_id, &body, json)
-                }
-                Err(err) => {
-                    let (events,refusal) = turn.fail_before_open(
-                        format!("{provider_name} HTTP {status} error body unavailable: {err}"),
+            ) {
+                Ok(activity) => activity,
+                Err(reason) => {
+                    let (events, _) = turn.fail_before_open(
+                        reason.to_owned(),
                         Class::Fatal,
                         None,
                     );
-                    (events, refusal, super::rejection::post_delivery(status))
+                    return stream::iter([events]).boxed();
                 }
-            };
-            if delivery == Delivery::Accepted {
-                activity.acknowledge();
-            }
-            activity.finish_with(|attempt| {
-                if let Some(refusal) = &refusal {
-                    attempt.refusal(refusal);
-                }
-                match (delivery, events.last()) {
-                    (
-                        Delivery::Rejected,
-                        Some(AssistantEvent::Error { class, .. }),
-                    ) => AttemptOutcome::Rejected(*class),
-                    _ => AttemptOutcome::Interrupted,
-                }
-            });
-            if let Some(r) = refusal {
-                *last_refusal.lock().expect("not poisoned") = Some(r);
-            }
-            return stream::iter([events]).boxed();
-        }
-
-        if !streaming.header("content-type").is_some_and(|value| {
-            value.split(';').next().is_some_and(|mime| {
-                mime.trim().eq_ignore_ascii_case("text/event-stream")
-            })
-        }) {
-            activity.finish(AttemptOutcome::Interrupted);
-            let (events, _) = turn.fail_before_open(
-                format!("{provider_name} did not return text/event-stream"),
-                Class::Fatal,
-                None,
-            );
-            return stream::iter([events]).boxed();
-        }
-
-        let reader = Reader {
-            streaming: Some(streaming),
+            },
+        };
+        *last_refusal.lock().expect("not poisoned") = None;
+        let mut reader = Reader {
+            streaming: None,
             remaining: turn.limits.first_event_timeout,
             turn,
             first: true,
             activity,
             refusal: last_refusal,
         };
-        let s = stream::unfold(reader, Reader::next);
-        Box::pin(s) as BoxStream<'static, Vec<AssistantEvent>>
+        if let Err(failure) = reader.open(client, provider_name, prepare).await
+        {
+            return stream::iter([reader.fail(*failure)]).boxed();
+        }
+        stream::unfold(reader, Reader::next).boxed()
     };
 
     let batches = fut.flatten_stream();
