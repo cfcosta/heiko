@@ -9,7 +9,7 @@ local has_text, require_client_root = ui.has_text, ui.assert_default_root
 local SECRET_CANARY = "SECRET_AGENT_KEY_MUST_NOT_LEAK_360"
 local empty = json.decode("[]")
 
-local function agent_entry(name, purpose, status, chat, used_today, cap_today)
+local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 	return {
 		id = fixtures.actor(name),
 		name = name,
@@ -24,7 +24,8 @@ local function agent_entry(name, purpose, status, chat, used_today, cap_today)
 		},
 		versions = empty,
 		used_today = used_today,
-		cap_today = cap_today,
+		grant = { since = 86400, tokens = 0 },
+		daily_cap = daily_cap,
 		queued = 2,
 		last = { at = 1700000000, line = "Checked " .. name },
 		model = "gpt-6-luna",
@@ -133,7 +134,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local allow_events = app:take_events()
 			t.equal(#allow_events, 1)
 			t.equal(allow_events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(allow_events[1].PluginAct.action, { act = "allow_more", agent = fixtures.actor("triage-bot-beta") })
+			t.equal(
+				allow_events[1].PluginAct.action,
+				{
+					act = "allow_more",
+					agent = fixtures.actor("triage-bot-beta"),
+					expected = { daily_cap = 1000000, grant = { since = 86400, tokens = 0 } },
+				}
+			)
 
 			-- The row's Open button (named "Open <agent>") for the 2nd similarly named agent -> navigates to its exact run.
 			local open_btn = find_row_button(app, "triage-bot-beta", "Open triage-bot-beta", min_x)
@@ -176,7 +184,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#writes, 1)
 			t.equal(
 				writes[1].action,
-				{ act = "configure", agent = fixtures.actor("triage-bot-beta"), change = { field = "effort", value = "high" } }
+				{
+					act = "configure",
+					agent = fixtures.actor("triage-bot-beta"),
+					change = { field = "effort", value = "high" },
+				}
 			)
 		end
 	)

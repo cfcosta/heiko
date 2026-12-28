@@ -91,6 +91,7 @@ impl WeakAgents {
 
 #[derive(Clone)]
 struct Usage {
+    since: i64,
     measured: i64,
     count: Result<u64, String>,
 }
@@ -401,16 +402,18 @@ impl Agents {
                 .reconcile(self, name, resources, Self::run_watch);
         changed |= self.dispatch_work(name, now).await?;
         let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
-        let old = self.usage(name);
+        let since = clock::midnight(self.0.clock.as_ref(), now);
+        let old = self.usage(name, since);
         if queued
             || old.as_ref().is_none_or(|usage| {
                 now.saturating_sub(usage.measured) >= USE_FOR
             })
         {
-            let count = self.count_used(name, now).await;
-            changed |= old.as_ref().map(|usage| &usage.count) != Some(&count);
+            let sample = self.measure_usage(name, now, since).await;
+            changed |=
+                old.as_ref().map(|usage| &usage.count) != Some(&sample.count);
             if queued {
-                changed |= self.deliver(name, now, count.ok()).await?;
+                changed |= self.deliver(name, sample).await?;
             }
         }
         Ok(changed)
@@ -564,24 +567,32 @@ impl Agents {
         poll::items(found)
     }
 
-    fn usage(&self, id: AgentId) -> Option<Usage> {
-        self.0.used.lock().expect("not poisoned").get(&id).cloned()
+    fn usage(&self, id: AgentId, since: i64) -> Option<Usage> {
+        self.0
+            .used
+            .lock()
+            .expect("not poisoned")
+            .get(&id)
+            .filter(|usage| usage.since == since)
+            .cloned()
     }
 
     /// Cached totals are for display. Dispatch needs a fresh count.
-    async fn count_used(&self, id: AgentId, now: i64) -> Result<u64, String> {
-        let since = clock::midnight(self.0.clock.as_ref(), now);
+    async fn measure_usage(&self, id: AgentId, now: i64, since: i64) -> Usage {
         let count = self.0.env.used_since(id, since).await.map_err(|error| {
             format!("Cannot read today's token use: {error:#}")
         });
-        self.0.used.lock().expect("not poisoned").insert(
-            id,
-            Usage {
-                measured: now,
-                count: count.clone(),
-            },
-        );
-        count
+        let sample = Usage {
+            since,
+            measured: now,
+            count,
+        };
+        self.0
+            .used
+            .lock()
+            .expect("not poisoned")
+            .insert(id, sample.clone());
+        sample
     }
 
     /// `events` as `agent`'s message holds them: the data of each too
@@ -677,15 +688,18 @@ impl Agents {
     async fn deliver(
         &self,
         agent: AgentId,
-        now: i64,
-        used: Option<u64>,
+        sample: Usage,
     ) -> anyhow::Result<bool> {
+        let Usage {
+            since,
+            measured: now,
+            count,
+        } = sample;
         let Some(conversations) = self.0.env.conversations() else {
             return Ok(false);
         };
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
-        let day = clock::day(self.0.clock.as_ref(), now);
         let (ready, can_start) = self
             .0
             .store
@@ -694,8 +708,8 @@ impl Agents {
                     .chat
                     .as_deref()
                     .is_some_and(|run| conversations.running(run));
-                let cap = kept.cap(&day, settings.daily_cap);
-                let can_start = used.is_some_and(|used| {
+                let cap = kept.allowance(since, settings.daily_cap).limit();
+                let can_start = count.is_ok_and(|used| {
                     kept.status(running, used, cap) == Status::Waiting
                 });
                 (kept.ready(now, settings.window_secs), can_start)
@@ -786,7 +800,7 @@ impl Agents {
     /// The agents as every interface shows them.
     pub async fn overview(&self) -> Overview {
         let now = self.0.clock.now();
-        let day = clock::day(self.0.clock.as_ref(), now);
+        let since = clock::midnight(self.0.clock.as_ref(), now);
         let conversations = self.0.env.conversations();
         let open = self.0.streams.open();
         let watching = self.0.resources.open();
@@ -813,17 +827,18 @@ impl Agents {
                     Vec::new()
                 },
             );
-            let (used, usage_error) = match self.usage(name).map(|u| u.count) {
-                None => (0, None),
-                Some(Ok(used)) => (used, None),
-                Some(Err(error)) => (0, Some(error)),
-            };
+            let (used, usage_error) =
+                match self.usage(name, since).map(|u| u.count) {
+                    None => (0, None),
+                    Some(Ok(used)) => (used, None),
+                    Some(Err(error)) => (0, Some(error)),
+                };
             let running = conversations.as_ref().is_some_and(|conversations| {
                 kept.chat
                     .as_deref()
                     .is_some_and(|chat| conversations.running(chat))
             });
-            let cap = kept.cap(&day, settings.daily_cap);
+            let allowance = kept.allowance(since, settings.daily_cap);
             let error = inbox_error
                 .or(usage_error)
                 .or_else(|| read.error().map(str::to_owned));
@@ -832,7 +847,7 @@ impl Agents {
                     error,
                     paused: kept.paused(),
                 },
-                None => kept.status(running, used, cap),
+                None => kept.status(running, used, allowance.limit()),
             };
             let triggers = read
                 .live()
@@ -899,7 +914,7 @@ impl Agents {
                 triggers,
                 versions: read.versions.clone(),
                 used_today: used,
-                cap_today: cap,
+                grant: allowance.grant,
                 queued: kept.queued(),
                 last: kept.last.clone(),
                 settings: Settings {
@@ -964,14 +979,18 @@ impl Agents {
                 let version = self.0.registry.install(agent, files).await?;
                 return Ok(Some(serde_json::to_value(version)?));
             }
-            Act::AllowMore { agent } => {
-                let day = clock::day(self.0.clock.as_ref(), now);
-                let settings =
-                    self.0.roster.settings(agent).context("unknown agent")?;
+            Act::AllowMore { agent, expected } => {
                 self.0
                     .store
-                    .update(agent, |kept| {
-                        kept.allow_more(day, settings.daily_cap)
+                    .transact(agent, |kept| {
+                        let clock = self.0.clock.as_ref();
+                        let since = clock::midnight(clock, clock.now());
+                        let settings = self
+                            .0
+                            .roster
+                            .settings(agent)
+                            .context("unknown agent")?;
+                        kept.allow_more(since, settings.daily_cap, expected)
                     })
                     .await?;
             }

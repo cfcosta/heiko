@@ -19,7 +19,10 @@ pub fn stub_agent(name: &str) -> Agent {
         triggers: Vec::new(),
         versions: Vec::new(),
         used_today: 0,
-        cap_today: 1_000_000,
+        grant: heiko_agents::DailyGrant {
+            since: 0,
+            tokens: 0,
+        },
         queued: 0,
         last: None,
         settings: heiko_agents::Settings {

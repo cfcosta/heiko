@@ -225,13 +225,13 @@ local function render_inspector(
 			{ text = "caption", tone = allowance_tone }
 		),
 	}
-	if data.status == "at_cap" then
+	if data.allowance.extend then
 		table.insert(
 			today_items,
 			ui.style(
 				ui.button(
 					"Allow as much again today",
-					{ kind = "agents_allow_more", agent = data.agent },
+					{ kind = "agents_allow_more", agent = data.agent, expected = data.allowance.extend },
 					"agent-panel-allow-more-" .. data.agent
 				),
 				{ tone = "info" }

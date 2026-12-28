@@ -3,6 +3,7 @@
 
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_clock::{Interval, ScheduleCadence};
+pub use heiko_ui_client::bridge::state::agents::{Allowance, DailyGrant};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, Notice, Scheduled};
@@ -192,9 +193,8 @@ pub struct Agent {
     pub versions: Vec<Version>,
     /// The tokens it used today: input, output and cached together.
     pub used_today: u64,
-    /// The tokens it may use today: its cap, and what the person allowed
-    /// on top of it.
-    pub cap_today: u64,
+    /// The increase allowed on top of the daily cap, since local midnight.
+    pub grant: DailyGrant,
     /// Events waiting for its next turn.
     pub queued: usize,
     #[serde(default)]
@@ -340,6 +340,19 @@ impl Status {
 }
 
 impl Agent {
+    pub fn allowance(&self) -> Allowance {
+        Allowance {
+            daily_cap: self.settings.daily_cap,
+            grant: self.grant,
+        }
+    }
+
+    pub fn extension(&self) -> Option<Allowance> {
+        let allowance = self.allowance();
+        (self.status == Status::AtCap && allowance.increased().is_some())
+            .then_some(allowance)
+    }
+
     /// Whether it waits on the person: it spent its day, nothing loads
     /// to wake it, or it left them a note or a question.
     pub fn needs_you(&self) -> bool {
@@ -366,10 +379,11 @@ impl Agent {
 
     /// The share of today's cap it used, from 0 to 1.
     pub fn used_share(&self) -> f32 {
-        if self.cap_today == 0 {
+        let cap = self.allowance().limit();
+        if cap == 0 {
             return 1.0;
         }
-        (self.used_today as f64 / self.cap_today as f64).min(1.0) as f32
+        (self.used_today as f64 / cap as f64).min(1.0) as f32
     }
 
     /// Its command triggers: `/command`, with the hint after it.

@@ -872,7 +872,10 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             }],
             versions: Vec::new(),
             used_today: 42_000,
-            cap_today: 1_000_000,
+            grant: heiko_agents::DailyGrant {
+                since: 0,
+                tokens: 0,
+            },
             queued: 0,
             last: None,
             settings: heiko_agents::Settings {

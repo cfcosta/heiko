@@ -344,6 +344,14 @@ impl Fixture {
         block_on_io(self.agents.overview()).agents[0].clone()
     }
 
+    fn allow_more(&self) -> Act {
+        let agent = self.agent();
+        Act::AllowMore {
+            agent: agent.id,
+            expected: agent.allowance(),
+        }
+    }
+
     fn id(&self) -> heiko_agents::AgentId {
         self.agents.identity("greet").unwrap().id
     }
@@ -623,12 +631,12 @@ fn at_its_cap_it_waits_until_the_person_allows_more() {
     let agent = f.agent();
     assert_eq!(agent.status, Status::AtCap);
     assert_eq!(agent.used_today, 1_250_000);
-    assert_eq!(agent.cap_today, 1_000_000);
+    assert_eq!(agent.allowance().limit(), 1_000_000);
     assert_eq!(agent.queued, 1, "events keep waiting");
 
-    block_on_io(f.agents.act(Act::AllowMore { agent: f.id() })).unwrap();
+    block_on_io(f.agents.act(f.allow_more())).unwrap();
     // As much again as its cap.
-    assert_eq!(f.agent().cap_today, 2_000_000);
+    assert_eq!(f.agent().allowance().limit(), 2_000_000);
     f.tick();
     assert_eq!(f.turns().len(), 1);
 
@@ -637,7 +645,7 @@ fn at_its_cap_it_waits_until_the_person_allows_more() {
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.used_today, 0);
-    assert_eq!(agent.cap_today, 1_000_000);
+    assert_eq!(agent.allowance().limit(), 1_000_000);
 }
 
 #[test]
@@ -1856,10 +1864,8 @@ impl AgentsLifecycleMachine {
 
     #[rule]
     fn allow_more(&mut self, _tc: hegel::TestCase) {
-        block_on_io(self.fixture.agents.act(Act::AllowMore {
-            agent: self.fixture.id(),
-        }))
-        .unwrap();
+        block_on_io(self.fixture.agents.act(self.fixture.allow_more()))
+            .unwrap();
         self.cap_today += self.daily_cap;
     }
 
@@ -2155,8 +2161,9 @@ fn concurrent_agent_edits_preserve_a_daily_grant_and_survive_restart() {
     let f = Fixture::new();
     let agent = f.id();
     let edit = |change| f.agents.act(Act::Configure { agent, change });
+    let grant = f.allow_more();
     block_on_io(async {
-        f.agents.act(Act::AllowMore { agent }).await.unwrap();
+        f.agents.act(grant).await.unwrap();
         tokio::try_join!(
             edit(Setting::Effort(ReasoningEffort::High)),
             edit(Setting::DailyCap(250_000)),
@@ -2172,14 +2179,15 @@ fn concurrent_agent_edits_preserve_a_daily_grant_and_survive_restart() {
     assert_eq!(settings.model, None);
     let overview = block_on_io(next.overview());
     let saved = overview.agent("greet").unwrap();
-    assert_eq!(saved.cap_today, 1_250_000);
+    assert_eq!(saved.allowance().limit(), 1_250_000);
     assert_eq!(saved.settings.window_secs, 60);
     f.clock.advance(86_400);
     assert_eq!(
         block_on_io(next.overview())
             .agent("greet")
             .unwrap()
-            .cap_today,
+            .allowance()
+            .limit(),
         250_000
     );
 }
@@ -2217,4 +2225,73 @@ fn handoff_tools_address_the_peer_and_report_a_missing_tracker() {
     );
     assert_eq!(pending["status"]["at"], MONDAY_EIGHT + 30);
     assert!(f.turns().is_empty());
+}
+
+#[test]
+fn replaying_an_allowance_grant_never_increases_the_limit_twice() {
+    let f = Fixture::new();
+    let grant = f.allow_more();
+    block_on_io(async {
+        let (a, b) = tokio::join!(
+            f.agents.act(grant.clone()),
+            f.agents.act(grant.clone())
+        );
+        assert_ne!(a.is_ok(), b.is_ok());
+    });
+    let restarted = f.restarted();
+    assert!(block_on_io(restarted.act(grant)).is_err());
+    assert_eq!(
+        block_on_io(f.restarted().overview()).agents[0]
+            .allowance()
+            .limit(),
+        2_000_000
+    );
+}
+
+#[test]
+fn an_approval_expires_at_midnight_or_on_a_change_of_budget() {
+    let f = Fixture::with(COMMAND_ONLY);
+    let grant = f.allow_more();
+    f.clock.advance(86_400);
+    assert!(block_on_io(f.agents.act(grant)).is_err());
+    let fresh = f.allow_more();
+    f.configure(Settings {
+        daily_cap: 2_000_000,
+        ..Settings::default()
+    });
+    assert!(block_on_io(f.agents.act(fresh)).is_err());
+    assert_eq!(f.agent().grant.tokens, 0);
+    block_on_io(f.agents.act(f.allow_more())).unwrap();
+    assert_eq!(f.agent().allowance().limit(), 4_000_000);
+}
+
+#[test]
+fn extending_a_zero_or_overflowing_allowance_cannot_create_a_grant() {
+    let f = Fixture::new();
+    for daily_cap in [0, u64::MAX] {
+        f.configure(Settings {
+            daily_cap,
+            ..Settings::default()
+        });
+        assert!(block_on_io(f.agents.act(f.allow_more())).is_err());
+        assert_eq!(f.agent().grant.tokens, 0);
+    }
+}
+
+#[test]
+fn rollover_expires_a_usage_sample_even_if_it_is_one_second_old() {
+    let f = Fixture::with(COMMAND_ONLY);
+    let midnight = MONDAY_EIGHT + 16 * 3600;
+    f.host
+        .charges
+        .lock()
+        .unwrap()
+        .push((midnight - 2, 1_000_000));
+    f.clock.set(midnight - 1);
+    f.tick();
+    assert_eq!(f.agent().status, Status::AtCap);
+    f.clock.advance(1);
+    assert_eq!(f.agent().used_today, 0);
+    f.tick();
+    assert_eq!(f.agent().status, Status::Waiting);
 }

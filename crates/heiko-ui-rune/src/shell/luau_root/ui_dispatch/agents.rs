@@ -13,14 +13,7 @@ use heiko_ui_client::bridge::state::agents::{
     WakePlacement,
 };
 use heiko_ui_plugin::{
-    agents::{
-        Agent,
-        AgentId,
-        NAME as AGENTS_PLUGIN,
-        NoticeKind,
-        ScheduleId,
-        Status as AgentStatus,
-    },
+    agents::{Agent, AgentId, NAME as AGENTS_PLUGIN, NoticeKind, ScheduleId},
     client_surface::{OperationId, PluginActionFinished},
 };
 use serde_json::json;
@@ -73,18 +66,17 @@ pub(super) fn apply(
                 cx.nav_plugin(AGENTS_PLUGIN, AGENTS_NEW_PAGE, BTreeMap::new());
             }
         }
-        C::AgentsAllowMore { agent } => {
+        C::AgentsAllowMore { agent, expected } => {
             if state.with_workspace(|ws| {
                 overview_agent(ws, agent)
                     .or_else(|| panel_agent(ws, agent))
-                    .is_some_and(|live| {
-                        matches!(live.status, AgentStatus::AtCap)
-                    })
+                    .and_then(Agent::extension)
+                    == Some(expected)
             }) {
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": "allow_more", "agent": agent }),
+                    json!({ "act": "allow_more", "agent": agent, "expected": expected }),
                 );
             }
         }

@@ -20,6 +20,8 @@ pub use heiko_ui_plugin::{
     agents::{
         Agent,
         AgentId,
+        Allowance,
+        DailyGrant,
         Last,
         MAX_TEXT,
         NAME,
@@ -187,6 +189,7 @@ pub enum Act {
     /// Lets `agent` use as much again as its cap today.
     AllowMore {
         agent: AgentId,
+        expected: Allowance,
     },
     /// Stops starting turns for `agent`; its events queue.
     Pause {
@@ -246,7 +249,7 @@ impl Act {
             | Self::Configure { agent, .. }
             | Self::Rename { agent, .. }
             | Self::Install { agent, .. }
-            | Self::AllowMore { agent }
+            | Self::AllowMore { agent, .. }
             | Self::Pause { agent }
             | Self::Resume { agent }
             | Self::SetSecret { agent, .. }

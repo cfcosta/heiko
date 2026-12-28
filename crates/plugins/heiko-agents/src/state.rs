@@ -45,7 +45,7 @@ pub struct Kept {
     /// When each trigger last fired, by trigger.
     pub fired: BTreeMap<String, i64>,
     pub(crate) delivery: Delivery,
-    pub(crate) allowance: Option<Allowance>,
+    grant: Option<crate::DailyGrant>,
     pub last: Option<Last>,
     /// Each poll's keys and when it polls next, by trigger.
     pub polls: BTreeMap<String, crate::poll::Polled>,
@@ -65,13 +65,6 @@ pub struct Kept {
     /// The id of the chat it talks in, once its first turn made it: each
     /// turn after goes there while it takes messages.
     pub chat: Option<String>,
-}
-
-/// Day and grant are written as one fact and never come from preferences.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Allowance {
-    day: String,
-    tokens: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,21 +88,34 @@ impl Kept {
         }
     }
 
-    fn extra(&self, day: &str) -> u64 {
-        self.allowance
-            .as_ref()
-            .filter(|grant| grant.day == day)
-            .map_or(0, |grant| grant.tokens)
+    pub(crate) fn allowance(
+        &self,
+        since: i64,
+        daily_cap: u64,
+    ) -> crate::Allowance {
+        let grant = self
+            .grant
+            .filter(|grant| grant.since == since)
+            .unwrap_or(crate::DailyGrant { since, tokens: 0 });
+        crate::Allowance { daily_cap, grant }
     }
-    pub(crate) fn cap(&self, day: &str, base: u64) -> u64 {
-        base.saturating_add(self.extra(day))
+
+    pub(crate) fn allow_more(
+        &mut self,
+        since: i64,
+        daily_cap: u64,
+        expected: crate::Allowance,
+    ) -> anyhow::Result<()> {
+        let current = self.allowance(since, daily_cap);
+        anyhow::ensure!(current == expected, "the daily allowance changed");
+        self.grant = Some(
+            current
+                .increased()
+                .context("cannot extend this allowance")?,
+        );
+        Ok(())
     }
-    pub(crate) fn allow_more(&mut self, day: String, amount: u64) {
-        self.allowance = Some(Allowance {
-            tokens: self.extra(&day).saturating_add(amount),
-            day,
-        });
-    }
+
     pub(crate) fn status(
         &self,
         running: bool,

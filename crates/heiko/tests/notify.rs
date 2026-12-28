@@ -71,7 +71,10 @@ fn agent_with(
             triggers: Vec::new(),
             versions: Vec::new(),
             used_today: 1_000_000,
-            cap_today: 1_000_000,
+            grant: heiko_agents::DailyGrant {
+                since: 0,
+                tokens: 0,
+            },
             queued: 0,
             last: None,
             settings: heiko_agents::Settings {

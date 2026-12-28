@@ -17,8 +17,42 @@ pub enum DeliveryControl {
     Resume,
 }
 
+/// Extra tokens explicitly granted for one usage interval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DailyGrant {
+    pub since: i64,
+    pub tokens: u64,
+}
+
+/// The allowance the person saw. Only a matching grant and base can
+/// authorize one further increase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Allowance {
+    pub daily_cap: u64,
+    pub grant: DailyGrant,
+}
+
+impl Allowance {
+    pub fn limit(self) -> u64 {
+        self.daily_cap.saturating_add(self.grant.tokens)
+    }
+
+    pub fn increased(self) -> Option<DailyGrant> {
+        let tokens = self.limit();
+        tokens.checked_add(self.daily_cap)?;
+        (self.daily_cap > 0).then_some(DailyGrant {
+            tokens,
+            ..self.grant
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AllowanceMeter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extend: Option<Allowance>,
     pub percent: String,
     pub lit: u32,
     pub total: u32,

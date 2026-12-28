@@ -21,7 +21,7 @@ local function long_event_message()
 		.. payload
 end
 
-local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
+local function agent_entry(name, chat, status, used_today, daily_cap, sandbox)
 	return {
 		id = fixtures.actor(name),
 		name = name,
@@ -58,7 +58,8 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 			},
 		},
 		used_today = used_today,
-		cap_today = cap_today,
+		grant = { since = 86400, tokens = 0 },
+		daily_cap = daily_cap,
 		queued = 2,
 		model = "gpt-6-luna",
 		effort = "low",
@@ -138,7 +139,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false, "private diagnostic canary must not leak")
 			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret canary must not leak")
 
-			local function expect_action(label, act)
+			local function expect_action(label, act, expected)
 				local button = assert(find_button(app, label), "missing " .. label)
 				app:scroll_into_view(button.id)
 				app:assert_hittable(button.id)
@@ -146,7 +147,10 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				local events = app:take_events()
 				t.equal(#events, 1)
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
-				t.equal(events[1].PluginAct.action, { act = act, agent = fixtures.actor("pr-triage") })
+				t.equal(
+					events[1].PluginAct.action,
+					{ act = act, agent = fixtures.actor("pr-triage"), expected = expected }
+				)
 			end
 
 			local function update(status, used)
@@ -175,7 +179,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, "Live version newest", nil), true)
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false)
 			t.equal(has_text(app, SECRET_CANARY, nil), false)
-			expect_action("Allow as much again today", "allow_more")
+			expect_action(
+				"Allow as much again today",
+				"allow_more",
+				{ daily_cap = 1000000, grant = { since = 86400, tokens = 0 } }
+			)
 		end
 	)
 end

@@ -138,6 +138,7 @@ fn allowance_meter(agent: &Agent) -> AllowanceMeter {
         percent: format!("{:.0}%", share * 100.0),
         lit: if share > 0.0 { lit.max(1) } else { 0 },
         total: ALLOWANCE_BARS,
+        extend: agent.extension(),
     }
 }
 

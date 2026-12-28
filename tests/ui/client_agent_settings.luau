@@ -45,7 +45,7 @@ local function make_catalog(models, default_model, global_settings, person)
 				triggers = empty,
 				versions = empty,
 				used_today = 0,
-				cap_today = person.daily_cap,
+				grant = { since = 86400, tokens = 0 },
 				queued = 0,
 				model = person.model,
 				effort = person.effort,

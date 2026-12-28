@@ -1974,7 +1974,7 @@ mod tests {
                 serde_json::from_value(serde_json::json!({"agents":[{
                     "name":"triage","id":owner,"status":{"state":"waiting"},
                     "purpose":"Review failures","versions":[],"triggers":[],
-                    "used_today":0,"cap_today":1000,"queued":0,"notices":inbox
+                    "used_today":0,"daily_cap":1000,"grant":{"since":0,"tokens":0},"queued":0,"notices":inbox
                 }]}))
                 .unwrap();
             catalog.plugin_data.insert(

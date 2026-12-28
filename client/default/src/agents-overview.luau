@@ -51,13 +51,13 @@ end
 
 local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
-	if row.status == "at_cap" then
+	if row.allowance.extend then
 		table.insert(
 			actions,
 			ui.style(
 				ui.button(
 					"Allow as much again today",
-					{ kind = "agents_allow_more", agent = row.id },
+					{ kind = "agents_allow_more", agent = row.id, expected = row.allowance.extend },
 					"agent-allow-" .. row.id
 				),
 				{ variant = "primary" }

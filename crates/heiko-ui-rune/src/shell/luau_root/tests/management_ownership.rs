@@ -211,7 +211,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
         PluginValue::from_json(json!({ "agents": [{
             "id": agent, "name": "beta", "purpose": "review",
             "status": {"state":"broken", "paused":true, "error":"meter offline"},
-            "triggers": [], "versions": [], "used_today":0, "cap_today":10, "queued":0
+            "triggers": [], "versions": [], "used_today":0, "daily_cap":10,"grant":{"since":0,"tokens":0}, "queued":0
         }]})),
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);

@@ -403,6 +403,7 @@ pub enum AgentsCommand {
     AgentsOverviewNewAgent,
     AgentsAllowMore {
         agent: heiko_identity::AgentId,
+        expected: super::state::agents::Allowance,
     },
     AgentsNoticesSubmit {
         #[serde(flatten)]
