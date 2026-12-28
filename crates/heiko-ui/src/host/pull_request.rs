@@ -43,12 +43,23 @@ use crate::pull_request::{
     Revisions,
 };
 
-/// SQLite plugin entry tag under which shipped PR sets and local
-/// bookmarks are persisted across restarts (ADR 0077).
-pub const SHIPPED_RECORD: &str = "heiko-shipped";
+fn decode_publication(run: &str, raw: &str) -> anyhow::Result<ShippedRecord> {
+    serde_json::from_str(raw).map_err(|error| {
+        anyhow::anyhow!("invalid publication for {run}: {error}")
+    })
+}
 
-const SHIPPED_JOURNAL: super::durable_op::StoreJournal<ShippedRecord> =
-    super::durable_op::StoreJournal::new(SHIPPED_RECORD);
+pub(super) fn stored_ending(
+    record: &heiko_store::RunRecord,
+) -> anyhow::Result<Option<Ending>> {
+    let Some(raw) = record.publication.as_deref() else {
+        return Ok(None);
+    };
+    let state = decode_publication(&record.id, raw)?;
+    Ok(state.merged.then_some(Ending::Merged {
+        prs: state.prs.len().max(state.local_bookmarks.len()),
+    }))
+}
 
 /// Thin [`ShippingPort`] adapter bridging [`Host`] into [`ShippingCoordinator`].
 struct HostShippingPort<'a>(&'a Host);
@@ -200,14 +211,10 @@ impl ShippingPort for HostShippingPort<'_> {
         &'a self,
         run: &'a RunId,
         record: &'a ShippedRecord,
-        prs_count: usize,
         touched_repos: Vec<String>,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             self.0.store_shipped(run, record).await?;
-            self.0
-                .record_ending(run, &Ending::Merged { prs: prs_count })
-                .await?;
             let session = {
                 let mut rt = self.0.run_table();
                 let entry = rt.entry(run);
@@ -600,7 +607,7 @@ impl Host {
         let Some(open_list) = self.open_prs_of(run) else {
             return Ok(false);
         };
-        let local_bookmarks = self.local_bookmarks_of(run).await;
+        let local_bookmarks = self.local_bookmarks_of(run).await?;
 
         let outcome = ShippingCoordinator::new(&HostShippingPort(self))
             .push_later_commits(run, open_list, local_bookmarks)
@@ -624,17 +631,25 @@ impl Host {
             .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
     }
 
-    async fn local_bookmarks_of(&self, run: &RunId) -> Vec<LocalBookmark> {
-        self.latest_shipped(run)
-            .await
+    async fn local_bookmarks_of(
+        &self,
+        run: &RunId,
+    ) -> anyhow::Result<Vec<LocalBookmark>> {
+        Ok(self
+            .latest_shipped(run)
+            .await?
             .map(|r| r.local_bookmarks)
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
-    async fn latest_pull_request(&self, run: &RunId) -> Option<PullRequest> {
-        self.latest_shipped(run)
-            .await
-            .and_then(|r| r.to_pull_request())
+    async fn latest_pull_request(
+        &self,
+        run: &RunId,
+    ) -> anyhow::Result<Option<PullRequest>> {
+        Ok(self
+            .latest_shipped(run)
+            .await?
+            .and_then(|r| r.to_pull_request()))
     }
 
     /// Whether `run` has an open pull request set that takes its later turns.
@@ -716,20 +731,20 @@ impl Host {
             })
         };
         if !still_current {
-            return Ok((self.latest_pull_request(run).await, None));
+            return Ok((self.latest_pull_request(run).await?, None));
         }
 
         if all_merged {
             // Keep watching until the active turn has published its last changes.
             let Some(claim) = self.try_claim(run) else {
-                return Ok((self.latest_pull_request(run).await, None));
+                return Ok((self.latest_pull_request(run).await?, None));
             };
             let finalized =
                 self.finalize_merged_run_locked(&claim, list).await?;
-            return Ok((self.latest_pull_request(run).await, finalized));
+            return Ok((self.latest_pull_request(run).await?, finalized));
         }
 
-        let local_bookmarks = self.local_bookmarks_of(run).await;
+        let local_bookmarks = self.local_bookmarks_of(run).await?;
 
         if changed {
             let applied = self
@@ -737,7 +752,7 @@ impl Host {
                 .entry(run)
                 .try_apply_refresh(epoch, list.clone());
             if !applied {
-                return Ok((self.latest_pull_request(run).await, None));
+                return Ok((self.latest_pull_request(run).await?, None));
             }
             let record = ShippedRecord::open(list.clone(), local_bookmarks);
             // Issue #2: propagate store_shipped errors instead of ignoring.
@@ -776,7 +791,7 @@ impl Host {
         let list = self.open_prs_of(run).ok_or_else(|| {
             anyhow::anyhow!("No open pull requests for {}", run.0)
         })?;
-        let local_bookmarks = self.local_bookmarks_of(run).await;
+        let local_bookmarks = self.local_bookmarks_of(run).await?;
 
         let outcome = ShippingCoordinator::new(&HostShippingPort(self))
             .merge_pull_requests(run, list, local_bookmarks, method)
@@ -801,7 +816,7 @@ impl Host {
         list: Vec<OpenPr>,
     ) -> anyhow::Result<Option<usize>> {
         let run = &claim.run;
-        let local_bookmarks = self.local_bookmarks_of(run).await;
+        let local_bookmarks = self.local_bookmarks_of(run).await?;
 
         match ShippingCoordinator::new(&HostShippingPort(self))
             .finalize_merged_run(run, list, local_bookmarks)
@@ -837,27 +852,39 @@ impl Host {
         run: &RunId,
         record: &ShippedRecord,
     ) -> anyhow::Result<()> {
-        SHIPPED_JOURNAL.append(&self.store, run, record).await
+        self.store
+            .set_publication(&run.0, &serde_json::to_string(record)?)
+            .await?;
+        Ok(())
     }
 
     pub(super) async fn latest_shipped(
         &self,
         run: &RunId,
-    ) -> Option<ShippedRecord> {
-        SHIPPED_JOURNAL.latest_for(&self.store, run).await
+    ) -> anyhow::Result<Option<ShippedRecord>> {
+        self.store
+            .run(&run.0)
+            .await?
+            .and_then(|r| r.publication)
+            .map(|raw| decode_publication(&run.0, &raw))
+            .transpose()
     }
 
     /// Restores open and in-flight [`ShippedRecord`]s from SQLite into
     /// `RunTable` and returns all restored [`PullRequest`]s for the frontend.
     pub async fn restore_shipped_pull_requests(
         &self,
-    ) -> Vec<(RunId, PullRequest)> {
-        let Ok(latest) = SHIPPED_JOURNAL
-            .latest_everywhere_by(&self.store, |run, _| run.clone())
-            .await
-        else {
-            return Vec::new();
-        };
+    ) -> anyhow::Result<Vec<(RunId, PullRequest)>> {
+        let latest = self
+            .store
+            .publications()
+            .await?
+            .into_iter()
+            .map(|(id, raw)| {
+                let record = decode_publication(&id, &raw)?;
+                Ok((RunId(id.into()), record))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let mut out = Vec::new();
         {
             let mut rt = self.run_table();
@@ -885,7 +912,7 @@ impl Host {
                 }
             }
         }
-        out
+        Ok(out)
     }
 }
 

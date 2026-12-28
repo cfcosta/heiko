@@ -1525,3 +1525,40 @@ fn a_stale_idle_edit_cannot_hide_a_completed_resume() {
         assert!(store.records("chat", "archive").await.unwrap().is_empty());
     });
 }
+
+#[test]
+fn publication_replaces_one_state_without_writing_to_the_transcript() {
+    block_on_io(async {
+        let store = clocked(&Arc::new(AtomicU64::new(0))).await;
+        assert!(matches!(
+            store.set_publication("missing", "{}").await,
+            Err(StoreError::UnknownRun(_))
+        ));
+        for id in ["a", "b", "c"] {
+            store.create_run(&new_run(id)).await.unwrap();
+        }
+        store.set_publication("c", r#""opening""#).await.unwrap();
+        store.set_publication("a", r#""pushing""#).await.unwrap();
+        let closed = r#""closed""#;
+        store.set_publication("c", closed).await.unwrap();
+        assert!(store.set_publication("c", "{truncated").await.is_err());
+        assert_eq!(
+            store.publications().await.unwrap(),
+            [
+                ("a".into(), r#""pushing""#.into()),
+                ("c".into(), closed.into())
+            ]
+        );
+        assert_eq!(
+            store
+                .run("c")
+                .await
+                .unwrap()
+                .unwrap()
+                .publication
+                .as_deref(),
+            Some(closed)
+        );
+        assert!(store.timeline("c").await.unwrap().is_empty());
+    });
+}

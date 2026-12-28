@@ -718,12 +718,17 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<()> {
         self.track(self.inner.set_title(run, title)).await
     }
-    async fn set_ending(
+    async fn set_publication(
         &self,
         run: &str,
-        ending: &str,
+        publication: &str,
     ) -> heiko_store::Result<()> {
-        self.track(self.inner.set_ending(run, ending)).await
+        self.track(self.inner.set_publication(run, publication))
+            .await
+    }
+
+    async fn publications(&self) -> heiko_store::Result<Vec<(String, String)>> {
+        self.track(self.inner.publications()).await
     }
     async fn reopen_run(
         &self,

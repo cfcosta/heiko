@@ -248,9 +248,8 @@ pub struct RunRecord {
     pub turns: u32,
     /// A model's short name for the run, once one is written.
     pub title: Option<String>,
-    /// Terminal ending JSON once the run has ended for good (dropped,
-    /// landed, or merged).
-    pub ending: Option<String>,
+    /// The publication state owns the session's terminal outcome.
+    pub publication: Option<String>,
     /// When the run started, as SQLite's `strftime` writes it
     /// (`2026-09-28T14:03:11.402Z`).
     pub created_at: String,
@@ -390,8 +389,12 @@ pub trait Backend: Debug + Send + Sync {
     /// Names the run `title`, in place of any name it had.
     async fn set_title(&self, run: &str, title: &str) -> Result<()>;
 
-    /// Records the run's terminal ending JSON (dropped, landed, or merged).
-    async fn set_ending(&self, run: &str, ending: &str) -> Result<()>;
+    /// Replaces the publication state in one write, independent of the transcript.
+    async fn set_publication(&self, run: &str, publication: &str)
+    -> Result<()>;
+
+    /// Only sessions with a publication, including those outside the history page.
+    async fn publications(&self) -> Result<Vec<(String, String)>>;
 
     /// Claims a finished session for `model` and returns its prior result
     /// from the same transaction. A second claimant sees `StillRunning`.

@@ -44,7 +44,8 @@ pub enum StoreOp {
     FinishRun,
     InterruptRunning,
     SetTitle,
-    SetEnding,
+    SetPublication,
+    Publications,
     ReopenRun,
     Run,
     RecentRuns,
@@ -321,9 +322,18 @@ impl Backend for FaultyStore {
         self.inner.set_title(run, title).await
     }
 
-    async fn set_ending(&self, run: &str, ending: &str) -> Result<()> {
-        self.check(StoreOp::SetEnding)?;
-        self.inner.set_ending(run, ending).await
+    async fn set_publication(
+        &self,
+        run: &str,
+        publication: &str,
+    ) -> Result<()> {
+        self.check(StoreOp::SetPublication)?;
+        self.inner.set_publication(run, publication).await
+    }
+
+    async fn publications(&self) -> Result<Vec<(String, String)>> {
+        self.check(StoreOp::Publications)?;
+        self.inner.publications().await
     }
 
     async fn reopen_run(&self, run: &str, model: &str) -> Result<ResumePoint> {

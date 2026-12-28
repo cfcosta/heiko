@@ -912,7 +912,6 @@ impl ShippingPort for FakeShippingPort {
         &'a self,
         _run: &'a RunId,
         record: &'a ShippedRecord,
-        _prs_count: usize,
         _touched_repos: Vec<String>,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         let mut st = self.state.lock().unwrap();

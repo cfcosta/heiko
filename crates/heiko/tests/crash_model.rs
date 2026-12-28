@@ -276,13 +276,17 @@ impl Backend for FusedStore {
         self.inner.set_title(run, title).await
     }
 
-    async fn set_ending(
+    async fn set_publication(
         &self,
         run: &str,
-        ending: &str,
+        publication: &str,
     ) -> heiko_store::Result<()> {
-        self.write("set_ending")?;
-        self.inner.set_ending(run, ending).await
+        self.write("set_publication")?;
+        self.inner.set_publication(run, publication).await
+    }
+
+    async fn publications(&self) -> heiko_store::Result<Vec<(String, String)>> {
+        self.inner.publications().await
     }
 
     async fn reopen_run(

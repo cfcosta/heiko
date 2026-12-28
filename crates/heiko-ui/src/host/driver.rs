@@ -981,7 +981,7 @@ impl Host {
         {
             let history = host.spawn(async move |host| {
                 let runs = host.history().await?;
-                let shipped = host.restore_shipped_pull_requests().await;
+                let shipped = host.restore_shipped_pull_requests().await?;
                 anyhow::Ok((runs, shipped))
             });
             let out = out_tx.clone();

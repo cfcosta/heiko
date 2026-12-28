@@ -276,7 +276,6 @@ mod config;
 mod conversations;
 mod crdt;
 mod driver;
-mod durable_op;
 mod entering;
 mod going;
 mod history;
@@ -1576,37 +1575,20 @@ impl Host {
     }
 
     pub async fn wakeable(&self, run: &RunId) -> anyhow::Result<bool> {
-        Ok(self
-            .store
-            .run(&run.0)
-            .await?
-            .is_some_and(|record| record.ending.is_none()))
+        let Some(record) = self.store.run(&run.0).await? else {
+            return Ok(false);
+        };
+        Ok(stored_ending(&record)?.is_none())
     }
 
     pub async fn ending_of(
         &self,
         run: &RunId,
     ) -> anyhow::Result<Option<Ending>> {
-        self.store
-            .run(&run.0)
-            .await?
-            .and_then(|record| record.ending)
-            .map(|raw| serde_json::from_str(&raw))
-            .transpose()
-            .map_err(Into::into)
-    }
-
-    /// Persists `run`'s terminal [`Ending`] directly on the `runs.ending`
-    /// column so future checks are O(1) lookups without scanning plugin
-    /// entries.
-    pub(super) async fn record_ending(
-        &self,
-        run: &RunId,
-        ending: &Ending,
-    ) -> anyhow::Result<()> {
-        let encoded = serde_json::to_string(ending)?;
-        self.store.set_ending(&run.0, &encoded).await?;
-        Ok(())
+        match self.store.run(&run.0).await? {
+            Some(record) => stored_ending(&record),
+            None => Ok(None),
+        }
     }
 
     async fn refuse_ended(&self, run: &RunId) -> anyhow::Result<()> {

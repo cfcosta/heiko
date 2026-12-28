@@ -586,7 +586,6 @@ pub trait ShippingPort: Send + Sync {
         &'a self,
         run: &'a RunId,
         record: &'a ShippedRecord,
-        prs_count: usize,
         touched_repos: Vec<String>,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 }
@@ -989,7 +988,6 @@ impl<'a> ShippingCoordinator<'a> {
                 .persist_finalized_record(
                     run,
                     &record,
-                    record.local_bookmarks.len(),
                     touched_repo_names.clone(),
                 )
                 .await?;
@@ -1459,9 +1457,8 @@ impl<'a> ShippingCoordinator<'a> {
         }
 
         let record = ShippedRecord::merged(list, local_bookmarks);
-        let total_prs = prs_count.max(record.local_bookmarks.len());
         self.port
-            .persist_finalized_record(run, &record, total_prs, repo_names)
+            .persist_finalized_record(run, &record, repo_names)
             .await?;
         Ok(FinalizeOutcome::Finalized { record, prs_count })
     }

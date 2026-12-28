@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, ending, created_at\n               FROM runs WHERE id = ?1",
+  "query": "SELECT id AS \"id!: String\", agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, publication, created_at\n               FROM runs WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -103,13 +103,13 @@
         }
       },
       {
-        "name": "ending",
+        "name": "publication",
         "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "runs",
-            "name": "ending"
+            "name": "publication"
           }
         }
       },
@@ -142,5 +142,5 @@
       false
     ]
   },
-  "hash": "b89d5306b46c85dfb5d04573da5f765a39d3b87d3595890dcebbec763ad25033"
+  "hash": "9955cca549747698c67db6ba90f0ea7f4a7b12be1af4e0ad6da7b023c515c33c"
 }

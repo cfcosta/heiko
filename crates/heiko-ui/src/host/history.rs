@@ -101,11 +101,7 @@ pub(super) async fn stored_view(
     if let Some(plan) = start.plan {
         view.set_base_plan(&plan);
     }
-    view.ending = record
-        .ending
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    view.ending = stored_ending(record)?;
     Ok(Some(view))
 }
 
@@ -259,4 +255,22 @@ async fn history_preserves_which_limit_stopped_a_session() {
             crate::view::RunStatus::Finished(StopReason::Limit(kind))
         );
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn an_unknown_publication_cannot_reopen_a_session() {
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    create(&store, "damaged", &[personal()]).await;
+    store
+        .set_publication("damaged", r#"{"phase":"unknown"}"#)
+        .await
+        .unwrap();
+    assert!(
+        history(&store)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("invalid publication for damaged")
+    );
 }

@@ -216,8 +216,9 @@ impl PrShippingMachine {
         self.host.take();
         let (reopened, events) =
             open_host(self.llm.clone(), self.forge.clone(), self.data.path());
-        let restored =
-            reopened.block_on(reopened.restore_shipped_pull_requests());
+        let restored = reopened
+            .block_on(reopened.restore_shipped_pull_requests())
+            .unwrap();
         self.host = Some(reopened);
         self.events = events;
         restored
@@ -695,6 +696,13 @@ fn publication_releases_the_session_and_preserves_local_files_and_head() {
     m.try_ship(&run, &draft, false, false).unwrap();
     assert!(m.host().block_on(m.host().workspace(&run)).is_none());
     m.restart_and_restore();
+    assert!(!m.host().block_on(m.host().wakeable(&run)).unwrap());
+    assert!(
+        m.host()
+            .block_on(m.host().ending_of(&run))
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(std::fs::read_to_string(scratch).unwrap(), "after review");
     assert_eq!(
         common::checkout(m.host(), m.name)

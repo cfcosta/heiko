@@ -8,7 +8,7 @@ CREATE TABLE runs (
   cost_usd      REAL    NOT NULL DEFAULT 0,
   turns         INTEGER NOT NULL DEFAULT 0 CHECK (turns BETWEEN 0 AND 4294967295),  -- model turns so far; a resumed run keeps counting
   title         TEXT,                       -- a model's short name for the run, once written
-  ending        TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
+    publication   TEXT CHECK(publication IS NULL OR json_valid(publication)),
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;

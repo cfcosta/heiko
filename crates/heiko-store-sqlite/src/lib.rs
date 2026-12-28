@@ -687,11 +687,15 @@ impl Backend for SqliteStore {
         Ok(())
     }
 
-    async fn set_ending(&self, run: &str, ending: &str) -> Result<()> {
+    async fn set_publication(
+        &self,
+        run: &str,
+        publication: &str,
+    ) -> Result<()> {
         let updated = sqlx::query!(
-            "UPDATE runs SET ending = ?2 WHERE id = ?1",
+            "UPDATE runs SET publication = ?2 WHERE id = ?1",
             run,
-            ending
+            publication
         )
         .execute(&mut *self.writer().await?)
         .await
@@ -700,6 +704,20 @@ impl Backend for SqliteStore {
             return Err(StoreError::UnknownRun(run.to_owned()));
         }
         Ok(())
+    }
+
+    async fn publications(&self) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: String", publication AS "publication!: String"
+           FROM runs WHERE publication IS NOT NULL ORDER BY id"#
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.publication))
+            .collect())
     }
 
     async fn reopen_run(&self, run: &str, model: &str) -> Result<ResumePoint> {
@@ -749,7 +767,7 @@ impl Backend for SqliteStore {
             RunRow,
             r#"SELECT id AS "id!: String", agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
-                      title, ending, created_at
+                      title, publication, created_at
                FROM runs WHERE id = ?1"#,
             run
         )
@@ -765,7 +783,7 @@ impl Backend for SqliteStore {
             RunRow,
             r#"SELECT id AS "id!: String", agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
-                      title, ending, created_at
+                      title, publication, created_at
                FROM runs
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
@@ -784,7 +802,7 @@ impl Backend for SqliteStore {
             RunRow,
             r#"SELECT id AS "id!: String", agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
-                      title, ending, created_at
+                      title, publication, created_at
                FROM runs ORDER BY id"#
         )
         .fetch_all(&self.reader)
@@ -870,7 +888,7 @@ struct RunRow {
     cost_usd: f64,
     turns: i64,
     title: Option<String>,
-    ending: Option<String>,
+    publication: Option<String>,
     created_at: String,
 }
 
@@ -898,7 +916,7 @@ impl RunRow {
             cost_usd: self.cost_usd,
             turns,
             title: self.title,
-            ending: self.ending,
+            publication: self.publication,
             created_at: self.created_at,
         })
     }
