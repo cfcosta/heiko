@@ -32,7 +32,8 @@ fn plan(model: &str) -> SessionPlan {
 
 #[test]
 fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
-    let owner = crate::agents::AgentId::allocate().scope();
+    let agent = crate::agents::AgentId::allocate();
+    let owner = agent.scope();
     let start = |owner, checkout| SessionOrigin { owner, checkout };
     let request = crate::host::RequestId::fresh();
     let delivered = HostEntry::Delivered {
@@ -42,14 +43,18 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     let inbox = start(owner, None);
     let record = replay(inbox.clone(), &[delivered.clone()]).unwrap();
     assert_eq!(record.plan, Some(plan("wake")));
-    assert!(record.received(request));
-    assert!(!record.received(crate::host::RequestId::fresh()));
+    assert!(record.received(agent, request).unwrap());
+    assert!(
+        !record
+            .received(agent, crate::host::RequestId::fresh())
+            .unwrap()
+    );
 
     let later = HostEntry::Activated(plan("direct"));
     let record =
         replay(inbox.clone(), &[delivered.clone(), later.clone()]).unwrap();
     assert_eq!(record.plan, Some(plan("direct")));
-    assert!(record.received(request));
+    assert!(record.received(agent, request).unwrap());
     assert_eq!(
         replay(inbox, &[delivered.clone(), later, delivered.clone()]),
         None

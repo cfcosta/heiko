@@ -2682,6 +2682,27 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
     let (host, channels) = host.drive(events);
     let service = host.conversations();
     let run = RunId(event.run.clone().into());
+    assert!(
+        host.block_on(service.received(
+            event.actor.id,
+            &event.run,
+            event.request
+        ))
+        .unwrap()
+    );
+    assert!(
+        !host
+            .block_on(service.received(
+                event.actor.id,
+                &event.run,
+                heiko_ui_plugin::host::RequestId::fresh()
+            ))
+            .unwrap()
+    );
+    assert!(
+        host.block_on(service.received(peer, &event.run, event.request))
+            .is_err()
+    );
     let mut foreign = event.clone();
     foreign.actor = heiko_ui_plugin::agents::Actor::direct(peer);
     assert!(host.block_on(service.turn(foreign)).is_err());

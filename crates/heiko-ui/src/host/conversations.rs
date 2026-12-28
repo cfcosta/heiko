@@ -82,6 +82,22 @@ impl Conversations for HostConversations {
         Box::pin(async move { Ok(asked.await?.0.to_string()) })
     }
 
+    fn received<'a>(
+        &'a self,
+        agent: heiko_ui_plugin::agents::AgentId,
+        run: &'a str,
+        request: heiko_ui_plugin::host::RequestId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let Some(row) = self.store.run(run).await? else {
+                return Ok(false);
+            };
+            HostRecord::for_run(&self.store, &row)
+                .await?
+                .received(agent, request)
+        })
+    }
+
     fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<Waking>> {
         self.ask(move |done| Ask::Turn { turn, done })
     }

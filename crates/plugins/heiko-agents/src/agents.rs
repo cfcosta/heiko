@@ -28,6 +28,7 @@ use heiko_ui_plugin::{
     PluginHost,
     ScopedHostCx,
     Turn,
+    Waking,
     agents::{AgentId, Directory, Identity},
     luau::long_string,
 };
@@ -408,8 +409,8 @@ impl Agents {
         {
             let count = self.count_used(name, now).await;
             changed |= old.as_ref().map(|usage| &usage.count) != Some(&count);
-            if queued && let Ok(used) = count {
-                changed |= self.deliver(name, now, used).await?;
+            if queued {
+                changed |= self.deliver(name, now, count.ok()).await?;
             }
         }
         Ok(changed)
@@ -657,11 +658,27 @@ impl Agents {
 
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
+    async fn finish_delivery(
+        &self,
+        agent: AgentId,
+        outcome: Waking,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        self.0
+            .store
+            .commit(agent, |kept| {
+                kept.finish_delivery(outcome, now);
+                Ok(())
+            })
+            .await
+            .map(|(_, changed)| changed)
+    }
+
     async fn deliver(
         &self,
         agent: AgentId,
         now: i64,
-        used: u64,
+        used: Option<u64>,
     ) -> anyhow::Result<bool> {
         let Some(conversations) = self.0.env.conversations() else {
             return Ok(false);
@@ -669,7 +686,7 @@ impl Agents {
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
-        let ready = self
+        let (ready, can_start) = self
             .0
             .store
             .read(agent, |kept| {
@@ -678,13 +695,25 @@ impl Agents {
                     .as_deref()
                     .is_some_and(|run| conversations.running(run));
                 let cap = kept.cap(&day, settings.daily_cap);
-                if kept.status(running, used, cap) != Status::Waiting {
-                    return None;
-                }
-                kept.ready(now, settings.window_secs)
+                let can_start = used.is_some_and(|used| {
+                    kept.status(running, used, cap) == Status::Waiting
+                });
+                (kept.ready(now, settings.window_secs), can_start)
             })
             .await?;
         let Some(ready) = ready else { return Ok(false) };
+        // An accepted input may itself have exhausted the cap. A receipt
+        // only retires that batch and never needs permission for a new turn.
+        if let Ready::Retry(offer) = &ready
+            && conversations
+                .received(agent, &offer.run, offer.request)
+                .await?
+        {
+            return self.finish_delivery(agent, Waking::Started, now).await;
+        }
+        if !can_start {
+            return Ok(false);
+        }
         let retry = Delivery::RetryAt(now.saturating_add(30));
         let offer = match ready {
             Ready::Retry(offer) => offer,
@@ -731,15 +760,7 @@ impl Agents {
             })
             .await;
         match result {
-            Ok(outcome) => self
-                .0
-                .store
-                .commit(agent, |kept| {
-                    kept.finish_delivery(outcome, now);
-                    Ok(())
-                })
-                .await
-                .map(|(_, changed)| changed),
+            Ok(outcome) => self.finish_delivery(agent, outcome, now).await,
             Err(error) => {
                 eprintln!(
                     "{NAME}: {agent}'s delivery was not acknowledged: {error:#}"

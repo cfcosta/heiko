@@ -16,7 +16,7 @@ use heiko_luau_plugins::{
     store::Stores,
 };
 use heiko_testing::block_on_io;
-use heiko_ui_plugin::{Conversations, Turn, Waking, registry::HostFuture};
+use heiko_ui_plugin::{Conversations, Waking, registry::HostFuture};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -76,13 +76,6 @@ fn in_chat(project: &str, now: &Value, kv: StoreRef) -> Context {
 impl Conversations for Chats {
     fn running(&self, _run: &str) -> bool {
         false
-    }
-
-    fn turn(
-        &self,
-        _turn: Turn,
-    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
-        Box::pin(async { Ok(heiko_ui_plugin::Waking::Started) })
     }
 
     fn wake(

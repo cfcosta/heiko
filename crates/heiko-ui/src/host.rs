@@ -1194,11 +1194,7 @@ impl Host {
             return Ok(Waking::Gone);
         };
         let record = HostRecord::for_run(&self.store, &row).await?;
-        anyhow::ensure!(
-            record.origin.inbox() == Some(turn.actor.id),
-            "Inbox and session have different owners"
-        );
-        if record.received(turn.request) {
+        if record.received(turn.actor.id, turn.request)? {
             return Ok(Waking::Started);
         }
         if stored_ending(&row)?.is_some() {

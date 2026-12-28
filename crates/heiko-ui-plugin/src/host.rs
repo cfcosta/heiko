@@ -414,8 +414,16 @@ pub struct HostRecord {
 }
 
 impl HostRecord {
-    pub fn received(&self, request: RequestId) -> bool {
-        self.received.contains(&request)
+    pub fn received(
+        &self,
+        agent: crate::agents::AgentId,
+        request: RequestId,
+    ) -> anyhow::Result<bool> {
+        anyhow::ensure!(
+            self.origin.inbox() == Some(agent),
+            "Inbox and session have different owners"
+        );
+        Ok(self.received.contains(&request))
     }
 
     /// Always resolve ownership from the store, including when a client
@@ -522,7 +530,7 @@ pub enum Waking {
     Started,
     /// A turn of it is going: what woke it waits for that turn to end.
     Busy,
-    /// It landed, was dropped, or is not there: it takes no message.
+    /// The session closed or disappeared before accepting this input.
     Gone,
 }
 
@@ -543,13 +551,26 @@ pub trait Conversations: Send + Sync {
     /// Whether the chat `run` has a turn going.
     fn running(&self, run: &str) -> bool;
 
+    /// Read the stored acknowledgement without starting or steering a turn.
+    fn received<'a>(
+        &'a self,
+        agent: crate::agents::AgentId,
+        run: &'a str,
+        request: RequestId,
+    ) -> crate::registry::HostFuture<'a, anyhow::Result<bool>> {
+        let _ = (agent, run, request);
+        Box::pin(async { anyhow::bail!("This host has no agent inboxes") })
+    }
+
     /// Accept this request at most once on its agent's inbox conversation.
     /// Retry the same request after a lost acknowledgement. Only `Gone`
     /// authorizes moving it to a new conversation.
     fn turn(
         &self,
-        turn: Turn,
-    ) -> crate::registry::HostFuture<'_, anyhow::Result<Waking>>;
+        _turn: Turn,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<Waking>> {
+        Box::pin(async { anyhow::bail!("This host has no agent inboxes") })
+    }
 
     /// Starts a turn of the chat `run` on heiko's message `text`, on the
     /// model it last ran on, unless a turn of it is going or it takes no

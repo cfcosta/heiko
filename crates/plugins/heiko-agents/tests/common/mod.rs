@@ -86,6 +86,18 @@ mod host {
             false
         }
 
+        fn received<'a>(
+            &'a self,
+            agent: heiko_agents::AgentId,
+            run: &'a str,
+            request: heiko_ui_plugin::host::RequestId,
+        ) -> HostFuture<'a, anyhow::Result<bool>> {
+            let received = self.turns.lock().unwrap().iter().any(|t| {
+                t.actor.id == agent && t.run == run && t.request == request
+            });
+            Box::pin(async move { Ok(received) })
+        }
+
         fn turn(
             &self,
             turn: Turn,

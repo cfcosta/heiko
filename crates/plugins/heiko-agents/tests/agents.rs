@@ -69,6 +69,7 @@ struct Conversation {
     running: AtomicBool,
     refuse: AtomicBool,
     lose_reply: AtomicBool,
+    attempts: AtomicUsize,
     gone: AtomicBool,
     /// The agent's chat cannot be had, as when its repository is gone.
     no_chat: AtomicBool,
@@ -101,10 +102,23 @@ impl Conversations for Conversation {
         self.running.load(Ordering::SeqCst)
     }
 
+    fn received<'a>(
+        &'a self,
+        agent: heiko_agents::AgentId,
+        run: &'a str,
+        request: heiko_ui_plugin::host::RequestId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        let received = self.turns.lock().unwrap().iter().any(|t| {
+            t.actor.id == agent && t.run == run && t.request == request
+        });
+        Box::pin(async move { Ok(received) })
+    }
+
     fn turn(
         &self,
         turn: Turn,
     ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         if let Some(delay) = self.delay.get() {
             if turn.run == "chat-of-greet" {
                 return Box::pin(async move {
@@ -539,6 +553,51 @@ fn a_lost_reply_survives_restart_without_replaying_or_swallowing_new_mail() {
     assert!(heard(&turns[1])[0].1.contains("second"));
     assert_ne!(turns[0].request, turns[1].request);
     assert_eq!(f.agent().queued, 0);
+}
+
+#[test]
+fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
+    let blocks: [fn(&Fixture); 4] = [
+        |f| {
+            block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+        },
+        |f| {
+            f.host
+                .charges
+                .lock()
+                .unwrap()
+                .push((MONDAY_EIGHT, 1_250_000))
+        },
+        |f| f.host.usage_unavailable.store(true, Ordering::SeqCst),
+        |f| f.host.conversation.running.store(true, Ordering::SeqCst),
+    ];
+    for block in blocks {
+        let mut f = Fixture::with(COMMAND_ONLY);
+        f.command("first");
+        f.host.conversation.lose_reply.store(true, Ordering::SeqCst);
+        f.clock.advance(30);
+        f.tick();
+        assert_eq!(f.turns().len(), 1);
+        f.command("second");
+        block(&f);
+        f.agents = f.restarted();
+        assert_eq!(f.agent().queued, 2);
+        f.clock.advance(30);
+        f.tick();
+        assert_eq!(f.agent().queued, 1, "the stored receipt was ignored");
+        f.agents = f.restarted();
+        f.tick();
+        assert_eq!(
+            f.agent().queued,
+            1,
+            "the block must still apply to new mail"
+        );
+        assert_eq!(
+            f.host.conversation.attempts.load(Ordering::SeqCst),
+            1,
+            "receipt checks must not resubmit the input"
+        );
+    }
 }
 
 #[test]

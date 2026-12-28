@@ -29,7 +29,7 @@ use heiko_luau_plugins::{
 };
 use heiko_store::Store;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture, vcs::Vcs};
+use heiko_ui_plugin::{Conversations, registry::HostFuture, vcs::Vcs};
 use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -298,13 +298,6 @@ pub struct FakeChats {
 impl Conversations for FakeChats {
     fn running(&self, _run: &str) -> bool {
         false
-    }
-
-    fn turn(
-        &self,
-        _turn: Turn,
-    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
-        Box::pin(async { Ok(heiko_ui_plugin::Waking::Started) })
     }
 
     fn start(
