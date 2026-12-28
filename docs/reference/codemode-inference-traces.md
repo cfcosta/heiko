@@ -1,24 +1,18 @@
 # Codemode inference traces
 
-Each `tools.infer` call returns an opaque `trace_id`. Its private provenance is
-stored as `heiko-codemode` plugin records under outer `kind = "inference"`:
+Each valid `tools.infer` call has a UUID. The host stores private records
+under the Codemode plugin in the session that opened the trace.
 
-1. `phase = "started"` stores the trace ID, owning `RunId`, task, context,
-   optional schema, model, and reasoning effort before admission or model work.
-2. `phase = "attempt"` reserves a numbered provider attempt before the
-   provider can open or respond. Retries each get a reservation and consume a
-   call. An open failure has an admitted attempt without a terminal response;
-   the provider may still have accepted the request.
-3. `phase = "finished"` stores the same ID, selected value or error, bounded
-   raw provider text, every attempt's outcome and SDK usage value, summed
-   reported usage, and a completion flag. A stored terminal record can have
-   `complete = false` when an attempt's final usage is unknown.
+1. `started` keeps the task, context, optional schema, model and effort.
+2. `attempt` reserves the next number on this trace before the provider
+   opens. Each retry consumes a call.
+3. `finished` stores the selected result or error, bounded raw output and
+   one report per reservation in order. An interrupted attempt can leave
+   an empty slot. Each final or partial charge appears only in its report.
 
-Raw output is limited to a UTF-8 prefix of 64 KiB with
-`raw_output_truncated = true` when shortened. The `finished` phase means the
-trace's terminal record was stored. Its `complete` field means every reserved
-attempt received a final SDK report. It does not claim the provider's raw
-output is complete.
+The host derives total usage and completeness from the reports. A
+`finished` record can still contain an incomplete attempt. Raw text up
+to 64 KiB uses `full`. Longer output uses `prefix` at a UTF-8 boundary.
 
 The caller receives the selected value or error, a trace ID and usage.
 The host stores private tasks, context, schemas and raw answers in the

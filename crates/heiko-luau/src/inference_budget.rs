@@ -167,7 +167,7 @@ impl Budget {
         }
         if state.incomplete_attempt {
             return Err(
-                "incomplete inference budget; use a new run or fork".into()
+                "incomplete inference budget, start a new session".into()
             );
         }
         if state.calls >= self.limits.max_calls {

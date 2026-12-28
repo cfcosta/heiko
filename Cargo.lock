@@ -3723,6 +3723,7 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-luau",
+ "uuid",
 ]
 
 [[package]]

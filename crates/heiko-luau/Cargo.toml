@@ -25,6 +25,7 @@ regex.workspace = true
 saphyr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tokio-util.workspace = true

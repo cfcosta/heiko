@@ -1414,10 +1414,10 @@ mod side_ask_tests {
     use async_trait::async_trait;
     use futures_util::future::BoxFuture;
     use heiko_agent::plugin::{
-        AskAttemptEnd,
         AskError,
         AskObserver,
         AskPermit,
+        AskReport,
         Plugin,
         PluginCtx,
         PluginRun,
@@ -1445,7 +1445,7 @@ mod side_ask_tests {
     #[derive(Default)]
     struct AttemptLog {
         admitted: Mutex<Vec<u32>>,
-        reported: Mutex<Vec<(Usage, AskAttemptEnd)>>,
+        reported: Mutex<Vec<AskReport>>,
         live: AtomicUsize,
         dropped: AtomicUsize,
     }
@@ -1467,9 +1467,9 @@ mod side_ask_tests {
     struct Permit(Arc<AttemptLog>);
 
     impl AskPermit for Permit {
-        fn report(&mut self, usage: &Usage, end: AskAttemptEnd) {
+        fn report(self: Box<Self>, report: AskReport) {
             assert!(self.0.live.load(Ordering::SeqCst) > 0);
-            self.0.reported.lock().unwrap().push((usage.clone(), end));
+            self.0.reported.lock().unwrap().push(report);
         }
     }
 
@@ -1486,7 +1486,7 @@ mod side_ask_tests {
             &self,
             attempt: u32,
             cancel: &CancellationToken,
-        ) -> Result<Box<dyn AskPermit>, String> {
+        ) -> Result<Box<dyn AskPermit + '_>, String> {
             self.log.admitted.lock().unwrap().push(attempt);
             match &self.admission {
                 Admission::RejectAt(rejected) if *rejected == attempt => {
@@ -1728,22 +1728,18 @@ mod side_ask_tests {
             }
 
             assert_eq!(*observer.log.admitted.lock().unwrap(), admitted);
-            let reported: Vec<(f64, AskAttemptEnd)> = observer
+            let reported: Vec<_> = observer
                 .log
                 .reported
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(usage, end)| (usage.cost.total, *end))
+                .map(|report| match report {
+                    AskReport::Finished(usage) => usage.cost.total,
+                    other => panic!("unexpected side attempt: {other:?}"),
+                })
                 .collect();
-            let want: Vec<(f64, AskAttemptEnd)> = if observed {
-                costs[..ran]
-                    .iter()
-                    .map(|&cost| (cost, AskAttemptEnd::Finished))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let want = if observed { &costs[..ran] } else { &[] };
             assert_eq!(reported, want);
             let permits = if observed { ran } else { 0 };
             assert_eq!(observer.log.dropped.load(Ordering::SeqCst), permits);
@@ -1830,7 +1826,7 @@ mod side_ask_tests {
             assert_eq!(*observer.log.admitted.lock().unwrap(), [1]);
             {
                 let attempts = observer.log.reported.lock().unwrap();
-                let [(usage, AskAttemptEnd::BrokeGrammar)] =
+                let [AskReport::BrokeGrammar(Some(usage))] =
                     attempts.as_slice()
                 else {
                     panic!("{attempts:?}")
@@ -1917,7 +1913,7 @@ mod side_ask_tests {
             assert!(scripted.requests().is_empty());
             assert_eq!(
                 *granted.log.reported.lock().unwrap(),
-                [(Usage::default(), AskAttemptEnd::Cancelled)]
+                [AskReport::Cancelled]
             );
             assert_eq!(granted.log.live.load(Ordering::SeqCst), 0);
             assert_eq!(granted.log.dropped.load(Ordering::SeqCst), 1);
@@ -1935,8 +1931,8 @@ mod side_ask_tests {
                 .await;
             assert!(matches!(plugin.take(), Err(AskError::Cancelled)));
             assert_eq!(
-                in_flight.log.reported.lock().unwrap()[0].1,
-                AskAttemptEnd::Cancelled
+                in_flight.log.reported.lock().unwrap()[0],
+                AskReport::Cancelled
             );
             assert_eq!(in_flight.log.dropped.load(Ordering::SeqCst), 1);
             assert_eq!(in_flight.log.live.load(Ordering::SeqCst), 0);

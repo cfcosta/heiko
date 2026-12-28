@@ -377,8 +377,7 @@ fn replay_keeps_script_data_out_of_the_ui_snapshot() {
     let plugin = registry.get(PLUGIN).unwrap();
     let mut restored = heiko_ui_plugin::PluginValue::default();
     let private = store::Record::Inference(TraceRecord::Started {
-        trace_id: "trace".into(),
-        owner: RunId("r".into()),
+        trace_id: uuid::Uuid::now_v7(),
         task: "private task".into(),
         context: json!({"private":[1,2]}),
         schema: None,

@@ -1,36 +1,21 @@
-//! Durable inference provenance.
-//!
-//! Property inventory: `restored_budget_matches_the_reservation_model`
-//! checks owner-scoped budget reconstruction against a direct model of
-//! reservations, reported usage and completeness. It catches counting
-//! inherited attempts, lost retry charges, totals taken from only the final
-//! attempt, and an unfinished, uncertain or incomplete attempt that reopens
-//! the budget.
-//! Generator plan: up to six traces, each owned or inherited, with up to
-//! three reservations and an optional terminal whose attempts match them;
-//! shrinking removes traces and attempts and simplifies outcomes toward
-//! clean finished ones. The fixed examples below keep malformed owners,
-//! records that would replenish the budget, and the raw-output bound. The
-//! budget's refusal to admit after an incomplete attempt is `infer_tool`'s,
-//! end to end.
-
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-
+//! Interleaved traces must replay exactly once. The generator shrinks
+//! toward fewer traces and shorter streams of successful reservations.
+//! Examples cover invalid transitions and an interrupted final reservation.
 use hegel::{TestCase, generators as gs};
-use heiko_agent::tool::RunId;
+use heiko_agent::plugin::AskReport;
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode::{
-    inference_trace::{self, Attempt, AttemptOutcome, Record, UsageProvenance},
+    inference_trace::{
+        Attempts,
+        MAX_RAW_OUTPUT_BYTES,
+        RawOutput,
+        Record,
+        restore_budget,
+    },
     store,
 };
 use serde_json::{Value, json};
-
-fn owner(id: &str) -> RunId {
-    RunId(id.into())
-}
+use uuid::Uuid;
 
 fn usage(tokens: u64) -> Usage {
     Usage {
@@ -48,271 +33,139 @@ fn stored(record: Record) -> Value {
     serde_json::to_value(store::Record::Inference(record)).unwrap()
 }
 
-fn started(trace_id: &str, owner: RunId) -> Record {
-    Record::Started {
-        trace_id: trace_id.into(),
-        owner,
-        task: "private task".into(),
-        context: json!({"secret": 3}),
-        schema: Some(json!({"type": "integer"})),
-        model: "test-model".into(),
-        effort: Some("medium".into()),
-    }
+fn start(trace_id: Uuid) -> Value {
+    stored(Record::Started {
+        trace_id,
+        task: "study".into(),
+        context: Value::Null,
+        schema: None,
+        model: "local".into(),
+        effort: None,
+    })
 }
 
-fn finished(
-    trace_id: &str,
-    owner: RunId,
-    attempts: Vec<Attempt>,
-    error: Option<String>,
-) -> Record {
-    let mut total = Usage::default();
-    for attempt in &attempts {
-        total += &attempt.reported_usage;
-    }
-    Record::Finished {
-        trace_id: trace_id.into(),
-        owner,
-        complete: true,
-        selected: error.is_none().then(|| json!("selected")),
-        raw_output: Some("private raw output".into()),
-        raw_output_truncated: false,
-        error,
-        attempts,
-        total_usage: total,
-    }
+fn reserve(trace_id: Uuid, number: usize) -> Value {
+    stored(Record::Attempt { trace_id, number })
+}
+
+fn finish(trace_id: Uuid, attempts: Vec<Option<AskReport>>) -> Value {
+    stored(Record::Finished {
+        trace_id,
+        result: Ok(json!("answer")),
+        raw_output: None,
+        attempts: Attempts(attempts),
+    })
 }
 
 #[test]
-fn malformed_inference_owner_cannot_be_treated_as_foreign() {
-    for bad_owner in [Value::Null, json!(7), json!({"run": "run"})] {
-        let mut record = stored(started("uncertain", owner("run")));
-        record["owner"] = bad_owner;
-        assert!(
-            inference_trace::restore_budget(&[record], &owner("run"))
-                .unwrap_err()
-                .contains("invalid owner")
-        );
-    }
-    let mut missing_owner = stored(started("uncertain", owner("run")));
-    missing_owner.as_object_mut().unwrap().remove("owner");
-    assert!(
-        inference_trace::restore_budget(&[missing_owner], &owner("run"))
-            .unwrap_err()
-            .contains("invalid owner")
-    );
-    let foreign = stored(started("foreign", owner("fork")));
-    assert_eq!(
-        inference_trace::restore_budget(&[foreign], &owner("run")).unwrap(),
-        Default::default()
-    );
-}
-
-#[test]
-fn bad_records_never_replenish_the_budget() {
-    let base = vec![
-        stored(started("x", owner("run"))),
-        stored(Record::Attempt {
-            trace_id: "x".into(),
-            owner: owner("run"),
-            number: 1,
-        }),
-    ];
-    for terminal in [
-        json!({"kind":"inference","owner":"run","phase":"finished"}),
-        stored(finished("x", owner("run"), vec![], None)),
-        stored(Record::Attempt {
-            trace_id: "x".into(),
-            owner: owner("run"),
-            number: 1,
-        }),
+fn malformed_transitions_cannot_reopen_the_budget() {
+    let id = Uuid::from_u128(1);
+    let report = Some(AskReport::Finished(usage(5)));
+    let mut unknown = start(id);
+    unknown["owner"] = json!("foreign");
+    for records in [
+        vec![unknown],
+        vec![start(id), start(id)],
+        vec![reserve(id, 1)],
+        vec![start(id), reserve(id, 0)],
+        vec![start(id), reserve(id, 2)],
+        vec![start(id), reserve(id, 1), reserve(id, 1)],
+        vec![start(id), reserve(id, 1), finish(id, vec![])],
+        vec![start(id), finish(id, vec![report.clone()])],
+        vec![start(id), finish(id, vec![None, None])],
+        vec![start(id), reserve(id, 1), finish(id, vec![None, report])],
+        vec![finish(id, vec![])],
+        vec![start(id), finish(id, vec![]), finish(id, vec![])],
+        vec![start(id), finish(id, vec![]), reserve(id, 1)],
+        vec![start(id), finish(id, vec![]), start(id)],
     ] {
-        let mut records = base.clone();
-        records.push(terminal);
-        assert!(
-            inference_trace::restore_budget(&records, &owner("run")).is_err()
-        );
+        assert!(restore_budget(&records).is_err(), "{records:?}");
     }
 }
 
-/// A cancel while an attempt's reservation was being written: the end
-/// lists it as interrupted, but the reservation never landed. The run
-/// starts again, the attempt counted and the budget left incomplete.
 #[test]
 fn an_attempt_whose_reservation_was_cut_off_counts_and_blocks() {
-    let interrupted = Attempt {
-        number: 1,
-        outcome: AttemptOutcome::Interrupted,
-        reported_usage: Usage::default(),
-        usage_provenance: UsageProvenance::Unknown,
-    };
-    let records = vec![
-        stored(started("x", owner("run"))),
-        stored(finished("x", owner("run"), vec![interrupted.clone()], None)),
+    let id = Uuid::from_u128(1);
+    let records = [
+        start(id),
+        reserve(id, 1),
+        finish(id, vec![Some(AskReport::Finished(usage(7))), None]),
     ];
-    let restored =
-        inference_trace::restore_budget(&records, &owner("run")).unwrap();
-    assert_eq!(restored.calls, 1);
-    assert!(restored.incomplete_attempt);
-    // One that reported usage had its reservation: without it, the
-    // ledger is wrong.
-    let reported = Attempt {
-        outcome: AttemptOutcome::Finished,
-        reported_usage: usage(5),
-        usage_provenance: UsageProvenance::SdkReported,
-        ..interrupted
-    };
-    let records = vec![
-        stored(started("x", owner("run"))),
-        stored(finished("x", owner("run"), vec![reported], None)),
-    ];
-    assert!(inference_trace::restore_budget(&records, &owner("run")).is_err());
+    let budget = restore_budget(&records).unwrap();
+    assert_eq!(budget.calls, 2);
+    assert_eq!(budget.usage, usage(7));
+    assert!(budget.incomplete_attempt);
 }
 
 #[test]
-fn raw_output_is_bounded_without_confusing_trace_completion() {
-    let raw = format!(
-        "{}éz",
-        "a".repeat(inference_trace::MAX_RAW_OUTPUT_BYTES - 1)
+fn raw_output_preserves_whole_utf8_characters_at_the_boundary() {
+    let full = "x".repeat(MAX_RAW_OUTPUT_BYTES);
+    assert_eq!(RawOutput::capture(&full), RawOutput::Full(full));
+    let prefix = "x".repeat(MAX_RAW_OUTPUT_BYTES - 1);
+    assert_eq!(
+        RawOutput::capture(&format!("{prefix}🌱")),
+        RawOutput::Prefix(prefix)
     );
-    let (bounded, truncated) = inference_trace::bounded_raw_output(&raw);
-    assert!(truncated);
-    assert_eq!(bounded.len(), inference_trace::MAX_RAW_OUTPUT_BYTES - 1);
-    assert!(!bounded.ends_with('é'));
 }
 
-/// What one generated trace leaves in the records: whose it is, how many
-/// attempts it reserved, and its terminal record, if it wrote one, with
-/// one attempt report per reservation.
-#[derive(Debug, Clone)]
-struct Trace {
-    inherited: bool,
-    reservations: u32,
-    terminal: Option<(bool, Vec<Attempt>)>,
-}
-
-hegel::pretty_print_as_debug!(Trace);
-
-const OUTCOMES: [AttemptOutcome; 6] = [
-    AttemptOutcome::Finished,
-    AttemptOutcome::Cancelled,
-    AttemptOutcome::BrokeGrammar,
-    AttemptOutcome::NoTerminal,
-    AttemptOutcome::OpenFailed,
-    AttemptOutcome::Interrupted,
-];
-
-const PROVENANCES: [UsageProvenance; 4] = [
-    UsageProvenance::SdkReported,
-    UsageProvenance::SdkZeroOrDefault,
-    UsageProvenance::NoProviderResponse,
-    UsageProvenance::Unknown,
-];
-
-/// A valid trace: attempts are numbered as they were reserved. Half the
-/// attempts are clean (a finished attempt whose usage the SDK reported)
-/// so traces that complete are common; the rest draw any outcome and
-/// provenance, partial usage included.
 #[hegel::composite]
-fn trace(tc: &TestCase) -> Trace {
-    let reservations = tc.draw(gs::integers::<u32>().max_value(3));
-    let terminal = tc.draw(gs::booleans()).then(|| {
-        let attempts = (1..=reservations)
-            .map(|number| {
-                let tokens: u64 = tc.draw(gs::integers::<u64>().max_value(9));
-                let (outcome, usage_provenance) = if tc.draw(gs::booleans()) {
-                    (AttemptOutcome::Finished, UsageProvenance::SdkReported)
-                } else {
-                    (
-                        OUTCOMES[tc.draw(
-                            gs::integers::<usize>()
-                                .max_value(OUTCOMES.len() - 1),
-                        )],
-                        PROVENANCES[tc.draw(
-                            gs::integers::<usize>()
-                                .max_value(PROVENANCES.len() - 1),
-                        )],
-                    )
-                };
-                Attempt {
-                    number,
-                    outcome,
-                    reported_usage: usage(tokens),
-                    usage_provenance,
+fn trace(tc: &TestCase) -> (Vec<u8>, bool) {
+    (
+        tc.draw(gs::vecs(gs::integers::<u8>().max_value(24)).max_size(5)),
+        tc.draw(gs::booleans()),
+    )
+}
+
+#[hegel::test(test_cases = 300)]
+fn restored_budget_matches_the_reservation_model(tc: TestCase) {
+    // Codes 0..=9 are final charges, 10..=19 partial, and the rest
+    // interrupt or fail without usage. The terminal can also be absent.
+    let traces = tc.draw(gs::vecs(trace()).max_size(6));
+    let id = |i: usize| Uuid::from_u128(i as u128 + 1);
+    let mut records: Vec<_> = (0..traces.len()).map(|i| start(id(i))).collect();
+    let mut calls = 0;
+    let mut tokens = 0;
+    let mut blocked = false;
+    for number in 1..=5 {
+        for (i, (charges, _)) in traces.iter().enumerate() {
+            if number <= charges.len() {
+                records.push(reserve(id(i), number));
+                calls += 1;
+            }
+        }
+    }
+    records.push(json!({"kind":"store","changes":{}}));
+    for (i, (charges, completed)) in traces.iter().enumerate().rev() {
+        if !completed {
+            blocked |= !charges.is_empty();
+            continue;
+        }
+        let attempts = charges
+            .iter()
+            .map(|&code| {
+                let amount = u64::from(code % 10);
+                blocked |= code >= 10;
+                if code < 20 {
+                    tokens += amount;
+                }
+                match code {
+                    0..=9 => Some(AskReport::Finished(usage(amount))),
+                    10..=19 => {
+                        Some(AskReport::BrokeGrammar(Some(usage(amount))))
+                    }
+                    20 => Some(AskReport::Cancelled),
+                    21 => Some(AskReport::OpenFailed),
+                    22 => Some(AskReport::NoTerminal),
+                    23 => Some(AskReport::BrokeGrammar(None)),
+                    _ => None,
                 }
             })
             .collect();
-        (tc.draw(gs::booleans()), attempts)
-    });
-    Trace {
-        inherited: tc.draw(gs::booleans()),
-        reservations,
-        terminal,
+        records.push(finish(id(i), attempts));
     }
-}
 
-/// A run's restored budget, from any mix of its own traces and inherited
-/// ones, matches a direct model of the rule: every attempt the run
-/// reserved counts as a call, whether or not it finished; usage is what
-/// its terminal records report, partial usage included; and a later call
-/// is blocked when any of its reservations has no terminal, a terminal
-/// marked incomplete, or an attempt that did not finish with
-/// SDK-reported usage. Inherited traces count for nothing.
-#[hegel::test(test_cases = 300)]
-fn restored_budget_matches_the_reservation_model(tc: TestCase) {
-    let traces: Vec<Trace> = tc.draw(gs::vecs(trace()).max_size(6));
-    let mut records = Vec::new();
-    let (mut calls, mut tokens, mut incomplete) = (0, 0, false);
-    for (index, trace) in traces.iter().enumerate() {
-        let id = format!("trace-{index}");
-        let run = owner(if trace.inherited { "parent" } else { "run" });
-        records.push(stored(started(&id, run.clone())));
-        for number in 1..=trace.reservations {
-            records.push(stored(Record::Attempt {
-                trace_id: id.clone(),
-                owner: run.clone(),
-                number,
-            }));
-        }
-        let mut reported = 0;
-        let mut clean = true;
-        if let Some((complete, attempts)) = &trace.terminal {
-            let mut total = Usage::default();
-            for attempt in attempts {
-                total += &attempt.reported_usage;
-                reported += attempt.reported_usage.input;
-                clean &= attempt.outcome == AttemptOutcome::Finished
-                    && matches!(
-                        attempt.usage_provenance,
-                        UsageProvenance::SdkReported
-                            | UsageProvenance::SdkZeroOrDefault
-                    );
-            }
-            clean &= *complete;
-            records.push(stored(Record::Finished {
-                trace_id: id.clone(),
-                owner: run,
-                complete: *complete,
-                selected: None,
-                raw_output: None,
-                raw_output_truncated: false,
-                error: None,
-                attempts: attempts.clone(),
-                total_usage: total,
-            }));
-        } else {
-            clean = trace.reservations == 0;
-        }
-        if !trace.inherited {
-            calls += trace.reservations as usize;
-            tokens += reported;
-            incomplete |= !clean;
-        }
-    }
-    let restored =
-        inference_trace::restore_budget(&records, &owner("run")).unwrap();
+    let restored = restore_budget(&records).unwrap();
     assert_eq!(restored.calls, calls);
-    assert_eq!(restored.usage.input, tokens);
-    assert_eq!(restored.usage.cost.total, tokens as f64);
-    assert_eq!(restored.incomplete_attempt, incomplete);
+    assert_eq!(restored.usage, usage(tokens));
+    assert_eq!(restored.incomplete_attempt, blocked);
 }

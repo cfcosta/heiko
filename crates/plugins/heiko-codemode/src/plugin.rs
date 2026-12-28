@@ -203,7 +203,7 @@ impl Plugin for Codemode {
             return Err("codemode cannot add infer: a tool with that name already exists".into());
         }
         let records = ctx.records().await.map_err(PluginError::from)?;
-        let restored = inference_trace::restore_budget(&records, &ctx.run)
+        let restored = inference_trace::restore_budget(&records)
             .map_err(PluginError::from)?;
         let budget = Budget::restored(self.inference_limits, restored);
         let infer = Arc::new(crate::infer_recursive::InferTool::new(

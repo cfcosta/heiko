@@ -461,11 +461,9 @@ return { tools_ok = tools_ok, leaf = leaf.value }
             .into_iter()
             .map(|body| serde_json::from_str(&body).unwrap())
             .collect();
-        let restored = heiko_codemode::inference_trace::restore_budget(
-            &records,
-            &outcome.run,
-        )
-        .expect("recursive trace ledger restores cleanly");
+        let restored =
+            heiko_codemode::inference_trace::restore_budget(&records)
+                .expect("recursive trace ledger restores cleanly");
         assert_eq!(restored.calls, 5);
         assert!(!restored.incomplete_attempt);
         assert_eq!(restored.usage.input, 10 + 10 + 5 + 8 + 9);
