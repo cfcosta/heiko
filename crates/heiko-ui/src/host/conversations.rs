@@ -40,6 +40,7 @@ pub(super) enum Ask {
 
 /// [`Conversations`] on this host.
 pub(super) struct HostConversations {
+    pub(super) store: Store,
     pub(super) run_table: Arc<Mutex<super::RunTable>>,
     pub(super) asks: mpsc::UnboundedSender<Ask>,
 }
@@ -129,10 +130,17 @@ impl Conversations for HostConversations {
 
     fn steer(
         &self,
-        run: &str,
+        owner: ProjectId,
+        run: RunId,
         text: String,
     ) -> HostFuture<'_, anyhow::Result<()>> {
-        let run = RunId(run.into());
-        self.ask(move |done| Ask::Steer { run, text, done })
+        Box::pin(async move {
+            let session = HostRecord::load(&self.store, &run.0).await?;
+            anyhow::ensure!(
+                session.origin.owner.scope() == owner,
+                "This session belongs to another owner"
+            );
+            self.ask(move |done| Ask::Steer { run, text, done }).await
+        })
     }
 }

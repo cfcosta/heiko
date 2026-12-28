@@ -329,10 +329,7 @@ cmd.chats = {
 		return command("chat_start", chat)
 	end,
 	steer = function(chat)
-		return command("chat_steer", {
-			run = tostring(chat.run),
-			text = tostring(chat.text),
-		})
+		return command("chat_steer",chat)
 	end,
 }
 

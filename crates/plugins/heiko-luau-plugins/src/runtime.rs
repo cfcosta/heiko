@@ -989,7 +989,7 @@ pub(crate) async fn dispatch_host_command(
                 .map(ToolReply::success),
         ),
         "chat_steer" => Some(
-            crate::chats::steer(chats, &call.args)
+            crate::chats::steer(chats, place, call.args.clone())
                 .await
                 .map(ToolReply::success),
         ),

@@ -280,7 +280,7 @@ pub fn single_plugin_checkout(
 #[derive(Default)]
 pub struct FakeChats {
     pub started: Mutex<Vec<(String, String)>>,
-    pub steered: Mutex<Vec<(String, String)>>,
+    pub steered: Mutex<Vec<(String, String, String)>>,
     pub issues: Mutex<Vec<Option<String>>>,
     pub refuse: bool,
 }
@@ -313,10 +313,14 @@ impl Conversations for FakeChats {
 
     fn steer(
         &self,
-        run: &str,
+        owner: heiko_ui_plugin::ProjectId,
+        run: heiko_agent::tool::RunId,
         text: String,
     ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.steered.lock().unwrap().push((run.to_owned(), text));
+        self.steered
+            .lock()
+            .unwrap()
+            .push((owner.0, run.0.to_string(), text));
         Box::pin(async { Ok(()) })
     }
 }

@@ -37,23 +37,27 @@ pub(crate) async fn start(
     Ok(json!({ "run":run,"project":owner }))
 }
 
-/// Steers an existing chat on `chats` from `heiko.cmd.chats.steer` args (`{ run, text }`).
-pub async fn steer(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Steer {
+    run: heiko_agent::tool::RunId,
+    text: String,
+}
+
+pub(crate) async fn steer(
     chats: Option<&dyn Conversations>,
-    args: &Value,
+    place: &crate::place::Place,
+    args: Value,
 ) -> Result<Value, String> {
     let chats = chats.ok_or("this host starts and steers no chats")?;
-    let run = args["run"]
-        .as_str()
-        .filter(|run| !run.is_empty())
-        .ok_or("`heiko.cmd.chats.steer` takes a `run` string")?
-        .to_owned();
-    let text = args["text"]
-        .as_str()
-        .ok_or("`heiko.cmd.chats.steer` takes a `text` string")?
-        .to_owned();
+    let owner = place
+        .owner
+        .as_ref()
+        .ok_or("steering a session requires an owner")?;
+    let Steer { run, text } =
+        serde_json::from_value(args).map_err(|error| error.to_string())?;
     chats
-        .steer(&run, text)
+        .steer(owner.clone(), run.clone(), text)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run": run }))

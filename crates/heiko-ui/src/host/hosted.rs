@@ -214,6 +214,7 @@ impl Host {
         }
         let conversations: Arc<dyn heiko_ui_plugin::Conversations> =
             Arc::new(super::conversations::HostConversations {
+                store: self.store.clone(),
                 run_table: self.run_table.clone(),
                 asks: self.asks.clone(),
             });

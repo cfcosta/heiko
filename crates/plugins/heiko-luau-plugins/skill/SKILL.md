@@ -964,7 +964,7 @@ With `uses = { chats = true }`, call
 The host opens a conversation for the current owner and returns
 `{ run, project }`. The issue is optional and must belong to that owner.
 A conversation starts without a checkout. Send work to a peer through
-`heiko.cmd.agents.handoff`. To steer a chat, call
+`heiko.cmd.agents.handoff`. To steer a chat owned by the same agent, call
 `heiko.await(heiko.cmd.chats.steer{ run = id, text = message })`.
 
 A tool asks the person first by awaiting `local ans =

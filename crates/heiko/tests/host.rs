@@ -2406,15 +2406,39 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     let (host, mut events) = host(model.clone());
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     host.take_unshown(&id);
+    let owner = host.project_of(REPO).unwrap();
+    let peer = register(&host, "nudge");
     let (host, channels) = host.drive(events);
     let service = host.conversations();
     host.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
-            service.steer(&id.0, "idle input".into()).await.unwrap();
-            assert!(service.running(&id.0));
-            service.steer(&id.0, "live input".into()).await.unwrap();
             assert!(
-                service.steer("missing", "refuse me".into()).await.is_err()
+                service
+                    .steer(peer.scope(), id.clone(), "intrude".into())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(model.requests().len(), 1);
+            service
+                .steer(owner.clone(), id.clone(), "idle input".into())
+                .await
+                .unwrap();
+            assert!(service.running(&id.0));
+            assert!(
+                service
+                    .steer(peer.scope(), id.clone(), "intrude".into())
+                    .await
+                    .is_err()
+            );
+            service
+                .steer(owner.clone(), id.clone(), "live input".into())
+                .await
+                .unwrap();
+            assert!(
+                service
+                    .steer(owner, RunId("missing".into()), "refuse me".into())
+                    .await
+                    .is_err()
             );
         })
         .await
@@ -2425,6 +2449,7 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     assert_eq!(requests.len(), 3);
     let last =
         serde_json::to_string(&requests.last().unwrap().transcript).unwrap();
+    assert!(!last.contains("intrude"));
     for text in ["idle input", "live input"] {
         assert_eq!(last.matches(text).count(), 1, "{text}");
     }

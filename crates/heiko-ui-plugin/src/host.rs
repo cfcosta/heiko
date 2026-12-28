@@ -786,15 +786,14 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("This host starts no chats") })
     }
 
-    /// Gives the chat `run` the person's message `text`, as if they had
-    /// written it: it steers a turn going, else starts one. It refuses a
-    /// chat that landed or was dropped.
+    /// A plugin can steer an existing session of the same owner.
     fn steer(
         &self,
-        run: &str,
+        owner: ProjectId,
+        run: RunId,
         text: String,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<()>> {
-        let _ = (run, text);
+        let _ = (owner, run, text);
         Box::pin(async { anyhow::bail!("This host steers no chats") })
     }
 }

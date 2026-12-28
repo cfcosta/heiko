@@ -149,7 +149,11 @@ fn an_action_starts_a_chat_then_records_it() {
     assert_eq!(said, json!({ "run": "r-new" }));
     assert_eq!(
         *chats.steered.lock().unwrap(),
-        [("r-new".to_owned(), "Go on with td-1".to_owned())]
+        [(
+            "home".to_owned(),
+            "r-new".to_owned(),
+            "Go on with td-1".to_owned()
+        )]
     );
 
     // A host with no chats refuses, and says so.
