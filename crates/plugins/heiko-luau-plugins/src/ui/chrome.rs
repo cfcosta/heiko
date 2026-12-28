@@ -155,46 +155,33 @@ pub(super) fn composer_hint(
     })
 }
 
-/// What the active plugins put in the inbox of the project with the id
-/// `project` (ADR 0075): each item of their `project_data`'s `inbox`
-/// list, then each of their `app`'s, which is not one project's and so
-/// is in every project's inbox. An item is `{ id, icon or status,
-/// title, line, at, run, issue, detail, prompt, actions, open }`, as
-/// [`InboxItem`] names them. `icon` is one of the interface's icons by
-/// name and `status` a state's; `detail` is a tree; an action is `{
-/// label, action, args, primary, said }`, one of the plugin's own,
-/// carried out in the project (the app's, in the app); `open` is `{
-/// label, page, params }`, one of its pages of the project (of the
-/// app). An item with no id or no title is left out.
-pub(super) fn inbox_items<'a>(
-    overview: &'a Overview,
-    kept: Option<&'a crate::ProjectValues>,
-    project: &'a str,
-) -> impl Iterator<Item = InboxItem> + 'a {
-    let listed = |value: Option<&'a Value>| {
-        value
-            .and_then(|value| value["inbox"].as_array())
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-    };
-    overview.plugins.iter().flat_map(move |entry| {
+/// Each package contributes the notices it keeps for this owner and
+/// the notices it keeps for the app. Both use package-local item IDs.
+pub(super) fn inbox_items(
+    overview: &Overview,
+    kept: Option<&crate::ProjectValues>,
+    project: &str,
+) -> Vec<InboxItem> {
+    let mut notices = Vec::new();
+    for entry in &overview.plugins {
         let EntryState::Active { app, .. } = &entry.state else {
-            return Vec::new().into_iter();
+            continue;
         };
-        let own = listed(kept.and_then(|kept| kept.0.get(&entry.name)))
-            .iter()
-            .filter_map(move |item| {
-                inbox_item(&entry.name, item, Some(project))
-            });
-        let app = listed(app.as_ref().map(|app| &app.value))
-            .iter()
-            .filter_map(move |item| inbox_item(&entry.name, item, None));
-        own.chain(app).collect::<Vec<_>>().into_iter()
-    })
+        let local = kept.and_then(|kept| kept.0.get(&entry.name));
+        let global = app.as_ref().map(|app| &app.value);
+        for (scope, value) in [(Some(project), local), (None, global)] {
+            if let Some(items) = value.and_then(|v| v["inbox"].as_array()) {
+                notices.extend(
+                    items.iter().filter_map(|item| {
+                        inbox_item(&entry.name, item, scope)
+                    }),
+                );
+            }
+        }
+    }
+    notices
 }
 
-/// One of `plugin`'s inbox items, read from its table: of `project`, or
-/// of the app for none.
 fn inbox_item(
     plugin: &str,
     item: &Value,
@@ -252,10 +239,11 @@ fn inbox_item(
         })
     });
     Some(InboxItem {
-        // An item of the app is told from a project's of the same name.
+        // The bridge is one provider for every package. Package names
+        // are single path components, while the final id is opaque.
         id: match project {
-            Some(_) => id,
-            None => format!("app:{id}"),
+            Some(_) => format!("owner/{plugin}/{id}"),
+            None => format!("app/{plugin}/{id}"),
         },
         mark: drawn_with,
         title,

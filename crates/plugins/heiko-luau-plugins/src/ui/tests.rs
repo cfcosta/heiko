@@ -477,13 +477,12 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
         ]
         .into(),
     );
-    let items: Vec<InboxItem> =
-        inbox_items(&overview, Some(&kept), "work").collect();
+    let items: Vec<InboxItem> = inbox_items(&overview, Some(&kept), "work");
     assert_eq!(
         items,
         [
             InboxItem {
-                id: "held-1".into(),
+                id: "owner/todo/held-1".into(),
                 mark: InboxMark::Icon(heiko_ui_data::assets::Icon::Shield),
                 title: "Constitution".into(),
                 line: "Rule R6 holds a final answer".into(),
@@ -515,7 +514,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
                 }),
             },
             InboxItem {
-                id: "asks-2".into(),
+                id: "owner/todo/asks-2".into(),
                 mark: InboxMark::Status(heiko_ui_plugin::tree::State::Ask),
                 title: "Server".into(),
                 line: String::new(),
@@ -529,7 +528,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             },
         ]
     );
-    assert_eq!(inbox_items(&overview, None, "work").count(), 0);
+    assert_eq!(inbox_items(&overview, None, "work").len(), 0);
 }
 
 /// What an active plugin keeps of the app as `inbox` is not one
@@ -575,7 +574,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         ..Overview::default()
     };
     let of_the_app = InboxItem {
-        id: "app:not-skills".into(),
+        id: "app/skills/not-skills".into(),
         mark: InboxMark::Icon(heiko_ui_data::assets::Icon::Skill),
         title: "Skills".into(),
         line: "1 folder is not a skill".into(),
@@ -598,12 +597,10 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
     };
     // With nothing kept of the project, and in each project alike.
     for project in ["work", "home"] {
-        let items: Vec<InboxItem> =
-            inbox_items(&overview, None, project).collect();
+        let items: Vec<InboxItem> = inbox_items(&overview, None, project);
         assert_eq!(items, std::slice::from_ref(&of_the_app), "in {project}");
     }
-    // After the plugin's own item of the project, which keeps its id
-    // though the two are named alike.
+    // Keep both notices even when the package reuses an id.
     let kept = crate::ProjectValues(
         [(
             "skills".to_owned(),
@@ -611,12 +608,32 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         )]
         .into(),
     );
-    let items: Vec<InboxItem> =
-        inbox_items(&overview, Some(&kept), "work").collect();
+    let items: Vec<InboxItem> = inbox_items(&overview, Some(&kept), "work");
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].id, "not-skills");
+    assert_eq!(items[0].id, "owner/skills/not-skills");
     assert_eq!(items[0].title, "Here");
     assert_eq!(items[1], of_the_app);
+
+    // Two packages can share a local id, even one resembling an app id.
+    let kept = crate::ProjectValues(
+        [
+            (
+                "skills".into(),
+                json!({"inbox":[{"id":"app:not-skills","title":"One"}]}),
+            ),
+            (
+                "quiet".into(),
+                json!({"inbox":[{"id":"app:not-skills","title":"Two"}]}),
+            ),
+        ]
+        .into(),
+    );
+    let ids: std::collections::HashSet<_> =
+        inbox_items(&overview, Some(&kept), "work")
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+    assert_eq!(ids.len(), 3);
 }
 
 /// The project's issues are the first active plugin's `issues` table of

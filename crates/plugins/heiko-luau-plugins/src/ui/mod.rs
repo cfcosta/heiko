@@ -529,7 +529,6 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::INBOX, |at: &AtProject, view| {
                 let project = &at.project.to_string();
                 inbox_items(view.data, view.owner_data(at.project), project)
-                    .collect()
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
