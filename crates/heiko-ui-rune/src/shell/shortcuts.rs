@@ -350,7 +350,7 @@ return h.ui.button("Select Home", nav.owner("agent-0199b283-f06a-722b-8c75-47670
                 }
                 let selected = runner.state().with_workspace(|workspace| {
                     (
-                        workspace.project,
+                        workspace.owner,
                         workspace.route().clone(),
                         workspace.back_stack().cloned().collect::<Vec<_>>(),
                     )
@@ -414,7 +414,7 @@ return h.ui.stack(items)
             &mut roots,
             "disabled",
             spec,
-            r#"return h.ui.button("Private project", nav.owner("agent-0199b283-f06a-722b-8c75-476700ee9222"), "history")"#,
+            r#"return h.ui.button("Private workspace", nav.owner("agent-0199b283-f06a-722b-8c75-476700ee9222"), "history")"#,
         );
         let mut run = RuneScreenRunner::with_root(
             window_state(),

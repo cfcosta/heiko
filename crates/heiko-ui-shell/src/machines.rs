@@ -364,7 +364,7 @@ mod tests {
             let next = tc.draw(gs::sampled_from(vec![
                 "",
                 "server-renamed",
-                "synced-project",
+                "synced-owner",
             ]));
             if !self.local_dirty {
                 self.ws_field = next.to_owned();

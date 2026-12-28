@@ -53,9 +53,9 @@ impl Form {
 
     pub fn at(ws: &HeadlessWorkspace, plugin: &'static str) -> Option<Self> {
         let subject = match ws.route() {
-            Route::Issues { .. } => Subject::New(ws.project),
+            Route::Issues { .. } => Subject::New(ws.owner),
             Route::Issue { issue } => Subject::Edit(IssueTarget {
-                owner: ws.project,
+                owner: ws.owner,
                 id: issue.clone(),
             }),
             _ => return None,

@@ -6,7 +6,7 @@ local steps = require("steps")
 
 local TODOS_SEARCH = heiko.search.namespace("todos")
 
--- Indexes this run's checklist items into the project-level Tantivy `todos`
+-- Indexes this run's checklist items into the owner-level Tantivy `todos`
 -- namespace and removes any trailing slots if the list shrank.
 local function sync_search(run_id, list, prev_count)
 	local scope = (type(run_id) == "string" and run_id ~= "") and run_id or "default"
@@ -162,7 +162,7 @@ local tools = {
 	},
 	todo_search = {
 		kind = "search",
-		description = "Searches todo items across runs in this project using BM25 full-text search, optionally filtered by status.",
+		description = "Searches todo items across runs in this workspace using BM25 full-text search, optionally filtered by status.",
 		parameters = object({
 			query = { type = "string", description = "Keywords or phrase to search for." },
 			status = {

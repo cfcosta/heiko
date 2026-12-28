@@ -34,7 +34,7 @@ local function make_live_run(id, direnv_record)
 	return {
 		Run = fixtures.run({
 			id = id,
-			project = "personal",
+			owner = "personal",
 			title = id,
 			model = "gpt-6-luna",
 			status = "Running",

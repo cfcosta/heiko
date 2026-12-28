@@ -17,7 +17,7 @@ pub struct Control {
     pub key: String,
     pub provider: PackageId,
     pub service: String,
-    pub project: String,
+    pub owner: String,
     pub command: String,
     pub record: RecordRef,
     pub source: SourceSpan,

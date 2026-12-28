@@ -258,7 +258,7 @@ export type HeikoUi = {
 		input_fields: { [string]: string },
 		edit: any,
 	}) -> { [string]: any },
-	project_page: (spec: {
+	owner_page: (spec: {
 		id: string,
 		title: string,
 		body: any,

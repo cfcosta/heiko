@@ -286,7 +286,7 @@ mod tests {
                 .iter()
                 .find(|r| r.id.0.as_ref() == "demo-1")
                 .unwrap();
-            assert_eq!(run.project, heiko_ui_plugin::OwnerId::Personal);
+            assert_eq!(run.owner, heiko_ui_plugin::OwnerId::Personal);
             assert_eq!(
                 run.checkout.as_ref(),
                 Some(&catalog.repo("acme/api").unwrap().id)

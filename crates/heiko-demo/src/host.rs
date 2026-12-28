@@ -81,13 +81,13 @@ impl DemoHost {
             .map(|repo| {
                 let checkout = dir.path().join("checkouts").join(&repo.name);
                 std::fs::create_dir_all(&checkout)?;
-                let project_dir = dir.path().join("projects").join(&repo.name);
+                let checkout_dir = dir.path().join("owners").join(&repo.name);
                 Ok(RepoCtx {
                     id: repo.id.clone(),
                     purpose: heiko_ui_plugin::RepoPurpose::Code,
                     name: repo.name.clone(),
                     checkout,
-                    dir: project_dir.clone(),
+                    dir: checkout_dir.clone(),
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -464,8 +464,8 @@ fn luau_page(
             ..
         } if luau == names::MEMORY => {
             let demo = memory();
-            let project = scope.owner().map(|id| id.to_string());
-            let prefix = match project.as_deref() {
+            let owner = scope.owner().map(|id| id.to_string());
+            let prefix = match owner.as_deref() {
                 Some(id) => id,
                 None if page == "notes" => "you",
                 None => return None,
@@ -529,7 +529,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saved_settings_isolate_per_project_copies_and_fall_back_to_global() {
+    fn saved_settings_isolate_per_owner_copies_and_fall_back_to_global() {
         crate::screen_harness::ensure_plugins_installed();
         let host = DemoHost::new(&Catalog::default()).expect("demo host");
         let saved = host
@@ -553,16 +553,16 @@ mod tests {
         assert_eq!(
             saved.read("heiko-direnv", mine),
             Some(json!({ "global": 1 })),
-            "project without its own copy falls back to global settings"
+            "owner without its own copy falls back to global settings"
         );
 
         let scoped = host.cx.scoped("heiko-direnv", &[]);
         host.runtime
-            .block_on(scoped.save_settings_in(mine, &json!({ "project": "a" })))
+            .block_on(scoped.save_settings_in(mine, &json!({ "owner": "a" })))
             .unwrap();
         assert_eq!(
             saved.read("heiko-direnv", mine),
-            Some(json!({ "project": "a" }))
+            Some(json!({ "owner": "a" }))
         );
         assert_eq!(
             saved.read("heiko-direnv", peer),
@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(
             saved.read("heiko-direnv", Scope::App),
             Some(json!({ "global": 1 })),
-            "global settings remain untouched by project save"
+            "global settings remain untouched by owner save"
         );
 
         host.save_settings(
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(
             saved.read("heiko-direnv", mine),
             Some(json!({ "global": 1 })),
-            "clearing project copy falls back to global again"
+            "clearing owner copy falls back to global again"
         );
     }
 }

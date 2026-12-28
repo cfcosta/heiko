@@ -408,17 +408,14 @@ fn handle_command(
             checkout,
             prompt,
             model,
-            project,
+            owner,
             images,
             issue,
             request,
         } => {
             ctx.launch(
                 request,
-                SessionOrigin {
-                    owner: project,
-                    checkout,
-                },
+                SessionOrigin { owner, checkout },
                 Prompt::new(prompt).images(images),
                 model,
                 issue,

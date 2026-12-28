@@ -9,10 +9,10 @@ local support = require("test_support")
 local MODELS = support.MODELS
 local contains = support.contains
 
-t.property("memories written through memory_note zoom and recall across project and user scopes", function(draw)
+t.property("memories written through memory_note zoom and recall across workspace and user scopes", function(draw)
 	local run = t.run({ models = MODELS })
 	local word = draw(g.from_regex("^[a-z]{6,10}$"))
-	local scope = draw(g.sampled_from({ "project", "user" }))
+	local scope = draw(g.sampled_from({ "owner", "user" }))
 	local headline = "Always pass --flag-" .. word .. " when running integration checks"
 	local detail = "Verified in CI with token-" .. word .. " on 2026-12-11."
 	local reply, data = run:tool("memory_note", {
@@ -46,7 +46,7 @@ t.case("start emits 1-line cold-start hint when empty, wakes on turn 1, deduplic
 	run:tool("memory_note", { text = "Fact one" })
 	run:tool("memory_note", { text = "User pref zero", scope = "user" })
 
-	-- Turn 1 of a fresh conversation wakes with full project + user cover (mentioning memory_forget).
+	-- Turn 1 of a fresh conversation wakes with full owner + user cover (mentioning memory_forget).
 	local chat = t.run({ store = store, app_store = app, models = MODELS })
 	local s1 = chat:start({ input = "first turn" })
 	t.equal(s1 ~= nil, true)
@@ -71,20 +71,20 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all ow
 	local stores = { alpha = {}, beta = {} }
 	local app = {}
 
-	local alpha = t.run({ project = "alpha", store = stores.alpha, stores = stores, app_store = app, models = MODELS })
+	local alpha = t.run({ owner = "alpha", store = stores.alpha, stores = stores, app_store = app, models = MODELS })
 	for i = 0, 3 do
 		alpha:tool("memory_note", { text = "Alpha fact " .. i })
 	end
 	alpha:tool("memory_note", { text = "User habit A", scope = "user" })
 	alpha:tool("memory_note", { text = "User habit B", scope = "user" })
 
-	local beta = t.run({ project = "beta", store = stores.beta, stores = stores, app_store = app, models = MODELS })
+	local beta = t.run({ owner = "beta", store = stores.beta, stores = stores, app_store = app, models = MODELS })
 	beta:tool("memory_note", { text = "Beta fact 0" })
 	beta:tool("memory_note", { text = "Beta fact 1" })
 
 	local batches = 0
 	local worker = t.run({
-		project = "alpha",
+		owner = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
@@ -161,11 +161,11 @@ t.case("cancelled runs skip run_end distillation", function()
 	t.equal(asked, 1)
 end)
 
-t.case("actions.forget resolves user: prefix and scope=user without touching project summaries", function()
+t.case("actions.forget resolves user: prefix and scope=user without touching owner summaries", function()
 	local stores = { alpha = {} }
 	local app = {}
 	local run = t.run({
-		project = "alpha",
+		owner = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
@@ -175,7 +175,7 @@ t.case("actions.forget resolves user: prefix and scope=user without touching pro
 		end,
 	})
 	for i = 0, 3 do
-		run:tool("memory_note", { text = "Project fact " .. i })
+		run:tool("memory_note", { text = "Workspace fact " .. i })
 		run:tool("memory_note", { text = "User pref " .. i, scope = "user" })
 	end
 	run:job("memory")
@@ -185,10 +185,10 @@ t.case("actions.forget resolves user: prefix and scope=user without touching pro
 	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
 	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "#user:0-1 Compressed #0-1")
 
-	-- Forget user:0-1 via prefix while inside project `alpha`.
+	-- Forget user:0-1 via prefix while inside owner `alpha`.
 	run:action("forget", { id = "user:0-1" })
 	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "not compressed yet")
-	-- Project #0-3 stays intact!
+	-- Workspace #0-3 stays intact!
 	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
 
 	-- Rebuild user summaries, then forget via explicit `scope = "user"`.
@@ -205,7 +205,7 @@ t.case("start refreshes full wake mid-chat once omitted_before settles to 0", fu
 	local stores = { alpha = {} }
 	local app = {}
 	local run = t.run({
-		project = "alpha",
+		owner = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
@@ -222,7 +222,7 @@ t.case("start refreshes full wake mid-chat once omitted_before settles to 0", fu
 	end
 
 	local chat = t.run({
-		project = "alpha",
+		owner = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
@@ -254,7 +254,7 @@ end)
 t.case("external agent runs skip post-run distillation instead of calling another provider", function()
 	local inferred = 0
 	local run = t.run({
-		project = "alpha",
+		owner = "alpha",
 		model = "antigravity/gemini-3-pro",
 		external = true,
 		models = {
@@ -278,7 +278,7 @@ end)
 t.case("non-ChatGPT runs keep memory distillation on their own provider", function()
 	local requested_models = {}
 	local run = t.run({
-		project = "alpha",
+		owner = "alpha",
 		model = "google/gemini-3-flash",
 		models = {
 			{ id = "gpt-6-luna", family = "luna", provider = "heiko-chatgpt", efforts = { "low", "medium" } },

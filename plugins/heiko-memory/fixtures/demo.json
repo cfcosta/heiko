@@ -1043,7 +1043,7 @@
               "action": "heiko.open",
               "args": {
                 "page": "notes",
-                "project": "personal"
+                "owner": "personal"
               },
               "icon": "back",
               "kind": "plain",
@@ -1126,7 +1126,7 @@
               "action": "heiko.open",
               "args": {
                 "page": "notes",
-                "project": "personal"
+                "owner": "personal"
               },
               "icon": "back",
               "kind": "plain",
@@ -1720,7 +1720,7 @@
                     "page": "notes",
                     "params": {
                       "note": "8",
-                      "project": "personal"
+                      "owner": "personal"
                     },
                     "plugin": null
                   }
@@ -1732,7 +1732,7 @@
                     "page": "notes",
                     "params": {
                       "note": "9",
-                      "project": "personal"
+                      "owner": "personal"
                     },
                     "plugin": null
                   }

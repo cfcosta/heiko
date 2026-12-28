@@ -42,10 +42,10 @@ pub(crate) struct ModelReach {
     chats: Option<std::sync::Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
     agents: Option<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
-    /// The hook's own project and its first repository: where a chat
+    /// The hook's own workspace and its first repository: where a chat
     /// starts, and the agent a call is about, when it names none.
     place: crate::place::Place,
-    /// What says which repositories another project has.
+    /// What says which repositories another workspace has.
     listed: Option<Registry>,
     /// Waiting forms, plugin name, and run id, for `answer`.
     forms: Option<(crate::forms::Forms, String, String)>,

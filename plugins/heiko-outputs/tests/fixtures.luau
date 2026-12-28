@@ -1,5 +1,5 @@
 -- The demo's run that handed over a latency report and a plot, and what
--- the project's Outputs page draws of every run's.
+-- the workspace's Outputs page draws of every run's.
 local heiko = require("heiko")
 local t = heiko.test
 

@@ -331,7 +331,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 
 	app:seed_run({
 		id = "speed-previous-turn",
-		project = "personal",
+		owner = "personal",
 		title = "A previous turn",
 		model = "gpt-6.2-luna",
 		status = "done",
@@ -399,7 +399,7 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 	app:seed_run({
 		id = "created-run-1",
 		title = "Add healthcheck endpoint",
-		project = "personal",
+		owner = "personal",
 		model = "gpt-6.2-sol",
 		prompt = "Add healthcheck endpoint",
 		request = request,

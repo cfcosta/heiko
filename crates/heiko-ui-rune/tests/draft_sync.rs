@@ -488,8 +488,8 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
 #[test]
 fn new_run_drafts_follow_their_owner_across_replicas() {
     let catalog = make_catalog(&[
-        ("personal", "Project A"),
-        ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Project B"),
+        ("personal", "Workspace A"),
+        ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Workspace B"),
     ]);
     let mut desktop = make_workspace_runner(
         40,

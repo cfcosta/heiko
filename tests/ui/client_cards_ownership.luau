@@ -21,7 +21,7 @@ local function publish_audit_catalog(app)
 		owners = fixtures.owners({
 			{
 				id = "personal",
-				name = "Audit Project",
+				name = "Audit workspace",
 			},
 		}),
 		slots = empty,
@@ -45,7 +45,7 @@ local function seed_audit_run(app, run_id)
 	app:seed_run({
 		id = run_id,
 		title = "Adapter audit run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Exercise Tools, VCS, Codemode, and MCP cards",
 	})

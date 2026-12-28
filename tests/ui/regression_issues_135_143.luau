@@ -109,7 +109,7 @@ both("#139 a second tap before acknowledgment cannot launch another run", functi
 	app:click_xy(button.x + button.w / 2, button.y + button.h / 2)
 	local starts = commands(app, "NewRun")
 	t.equal(#starts, 1)
-	t.equal(starts[1].project, "personal")
+	t.equal(starts[1].owner, "personal")
 	t.equal(starts[1].issue, "is-14cd")
 	t.equal(type(starts[1].request), "string")
 end)

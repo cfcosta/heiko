@@ -39,9 +39,8 @@ impl WeakRegistry {
             .ok_or_else(|| {
                 anyhow::anyhow!("Local issue tracker is unavailable")
             })?;
-        let result = host
-            .call_project_hook(&tracker, *owner, &hook, input)
-            .await?;
+        let result =
+            host.call_owner_hook(&tracker, *owner, &hook, input).await?;
         if !matches!(hook, Hook::OwnerData)
             && !matches!(
                 (&hook, &result),

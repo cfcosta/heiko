@@ -38,14 +38,14 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	app:seed_run({
 		id = "run-a",
 		title = "Inbox item A",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Initial prompt A",
 	})
 	app:seed_run({
 		id = "run-b",
 		title = "Inbox item B",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Initial prompt B",
 	})

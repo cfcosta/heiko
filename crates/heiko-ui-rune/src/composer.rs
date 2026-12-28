@@ -88,7 +88,7 @@ impl Slot {
             };
             Some(Self {
                 placement,
-                screen: ScreenScope::new(state, ws.route().clone(), ws.project),
+                screen: ScreenScope::new(state, ws.route().clone(), ws.owner),
                 draft: ws.composer_draft_key()?,
             })
         })
@@ -281,8 +281,8 @@ fn new_work_picker(
             picker
         })),
         ComposerPopover::Issue => {
-            let (picked, project) = s.with_workspace(|ws| {
-                (ws.new_run_issue().map(str::to_owned), ws.project)
+            let (picked, owner) = s.with_workspace(|ws| {
+                (ws.new_run_issue().map(str::to_owned), ws.owner)
             });
             let mut picker =
                 popover_box("issue-picker-popover", Some(240.0), t).child(
@@ -295,7 +295,7 @@ fn new_work_picker(
                         t,
                     ),
                 );
-            for (_, book) in contributions_by(s, points::ISSUES, &project) {
+            for (_, book) in contributions_by(s, points::ISSUES, &owner) {
                 for issue in &book.issues {
                     picker = picker.child(
                         work_option(

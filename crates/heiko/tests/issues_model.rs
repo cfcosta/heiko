@@ -57,7 +57,7 @@ const NAME: &str = "tracker";
 /// a different issue in its reply or make one by hearing a read.
 #[derive(Debug, Clone)]
 struct Heard {
-    project: OwnerId,
+    owner: OwnerId,
     run: RunId,
 }
 
@@ -184,10 +184,7 @@ impl IssueTracker for TrackerHost {
                     "a replay keeps its original assignment"
                 );
             }
-            book.started.push(Heard {
-                project: *owner,
-                run,
-            });
+            book.started.push(Heard { owner: *owner, run });
             Ok(true)
         })
     }
@@ -562,7 +559,7 @@ impl Hosts {
                 .collect();
             assert_eq!(heard.len(), known.heard, "{}: {heard:?}", id.0);
             for heard in heard {
-                assert_eq!(heard.project, view.project, "in its project");
+                assert_eq!(heard.owner, view.owner, "in its owner");
             }
         }
         assert_eq!(self.main.issue, None, "the main chat has no issue");
@@ -717,7 +714,7 @@ fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
     hosts.check();
 }
 
-/// The case the person found: their first message in the project's main
+/// The case the person found: their first message in the workspace's main
 /// chat made it an issue, titled with the message. The main chat is a
 /// conversation: no plugin hears of it, and it has no issue, now, in
 /// history, at heiko's own message, or after a restart.
@@ -780,21 +777,17 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
 
     let root = tempfile::tempdir().unwrap();
     let (host, events) = host_on(ScriptedModel::new(), root.path());
-    let project = heiko_ui_plugin::OwnerId::Personal;
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let mut ui = HostScreen::new(host, events, Route::NewRun);
     ui.screen.state_mut().take_workspace_events();
 
     const DRAFT: &str = "Collect invoice figures";
     let issues = |screen: &heiko_ui_rune::RuneScreenRunner| {
-        heiko_ui_rune::plugins::contributions_by(
-            screen.state(),
-            ISSUES,
-            &project,
-        )
-        .into_iter()
-        .flat_map(|(_, book)| book.issues)
-        .filter(|issue| issue.title == DRAFT)
-        .collect::<Vec<_>>()
+        heiko_ui_rune::plugins::contributions_by(screen.state(), ISSUES, &owner)
+            .into_iter()
+            .flat_map(|(_, book)| book.issues)
+            .filter(|issue| issue.title == DRAFT)
+            .collect::<Vec<_>>()
     };
 
     type_into(&mut ui.screen, "composer-input", DRAFT);
@@ -835,7 +828,7 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     };
     assert_eq!(plugin, heiko_luau_plugins::NAME);
     assert_eq!(action["plugin"], heiko_luau_plugins::names::ISSUES);
-    assert_eq!(action["scope"], json!({"owner":project}));
+    assert_eq!(action["scope"], json!({"owner":owner}));
     assert_eq!(action["args"]["text"], DRAFT);
     let request = *request;
     // Simulate the contributed plugin going inactive between the click and

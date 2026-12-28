@@ -1991,7 +1991,7 @@ impl Live {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
                         == input.ui_state.route
-                        && input.ui_state.owner.id == workspace.project
+                        && input.ui_state.owner.id == workspace.owner
                 })
             })
     }
@@ -2142,7 +2142,7 @@ end }}
             })),
             0,
         );
-        for (id, title, project, checkout) in [
+        for (id, title, owner, checkout) in [
             (
                 "run-a",
                 "Open alpha",
@@ -2161,7 +2161,7 @@ end }}
             state.apply_host_update(
                 &HostUpdate::Run(Box::new(
                     RunView::new(RunId(id.into()), title, "coder", "model")
-                        .in_project(project, checkout),
+                        .in_owner(owner, checkout),
                 )),
                 0,
             );
@@ -2258,7 +2258,7 @@ end }
                     "coder",
                     "model",
                 )
-                .in_project(heiko_ui_plugin::OwnerId::Personal, "work"),
+                .in_owner(heiko_ui_plugin::OwnerId::Personal, "work"),
             )),
             0,
         );
@@ -2482,7 +2482,7 @@ end }
 local h = require("heiko")
 return h.ui.root { id = "window", render = function(view)
     assert(view.workspace == nil and view.registry == nil)
-    assert(view.run_header == nil and view.project_pages == nil and view.slots == nil)
+    assert(view.run_header == nil and view.owner_pages == nil and view.slots == nil)
     local header = view.state.run_chrome
     if header == nil then return h.ui.text("No selected run") end
     assert(header.kind=="ready" and header.items == nil and header.transcript == nil)
@@ -2556,14 +2556,12 @@ end }
                         .unwrap(),
                 );
                 assert_eq!(
-                    runner
-                        .state()
-                        .with_workspace(|workspace| workspace.project),
+                    runner.state().with_workspace(|workspace| workspace.owner),
                     "agent-0199b283-f06a-722b-8c75-476700ee1002"
                         .parse::<heiko_ui_plugin::OwnerId>()
                         .unwrap()
                 );
-                let project = events(&mut runner, &mut native).len();
+                let owner = events(&mut runner, &mut native).len();
                 runner.choose_root(&roots, &choice(second)).unwrap();
                 assert_eq!(runner.root(), choice(second));
                 assert!(events(&mut runner, &mut native).is_empty());
@@ -2575,7 +2573,7 @@ end }
                 click(&mut runner, "Open beta");
                 native.navigate_workspace(Route::Run(RunId("run-b".into())));
                 let open_second = events(&mut runner, &mut native).len();
-                results.push((open_first, back, project, open_second));
+                results.push((open_first, back, owner, open_second));
             }
             assert_eq!(results[0], results[1]);
         }

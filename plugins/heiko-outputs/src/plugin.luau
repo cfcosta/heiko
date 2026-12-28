@@ -2,9 +2,9 @@
 -- the person's word (ADR 0084).
 --
 -- The agent hands a file over with `output`: the plugin keeps a copy of
--- it then, as a blob in the run's project, so it outlives the run's
+-- it then, as a blob in the run's owner, so it outlives the run's
 -- workspace and is what the person saw. The run's inspector lists what
--- it handed over, and the project's Outputs page lists every run's; Save
+-- it handed over, and the workspace's Outputs page lists every run's; Save
 -- writes the copy to the person's Downloads, beside a file of the same
 -- name rather than over it.
 local heiko = require("heiko")
@@ -22,7 +22,7 @@ end
 
 -- One output: its title and size, the file it is and how many times it
 -- was handed over, the agent's note, and Save, or where it was saved.
--- On the project's page, `opens` adds a way to its run.
+-- On the workspace's page, `opens` adds a way to its run.
 local function row(one, opens)
 	local head = { ui.text(one.title or one.name), ui.spacer(), ui.num(outputs.size(one.size)) }
 	local about = { ui.mono(one.path) }
@@ -178,7 +178,7 @@ return heiko.plugin({
 	owner_nav = { label = "Outputs", page = "outputs", icon = "file" },
 
 	pages = {
-		-- Every run's outputs in the project, newest first.
+		-- Every run's outputs in the workspace, newest first.
 		outputs = function()
 			local list = listed(heiko.store, nil)
 			if #list == 0 then

@@ -224,7 +224,7 @@ fn summarize_command(command: &crate::actor::Command) -> String {
         return "all".to_owned();
     }
     if let Some(obj) = command.args.as_object() {
-        for key in ["path", "dir", "name", "key", "prefix", "project", "tool"] {
+        for key in ["path", "dir", "name", "key", "prefix", "owner", "tool"] {
             if let Some(val) = obj.get(key).and_then(Value::as_str)
                 && !val.is_empty()
             {

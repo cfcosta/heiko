@@ -67,7 +67,7 @@ impl Inner {
     /// names it; else nothing.
     /// What `ctx.files` and `ctx.blobs` reach for `active`, with
     /// `uses.files`: its folders, the run's workspace, its package when it
-    /// is one of heiko's own, and its blobs in the run's project. A
+    /// is one of heiko's own, and its blobs in the run's owner. A
     /// `repository` folder is granted only for the active checkout.
     pub(super) fn files_of(
         &self,
@@ -157,7 +157,7 @@ impl Inner {
         let name = &active.loaded.declaration.name;
         Context {
             run: info,
-            project: self.chat.label(),
+            owner: self.chat.label(),
             now: now(),
             settings: active.settings.clone(),
             state: Value::Null,
@@ -506,7 +506,7 @@ impl Inner {
         if active.loaded.declaration.hooks.view {
             let run_base =
                 self.chat.info(&ctx.run, self.bindings.decide.is_some());
-            let project = self.chat.label();
+            let owner = self.chat.label();
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
@@ -532,7 +532,7 @@ impl Inner {
                 );
                 json!({
                     "run": run,
-                    "project": project,
+                    "owner": owner,
                     "now": now(),
                     "settings": settings,
                     "models": models,

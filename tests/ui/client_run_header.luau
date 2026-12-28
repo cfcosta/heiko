@@ -46,7 +46,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:seed_run({
 		id = "run-b",
 		title = "Unrelated beta run",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Other prompt",
@@ -54,7 +54,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:seed_run({
 		id = "run-a",
 		title = "Initial alpha run",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Long transcript prompt content",
@@ -118,7 +118,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-waiting",
 		title = "Waiting work",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Waiting prompt",
@@ -139,7 +139,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Soon replaced run",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Prompt",
@@ -152,7 +152,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Replacement live run",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-code",
 		prompt = "Running again",
 	})
@@ -160,15 +160,15 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	assert_title_once(app, "Replacement live run", "replacement title renders once")
 	t.equal(has_text(app, "Push", 244), false, "no review offer from prior revision")
 
-	-- Move the run out of the active project so the selected run is unavailable.
+	-- Move the run out of the active workspace so the selected run is unavailable.
 	app:seed_run({
 		id = "run-vanish",
-		title = "Other project run",
-		project = fixtures.scope("beta"),
+		title = "Other owner run",
+		owner = fixtures.scope("beta"),
 		prompt = "Elsewhere",
 	})
 	t.equal(has_text(app, "Replacement live run", 244), false, "no stale title when unavailable")
-	t.equal(has_text(app, "Other project run", 244), false, "foreign project run never leaks into header")
+	t.equal(has_text(app, "Other owner run", 244), false, "foreign owner run never leaks into header")
 	t.equal(has_text(app, "Push", 244), false, "no review offer when unavailable")
 	t.equal(has_text(app, "Run not found", 244), true, "missing-run fallback renders")
 	app:assert_layout_clean()

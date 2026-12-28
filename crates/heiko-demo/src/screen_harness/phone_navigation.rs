@@ -1,7 +1,7 @@
 use heiko_ui_rune::{RuneShellState, ShellAction};
 use heiko_ui_state::{catalog::OwnerCatalog, route::Route, update::HostUpdate};
 
-use super::{demo_run_view, replace_catalog_projects, set_remote_shell};
+use super::{demo_run_view, replace_catalog_owners, set_remote_shell};
 
 pub(super) enum Scenario {
     Cached,
@@ -23,15 +23,15 @@ impl Scenario {
             return;
         }
         set_remote_shell(state, false);
-        replace_catalog_projects(
+        replace_catalog_owners(
             state,
             OwnerCatalog::new([
-                (heiko_ui_plugin::OwnerId::Personal, "Phone project A"),
+                (heiko_ui_plugin::OwnerId::Personal, "Phone workspace A"),
                 (
                     "agent-0199b283-f06a-722b-8c75-476700ee0004"
                         .parse()
                         .unwrap(),
-                    "Phone project B",
+                    "Phone workspace B",
                 ),
             ]),
         );

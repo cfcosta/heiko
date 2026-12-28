@@ -45,7 +45,7 @@ local function seed_background_run(app)
 	app:seed_run({
 		id = "run-bg",
 		title = "Background builds",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Start builds",
 	})
@@ -111,7 +111,7 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 	app:seed_run({
 		id = "run-dup",
 		title = "Duplicate tool calls",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Run two identical commands",
 	})
@@ -204,14 +204,14 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 	app:seed_run({
 		id = "run-one",
 		title = "Run One Tools",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Run one prompt",
 	})
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two Tools",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Run two prompt",
 	})

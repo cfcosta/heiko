@@ -500,12 +500,12 @@ pub fn apply_plugin_request(
             class_a: None,
         })
     };
-    let new_run_event = |prompt, model, project, checkout| {
+    let new_run_event = |prompt, model, owner, checkout| {
         WorkspaceEvent::Command(HostCommand::NewRun {
             checkout,
             prompt,
             model,
-            project,
+            owner,
             images: Vec::new(),
             issue: None,
             request: heiko_ui_state::RequestId::fresh(),
@@ -593,7 +593,7 @@ pub fn apply_plugin_request(
                         say_event(run, text, model)
                     }
                     Some(_) => return ((), Vec::new()),
-                    None => new_run_event(text, model, ws.project, None),
+                    None => new_run_event(text, model, ws.owner, None),
                 };
                 ((), vec![ev])
             });
@@ -605,12 +605,9 @@ pub fn apply_plugin_request(
                 {
                     return ((), Vec::new());
                 }
-                let project = ws.project;
+                let owner = ws.owner;
                 let model = default_model_for_ws(ws);
-                (
-                    (),
-                    vec![new_run_event(text, model, project, Some(checkout))],
-                )
+                ((), vec![new_run_event(text, model, owner, Some(checkout))])
             });
         }
         Request::Composer(text) => state.put_plugin_composer_text(text),
@@ -684,7 +681,7 @@ fn default_model_for_ws(
 }
 
 /// Converts a plugin [`Link`] into a workspace [`Route`], filling empty
-/// `project`/`run` parameters from the current workspace context.
+/// `owner`/`run` parameters from the current workspace context.
 pub fn link_to_route(
     state: &RuneShellState,
     from_plugin: &str,
@@ -692,7 +689,7 @@ pub fn link_to_route(
 ) -> Route {
     let plugin = link.plugin.take().unwrap_or_else(|| from_plugin.to_owned());
     let plugin = intern(&plugin).to_owned();
-    if let Some(proj) = link.params.get_mut("project")
+    if let Some(proj) = link.params.get_mut("owner")
         && proj.is_empty()
     {
         *proj = state.active_owner().to_string();
@@ -812,7 +809,7 @@ mod tests {
                 [(own.clone(), OwnerId::Personal), (other.clone(), peer)]
             {
                 let mut view = RunView::new(id, "Title", "coder", "m");
-                view.project = owner;
+                view.owner = owner;
                 view.status = RunStatus::Running;
                 ws.synced.runs.push(view);
             }
@@ -1030,14 +1027,14 @@ mod tests {
         apply_plugin_request(&mut state, manager, author(&source));
         let events = state.take_workspace_events();
         assert!(
-            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{project, checkout:Some(id),..})]
-            if *project==heiko_ui_plugin::OwnerId::Personal && *id==source.id),
+            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{owner, checkout:Some(id),..})]
+            if *owner==heiko_ui_plugin::OwnerId::Personal && *id==source.id),
             "{events:?}"
         );
     }
 
     #[hegel::test(test_cases = 16)]
-    fn plugin_composer_keeps_project_drafts_and_submits_the_slash_command(
+    fn plugin_composer_keeps_owner_drafts_and_submits_the_slash_command(
         tc: hegel::TestCase,
     ) {
         use hegel::generators as gs;
@@ -1052,9 +1049,9 @@ mod tests {
 
         let in_chat = tc.draw(gs::booleans());
         let existing_draft = tc.draw(gs::booleans());
-        let other_project = tc.draw(gs::booleans());
+        let other_owner = tc.draw(gs::booleans());
         let compact = tc.draw(gs::booleans());
-        let (project, other) = if other_project {
+        let (owner, other) = if other_owner {
             ("agent-0199b283-f06a-722b-8c75-476700ee0004", "personal")
         } else {
             ("personal", "agent-0199b283-f06a-722b-8c75-476700ee0004")
@@ -1082,7 +1079,7 @@ mod tests {
         );
         for (id, text) in [
             (other, "Unrelated draft"),
-            (project, if existing_draft { "Existing draft" } else { "" }),
+            (owner, if existing_draft { "Existing draft" } else { "" }),
         ] {
             state.select_owner(id.parse().unwrap());
             state.navigate_workspace(Route::NewRun);
@@ -1097,7 +1094,7 @@ mod tests {
         if in_chat {
             let mut run =
                 RunView::new(chat_id.clone(), "Test chat", "coder", "model");
-            run.project = project.parse().unwrap();
+            run.owner = owner.parse().unwrap();
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
             state.navigate_workspace(Route::Run(chat_id));
             state.set_composer_text("Old chat draft");
@@ -1154,7 +1151,7 @@ end }
             Route::NewRun
         };
         assert_eq!(runner.state().route(), destination);
-        assert_eq!(runner.state().active_owner().to_string(), project);
+        assert_eq!(runner.state().active_owner().to_string(), owner);
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);
@@ -1199,19 +1196,19 @@ end }
             }
             [
                 WorkspaceEvent::Command(HostCommand::NewRun {
-                    project: target,
+                    owner: target,
                     prompt: text,
                     ..
                 }),
             ] if !in_chat => {
-                assert_eq!(target.to_string(), project);
+                assert_eq!(target.to_string(), owner);
                 assert_eq!(text, &prompt);
             }
             _ => panic!("unexpected plugin composer submission {submitted:?}"),
         }
         for (id, text) in [
             (
-                project,
+                owner,
                 if in_chat && existing_draft {
                     "Existing draft"
                 } else {

@@ -102,7 +102,7 @@ fn files(name: &str, plugin: &str) -> Files {
 fn context(weekday: &str) -> Context {
     Context {
         run: json!({ "id": "r1", "kind": "main", "turn": 1 }),
-        project: Value::Null,
+        owner: Value::Null,
         now: json!({ "unix": 0, "iso": "2026-10-09T10:00:00Z", "weekday": weekday }),
         settings: json!({ "days": ["Friday"] }),
         state: json!({}),
@@ -494,7 +494,7 @@ return heiko.plugin {
       ui.step { tool = "read", kind = "look", subject = "a.rs" },
       ui.rule(), ui.empty("Nothing yet."),
       ui.link("Notes", "notes"),
-      ui.link("Theirs", "page", { plugin = "heiko-memory", params = { project = "p" } }),
+      ui.link("Theirs", "page", { plugin = "heiko-memory", params = { owner = "p" } }),
       ui.section("more", "More", { "inside" }, { open = true }), ui.section("less", "Less", {}),
       ui.tabs("views", { { "One", { "first" } }, { "Two", { ui.mono("second") } } }),
       ui.input("note", { placeholder = "A note", multiline = true, submit = "save" }), ui.input("q"),

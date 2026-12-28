@@ -621,7 +621,7 @@ return ui.root {{
         workspace.apply(
             &HostUpdate::Run(Box::new(
                 RunView::new(RunId("r-71".into()), "Run", "coder", "model")
-                    .in_project(heiko_ui_plugin::OwnerId::Personal, "work"),
+                    .in_owner(heiko_ui_plugin::OwnerId::Personal, "work"),
             )),
             0,
         );

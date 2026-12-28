@@ -36,7 +36,7 @@ pub struct ActiveWorkState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HistoryRow {
     pub id: String,
-    pub project: String,
+    pub owner: String,
     pub title: String,
     pub subtitle: String,
     pub tokens: String,
@@ -48,7 +48,7 @@ pub struct HistoryRow {
 pub struct HistoryState {
     pub revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
+    pub owner: Option<String>,
     pub count: usize,
     pub start: usize,
     pub rows: Vec<HistoryRow>,
@@ -87,7 +87,7 @@ pub struct PhoneNavigationState {
     pub title: String,
     pub tab: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
+    pub owner: Option<String>,
     pub back: bool,
     pub drawer_open: bool,
     pub attention: usize,

@@ -1,4 +1,4 @@
--- Ported History screen: exact selected run preservation through Back, project scoping, and opt-in boundary.
+-- Ported History screen: exact selected run preservation through Back, owner scoping, and opt-in boundary.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -7,28 +7,28 @@ local history_buttons = ui.find_buttons
 local click_button, find_button, has_text, require_client_root =
 	ui.click_button, ui.find_button, ui.has_text, ui.assert_default_root
 
-local function seed_projects_and_runs(app)
+local function seed_owners_and_runs(app)
 	fixtures.seed_alpha_beta(app)
-	t.equal(app:active_project(), "personal", "catalog order does not select the workspace")
+	t.equal(app:active_owner(), "personal", "catalog order does not select the workspace")
 	app:host_update({ History = json.decode("[]") })
 	app:seed_run({
 		id = "hist-alpha-1",
 		title = "Repeated title",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-repo",
 		status = "done",
 	})
 	app:seed_run({
 		id = "hist-alpha-2",
 		title = "Repeated title",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-repo",
 		status = "done",
 	})
 	app:seed_run({
 		id = "hist-beta-1",
 		title = "Beta-only run",
-		project = fixtures.scope("beta"),
+		owner = fixtures.scope("beta"),
 		checkout = "beta-repo",
 		status = "done",
 	})
@@ -38,12 +38,12 @@ end
 t.screen("client_history desktop opens exact repeated-title run and preserves selection through Back", function(app)
 	app:desktop()
 	app:open("client-inbox")
-	seed_projects_and_runs(app)
+	seed_owners_and_runs(app)
 
 	click_button(app, "History")
 	require_client_root(app, "History")
 	t.equal(has_text(app, "History", 244), true, "History heading renders")
-	t.equal(has_text(app, "Beta-only run", 244), false, "other project run is excluded")
+	t.equal(has_text(app, "Beta-only run", 244), false, "other workspace run is excluded")
 	app:assert_layout_clean()
 	ui.quiet(app)
 
@@ -73,13 +73,13 @@ end)
 t.screen("client_history phone opens History from More tab and returns through Back", function(app)
 	app:phone()
 	app:open("client-inbox")
-	seed_projects_and_runs(app)
+	seed_owners_and_runs(app)
 
 	click_button(app, "More")
 	click_button(app, "More options")
 	click_button(app, "History")
 	require_client_root(app, "History")
-	t.equal(has_text(app, "Beta-only run"), false, "phone History scopes to active project")
+	t.equal(has_text(app, "Beta-only run"), false, "phone History scopes to active workspace")
 	app:assert_layout_clean()
 	ui.quiet(app)
 
@@ -102,7 +102,7 @@ t.screen("client_history phone opens History from More tab and returns through B
 	ui.quiet(app)
 end)
 
-t.screen("client_history renders empty state when scoped project has no runs", function(app)
+t.screen("client_history renders empty state when scoped owner has no runs", function(app)
 	app:desktop()
 	app:open("client-inbox")
 	app:seed_catalog({
@@ -112,7 +112,7 @@ t.screen("client_history renders empty state when scoped project has no runs", f
 		}),
 	})
 	click_button(app, "Empty")
-	t.equal(app:active_project(), fixtures.scope("gamma"))
+	t.equal(app:active_owner(), fixtures.scope("gamma"))
 	app:take_events()
 
 	click_button(app, "History")

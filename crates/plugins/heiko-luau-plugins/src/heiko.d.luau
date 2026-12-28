@@ -46,7 +46,7 @@ type ModelInfo = {
 	efforts: { string },
 }
 
--- A repository of a project: its id, the name the project lists it
+-- A repository of a workspace: its id, the name the workspace lists it
 -- under, and its checkout.
 type RepoEnv = {
 	id: string,
@@ -54,9 +54,9 @@ type RepoEnv = {
 	path: string,
 }
 
--- The project a hook works in: its id, which keys what a plugin keeps of
+-- The workspace a hook works in: its id, which keys what a plugin keeps of
 -- it, the name the switcher lists it under, and all its repositories.
-type ProjectEnv = {
+type OwnerEnv = {
 	id: string,
 	name: string,
 	repos: { RepoEnv },
@@ -65,10 +65,10 @@ type ProjectEnv = {
 type RunEnv = {
 	id: string?,
 	kind: ("chat" | "app")?,
-	-- The project's id.
-	project: string?,
+	-- The owner's id.
+	owner: string?,
 	-- In a run, the repositories it works in, its home first; in a hook
-	-- of a project outside a run, all the project's.
+	-- of a workspace outside a run, all the workspace's.
 	repos: { RepoEnv }?,
 	repo_kind: string?,
 	model: string?,
@@ -81,8 +81,8 @@ type RunEnv = {
 
 type Env = {
 	run: RunEnv,
-	-- In every hook that has a project.
-	project: ProjectEnv?,
+	-- In every hook that has a workspace.
+	owner: OwnerEnv?,
 	now: Now,
 	settings: { [string]: any },
 	models: { ModelInfo },
@@ -305,7 +305,7 @@ type HeikoFiles = {
 	roots: () -> { [string]: string },
 	remote: (path: string) -> { url: string, normalized: string }?,
 	-- decode_path removed
-	repositories: () -> { { id: string, project: string, name: string, folder: string?, remote: string?, normalized: string? } },
+	repositories: () -> { { id: string, owner: string, name: string, folder: string?, remote: string?, normalized: string? } },
 	repository: (name: string) -> string?,
 	write: (path: string, text: string) -> (),
 	remove: (path: string) -> (),
@@ -439,7 +439,7 @@ type HeikoCmd = {
 	notice: (notice: { title: string, body: string? }) -> Command,
 	chats: {
 		wake: (run: string, text: string) -> Command,
-		start: (chat: { project: string?, repo: string?, text: string, issue: string? }) -> Command,
+		start: (chat: { owner: string?, repo: string?, text: string, issue: string? }) -> Command,
 		steer: (chat: { run: string, text: string }) -> Command,
 	},
 	agents: {
@@ -536,9 +536,9 @@ export type InboxAction = {
 	said: string?,
 }
 
--- What a plugin puts in a project's inbox: an entry of the `inbox` list
--- `owner_data` returns (of the project) or `app` returns (of the app,
--- in every project's inbox). `id` stays the same while the thing waits;
+-- What a plugin puts in a workspace's inbox: an entry of the `inbox` list
+-- `owner_data` returns (of the owner) or `app` returns (of the app,
+-- in every workspace's inbox). `id` stays the same while the thing waits;
 -- `icon` names one of the interface's icons, or `status` a state's;
 -- `run` makes it that run's one item; `detail` is drawn beside the
 -- list, and `prompt` is the bold line of its card of answers.
@@ -679,7 +679,7 @@ export type ScreenApp = {
 	take_open_urls: (self: ScreenApp) -> { string },
 	take_desktop_actions: (self: ScreenApp) -> { { action: string, target: any } },
 	resolve_file_dialog: (self: ScreenApp, path: string?) -> (),
-	active_project: (self: ScreenApp) -> string?,
+	active_owner: (self: ScreenApp) -> string?,
 	assert_visible: (self: ScreenApp, selector: string) -> (),
 	assert_present: (self: ScreenApp, selector: string) -> (),
 	assert_hittable: (self: ScreenApp, selector: string) -> (),

@@ -1,4 +1,4 @@
--- Issues own runs (ADR 0075): the whole life of a project's issues,
+-- Issues own runs (ADR 0075): the whole life of a workspace's issues,
 -- held to a plain model. Runs start with and without issues.
 -- runs with none research, then open their issue or join one; runs
 -- propose moves and links, publish and end; the person saves issues,
@@ -24,7 +24,7 @@ local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
 local TITLE = { ready = "Ready", in_progress = "In progress", in_review = "In review", blocked = "Blocked", done = "Done" }
 local AT = { ready = 1, in_progress = 2, in_review = 3, blocked = 4, done = 5 }
 
--- The world: one project's store, a clock, and the model.
+-- The world: one workspace's store, a clock, and the model.
 local function world()
 	return {
 		store = {},
@@ -52,7 +52,7 @@ local function iso(n)
 	return string.format("2026-11-05T%02d:%02d:%02dZ", 9 + n // 3600, (n // 60) % 60, n % 60)
 end
 
--- A fake run `id` of the project, at the world's time.
+-- A fake run `id` of the workspace, at the world's time.
 local function run_of(w, id)
 	return t.run({
 		id = id or "person",

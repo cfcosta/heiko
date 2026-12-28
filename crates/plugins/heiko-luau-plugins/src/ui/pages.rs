@@ -15,7 +15,7 @@ use serde_json::json;
 use super::{
     LuauPluginsUi,
     PAGE,
-    embed::{PAGE_PARAM, PROJECT_PARAM, embed_page},
+    embed::{OWNER_PARAM, PAGE_PARAM, embed_page},
 };
 use crate::Fetch;
 
@@ -31,7 +31,7 @@ impl From<BTreeMap<String, String>> for PageParams {
                 key.as_str(),
                 ENTRY
                     | PAGE_PARAM
-                    | PROJECT_PARAM
+                    | OWNER_PARAM
                     | heiko_ui_plugin::SCOPE
                     | "drafts"
             )
@@ -72,7 +72,7 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
                 embed_page(tree, entry, Scope::App)
             });
     };
-    let (scope, kept) = match view.params.get(PROJECT_PARAM) {
+    let (scope, kept) = match view.params.get(OWNER_PARAM) {
         Some(raw) => {
             let Ok(owner) = raw.parse() else {
                 return Node::empty();
@@ -131,7 +131,7 @@ pub fn page_link(plugin: &str, page: &str, scope: Scope) -> Link {
     let link = entry_link(plugin).param(PAGE_PARAM, page);
     match scope {
         Scope::App => link,
-        Scope::Owner(owner) => link.param(PROJECT_PARAM, owner.to_string()),
+        Scope::Owner(owner) => link.param(OWNER_PARAM, owner.to_string()),
     }
 }
 

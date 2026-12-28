@@ -8,7 +8,7 @@ local click_button, has_text = ui.click_button, ui.has_text
 local function setup_catalog(app)
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "TextProject" },
+			{ id = "personal", name = "TextWorkspace" },
 		}),
 	})
 end
@@ -67,7 +67,7 @@ t.screen(
 		app:seed_run({
 			id = "run-rich-md",
 			title = "Rich Markdown Run",
-			project = "personal",
+			owner = "personal",
 			status = "waiting",
 			prompt = "Audit the markdown renderer",
 		})
@@ -118,7 +118,7 @@ t.screen(
 		app:seed_run({
 			id = "run-rich-md",
 			title = "Rich Markdown Run",
-			project = "personal",
+			owner = "personal",
 			status = "waiting",
 			prompt = "Reordered prompt target",
 		})
@@ -137,7 +137,7 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 	app:seed_run({
 		id = "run-unsafe-links",
 		title = "Unsafe Links Run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Check link scheme filtering",
 	})
@@ -172,7 +172,7 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 	app:seed_run({
 		id = "run-unsafe-links",
 		title = "Unsafe Links Run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Revised run content",
 	})

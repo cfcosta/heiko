@@ -1,6 +1,5 @@
-//! What of an agent is in its own project's inbox (ADR 0075): the keys
-//! its triggers name that the store lacks, as one item, and that
-//! nothing wakes it. What it left the person is `alert`'s.
+//! Each agent sees its missing keys and any missing wake trigger.
+//! Alerts addressed to the person go through the waiting list.
 
 use std::rc::Rc;
 
@@ -82,10 +81,8 @@ fn missing(look: &Look) -> Vec<&'static str> {
         .collect()
 }
 
-/// The inbox of `project`, as the plugin gives it: `agents` are the
-/// overview's, and `projects` say which project is which agent's.
 fn inbox_of(
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
     agents: &[Agent],
 ) -> Vec<InboxItem> {
     let overview = Overview {
@@ -96,17 +93,13 @@ fn inbox_of(
         &AgentsUi,
         overview,
         Handle::new(NAME, Rc::new(|_, _| {})),
-        |view| ui::inbox(&project, view),
+        |view| ui::inbox(&owner, view),
     )
 }
 
-/// However two agents look, over a few looks: each one's own project
-/// has one item for its missing keys while any is missing, saying how
-/// many and which, under one id; one more while nothing wakes it; and
-/// nothing else. A key saved changes the count, and the last one saved
-/// takes the item away, alone. A project that is no agent's has none,
-/// and neither agent's items are in the other's project. Every item
-/// leads to its own project's page and crosses to a phone as it is.
+/// A missing key update changes one stable item. The personal
+/// workspace and the other agent never inherit it. Following a link
+/// on a phone must take the reader to the same agent.
 #[hegel::test(test_cases = 300)]
 fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
     let looks: Vec<(Look, Look)> = tc.draw(
@@ -129,7 +122,7 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
         for (agent, look) in agents.iter().zip([triage, deps]) {
             let name = agent.name.as_str();
             let scope = agent.id.scope();
-            let project = scope.to_string();
+            let owner = scope.to_string();
             let items = inbox_of(scope, &agents);
             let missing = missing(look);
             let mut expected = Vec::new();
@@ -158,7 +151,7 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
                 let named: Vec<String> = mono(&keys.detail);
                 assert_eq!(named, missing, "the keys it names");
                 let open = keys.open.as_ref().unwrap();
-                assert_eq!(open.link.params["project"], project);
+                assert_eq!(open.link.params["owner"], owner);
                 assert_eq!(open.link.params[SECTION], KEYS);
             }
             if let Some(broken) =

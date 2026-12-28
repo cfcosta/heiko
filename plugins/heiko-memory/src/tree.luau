@@ -21,8 +21,8 @@ M.ENTRY_BYTES = 280
 -- Blocks up to this many memories compress directly from the raw log entries.
 M.RAW_MAX = 16
 
--- Default reading budgets injected at `start` (`wake`): project and user scopes.
-M.PROJECT_WAKE_LINES = 96
+-- Default reading budgets injected at `start` (`wake`): workspace and user scopes.
+M.OWNER_WAKE_LINES = 96
 M.USER_WAKE_LINES = 32
 M.MIN_WAKE_LINES = 8
 M.MAX_WAKE_LINES = 500

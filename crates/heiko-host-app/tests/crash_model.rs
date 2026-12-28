@@ -1406,7 +1406,7 @@ impl Machine {
         self.reopen();
     }
 
-    /// A chat starts in one of the other repositories, of any project.
+    /// A chat starts in one of the other repositories, of any owner.
     #[rule]
     fn start_a_chat_elsewhere(&mut self, tc: TestCase) {
         let listed: Vec<String> = {
@@ -1624,7 +1624,7 @@ fn check(machine: &mut Machine) {
     for view in &views {
         let home = view.checkout.as_ref().expect("a run has a home");
         catalog.repo_by_id(home).expect("its checkout is listed");
-        assert_eq!(view.project, heiko_ui_plugin::OwnerId::Personal);
+        assert_eq!(view.owner, heiko_ui_plugin::OwnerId::Personal);
     }
 }
 
@@ -1651,8 +1651,8 @@ fn a_crash_anywhere_loses_nothing_nightly(tc: TestCase) {
 
 /// heiko closed as a chat started, right after its message and before
 /// its first answer (found by `every_write_is_a_place_to_close` once a
-/// run had a project and a home: the chat came back with neither, and
-/// the interface lists such a run under whichever project comes first).
+/// run had a workspace and a home: the chat came back with neither, and
+/// the interface lists such a run under whichever owner comes first).
 /// Store the checkout with the first input. Other listed repositories
 /// cannot join the session on restart.
 #[test]
@@ -1677,7 +1677,7 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let home = catalog.repo(REPO).unwrap();
     assert!(catalog.repo("repo-b").is_some());
     assert_eq!(view.checkout.as_ref(), Some(&home.id));
-    assert_eq!(view.project, heiko_ui_plugin::OwnerId::Personal);
+    assert_eq!(view.owner, heiko_ui_plugin::OwnerId::Personal);
 }
 
 /// The host answers a new chat, or a message to one, only once the
@@ -1901,7 +1901,7 @@ fn closing_lets_go_of_what_heiko_opened() {
 }
 
 /// Issue #38: When `add_local` completes in-place setup but saving the
-/// project catalog fails, retrying after restart adopts the existing setup
+/// owner catalog fails, retrying after restart adopts the existing setup
 /// and ID without allocating duplicates or a second main workspace.
 #[test]
 fn add_local_recovers_setup_after_catalog_write_failure() {

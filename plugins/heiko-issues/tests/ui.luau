@@ -6,7 +6,7 @@ local t = heiko.test
 local g = t.gen
 local H = require("test_helpers")
 
--- A project with two epics, children that block each other, and issues
+-- A workspace with two epics, children that block each other, and issues
 -- in every column.
 local function world()
 	local run = t.run({ id = "r1" })

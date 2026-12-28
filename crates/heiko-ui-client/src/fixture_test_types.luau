@@ -7,7 +7,7 @@ type FixtureRequest = {
     read host: string,
     read provider: string,
     read service: string,
-    read project: string,
+    read owner: string,
     read command: string,
     read record: string,
     read expected: string,
@@ -37,7 +37,7 @@ type FixturePage = {
 type FixtureTest = HeikoTest & {
     read service: (alias: string) -> FixtureService,
     read mount: (app: ScreenApp, options: {
-        project: string,
+        owner: string,
         records: { [FixtureService]: { { [string]: unknown } } }?,
         reads: { [FixtureService]: ScriptedRead }?,
         reverse: boolean?,

@@ -1199,11 +1199,11 @@ return heiko.plugin { uses = { store = true },
 }
 "#;
 
-/// A plugin's page of a project and what it keeps of it read its
+/// A plugin's page of a workspace and what it keeps of it read its
 /// store there, and whether a decider key is saved; an action from the page
-/// writes it, and another project's store is its own (ADR 0075).
+/// writes it, and another workspace's store is its own (ADR 0075).
 #[test]
-fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
+fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), LISTS, None);
     for text in ["milk", "eggs"] {
@@ -1253,11 +1253,11 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         &Default::default(),
     ));
     assert!(keyed.value().to_string().contains("keyed"), "{keyed:?}");
-    // Its buttons act in the project the page shows.
+    // Its buttons act in the workspace the page shows.
     assert!(tree.contains("luau-owner/greet/drop"), "{tree}");
     // Page data cannot turn an application fetch into a personal one.
     let params = serde_json::from_value(
-        serde_json::json!({"project":"personal","scope":"personal"}),
+        serde_json::json!({"owner":"personal","scope":"personal"}),
     )
     .unwrap();
     let app = block_on_io(registry.page(
@@ -1305,7 +1305,7 @@ return heiko.plugin { uses = { store = true },
 "#;
 
 /// As heiko starts, `recover` lets go of what a plugin held for the runs
-/// found cut off, in each project, and keeps what it holds for
+/// found cut off, in each workspace, and keeps what it holds for
 /// others.
 #[test]
 fn recover_lets_go_of_what_dead_runs_held() {
@@ -1313,7 +1313,7 @@ fn recover_lets_go_of_what_dead_runs_held() {
     let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
-    for (project, issue, run) in [
+    for (owner, issue, run) in [
         ("personal", "td-1", "r-dead"),
         ("personal", "td-2", "r-live"),
         (
@@ -1324,7 +1324,7 @@ fn recover_lets_go_of_what_dead_runs_held() {
     ] {
         block_on_io(registry.page_action(
             "greet",
-            heiko_luau_plugins::Scope::Owner(project.parse().unwrap()),
+            heiko_luau_plugins::Scope::Owner(owner.parse().unwrap()),
             "claim",
             serde_json::json!({ "issue": issue, "run": run }),
             None,
@@ -1343,12 +1343,13 @@ fn recover_lets_go_of_what_dead_runs_held() {
             &["r-dead".into()],
         ),
     );
-    let held = |project: &str| -> Vec<String> {
-        let kv = block_on_io(registry.stores().of(
-            "greet",
-            project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
-        ))
-        .unwrap();
+    let held = |owner: &str| -> Vec<String> {
+        let kv =
+            block_on_io(registry.stores().of(
+                "greet",
+                owner.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+            ))
+            .unwrap();
         block_on_io(kv.everything()).unwrap().into_keys().collect()
     };
     assert_eq!(held("personal"), ["claim/td-2"]);
@@ -1457,8 +1458,8 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
   pages = {
     notes = function(params, model, env)
       return ui.stack({
-        ui.text("project " .. tostring(params.project) .. "/" .. tostring(env.run.project)),
-        ui.text("named " .. tostring(env.project and env.project.name)),
+        ui.text("owner " .. tostring(params.owner) .. "/" .. tostring(env.run.owner)),
+        ui.text("named " .. tostring(env.owner and env.owner.name)),
         ui.text("checkout " .. tostring(env.run.checkout)),
         ui.text("search " .. tostring((params.drafts or {}).search)),
         ui.text("here " .. tostring(heiko.await(heiko.cmd.files.roots())["repository/greet"])),
@@ -1490,13 +1491,13 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         &drafts,
     ));
     let tree = page.value().to_string();
-    assert!(tree.contains("project nil/nil"), "{tree}");
+    assert!(tree.contains("owner nil/nil"), "{tree}");
     assert!(tree.contains("named nil"), "{tree}");
     assert!(tree.contains("search milk"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     // Its links open its pages of the app, its switches its actions.
     assert!(tree.contains(r#""page":"notes""#), "{tree}");
-    assert!(!tree.contains(r#""project":"#), "{tree}");
+    assert!(!tree.contains(r#""owner":"#), "{tree}");
     assert!(tree.contains("luau-app/greet/tick"), "{tree}");
 
     // Reads and commands have disjoint wire shapes, even for this package.
@@ -1530,13 +1531,13 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         &Default::default(),
     ));
     let tree = shop.value().to_string();
-    assert!(tree.contains("project personal/personal"), "{tree}");
+    assert!(tree.contains("owner personal/personal"), "{tree}");
     assert!(tree.contains("named Personal"), "{tree}");
     assert!(tree.contains("checkout nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-owner/greet/tick"), "{tree}");
-    // Its links open its pages of that project.
-    assert!(tree.contains(r#""project":"personal""#), "{tree}");
+    // Its links open its pages of that owner.
+    assert!(tree.contains(r#""owner":"personal""#), "{tree}");
 }
 
 /// A disconnected client cannot lose state. Race two actions on the same

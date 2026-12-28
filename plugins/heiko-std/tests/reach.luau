@@ -410,7 +410,7 @@ t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, a
 		stores = {
 			beta = {},
 		},
-		project = "alpha",
+		owner = "alpha",
 	})
 	local got = run:call(function()
 		-- Expecting `{}` when the store holds `array({})` must fail CAS.

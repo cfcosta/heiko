@@ -17,7 +17,7 @@ local function assert_no_send_or_launch(events)
 	end
 end
 
-t.screen("client_composer_slash_filter_dismiss_select_width_and_projects", function(app)
+t.screen("client_composer_slash_filter_dismiss_select_width_and_owners", function(app)
 	app:desktop()
 	fixtures.seed_alpha_beta(app)
 	app:open("client-inbox")
@@ -44,7 +44,7 @@ t.screen("client_composer_slash_filter_dismiss_select_width_and_projects", funct
 	t.equal(composer_text(app), "keep café 並行", "outside tap preserves Unicode draft")
 	assert_no_send_or_launch(app:take_events())
 
-	-- 2. Resize between desktop and phone and switch projects without losing draft.
+	-- 2. Resize between desktop and phone and switch owners without losing draft.
 	app:phone()
 	app:assert_route("NewRun")
 	t.equal(composer_text(app), "keep café 並行", "phone resize preserves draft")
@@ -59,12 +59,12 @@ t.screen("client_composer_slash_filter_dismiss_select_width_and_projects", funct
 	click_button(app, "Beta")
 	app:open("client-inbox")
 	click_button(app, "New run")
-	t.equal(composer_text(app), "", "Beta project has isolated draft")
+	t.equal(composer_text(app), "", "Beta workspace has isolated draft")
 
 	click_button(app, "Alpha")
 	app:open("client-inbox")
 	click_button(app, "New run")
-	t.equal(composer_text(app), "keep café 並行", "Alpha Unicode draft restored after project switch")
+	t.equal(composer_text(app), "keep café 並行", "Alpha Unicode draft restored after owner switch")
 
 	-- 3. Built-in /clear consumes the draft; /mo filters and selects /models; /go inserts `/goal `.
 	app:click("composer-slash-btn")

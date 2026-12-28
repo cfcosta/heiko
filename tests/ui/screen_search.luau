@@ -77,12 +77,12 @@ t.screen("search palette autofocuses input, filters, submits on Enter, and shows
 	app:assert_text("Models")
 	app:assert_layout_clean()
 
-	-- Search for a project plugin page ("memory") and open via Enter.
+	-- Search for a workspace plugin page ("memory") and open via Enter.
 	open_search(app)
 	app:type("memory")
 	app:assert_layout_clean()
 	app:key("enter")
-	t.equal(find_by_id(app, "search-palette-dialog"), nil, "Enter opens matched project plugin page")
+	t.equal(find_by_id(app, "search-palette-dialog"), nil, "Enter opens matched owner plugin page")
 	app:assert_text("Memory")
 	app:assert_layout_clean()
 

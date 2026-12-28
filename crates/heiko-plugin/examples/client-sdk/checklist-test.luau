@@ -4,7 +4,7 @@ local tasks = t.service("tasks")
 
 t.screen("finish one checklist record", function(app)
     local page = t.mount(app, {
-        project = "sample",
+        owner = "sample",
         records = { [tasks] = {
             { id = "mail", title = "Mail", done = false, revision = "r1" },
             { id = "invoice", title = "Invoice", done = false, revision = "r2" },

@@ -80,7 +80,7 @@ function ScriptedHost:step()
 			self.app:seed_run({
 				id = id,
 				title = req.prompt,
-				project = req.project,
+				owner = req.owner,
 				checkout = req.checkout,
 				model = req.model.model ~= "" and req.model.model or self.default_model,
 				prompt = req.prompt,

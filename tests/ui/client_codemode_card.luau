@@ -21,7 +21,7 @@ local function setup_run(app, run_id, title)
 	app:seed_run({
 		id = run_id,
 		title = title,
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Run codemode script",
 	})

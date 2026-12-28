@@ -20,8 +20,8 @@ use super::{
 /// card or in the transcript acts on the run it is drawn in.
 pub(super) const LUAU: &str = "luau/";
 
-/// What the actions of a Luau plugin's page of a project start with
-/// ([`embed_project`]): carried out in the project the page shows.
+/// What the actions of a Luau plugin's page of a workspace start with
+/// ([`embed_owner`]): carried out in the workspace the page shows.
 pub(super) const LUAU_OWNER: &str = "luau-owner/";
 
 /// The mark of an action of a plugin's page of the app (ADR 0050, gap K).
@@ -34,8 +34,8 @@ pub(super) const ANSWER: &str = "luau-answer";
 /// The page parameter naming which of a plugin's pages it shows.
 pub const PAGE_PARAM: &str = "page";
 
-/// The page parameter naming the project a plugin's page shows, by its id.
-pub const PROJECT_PARAM: &str = "project";
+/// The page parameter naming the workspace a plugin's page shows, by its id.
+pub const OWNER_PARAM: &str = "owner";
 
 pub(super) fn prefix(scope: Scope) -> &'static str {
     match scope {
@@ -57,7 +57,7 @@ fn lower(piece: &Value, plugin: &str, page: Option<Scope>) -> Node {
         if to.plugin.is_some() {
             return Some(to);
         }
-        let scope = match (page, to.params.get(PROJECT_PARAM)) {
+        let scope = match (page, to.params.get(OWNER_PARAM)) {
             (Some(Scope::Owner(owner)), _) => Scope::Owner(owner),
             (_, Some(raw)) => Scope::Owner(raw.parse().ok()?),
             _ => Scope::App,

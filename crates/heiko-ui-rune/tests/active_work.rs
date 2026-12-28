@@ -1,4 +1,4 @@
-//! Active work (ADR 0080, #131): every project's open runs on one page,
+//! Active work (ADR 0080, #131): every workspace's open runs on one page,
 //! by lane, with open, stop and close, on the desktop and the phone.
 
 use heiko_agent::{event::StopReason, tool::RunId};
@@ -23,7 +23,7 @@ use crate::common::{
     route,
 };
 
-/// Two projects, `heiko` open: a failed docbert run, a working heiko run
+/// Two workspaces, `heiko` open: a failed docbert run, a working heiko run
 /// and an idle docbert run.
 fn state(width: f32) -> RuneShellState {
     let catalog = make_catalog(&[
@@ -69,7 +69,7 @@ fn text_position(runner: &RuneScreenRunner, needle: &str) -> usize {
 }
 
 #[test]
-fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
+fn every_owners_runs_are_listed_by_lane_on_desktop_and_phone() {
     for size in [DESKTOP, PHONE] {
         let runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
@@ -100,13 +100,13 @@ fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
 }
 
 #[test]
-fn a_row_opens_its_run_in_its_own_project() {
+fn a_row_opens_its_run_in_its_own_owner() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
         click_label(&mut runner, "failed");
         assert_eq!(route(&runner), Route::Run(RunId("failed".into())));
         assert_eq!(
-            runner.state().with_workspace(|ws| ws.project),
+            runner.state().with_workspace(|ws| ws.owner),
             "agent-0199b283-f06a-722b-8c75-476700ee1001"
                 .parse()
                 .unwrap()

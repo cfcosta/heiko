@@ -28,24 +28,24 @@ use crate::common::{
 };
 
 /// A plugin that answers what its hooks are given, keeps a store, starts
-/// chats and, as a job, reads its store in every project.
+/// chats and, as a job, reads its store in every workspace.
 const PROBE: &str = r#"
 local heiko = require("heiko")
 local cmd = heiko.cmd
 local function seen(env)
   return {
     run = env.run,
-    project = env.project or json.null,
+    owner = env.owner or json.null,
     roots = heiko.await(cmd.files.roots()),
   }
 end
 return heiko.plugin({
   uses = { store = true, chats = true, files = { "repository/probe" } },
   owner_nav = { label = "Probe", page = "seen", icon = "plug" },
-  pages = { seen = function(params, model, env) return heiko.ui.text(tostring(params.project)) end },
+  pages = { seen = function(params, model, env) return heiko.ui.text(tostring(params.owner)) end },
   owner_data = function(_, model, env) return seen(env) end,
   recover = function(input, model, env)
-    heiko.give(cmd.store.put("recovered", { run = env.run, project = env.project, runs = input.runs }))
+    heiko.give(cmd.store.put("recovered", { run = env.run, owner = env.owner, runs = input.runs }))
   end,
   actions = {
     seen = function(args, model, env) return seen(env) end,
@@ -54,7 +54,7 @@ return heiko.plugin({
     drop = function(args) heiko.give(cmd.store.delete(args.key)) end,
     list = function() return heiko.await(cmd.store.list("")) end,
     start = function(args)
-      return heiko.await(cmd.chats.start({ project = args.project, repo = args.repo, text = "go", issue = args.issue }))
+      return heiko.await(cmd.chats.start({ owner = args.owner, repo = args.repo, text = "go", issue = args.issue }))
     end,
   },
   jobs = {
@@ -92,14 +92,11 @@ const ALPHA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0003";
 const BETA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0004";
 const STORED: &str = "agent-0199b283-f06a-722b-8c75-476700ee0005";
 
-/// The project metadata is visible. No checkout folder was granted.
-fn assert_hook_is_in(seen: &Value, project: &OwnerId) {
-    assert_eq!(seen["run"]["project"], project.to_string());
+/// The workspace metadata is visible. No checkout folder was granted.
+fn assert_hook_is_in(seen: &Value, owner: &OwnerId) {
+    assert_eq!(seen["run"]["owner"], owner.to_string());
     assert!(seen["run"].get("checkout").is_none());
-    assert_eq!(
-        seen["project"],
-        json!({"id":*project,"name":project.to_string()})
-    );
+    assert_eq!(seen["owner"], json!({"id":*owner,"name":owner.to_string()}));
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
 
@@ -134,29 +131,29 @@ fn opening_an_agents_workspace_cannot_impersonate_it() {
 fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let home = tempfile::tempdir().unwrap();
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-    let mut projects = Vec::new();
+    let mut owners = Vec::new();
     for at in 0..count {
-        projects.push(
+        owners.push(
             format!("agent-0199b283-f06a-722b-8c75-476700ee{at:04}")
                 .parse::<OwnerId>()
                 .unwrap(),
         );
     }
     let registry = registry_of(home.path(), PROBE);
-    for project in &projects {
-        let kept = block_on_io(registry.owner_data(*project));
-        assert_hook_is_in(&kept.0["probe"], project);
-        assert_eq!(kept.0["probe"]["run"], json!({"project":*project}));
+    for owner in &owners {
+        let kept = block_on_io(registry.owner_data(*owner));
+        assert_hook_is_in(&kept.0["probe"], owner);
+        assert_eq!(kept.0["probe"]["run"], json!({"owner":*owner}));
         let acted = block_on_io(registry.page_action(
             "probe",
-            heiko_luau_plugins::Scope::Owner(*project),
+            heiko_luau_plugins::Scope::Owner(*owner),
             "seen",
             json!({}),
             None,
             None,
         ))
         .unwrap();
-        assert_hook_is_in(&acted, project);
+        assert_hook_is_in(&acted, owner);
     }
 }
 
@@ -167,11 +164,11 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let never = block_on_io(registry.owner_data(unknown));
     let seen = &never.0["probe"];
-    assert_eq!(seen["run"]["project"], unknown.to_string(), "{seen}");
-    assert_eq!(seen["project"]["id"], unknown.to_string(), "{seen}");
-    assert_eq!(seen["project"]["name"], unknown.to_string(), "{seen}");
+    assert_eq!(seen["run"]["owner"], unknown.to_string(), "{seen}");
+    assert_eq!(seen["owner"]["id"], unknown.to_string(), "{seen}");
+    assert_eq!(seen["owner"]["name"], unknown.to_string(), "{seen}");
     assert_eq!(seen["roots"].get("repository/probe"), None, "{seen}");
-    // It reaches no repository's folder: not the known project's either.
+    // It reaches no repository's folder: not the known owner's either.
     let theirs = home.path().join("heiko/one/probe/note.md");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     std::fs::write(&theirs, "theirs").unwrap();
@@ -207,10 +204,10 @@ fn a_job_reads_each_owners_independent_store() {
         },
     );
     block_on_io(registry.load_built_in());
-    let act = |project: &str, action: &str, args: Value| {
+    let act = |owner: &str, action: &str, args: Value| {
         block_on_io(registry.page_action(
             "probe",
-            heiko_luau_plugins::Scope::Owner(project.parse().unwrap()),
+            heiko_luau_plugins::Scope::Owner(owner.parse().unwrap()),
             action,
             args,
             None,
@@ -234,10 +231,10 @@ fn a_job_reads_each_owners_independent_store() {
     assert_eq!(
         act(ALPHA, "list", json!({})),
         json!([{ "key": "k", "value": "one" }, { "key": "only-1", "value": 1 }]),
-        "a delete in one project leaves the other's keys"
+        "a delete in one workspace leaves the other's keys"
     );
     act(BETA, "put", json!({ "key": "k", "value": "two" }));
-    // One database per plugin and project, named by the project's id.
+    // One database per plugin and owner, named by the workspace's id.
     assert!(
         home.path()
             .join(format!("stores/probe/{ALPHA}.db"))
@@ -281,13 +278,13 @@ fn a_job_reads_each_owners_independent_store() {
 }
 
 /// ADR 0075, `recover`: as heiko starts, each plugin's `recover` runs in
-/// each project by id, with `env.run = { project }` and the store
-/// it keeps there; a project it keeps a store in is recovered whether or
+/// each workspace by id, with `env.run = { owner }` and the store
+/// it keeps there; a workspace it keeps a store in is recovered whether or
 /// not heiko lists it yet.
 #[test]
-fn recover_runs_in_each_project_by_id() {
+fn recover_runs_in_each_owner_by_id() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [ALPHA, BETA].map(|s| s.parse::<OwnerId>().unwrap());
+    let owners = [ALPHA, BETA].map(|s| s.parse::<OwnerId>().unwrap());
     let registry = registry_of(home.path(), PROBE);
     block_on_io(registry.page_action(
         "probe",
@@ -298,19 +295,19 @@ fn recover_runs_in_each_project_by_id() {
         None,
     ))
     .unwrap();
-    block_on_io(registry.recover(&projects, &["r-dead".into()]));
-    for project in &projects {
-        let kv = block_on_io(registry.stores().of("probe", *project)).unwrap();
+    block_on_io(registry.recover(&owners, &["r-dead".into()]));
+    for owner in &owners {
+        let kv = block_on_io(registry.stores().of("probe", *owner)).unwrap();
         let kept = block_on_io(kv.everything()).unwrap();
         let recovered = &kept["recovered"];
         assert_eq!(recovered["runs"], json!(["r-dead"]));
         assert_eq!(
             recovered["run"],
             json!({
-                "project": *project,
+                "owner": *owner,
             })
         );
-        assert_eq!(recovered["project"]["name"], json!(project.to_string()));
+        assert_eq!(recovered["owner"]["name"], json!(owner.to_string()));
     }
     let kv = block_on_io(
         registry
@@ -319,7 +316,7 @@ fn recover_runs_in_each_project_by_id() {
     )
     .unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
-    assert_eq!(kept["recovered"]["run"]["project"], STORED, "{kept:?}");
+    assert_eq!(kept["recovered"]["run"]["owner"], STORED, "{kept:?}");
 }
 
 use crate::common::FakeChats as Chats;
@@ -342,10 +339,10 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     for owner in [ALPHA, BETA] {
         assert_eq!(
             start(owner, json!({"issue":"is-7a20"})).unwrap(),
-            json!({"run":"r-new","project":owner})
+            json!({"run":"r-new","owner":owner})
         );
         for args in [
-            json!({"project":ALPHA}),
+            json!({"owner":ALPHA}),
             json!({"repo":"shop"}),
             json!({"issue":" "}),
             json!({"issue":0}),
@@ -494,12 +491,12 @@ fn an_action_uses_only_the_attached_checkout() {
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
     let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
-    assert_eq!(seen["run"]["project"], "personal", "{seen}");
+    assert_eq!(seen["run"]["owner"], "personal", "{seen}");
     assert_eq!(
         seen["run"]["checkout"],
         json!({"id":"id-docs","name":"docs"})
     );
-    assert!(seen["project"].get("repos").is_none());
+    assert!(seen["owner"].get("repos").is_none());
     assert_eq!(
         seen["roots"]["repository/probe"],
         json!(docs.dir.join("probe").display().to_string()),
@@ -519,7 +516,7 @@ return heiko.plugin({
         heiko.give(cmd.store.put("seen", true))
         model.seen = {
           run = env.run,
-          project = env.project,
+          owner = env.owner,
           roots = heiko.await(cmd.files.roots()),
         }
         return "ok"
@@ -590,13 +587,13 @@ fn a_run_sees_its_owner_and_optional_checkout() {
     });
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
     assert_eq!(seen["run"]["kind"], "chat");
-    assert_eq!(seen["run"]["project"], ALPHA);
+    assert_eq!(seen["run"]["owner"], ALPHA);
     assert_eq!(seen["run"]["agent"], "acme");
     assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
     assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
     assert_eq!(
-        seen["project"],
+        seen["owner"],
         json!({
             "id": ALPHA, "name": "acme",
         }),
@@ -607,7 +604,7 @@ fn a_run_sees_its_owner_and_optional_checkout() {
         json!(checkout.dir.join("probe").display().to_string())
     );
 
-    // Its store is its project's, by id.
+    // Its store is its workspace's, by id.
     let owner = ALPHA.parse::<heiko_ui_plugin::OwnerId>().unwrap();
     assert_eq!(block_on_io(stores.owners_of("probe")), [owner]);
     let kv = block_on_io(stores.of("probe", owner)).unwrap();
@@ -622,21 +619,21 @@ local heiko = require("heiko")
 local cmd = heiko.cmd
 return heiko.plugin({
   uses = { store = true, chats = true, files = { "repository/probe" } },
-  pages = { seen = function(params, model, env) return { params = params, run = env.run, project = env.project } end },
-  owner_data = function(_, model, env) return { run = env.run, project = env.project } end,
-  recover = function(input, model, env) return { run = env.run, project = env.project } end,
+  pages = { seen = function(params, model, env) return { params = params, run = env.run, owner = env.owner } end },
+  owner_data = function(_, model, env) return { run = env.run, owner = env.owner } end,
+  recover = function(input, model, env) return { run = env.run, owner = env.owner } end,
   run_started = function(input, model, env)
     if input.text == "nothing" then return nil end
     local id = input.issue or ("is-" .. input.run)
-    heiko.give(cmd.store.put("issue/" .. id, { input = input, project = env.project.id }))
+    heiko.give(cmd.store.put("issue/" .. id, { input = input, owner = env.owner.id }))
     return id
   end,
   run_published = function(input, model, env)
     heiko.give(cmd.store.put("published/" .. input.run, input.change))
   end,
-  app = function(_, model, env) return { run = env.run, project = env.project or "none" } end,
+  app = function(_, model, env) return { run = env.run, owner = env.owner or "none" } end,
   actions = {
-    seen = function(args, model, env) return { run = env.run, project = env.project } end,
+    seen = function(args, model, env) return { run = env.run, owner = env.owner } end,
     put = function(args) heiko.give(cmd.store.put(args.key, args.value)) end,
     start = function(args) return heiko.await(cmd.chats.start(args)) end,
   },
@@ -644,7 +641,7 @@ return heiko.plugin({
     sweep = {
       every = 3600,
       run = function(_, model, env)
-        model.env = { run = env.run, project = env.project or "none" }
+        model.env = { run = env.run, owner = env.owner or "none" }
         model.owners = heiko.await(cmd.owners())
         model.other = heiko.await(cmd.stores("other").get("k"))
         heiko.give(cmd.stores("other").put("swept", true))
@@ -657,64 +654,64 @@ return heiko.plugin({
 
 /// The harness shares the real session contract, including no default checkout.
 #[test]
-fn the_fake_run_of_a_test_is_in_a_project() {
+fn the_fake_run_of_a_test_is_in_a_owner() {
     let results = run_luau_tests(
         "faked",
         FAKED,
         r#"
 local heiko = require("heiko")
 local t = heiko.test
-t.case("a fake run is in the project `test` by default", function()
+t.case("a fake run is in the workspace `test` by default", function()
   local run = t.run({})
   local seen = run:action("seen")
-  t.equal(seen.run.project, "test")
+  t.equal(seen.run.owner, "test")
   t.equal(seen.run.checkout, nil)
-  t.equal(seen.project, { id = "test", name = "test" })
-  t.equal(run:page("seen").params.project, "test")
-  t.equal(run:page("seen").project.id, "test")
-  t.equal(run:owner_data().run.project, "test")
-  t.equal(run:recover({ runs = {} }).project.name, "test")
-  t.equal(run:app().project, "none", "the app has no project")
+  t.equal(seen.owner, { id = "test", name = "test" })
+  t.equal(run:page("seen").params.owner, "test")
+  t.equal(run:page("seen").owner.id, "test")
+  t.equal(run:owner_data().run.owner, "test")
+  t.equal(run:recover({ runs = {} }).owner.name, "test")
+  t.equal(run:app().owner, "none", "the app has no workspace")
   run:action("put", { key = "k", value = 1 })
   t.equal(run.stores.test, run.store)
   t.equal(run.store.k, 1)
 end)
 t.case("a fake run takes one optional checkout", function()
   local run = t.run({
-    project = "p-1", project_name = "Acme",
+    owner = "p-1", owner_name = "Acme",
     checkout = { id = "r-docs", name = "docs" },
     stores = { other = { k = "theirs" } },
     store = { k = "mine" },
   })
   local seen = run:action("seen")
-  t.equal(seen.run.project, "p-1")
+  t.equal(seen.run.owner, "p-1")
   t.equal(seen.run.checkout, { id = "r-docs", name = "docs" })
-  t.equal(seen.project, { id = "p-1", name = "Acme" })
-  t.equal(run:page("seen").params.project, "p-1")
-  t.equal(run:page("seen", { project = "p-9" }).params.project, "p-1")
-  t.equal(run:app_page_of("seen", { project = "p-9" }).params.project, nil)
+  t.equal(seen.owner, { id = "p-1", name = "Acme" })
+  t.equal(run:page("seen").params.owner, "p-1")
+  t.equal(run:page("seen", { owner = "p-9" }).params.owner, "p-1")
+  t.equal(run:app_page_of("seen", { owner = "p-9" }).params.owner, nil)
   t.equal(run.stores["p-1"], run.store)
-  t.equal(run.stores.test, nil, "the run's store is under its project's id")
-  -- A job reaches each project's store by id.
+  t.equal(run.stores.test, nil, "the run's store is under its workspace's id")
+  -- A job reaches each workspace's store by id.
   run:job("sweep")
-  t.equal(run.job_state.env, { run = {}, project = "none" })
+  t.equal(run.job_state.env, { run = {}, owner = "none" })
   t.equal(run.job_state.owners, { "other", "p-1" })
   t.equal(run.job_state.other, "theirs")
   t.equal(run.job_state.mine, "mine")
   t.equal(run.stores.other.swept, true)
   t.equal(run.store.swept, nil)
-  t.equal(run:action("start", { text = "go" }), { run = "chat_1", project = "p-1" })
+  t.equal(run:action("start", { text = "go" }), { run = "chat_1", owner = "p-1" })
   t.errors(function() run:action("start", { text = "go", repo = "web" }) end, "unknown field")
-  t.errors(function() run:action("start", { text = "go", project = "p-2" }) end, "unknown field")
-  t.equal(run.chats[1], { kind = "start", project = "p-1", text = "go" })
+  t.errors(function() run:action("start", { text = "go", owner = "p-2" }) end, "unknown field")
+  t.equal(run.chats[1], { kind = "start", owner = "p-1", text = "go" })
   run:action("start", { text = "go", issue = "is-7a20" })
-  t.equal(run.chats[2], { kind = "start", project = "p-1", text = "go", issue = "is-7a20" })
+  t.equal(run.chats[2], { kind = "start", owner = "p-1", text = "go", issue = "is-7a20" })
 end)
 t.case("a fake run tells the plugin of runs that start and publish", function()
-  local run = t.run({ project = "p-1" })
+  local run = t.run({ owner = "p-1" })
   t.equal(run:started({ run = "r2", text = "Log once" }), "is-r2")
   t.equal(run.store["issue/is-r2"], {
-    input = { run = "r2", text = "Log once" }, project = "p-1",
+    input = { run = "r2", text = "Log once" }, owner = "p-1",
   })
   t.equal(run:started({ run = "r3", issue = "is-7a20", parent = "r2", text = "Again", repo = "shop" }), "is-7a20")
   t.equal(run.store["issue/is-7a20"].input.parent, "r2")
@@ -748,7 +745,7 @@ local heiko = require("heiko")
 return heiko.plugin({
   start = function(plan, model, env)
     model.run = env.run
-    model.project = env.project
+    model.owner = env.owner
   end,
 })
 "#,
@@ -774,11 +771,11 @@ return heiko.plugin({
         let came = heiko_luau_plugins::looping::run(&files, &spec)
             .await
             .unwrap();
-        assert_eq!(came["project"], json!(id), "{came}");
+        assert_eq!(came["owner"], json!(id), "{came}");
         let state = &came["state"];
-        assert_eq!(state["run"]["project"], json!(id), "{state}");
+        assert_eq!(state["run"]["owner"], json!(id), "{state}");
         assert!(state["run"].get("checkout").is_none());
-        assert_eq!(state["project"], json!({"id":id,"name":label}));
+        assert_eq!(state["owner"], json!({"id":id,"name":label}));
         assert_eq!(state["run"].get("agent"), actor.map(|a| json!(a)).as_ref());
     }
 }

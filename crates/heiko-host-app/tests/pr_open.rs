@@ -13,7 +13,7 @@ use crate::launch::{answer, driven};
 
 #[test]
 fn opening_a_run_with_no_prepared_draft_is_answered_as_failed() {
-    let (host, mut channels, _project) = driven(0);
+    let (host, mut channels, _owner) = driven(0);
     let run = RunId("no-such-run".into());
     use heiko_ui_state::pull_request::{DraftId, Publish};
     channels

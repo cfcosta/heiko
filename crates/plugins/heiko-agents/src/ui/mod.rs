@@ -143,7 +143,7 @@ impl UiPlugin for AgentsUi {
             )
             .listed_commands(commands, fire)
             .contribute(points::STATUS, |at: &AtRun, view| {
-                let agent = agent_of_run(&at.run, view)?;
+                let agent = view.data.owner(at.run.owner)?;
                 Some(PluginStatus {
                     name: NAME.into(),
                     state: agent.status.label().into(),
@@ -151,13 +151,11 @@ impl UiPlugin for AgentsUi {
                 })
             })
             .contribute(points::SIDEBAR_OWNER, |&owner, view| {
-                Some(wakes_entry(agent_of(owner, view)?))
+                Some(wakes_entry(view.data.owner(owner)?))
             })
             .contribute(points::SIDEBAR_OWNER, |&owner, view| {
-                Some(keys_entry(agent_of(owner, view)?))
+                Some(keys_entry(view.data.owner(owner)?))
             })
-            // What of the agent itself waits on the person, in its own
-            // project's inbox. What it left them is under WAITING.
             .contribute_many(points::INBOX, inbox)
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
@@ -166,34 +164,14 @@ impl UiPlugin for AgentsUi {
     }
 }
 
-/// The page parameter naming which part of an agent the Agents page is
-/// opened for: [`WAKES`] or [`KEYS`], of the agent whose project its
-/// `project` names, by id.
+/// The panel to open on the selected agent page.
 pub const SECTION: &str = "section";
 pub const WAKES: &str = "wakes";
 pub const KEYS: &str = "keys";
 
-/// The agent the project with the id `project` is, when it is one's.
-pub(crate) fn agent_of<'a>(
-    project: heiko_ui_plugin::OwnerId,
-    view: &ViewCx<'a, AgentsUi>,
-) -> Option<&'a Agent> {
-    view.data.owner(project)
-}
-
-/// Every work session has the same owner as the inbox it was opened from.
-pub(crate) fn agent_of_run<'a>(
-    run: &heiko_ui_plugin::RunInfo,
-    view: &ViewCx<'a, AgentsUi>,
-) -> Option<&'a Agent> {
-    view.data.owner(run.project)
-}
-
-/// The Agents page, opened for `section` of the agent whose project
-/// has the id `project`.
 fn section_link(agent: &Agent, section: &str) -> Link {
     Link::page(OVERVIEW)
-        .param("project", agent.id.scope().to_string())
+        .param("owner", agent.id.scope().to_string())
         .param(SECTION, section)
 }
 
@@ -210,19 +188,17 @@ fn keys_entry(agent: &Agent) -> NavEntry {
         .detail(agent.secrets.len().to_string())
 }
 
-/// The id of an agent's missing keys among its project's inbox items.
+/// The id of an agent's missing keys among its workspace's inbox items.
 pub const KEYS_ITEM: &str = "keys";
-/// The id of an agent nothing wakes among its project's inbox items.
+/// The id of an agent nothing wakes among its workspace's inbox items.
 pub const BROKEN_ITEM: &str = "broken";
 
-/// What the inbox of an agent's own project holds of the agent
-/// ([`inbox_items`]); nothing in a project that is no agent's.
+/// Issues with keys or schedules belong in the agent’s inbox.
 pub fn inbox(
     owner: &heiko_ui_plugin::OwnerId,
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Vec<InboxItem> {
-    let project = *owner;
-    agent_of(project, view).map(inbox_items).unwrap_or_default()
+    view.data.owner(*owner).map(inbox_items).unwrap_or_default()
 }
 
 /// The inbox lists the keys its triggers name

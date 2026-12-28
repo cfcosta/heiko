@@ -109,7 +109,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			assert(graph_route:find('"entry": "heiko-issues"', 1, true), "exact graph entry param: " .. graph_route)
 			assert(graph_route:find('"page": "board"', 1, true), "exact graph board param: " .. graph_route)
 			assert(graph_route:find('"view": "graph"', 1, true), "exact graph view param: " .. graph_route)
-			assert(graph_route:find('"project": "personal"', 1, true), "exact graph project param: " .. graph_route)
+			assert(graph_route:find('"owner": "personal"', 1, true), "exact graph owner param: " .. graph_route)
 			require_client_root(app)
 			local events = app:take_events()
 			t.equal(#events, 1, "opening Graph only fetches the contributed page")

@@ -2,7 +2,7 @@ local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 
-t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
+t.screen("client_nav_ownership_active_owner_search_resize_more", function(app)
 	app:desktop()
 	app:open("active")
 	app:seed_catalog({
@@ -15,14 +15,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:seed_run({
 		id = "hist-run-a",
 		title = "Alpha active run",
-		project = "personal",
+		owner = "personal",
 		checkout = "alpha-repo",
 		status = "running",
 	})
 	app:seed_run({
 		id = "hist-run-b",
 		title = "Beta historical run",
-		project = fixtures.scope("beta"),
+		owner = fixtures.scope("beta"),
 		checkout = "beta-repo",
 		status = "done",
 	})
@@ -33,9 +33,9 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:root()
 	app:assert_layout_clean()
 
-	-- 2. Switch project to proj-b in the sidebar.
+	-- 2. Switch owner to proj-b in the sidebar.
 	app:click("Beta")
-	t.equal(app:active_project(), fixtures.scope("beta"), "project switches to proj-b")
+	t.equal(app:active_owner(), fixtures.scope("beta"), "owner switches to proj-b")
 	t.equal(#app:take_events(), 0, "changing workspaces stays local")
 	app:root()
 
@@ -45,7 +45,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:type("Beta historical run")
 	app:key("enter")
 	t.equal(app:route(), 'Run(RunId("hist-run-b"))', "Search opens exact historical run")
-	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after Search")
+	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b after Search")
 	app:root()
 
 	-- 4. Resize to phone and return via More drawer to History, then Active work.
@@ -54,14 +54,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:click("More")
 	app:click("History")
 	t.equal(app:route(), "History", "More drawer navigates to History on phone")
-	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b on phone History")
+	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b on phone History")
 	app:root()
 	app:assert_layout_clean()
 
 	app:click("More")
 	app:click("Active work")
 	t.equal(app:route(), "Active", "More drawer returns to Active work on phone")
-	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after returning via More")
+	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b after returning via More")
 	app:root()
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0, "phone More navigation emits zero unexpected workspace events")

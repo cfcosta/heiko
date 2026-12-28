@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{
     LuauPluginsUi,
-    PROJECT_PARAM,
+    OWNER_PARAM,
     PageParams,
     embed::{LUAU, LUAU_APP, LUAU_OWNER},
 };
@@ -35,7 +35,7 @@ impl<'a> Click<'a> {
             (Target::Page(Scope::App), path)
         } else {
             let path = action.strip_prefix(LUAU_OWNER)?;
-            let owner = view.param(PROJECT_PARAM)?.parse().ok()?;
+            let owner = view.param(OWNER_PARAM)?.parse().ok()?;
             (Target::Page(Scope::Owner(owner)), path)
         };
         let (name, action) = path.split_once('/')?;

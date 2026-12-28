@@ -77,9 +77,9 @@ struct Shared {
     title_policy: RwLock<Option<String>>,
     setup: Setup,
     refresh: Arc<dyn Fn() + Send + Sync>,
-    /// Each plugin's store in each project.
+    /// Each plugin's store in each workspace.
     stores: Arc<crate::store::Stores>,
-    /// Each plugin's full-text search index in each project.
+    /// Each plugin's full-text search index in each workspace.
     searches: Arc<crate::search::SearchIndexes>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
     blobs: PathBuf,
@@ -488,12 +488,12 @@ impl Registry {
         self.0.setup.chats.clone()
     }
 
-    /// Each plugin's store in each project.
+    /// Each plugin's store in each workspace.
     pub fn stores(&self) -> Arc<crate::store::Stores> {
         self.0.stores.clone()
     }
 
-    /// Each plugin's full-text search index in each project.
+    /// Each plugin's full-text search index in each workspace.
     pub fn searches(&self) -> Arc<crate::search::SearchIndexes> {
         self.0.searches.clone()
     }
@@ -652,13 +652,13 @@ impl Registry {
     pub fn reach(
         &self,
         active: &Active,
-        project: Option<OwnerId>,
+        owner: Option<OwnerId>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
     ) -> Arc<dyn crate::runtime::Reach> {
         self.action_reach(
             active,
-            project,
+            owner,
             None,
             decide,
             fallback_model,
@@ -673,7 +673,7 @@ impl Registry {
     fn action_reach(
         &self,
         active: &Active,
-        project: Option<OwnerId>,
+        owner: Option<OwnerId>,
         checkout: Option<&heiko_ui_plugin::RepoCtx>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
@@ -684,7 +684,7 @@ impl Registry {
         let base = crate::slots::ModelReach::full(
             self,
             active,
-            project.map_or(
+            owner.map_or(
                 crate::place::Place::App,
                 crate::place::Place::Workspace,
             ),
@@ -697,7 +697,7 @@ impl Registry {
         match crate::files::Files::for_declaration(
             &active.loaded.declaration,
             &self.folders(checkout),
-            project,
+            owner,
         ) {
             Some(files) => Arc::new(crate::runtime::WithFiles {
                 reach: base,
@@ -849,14 +849,14 @@ impl Registry {
         &self,
         declaration: &crate::Declaration,
         settings: serde_json::Value,
-        project_id: Option<OwnerId>,
+        owner_id: Option<OwnerId>,
         run: serde_json::Value,
-        project: serde_json::Value,
+        owner: serde_json::Value,
         state: serde_json::Value,
     ) -> crate::runtime::Context {
         crate::runtime::Context {
             run,
-            project,
+            owner,
             now: crate::agent::now(),
             settings,
             state,
@@ -865,7 +865,7 @@ impl Registry {
         }
         .with_data(
             declaration,
-            project_id,
+            owner_id,
             Some(&self.0.stores),
             Some(&self.0.searches),
         )
@@ -896,7 +896,7 @@ impl Registry {
             &active.loaded.declaration,
             active.settings.clone(),
             Some(owner.id),
-            serde_json::json!({"project":owner.id}),
+            serde_json::json!({"owner":owner.id}),
             serde_json::json!(owner),
             serde_json::json!({}),
         )
@@ -956,7 +956,7 @@ impl Registry {
         app_view_with(active, files.root_paths(), reach, &context).await
     }
 
-    /// What an `app` hook of `active`'s runs in: no run, no project.
+    /// What an `app` hook of `active`'s runs in: no run, no workspace.
     async fn app_context(&self, active: &Active) -> crate::runtime::Context {
         self.build_context(
             &active.loaded.declaration,
@@ -1019,8 +1019,8 @@ impl Registry {
             .plugin(plugin, scope)
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let mut context = match scope {
-            crate::Scope::Owner(project) => {
-                self.page_context(&active, &self.page_owner(project)).await
+            crate::Scope::Owner(owner) => {
+                self.page_context(&active, &self.page_owner(owner)).await
             }
             crate::Scope::App => self.app_context(&active).await,
         };
@@ -1063,24 +1063,21 @@ impl Registry {
         }
     }
 
-    /// What each active plugin keeps of the project with the id
-    /// `project` (`owner_data`), by plugin. One whose hook fails gives
+    /// What each active plugin keeps of the workspace with the id
+    /// `owner` (`owner_data`), by plugin. One whose hook fails gives
     /// nothing, and says why.
-    pub async fn owner_data(
-        &self,
-        project: OwnerId,
-    ) -> Arc<crate::OwnerValues> {
-        let owner = self.page_owner(project);
+    pub async fn owner_data(&self, owner: OwnerId) -> Arc<crate::OwnerValues> {
+        let page = self.page_owner(owner);
         let (packages, views) = {
             let state = self.0.state.read().expect("not poisoned");
             (state.packages.clone(), state.views.clone())
         };
-        let key = (owner.name.clone(), self.settings(project.into()));
+        let key = (page.name.clone(), self.settings(owner.into()));
         if let Some(values) = views
             .read()
             .expect("not poisoned")
             .owners
-            .get(&project)
+            .get(&owner)
             .and_then(|cached| cached.get(&key))
         {
             return values;
@@ -1092,8 +1089,8 @@ impl Registry {
         {
             let name = active.loaded.declaration.name.clone();
             let active = self.with_effective_settings(active.clone(), &key.1);
-            let context = self.page_context(&active, &owner).await;
-            let reach = self.reach(&active, Some(project), None, None);
+            let context = self.page_context(&active, &page).await;
+            let reach = self.reach(&active, Some(owner), None, None);
             let outcome = active
                 .loaded
                 .call(
@@ -1109,7 +1106,7 @@ impl Registry {
                     values.insert(name, outcome.value);
                 }
                 Some(error) => {
-                    eprintln!("{name}'s owner_data in {project}: {error}")
+                    eprintln!("{name}'s owner_data in {owner}: {error}")
                 }
             }
         }
@@ -1118,14 +1115,14 @@ impl Registry {
             .write()
             .expect("not poisoned")
             .owners
-            .insert(project, Cached::new(key, result.clone()));
+            .insert(owner, Cached::new(key, result.clone()));
         result
     }
 
     /// heiko started, having found `runs` cut off: each active plugin's
-    /// `recover` lets go of what it held for them, in each project of
-    /// `projects` (ids), on its store there.
-    pub async fn recover(&self, projects: &[OwnerId], runs: &[String]) {
+    /// `recover` lets go of what it held for them, in each workspace of
+    /// `owners` (ids), on its store there.
+    pub async fn recover(&self, owners: &[OwnerId], runs: &[String]) {
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -1137,60 +1134,59 @@ impl Registry {
         };
         for active in plugins {
             let name = active.loaded.declaration.name.clone();
-            // Every project it keeps a store in, listed now or not
+            // Every workspace it keeps a store in, listed now or not
             // yet, as heiko starts before it lists them.
             let mut all: std::collections::BTreeSet<OwnerId> =
-                projects.iter().copied().collect();
+                owners.iter().copied().collect();
             all.extend(self.0.stores.owners_of(&name).await);
 
-            for project in all {
+            for owner in all {
                 let active = self.with_effective_settings(
                     active.clone(),
-                    &self.settings(project.into()),
+                    &self.settings(owner.into()),
                 );
                 let context =
-                    self.page_context(&active, &self.page_owner(project)).await;
+                    self.page_context(&active, &self.page_owner(owner)).await;
                 let outcome = active
                     .loaded
                     .call(
                         &crate::runtime::Hook::Recover,
                         serde_json::json!({ "runs": runs }),
                         &context,
-                        self.reach(&active, Some(project), None, None),
+                        self.reach(&active, Some(owner), None, None),
                         CancellationToken::new(),
                     )
                     .await;
                 if let Some(error) = outcome.error {
-                    eprintln!("{name}'s recover in {project}: {error}");
+                    eprintln!("{name}'s recover in {owner}: {error}");
                 }
             }
         }
         self.invalidate_views();
     }
 
-    async fn call_project_hook(
+    async fn call_owner_hook(
         &self,
         active: &Active,
-        project: OwnerId,
+        owner: OwnerId,
         hook: &crate::runtime::Hook,
         input: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let context =
-            self.page_context(active, &self.page_owner(project)).await;
+        let context = self.page_context(active, &self.page_owner(owner)).await;
         let outcome = active
             .loaded
             .call(
                 hook,
                 input,
                 &context,
-                self.reach(active, Some(project), None, None),
+                self.reach(active, Some(owner), None, None),
                 CancellationToken::new(),
             )
             .await;
         match outcome.error {
             None => Ok(outcome.value),
             Some(error) => anyhow::bail!(
-                "{}'s {} in {project}: {error}",
+                "{}'s {} in {owner}: {error}",
                 active.loaded.declaration.name,
                 hook.path().join(".")
             ),
@@ -1218,25 +1214,25 @@ impl Registry {
                 false,
             )
         };
-        let project = scope.owner();
+        let owner = scope.owner();
         let Some(active) = self.plugin(plugin, scope) else {
             return failed(format!("{plugin} is not active"));
         };
-        let mut context = match project {
-            Some(project) => {
-                self.page_context(&active, &self.page_owner(project)).await
+        let mut context = match owner {
+            Some(owner) => {
+                self.page_context(&active, &self.page_owner(owner)).await
             }
             None => self.app_context(&active).await,
         };
         context.run["decide"] = serde_json::json!(decide);
         let mut input = serde_json::json!(params);
-        if let Some(owner) = project {
-            input[crate::ui::PROJECT_PARAM] = serde_json::json!(owner);
+        if let Some(owner) = owner {
+            input[crate::ui::OWNER_PARAM] = serde_json::json!(owner);
         }
         if !drafts.is_empty() {
             input["drafts"] = serde_json::json!(drafts);
         }
-        let reach = self.reach(&active, project, None, None);
+        let reach = self.reach(&active, owner, None, None);
         let outcome = active
             .loaded
             .call(
@@ -1574,7 +1570,7 @@ impl Registry {
                 });
         let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
         if let Some(id) = owner {
-            info["project"] = serde_json::json!(id);
+            info["owner"] = serde_json::json!(id);
         }
         if let Some(repo) = checkout {
             info["checkout"] = crate::place::checkout_info(repo);

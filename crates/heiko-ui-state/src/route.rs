@@ -12,9 +12,9 @@ use heiko_ui_client::{
 
 use crate::{pairing::PairStep, setup::SetupStep};
 
-/// The parameter a plugin's page of a project carries: the project's
+/// The parameter a plugin's page of a workspace carries: the workspace's
 /// id.
-pub const PROJECT_PARAM: &str = "project";
+pub const OWNER_PARAM: &str = "owner";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -30,7 +30,7 @@ pub enum Route {
     Run(RunId),
     /// A new run's composer.
     NewRun,
-    /// The open project's runs, as a phone lists them.
+    /// The open workspace's runs, as a phone lists them.
     Runs,
     /// The rest of a phone's places: History, Plugins, Models and what
     /// plugins list everywhere.
@@ -51,13 +51,13 @@ pub enum Route {
     /// phone shows them: its Models screen has the height for the
     /// models alone. A wider window draws the Models screen for it.
     Accounts,
-    /// The open project's repositories: each one's branch, the runs
+    /// The open workspace's repositories: each one's branch, the runs
     /// working in it, and what is not pushed.
     Repositories,
-    /// Active work (ADR 0080): every open run of every project, by what
+    /// Active work (ADR 0080): every open run of every workspace, by what
     /// needs the person, what works and what is idle.
     Active,
-    /// The open project's issues (ADR 0075): the board, the list, or
+    /// The open workspace's issues (ADR 0075): the board, the list, or
     /// one of the views the plugin that keeps them has of them.
     Issues {
         view: IssuesView,
@@ -67,7 +67,7 @@ pub enum Route {
         /// The active filters, by id, combined together.
         filters: std::collections::BTreeSet<String>,
     },
-    /// An issue of the open project, by id: one with runs shows its
+    /// An issue of the open workspace, by id: one with runs shows its
     /// newest run's tab, as [`Route::Run`] of that run does; one with
     /// none shows the new run's composer under its head.
     Issue {
@@ -81,7 +81,7 @@ pub enum Route {
     },
 }
 
-/// How the issues screen shows the project's issues.
+/// How the issues screen shows the workspace's issues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssuesView {
     /// Columns of cards.
@@ -95,7 +95,7 @@ pub enum IssuesView {
 }
 
 impl Route {
-    /// The open project's inbox, on what waits.
+    /// The open workspace's inbox, on what waits.
     pub fn inbox() -> Self {
         Self::Inbox {
             done: false,
@@ -103,7 +103,7 @@ impl Route {
         }
     }
 
-    /// The open project's board.
+    /// The open workspace's board.
     pub fn board() -> Self {
         Self::Issues {
             view: IssuesView::Board,
@@ -216,11 +216,11 @@ impl Route {
 /// The phone's places, in the bar at its bottom (ADR 0075).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// The open project's inbox.
+    /// The open workspace's inbox.
     Inbox,
-    /// The open project's board, while a plugin keeps its issues.
+    /// The open workspace's board, while a plugin keeps its issues.
     Issues,
-    /// The open project's runs.
+    /// The open workspace's runs.
     Runs,
     /// History, Plugins, Models and the rest.
     More,
@@ -277,24 +277,24 @@ impl Route {
             || params.keys().any(|key| {
                 !matches!(
                     key.as_str(),
-                    "entry" | "page" | "view" | "project" | "epic"
+                    "entry" | "page" | "view" | "owner" | "epic"
                 )
             })
         {
             return None;
         }
         Some(IssuesGraphAddress {
-            project: get("project")?,
+            owner: get("owner")?,
             epic: get("epic").map(heiko_ui_client::RecordId::new),
         })
     }
 
-    /// The project a screen is about, by id, if it names one: a
-    /// plugin's page of a project.
-    pub fn project(&self) -> Option<&str> {
+    /// The workspace a screen is about, by id, if it names one: a
+    /// plugin's page of a workspace.
+    pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Plugin { params, .. } => {
-                params.get(PROJECT_PARAM).map(String::as_str)
+                params.get(OWNER_PARAM).map(String::as_str)
             }
             _ => None,
         }
@@ -366,7 +366,7 @@ impl Route {
 }
 
 pub struct IssuesGraphAddress<'a> {
-    pub project: &'a str,
+    pub owner: &'a str,
     pub epic: Option<heiko_ui_client::RecordId>,
 }
 
@@ -609,7 +609,7 @@ mod tests {
                 plugin: "checklist".to_owned(),
                 page: "tasks".to_owned(),
                 params: BTreeMap::from([
-                    ("project".to_owned(), identifier),
+                    ("owner".to_owned(), identifier),
                     ("flag".to_owned(), String::new()),
                 ]),
             },

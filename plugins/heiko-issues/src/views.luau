@@ -24,7 +24,7 @@ local function graph_view(all, params)
 	local picks = {}
 	for _, id in ipairs(map.epics) do
 		local to = table.clone(params)
-		to.project, to.page, to.issue = nil, nil, nil
+		to.owner, to.page, to.issue = nil, nil, nil
 		to.view = "graph"
 		to.epic = id
 		table.insert(picks, id == map.epic and ui.rich("**" .. id .. "**") or ui.link(id, "board", { params = to }))

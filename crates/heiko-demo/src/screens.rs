@@ -93,7 +93,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("run", open_run),
     ("repositories", open_repositories),
     ("repository-open", open_repositories),
-    // Every project's open runs (ADR 0080).
+    // Every workspace's open runs (ADR 0080).
     ("active", |ws, _| {
         ensure_retry_after(ws);
         nav(ws, Route::Active);
@@ -937,7 +937,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         heiko_agents::default_model(),
         &messages,
     );
-    conversation.project = owner;
+    conversation.owner = owner;
     conversation.status = RunStatus::Running;
     let _ = ws.apply(&HostUpdate::Run(Box::new(conversation)), 0);
 

@@ -276,7 +276,7 @@ pub struct RuneShellState {
     pub(crate) pr_inputs: HashMap<(heiko_agent::tool::RunId, DraftId), PrInput>,
 
     /// Last composer draft key projected from `HeadlessWorkspace`, used to
-    /// distinguish route/project/preview switches (`replace_text`) from
+    /// distinguish route/owner/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
     pub(crate) composer_draft_key: Option<String>,
     composer_saves: PendingSaves<String, heiko_crdt::egwalker::DraftSlot>,
@@ -402,7 +402,7 @@ impl RuneShellState {
 
     /// The identity behind the current screen.
     pub fn active_owner(&self) -> OwnerId {
-        self.with_workspace(|ws| ws.project)
+        self.with_workspace(|ws| ws.owner)
     }
 
     /// Effective viewport width in logical pixels.
@@ -975,9 +975,9 @@ impl RuneShellState {
 
     pub fn select_owner(&mut self, owner: OwnerId) {
         let changed = self.update_workspace(|ws| {
-            let previous = ws.project;
+            let previous = ws.owner;
             let events = ws.select_owner(owner);
-            (previous != ws.project, events)
+            (previous != ws.owner, events)
         });
         if changed {
             self.observation.record(|| ShellEvent::OwnerSelected(owner));
@@ -1543,7 +1543,7 @@ impl RuneShellState {
                     }
                     if let Some(id) = &item.run {
                         match ws.synced.runs.iter().find(|run| &run.id == id) {
-                            Some(run) if ws.run_in_active_project(run) => {}
+                            Some(run) if ws.run_in_active_owner(run) => {}
                             // An issue can outlive its proposing session.
                             None if item.issue.is_some() => item.run = None,
                             _ => return None,
@@ -1575,7 +1575,7 @@ impl RuneShellState {
         self.with_workspace(|ws| {
             let answers = self
                 .resolved_inbox
-                .get(&ws.project)
+                .get(&ws.owner)
                 .into_iter()
                 .flatten()
                 .filter(|answer| !pending.contains(&answer.id))
@@ -1604,8 +1604,8 @@ impl RuneShellState {
         })
     }
 
-    /// Number of items currently requiring attention in the active project's
-    /// Inbox (waiting runs plus project-scoped plugin inbox items).
+    /// Number of items currently requiring attention in the active workspace's
+    /// Inbox (waiting runs plus owner-scoped plugin inbox items).
     pub fn attention_count(&self) -> usize {
         let waiting_runs = self.with_workspace(|ws| {
             ws.synced
@@ -1797,7 +1797,7 @@ impl RuneShellState {
     }
 
     /// Projects workspace composer text into `self.composer` without echoing:
-    /// uses `replace_text` when switching draft keys (route/project/preview
+    /// uses `replace_text` when switching draft keys (route/owner/preview
     /// change) and `amend_text` for in-place remote merges so the caret is
     /// remapped rather than jumped to the end.
     pub(crate) fn project_composer_from_workspace(
@@ -2070,7 +2070,7 @@ mod submission_tests {
             "coder",
             "m",
         );
-        run.project = AgentId::allocate().scope();
+        run.owner = AgentId::allocate().scope();
         run.status = RunStatus::Running;
         let id = run.id.clone();
         state.update_workspace(|ws| {

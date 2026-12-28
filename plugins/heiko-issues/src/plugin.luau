@@ -1,4 +1,4 @@
--- heiko-issues (ADR 0048, ADR 0075): persistent issues a project keeps
+-- heiko-issues (ADR 0048, ADR 0075): persistent issues a workspace keeps
 -- across runs, like beads. An issue is work that changes code: a run
 -- starts on one, or opens one once its work turns to changing code,
 -- and an issue keeps the runs that worked on it. A run has beads' tool set but moves
@@ -19,7 +19,7 @@ local ISSUES_SEARCH = heiko.search.namespace("issues")
 local ISSUES_META = heiko.search.namespace("issues_meta")
 local ISSUE_PREFIX = "issue/"
 
--- Builds the Tantivy document fields for `issue` given the project's full map `all`.
+-- Builds the Tantivy document fields for `issue` given the workspace's full map `all`.
 local function issue_doc(all, issue)
 	local body_parts = {}
 	if type(issue.description) == "string" and issue.description ~= "" then
@@ -164,7 +164,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[Persistent project issues use the issue_* tools: call issue_show (no id) to check this run's issue, and propose status moves with issue_propose (the user confirms moves).]]
+local PROMPT = [[Persistent owner issues use the issue_* tools: call issue_show (no id) to check this run's issue, and propose status moves with issue_propose (the user confirms moves).]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -438,7 +438,7 @@ end
 local tools = {
 	issue_ready = {
 		kind = "look",
-		description = "The ready project issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
+		description = "The ready local issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
 		parameters = object({
 			label = { type = "string" },
 			type = TYPE,
@@ -504,7 +504,7 @@ local tools = {
 	},
 	issue_show = {
 		kind = "look",
-		description = "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
+		description = "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
@@ -519,7 +519,7 @@ local tools = {
 	},
 	issue_search = {
 		kind = "search",
-		description = "Full-text BM25 search across project issues (title, description, comments, labels, repos, and maker), optionally filtered by status.",
+		description = "Full-text BM25 search across local issues (title, description, comments, labels, repos, and maker), optionally filtered by status.",
 		parameters = object({
 			query = { type = "string", description = "Keywords or phrase to search for." },
 			status = {
@@ -734,7 +734,7 @@ local tools = {
 	},
 	issue_link_github = {
 		kind = "change",
-		description = "Links or unlinks an external GitHub issue (owner/repo#number) on a project issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
+		description = "Links or unlinks an external GitHub issue (owner/repo#number) on a local issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
 		parameters = object({
 			id = ID,
 			repo = { type = "string", description = "GitHub repository full name, such as owner/repo." },

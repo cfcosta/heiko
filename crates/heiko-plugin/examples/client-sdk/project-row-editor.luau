@@ -3,7 +3,7 @@ local h = require("heiko")
 local edit = require("stateful-edit")
 local query = h.services.tasks.list()
 
-return h.ui.project_page {
+return h.ui.owner_page {
     id = "tasks",
     title = "Checklist",
     body = query:each(function(row)

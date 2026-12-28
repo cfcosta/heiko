@@ -1,5 +1,5 @@
 name = "heiko-memory"
 version = "0.2.0"
-description = "Keeps a chronological memory per project and across projects, waking each run with an age-decayed summary."
+description = "Keeps a chronological memory per workspace and across owners, waking each run with an age-decayed summary."
 entry = "src/plugin.luau"
 accent = "teal"

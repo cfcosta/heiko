@@ -5,7 +5,7 @@ local ui = require("ui")
 local events_of = ui.pick
 
 t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app)
-	-- 1. New run issue picker: pick an active-project issue and verify NewRun.issue.
+	-- 1. New run issue picker: pick an active-local issue and verify NewRun.issue.
 	app:desktop()
 	app:open("client-inbox")
 	app:open("new-run")
@@ -23,7 +23,7 @@ t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app
 			and string.sub(el.id, 1, #"pick-issue-") == "pick-issue-"
 			and el.id ~= "pick-issue-none"
 	end)
-	assert(picked_issue_el ~= nil, "expected at least one active-project issue in issue-picker-popover")
+	assert(picked_issue_el ~= nil, "expected at least one active-local issue in issue-picker-popover")
 	local expected_issue_id = string.sub(picked_issue_el.id, #"pick-issue-" + 1)
 
 	app:click(picked_issue_el.id)

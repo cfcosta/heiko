@@ -43,11 +43,11 @@ return function(test, app_calls)
 		if call == nil then
 			error("test.mount needs the current screen app", 2)
 		end
-		if type(options) ~= "table" or type(options.project) ~= "string" then
-			error("fixture.project: expected a project ID", 2)
+		if type(options) ~= "table" or type(options.owner) ~= "string" then
+			error("fixture.owner: expected a workspace ID", 2)
 		end
 		local fixture = {
-			project = options.project,
+			owner = options.owner,
 			records = {},
 			reads = {},
 			reverse = options.reverse or false,

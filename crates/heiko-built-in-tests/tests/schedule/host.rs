@@ -1,6 +1,6 @@
 //! heiko-schedule through the real host (ADR 0050, gap D): a chat's tool
-//! keeps a wake-up in its project's store and the job, which is in no
-//! project, wakes the chats of every project on theirs, in the host's
+//! keeps a wake-up in its workspace's store and the job, which is in no
+//! owner, wakes the chats of every workspace on theirs, in the host's
 //! local time, letting go of each store first. Its
 //! Luau tests and fixtures are `heiko-plugin test`'s (ADR 0053).
 
@@ -29,38 +29,38 @@ fn loaded() -> Loaded {
 }
 
 /// Chats that keep what woke them, and whose turn, as a real one does,
-/// opens the plugin's store in the chat's project as it starts.
+/// opens the plugin's store in the chat's workspace as it starts.
 struct Chats {
     stores: Arc<Stores>,
     woken: Mutex<Vec<(String, String)>>,
 }
 
-/// The projects, each with one chat: `r-<project>`.
-const PROJECTS: [&str; 2] = [
+/// The workspaces, each with one chat: `r-<owner>`.
+const OWNERS: [&str; 2] = [
     "agent-0199b283-f06a-722b-8c75-476700ee0003",
     "agent-0199b283-f06a-722b-8c75-476700ee0004",
 ];
 
-fn chat_of(project: &str) -> String {
-    format!("r-{project}")
+fn chat_of(owner: &str) -> String {
+    format!("r-{owner}")
 }
 
-fn project_of(run: &str) -> &'static str {
-    PROJECTS
+fn owner_of(run: &str) -> &'static str {
+    OWNERS
         .into_iter()
-        .find(|project| chat_of(project) == run)
-        .expect("a chat of one of the projects")
+        .find(|owner| chat_of(owner) == run)
+        .expect("a chat of one of the workspaces")
 }
 
-/// What a chat's hook has in `project`: its run, its project and its
+/// What a chat's hook has in `owner`: its run, its workspace and its
 /// store there.
-fn in_chat(project: &str, now: &Value, kv: StoreRef) -> Context {
+fn in_chat(owner: &str, now: &Value, kv: StoreRef) -> Context {
     Context {
         run: json!({
-            "id": chat_of(project), "kind": "chat", "project": project,
+            "id": chat_of(owner), "kind": "chat", "owner": owner,
             "call": "call_1",
         }),
-        project: json!({ "id": project, "name": "Home" }),
+        owner: json!({ "id": owner, "name": "Home" }),
         now: now.clone(),
         settings: json!({}),
         state: json!({}),
@@ -83,14 +83,14 @@ impl Conversations for Chats {
         run: &str,
         text: String,
     ) -> HostFuture<'_, anyhow::Result<Waking>> {
-        let project = project_of(run);
+        let owner = owner_of(run);
         self.woken.lock().unwrap().push((run.to_owned(), text));
         Box::pin(async move {
             let kv = self
                 .stores
                 .of(
                     heiko_luau_plugins::names::SCHEDULE,
-                    project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+                    owner.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
                 )
                 .await
                 .map_err(anyhow::Error::msg)?;
@@ -121,25 +121,25 @@ fn call(loaded: &Loaded, hook: Hook, input: Value, context: &Context) -> Value {
 }
 
 #[test]
-fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
+fn chats_of_two_owners_are_woken_on_their_own_notes_through_the_host() {
     let loaded = loaded();
     let stores = Arc::new(Stores::memory());
     let now = heiko_luau_plugins::agent::now();
     let unix = now["unix"].as_i64().unwrap();
     let local = |at: i64| heiko_clock::local(&heiko_clock::SystemClock, at);
     let mut kept = Vec::new();
-    for project in PROJECTS {
+    for owner in OWNERS {
         let kv = block_on_io(stores.of(
             heiko_luau_plugins::names::SCHEDULE,
-            project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+            owner.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
         ))
         .unwrap();
-        // The same name in each project, with a note of its own.
+        // The same name in each workspace, with a note of its own.
         let answer = call(
             &loaded,
             Hook::Tool("schedule".into()),
-            json!({ "name": "recheck", "note": format!("Did {project} merge?"), "in": "2h" }),
-            &in_chat(project, &now, StoreRef(kv.clone())),
+            json!({ "name": "recheck", "note": format!("Did {owner} merge?"), "in": "2h" }),
+            &in_chat(owner, &now, StoreRef(kv.clone())),
         );
         // What the model reads; the step reads the reply's data.
         assert_eq!(
@@ -149,11 +149,11 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
                 local(unix + 7200)
             ))
         );
-        // Each project's store holds its own chat's wake-up, alone.
+        // Each workspace's store holds its own chat's wake-up, alone.
         let held = block_on_io(kv.everything()).unwrap();
         assert_eq!(held.len(), 1, "{held:?}");
         assert!(
-            held.contains_key(&format!("wake/{}/recheck", chat_of(project))),
+            held.contains_key(&format!("wake/{}/recheck", chat_of(owner))),
             "{held:?}"
         );
         kept.push(kv);
@@ -163,7 +163,7 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     listed.sort();
     assert_eq!(
         listed,
-        PROJECTS.map(|key| key.parse::<heiko_ui_plugin::OwnerId>().unwrap())
+        OWNERS.map(|key| key.parse::<heiko_ui_plugin::OwnerId>().unwrap())
     );
     // Two hours on: both came due.
     let mut later = heiko_luau_plugins::agent::at(unix + 7200);
@@ -174,7 +174,7 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     });
     let in_job = Context {
         run: json!({}),
-        project: Value::Null,
+        owner: Value::Null,
         now: later,
         settings: json!({}),
         state: json!({}),
@@ -192,13 +192,13 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     call(&loaded, Hook::Job("wake".into()), Value::Null, &in_job);
     let mut woken = chats.woken.lock().unwrap().clone();
     woken.sort();
-    let expected: Vec<(String, String)> = PROJECTS
+    let expected: Vec<(String, String)> = OWNERS
         .into_iter()
-        .map(|project| {
+        .map(|owner| {
             (
-                chat_of(project),
+                chat_of(owner),
                 format!(
-                    "[scheduled · recheck · {}]\nDid {project} merge?",
+                    "[scheduled · recheck · {}]\nDid {owner} merge?",
                     local(unix + 7200)
                 ),
             )

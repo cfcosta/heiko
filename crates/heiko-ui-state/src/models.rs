@@ -483,7 +483,7 @@ impl Models {
 mod tests {
     use super::*;
 
-    /// Fitting a choice is a projection onto the choices that can run:
+    /// Fitting a choice is a workspaceion onto the choices that can run:
     /// fitting twice is fitting once, a choice that runs already is
     /// left as it is, and what comes out runs at an effort its model
     /// takes. The provider offers some of the plan's models, or models

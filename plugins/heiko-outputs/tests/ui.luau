@@ -1,12 +1,12 @@
 -- heiko-outputs on the screen, rendered by Rune: a run's outputs in its
--- inspector, one saved, and the project's Outputs page lay out cleanly at
+-- inspector, one saved, and the workspace's Outputs page lay out cleanly at
 -- a desktop's size and a phone's, and each offers Save.
 local heiko = require("heiko")
 local t = heiko.test
 
 local SCREENS = { "outputs", "outputs-saved" }
 
--- The project's page as the plugin draws it, the plot saved.
+-- The owner's page as the plugin draws it, the plot saved.
 local function page()
 	local r = t.run({ id = "r1", files = { ["reports/latency.md"] = "p99", ["reports/p99.png"] = "png" } })
 	r:tool("output", { path = "reports/latency.md", title = "Latency report" })
@@ -47,7 +47,7 @@ t.screen("a saved output says where it went", function(app)
 	app:assert_text("Save again")
 end)
 
-t.screen("the project's page lists outputs with their runs", function(app)
+t.screen("the workspace's page lists outputs with their runs", function(app)
 	app:resize(1440, 900)
 	app:render_tree(page())
 	app:assert_text("Handed over")

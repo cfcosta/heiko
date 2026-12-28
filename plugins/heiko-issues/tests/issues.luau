@@ -661,7 +661,7 @@ t.case("dispatch asks the person, and once allowed starts a run on the issue", f
 		allow = { allowed = true, reason = "" },
 		chats = {
 			start = function(chat)
-				return { run = "r-new", project = chat.project }
+				return { run = "r-new", owner = chat.owner }
 			end,
 		},
 	})
@@ -1054,7 +1054,7 @@ end
 
 -- What a restart, another run or another device reads of the same
 -- store is the same book: nothing of it lives in a run.
-t.property("the book is the same from any run on the project's store", function(draw)
+t.property("the book is the same from any run on the workspace's store", function(draw)
 	local store = {}
 	local run = scripted(draw, store)
 	local data = run:owner_data()
@@ -1073,11 +1073,11 @@ end, { cases = 100 })
 -- issue. Every other issue a run's agent opened as it turned to code.
 t.fixture("book", function()
 	local store = {}
-	local run = t.run({ id = "main", project = "heiko-agent", store = store, now = "2026-11-04T16:00:00Z" })
+	local run = t.run({ id = "main", owner = "heiko-agent", store = store, now = "2026-11-04T16:00:00Z" })
 	-- The run `id`'s agent opens its issue, at the run's time.
 	local function opened(id, title, description)
 		local at = run.data.now.iso
-		return t.run({ id = id, project = "heiko-agent", store = store, now = at }):tool("issue_open", { title = title, description = description }).issue.id
+		return t.run({ id = id, owner = "heiko-agent", store = store, now = at }):tool("issue_open", { title = title, description = description }).issue.id
 	end
 	run:action("save", { text = "Retry budget per request\n\nCount retries per request, not per connection." })
 	run:started({ run = "old", text = "Bump the pinned toolchain" })
@@ -1096,10 +1096,10 @@ t.fixture("book", function()
 	local vendor = opened("vendor", "Ask the vendor for a higher rate limit")
 	-- It only reads: it has no issue, and the book does not list it.
 	t.equal(run:started({ run = "audit", text = "Hey, I want you to do an audit of the last 24h of changes." }), nil)
-	local jitter_run = t.run({ id = "jitter", project = "heiko-agent", store = store, now = "2026-11-05T09:30:00Z" })
+	local jitter_run = t.run({ id = "jitter", owner = "heiko-agent", store = store, now = "2026-11-05T09:30:00Z" })
 	jitter_run:tool("issue_propose", { to = "in_review", reason = "Rotations are spread over the window." })
 	jitter_run:action("confirm", book(jitter_run).moves[1].confirm.args)
-	local vendor_run = t.run({ id = "vendor", project = "heiko-agent", store = store, now = "2026-11-05T09:40:00Z" })
+	local vendor_run = t.run({ id = "vendor", owner = "heiko-agent", store = store, now = "2026-11-05T09:40:00Z" })
 	vendor_run:tool("issue_propose", { to = "blocked", reason = "the vendor's answer" })
 	vendor_run:action("confirm", book(vendor_run).moves[1].confirm.args)
 	run:at("2026-11-05T09:50:00Z")

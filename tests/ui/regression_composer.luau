@@ -39,7 +39,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		end
 		t.equal(#launches, 1)
 		t.equal(launches[1].prompt, "BC")
-		t.equal(launches[1].project, "personal")
+		t.equal(launches[1].owner, "personal")
 		t.equal(launches[1].request == a.request, false)
 	end)
 

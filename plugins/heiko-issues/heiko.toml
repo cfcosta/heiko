@@ -1,5 +1,5 @@
 name = "heiko-issues"
 version = "0.1.0"
-description = "Tracks persistent project issues, dependencies, and status across conversations."
+description = "Tracks persistent local issues, dependencies, and status across conversations."
 entry = "src/plugin.luau"
 contract = "src/contract.luau"

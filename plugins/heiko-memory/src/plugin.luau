@@ -3,10 +3,10 @@
 --
 -- Architecture:
 -- - Chronological log (`log:<id>`) + power-of-two binary summary tree
---   (`tree:<size>:<k>`) stored in `heiko.store` (per project) and
+--   (`tree:<size>:<k>`) stored in `heiko.store` (per workspace) and
 --   `heiko.store.app` (shared user preferences).
 -- - Zero-turn `start` wake: injects the age-decayed hierarchical cover of
---   `project` and `user` memories directly into Turn 1 context (with prompt-cache
+--   `owner` and `user` memories directly into Turn 1 context (with prompt-cache
 --   deduplication across subsequent turns of the same chat), never failing or
 --   blocking when tail blocks are still merging.
 -- - Background parallel `nap` job (`jobs.memory`): compresses pending blocks
@@ -32,7 +32,7 @@ type MemoryEnv = {
 		model: string?,
 		external: boolean?,
 	}?,
-	project: {
+	owner: {
 		id: string,
 		name: string?,
 		repos: { any }?,
@@ -42,7 +42,7 @@ type MemoryEnv = {
 }
 
 type GivenState = {
-	project_count: number?,
+	owner_count: number?,
 	user_count: number?,
 	had_omitted: boolean?,
 	head: string?,
@@ -93,7 +93,7 @@ type RewrittenInfo = {
 }
 
 type PageParams = {
-	project: string?,
+	owner: string?,
 	note: string?,
 	drafts: { [string]: string }?,
 }
@@ -153,7 +153,7 @@ local function parse_supersedes(raw: unknown, want_user_scope: boolean): number?
 	end
 	if heiko.text.starts_with(s, USER) then
 		if not want_user_scope then
-			error(`cannot supersede \`{USER}\` memory from project scope; pass \`scope = "user"\``, 0)
+			error(`cannot supersede \`{USER}\` memory from owner scope; pass \`scope = "user"\``, 0)
 		end
 		s = string.sub(s, #USER + 1)
 	end
@@ -393,7 +393,7 @@ local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string },
 	local scopes = memory.scopes(env)
 	local marked: { any } = {}
 	local now: number = now_ms(env)
-	for _, scope in { scopes.project, scopes.user } do
+	for _, scope in { scopes.owner, scopes.user } do
 		if scope ~= nil then
 			local ok, ids = pcall(function()
 				return scope:mark_stale(paths, why, written_by, now)
@@ -462,7 +462,7 @@ local plugin = heiko.plugin({
 		},
 		default = {
 			after_each_run = true,
-			wake_lines = tree.PROJECT_WAKE_LINES,
+			wake_lines = tree.OWNER_WAKE_LINES,
 		},
 		view = function(settings: { [string]: any }, _model: PluginModel, _env: MemoryEnv): any
 			return ui_settings.pane(settings)
@@ -494,7 +494,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "project (default: this project) or user (strictly for lasting cross-project preferences about the person)",
+						description = "owner (default: this workspace) or user (strictly for lasting shared preferences about the person)",
 					},
 				},
 				required = { "text" },
@@ -515,7 +515,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "Optional scope: project (default) or user (inferred automatically when `id` starts with `user:`)",
+						description = "Optional scope: owner (default) or user (inferred automatically when `id` starts with `user:`)",
 					},
 				},
 				required = { "id" },
@@ -526,7 +526,7 @@ local plugin = heiko.plugin({
 		},
 		memory_recall = {
 			kind = "search",
-			description = "Search every raw memory headline, detail, and tracked file path across this project and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
+			description = "Search every raw memory headline, detail, and tracked file path across this workspace and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -546,7 +546,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "Optional filter: project or user (searches both by default)",
+						description = "Optional filter: owner or user (searches both by default)",
 					},
 				},
 				required = { "query" },
@@ -567,7 +567,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "Optional scope: project (default) or user",
+						description = "Optional scope: owner (default) or user",
 					},
 				},
 				required = { "id" },
@@ -590,15 +590,15 @@ local plugin = heiko.plugin({
 		local given = state.given
 		if given ~= nil then
 			if given.had_omitted then
-				local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
+				local p_wake = if scopes.owner ~= nil then scopes.owner:wake(p_budget) else nil
 				local u_wake = scopes.user:wake(u_budget)
 				local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
 				local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
 				local still_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
 					or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
 				if not still_omitted then
-					state.notes = if scopes.project ~= nil then p_count else u_count
-					given.project_count = p_count
+					state.notes = if scopes.owner ~= nil then p_count else u_count
+					given.owner_count = p_count
 					given.user_count = u_count
 					given.had_omitted = false
 					state.given = given
@@ -609,10 +609,10 @@ local plugin = heiko.plugin({
 					return heiko.start({ context = { ctx } })
 				end
 			end
-			local p_delta, p_count = delta_wake(scopes.project, given.project_count or 0, p_budget)
+			local p_delta, p_count = delta_wake(scopes.owner, given.owner_count or 0, p_budget)
 			local u_delta, u_count = delta_wake(scopes.user, given.user_count or 0, u_budget)
-			state.notes = if scopes.project ~= nil then p_count else u_count
-			given.project_count = p_count
+			state.notes = if scopes.owner ~= nil then p_count else u_count
+			given.owner_count = p_count
 			given.user_count = u_count
 			state.given = given
 			local ctx = render.start_context(p_delta, u_delta, true)
@@ -622,20 +622,20 @@ local plugin = heiko.plugin({
 			return heiko.start({ context = { ctx } })
 		end
 
-		local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
+		local p_wake = if scopes.owner ~= nil then scopes.owner:wake(p_budget) else nil
 		local u_wake = scopes.user:wake(u_budget)
 		local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
 		local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
 		local had_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
 			or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
-		state.notes = if scopes.project ~= nil then p_count else u_count
+		state.notes = if scopes.owner ~= nil then p_count else u_count
 
 		local ctx = render.start_context(p_wake, u_wake, false)
 		if ctx == nil then
 			return nil
 		end
 		state.given = {
-			project_count = p_count,
+			owner_count = p_count,
 			user_count = u_count,
 			had_omitted = had_omitted,
 		}
@@ -709,12 +709,12 @@ local plugin = heiko.plugin({
 
 	view = function(state: PluginModel, env: MemoryEnv): { [string]: any }
 		local status = ui_notes.status(state.notes)
-		local project_id: string? = if env.project ~= nil and env.project ~= json.null
-			then env.project.id
+		local owner_id: string? = if env.owner ~= nil and env.owner ~= json.null
+			then env.owner.id
 			else nil
 		return {
 			status = if status then ui.status_line(status) else nil,
-			notes = ui_notes.marks(state.log, project_id),
+			notes = ui_notes.marks(state.log, owner_id),
 		}
 	end,
 
@@ -733,7 +733,7 @@ local plugin = heiko.plugin({
 
 	owner_data = function(_: any, _model: PluginModel, env: MemoryEnv): { [string]: any }
 		local scopes = memory.scopes(env)
-		local meta = if scopes.project ~= nil then scopes.project:meta() else { count = 0 }
+		local meta = if scopes.owner ~= nil then scopes.owner:meta() else { count = 0 }
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			notes = meta.count,
@@ -746,13 +746,13 @@ local plugin = heiko.plugin({
 			local scopes = memory.scopes(env)
 			local top: { any } = {}
 			local now: number = now_ms(env)
-			if params.project == nil then
+			if params.owner == nil then
 				table.insert(top, ui_notes.yours() :: any)
 				local u_budget: number = ui_settings.user_wake_lines(env.settings)
 				return ui_notes.page(scopes.user, u_budget, now, params, top)
 			end
 			local p_budget: number = ui_settings.wake_lines(env.settings)
-			return ui_notes.page(scopes.project, p_budget, now, params, top)
+			return ui_notes.page(scopes.owner, p_budget, now, params, top)
 		end,
 	},
 
@@ -776,7 +776,7 @@ local plugin = heiko.plugin({
 				end
 				nap_if_pending(memory.user_scope())
 				for _, owner in heiko.store.owners() do
-					nap_if_pending(memory.project_scope(owner))
+					nap_if_pending(memory.owner_scope(owner))
 				end
 			end,
 		},

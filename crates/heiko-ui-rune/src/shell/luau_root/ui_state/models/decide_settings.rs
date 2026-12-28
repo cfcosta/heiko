@@ -81,7 +81,7 @@ impl EntryScope {
             && matches!(status(workspace), Data::Unconfigured))
         .then(|| Self {
             route: workspace.route().clone(),
-            owner: workspace.project,
+            owner: workspace.owner,
         })
     }
 }

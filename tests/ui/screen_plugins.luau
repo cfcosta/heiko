@@ -327,7 +327,7 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	t.equal(fetch.query.view, "page")
 	t.equal(fetch.query.plugin, "heiko-memory")
 	t.equal(fetch.query.scope, { owner = "personal" })
-	t.equal(fetch.query.params.project, nil)
+	t.equal(fetch.query.params.owner, nil)
 	t.equal(app:take_events(), events)
 	app:host_update({ PluginFetched = {
 		plugin = fetch.plugin, key = fetch.key,

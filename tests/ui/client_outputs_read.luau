@@ -48,7 +48,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 
 	app:host_update(make_catalog({
 		fixtures.outputs_owner(),
-		{ id = fixtures.scope("beta"), name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "personal", {
@@ -78,7 +78,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	require_client_root(app)
 	app:assert_layout_clean()
 	t.equal(has_text(app, "Outputs", 244), true, "Outputs heading renders")
-	t.equal(has_text(app, "Foreign secret report", 244), false, "foreign project outputs are excluded")
+	t.equal(has_text(app, "Foreign secret report", 244), false, "foreign owner outputs are excluded")
 	t.equal(has_text(app, "Saved to ~/Downloads/summary.md", 244), true, "safe display-only saved label renders")
 	t.equal(has_text(app, BLOB_CANARY, nil), false, "blob ID never leaks to UI")
 	t.equal(has_text(app, HOST_PATH_CANARY, nil), false, "host filesystem path never leaks to UI")
@@ -86,7 +86,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	-- Simulate offline/stale cached projection and reorder outputs.
 	app:host_update(make_catalog({
 		fixtures.outputs_owner({ stale = true }),
-		{ id = fixtures.scope("beta"), name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
 		Run = make_run("run-beta", "personal", {
@@ -123,14 +123,14 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	ui.quiet(app)
 end)
 
-t.screen("client_outputs_read: stale click after project switch or revoked access cannot open foreign run", function(app)
+t.screen("client_outputs_read: stale click after owner switch or revoked access cannot open foreign run", function(app)
 	app:desktop()
 	app:open("client-inbox")
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
 		fixtures.outputs_owner(),
-		{ id = fixtures.scope("beta"), name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "personal", {
@@ -147,12 +147,12 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 
 	-- The current owner disappeared from the catalog. Keep other outputs private.
 	app:host_update(make_catalog({
-		{ id = fixtures.scope("beta"), name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:take_events()
-	t.equal(has_text(app, "Outputs are unavailable for this project.", 244), true, "denied state shown")
+	t.equal(has_text(app, "Outputs are unavailable for this workspace.", 244), true, "denied state shown")
 	t.equal(#find_open_buttons(app, 244), 0, "no Open run button offered when access is denied")
-	t.equal(has_text(app, "Foreign output", 244), false, "foreign project output never shown")
+	t.equal(has_text(app, "Foreign output", 244), false, "foreign owner output never shown")
 	app:assert_layout_clean()
 	ui.quiet(app)
 end)

@@ -116,7 +116,7 @@ pub(super) fn apply(
                     st::AGENTS_OVERVIEW_PAGE,
                     BTreeMap::from([
                         (
-                            heiko_ui_state::route::PROJECT_PARAM.to_owned(),
+                            heiko_ui_state::route::OWNER_PARAM.to_owned(),
                             agent.scope().to_string(),
                         ),
                         (

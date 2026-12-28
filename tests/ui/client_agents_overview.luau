@@ -36,9 +36,9 @@ local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 	}
 end
 
-local function publish(app, projects, agents)
+local function publish(app, owners, agents)
 	app:host_update(fixtures.catalog({
-		owners = fixtures.owners(projects),
+		owners = fixtures.owners(owners),
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },
 		},
@@ -65,7 +65,7 @@ local function find_row_button(app, agent_name, button_label, min_x)
 	return nil
 end
 
-local function seed_projects()
+local function seed_owners()
 	return {
 		{ id = "personal", name = "Home" },
 		{
@@ -93,7 +93,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local min_x = mode == "desktop" and 244 or nil
 			app:open("client-inbox")
 			app:open("agents")
-			publish(app, seed_projects(), {
+			publish(app, seed_owners(), {
 				agent_entry(
 					"triage-bot-alpha",
 					"First similar bot",
@@ -148,7 +148,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Return to Agents overview, reorder catalog, and open the same agent’s preferences.
 			app:open("agents")
-			publish(app, seed_projects(), {
+			publish(app, seed_owners(), {
 				agent_entry(
 					"triage-bot-beta",
 					"Second similar bot",

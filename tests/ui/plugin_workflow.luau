@@ -172,7 +172,7 @@ t.screen_property("schedule workflow targets the displayed run with the selected
 	local act = actions(app, "heiko-luau-plugins", 1)
 	t.equal(act.plugin, "heiko-schedule")
 	t.equal(act.action, "create")
-	t.equal(act.project, nil, "The host resolves the tracker from the session")
+	t.equal(act.owner, nil, "The host resolves the tracker from the session")
 	t.equal(act.run, "scheduled-review")
 	t.equal(act.args.seconds, seconds[delay])
 	t.equal(act.args.drafts["heiko-schedule-note"], note)
@@ -228,7 +228,7 @@ local function editAcrossNavigation(app, phone, step)
 	t.equal(act.plugin, plugin)
 	t.equal(act.action, "create")
 	t.equal(act.run, run)
-	t.equal(act.project, nil, "The host resolves the tracker from the session")
+	t.equal(act.owner, nil, "The host resolves the tracker from the session")
 	t.equal(act.args.drafts[input], draft)
 end
 

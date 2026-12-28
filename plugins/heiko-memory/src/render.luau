@@ -1,7 +1,7 @@
 --!strict
 -- Prompts and text renderers for `heiko-memory`:
 -- - `start_context`: the age-decayed hierarchical `<memory>` cover injected on
---   Turn 1 (`project` and `user` scopes), fenced as data.
+--   Turn 1 (`owner` and `user` scopes), fenced as data.
 -- - `nap_instructions` / `nap_task`: background parallel merge prompts with a
 --   280-byte scale reference and superseded-claim pruning.
 -- - `FLUSH_PROMPT` / `CONSOLIDATE_PROMPT`: pre-compaction and post-run capture.
@@ -91,7 +91,7 @@ M.WORTH = table.concat({
 	"Worth recording with `memory_note`: non-obvious, durable knowledge a future run would otherwise have to rediscover by trial and error — a hidden repository invariant, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix, and any failed attempt a future run should not repeat), an architectural decision and why, or a lasting preference the user explicitly asked to keep. Put a crisp one-line claim (at most "
 		.. tree.ENTRY_BYTES
 		.. " UTF-8 bytes) in `text`, exact commands/flags/errors/attempts in `detail` when 280 bytes would lose precision, and any repository file paths the claim depends on in `files`.",
-	"Not worth recording: task progress or status (started, planned, committed, landed, passed), facts git log or `ls`/`Cargo.toml`/`flake.nix` trivially show, TODOs, working directory paths, runs that ended before finding anything, or one-off chat corrections. Reserve `scope: \"user\"` strictly for lasting cross-project preferences about the person.",
+	"Not worth recording: task progress or status (started, planned, committed, landed, passed), facts git log or `ls`/`Cargo.toml`/`flake.nix` trivially show, TODOs, working directory paths, runs that ended before finding anything, or one-off chat corrections. Reserve `scope: \"user\"` strictly for lasting shared preferences about the person.",
 	"Once you have a candidate worth keeping: call `memory_recall` first to check existing memories. If an existing memory already covers it accurately, write nothing; if this run proved an older memory `#k` outdated or wrong, pass `supersedes = k` on `memory_note` so the new fact replaces it while preserving `#k` in history.",
 	M.FAITHFUL,
 }, "\n\n")
@@ -129,11 +129,11 @@ function M.format_block_line(lo: number, hi: number, summary: string?, prefix: s
 	return string.format("#%s%d-%d %s", pfx, lo, hi - 1, summary or "not compressed yet")
 end
 
--- Renders the Turn-1 `<memory>` wake block from `project_wake` and `user_wake`
+-- Renders the Turn-1 `<memory>` wake block from `owner_wake` and `user_wake`
 -- (`scope:wake(budget)` outputs). On cold start (both scopes empty), emits a
 -- brief hint on the first turn and nothing for an empty delta.
-function M.start_context(project_wake: WakeView?, user_wake: WakeView?, is_delta: boolean?): string?
-	local p_count = if project_wake ~= nil then project_wake.count or 0 else 0
+function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean?): string?
+	local p_count = if owner_wake ~= nil then owner_wake.count or 0 else 0
 	local u_count = if user_wake ~= nil then user_wake.count or 0 else 0
 	if p_count == 0 and u_count == 0 then
 		if is_delta then
@@ -163,7 +163,7 @@ function M.start_context(project_wake: WakeView?, user_wake: WakeView?, is_delta
 		end
 		table.insert(out, `{table.concat(wake.lines, "\n")}\n</wake>\n`)
 	end
-	append_wake("project", "", project_wake)
+	append_wake("owner", "", owner_wake)
 	append_wake("user", "user:", user_wake)
 	table.insert(out, "</memory>")
 	return table.concat(out)

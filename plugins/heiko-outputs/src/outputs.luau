@@ -11,7 +11,7 @@ outputs.FOLDER = "~/Downloads"
 -- The most outputs one run keeps: handing over more refuses.
 outputs.MAX = 50
 
--- Where the project's store keeps the run `run`'s outputs, and the one
+-- Where the workspace's store keeps the run `run`'s outputs, and the one
 -- at `path`.
 function outputs.prefix(run)
 	return "output/" .. run .. "/"

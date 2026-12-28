@@ -35,7 +35,7 @@ impl Built {
             &self.plan.choice.model,
         )
         .started("just now");
-        view.project = self.run.owner.id();
+        view.owner = self.run.owner.id();
         view.checkout = self.run.checkout.map(|repo| repo.id);
         view.issue = self.issue.map(Into::into);
         view.push_input(prompt.source(), prompt.text.clone());

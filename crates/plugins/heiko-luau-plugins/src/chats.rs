@@ -31,7 +31,7 @@ pub(crate) async fn start(
         .start(owner, text, issue)
         .await
         .map_err(|error| format!("{error:#}"))?;
-    Ok(json!({ "run":run,"project":owner }))
+    Ok(json!({ "run":run,"owner":owner }))
 }
 
 #[derive(Deserialize)]

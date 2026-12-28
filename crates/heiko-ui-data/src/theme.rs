@@ -894,7 +894,7 @@ impl Type {
     pub const COMPOSER_LARGE: Self = Self::new(20.).leading(1.4);
     /// heiko's name beside its mark.
     pub const BRAND: Self = Self::new(15.).weight(Weight::SEMIBOLD);
-    /// A project's letter in its square.
+    /// A workspace's letter in its square.
     pub const SQUARE: Self = Self::new(11.).weight(Weight::SEMIBOLD);
     /// The person's letter in an avatar or a maker mark.
     pub const INITIAL: Self = Self::new(10.).weight(Weight::SEMIBOLD);
@@ -902,7 +902,7 @@ impl Type {
     pub const NAV: Self = Self::new(11.).weight(Weight::MEDIUM);
     /// A page's title on a phone.
     pub const PHONE_TITLE: Self = Self::new(21.);
-    /// A phone's top bar: the project, the open thing.
+    /// A phone's top bar: the workspace, the open thing.
     pub const PHONE_BAR: Self = Self::new(15.);
 
     /// This style at another size: for text that scales with what holds
@@ -1002,7 +1002,7 @@ pub mod size {
     pub const BRAND_MARK: f32 = 22.;
     pub const BRAND_BAR_W: f32 = 10.;
     pub const BRAND_BAR_H: f32 = 2.5;
-    /// A project's square.
+    /// A workspace's square.
     pub const SQUARE: f32 = 20.;
     /// A small rounded square holding a step's number.
     pub const STEP: f32 = 24.;

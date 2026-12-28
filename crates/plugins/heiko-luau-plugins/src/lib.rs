@@ -329,7 +329,7 @@ pub struct SettingsPage {
 }
 
 /// What the person set for each Luau plugin, by plugin: heiko-luau-plugins'
-/// own settings, kept everywhere or as a project's copy (ADR 0029).
+/// own settings, kept everywhere or as a workspace's copy (ADR 0029).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct LuauSettings {
     #[serde(default)]

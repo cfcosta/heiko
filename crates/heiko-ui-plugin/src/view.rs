@@ -14,11 +14,11 @@ use crate::UiPlugin;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunInfo {
     pub id: RunId,
-    /// The project it belongs to.
-    pub project: crate::OwnerId,
+    /// The workspace it belongs to.
+    pub owner: crate::OwnerId,
     pub checkout: Option<crate::RepoId>,
     /// The id of the issue it works on (ADR 0075), once it has one: the
-    /// plugin that keeps the project's issues knows the rest
+    /// plugin that keeps the workspace's issues knows the rest
     /// ([`crate::points::ISSUES`]).
     pub issue: Option<String>,
     /// Whether it is going now.
@@ -34,7 +34,7 @@ pub struct RunInfo {
 
 /// A page to open: a plugin's page and its parameters. A parameter
 /// left empty is the one at hand where the link is followed: `run` the
-/// run in view, `project` the project open.
+/// run in view, `owner` the workspace open.
 #[derive(
     Debug,
     Clone,
@@ -560,7 +560,7 @@ impl Handle {
     }
 }
 
-/// A settings pane's parameter: the project whose copy it shows, by id.
+/// A settings pane's parameter: the workspace whose copy it shows, by id.
 pub const SCOPE: &str = "scope";
 
 /// A settings pane's parameter: the plugin's own entry it is of.

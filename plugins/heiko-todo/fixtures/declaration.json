@@ -18,7 +18,7 @@
   "tools": [
     {
       "name": "todo_search",
-      "description": "Searches todo items across runs in this project using BM25 full-text search, optionally filtered by status.",
+      "description": "Searches todo items across runs in this workspace using BM25 full-text search, optionally filtered by status.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

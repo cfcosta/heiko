@@ -13,8 +13,8 @@ local state = {
 		{ id = "gpt-5.4", name = "GPT-5.4", provider = "ChatGPT", context = 256000 },
 	},
 	owners = {
-		personal = { name = "Personal", plugins = {} },
-		agents = { [DOCS] = { name = "Docs", plugins = {} } },
+		personal = { name = "Personal", data = {} },
+		agents = { [DOCS] = { name = "Docs", data = {} } },
 	},
 	repos = {
 		{ name = "acme/api", branch = "main" },
@@ -49,7 +49,7 @@ function M.init(demo)
 	demo.seed_run({
 		id = "demo-1",
 		title = "Add rate limiting to HTTP gateway",
-		project = "personal",
+		owner = "personal",
 		checkout = "acme/api",
 		model = state.default_model,
 		prompt = "Add per-token rate limiting to the HTTP gateway with a 100 req/min default.",
@@ -65,7 +65,7 @@ function M.init(demo)
 	demo.seed_run({
 		id = "demo-2",
 		title = "Audit API docs for v2 endpoints",
-		project = "agent-" .. DOCS,
+		owner = "agent-" .. DOCS,
 		checkout = "acme/docs",
 		model = "gpt-5.4",
 		prompt = "Check the v2 endpoint docs against the current OpenAPI schema.",
@@ -105,7 +105,7 @@ function M.on_event(demo, ev)
 		demo.seed_run({
 			id = id,
 			title = req.prompt,
-			project = req.project,
+			owner = req.owner,
 			checkout = req.checkout,
 			model = model,
 			prompt = req.prompt,

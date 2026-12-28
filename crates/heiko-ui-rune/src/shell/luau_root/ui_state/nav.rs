@@ -58,7 +58,7 @@ pub(super) fn populate(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
     route: &heiko_ui_client::route::Route,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
     attention: usize,
 ) {
     let compact = phone_layout(state);
@@ -71,7 +71,7 @@ pub(super) fn populate(
     });
     insert_opt(map, "active_work", active_work);
     insert_opt(map, "history", history);
-    let sidebar = capture_sidebar(state, project, compact, attention);
+    let sidebar = capture_sidebar(state, owner, compact, attention);
     if compact {
         insert_view(map, "phone_drawer", sidebar);
         insert_view(
@@ -82,20 +82,20 @@ pub(super) fn populate(
     } else {
         insert_view(map, "sidebar", sidebar);
     }
-    insert_opt(map, "phone_list", capture_phone_list(state, route, project));
+    insert_opt(map, "phone_list", capture_phone_list(state, route, owner));
     insert_opt(map, "plugin_directory", plugin_directory);
 }
 
 /// Applies live `history_selected` state from `Live` onto `props["state"]["history"]`.
 pub(crate) fn apply_history_selection(
     ui_state: &mut heiko_ui_client::bridge::UiStateSnapshot,
-    selected_project: Option<&str>,
+    selected_owner: Option<&str>,
     selected_run: &str,
 ) {
     let Some(history) = ui_state.domain_mut("history") else {
         return;
     };
-    if history.get("project").and_then(Value::as_str) != selected_project {
+    if history.get("owner").and_then(Value::as_str) != selected_owner {
         return;
     }
     let Some(rows) = history.get_mut("rows").and_then(Value::as_array_mut)
@@ -160,7 +160,7 @@ fn active_work_runs(workspace: &HeadlessWorkspace) -> Vec<ActiveRunRow<'_>> {
     let mut rows = Vec::new();
     for (id, owner) in synced.catalog.owners() {
         for run in &synced.runs {
-            if run.project != id
+            if run.owner != id
                 || run.ending.is_some()
                 || synced.is_closed(&run.id)
             {
@@ -251,12 +251,12 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let active = workspace.project;
+    let active = workspace.owner;
     let scoped: Vec<&RunView> = workspace
         .synced
         .runs
         .iter()
-        .filter(|run| run.project == active)
+        .filter(|run| run.owner == active)
         .collect();
     let rows: Vec<HistoryRow> = scoped
         .iter()
@@ -279,7 +279,7 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
             };
             HistoryRow {
                 id: run.id.0.to_string(),
-                project: active.to_string(),
+                owner: active.to_string(),
                 title: display(&run.title, 120),
                 subtitle: display(&subtitle, 160),
                 tokens: format_tokens(tokens_used),
@@ -291,7 +291,7 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
     let identity: Vec<_> = scoped.iter().map(|run| &run.id).collect();
     Some(HistoryState {
         revision: digest((active, identity)),
-        project: Some(active.to_string()),
+        owner: Some(active.to_string()),
         count: scoped.len(),
         start: 0,
         rows,
@@ -356,9 +356,9 @@ impl SidebarBuilder {
     fn runs(
         &mut self,
         ws: &HeadlessWorkspace,
-        project: heiko_ui_plugin::OwnerId,
+        owner: heiko_ui_plugin::OwnerId,
     ) {
-        for run in ws.synced.runs.iter().filter(|run| run.project == project) {
+        for run in ws.synced.runs.iter().filter(|run| run.owner == owner) {
             let run_id = run.id.0.as_ref();
             let id = address_id("nav-run", run_id);
             let row = SidebarRow {
@@ -377,11 +377,11 @@ impl SidebarBuilder {
     fn into_page(
         self,
         source: &str,
-        project: heiko_ui_plugin::OwnerId,
+        owner: heiko_ui_plugin::OwnerId,
     ) -> SidebarPageState {
         let count = self.rows.len();
         SidebarPageState {
-            revision: digest((source, project, self.identity)),
+            revision: digest((source, owner, self.identity)),
             count,
             start: 0,
             rows: self.rows,
@@ -420,7 +420,7 @@ impl SidebarBuilder {
 
 fn capture_sidebar(
     state: &RuneShellState,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
     compact: bool,
     attention: usize,
 ) -> SidebarPageState {
@@ -432,7 +432,7 @@ fn capture_sidebar(
                 &address_id("nav-owner", id),
                 &entry.name,
                 None,
-                project == id,
+                owner == id,
             );
         }
         let work = active_work_runs(ws);
@@ -476,8 +476,8 @@ fn capture_sidebar(
     }
     sb.heading("heading-runs", "Runs");
 
-    state.with_workspace(|ws| sb.runs(ws, project));
-    sb.heading("heading-project", "Workspace");
+    state.with_workspace(|ws| sb.runs(ws, owner));
+    sb.heading("heading-owner", "Workspace");
     sb.link(
         false,
         "nav-repositories",
@@ -499,7 +499,7 @@ fn capture_sidebar(
         Some("Issues"),
         None,
         &route,
-        contributions_by(state, points::SIDEBAR_OWNER, &project),
+        contributions_by(state, points::SIDEBAR_OWNER, &owner),
     );
 
     let phones_selected = match crate::shell::phones_route(compact) {
@@ -530,7 +530,7 @@ fn capture_sidebar(
         } else {
             SIDEBAR_KEY
         },
-        project,
+        owner,
     )
 }
 
@@ -549,14 +549,14 @@ fn format_plugin_slug(raw: &str) -> String {
 
 fn phone_plugin_title(
     state: &RuneShellState,
-    active_project: heiko_ui_plugin::OwnerId,
+    active_owner: heiko_ui_plugin::OwnerId,
     plugin: &str,
     page: &str,
     params: &BTreeMap<String, String>,
     ws_route: &Route,
 ) -> String {
     let mut nav_entries =
-        contributions_by(state, points::SIDEBAR_OWNER, &active_project);
+        contributions_by(state, points::SIDEBAR_OWNER, &active_owner);
     nav_entries.extend(contributions_by(state, points::EVERYWHERE, &AtApp));
 
     let mut fallback_label: Option<String> = None;
@@ -610,14 +610,14 @@ fn capture_phone_navigation(
     state: &RuneShellState,
     attention: usize,
 ) -> PhoneNavigationState {
-    let (ws_route, back, project_name, unsent, active, route) = state
+    let (ws_route, back, owner_name, unsent, active, route) = state
         .with_workspace(|ws| {
-            let active = ws.project;
+            let active = ws.owner;
             let name = ws
                 .synced
                 .catalog
                 .owner(active)
-                .map(|project| project.name.clone());
+                .map(|owner| owner.name.clone());
             (
                 ws.route().clone(),
                 ws.can_go_back(),
@@ -664,7 +664,7 @@ fn capture_phone_navigation(
             run,
             &title,
             tab_str,
-            &project_name,
+            &owner_name,
             back,
             attention,
             unsent,
@@ -673,7 +673,7 @@ fn capture_phone_navigation(
         )),
         title,
         tab: tab_str,
-        project: project_name,
+        owner: owner_name,
         back,
         drawer_open: false,
         attention,
@@ -973,7 +973,7 @@ pub(in crate::shell::luau_root) fn address_id(
 fn capture_phone_list(
     state: &RuneShellState,
     route: &heiko_ui_client::route::Route,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
 ) -> Option<PhoneListState> {
     let (kind, key) = match route {
         heiko_ui_client::route::Route::Runs => ("runs", "phone-runs"),
@@ -982,7 +982,7 @@ fn capture_phone_list(
     };
     let mut sb = SidebarBuilder::default();
     if kind == "runs" {
-        state.with_workspace(|ws| sb.runs(ws, project));
+        state.with_workspace(|ws| sb.runs(ws, owner));
     } else {
         let route = state.with_workspace(|ws| ws.route().clone());
         for (id, label, target) in [
@@ -1001,7 +1001,7 @@ fn capture_phone_list(
             Some("Issues"),
             Some(80),
             &route,
-            contributions_by(state, points::SIDEBAR_OWNER, &project),
+            contributions_by(state, points::SIDEBAR_OWNER, &owner),
         );
         sb.plugin_links(
             state,
@@ -1015,7 +1015,7 @@ fn capture_phone_list(
     }
     Some(PhoneListState {
         kind,
-        page: sb.into_page(key, project),
+        page: sb.into_page(key, owner),
     })
 }
 
@@ -1081,7 +1081,7 @@ mod tests {
             plugin: "heiko-mcp".to_owned(),
             page: "servers".to_owned(),
             params: BTreeMap::from([(
-                "project".to_owned(),
+                "owner".to_owned(),
                 "personal".to_owned(),
             )]),
         });
@@ -1096,7 +1096,7 @@ mod tests {
                 (ENTRY.to_owned(), "heiko-issues".to_owned()),
                 ("page".to_owned(), "board".to_owned()),
                 ("view".to_owned(), "graph".to_owned()),
-                ("project".to_owned(), "personal".to_owned()),
+                ("owner".to_owned(), "personal".to_owned()),
             ]),
         });
         let nav = capture_phone_navigation(&state, 0);
@@ -1112,7 +1112,7 @@ mod tests {
             "coder",
             "m",
         )
-        .in_project(OwnerId::Personal, "heiko-agent");
+        .in_owner(OwnerId::Personal, "heiko-agent");
         run.status = RunStatus::Running;
         state.apply_host_update(
             &heiko_ui_state::update::HostUpdate::History(vec![run]),

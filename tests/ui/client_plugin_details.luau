@@ -101,7 +101,7 @@ t.screen(
 					},
 					tests = {
 						{
-							file = "/Users/alice/projects/secret/tests/bad.luau",
+							file = "/Users/alice/owners/secret/tests/bad.luau",
 							name = "fails cleanly",
 							passed = false,
 							error = "read ~/private/token.txt failed\nlocal leaked_body = 42",

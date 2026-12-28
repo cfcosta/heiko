@@ -53,7 +53,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let at = |live: bool| AtCard {
         run: RunInfo {
             id: RunId("r1".into()),
-            project: heiko_ui_plugin::OwnerId::Personal,
+            owner: heiko_ui_plugin::OwnerId::Personal,
             checkout: Some(heiko_ui_plugin::RepoId("home".into())),
             issue: None,
             live,
@@ -414,10 +414,10 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
     assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
 }
 
-/// An active plugin's `inbox`, of what it keeps of a project, is its
-/// items of the project's inbox (ADR 0075): an item's actions are the
-/// plugin's own, carried out in the project, and its way to the rest
-/// one of the plugin's pages of the project. An item with no id, no
+/// An active plugin's `inbox`, of what it keeps of a workspace, is its
+/// items of the workspace's inbox (ADR 0075): an item's actions are the
+/// plugin's own, carried out in the workspace, and its way to the rest
+/// one of the plugin's pages of the workspace. An item with no id, no
 /// title or a state the interface has no icon for, an action with no
 /// label or nothing to carry out, and a plugin that is not active, give
 /// none.
@@ -462,7 +462,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             { "label": "Does nothing" },
           ],
           "open": { "label": "All rules", "page": "rules",
-                    "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "rule": "R6" } } },
+                    "params": { "entry":"another", "page":"other", "scope":"personal", "owner":"personal", "rule": "R6" } } },
         { "id": "asks-2", "status": "ask", "title": "Server" },
         { "id": "", "title": "No id" },
         { "id": "no-title" },
@@ -532,12 +532,12 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
 }
 
 /// What an active plugin keeps of the app as `inbox` is not one
-/// project's: it is in every project's inbox, after the plugin's own
-/// items there. Its id is told from a project's item of the same name
+/// owner's: it is in every workspace's inbox, after the plugin's own
+/// items there. Its id is told from a workspace's item of the same name
 /// (`app:`), its actions are carried out in the app, and its way to the
 /// rest is a page of the app. A plugin that is not active gives none.
 #[test]
-fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
+fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_owners() {
     let entry = |name: &str, app: Option<Value>| Entry {
         name: name.into(),
         description: String::new(),
@@ -595,13 +595,13 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
             link: page_link("skills", "list", Scope::App).param("dir", "notes"),
         }),
     };
-    // With nothing kept of the project, and in each project alike.
-    for project in [
+    // With nothing kept of the workspace, and in each workspace alike.
+    for owner in [
         OwnerId::Personal,
         heiko_ui_plugin::agents::AgentId::allocate().scope(),
     ] {
-        let items: Vec<InboxItem> = inbox_items(&overview, None, project);
-        assert_eq!(items, std::slice::from_ref(&of_the_app), "in {project}");
+        let items: Vec<InboxItem> = inbox_items(&overview, None, owner);
+        assert_eq!(items, std::slice::from_ref(&of_the_app), "in {owner}");
     }
     // Keep both notices even when the package reuses an id.
     let kept = crate::OwnerValues(
@@ -640,9 +640,9 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
     assert_eq!(ids.len(), 3);
 }
 
-/// The project's issues are the first active plugin's `issues` table of
-/// the project: its actions are the plugin's own, carried out in the
-/// project, its views its pages there, and an empty Luau table is an
+/// The owner's issues are the first active plugin's `issues` table of
+/// the owner: its actions are the plugin's own, carried out in the
+/// owner, its views its pages there, and an empty Luau table is an
 /// empty list. A plugin that is not active, keeps no `issues` table, or
 /// keeps one that is no book, gives none (ADR 0075).
 #[test]
@@ -700,7 +700,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         "filters": {},
         "priorities": ["Now", "Later"],
         "views": [
-            { "label": "Graph", "page": "graph", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "depth": "2" } },
+            { "label": "Graph", "page": "graph", "params": { "entry":"another", "page":"other", "scope":"personal", "owner":"personal", "depth": "2" } },
             { "label": "Beads", "page": "beads" },
             { "label": "No page" },
         ],
@@ -815,7 +815,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
 }
 
 /// The composer's suggestion is the first active plugin's `composer`
-/// of the project with both its texts; a plugin that is not
+/// of the workspace with both its texts; a plugin that is not
 /// active, or gives an empty text, gives none (ADR 0063).
 #[test]
 fn the_composer_hint_is_the_first_active_plugins_composer() {
@@ -1106,11 +1106,11 @@ fn a_views_calls_mark_their_cards() {
 }
 
 /// A link in a run's view to one of the plugin's own pages that
-/// names a project, by its id as the param `project`, opens that page
-/// of the project; one that names none, or another plugin's page, stays
+/// names a workspace, by its id as the param `owner`, opens that page
+/// of the owner; one that names none, or another plugin's page, stays
 /// as it is.
 #[test]
-fn a_views_link_to_its_page_of_a_project_opens_it() {
+fn a_views_link_to_its_page_of_a_owner_opens_it() {
     let link = |params: Value, plugin: Value| {
         json!({ "piece": "link", "label": "Review", "to": {
             "plugin": plugin, "page": "rules", "params": params,
@@ -1129,14 +1129,12 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
             })
             .unwrap_or_else(|| panic!("not a link: {embedded:?}"))
     };
-    let broken = embed(
-        &link(json!({"project":"ghost"}), Value::Null),
-        "rules-plugin",
-    );
+    let broken =
+        embed(&link(json!({"owner":"ghost"}), Value::Null), "rules-plugin");
     assert!(broken.plan_parts().unwrap().1.is_empty());
     let other = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let bound = embed_page(
-        &link(json!({"project":other}), Value::Null),
+        &link(json!({"owner":other}), Value::Null),
         "rules-plugin",
         OwnerId::Personal.into(),
     );
@@ -1146,7 +1144,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
         if *link == page_link("rules-plugin","rules",OwnerId::Personal.into()))
     );
     let opened = to(link(
-        json!({ "project": "personal", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
+        json!({ "owner": "personal", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
         Value::Null,
     ));
     assert_eq!(
@@ -1154,18 +1152,14 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
         page_link("rules-plugin", "rules", OwnerId::Personal.into())
             .param("rule", "R2")
     );
-    // One that names no project opens its page of the app (ADR 0050,
+    // One that names no workspace opens its page of the app (ADR 0050,
     // gap L).
     assert_eq!(
         to(link(json!({ "note": "a" }), Value::Null)),
         page_link("rules-plugin", "rules", Scope::App).param("note", "a")
     );
     assert_eq!(
-        to(link(
-            json!({ "project": "personal" }),
-            json!("heiko-decide")
-        ))
-        .plugin,
+        to(link(json!({ "owner": "personal" }), json!("heiko-decide"))).plugin,
         Some("heiko-decide".into())
     );
 }
@@ -1604,17 +1598,17 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     let caps = (&decl, false);
     assert!(kernel_action(
         "heiko.start",
-        &json!({"project":"someone-else", "repo":"private", "text":"write"}),
+        &json!({"owner":"someone-else", "repo":"private", "text":"write"}),
         None,
         caps,
         &handle,
     ));
     assert!(matches!(asked.borrow_mut().pop(), Some(Request::Note(_))));
     for invalid in [
-        json!({"page":"board","project":"ghost"}),
+        json!({"page":"board","owner":"ghost"}),
         json!({"page":"board","repo":"docbert"}),
-        json!({"page":"board","project":42}),
-        json!({"page":"board","project":""}),
+        json!({"page":"board","owner":42}),
+        json!({"page":"board","owner":""}),
         json!({"page":"  "}),
     ] {
         assert!(kernel_action("heiko.open", &invalid, None, caps, &handle));
@@ -1622,12 +1616,12 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     }
     assert!(kernel_action(
         "heiko.open",
-        &json!({ "page": "board", "project": "personal", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "id": 7 } }),
+        &json!({ "page": "board", "owner": "personal", "params": { "entry":"another", "page":"other", "scope":"personal", "owner":"personal", "id": 7 } }),
         None,
         caps,
         &handle
     ));
-    // The old `repo` names no project: the page of the app.
+    // The old `repo` names no workspace: the page of the app.
     assert!(kernel_action(
         "heiko.open",
         &json!({ "page": "board" }),
@@ -1651,7 +1645,7 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
 }
 
 #[test]
-fn authoring_needs_a_source_checkout_and_no_project() {
+fn authoring_needs_a_source_checkout_and_no_owner() {
     use std::{cell::RefCell, rc::Rc};
 
     use heiko_ui_plugin::Request;
@@ -1783,7 +1777,7 @@ fn a_run_action_cannot_supply_a_session_identity_or_model() {
         Ok(Act::Action { run: Some(_), .. })
     ));
     for (key, value) in [
-        ("project", json!("foreign")),
+        ("owner", json!("foreign")),
         ("repos", json!(["elsewhere"])),
         ("checkout", json!("elsewhere")),
         ("state", json!({"count": 999})),

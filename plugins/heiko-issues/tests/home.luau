@@ -1,4 +1,4 @@
--- What a project gives heiko of its issues outside the board: the
+-- What a workspace gives heiko of its issues outside the board: the
 -- count beside Issues, and the book heiko lists what is ready and each
 -- proposed move from, in the inbox (ADR 0075). The fixture `demo` is
 -- what heiko's demo (crates/heiko-demo) shows of heiko-agent: the book of
@@ -24,13 +24,13 @@ t.case("the count beside Issues is the ready ones, and the list of them is the b
 	t.equal(#data.issues.issues, 3)
 end)
 
--- The demo's project, as the boards draw it. The ids are the boards',
+-- The demo's owner, as the boards draw it. The ids are the boards',
 -- so each issue is made with its id; everything after is what happens
 -- in heiko: runs start on issues, propose, and one merges. The runs are
 -- the demo's own (crates/heiko-demo/src/lib.rs). retry-after is
 -- heiko-agent's main chat: a conversation, on no issue, that filed two.
 local function demo_run()
-	local run = t.run({ id = "retry-after", project = "personal", now = "2026-11-05T03:50:00Z" })
+	local run = t.run({ id = "retry-after", owner = "personal", now = "2026-11-05T03:50:00Z" })
 	-- An issue with the board's id, the person's unless `born` says.
 	local function issue(at, id, args, born)
 		run:at("2026-11-05T" .. at .. ":00Z")

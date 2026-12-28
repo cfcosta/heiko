@@ -35,7 +35,7 @@ impl RunView {
             title: title.into(),
             agent: agent.into(),
             model: model.into(),
-            project: heiko_ui_plugin::OwnerId::Personal,
+            owner: heiko_ui_plugin::OwnerId::Personal,
             checkout: None,
             issue: None,
             status: RunStatus::Planning,
@@ -326,14 +326,14 @@ impl RunView {
         self
     }
 
-    /// The run, of the project `project`, at home in its repository
+    /// The run, of the workspace `owner`, at home in its repository
     /// with the id `repo`.
-    pub fn in_project(
+    pub fn in_owner(
         mut self,
-        project: heiko_ui_plugin::OwnerId,
+        owner: heiko_ui_plugin::OwnerId,
         repo: impl Into<String>,
     ) -> Self {
-        self.project = project;
+        self.owner = owner;
         self.checkout = Some(heiko_ui_plugin::RepoId(repo.into()));
         self
     }

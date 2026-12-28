@@ -91,7 +91,7 @@ fn catalog() -> Catalog {
             ),
             (
                 "memory",
-                "Recalls project notes across runs",
+                "Recalls workspace notes across runs",
                 Accent::Purple,
             ),
             (

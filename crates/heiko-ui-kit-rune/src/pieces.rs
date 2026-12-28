@@ -1045,7 +1045,7 @@ pub fn brand(t: &Theme) -> El {
         .child(text("heiko").font(text_style(Type::BRAND)).color(t.text))
 }
 
-/// Visual state of a project square in the sidebar.
+/// Visual state of a workspace square in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SquareLook {
     Current,
@@ -1054,8 +1054,8 @@ pub enum SquareLook {
     Filled,
 }
 
-/// A project's initials square.
-pub fn project_square(
+/// A workspace's initials square.
+pub fn workspace_square(
     letters: impl Into<String>,
     look: SquareLook,
     t: &Theme,
@@ -1143,7 +1143,7 @@ pub fn row_need(label: impl Into<String>, t: &Theme) -> El {
         .color(t.accent_text)
 }
 
-/// A quiet section label in the sidebar (`Runs`, `Project`).
+/// A quiet section label in the sidebar (`Runs`, `Workspace`).
 pub fn side_section(label: impl Into<String>, t: &Theme) -> El {
     row()
         .mt(sp(4.5))

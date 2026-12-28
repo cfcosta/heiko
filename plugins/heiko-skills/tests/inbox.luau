@@ -1,5 +1,5 @@
 -- The folders that are no skill, in the inbox (ADR 0075): one item of
--- the app, in every project, while any such folder is there; none once
+-- the app, in every workspace, while any such folder is there; none once
 -- each is fixed or removed, and none for folders that are skills.
 local heiko = require("heiko")
 local t = heiko.test

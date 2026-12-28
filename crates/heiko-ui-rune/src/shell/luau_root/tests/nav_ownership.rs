@@ -9,7 +9,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
     state.window_size = (width, height);
     let mut run_a =
         RunView::new(RunId("hist-run-a".into()), "Alpha active", "coder", "m")
-            .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
+            .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
     run_a.status = RunStatus::Running;
     let run_b = RunView::new(
         RunId("hist-run-b".into()),
@@ -17,7 +17,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
         "coder",
         "m",
     )
-    .in_project(
+    .in_owner(
         "agent-0199b283-f06a-722b-8c75-476700ee1002"
             .parse()
             .unwrap(),
@@ -33,7 +33,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
 #[derive(Debug, PartialEq, Eq)]
 struct JourneyStep {
     route: Route,
-    project: Option<String>,
+    owner: Option<String>,
     selected_run: Option<String>,
     events: Vec<String>,
 }
@@ -46,11 +46,11 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
     runner.settle();
 
     let snapshot = |runner: &mut RuneScreenRunner| -> JourneyStep {
-        let (route, project, selected_run) =
+        let (route, owner, selected_run) =
             runner.state().with_workspace(|ws| {
                 (
                     ws.route().clone(),
-                    Some(ws.project.to_string()),
+                    Some(ws.owner.to_string()),
                     match ws.route() {
                         Route::Run(id) => Some(id.0.to_string()),
                         _ => None,
@@ -65,7 +65,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
             .collect();
         JourneyStep {
             route,
-            project,
+            owner,
             selected_run,
             events,
         }
@@ -75,8 +75,8 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
     // 1. Desktop Active
     steps.push(snapshot(&mut runner));
 
-    // 2. Switch project to "home"
-    let project_key = runner
+    // 2. Switch owner to "home"
+    let owner_key = runner
         .elements()
         .into_iter()
         .find(|el| {
@@ -86,7 +86,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
         })
         .and_then(|el| el.key)
         .expect("workspace row for home");
-    runner.click(&project_key).expect("switch project to home");
+    runner.click(&owner_key).expect("switch owner to home");
     runner.settle();
     steps.push(snapshot(&mut runner));
 
@@ -159,7 +159,7 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
     assert_eq!(luau.len(), 5);
     assert_eq!(luau[0].route, Route::Active);
     assert_eq!(
-        luau[1].project.as_deref(),
+        luau[1].owner.as_deref(),
         Some("agent-0199b283-f06a-722b-8c75-476700ee1002")
     );
     assert_eq!(luau[2].route, Route::Run(RunId("hist-run-b".into())));
@@ -202,10 +202,10 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     let finished = |state: &mut RuneShellState| {
         let mut going =
             RunView::new(RunId("going".into()), "Going", "coder", "m")
-                .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
+                .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
         going.status = RunStatus::Running;
         let mut over = RunView::new(RunId("over".into()), "Over", "coder", "m")
-            .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
+            .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
         over.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
         state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
         state.select_owner(heiko_ui_plugin::OwnerId::Personal);
@@ -580,7 +580,7 @@ mod plugin_manager {
             ("unrelated", OwnerId::Personal, "other"),
         ] {
             let run = RunView::new(RunId(id.into()), id, "coder", "m")
-                .in_project(owner, repo);
+                .in_owner(owner, repo);
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
         }
         let chats = page(&state)["chats"].take();

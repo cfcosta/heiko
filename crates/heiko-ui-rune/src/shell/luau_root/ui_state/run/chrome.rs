@@ -43,14 +43,14 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
 }
 
 fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
-    let (project, launches) = state.with_workspace(|workspace| {
+    let (owner, launches) = state.with_workspace(|workspace| {
         if !matches!(workspace.route(), Route::NewRun) {
             return None;
         }
-        let project = workspace.project;
+        let owner = workspace.owner;
         let launches: Vec<NewRunLaunchRow> = workspace
             .launches
-            .of_project(&project)
+            .of_owner(&owner)
             .take(MAX_LAUNCHES)
             .map(|launch| {
                 let status = match &launch.state {
@@ -61,21 +61,21 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
                 };
                 NewRunLaunchRow {
                     request: launch.request,
-                    project: launch.ask.project.to_string(),
+                    owner: launch.ask.owner.to_string(),
                     headline: capped(&launch.headline(), 200),
                     model: capped(&launch.ask.model.model, 120),
                     status,
                 }
             })
             .collect();
-        Some((project, launches))
+        Some((owner, launches))
     })?;
 
     let recent_runs: Vec<NewRunRecentRow> = state.with_workspace(|ws| {
         ws.synced
             .runs
             .iter()
-            .filter(|run| run.project == project)
+            .filter(|run| run.owner == owner)
             .take(MAX_RECENT_RUNS)
             .map(|run| NewRunRecentRow {
                 run: run.id.0.to_string(),
@@ -85,12 +85,12 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
             .collect()
     });
 
-    let project_id = project.to_string();
+    let owner_id = owner.to_string();
     let ready_issues: Vec<NewRunReadyIssueRow> =
         crate::plugins::contributions_by(
             state,
             heiko_ui_plugin::points::ISSUES,
-            &project,
+            &owner,
         )
         .into_iter()
         .next()
@@ -115,14 +115,14 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         .unwrap_or_default();
 
     let revision = digest((
-        &project_id,
+        &owner_id,
         launches.len(),
         recent_runs.len(),
         ready_issues.len(),
     ));
 
     Some(NewRunState {
-        project: project_id,
+        owner: owner_id,
         revision,
         headline: NEW_RUN_HEADLINE,
         launches,
@@ -141,7 +141,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
         };
         let catalog = &workspace.synced.catalog;
         let owner = catalog
-            .owner(run.project)
+            .owner(run.owner)
             .map(|o| o.name.clone())
             .unwrap_or_default();
         let branch = run
@@ -236,7 +236,7 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
             "coder",
             "model",
         );
-        run.project = peer;
+        run.owner = peer;
         state.apply_host_update(&HostUpdate::Run(Box::new(run)), 3 + n as u64);
     }
     let recent = capture_new_run(&state).unwrap().recent_runs;

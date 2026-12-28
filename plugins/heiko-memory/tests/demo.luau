@@ -151,7 +151,7 @@ local SUMMARIES = {
 	["#0-7"] = "heiko-ai WS pool drains 16-lane sockets with jitter, call_id|item_id continuations, full resend on rewrite, and retry-after on 429/503",
 }
 
-local PROJECTS = {
+local OWNERS = {
 	["personal"] = 5,
 	[DOCBERT] = 96,
 	[HOMELAB] = 96,
@@ -186,14 +186,14 @@ local function build_demo()
 	local stores = { ["personal"] = {}, [DOCBERT] = {}, [HOMELAB] = {} }
 	local app_store = {}
 
-	local function with_project(project, fn)
+	local function with_owner(owner, fn)
 		return support.with_scope(t, fn, {
-			project = project,
-			store = stores[project],
+			owner = owner,
+			store = stores[owner],
 			stores = stores,
 			app_store = app_store,
 			models = MODELS,
-		}, project)
+		}, owner)
 	end
 
 	local function populate(scope, list, compress)
@@ -219,21 +219,21 @@ local function build_demo()
 		end
 	end
 
-	for project in pairs(PROJECTS) do
-		with_project(project, function(scope)
-			populate(scope, ENTRIES[project], project == "personal")
+	for owner in pairs(OWNERS) do
+		with_owner(owner, function(scope)
+			populate(scope, ENTRIES[owner], owner == "personal")
 		end)
 	end
-	with_project("personal", function(_, user)
+	with_owner("personal", function(_, user)
 		populate(user, YOU, false)
 	end)
 
 	local pages, owner_data = {}, {}
-	for project, budget in pairs(PROJECTS) do
-		with_project(project, function(scope)
+	for owner, budget in pairs(OWNERS) do
+		with_owner(owner, function(scope)
 			local meta = scope:meta()
-			pages[project] = ui_notes.page(scope, budget, NOW, { project = project }, {})
-			owner_data[project] = {
+			pages[owner] = ui_notes.page(scope, budget, NOW, { owner = owner }, {})
+			owner_data[owner] = {
 				nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 				notes = meta.count,
 				edited = meta.updated,
@@ -241,9 +241,9 @@ local function build_demo()
 		end)
 	end
 
-	local app = with_project("personal", function(ha_scope, user)
-		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { project = "personal", note = "0" }, {})
-		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { project = "personal", note = "0-3" }, {})
+	local app = with_owner("personal", function(ha_scope, user)
+		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0" }, {})
+		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0-3" }, {})
 		pages.you = ui_notes.page(user, 32, NOW, {}, { ui_notes.yours() })
 		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" }, { ui_notes.yours() })
 
@@ -259,7 +259,7 @@ local function build_demo()
 		return {
 			state = state,
 			view = t.run({
-				project = "personal",
+				owner = "personal",
 				checkout = { name = "heiko-agent" },
 				state = state,
 			}):view(),
@@ -291,7 +291,7 @@ end)
 
 t.case("the demo run's view marks Woke with 8 memories and Saved 2 memories", function()
 	local state = { notes = 8, log = { RECALLED, SAVED } }
-	local view = t.run({ project = "personal", checkout = { name = "heiko-agent" }, state = state }):view()
+	local view = t.run({ owner = "personal", checkout = { name = "heiko-agent" }, state = state }):view()
 	t.equal(view.status.text, "8 memories")
 	t.equal(view.notes.m0.text, "Woke with 8 memories")
 	t.equal(view.notes.m1.text, "Saved 2 memories")

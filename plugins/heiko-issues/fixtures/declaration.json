@@ -1,6 +1,6 @@
 {
   "name": "heiko-issues",
-  "description": "Tracks persistent project issues, dependencies, and status across conversations.",
+  "description": "Tracks persistent local issues, dependencies, and status across conversations.",
   "uses": {
     "tools": [],
     "decide": false,
@@ -166,7 +166,7 @@
     },
     {
       "name": "issue_link_github",
-      "description": "Links or unlinks an external GitHub issue (owner/repo#number) on a project issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
+      "description": "Links or unlinks an external GitHub issue (owner/repo#number) on a local issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -319,7 +319,7 @@
     },
     {
       "name": "issue_ready",
-      "description": "The ready project issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
+      "description": "The ready local issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -348,7 +348,7 @@
     },
     {
       "name": "issue_search",
-      "description": "Full-text BM25 search across project issues (title, description, comments, labels, repos, and maker), optionally filtered by status.",
+      "description": "Full-text BM25 search across local issues (title, description, comments, labels, repos, and maker), optionally filtered by status.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -375,7 +375,7 @@
     },
     {
       "name": "issue_show",
-      "description": "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
+      "description": "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

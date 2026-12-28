@@ -1125,7 +1125,7 @@ mod tests {
         let request = heiko_ui_state::RequestId::fresh();
         let event = WorkspaceEvent::Command(HostCommand::NewRun {
             request,
-            project: OwnerId::Personal,
+            owner: OwnerId::Personal,
             checkout: None,
             prompt: "start a chat".into(),
             images: Vec::new(),

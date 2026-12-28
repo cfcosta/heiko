@@ -105,12 +105,12 @@ function fixtures.run(fields)
 end
 
 -- A running run titled by its id.
-function fixtures.live_run(id, project)
+function fixtures.live_run(id, owner)
 	return fixtures.run({
 		id = id,
 		title = id,
 		model = "gpt-6-luna",
-		project = project,
+		owner = owner,
 		status = "Running",
 	})
 end
@@ -124,12 +124,12 @@ function fixtures.outputs_owner(meta)
 end
 
 -- A finished run titled by its id that handed over `outputs`.
-function fixtures.outputs_run(id, project, outputs)
+function fixtures.outputs_run(id, owner, outputs)
 	return fixtures.run({
 		id = id,
 		title = id,
 		model = "test",
-		project = project,
+		owner = owner,
 		status = { Finished = "Stop" },
 		plugin_states = {
 			["heiko-luau-plugins"] = {
@@ -169,7 +169,7 @@ function fixtures.seed_waiting(app, id, title, prompt)
 	app:seed_run({
 		id = id,
 		title = title,
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = prompt,
 	})
@@ -178,7 +178,7 @@ end
 -- The host's answer to a New run request: the run it asked for.
 function fixtures.answer_new_run(app, ask)
 	app:seed_run({
-		id = "reply-" .. ask.prompt, title = ask.prompt, project = ask.project, checkout = ask.checkout,
+		id = "reply-" .. ask.prompt, title = ask.prompt, owner = ask.owner, checkout = ask.checkout,
 		model = ask.model.model, prompt = ask.prompt, request = ask.request,
 	})
 end

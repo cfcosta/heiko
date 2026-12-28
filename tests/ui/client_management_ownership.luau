@@ -104,7 +104,7 @@ t.screen("client_management_ownership_plugins_roles_mcp_and_settings_parity", fu
 		assert_no_canary(app)
 		app:assert_layout_clean()
 
-		-- 3. Project MCP servers page (heiko-mcp / servers) without leaking credentials.
+		-- 3. Workspace MCP servers page (heiko-mcp / servers) without leaking credentials.
 		app:open("mcp")
 		app:take_events()
 		local mcp_route = app:route()

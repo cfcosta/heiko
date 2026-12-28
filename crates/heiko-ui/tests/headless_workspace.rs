@@ -1,6 +1,6 @@
 //! Toolkit-free workspace state (`heiko_ui_state::workspace::headless`):
 //! stateful specifications for [`HeadlessWorkspace`] navigation, onboarding,
-//! project switching, per-run unread tracking, and two-replica collaborative
+//! owner switching, per-run unread tracking, and two-replica collaborative
 //! composer draft convergence.
 
 use hegel::{TestCase, generators as gs};
@@ -37,10 +37,10 @@ fn utf8_fragment() -> impl hegel::PrintableGenerator<String> {
 // (a) HeadlessWorkspace navigation, back-stack cap, switcher, unread & setup
 // ============================================================================
 
-fn test_run(id: &str, project: &str, repo: &str, replies: usize) -> RunView {
+fn test_run(id: &str, owner: &str, repo: &str, replies: usize) -> RunView {
     let mut run =
         RunView::new(RunId(id.into()), format!("Run {id}"), "coder", "model-a");
-    run.project = project.parse().unwrap();
+    run.owner = owner.parse().unwrap();
     run.checkout = Some(RepoId(repo.into()));
     for n in 0..replies {
         run.items.push(Item::Text(format!("reply {n}")));
@@ -159,7 +159,7 @@ impl NavigationModel {
     }
 
     #[rule(weight = 2)]
-    fn select_project(&mut self, tc: TestCase) {
+    fn select_owner(&mut self, tc: TestCase) {
         let id = if tc.draw(gs::booleans()) {
             OwnerId::Personal
         } else {
@@ -180,7 +180,7 @@ impl NavigationModel {
         if !screen_matches {
             self.model_navigate(Route::inbox());
         }
-        assert_eq!(self.ws.project, id);
+        assert_eq!(self.ws.owner, id);
     }
 
     #[rule(weight = 2)]

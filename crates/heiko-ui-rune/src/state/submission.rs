@@ -5,7 +5,7 @@ use std::{collections::HashMap, hash::Hash};
 
 use heiko_ui_client::operation::OperationId;
 use heiko_ui_plugin::{OwnerId, client_surface::PluginActionFinished};
-use heiko_ui_state::{plugins::Origin, route::PROJECT_PARAM};
+use heiko_ui_state::{plugins::Origin, route::OWNER_PARAM};
 use serde_json::Value;
 
 use crate::{
@@ -40,7 +40,7 @@ pub(crate) fn dispatch(
     let mut origin = Origin::default();
     origin
         .params
-        .insert(PROJECT_PARAM.to_owned(), owner.to_string());
+        .insert(OWNER_PARAM.to_owned(), owner.to_string());
     plugins::dispatch_tracked_plugin_action(
         state,
         plugin,

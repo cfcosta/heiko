@@ -52,7 +52,7 @@ use commands::{command_popover, commands, run_command, start_plugin_chat};
 #[cfg(test)]
 use embed::LUAU;
 use embed::{ANSWER, allow_card};
-pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_page};
+pub use embed::{OWNER_PARAM, PAGE_PARAM, embed, embed_page};
 /// The page of the person's own plugins, and, with an entry, of one.
 pub use heiko_ui_plugin::luau::catalog::MANAGER_PAGE as PAGE;
 use pages::page;
@@ -180,12 +180,11 @@ impl UiPlugin for LuauPluginsUi {
                         };
                         let declared =
                             view.data.package(name).map(|p| p.declaration);
-                        let of_project =
-                            view.params.contains_key(PROJECT_PARAM);
+                        let of_owner = view.params.contains_key(OWNER_PARAM);
                         let label = declared
                             .filter(|_| view.params.contains_key(PAGE_PARAM))
                             .and_then(|declared| {
-                                let label = if of_project {
+                                let label = if of_owner {
                                     &declared.owner_nav.as_ref()?.label
                                 } else {
                                     &declared.nav.as_ref()?.label
@@ -345,16 +344,16 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
             })
-            // What each plugin puts in the project's inbox (ADR 0075).
+            // What each plugin puts in the workspace's inbox (ADR 0075).
             .contribute_many(points::INBOX, |&owner, view| {
                 inbox_items(view.data, view.owner_data(owner), owner)
             })
             // The new run's composer: the first plugin's suggestion for the
-            // project (ADR 0063).
+            // owner (ADR 0063).
             .contribute(points::COMPOSER_HINT, |&owner, view| {
                 composer_hint(view.data, view.owner_data(owner))
             })
-            // The project's issues, from the plugin that keeps them (ADR
+            // The owner's issues, from the plugin that keeps them (ADR
             // 0075).
             .contribute(points::ISSUES, |&owner, view| {
                 issue_book(view.data, view.owner_data(owner), owner)
@@ -362,12 +361,12 @@ impl UiPlugin for LuauPluginsUi {
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
             })
-            // App-backed run status badges (`app.run_status[project]`,
+            // App-backed run status badges (`app.run_status[owner]`,
             // ADR 0071).
             .contribute_many(points::STATUS, |at: &AtRun, view| {
-                chrome::app_run_status(view.data, at.run.project).collect()
+                chrome::app_run_status(view.data, at.run.owner).collect()
             })
-            // Under each project, the plugins' entries for it.
+            // Under each workspace, the plugins' entries for it.
             .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
                 owner_nav_entries(view.data, view.owner_data(owner), owner)
                     .collect()

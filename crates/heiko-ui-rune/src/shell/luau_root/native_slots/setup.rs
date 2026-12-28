@@ -202,7 +202,11 @@ fn link_card(view: &SetupView, t: &Theme) -> Option<El> {
                     .center_y()
                     .shrink_by(0.0)
                     .gap(sp(2.0))
-                    .child(pieces::project_square(initial, SquareLook::Dim, t))
+                    .child(pieces::workspace_square(
+                        initial,
+                        SquareLook::Dim,
+                        t,
+                    ))
                     .child(
                         text(service)
                             .font(text_style_weighted(

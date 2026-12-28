@@ -839,7 +839,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     text_styled(label.clone(), label_ty, ink).truncate()
                 };
                 let body = if is_chip {
-                    pieces::project_square(
+                    pieces::workspace_square(
                         label.clone(),
                         if selected {
                             SquareLook::Current
@@ -1708,11 +1708,11 @@ fn filled_status_mark(
 }
 
 fn named_mark(name: &str, t: &Theme) -> Option<El> {
-    if let Some(letters) = name.strip_prefix("project-filled:") {
-        return Some(pieces::project_square(letters, SquareLook::Filled, t));
+    if let Some(letters) = name.strip_prefix("owner-filled:") {
+        return Some(pieces::workspace_square(letters, SquareLook::Filled, t));
     }
-    if let Some(letters) = name.strip_prefix("project:") {
-        return Some(pieces::project_square(letters, SquareLook::Current, t));
+    if let Some(letters) = name.strip_prefix("owner:") {
+        return Some(pieces::workspace_square(letters, SquareLook::Current, t));
     }
     let state = match name {
         "running" | "working" => State::Working,

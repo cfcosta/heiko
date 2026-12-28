@@ -46,15 +46,15 @@ fn interface(byte: u8) -> HeadlessWorkspace {
     ws
 }
 
-/// The run the host starts for `project`, echoing `request`.
+/// The run the host starts for `owner`, echoing `request`.
 fn started_run(
     id: &str,
-    project: OwnerId,
+    owner: OwnerId,
     request: Option<&RequestId>,
 ) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
-    run.project = project;
-    run.checkout = Some(RepoId(format!("org/{project}")));
+    run.owner = owner;
+    run.checkout = Some(RepoId(format!("org/{owner}")));
     match request {
         Some(request) => HostUpdate::started(run, *request),
         None => HostUpdate::Run(Box::new(run)),
@@ -82,12 +82,12 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> RequestId {
 /// What one interface asked for and was answered, as the model sees it.
 #[derive(Default)]
 struct Asked {
-    /// Request → project, until answered.
+    /// Request → owner, until answered.
     pending: BTreeMap<RequestId, OwnerId>,
     opens: Option<RequestId>,
     /// The requests the host could not start, not sent again since.
     failed: HashSet<RequestId>,
-    /// Project → the issue its New run starts on (issue #103).
+    /// Workspace → the issue its New run starts on (issue #103).
     issues: BTreeMap<OwnerId, String>,
     /// Request → the issue it was launched on.
     launched_on: BTreeMap<RequestId, Option<String>>,
@@ -125,7 +125,7 @@ impl LaunchModel {
     }
 
     /// Delivers `run` to both interfaces, checking that each opens it
-    /// only when it is its own launch and it is still on that project's
+    /// only when it is its own launch and it is still on that owner's
     /// New run screen.
     fn deliver(&mut self, update: &HostUpdate) {
         let (run, request) = match update {
@@ -136,12 +136,12 @@ impl LaunchModel {
         let now = self.tick();
         for (n, ws) in self.interfaces.iter_mut().enumerate() {
             let before = ws.route().clone();
-            let active = ws.project;
+            let active = ws.owner;
             let own = request.and_then(|req| self.asked[n].pending.remove(req));
             ws.apply(update, now);
-            let opens = own.is_some_and(|project| {
+            let opens = own.is_some_and(|owner| {
                 before == Route::NewRun
-                    && active == project
+                    && active == owner
                     && request == self.asked[n].opens.as_ref()
             });
             if opens {
@@ -164,24 +164,24 @@ impl LaunchModel {
         if ws.route() != &Route::NewRun {
             ws.navigate(Route::NewRun);
         }
-        let project = ws.project;
+        let owner = ws.owner;
         let request = launch(ws, "do the work", now);
         assert!(self.issued.insert(request), "request reused");
         let launch = ws.launches.get(request).expect("kept until answered");
-        assert_eq!(launch.ask.project, project);
+        assert_eq!(launch.ask.owner, owner);
         assert_eq!(launch.ask.prompt, "do the work");
-        let issue = self.asked[n].issues.remove(&project);
+        let issue = self.asked[n].issues.remove(&owner);
         assert_eq!(
             launch.ask.issue(),
             issue.as_deref(),
-            "only this project's pick goes"
+            "only this workspace's pick goes"
         );
         assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
         self.asked[n].opens = Some(request);
         self.asked[n].launched_on.insert(request, issue);
-        self.asked[n].pending.insert(request, project);
+        self.asked[n].pending.insert(request, owner);
         if self.claimed.insert(request) {
-            self.inflight.push((n, request, project));
+            self.inflight.push((n, request, owner));
         }
     }
 
@@ -217,10 +217,10 @@ impl LaunchModel {
                 .min_value(0)
                 .max_value(self.inflight.len() - 1),
         );
-        let (_, request, project) = self.inflight.remove(at);
+        let (_, request, owner) = self.inflight.remove(at);
         self.runs += 1;
         let run =
-            started_run(&format!("run-{}", self.runs), project, Some(&request));
+            started_run(&format!("run-{}", self.runs), owner, Some(&request));
         self.deliver(&run);
     }
 
@@ -282,11 +282,11 @@ impl LaunchModel {
             return;
         };
         let ws = &mut self.interfaces[n];
-        let project = &self.asked[n].pending[&request];
+        let owner = &self.asked[n].pending[&request];
         if ws.route() == &Route::NewRun
-            && ws.project == *project
+            && ws.owner == *owner
             && ws.fields.composer.text().is_empty()
-            && !self.asked[n].issues.contains_key(project)
+            && !self.asked[n].issues.contains_key(owner)
         {
             self.asked[n].opens = Some(request);
         }
@@ -305,9 +305,9 @@ impl LaunchModel {
         assert_eq!(prompt, "do the work");
         assert!(self.interfaces[n].retry_launch(request).is_empty());
         self.asked[n].failed.remove(&request);
-        let project = self.asked[n].pending[&request];
+        let owner = self.asked[n].pending[&request];
         assert!(self.claimed.insert(request));
-        self.inflight.push((n, request, project));
+        self.inflight.push((n, request, owner));
     }
 
     #[rule]
@@ -318,18 +318,18 @@ impl LaunchModel {
         };
         self.asked[n].opens = None;
         let newer = tc.draw(gs::sampled_from(vec!["", "newer idea"]));
-        let project = self.asked[n].pending[&request];
+        let owner = self.asked[n].pending[&request];
         let now = self.tick();
         let ws = &mut self.interfaces[n];
-        drop(ws.select_owner(project));
+        drop(ws.select_owner(owner));
         drop(ws.navigate(Route::NewRun));
         drop(ws.edit_composer(now, |field| field.set_text(newer)));
         let (launch, _) = ws.edit_launch(request, now + 1).expect("edits");
         assert_eq!(launch.request, request);
         let on = self.asked[n].launched_on.remove(&request).flatten();
-        let picked = self.asked[n].issues.get(&project).cloned().or(on);
+        let picked = self.asked[n].issues.get(&owner).cloned().or(on);
         if let Some(issue) = &picked {
-            self.asked[n].issues.insert(project, issue.clone());
+            self.asked[n].issues.insert(owner, issue.clone());
         }
         assert_eq!(ws.new_run_issue(), picked.as_deref(), "a newer pick wins");
         let want = if newer.is_empty() {
@@ -349,26 +349,26 @@ impl LaunchModel {
         let issue =
             tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
         let ws = &mut self.interfaces[n];
-        let project = ws.project;
-        if self.asked[n].issues.get(&project).map(String::as_str) != issue {
+        let owner = ws.owner;
+        if self.asked[n].issues.get(&owner).map(String::as_str) != issue {
             self.asked[n].opens = None;
         }
         ws.select_new_run_issue(issue.map(str::to_owned));
         match issue {
             Some(issue) => {
-                self.asked[n].issues.insert(project, issue.to_owned());
+                self.asked[n].issues.insert(owner, issue.to_owned());
             }
             None => {
-                self.asked[n].issues.remove(&project);
+                self.asked[n].issues.remove(&owner);
             }
         }
     }
 
     #[rule]
     fn another_client_starts_one(&mut self, tc: TestCase) {
-        let project = owners()[usize::from(tc.draw(gs::booleans()))];
+        let owner = owners()[usize::from(tc.draw(gs::booleans()))];
         self.runs += 1;
-        let run = started_run(&format!("run-{}", self.runs), project, None);
+        let run = started_run(&format!("run-{}", self.runs), owner, None);
         self.deliver(&run);
     }
 
@@ -383,8 +383,8 @@ impl LaunchModel {
             1 => drop(ws.navigate(Route::History)),
             2 => drop(ws.navigate(Route::inbox())),
             _ => {
-                let project = owners()[usize::from(tc.draw(gs::booleans()))];
-                drop(ws.select_owner(project));
+                let owner = owners()[usize::from(tc.draw(gs::booleans()))];
+                drop(ws.select_owner(owner));
             }
         }
         if before != ws.composer_draft_key() {
@@ -412,11 +412,11 @@ impl LaunchModel {
             let pending: Vec<_> = asked.pending.keys().copied().collect();
             kept.sort_unstable();
             assert_eq!(kept, pending);
-            let project = ws.project;
+            let owner = ws.owner;
             assert_eq!(
                 ws.new_run_issue(),
-                asked.issues.get(&project).map(String::as_str),
-                "the shown pick is the active project's own"
+                asked.issues.get(&owner).map(String::as_str),
+                "the shown pick is the active workspace's own"
             );
             for launch in ws.launches.all() {
                 assert_eq!(
@@ -436,7 +436,7 @@ fn launches_open_only_their_own_run(tc: TestCase) {
 }
 
 #[test]
-fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
+fn issue_launch_waits_retries_and_matches_the_originating_issue_and_owner() {
     let mut ws = interface(1);
     let issue = Route::issue("is-14cd");
     ws.navigate(issue.clone());
@@ -451,7 +451,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     let events = start(&mut ws);
     let [
         WorkspaceEvent::Command(HostCommand::NewRun {
-            project,
+            owner,
             issue: Some(id),
             request,
             ..
@@ -460,7 +460,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     else {
         panic!("expected one correlated launch: {events:?}")
     };
-    assert_eq!(*project, OwnerId::Personal);
+    assert_eq!(*owner, OwnerId::Personal);
     assert_eq!(id, "is-14cd");
     assert!(start(&mut ws).is_empty());
     ws.apply(&started_run("other", OwnerId::Personal, None), 12);
@@ -489,7 +489,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     assert_eq!(
         ws.route(),
         &issue,
-        "late acknowledgment must not open in another project"
+        "late acknowledgment must not open in another workspace"
     );
 
     ws.select_owner(OwnerId::Personal);

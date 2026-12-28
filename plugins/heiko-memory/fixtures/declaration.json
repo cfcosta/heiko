@@ -1,6 +1,6 @@
 {
   "name": "heiko-memory",
-  "description": "Keeps a chronological memory per project and across projects, waking each run with an age-decayed summary.",
+  "description": "Keeps a chronological memory per workspace and across owners, waking each run with an age-decayed summary.",
   "uses": {
     "tools": [],
     "decide": false,
@@ -44,7 +44,7 @@
             "type": "string"
           },
           "scope": {
-            "description": "Optional scope: project (default) or user",
+            "description": "Optional scope: owner (default) or user",
             "type": "string"
           }
         },
@@ -72,7 +72,7 @@
             "type": "array"
           },
           "scope": {
-            "description": "project (default: this project) or user (strictly for lasting cross-project preferences about the person)",
+            "description": "owner (default: this workspace) or user (strictly for lasting shared preferences about the person)",
             "type": "string"
           },
           "supersedes": {
@@ -93,7 +93,7 @@
     },
     {
       "name": "memory_recall",
-      "description": "Search every raw memory headline, detail, and tracked file path across this project and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
+      "description": "Search every raw memory headline, detail, and tracked file path across this workspace and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
       "parameters": {
         "properties": {
           "limit": {
@@ -111,7 +111,7 @@
             "type": "boolean"
           },
           "scope": {
-            "description": "Optional filter: project or user (searches both by default)",
+            "description": "Optional filter: owner or user (searches both by default)",
             "type": "string"
           }
         },
@@ -132,7 +132,7 @@
             "type": "string"
           },
           "scope": {
-            "description": "Optional scope: project (default) or user (inferred automatically when `id` starts with `user:`)",
+            "description": "Optional scope: owner (default) or user (inferred automatically when `id` starts with `user:`)",
             "type": "string"
           }
         },

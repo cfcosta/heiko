@@ -183,7 +183,7 @@ pub(super) fn start_plugin_chat(
         view.handle.composer("/plugin ");
         return;
     }
-    // Its project's id is given by the host, never made from its name.
+    // Its owner's id is given by the host, never made from its name.
     let Some(checkout) = view.data.source.clone() else {
         view.handle
             .note("The plugins repository is not listed yet.");

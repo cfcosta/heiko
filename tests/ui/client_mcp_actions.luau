@@ -6,7 +6,7 @@ for _, platform in ipairs({ "desktop", "phone" }) do
 		app[platform](app)
 		app:open("mcp")
 		ui.assert_default_root(app)
-		t.equal(string.find(app:route(), "project", 1, true), nil)
+		t.equal(string.find(app:route(), "owner", 1, true), nil)
 		app:take_events()
 		app:assert_text("user file · connected")
 		app:assert_text("settings · Runs in a checkout")

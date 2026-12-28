@@ -44,11 +44,11 @@ local function make_server(name, state, tool_full, tool_short, annotations)
 	}
 end
 
-local function make_live_run(id, project)
+local function make_live_run(id, owner)
 	return {
 		Run = fixtures.run({
 			id = id,
-			project = project,
+			owner = owner,
 			title = "MCP tool run",
 			model = "gpt-6-luna",
 			status = "Running",
@@ -145,7 +145,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				local route = app:route()
 				assert(route:find('plugin: "heiko-mcp"', 1, true), "exact heiko-mcp plugin route: " .. route)
 				assert(route:find('page: "servers"', 1, true), "exact servers page route: " .. route)
-				t.equal(route:find('"project"', 1, true), nil, "MCP settings are shared")
+				t.equal(route:find('"owner"', 1, true), nil, "MCP settings are shared")
 			end
 		end
 	)

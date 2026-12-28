@@ -11,14 +11,14 @@ use heiko_ui_state::{
     workspace::{HostCommand, WorkspaceEvent},
 };
 
-const PROJECTS: [&str; 2] =
+const OWNERS: [&str; 2] =
     ["personal", "agent-0199b283-f06a-722b-8c75-476700ee0004"];
 const RUNS: [[&str; 2]; 2] = [["a", "b"], ["c", "d"]];
 
-fn seed(shell: &mut RuneShellState, project: usize) {
-    for name in RUNS[project] {
+fn seed(shell: &mut RuneShellState, owner: usize) {
+    for name in RUNS[owner] {
         let mut run = RunView::new(RunId(name.into()), name, "coder", "one");
-        run.project = PROJECTS[project].parse().unwrap();
+        run.owner = OWNERS[owner].parse().unwrap();
         run.status = RunStatus::Finished(StopReason::Stop);
         run.items.push(Item::Text("Synthetic output".into()));
         shell.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
@@ -67,13 +67,13 @@ enum Surface {
     NewRun,
 }
 
-fn navigate(shell: &mut RuneShellState, project: usize, surface: Surface) {
+fn navigate(shell: &mut RuneShellState, owner: usize, surface: Surface) {
     let route = match surface {
-        Surface::Run(slot) => Route::Run(RunId(RUNS[project][slot].into())),
+        Surface::Run(slot) => Route::Run(RunId(RUNS[owner][slot].into())),
         Surface::Preview(slot) => Route::Inbox {
             done: false,
             item: Some(heiko_ui_state::route::InboxSelection::run(
-                RUNS[project][slot],
+                RUNS[owner][slot],
             )),
         },
         Surface::NewRun => Route::NewRun,
@@ -104,14 +104,14 @@ fn drain(
                 });
             }
             WorkspaceEvent::Command(HostCommand::NewRun {
-                project,
+                owner,
                 prompt,
                 model,
                 request,
                 ..
             }) => {
                 let submission = Submission {
-                    target: Target::New(project.to_string()),
+                    target: Target::New(owner.to_string()),
                     prompt,
                     model: model.model,
                 };
@@ -142,7 +142,7 @@ fn drain(
 
 #[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
 enum Step {
-    SwitchProject,
+    SwitchOwner,
     Open(Surface),
     ChangeModel,
     DropPreviews,
@@ -186,7 +186,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     use Step::*;
     let steps = tc.draw(
         gs::vecs(gs::sampled_from(vec![
-            SwitchProject,
+            SwitchOwner,
             Open(Surface::Run(0)),
             Open(Surface::Run(1)),
             Open(Surface::Preview(0)),
@@ -204,7 +204,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     let mut shell = RuneShellState::new_workspace(1440.0);
     let mut catalog = Catalog {
         owners: Some(OwnerCatalog::new(
-            PROJECTS.map(|id| (id.parse().unwrap(), id)),
+            OWNERS.map(|id| (id.parse().unwrap(), id)),
         )),
         ..Catalog::default()
     };
@@ -215,8 +215,8 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     shell.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
     seed(&mut shell, 0);
     seed(&mut shell, 1);
-    let mut project = 0;
-    shell.select_owner(PROJECTS[project].parse().unwrap());
+    let mut owner = 0;
+    shell.select_owner(OWNERS[owner].parse().unwrap());
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
     let mut unread = [[true; 2]; 2];
@@ -224,53 +224,51 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     let mut submissions = Vec::new();
     let mut clears = Vec::new();
     let mut retry = None;
-    navigate(&mut shell, project, surface);
+    navigate(&mut shell, owner, surface);
     for (i, step) in steps.into_iter().enumerate() {
         match step {
-            SwitchProject => {
-                project ^= 1;
-                shell.select_owner(PROJECTS[project].parse().unwrap());
-                navigate(&mut shell, project, surface);
+            SwitchOwner => {
+                owner ^= 1;
+                shell.select_owner(OWNERS[owner].parse().unwrap());
+                navigate(&mut shell, owner, surface);
             }
             Open(next) => {
                 surface = next;
-                navigate(&mut shell, project, surface);
+                navigate(&mut shell, owner, surface);
             }
             ChangeModel => {
                 model = if model == "one" { "two" } else { "one" };
                 shell.apply(ShellAction::ActivateModel(model.into()));
             }
             DropPreviews => {
-                present[project] = false;
+                present[owner] = false;
                 shell.update_workspace(|ws| {
-                    ws.synced.runs.retain(|run| {
-                        run.project.to_string() != PROJECTS[project]
-                    });
+                    ws.synced
+                        .runs
+                        .retain(|run| run.owner.to_string() != OWNERS[owner]);
                     ((), Vec::new())
                 });
                 surface = Surface::Preview(0);
-                navigate(&mut shell, project, surface);
+                navigate(&mut shell, owner, surface);
             }
             Restore => {
-                if !present[project] {
-                    present[project] = true;
-                    seed(&mut shell, project);
-                    navigate(&mut shell, project, surface);
+                if !present[owner] {
+                    present[owner] = true;
+                    seed(&mut shell, owner);
+                    navigate(&mut shell, owner, surface);
                 }
             }
             Submit => {
                 let target = match surface {
-                    Surface::Run(slot) if present[project] => {
-                        Some(Target::Run(RUNS[project][slot].into()))
+                    Surface::Run(slot) if present[owner] => {
+                        Some(Target::Run(RUNS[owner][slot].into()))
                     }
                     Surface::Preview(slot)
-                        if present[project] && unread[project][slot] =>
+                        if present[owner] && unread[owner][slot] =>
                     {
-                        Some(Target::Run(RUNS[project][slot].into()))
+                        Some(Target::Run(RUNS[owner][slot].into()))
                     }
-                    Surface::NewRun => {
-                        Some(Target::New(PROJECTS[project].into()))
-                    }
+                    Surface::NewRun => Some(Target::New(OWNERS[owner].into())),
                     _ => None,
                 };
                 let prompt = format!("/plan  revisit café {i}");
@@ -279,7 +277,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                 if let Some(target) = target {
                     clears.push(match &target {
                         Target::Run(id) => format!("draft.run.{id}"),
-                        Target::New(project) => format!("draft.new.{project}"),
+                        Target::New(owner) => format!("draft.new.{owner}"),
                     });
                     submissions.push(Submission {
                         target,
@@ -318,9 +316,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
             }
         }
         if let Surface::Run(slot) = surface
-            && present[project]
+            && present[owner]
         {
-            unread[project][slot] = false;
+            unread[owner][slot] = false;
         }
     }
     drain(&mut shell, &mut submissions, &mut clears);

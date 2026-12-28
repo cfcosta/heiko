@@ -1,53 +1,53 @@
--- Wake-ups are kept per project: what a chat schedules is in the store
--- of its own project and in no other's, a chat lists and cancels only
--- its project's, and the job, which is in no project, wakes the chats
--- of every project and lets go of each wake-up in the store it was in.
+-- Wake-ups are kept per workspace: what a chat schedules is in the store
+-- of its own workspace and in no other's, a chat lists and cancels only
+-- its workspace's, and the job, which is in no workspace, wakes the chats
+-- of every workspace and lets go of each wake-up in the store it was in.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local wake = require("wake")
 local h = require("test_support")
 
-local PROJECTS = { "alpha", "beta", "gamma" }
+local OWNERS = { "alpha", "beta", "gamma" }
 local NAMES = { "recheck", "merge" }
 local START = h.NOW_UNIX
 local iso = h.iso
 
--- A chat in each project, all called the same in their own stores'
+-- A chat in each workspace, all called the same in their own stores'
 -- keys' place (`chat`), and the host's run, whose job reaches them all.
 local function open(chat_of)
 	local m = { chat_of = chat_of, now = START, stores = {}, chats = {}, waiting = {}, woken = {} }
-	for _, project in ipairs(PROJECTS) do
-		m.stores[project] = {}
-		m.waiting[project] = {}
+	for _, owner in ipairs(OWNERS) do
+		m.stores[owner] = {}
+		m.waiting[owner] = {}
 	end
-	for _, project in ipairs(PROJECTS) do
-		m.chats[project] = t.run({
-			id = chat_of(project),
+	for _, owner in ipairs(OWNERS) do
+		m.chats[owner] = t.run({
+			id = chat_of(owner),
 			kind = "chat",
-			project = project,
+			owner = owner,
 			now = iso(START),
-			store = m.stores[project],
+			store = m.stores[owner],
 			stores = m.stores,
 		})
 	end
 	m.host = t.run({
 		id = "host",
-		project = PROJECTS[1],
+		owner = OWNERS[1],
 		now = iso(START),
-		store = m.stores[PROJECTS[1]],
+		store = m.stores[OWNERS[1]],
 		stores = m.stores,
 	})
 	return m
 end
 
-local function own(project)
-	return "chat-" .. project
+local function own(owner)
+	return "chat-" .. owner
 end
 
--- The names of the wake-ups a turn starting in `project`'s chat lists.
-local function listed(m, project)
-	local run = m.chats[project]
+-- The names of the wake-ups a turn starting in `owner`'s chat lists.
+local function listed(m, owner)
+	local run = m.chats[owner]
 	run:start({ input = "Go on" })
 	local names = {}
 	for _, one in ipairs(run.state.waiting) do
@@ -57,30 +57,30 @@ local function listed(m, project)
 	return names
 end
 
--- What the model says `project` has waiting, as names and as store keys.
-local function expected(m, project)
+-- What the model says `owner` has waiting, as names and as store keys.
+local function expected(m, owner)
 	local names, keys = {}, {}
-	for name in pairs(m.waiting[project]) do
+	for name in pairs(m.waiting[owner]) do
 		table.insert(names, name)
-		keys[wake.key(m.chat_of(project), name)] = true
+		keys[wake.key(m.chat_of(owner), name)] = true
 	end
 	table.sort(names)
 	return names, keys
 end
 
 local function check(m)
-	for _, project in ipairs(PROJECTS) do
-		local names, keys = expected(m, project)
-		t.equal(listed(m, project), names, project .. " lists another's wake-ups, or not its own")
+	for _, owner in ipairs(OWNERS) do
+		local names, keys = expected(m, owner)
+		t.equal(listed(m, owner), names, owner .. " lists another's wake-ups, or not its own")
 		local found = {}
-		for key in pairs(m.stores[project]) do
+		for key in pairs(m.stores[owner]) do
 			found[key] = true
 		end
-		t.equal(found, keys, "the store of " .. project)
+		t.equal(found, keys, "the store of " .. owner)
 	end
 end
 
-t.machine("what a project's chat schedules is never in another project", {
+t.machine("what a workspace's chat schedules is never in another workspace", {
 	init = function()
 		return open(own)
 	end,
@@ -88,18 +88,18 @@ t.machine("what a project's chat schedules is never in another project", {
 		schedule = {
 			weight = 3,
 			run = function(m, d)
-				local project, name = d(g.sampled_from(PROJECTS)), d(g.sampled_from(NAMES))
+				local owner, name = d(g.sampled_from(OWNERS)), d(g.sampled_from(NAMES))
 				local after = d(g.integers({ min = 60, max = 7200 }))
-				m.chats[project]:tool("schedule", { name = name, note = project .. "/" .. name, ["in"] = after .. "s" })
-				m.waiting[project][name] = m.now + after
+				m.chats[owner]:tool("schedule", { name = name, note = owner .. "/" .. name, ["in"] = after .. "s" })
+				m.waiting[owner][name] = m.now + after
 			end,
 		},
 		cancel = function(m, d)
-			local project, name = d(g.sampled_from(PROJECTS)), d(g.sampled_from(NAMES))
-			local said = m.chats[project]:tool("unschedule", { name = name })
-			local had = m.waiting[project][name] ~= nil
+			local owner, name = d(g.sampled_from(OWNERS)), d(g.sampled_from(NAMES))
+			local said = m.chats[owner]:tool("unschedule", { name = name })
+			local had = m.waiting[owner][name] ~= nil
 			t.equal(said, had and ("Cancelled `" .. name .. "`.") or ("Nothing is scheduled as `" .. name .. "`."))
-			m.waiting[project][name] = nil
+			m.waiting[owner][name] = nil
 		end,
 		time_passes = function(m, d)
 			m.now += d(g.integers({ min = 1, max = 3600 }))
@@ -108,17 +108,17 @@ t.machine("what a project's chat schedules is never in another project", {
 			end
 			m.host:at(iso(m.now))
 		end,
-		-- The job wakes each project's chat on what came due there, and
-		-- only that goes from that project's store.
+		-- The job wakes each workspace's chat on what came due there, and
+		-- only that goes from that owner's store.
 		tick = {
 			weight = 2,
 			run = function(m)
 				local due = {}
-				for _, project in ipairs(PROJECTS) do
-					for name, at in pairs(m.waiting[project]) do
+				for _, owner in ipairs(OWNERS) do
+					for name, at in pairs(m.waiting[owner]) do
 						if at <= m.now then
-							due[own(project)] = true
-							m.waiting[project][name] = nil
+							due[own(owner)] = true
+							m.waiting[owner][name] = nil
 						end
 					end
 				end
@@ -129,7 +129,7 @@ t.machine("what a project's chat schedules is never in another project", {
 					local one = m.host.woken[at]
 					t.equal(woke[one.run], nil, one.run .. " woke twice in one tick")
 					woke[one.run] = true
-					-- Each note names the project that scheduled it.
+					-- Each note names the workspace that scheduled it.
 					for _, note in ipairs(wake.parse(one.text)) do
 						t.equal(string.sub(note.note, 1, #one.run - 5), string.sub(one.run, 6))
 					end
@@ -141,9 +141,9 @@ t.machine("what a project's chat schedules is never in another project", {
 	invariant = check,
 })
 
--- Chats of two projects under one id and one wake-up name: the keys are
+-- Chats of two owners under one id and one wake-up name: the keys are
 -- the same in both stores, and each still has only its own.
-t.case("the same chat id and name in two projects are two wake-ups", function()
+t.case("the same chat id and name in two owners are two wake-ups", function()
 	local m = open(function()
 		return "r1"
 	end)
@@ -159,7 +159,7 @@ t.case("the same chat id and name in two projects are two wake-ups", function()
 	t.equal(m.stores.alpha["wake/r1/recheck"].note, "Alpha's")
 end)
 
-t.case("a wake-up due in one project leaves the others' waiting", function()
+t.case("a wake-up due in one workspace leaves the others' waiting", function()
 	local m = open(own)
 	m.chats.alpha:tool("schedule", { name = "merge", note = "alpha/merge", ["in"] = "1m" })
 	m.chats.beta:tool("schedule", { name = "merge", note = "beta/merge", ["in"] = "2h" })

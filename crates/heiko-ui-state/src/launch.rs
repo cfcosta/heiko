@@ -50,7 +50,7 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchAsk {
-    pub project: OwnerId,
+    pub owner: OwnerId,
     pub checkout: Option<RepoId>,
     pub prompt: String,
     pub model: ModelChoice,
@@ -78,7 +78,7 @@ impl Launch {
         WorkspaceEvent::Command(HostCommand::NewRun {
             prompt: self.ask.prompt.clone(),
             model: self.ask.model.clone(),
-            project: self.ask.project,
+            owner: self.ask.owner,
             checkout: self.ask.checkout.clone(),
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
@@ -167,12 +167,12 @@ impl Launches {
         &self.list
     }
 
-    /// The launches into `project`, oldest first.
-    pub fn of_project<'a>(
+    /// The launches into `owner`, oldest first.
+    pub fn of_owner<'a>(
         &'a self,
-        project: &'a OwnerId,
+        owner: &'a OwnerId,
     ) -> impl Iterator<Item = &'a Launch> + 'a {
-        self.list.iter().filter(move |l| &l.ask.project == project)
+        self.list.iter().filter(move |l| &l.ask.owner == owner)
     }
 
     pub fn is_empty(&self) -> bool {

@@ -136,7 +136,7 @@ pub struct Host {
     outside_resources: heiko_ui_plugin::OutsideResources,
     store: Store,
     config: HostConfig,
-    /// Repository slots, project list, and in-flight update status under
+    /// Repository slots, workspace list, and in-flight update status under
     /// one lock so catalog reads and repo mutations stay consistent.
     catalog_state: Arc<Mutex<repos::CatalogState>>,
     /// Per-run in-memory state (`sessions`, `working`, `drafts`, `prs`,

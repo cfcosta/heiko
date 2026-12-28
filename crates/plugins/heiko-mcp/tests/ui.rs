@@ -394,11 +394,11 @@ fn a_stale_editor_cannot_replace_or_remove_a_newer_definition() {
 }
 
 #[test]
-fn repository_approval_and_project_switches_are_invalid_actions() {
+fn repository_approval_and_owner_switches_are_invalid_actions() {
     for act in [
-        json!({"act":"approve","server":"s","project":"p","hash":"x"}),
-        json!({"act":"later","server":"s","project":"p","hash":"x"}),
-        json!({"act":"enable","project":"p","name":"s","enabled":true}),
+        json!({"act":"approve","server":"s","owner":"p","hash":"x"}),
+        json!({"act":"later","server":"s","owner":"p","hash":"x"}),
+        json!({"act":"enable","owner":"p","name":"s","enabled":true}),
     ] {
         assert!(serde_json::from_value::<Act>(act).is_err());
     }

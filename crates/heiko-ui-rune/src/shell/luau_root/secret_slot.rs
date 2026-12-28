@@ -228,7 +228,7 @@ impl<S, const N: usize> SecretEntryState<S, N> {
         Some(ticket)
     }
 
-    /// Extracts a projection from the active session if its scope still matches
+    /// Extracts a workspaceion from the active session if its scope still matches
     /// `state`.
     pub(super) fn active_session<T>(
         &self,

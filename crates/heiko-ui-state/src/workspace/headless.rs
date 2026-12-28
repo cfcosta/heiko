@@ -3,7 +3,7 @@
 //! reads, and the verbs it calls.
 //!
 //! [`HeadlessWorkspace`] mirrors what a frontend workspace keeps
-//! and does for navigation, onboarding, the project switcher and the
+//! and does for navigation, onboarding, the workspace switcher and the
 //! collaborative composer draft. It never emits: every verb returns the
 //! [`WorkspaceEvent`]s the host should carry out. Text fields are
 //! [`TextFieldState`]s, which hold their text as data.
@@ -263,7 +263,7 @@ pub struct HeadlessWorkspace {
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
     /// The active workspace.
-    pub project: OwnerId,
+    pub owner: OwnerId,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -307,7 +307,7 @@ impl HeadlessWorkspace {
             setup_goal: SetupGoal::Onboarding,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
-            project: OwnerId::Personal,
+            owner: OwnerId::Personal,
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -364,7 +364,7 @@ impl HeadlessWorkspace {
         self.hlc = hlc;
         self.synced = Synced::default();
         self.seen_replies.clear();
-        self.project = OwnerId::Personal;
+        self.owner = OwnerId::Personal;
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -591,25 +591,25 @@ impl HeadlessWorkspace {
         replies(run).saturating_sub(seen)
     }
 
-    pub fn run_in_active_project(&self, run: &RunView) -> bool {
-        run.project == self.project
+    pub fn run_in_active_owner(&self, run: &RunView) -> bool {
+        run.owner == self.owner
     }
 
-    /// Whether `run` currently appears in the active project's Waiting inbox.
+    /// Whether `run` currently appears in the active workspace's Waiting inbox.
     pub fn run_in_inbox(&self, run: &RunView) -> bool {
         if self.synced.is_closed(&run.id) {
             return false;
         }
-        if !self.run_in_active_project(run) {
+        if !self.run_in_active_owner(run) {
             return false;
         }
         self.unread(run) > 0
     }
 
-    /// Whether `run` appears in the active project's Done inbox tab (resolved
+    /// Whether `run` appears in the active workspace's Done inbox tab (resolved
     /// and no longer waiting on you).
     pub fn run_in_inbox_done(&self, run: &RunView) -> bool {
-        if !self.run_in_active_project(run) || self.run_in_inbox(run) {
+        if !self.run_in_active_owner(run) || self.run_in_inbox(run) {
             return false;
         }
         !run.status.is_live() || run.ending.is_some()
@@ -651,8 +651,8 @@ impl HeadlessWorkspace {
     /// Resolve text, image and slash-command submissions through one selection.
     pub fn composer_target(&self) -> Option<ComposerTarget<'_>> {
         if matches!(self.route(), Route::NewRun) {
-            self.synced.catalog.owner(self.project)?;
-            return Some(ComposerTarget::NewRun(self.project));
+            self.synced.catalog.owner(self.owner)?;
+            return Some(ComposerTarget::NewRun(self.owner));
         }
         self.composer_run()
             .filter(|run| run.ending.is_none())
@@ -744,11 +744,11 @@ impl HeadlessWorkspace {
         }
     }
 
-    /// Asks the host for a new run in the active project, and clears
+    /// Asks the host for a new run in the active workspace, and clears
     /// the composer's draft, which the launch now holds (issue #102).
     /// The run opens when the host starts it, if the person is still on
-    /// this project's New run screen then.
-    /// It starts on the issue picked on this project's New run, which
+    /// this workspace's New run screen then.
+    /// It starts on the issue picked on this workspace's New run, which
     /// the launch takes.
     pub fn launch_new_run(
         &mut self,
@@ -757,13 +757,13 @@ impl HeadlessWorkspace {
         model: crate::models::ModelChoice,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
-        let project = self.project;
+        let owner = self.owner;
         let NewWork { issue, checkout } =
-            self.new_work.remove(&project).unwrap_or_default();
+            self.new_work.remove(&owner).unwrap_or_default();
         let mut events: Vec<WorkspaceEvent> =
             self.clear_composer_draft(now).into_iter().collect();
         let ask = LaunchAsk {
-            project,
+            owner,
             checkout,
             prompt,
             model,
@@ -775,12 +775,12 @@ impl HeadlessWorkspace {
         events
     }
 
-    /// The launch from the active project's issue detail, if awaiting an answer
+    /// The launch from the active workspace's issue detail, if awaiting an answer
     /// or available to retry. Composer launches have their own intent.
     pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
-        let project = self.project;
+        let owner = self.owner;
         self.launches.all().iter().find(|launch| {
-            launch.ask.project == project
+            launch.ask.owner == owner
                 && matches!(&launch.ask.source,Source::Issue(id) if id==issue)
         })
     }
@@ -797,7 +797,7 @@ impl HeadlessWorkspace {
             return self.retry_launch(launch.request);
         }
         let ask = LaunchAsk {
-            project: self.project,
+            owner: self.owner,
             checkout: None,
             prompt,
             model,
@@ -807,7 +807,7 @@ impl HeadlessWorkspace {
     }
 
     fn new_work(&self) -> Option<&NewWork> {
-        self.new_work.get(&self.project)
+        self.new_work.get(&self.owner)
     }
 
     pub fn new_run_issue(&self) -> Option<&str> {
@@ -820,8 +820,8 @@ impl HeadlessWorkspace {
 
     fn edit_target(&mut self) -> &mut NewWork {
         self.keep_composing();
-        let project = self.project;
-        self.new_work.entry(project).or_default()
+        let owner = self.owner;
+        self.new_work.entry(owner).or_default()
     }
 
     pub fn select_new_run_checkout(&mut self, checkout: Option<RepoId>) {
@@ -856,7 +856,7 @@ impl HeadlessWorkspace {
         };
         if can_open
             && matches!(launch.ask.source, Source::Composer { .. })
-            && self.project == launch.ask.project
+            && self.owner == launch.ask.owner
         {
             self.composer_launch_to_open = Some(request);
         }
@@ -874,8 +874,8 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
-        let project = &self.launches.get(request)?.ask.project;
-        if !matches!(self.route, Route::NewRun) || &self.project != project {
+        let owner = &self.launches.get(request)?.ask.owner;
+        if !matches!(self.route, Route::NewRun) || &self.owner != owner {
             return None;
         }
         let launch = self.launches.take_failed(request)?;
@@ -891,12 +891,12 @@ impl HeadlessWorkspace {
         let event = self.composer_changed(now);
         // An explicit return to "No checkout" is a choice too.
         let target =
-            self.new_work.entry(launch.ask.project).or_insert_with(|| {
-                NewWork {
+            self.new_work
+                .entry(launch.ask.owner)
+                .or_insert_with(|| NewWork {
                     issue: None,
                     checkout: launch.ask.checkout.clone(),
-                }
-            });
+                });
         if target.issue.is_none() {
             target.issue = launch.ask.issue().map(str::to_owned);
         }
@@ -911,7 +911,7 @@ impl HeadlessWorkspace {
         self.launches.take_failed(request)
     }
 
-    /// Opens a correlated run only from the launch's original screen and project.
+    /// Opens a correlated run only from the launch's original screen and owner.
     fn opens_launched(&self, launch: &Launch) -> bool {
         let same_screen = match (&self.route, &launch.ask.source) {
             (Route::NewRun, Source::Composer { .. }) => {
@@ -921,7 +921,7 @@ impl HeadlessWorkspace {
             (Route::Issue { issue }, Source::Issue(id)) => issue == id,
             _ => false,
         };
-        same_screen && self.project == launch.ask.project
+        same_screen && self.owner == launch.ask.owner
     }
 
     /// Applies a run's event streamed on the computer that runs it.
@@ -963,7 +963,7 @@ impl HeadlessWorkspace {
         if route == self.route {
             return Vec::new();
         }
-        self.push_route(route, self.project)
+        self.push_route(route, self.owner)
     }
 
     fn push_route(
@@ -973,7 +973,7 @@ impl HeadlessWorkspace {
     ) -> Vec<WorkspaceEvent> {
         self.back_stack.push(NavigationEntry {
             route: std::mem::replace(&mut self.route, route),
-            owner: std::mem::replace(&mut self.project, owner),
+            owner: std::mem::replace(&mut self.owner, owner),
         });
         if self.back_stack.len() > BACK_STACK_DEPTH {
             self.back_stack.remove(0);
@@ -985,7 +985,7 @@ impl HeadlessWorkspace {
         let Some(previous) = self.back_stack.pop() else {
             return Route::inbox();
         };
-        self.project = previous.owner;
+        self.owner = previous.owner;
         previous.route
     }
 
@@ -1011,7 +1011,7 @@ impl HeadlessWorkspace {
                 matches!(entry.route, Route::Issues { .. })
                     || entry.route.issues_graph().is_some()
             })
-            .filter(|entry| entry.owner == self.project)
+            .filter(|entry| entry.owner == self.owner)
             .map_or_else(Route::board, |entry| entry.route);
         self.entered()
     }
@@ -1023,17 +1023,17 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
-    /// What arriving on the route changes: the screen's project is
+    /// What arriving on the route changes: the screen's owner is
     /// selected and open, an onboarding goal and a pairing under way end
     /// off their screens, the run on show is seen, and the composer
     /// holds the screen's draft.
     fn entered(&mut self) -> Vec<WorkspaceEvent> {
         let mut events = Vec::new();
-        if let Some(project) = self
+        if let Some(owner) = self
             .screen_owner()
             .filter(|id| self.synced.catalog.owner(*id).is_some())
         {
-            self.project = project;
+            self.owner = owner;
         }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = SetupGoal::Onboarding;
@@ -1070,18 +1070,18 @@ impl HeadlessWorkspace {
         }
     }
 
-    // Projects.
+    // Workspaces.
 
-    /// The project the screen is about: a plugin's page of one, or the
-    /// project of the run it shows.
+    /// The workspace the screen is about: a plugin's page of one, or the
+    /// owner of the run it shows.
     fn screen_owner(&self) -> Option<OwnerId> {
-        match self.route.project() {
+        match self.route.owner() {
             Some(id) => id.parse().ok(),
             None => self
                 .route
                 .run()
                 .and_then(|id| self.run(id))
-                .map(|run| run.project),
+                .map(|run| run.owner),
         }
     }
 
@@ -1091,13 +1091,13 @@ impl HeadlessWorkspace {
         };
         self.back_stack
             .retain(|entry| owners.get(entry.owner).is_some());
-        let owner = self.screen_owner().unwrap_or(self.project);
+        let owner = self.screen_owner().unwrap_or(self.owner);
         if owners.get(owner).is_some() {
-            self.project = owner;
+            self.owner = owner;
             return Vec::new();
         }
         // An issue under a retired identity is never a personal issue.
-        self.project = OwnerId::Personal;
+        self.owner = OwnerId::Personal;
         self.route = Route::inbox();
         self.entered()
     }
@@ -1109,13 +1109,14 @@ impl HeadlessWorkspace {
 
     /// Resolve an item link without leaving the current owner's workspace.
     pub fn owned_run(&self, id: &RunId) -> Option<&RunView> {
-        self.run(id).filter(|run| self.run_in_active_project(run))
+        self.run(id).filter(|run| self.run_in_active_owner(run))
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
-        if !self.run(run).is_some_and(|view| {
-            self.synced.catalog.owner(view.project).is_some()
-        }) {
+        if !self
+            .run(run)
+            .is_some_and(|view| self.synced.catalog.owner(view.owner).is_some())
+        {
             return Vec::new();
         }
         self.navigate(Route::Run(run.clone()))
@@ -1140,12 +1141,12 @@ impl HeadlessWorkspace {
             return Vec::new();
         }
         if self.screen_owner() == Some(id) {
-            self.project = id;
+            self.owner = id;
             self.sync_composer_draft();
             return Vec::new();
         }
         if matches!(self.route, Route::Inbox { .. }) {
-            self.project = id;
+            self.owner = id;
             self.route = Route::inbox();
             self.entered()
         } else {
@@ -1436,9 +1437,9 @@ impl HeadlessWorkspace {
             Route::Run(_) | Route::Inbox { .. } => self
                 .composer_run()
                 .map(|run| format!("draft.run.{}", run.id)),
-            Route::NewRun => Some(format!("draft.new.{}", self.project)),
+            Route::NewRun => Some(format!("draft.new.{}", self.owner)),
             Route::Issue { issue } => {
-                Some(format!("draft.issue.{}.{issue}", self.project))
+                Some(format!("draft.issue.{}.{issue}", self.owner))
             }
             _ => None,
         }
@@ -1684,7 +1685,7 @@ mod inbox_scope_tests {
 
     #[test]
     fn saving_a_draft_preserves_a_delayed_peer_edit() {
-        let key = "draft.new.project".to_owned();
+        let key = "draft.new.owner".to_owned();
         let mut desktop = HeadlessWorkspace::new(replica(1));
         let mut phone = HeadlessWorkspace::new(replica(2));
         desktop
@@ -1717,7 +1718,7 @@ mod inbox_scope_tests {
             .unwrap()
     }
 
-    fn catalog_two_projects() -> Catalog {
+    fn catalog_two_owners() -> Catalog {
         Catalog {
             owners: Some(OwnerCatalog::new([
                 (OwnerId::Personal, "Heiko"),
@@ -1733,9 +1734,9 @@ mod inbox_scope_tests {
         }
     }
 
-    fn waiting_run(id: &str, project: OwnerId, repo: Option<&str>) -> RunView {
+    fn waiting_run(id: &str, owner: OwnerId, repo: Option<&str>) -> RunView {
         let mut run = RunView::new(run_id(id), id, "coder", "test");
-        run.project = project;
+        run.owner = owner;
         if let Some(repo_id) = repo {
             run.checkout = Some(RepoId(repo_id.into()));
         }
@@ -1747,7 +1748,7 @@ mod inbox_scope_tests {
     #[test]
     fn back_restores_the_owner_of_the_issue_and_its_draft() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.navigate(Route::issue("is-7"));
         ws.edit_composer(2, |f| f.set_text("personal draft"))
             .unwrap();
@@ -1755,42 +1756,42 @@ mod inbox_scope_tests {
         ws.navigate(Route::issue("is-7"));
         ws.edit_composer(3, |f| f.set_text("agent draft")).unwrap();
         ws.go_back();
-        assert_eq!(ws.project, docbert());
+        assert_eq!(ws.owner, docbert());
         assert_eq!(ws.route(), &Route::inbox());
         assert_eq!(ws.fields.composer.text(), "");
         ws.go_back();
         assert_eq!(ws.route(), &Route::issue("is-7"));
-        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.owner, OwnerId::Personal);
         assert_eq!(ws.fields.composer.text(), "personal draft");
     }
 
     #[test]
     fn opening_a_peer_run_preserves_the_owner_of_active_work_in_history() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run("peer", docbert(), None))),
             2,
         );
         ws.navigate(Route::Active);
         ws.open_active(&run_id("peer"));
-        assert_eq!(ws.project, docbert());
+        assert_eq!(ws.owner, docbert());
         assert_eq!(ws.route(), &Route::run_id("peer"));
         ws.go_back();
         assert_eq!(ws.route(), &Route::Active);
-        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.owner, OwnerId::Personal);
     }
 
     #[test]
     fn selecting_an_unlisted_agent_keeps_the_screen_and_draft() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.navigate(Route::NewRun);
         ws.edit_composer(2, |f| f.set_text("a personal change"))
             .unwrap();
         let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
         assert!(ws.select_owner(unknown).is_empty());
-        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.owner, OwnerId::Personal);
         assert_eq!(ws.route(), &Route::NewRun);
         assert_eq!(ws.fields.composer.text(), "a personal change");
     }
@@ -1798,14 +1799,14 @@ mod inbox_scope_tests {
     #[test]
     fn losing_an_owner_cannot_reinterpret_its_issue_as_personal() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.select_owner(docbert());
         ws.navigate(Route::issue("is-7"));
         ws.navigate(Route::issue("is-8"));
-        let mut without_agent = catalog_two_projects();
+        let mut without_agent = catalog_two_owners();
         without_agent.owners.as_mut().unwrap().agents.clear();
         ws.apply(&HostUpdate::catalog(without_agent), 2);
-        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.owner, OwnerId::Personal);
         assert_eq!(ws.route(), &Route::inbox());
         ws.go_back();
         assert_eq!(ws.route(), &Route::inbox());
@@ -1814,7 +1815,7 @@ mod inbox_scope_tests {
     #[test]
     fn matching_local_issue_numbers_keep_separate_drafts() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_owners())), 1);
         let open = |ws: &mut HeadlessWorkspace, id: OwnerId| {
             ws.select_owner(id);
             ws.navigate(Route::issue("is-4242"));
@@ -1833,7 +1834,7 @@ mod inbox_scope_tests {
     #[test]
     fn opaque_run_names_and_plugin_notices_do_not_alias_drafts() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         let ids = ["a", "inbox-a", "inbox-plugin/alpha/request"];
         for id in ids {
             ws.apply(
@@ -1887,9 +1888,9 @@ mod inbox_scope_tests {
                 .map(|r| r.id.clone()),
             None
         );
-        let catalog = catalog_two_projects();
+        let catalog = catalog_two_owners();
         ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
-        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.owner, OwnerId::Personal);
         ws.select_owner(docbert());
         assert_eq!(
             ws.inbox_preview_run().map(|run| run.id.clone()),
@@ -1900,7 +1901,7 @@ mod inbox_scope_tests {
     #[test]
     fn sharing_a_repository_does_not_share_an_inbox() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_owners())), 1);
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
                 "heiko-run",
@@ -1966,9 +1967,9 @@ mod inbox_scope_tests {
     }
 
     #[hegel::test(test_cases = 100)]
-    fn project_scoped_inbox_never_leaks_across_projects(tc: TestCase) {
+    fn owner_scoped_inbox_never_leaks_across_owners(tc: TestCase) {
         let mut ws = HeadlessWorkspace::new(replica(2));
-        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_owners())), 1);
         let heiko_has_run = tc.draw(gs::booleans());
         let docbert_has_run = tc.draw(gs::booleans());
         if heiko_has_run {
@@ -2016,18 +2017,18 @@ mod inbox_scope_tests {
                 }
             }
 
-            let active = ws.project;
+            let active = ws.owner;
             for run in &ws.synced.runs {
                 if ws.run_in_inbox(run) {
-                    assert_eq!(run.project, active);
+                    assert_eq!(run.owner, active);
                 }
                 if ws.run_in_inbox_done(run) {
-                    assert_eq!(run.project, active);
+                    assert_eq!(run.owner, active);
                     assert!(!ws.run_in_inbox(run));
                 }
             }
             if let Some(preview) = ws.inbox_preview_run() {
-                assert_eq!(preview.project, active);
+                assert_eq!(preview.owner, active);
                 assert!(ws.run_in_inbox(preview));
             }
             if matches!(ws.route(), Route::Inbox { .. }) {

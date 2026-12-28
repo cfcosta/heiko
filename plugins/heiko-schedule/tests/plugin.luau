@@ -165,7 +165,7 @@ t.case("a woken turn does not list what woke it", function()
 	t.equal(listed, { "later" })
 end)
 
-t.case("the job wakes chats in every project", function()
+t.case("the job wakes chats in every workspace", function()
 	local there = {}
 	due_in(there, "r9", "deploy", 60)
 	local run = chat({ stores = { other = there } })

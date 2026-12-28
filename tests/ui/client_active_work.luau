@@ -1,4 +1,4 @@
--- Ported cross-project Active work screen (#328).
+-- Ported shared Active work screen (#328).
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -36,7 +36,7 @@ local function click_row(app, context, label, min_x)
 	error("no " .. label .. " for " .. context)
 end
 
-local function make_run(id, title, project, issue, status, with_unread_reply)
+local function make_run(id, title, owner, issue, status, with_unread_reply)
 	local items = { { User = TRANSCRIPT_SECRET } }
 	if with_unread_reply then
 		table.insert(items, { Text = "reply:" .. TRANSCRIPT_SECRET })
@@ -45,14 +45,14 @@ local function make_run(id, title, project, issue, status, with_unread_reply)
 		id = id,
 		title = title,
 		model = "test",
-		project = project,
+		owner = owner,
 		issue = issue,
 		status = status,
 		items = items,
 	})
 end
 
-local function seed_cross_project(app)
+local function seed_cross_owner(app)
 	app:host_update(make_catalog({
 		{ id = "personal", name = "alpha" },
 		{ id = fixtures.scope("beta"), name = "beta" },
@@ -83,13 +83,13 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_active_work " .. mode .. " orders lanes, moves run to waiting, opens by semantic ID, preserves Back and NewRun project",
+		"client_active_work " .. mode .. " orders lanes, moves run to waiting, opens by semantic ID, preserves Back and NewRun owner",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
 			app:open("client-inbox-unloaded")
 			app:open("client-active")
-			seed_cross_project(app)
+			seed_cross_owner(app)
 			app:take_events()
 			require_client_root(app)
 			app:assert_route("Active")
@@ -98,15 +98,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- Transcript content must never appear in the Active work projection.
 			t.equal(has_text(app, TRANSCRIPT_SECRET, nil), false, "transcript omitted from Active work")
 
-			-- Lane order: Needs you -> Working -> Idle, with project and issue context.
+			-- Lane order: Needs you -> Working -> Idle, with workspace and issue context.
 			local pos_wait = text_index(app, "Needs you (1)", min_x)
 			local pos_work = text_index(app, "Working (2)", min_x)
 			local pos_idle = text_index(app, "Idle (2)", min_x)
 			assert(pos_wait ~= nil and pos_work ~= nil and pos_idle ~= nil, "expected all three lanes")
 			assert(pos_wait < pos_work, "Needs you must appear before Working")
 			assert(pos_work < pos_idle, "Working must appear before Idle")
-			t.equal(has_text(app, "beta · #42", min_x), true, "project and issue context rendered")
-			t.equal(has_text(app, "alpha · #10", min_x), true, "second project and issue context rendered")
+			t.equal(has_text(app, "beta · #42", min_x), true, "workspace and issue context rendered")
+			t.equal(has_text(app, "alpha · #10", min_x), true, "second workspace and issue context rendered")
 
 			-- Move alpha-work to waiting (Interrupted -> Needs you).
 			app:host_update({
@@ -117,11 +117,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local moved_work = text_index(app, "Working (1)", min_x)
 			assert(moved_wait ~= nil and moved_work ~= nil and moved_wait < moved_work, "moved run entered Needs you")
 
-			-- Open beta-idle (despite identical titles across projects).
+			-- Open beta-idle (despite identical titles across owners).
 			click_row(app, "beta · #99", "Shared run title", min_x)
 			app:assert_route('Run(RunId("beta-idle"))')
 
-			-- Navigating to NewRun inherits the opened run's project (beta).
+			-- Navigating to NewRun inherits the opened run's owner (beta).
 			click_button(app, "New run")
 			app:assert_route("NewRun")
 			ui.click(app, "composer-input")
@@ -129,7 +129,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			ui.click(app, "composer-submit")
 			local launched = ui.events(app, "NewRun")
 			t.equal(#launched, 1, "NewRun emitted once")
-			t.equal(launched[1].project, fixtures.scope("beta"), "NewRun destination inherits beta project")
+			t.equal(launched[1].owner, fixtures.scope("beta"), "NewRun destination inherits beta workspace")
 		end
 	)
 end
@@ -138,7 +138,7 @@ t.screen("client_active_work close and late status update do not resurrect close
 	app:desktop()
 	app:open("client-inbox-unloaded")
 	app:open("client-active")
-	seed_cross_project(app)
+	seed_cross_owner(app)
 	app:take_events()
 	require_client_root(app)
 	app:assert_route("Active")

@@ -6,11 +6,11 @@ local g = t.gen
 
 local click = ui.click
 
-local function launch(app, project, prompt)
+local function launch(app, owner, prompt)
 	click(app, "composer-submit")
 	local sent = ui.events(app, "NewRun")
 	t.equal(#sent, 1)
-	t.equal(sent[1].project, project)
+	t.equal(sent[1].owner, owner)
 	t.equal(sent[1].prompt, prompt)
 	return sent[1].request
 end
@@ -66,7 +66,7 @@ local function enter(app, phone, via)
 		app:type("docbert-main")
 		click_search_result(app, "main")
 	elseif via == "sidebar" then
-		-- Sidebar is project-scoped in the Luau root; switch to docbert first.
+		-- Sidebar is owner-scoped in the Luau root; switch to docbert first.
 		if phone then
 			ui.click_button(app, "More")
 			ui.click_button(app, "docbert")
@@ -76,7 +76,7 @@ local function enter(app, phone, via)
 		end
 		ui.click_button(app, "main")
 	elseif via == "history" then
-		-- History is project-scoped in the Luau root; switch to docbert first.
+		-- History is owner-scoped in the Luau root; switch to docbert first.
 		if phone then
 			ui.click_button(app, "Search")
 			app:type("docbert")
@@ -111,7 +111,7 @@ end
 
 for _, via in ipairs({ "history", "active", "recent", "sidebar", "search" }) do
 	for _, mode in ipairs({ "desktop", "phone" }) do
-		t.screen(mode .. " workflow inherits run project via " .. via, function(app)
+		t.screen(mode .. " workflow inherits run owner via " .. via, function(app)
 			enter(app, mode == "phone", via)
 			click(app, "composer-input")
 			app:type("doc work")
@@ -120,7 +120,7 @@ for _, via in ipairs({ "history", "active", "recent", "sidebar", "search" }) do
 	end
 end
 
-t.screen_property("run entry workflow isolates a failed launch while typing in another project", function(draw, app)
+t.screen_property("run entry workflow isolates a failed launch while typing in another workspace", function(draw, app)
 	local phone = draw(g.booleans())
 	local via = draw(g.sampled_from({ "history", "active", "recent", "sidebar", "search" }))
 	local resize = draw(g.booleans())

@@ -131,7 +131,7 @@ pub fn history() -> Vec<RunView> {
         let id = raw_title;
         let mut view =
             RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
-                .in_project(owner.parse().unwrap(), repo)
+                .in_owner(owner.parse().unwrap(), repo)
                 .started(started);
         view.issue = match id {
             "plugin-docs" => Some("is-8c41"),

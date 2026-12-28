@@ -8,7 +8,7 @@
 -- the chat when it starts again, and closing as the turn starts may wake
 -- it once more on the same note.
 --
--- What a chat has waiting is in the project's store, which the job
+-- What a chat has waiting is in the workspace's store, which the job
 -- that wakes chats reads each second, and in the chat's state, which its
 -- inspector draws: each turn's `start` reads the store again.
 local heiko = require("heiko")

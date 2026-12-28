@@ -40,7 +40,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 		id = "run-insp",
 		checkout = "repo-1",
 		title = "Inspector target run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Inspector unique prompt text",
 	})
@@ -109,14 +109,14 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	app:seed_run({
 		id = "run-secret-a",
 		title = "Secret Alpha",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "alpha-private-secret-output",
 	})
 	app:seed_run({
 		id = "run-clean-b",
 		title = "Clean Beta",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "beta-visible-prompt",
 	})

@@ -11,7 +11,7 @@ local support = require("test_support")
 
 local function run_with(spec)
 	spec = spec or {}
-	spec.project = spec.project or "the-shop"
+	spec.owner = spec.owner or "the-shop"
 	spec.models = spec.models or support.MODELS
 	return t.run(spec)
 end
@@ -37,7 +37,7 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	run:job("memory")
 	run:job("memory")
 
-	local page = run:page("notes", { project = "the-shop" })
+	local page = run:page("notes", { owner = "the-shop" })
 	local tabs_piece = t.ui.find(page, "tabs")[1]
 	t.equal(tabs_piece ~= nil, true)
 	t.equal(tabs_piece.tabs[1].label, "Wake view")
@@ -49,23 +49,23 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	t.equal(#t.ui.find(tabs_piece.tabs[2], "card"), 10, "All memories lists all 10 entries")
 
 	-- Search draft filters both tabs cleanly.
-	local filtered = run:page("notes", { project = "the-shop", drafts = { search = "checkout.rs" } })
+	local filtered = run:page("notes", { owner = "the-shop", drafts = { search = "checkout.rs" } })
 	local f_tabs = t.ui.find(filtered, "tabs")[1]
 	t.equal(#t.ui.find(f_tabs.tabs[2], "card"), 1)
 
 	-- Opening entry #1 shows `Superseded by #3`; opening #0 shows Markdown detail & file pill.
-	local e1 = run:page("notes", { project = "the-shop", note = "1" })
+	local e1 = run:page("notes", { owner = "the-shop", note = "1" })
 	t.equal(t.ui.has_text(e1, "Superseded by"), true)
 	t.equal(t.ui.has_text(e1, "#3"), true)
 
 	run:after_tool_result({ name = "edit", args = { path = "src/checkout.rs" } })
-	local e0 = run:page("notes", { project = "the-shop", note = "0" })
+	local e0 = run:page("notes", { owner = "the-shop", note = "0" })
 	t.equal(t.ui.has_text(e0, "May be stale"), true)
 	t.equal(t.ui.has_text(e0, "ascending SKU order"), true)
 	t.equal(t.ui.has_text(e0, "src/checkout.rs"), true)
 
 	-- Opening summary block `0-3` shows its Halves (`#0-1`, `#2-3`), covered entries, and `Rebuild summary` button!
-	local b03 = run:page("notes", { project = "the-shop", note = "0-3" })
+	local b03 = run:page("notes", { owner = "the-shop", note = "0-3" })
 	t.equal(t.ui.has_text(b03, "#0-3"), true)
 	t.equal(t.ui.has_text(b03, "Halves"), true)
 	t.equal(t.ui.has_text(b03, "Memories in #0-3"), true)
@@ -76,7 +76,7 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 
 	-- Clicking `Rebuild summary` drops `0-3` (and `0-7`) so it reverts to `Merging in background…` until `jobs.memory` runs!
 	run:action("forget", { id = "0-3" })
-	local b03_after = run:page("notes", { project = "the-shop", note = "0-3" })
+	local b03_after = run:page("notes", { owner = "the-shop", note = "0-3" })
 	t.equal(t.ui.has_text(b03_after, "Merging in background…"), true)
 end)
 
@@ -84,7 +84,7 @@ t.case("Your notes page, transcript marks, and settings pane render cleanly from
 	local run = run_with({})
 	run:tool("memory_note", { text = "Prefer concise answers with clickable file links", scope = "user" })
 
-	-- App data & "Your notes" page (`project = nil`).
+	-- App data & "Your notes" page (`owner = nil`).
 	local app = run:app()
 	t.equal(app.you.notes, 1)
 	t.equal(app.nav.detail, "1 memory")

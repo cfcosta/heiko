@@ -621,7 +621,7 @@ pub enum Hook {
     Forge(String),
     /// One of its jobs, by name.
     Job(String),
-    /// What it keeps of a project (`owner_data`), with nothing as input.
+    /// What it keeps of a workspace (`owner_data`), with nothing as input.
     OwnerData,
     /// What it keeps of the whole app (`app`, ADR 0050 gap K), with
     /// nothing as input.
@@ -634,11 +634,11 @@ pub enum Hook {
     AppSetup,
     /// Its section of the Models screen, of what `app` kept.
     AppModels,
-    /// One of its pages of a project, by name, with the page's params.
+    /// One of its pages of a workspace, by name, with the page's params.
     Page(String),
     /// heiko started, with the runs it found cut off as `{ runs }`.
     Recover,
-    /// A run of the project started (ADR 0075), with `{ run, issue?,
+    /// A run of the workspace started (ADR 0075), with `{ run, issue?,
     /// parent?, text, repo }`: it answers the id of the run's issue.
     RunStarted,
     /// A host-addressed request for the local tracker.
@@ -866,13 +866,13 @@ impl PartialEq for JobRef {
 /// What a hook's `ctx` holds, besides what it may reach.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Context {
-    /// `{ id, kind, project, repos, model, turn }`: the project's id,
+    /// `{ id, kind, owner, repos, model, turn }`: the workspace's id,
     /// and the repositories the hook has there (`{ id, name, path }`
-    /// each): a run's, its home first, or all the project's outside one.
+    /// each): a run's, its home first, or all the workspace's outside one.
     pub run: Value,
-    /// `{ id, name, repos }`, the project the hook works in with all its
-    /// repositories; null in a hook with no project.
-    pub project: Value,
+    /// `{ id, name, repos }`, the workspace the hook works in with all its
+    /// repositories; null in a hook with no workspace.
+    pub owner: Value,
     /// `{ unix, iso, weekday, local, offset }`.
     pub now: Value,
     pub settings: Value,
@@ -881,7 +881,7 @@ pub struct Context {
     /// secrets from ([`secrets_of`]); none where the host keeps none.
     #[serde(skip)]
     pub secrets: Option<std::path::PathBuf>,
-    /// The plugin's store in the project the hook works in, when it
+    /// The plugin's store in the workspace the hook works in, when it
     /// has one and the plugin uses it (`uses.store`).
     #[serde(skip)]
     pub store: Option<StoreRef>,
@@ -889,7 +889,7 @@ pub struct Context {
     /// uses one (`uses.store`).
     #[serde(skip)]
     pub app_store: Option<StoreRef>,
-    /// The plugin's full-text search index in the project the hook works in,
+    /// The plugin's full-text search index in the workspace the hook works in,
     /// when it has one and the plugin uses it (`uses.search`).
     #[serde(skip)]
     pub search: Option<SearchRef>,
@@ -954,7 +954,7 @@ impl Context {
         self
     }
 
-    /// What a hook reads as `env`: the run, the project when the hook has
+    /// What a hook reads as `env`: the run, the workspace when the hook has
     /// one, the time, the person's settings and `models`.
     pub fn env(&self, models: Value) -> Value {
         let mut env = json!({
@@ -963,8 +963,8 @@ impl Context {
             "settings": self.settings,
             "models": models,
         });
-        if !self.project.is_null() {
-            env["project"] = self.project.clone();
+        if !self.owner.is_null() {
+            env["owner"] = self.owner.clone();
         }
         env
     }

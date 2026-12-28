@@ -324,7 +324,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local events = app:take_events()
 		t.equal(#events, 1)
 		local launch = events[1].NewRun
-		t.equal(launch.project, "personal")
+		t.equal(launch.owner, "personal")
 		t.equal(launch.issue, "is-14cd")
 		t.equal(type(launch.request), "string")
 

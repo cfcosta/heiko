@@ -175,7 +175,7 @@ mod tests {
         workspace::Synced,
     };
 
-    fn host_with_projects(names: &[&str]) -> Synced {
+    fn host_with_owners(names: &[&str]) -> Synced {
         let catalog = Catalog {
             owners: Some(OwnerCatalog::new(names.iter().map(|name| {
                 (heiko_ui_plugin::agents::AgentId::allocate().scope(), *name)
@@ -213,7 +213,7 @@ mod tests {
             );
             assert!(applied.events.is_empty() && applied.ups.is_empty());
         }
-        let host = host_with_projects(&["alpha"]);
+        let host = host_with_owners(&["alpha"]);
         let applied = ws.apply_remote(
             RemoteOut::Host(HostUpdate::catalog(host.catalog.clone())),
             2,
@@ -257,7 +257,7 @@ mod tests {
     /// it whole (`Applied`) and asks for a replica save.
     #[test]
     fn merkle_answers_are_stale_rejected_or_published_never_partial() {
-        let host = host_with_projects(&["alpha", "beta"]);
+        let host = host_with_owners(&["alpha", "beta"]);
         let merkle = ClassBMerkle::from_synced(&host);
         let root = merkle.root_digest(&host.crdt, &DotContext::new());
         let mut ws = phone();
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(ws.reconciling_generation(), None);
 
         // A forged answer for a fresh reconcile is rejected whole.
-        let moved = host_with_projects(&["gamma"]);
+        let moved = host_with_owners(&["gamma"]);
         let moved_merkle = ClassBMerkle::from_synced(&moved);
         let moved_root =
             moved_merkle.root_digest(&moved.crdt, &DotContext::new());

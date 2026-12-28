@@ -126,7 +126,7 @@ pub(crate) fn source(catalog: &Catalog) -> Result<&RepoId, &'static str> {
 pub(crate) fn chats(ws: &HeadlessWorkspace) -> impl Iterator<Item = &RunView> {
     let checkout = source(&ws.synced.catalog).ok();
     ws.synced.runs.iter().filter(move |run| {
-        run.project == ws.project
+        run.owner == ws.owner
             && checkout.is_some_and(|id| run.checkout.as_ref() == Some(id))
             && !run.title.trim().is_empty()
     })

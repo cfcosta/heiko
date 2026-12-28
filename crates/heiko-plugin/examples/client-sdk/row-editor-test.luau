@@ -4,7 +4,7 @@ local tasks = t.service("tasks")
 
 t.screen("a checklist supplies public editor inputs", function(app)
     local page = t.mount(app, {
-        project = "sample",
+        owner = "sample",
         records = { [tasks] = {
             { id = "mail", title = "Mail", done = false, note = "Bring a stamp", revision = "r1" },
             { id = "invoice", title = "Invoice", done = false, note = "Due Friday", revision = "r2" },

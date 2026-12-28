@@ -16,7 +16,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	app:seed_run({
 		id = "run-a",
 		title = "Alpha run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Initial prompt",
 	})
@@ -38,7 +38,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local events = app:take_events()
 	t.equal(count_kind(events, "NewRun"), 1, "double-activate must emit at most one NewRun")
 	local launched = assert(first_event(events, "NewRun"), "missing NewRun event")
-	t.equal(launched.project, "personal")
+	t.equal(launched.owner, "personal")
 	t.equal(launched.prompt, "Launch task v1")
 
 	-- Reject -> edit -> retry emits the edited revision.
@@ -54,7 +54,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local retry_events = app:take_events()
 	t.equal(count_kind(retry_events, "NewRun"), 1)
 	local retried = assert(first_event(retry_events, "NewRun"))
-	t.equal(retried.project, "personal")
+	t.equal(retried.owner, "personal")
 	t.equal(retried.prompt, "Launch task v2")
 
 	-- Existing run submit emits Say to exact target run.
@@ -73,7 +73,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	app:assert_layout_clean()
 end)
 
-t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", function(app)
+t.screen("client_composer_submit_interleaved_owners_and_stale_save_ack", function(app)
 	app:desktop()
 	app:open("new-run")
 

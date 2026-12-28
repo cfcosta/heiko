@@ -8,7 +8,7 @@ local find_button, click_button, find_kind, has_text, require_client_root =
 
 local empty = json.decode("[]")
 
-local function make_issue_project(name, issues)
+local function make_issue_owner(name, issues)
 	return {
 		id = fixtures.scope(name),
 		name = name,
@@ -28,7 +28,7 @@ local function make_issue_project(name, issues)
 	}
 end
 
-local function make_issues_catalog(projects)
+local function make_issues_catalog(owners)
 	return fixtures.catalog({
 		plugin_data = {
 			["heiko-luau-plugins"] = {
@@ -44,15 +44,15 @@ local function make_issues_catalog(projects)
 				},
 			},
 		},
-		owners = fixtures.owners(projects),
+		owners = fixtures.owners(owners),
 	})
 end
 
-local function make_issue(id, project)
+local function make_issue(id, owner)
 	return {
 		id = id,
-		title = project .. " title " .. id,
-		description = project .. " description " .. id,
+		title = owner .. " title " .. id,
+		description = owner .. " description " .. id,
 		column = "ready",
 		priority = "P2",
 		maker = "person",
@@ -106,7 +106,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local new_runs = ui.events(app, "NewRun")
 			t.equal(#new_runs, 1, "launching from issue detail emits exactly one NewRun")
 			local launch = new_runs[1]
-			t.equal(launch.project, "personal")
+			t.equal(launch.owner, "personal")
 			t.equal(launch.issue, "is-4e99")
 			t.equal(launch.prompt, "Document the header's log line")
 			t.equal(type(launch.request), "string")
@@ -128,7 +128,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_issue_detail rejects removed issue, project switch with same id, late A result, and preserves draft on failed launch", function(app)
+t.screen("client_issue_detail rejects removed issue, owner switch with same id, late A result, and preserves draft on failed launch", function(app)
 	app:desktop()
 	app:open("client-inbox")
 	app:open("issues-board")
@@ -159,10 +159,10 @@ t.screen("client_issue_detail rejects removed issue, project switch with same id
 	app:assert_text("B launch failed")
 	assert(find_button(app, "Retry start", 244) ~= nil, "failed launch offers Retry start")
 
-	-- Issue detail in alpha vs beta with identical issue id "42" isolates projects.
+	-- Issue detail in alpha vs beta with identical issue id "42" isolates owners.
 	app:host_update(make_issues_catalog({
-		make_issue_project("alpha", { make_issue("42", "alpha") }),
-		make_issue_project("beta", { make_issue("42", "beta") }),
+		make_issue_owner("alpha", { make_issue("42", "alpha") }),
+		make_issue_owner("beta", { make_issue("42", "beta") }),
 	}))
 	click_button(app, "alpha")
 	click_button(app, "Issues")
@@ -177,12 +177,12 @@ t.screen("client_issue_detail rejects removed issue, project switch with same id
 	end
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("beta title 42")
-	t.equal(has_text(app, "alpha title 42"), false, "project switch with same issue id shows target project issue")
+	t.equal(has_text(app, "alpha title 42"), false, "owner switch with same issue id shows target local issue")
 
-	-- Removing the open issue from the active project hides Start run and still allows Back.
+	-- Removing the open issue from the active workspace hides Start run and still allows Back.
 	app:host_update(make_issues_catalog({
-		make_issue_project("alpha", { make_issue("42", "alpha") }),
-		make_issue_project("beta", empty),
+		make_issue_owner("alpha", { make_issue("42", "alpha") }),
+		make_issue_owner("beta", empty),
 	}))
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("This issue is no longer available in this workspace.")

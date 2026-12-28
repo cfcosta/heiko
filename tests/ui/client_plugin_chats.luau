@@ -49,14 +49,14 @@ local function publish(app, source_available, with_manager)
 	}))
 end
 
-local function publish_run(app, id, project, title)
+local function publish_run(app, id, owner, title)
 	app:host_update({
 		Run = fixtures.run({
 			id = id,
 			title = title,
 			model = "gpt-6.2-sol",
-			project = project,
-			checkout = if project == "personal" then "heiko-plugins" else nil,
+			owner = owner,
+			checkout = if owner == "personal" then "heiko-plugins" else nil,
 			status = "Interrupted",
 		}),
 	})

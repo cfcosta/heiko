@@ -124,13 +124,13 @@ impl InterfaceAction {
                 struct Open {
                     page: String,
                     #[serde(default)]
-                    project: Option<heiko_ui_plugin::OwnerId>,
+                    owner: Option<heiko_ui_plugin::OwnerId>,
                     #[serde(default)]
                     params: BTreeMap<String, Value>,
                 }
                 let Open {
                     page,
-                    project,
+                    owner,
                     params,
                 } = serde_json::from_value(args.clone())
                     .map_err(|e| format!("Invalid page address: {e}"))?;
@@ -139,7 +139,7 @@ impl InterfaceAction {
                 }
                 Self::Open {
                     page,
-                    scope: project.map_or(Scope::App, Scope::Owner),
+                    scope: owner.map_or(Scope::App, Scope::Owner),
                     params: params
                         .into_iter()
                         .map(|(name, value)| {

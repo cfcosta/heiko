@@ -286,7 +286,7 @@ fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
             return heiko.plugin({
                 uses = {store=true},
                 owner_data = function(_,_,env)
-                    return {label=env.project.name, memo=heiko.await(store.get("memo"))}
+                    return {label=env.owner.name, memo=heiko.await(store.get("memo"))}
                 end,
                 actions = { save=function(args) heiko.give(store.put("memo", args.memo)) end }
             })

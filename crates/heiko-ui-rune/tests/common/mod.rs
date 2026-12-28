@@ -203,29 +203,27 @@ pub fn settle_rt(rt: &mut Runtime<RuneShellState>) {
     rt.frame(1.0 / 60.0);
 }
 
-pub fn make_catalog(projects: &[(&str, &str)]) -> Catalog {
+pub fn make_catalog(owners: &[(&str, &str)]) -> Catalog {
     Catalog {
         owners: Some(OwnerCatalog::new(
-            projects
-                .iter()
-                .map(|(id, name)| (id.parse().unwrap(), *name)),
+            owners.iter().map(|(id, name)| (id.parse().unwrap(), *name)),
         )),
         ..Catalog::default()
     }
 }
 
-pub fn make_project_catalog(
-    project_id: &str,
-    project_name: &str,
+pub fn make_owner_catalog(
+    owner_id: &str,
+    owner_name: &str,
     repos: &[&str],
 ) -> Catalog {
-    let project = project_id.parse().unwrap();
+    let owner = owner_id.parse().unwrap();
     let mut catalog = Catalog::default();
     for repo_name in repos {
         let repo = Repo::new(*repo_name, "");
         catalog.repos.push(repo);
     }
-    catalog.owners = Some(OwnerCatalog::new([(project, project_name)]));
+    catalog.owners = Some(OwnerCatalog::new([(owner, owner_name)]));
     catalog
 }
 
@@ -255,13 +253,13 @@ pub fn make_workspace_runner(
 pub fn make_runner(
     viewport: (f32, f32),
     catalog: &Catalog,
-    project: Option<&str>,
+    owner: Option<&str>,
     route: Route,
 ) -> RuneScreenRunner {
     let mut state = RuneShellState::new_workspace(viewport.0);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    if let Some(project) = project {
-        state.select_owner(project.parse().unwrap());
+    if let Some(owner) = owner {
+        state.select_owner(owner.parse().unwrap());
     }
     state.navigate_workspace(route);
     state.take_workspace_events();
@@ -272,11 +270,11 @@ pub fn make_runner(
 pub fn make_run(
     id: &str,
     title: &str,
-    project: &str,
+    owner: &str,
     status: RunStatus,
 ) -> RunView {
     let mut run = RunView::new(RunId(Arc::from(id)), title, "coder", "test");
-    run.project = project.parse().unwrap();
+    run.owner = owner.parse().unwrap();
     run.status = status;
     run
 }
@@ -339,10 +337,10 @@ pub fn assert_clean_ui(runner: &RuneScreenRunner, label: &str) {
 pub fn make_waiting_run(
     id: &str,
     title: &str,
-    project: &str,
+    owner: &str,
     prompt: &str,
 ) -> RunView {
-    let mut run = make_run(id, title, project, RunStatus::Planning);
+    let mut run = make_run(id, title, owner, RunStatus::Planning);
     run.items.push(Item::User(prompt.to_owned()));
     run.items.push(Item::Text("Needs your answer.".to_owned()));
     run

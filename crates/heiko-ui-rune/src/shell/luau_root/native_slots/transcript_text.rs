@@ -175,7 +175,7 @@ fn push_assistant_slot(
 
 impl TranscriptText {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (route, project_id, run) = state.with_workspace(|workspace| {
+        let (route, owner_id, run) = state.with_workspace(|workspace| {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
@@ -184,10 +184,10 @@ impl TranscriptText {
                 return None;
             }
             let run = run.clone();
-            let project_id = workspace.project;
-            Some((workspace.route().clone(), project_id, run))
+            let owner_id = workspace.owner;
+            Some((workspace.route().clone(), owner_id, run))
         })?;
-        let scope = scoped_plugin::Scope::new(state, route, project_id);
+        let scope = scoped_plugin::Scope::new(state, route, owner_id);
         let run_info = run.info();
 
         let mut rich_slots = BTreeMap::new();

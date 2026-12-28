@@ -63,8 +63,8 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         files: std::sync::Arc::new(files),
     });
     let context = Context {
-        run: json!({ "kind": "main", "project": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "call": "c1" }),
-        project: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
+        run: json!({ "kind": "main", "owner": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "call": "c1" }),
+        owner: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
         now: json!({}),
         settings: json!({}),
         state: json!({}),

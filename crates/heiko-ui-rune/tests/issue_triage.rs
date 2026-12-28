@@ -33,7 +33,7 @@ use crate::common::{
 
 const PLUGIN: &str = "test-issues";
 
-/// Gives the book kept in its data, by project, and sends each action
+/// Gives the book kept in its data, by owner, and sends each action
 /// back to the host as it was asked, so the test sees what was pressed.
 struct Issues;
 
@@ -186,7 +186,7 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
         ("foreign", "Private peer work", peer),
     ] {
         let mut run = RunView::new(RunId(id.into()), title, "coder", "model");
-        run.project = owner;
+        run.owner = owner;
         state.apply_host_update(&HostUpdate::Run(Box::new(run)), 3);
     }
     let mut runner = RuneScreenRunner::new(state, DESKTOP);

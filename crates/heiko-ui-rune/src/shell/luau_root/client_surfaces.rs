@@ -163,10 +163,10 @@ impl ClientSurfaceHost for RuneShellState {
             let data = ws
                 .synced
                 .catalog
-                .owner(ws.project)
+                .owner(ws.owner)
                 .and_then(|entry| entry.data.0.get(plugin))
                 .cloned();
-            (ws.project, data)
+            (ws.owner, data)
         })
     }
 
@@ -175,7 +175,7 @@ impl ClientSurfaceHost for RuneShellState {
             ws.synced
                 .runs
                 .iter()
-                .filter(|r| ws.run_in_active_project(r))
+                .filter(|r| ws.run_in_active_owner(r))
                 .map(|run| SurfaceRunSummary {
                     id: run.id.clone(),
                     is_live: run.status.is_live(),
@@ -387,7 +387,7 @@ fn native_surfaces_only_see_the_selected_owners_sessions() {
     state.update_workspace(|ws| {
         for (name, owner) in [("mine", OwnerId::Personal), ("other", peer)] {
             let mut run = RunView::new(RunId(name.into()), name, "coder", "m");
-            run.project = owner;
+            run.owner = owner;
             run.plugin_states.insert(
                 "test".into(),
                 PluginValue::from_json(serde_json::json!(name)),
@@ -400,7 +400,7 @@ fn native_surfaces_only_see_the_selected_owners_sessions() {
     assert_eq!(state.active_run().unwrap().id, id);
     // Force a stale route while the active owner changes.
     state.update_workspace(|ws| {
-        ws.project = peer;
+        ws.owner = peer;
         ((), Vec::new())
     });
     assert!(state.selected_run().is_none());

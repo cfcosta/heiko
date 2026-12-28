@@ -1,7 +1,7 @@
 return {
 	issues = {
 		version = 1,
-		scope = "project",
+		scope = "owner",
 		row = { type = "string", title = "string", column = "string" },
 		queries = {
 			graph = {
@@ -16,7 +16,7 @@ return {
 	},
 	issue_edit = {
 		version = 1,
-		scope = "project",
+		scope = "owner",
 		row = { title = "string", description = "string" },
 		queries = {
 			read = { limit = 1, returns = { record = { edit = "edit" } } },
@@ -26,7 +26,7 @@ return {
 				target = "row",
 				returns = "row",
 				handler = "transaction",
-				row_revision = "project",
+				row_revision = "owner",
 				offline = "queue",
 				arguments = { title = "string", description = "string" },
 			},

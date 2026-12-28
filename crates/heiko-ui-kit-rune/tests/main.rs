@@ -39,7 +39,6 @@ use heiko_ui_kit_rune::{
         output_line,
         panel,
         printed_qr_code,
-        project_square,
         qr_code,
         qr_matrix,
         refusal_card,
@@ -54,6 +53,7 @@ use heiko_ui_kit_rune::{
         top_bar,
         with_sentence,
         word,
+        workspace_square,
     },
     theme::{IconSize, Theme, Type, color, heiko_kit, sp, text_style},
 };
@@ -167,7 +167,7 @@ fn headless_buttons_disabled_verb_and_press_interaction() {
             .gap(sp(2.0))
             .fill(t.bg)
             .child(
-                btn("Create project", BtnKind::Primary, BtnSize::Base, &t)
+                btn("New agent", BtnKind::Primary, BtnSize::Base, &t)
                     .key("btn-primary")
                     .on_press(|s: &mut AppState| s.clicks += 1),
             )
@@ -185,14 +185,9 @@ fn headless_buttons_disabled_verb_and_press_interaction() {
             )
             .child(
                 // Disabled button keeps its real action verb.
-                btn_disabled(
-                    "Create project",
-                    BtnKind::Primary,
-                    BtnSize::Base,
-                    &t,
-                )
-                .key("btn-disabled")
-                .on_press(|s: &mut AppState| s.clicks += 100),
+                btn_disabled("New agent", BtnKind::Primary, BtnSize::Base, &t)
+                    .key("btn-disabled")
+                    .on_press(|s: &mut AppState| s.clicks += 100),
             )
     }
 
@@ -242,7 +237,7 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
                 )
                 .key("side-row"),
             )
-            .child(project_square("HK", SquareLook::Current, &t));
+            .child(workspace_square("HK", SquareLook::Current, &t));
 
         let card_el = feed_card(false, Hang::Feed, &t)
             .key("feed-card")

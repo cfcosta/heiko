@@ -74,7 +74,7 @@ local function render(
 		return ui.with_header(header, ui.text("Loading outputs…"))
 	end
 	if active_view.phase == "denied" then
-		return ui.with_header(header, ui.style(ui.text("Outputs are unavailable for this project."), { tone = "neutral" }))
+		return ui.with_header(header, ui.style(ui.text("Outputs are unavailable for this workspace."), { tone = "neutral" }))
 	end
 	if #active_view.items == 0 then
 		return ui.with_header(header, ui.style(ui.text("No run has handed over an output yet."), { tone = "neutral" }))

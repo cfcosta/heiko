@@ -63,7 +63,7 @@ export type BlockDetail = {
 
 export type PageParams = {
 	note: string?,
-	project: string?,
+	owner: string?,
 	drafts: { [string]: string }?,
 }
 
@@ -242,16 +242,16 @@ function M.yours(): any
 	return ui.header("Your notes")
 end
 
-local function link_params(project: string?, note_id: string): { [string]: string }
-	if project ~= nil then
-		return { note = note_id, project = project }
+local function link_params(owner: string?, note_id: string): { [string]: string }
+	if owner ~= nil then
+		return { note = note_id, owner = owner }
 	end
 	return { note = note_id }
 end
 
-function M.entry_tree(entry: MemoryEntry, now: number, project: string?): any
-	local back_args: { [string]: string } = if project ~= nil
-		then { page = "notes", project = project }
+function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
+	local back_args: { [string]: string } = if owner ~= nil
+		then { page = "notes", owner = owner }
 		else { page = "notes" }
 	local top_bar: { any } = {
 		ui.button("All memories", "heiko.open", back_args, "plain", "back", "small"),
@@ -283,7 +283,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, project: string?): any
 				ui.row({
 					ui.toned(label, "neutral"),
 					ui.link(`#{id}`, "notes", {
-						params = link_params(project, tostring(id)),
+						params = link_params(owner, tostring(id)),
 					}),
 				}) :: any
 			)
@@ -317,9 +317,9 @@ function M.entry_tree(entry: MemoryEntry, now: number, project: string?): any
 	})
 end
 
-function M.block_tree(block: BlockDetail, now: number, project: string?): any
-	local back_args: { [string]: string } = if project ~= nil
-		then { page = "notes", project = project }
+function M.block_tree(block: BlockDetail, now: number, owner: string?): any
+	local back_args: { [string]: string } = if owner ~= nil
+		then { page = "notes", owner = owner }
 		else { page = "notes" }
 	local span = block.hi - block.lo
 	local top_bar: { any } = {
@@ -334,7 +334,7 @@ function M.block_tree(block: BlockDetail, now: number, project: string?): any
 		table.insert(top_bar, ui.num(M.ago(now, block.at)) :: any)
 	end
 	if block.settled then
-		local forget_args: { [string]: string } = if project == nil
+		local forget_args: { [string]: string } = if owner == nil
 			then { id = block.id, scope = "user" }
 			else { id = block.id }
 		table.insert(top_bar, ui.button("Rebuild summary", "forget", forget_args, "plain", nil, "small") :: any)
@@ -471,12 +471,12 @@ function M.page(scope: any, budget: number, now: number, params: PageParams?, to
 			if hi - lo == 1 then
 				local entry = scope:get(lo)
 				if entry ~= nil then
-					return M.entry_tree(entry, now, p.project)
+					return M.entry_tree(entry, now, p.owner)
 				end
 			else
 				local meta = scope:meta()
 				if lo < meta.count then
-					return M.block_tree(scope:block_detail(lo, hi), now, p.project)
+					return M.block_tree(scope:block_detail(lo, hi), now, p.owner)
 				end
 			end
 		end
@@ -488,13 +488,13 @@ function M.page(scope: any, budget: number, now: number, params: PageParams?, to
 	return M.list_tree(wake, entries, now, top, query, button)
 end
 
-local function note_link_of(label: string, id: unknown, project: string?): any
+local function note_link_of(label: string, id: unknown, owner: string?): any
 	local raw: string = tree.strip_hash(tostring(id or ""))
 	local to: { page: string, params: { [string]: string } }? = nil
 	if heiko.text.starts_with(raw, USER) then
 		to = { page = "notes", params = { note = string.sub(raw, #USER + 1) } }
-	elseif raw ~= "" and project ~= nil then
-		to = { page = "notes", params = { note = raw, project = project } }
+	elseif raw ~= "" and owner ~= nil then
+		to = { page = "notes", params = { note = raw, owner = owner } }
 	end
 	if to ~= nil then
 		return ui.link(label, to.page, { params = to.params })
@@ -502,7 +502,7 @@ local function note_link_of(label: string, id: unknown, project: string?): any
 	return ui.text(label)
 end
 
-function M.mark(entry: MarkEntry, project: string?): MarkPiece?
+function M.mark(entry: MarkEntry, owner: string?): MarkPiece?
 	local title: string
 	local links: { any } = {}
 	if entry.kind == "recalled" then
@@ -510,7 +510,7 @@ function M.mark(entry: MarkEntry, project: string?): MarkPiece?
 		title = `Woke with {heiko.count.plural(count, "memory", "memories")}`
 		for _, recalled in entry.notes or {} do
 			local label = recalled.title or `#{recalled.id}`
-			table.insert(links, note_link_of(label, recalled.id, project) :: any)
+			table.insert(links, note_link_of(label, recalled.id, owner) :: any)
 		end
 	elseif entry.kind == "saved" then
 		title = `Saved {heiko.count.plural(#(entry.calls or {}), "memory", "memories")}`
@@ -520,7 +520,7 @@ function M.mark(entry: MarkEntry, project: string?): MarkPiece?
 				local id_str = tostring(saved.id or "")
 				local text = saved.text or saved.title or id_str
 				local label = if id_str ~= "" then `#{id_str} · {text}` else text
-				table.insert(links, note_link_of(label, id_str, project) :: any)
+				table.insert(links, note_link_of(label, id_str, owner) :: any)
 			end
 		end
 	elseif entry.kind == "error" then
@@ -531,11 +531,11 @@ function M.mark(entry: MarkEntry, project: string?): MarkPiece?
 	return { text = title, body = if #links > 0 then ui.stack(links) else nil }
 end
 
-function M.marks(log: { MarkEntry }?, project: string?): { [string]: MarkPiece }
+function M.marks(log: { MarkEntry }?, owner: string?): { [string]: MarkPiece }
 	local out: { [string]: MarkPiece } = {}
 	local n = 0
 	for _, entry in log or {} do
-		local piece = M.mark(entry, project)
+		local piece = M.mark(entry, owner)
 		if piece ~= nil then
 			out[`m{n}`] = piece
 			n += 1

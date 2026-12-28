@@ -20,7 +20,7 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
         "coder",
         "gpt-6-luna",
     )
-    .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
+    .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
     run_a.status = RunStatus::Running;
     let mut run_b = RunView::new(
         RunId("run-b".into()),
@@ -28,7 +28,7 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
         "coder",
         "gpt-6-luna",
     )
-    .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
+    .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
     run_b.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
     state.apply_host_update(&HostUpdate::History(vec![run_a, run_b]), 0);
     state.select_owner(heiko_ui_plugin::OwnerId::Personal);
@@ -424,7 +424,7 @@ fn a_click_on_one_inbox_preview_cannot_follow_a_new_arrival() {
         assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "run-a");
         let mut new =
             RunView::new(RunId("other".into()), "Other", "coder", "model");
-        new.project = ws.project;
+        new.owner = ws.owner;
         new.items.push(Item::Text("New arrival".into()));
         ws.synced.runs.insert(0, new);
         assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "other");
@@ -451,7 +451,7 @@ fn a_done_answer_never_previews_another_owners_transcript() {
         state.with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
     let mut run =
         RunView::new(RunId("private-chat".into()), "Private", "coder", "m");
-    run.project = peer;
+    run.owner = peer;
     run.items.push(Item::User("private-text-from-peer".into()));
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 5);
     state.record_resolved_inbox(ResolvedInboxItem {

@@ -96,7 +96,7 @@ pub enum HostCommand {
         #[n(1)]
         model: ModelChoice,
         #[n(2)]
-        project: heiko_ui_plugin::OwnerId,
+        owner: heiko_ui_plugin::OwnerId,
         /// Images that go with the prompt.
         #[n(3)]
         images: Vec<heiko_ai::message::ImageContent>,

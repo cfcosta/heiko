@@ -70,9 +70,8 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 });
             }
         }
-        NavDispatch::HistoryOpen { run, project } => {
-            if validate_history_fields(state, &run, project.as_deref())
-                .is_some()
+        NavDispatch::HistoryOpen { run, owner } => {
+            if validate_history_fields(state, &run, owner.as_deref()).is_some()
             {
                 state.apply(ShellAction::Navigate(Route::run_id(run)));
             }
@@ -191,38 +190,38 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
 fn validate_history_fields(
     state: &RuneShellState,
     run: &str,
-    project: Option<&str>,
+    owner: Option<&str>,
 ) -> Option<(Option<String>, String)> {
     state.with_workspace(|workspace| {
         if workspace.route() != &Route::History {
             return None;
         }
-        let active = workspace.project;
+        let active = workspace.owner;
         let active_str = active.to_string();
-        if project.is_some_and(|id| id != active_str) {
+        if owner.is_some_and(|id| id != active_str) {
             return None;
         }
         workspace
             .synced
             .runs
             .iter()
-            .any(|r| r.id.0.as_ref() == run && r.project == active)
+            .any(|r| r.id.0.as_ref() == run && r.owner == active)
             .then(|| (Some(active_str), run.to_owned()))
     })
 }
 
 /// Validates a `history_open` payload against live state and returns
-/// `(active_project_id, run_id)` if admitted.
+/// `(active_owner_id, run_id)` if admitted.
 pub(crate) fn validate_history_open(
     state: &RuneShellState,
     value: &Value,
 ) -> Option<(Option<String>, String)> {
-    let NavDispatch::HistoryOpen { run, project } =
+    let NavDispatch::HistoryOpen { run, owner } =
         serde_json::from_value::<NavDispatch>(value.clone()).ok()?
     else {
         return None;
     };
-    validate_history_fields(state, &run, project.as_deref())
+    validate_history_fields(state, &run, owner.as_deref())
 }
 
 enum SidebarTarget {
@@ -233,8 +232,8 @@ enum SidebarTarget {
 
 fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
     let compact = phone_layout(state);
-    let project = state.with_workspace(|ws| ws.project);
-    let Some(target) = resolve_sidebar_target(state, project, compact, row_id)
+    let owner = state.with_workspace(|ws| ws.owner);
+    let Some(target) = resolve_sidebar_target(state, owner, compact, row_id)
     else {
         return;
     };
@@ -271,18 +270,18 @@ fn find_plugin_sidebar_target(
 
 fn resolve_sidebar_target(
     state: &RuneShellState,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
     compact: bool,
     row_id: &str,
 ) -> Option<SidebarTarget> {
-    if let Some(project_id) = state.with_workspace(|ws| {
+    if let Some(owner_id) = state.with_workspace(|ws| {
         ws.synced
             .catalog
             .owners()
             .find(|(id, _)| address_id("nav-owner", id) == row_id)
             .map(|(id, _)| id)
     }) {
-        return Some(SidebarTarget::Owner(project_id));
+        return Some(SidebarTarget::Owner(owner_id));
     }
     match row_id {
         "nav-new-run" => return Some(SidebarTarget::Route(Route::NewRun)),
@@ -315,8 +314,7 @@ fn resolve_sidebar_target(
     }
     if let Some(target) = state.with_workspace(|ws| {
         let run = ws.synced.runs.iter().find(|r| {
-            r.project == project
-                && address_id("nav-run", r.id.0.as_ref()) == row_id
+            r.owner == owner && address_id("nav-run", r.id.0.as_ref()) == row_id
         })?;
         Some(SidebarTarget::Route(Route::Run(run.id.clone())))
     }) {
@@ -327,7 +325,7 @@ fn resolve_sidebar_target(
         "nav-plugin",
         "Issues",
         row_id,
-        contributions_by(state, points::SIDEBAR_OWNER, &project),
+        contributions_by(state, points::SIDEBAR_OWNER, &owner),
     ) {
         return Some(target);
     }

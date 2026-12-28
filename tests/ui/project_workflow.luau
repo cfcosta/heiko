@@ -1,11 +1,11 @@
 local fixtures = require("fixtures")
--- Model just the user's draft per project. Never derive a destination or
+-- Model just the user's draft per workspace. Never derive a destination or
 -- expected prompt from the UI under test.
 local t = require("heiko").test
 local ui = require("ui")
 local click_search_result = ui.click_search_result
 local g = t.gen
-local projects = { "personal", "docbert", "homelab" }
+local owners = { "personal", "docbert", "homelab" }
 
 local click = ui.click
 
@@ -17,16 +17,16 @@ local function check(m)
 	for _, element in ipairs(m.app:elements()) do
 		if element.id == "composer-input" then text = element.text end
 	end
-	t.equal(text, m.drafts[m.project] or "", "draft for " .. m.project)
+	t.equal(text, m.drafts[m.owner] or "", "draft for " .. m.owner)
 	for _, event in ipairs(m.app:take_events()) do
 		if type(event) == "table" and event.NewRun then
-			error("unexpected launch in " .. m.project)
+			error("unexpected launch in " .. m.owner)
 		end
 	end
 end
 
-local function switch(m, project)
-	local label = if project == "personal" then "Personal" else project
+local function switch(m, owner)
+	local label = if owner == "personal" then "Personal" else owner
 	if m.phone then
 		ui.click_button(m.app, "Search")
 		m.app:type(label)
@@ -36,7 +36,7 @@ local function switch(m, project)
 	end
 	m.app:assert_route("Inbox { done: false, item: None }")
 	ui.click_button(m.app, "New run")
-	m.project = project
+	m.owner = owner
 end
 
 local function append(m, text)
@@ -44,48 +44,48 @@ local function append(m, text)
 	-- A center click can land inside a long draft, particularly on a
 	-- phone. Move to the end before modeling an append. Byte length is
 	-- an upper bound on the number of right presses even for Unicode.
-	local before = m.drafts[m.project] or ""
+	local before = m.drafts[m.owner] or ""
 	for _ = 1, #before do m.app:key("right") end
 	m.app:type(text)
-	m.drafts[m.project] = before .. text
+	m.drafts[m.owner] = before .. text
 end
 
 local function send(m)
 	click(m.app, "composer-submit")
 	local starts = ui.events(m.app, "NewRun")
 	t.equal(#starts, 1)
-	t.equal(starts[1].project, if m.project == "personal" then "personal" else fixtures.scope(m.project))
-	t.equal(starts[1].prompt, m.drafts[m.project])
-	m.drafts[m.project] = nil
+	t.equal(starts[1].owner, if m.owner == "personal" then "personal" else fixtures.scope(m.owner))
+	t.equal(starts[1].prompt, m.drafts[m.owner])
+	m.drafts[m.owner] = nil
 end
 
 local function start(app, phone)
 	if phone then app:phone() else app:desktop() end
 	app:open("new-run")
-	return { app = app, project = projects[1], phone = phone, drafts = {} }
+	return { app = app, owner = owners[1], phone = phone, drafts = {} }
 end
 
 for _, phone in ipairs({ false, true }) do
-	t.screen((phone and "phone" or "desktop") .. " project workflow sends only the selected draft", function(app)
+	t.screen((phone and "phone" or "desktop") .. " owner workflow sends only the selected draft", function(app)
 		local m = start(app, phone)
-		for _, project in ipairs(projects) do
-			if project ~= m.project then switch(m, project) end
+		for _, owner in ipairs(owners) do
+			if owner ~= m.owner then switch(m, owner) end
 			check(m)
-			append(m, "work for " .. project)
+			append(m, "work for " .. owner)
 			check(m)
 		end
-		for _, project in ipairs(projects) do
-			switch(m, project)
+		for _, owner in ipairs(owners) do
+			switch(m, owner)
 			check(m)
 			send(m)
 			check(m)
 		end
-		switch(m, projects[1])
+		switch(m, owners[1])
 		check(m)
 	end)
 end
 
-t.screen_machine("project workflow keeps drafts isolated across navigation", {
+t.screen_machine("owner workflow keeps drafts isolated across navigation", {
 	init = function(draw, app)
 		return start(app, draw(g.booleans()))
 	end,
@@ -96,12 +96,12 @@ t.screen_machine("project workflow keeps drafts isolated across navigation", {
 			append(m, draw(g.sampled_from({ "abc", "42", "café" })))
 		end,
 		switch = function(m, draw)
-			local project = draw(g.sampled_from(projects))
-			t.assume(project ~= m.project)
-			switch(m, project)
+			local owner = draw(g.sampled_from(owners))
+			t.assume(owner ~= m.owner)
+			switch(m, owner)
 		end,
 		send = function(m)
-			t.assume(m.drafts[m.project] ~= nil)
+			t.assume(m.drafts[m.owner] ~= nil)
 			send(m)
 		end,
 		resize = function(m)

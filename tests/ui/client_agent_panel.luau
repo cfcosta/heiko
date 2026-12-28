@@ -121,7 +121,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					id = "run-agent-1",
 					title = "pr-triage",
 					model = "gpt-6-luna",
-					project = fixtures.scope("pr-triage"),
+					owner = fixtures.scope("pr-triage"),
 					status = "Running",
 					items = {
 						{ User = long_event_message() },

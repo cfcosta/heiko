@@ -40,7 +40,7 @@ local function start_and_claim(issue)
   local ok, started = pcall(heiko.await, heiko.cmd.chats.start { text = "Work on " .. issue })
   if not ok then return "not started: " .. tostring(started) end
   heiko.give(heiko.cmd.store.put("claim/" .. issue, started.run))
-  return "started " .. started.run .. " in " .. started.project
+  return "started " .. started.run .. " in " .. started.owner
 end
 return heiko.plugin { uses = { store = true, chats = true },
   tools = {
@@ -80,7 +80,7 @@ return heiko.plugin { uses = { store = true, chats = true },
 
 fn registry(home: &std::path::Path) -> Registry {
     let registry = loaded_registry(home, "greet", "A plugin.", HAND_OFF, None);
-    // The project `home`, of the one repository `home`.
+    // The workspace `home`, of the one repository `home`.
     registry
 }
 

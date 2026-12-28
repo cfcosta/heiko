@@ -15,7 +15,7 @@
 //!   `{ failure = { message, class } }` (`retryable`, `context_overflow`
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
-//! - `settings`: over the plugin's defaults; `project` of the
+//! - `settings`: over the plugin's defaults; `owner` of the
 //!   run (a stable owner, `personal` by default, working in the one
 //!   repository `test`, whose path is the workspace); `reasoning`
 //!   (`"high"` …), `clock` (the time every message is stamped with) and
@@ -107,7 +107,7 @@ struct LoopResult {
     requests: Vec<RequestRecord>,
     most_at_once: usize,
     decide: Vec<DecideAsked>,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
     workspace: BTreeMap<String, String>,
     blobs: BTreeMap<String, String>,
     data: BTreeMap<String, String>,
@@ -124,7 +124,7 @@ struct AllOutput {
     requests: Vec<RequestRecord>,
     most_at_once: usize,
     decide: Vec<DecideAsked>,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
 }
 
 #[derive(Serialize)]
@@ -423,7 +423,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         .agent
         .take()
         .map_or(heiko_ui_plugin::agents::SessionOwner::Personal, Into::into);
-    let project = owner.id();
+    let owner_id = owner.id();
     let run = heiko_ui_plugin::RunCtx::new(
         owner,
         spec.name.as_deref().unwrap_or("m"),
@@ -470,7 +470,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         }
     };
     let blobs_dir =
-        crate::files::blobs_dir(&dir.path().join("blobs"), &name, project)?;
+        crate::files::blobs_dir(&dir.path().join("blobs"), &name, owner_id)?;
     let blobs = read_back(&blobs_dir, &all.run.state).await;
     let data_dir = dir.path().join("data");
     let repo_dir = dir.path().join("repository");
@@ -478,8 +478,8 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         tokio::task::spawn_blocking(move || (tree(&data_dir), tree(&repo_dir)))
             .await
             .map_err(|error| error.to_string())?;
-    let store = match stores.of(&name, project).await {
-        Ok(project_kv) => project_kv.everything().await.ok(),
+    let store = match stores.of(&name, owner_id).await {
+        Ok(owner_kv) => owner_kv.everything().await.ok(),
         Err(_) => None,
     };
     let app_store = match stores.of(&name, crate::Scope::App).await {
@@ -492,7 +492,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         requests: all.requests,
         most_at_once: all.most_at_once,
         decide: all.decide,
-        project: all.project,
+        owner: all.owner,
         workspace: written,
         blobs,
         data,
@@ -567,7 +567,7 @@ impl Looped {
             requests: requests(&self.llm),
             most_at_once: self.counted.most(),
             decide: self.decide.as_ref().map_or_else(Vec::new, Rules::asked),
-            project: self.run.owner.id(),
+            owner: self.run.owner.id(),
         })
     }
 

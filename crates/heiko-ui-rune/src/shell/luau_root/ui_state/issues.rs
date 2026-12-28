@@ -26,7 +26,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     launch::LaunchState,
-    route::{IssuesView, PROJECT_PARAM, Route},
+    route::{IssuesView, OWNER_PARAM, Route},
     run_display::RunDisplay,
 };
 use serde_json::{Map, Value};
@@ -58,7 +58,7 @@ pub(super) fn insert(
             };
             Some((
                 issue.clone(),
-                workspace.project,
+                workspace.owner,
                 workspace
                     .issue_launch(issue)
                     .map(|launch| launch.state.clone()),
@@ -119,7 +119,7 @@ fn capture_issues_board(
                 .synced
                 .runs
                 .iter()
-                .filter(|run| workspace.run_in_active_project(run))
+                .filter(|run| workspace.run_in_active_owner(run))
                 .map(|run| {
                     let id = run.id.0.to_string();
                     let title = label_or(&run.title, &id, 180);
@@ -131,7 +131,7 @@ fn capture_issues_board(
                 *view,
                 column.clone(),
                 filters.clone(),
-                workspace.project,
+                workspace.owner,
                 ws_runs,
             ))
         })?;
@@ -261,7 +261,7 @@ fn capture_issues_board(
         let mut params = entry.link.params.clone();
         {
             params
-                .entry(PROJECT_PARAM.to_owned())
+                .entry(OWNER_PARAM.to_owned())
                 .or_insert_with(|| owner.to_string());
         }
         let base_id =

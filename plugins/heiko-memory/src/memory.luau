@@ -1,6 +1,6 @@
 --!strict
--- SQLite-backed OptMem store (`heiko.store` per project and `heiko.store.app`
--- for cross-project user memories).
+-- SQLite-backed OptMem store (`heiko.store` per workspace and `heiko.store.app`
+-- for shared user memories).
 --
 -- Key layout inside each SQLite store:
 --   `"meta"`                    -> `{ count = T, levels = { ["2"] = n2, ... }, updated = ms }`
@@ -109,7 +109,7 @@ Scope.__index = Scope
 export type Scope = typeof(setmetatable({} :: ScopeData, Scope))
 
 export type Scopes = {
-	project: Scope?,
+	owner: Scope?,
 	user: Scope,
 }
 
@@ -1293,13 +1293,13 @@ function M.user_scope(): Scope
 end
 
 -- Only background jobs are given the two cross-workspace handles.
-function M.project_scope(project_id: string): Scope
-	return wrap(heiko.store.of(project_id), heiko.search.of(project_id), "")
+function M.owner_scope(owner_id: string): Scope
+	return wrap(heiko.store.of(owner_id), heiko.search.of(owner_id), "")
 end
 
-function M.scopes(env: { project: any? }): Scopes
+function M.scopes(env: { owner: any? }): Scopes
 	return {
-		project = if env.project ~= nil then wrap(heiko.store, heiko.search, "") else nil,
+		owner = if env.owner ~= nil then wrap(heiko.store, heiko.search, "") else nil,
 		user = M.user_scope(),
 	}
 end
@@ -1307,11 +1307,11 @@ end
 -- Only an explicit scope or a qualified id can address shared preferences.
 function M.resolve(scopes: Scopes, raw_id: string, scope_arg: unknown): (Scope?, string?, string?)
 	local id = tree.strip_hash(heiko.text.trim(raw_id))
-	if scope_arg ~= nil and scope_arg ~= "project" and scope_arg ~= "user" then
-		return nil, nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg))
+	if scope_arg ~= nil and scope_arg ~= "owner" and scope_arg ~= "user" then
+		return nil, nil, string.format("%q is not a valid scope: use `owner` or `user`", tostring(scope_arg))
 	end
 	if heiko.text.starts_with(id, M.USER) then
-		if scope_arg == "project" then
+		if scope_arg == "owner" then
 			return nil, nil, "user memory id conflicts with the requested scope"
 		end
 		return scopes.user, string.sub(id, #M.USER + 1), nil
@@ -1319,17 +1319,17 @@ function M.resolve(scopes: Scopes, raw_id: string, scope_arg: unknown): (Scope?,
 	if scope_arg == "user" then
 		return scopes.user, id, nil
 	end
-	if scopes.project == nil then
+	if scopes.owner == nil then
 		return nil, nil, "no workspace memory here; use `scope = \"user\"` for shared preferences"
 	end
-	return scopes.project, id, nil
+	return scopes.owner, id, nil
 end
 
--- Multi-scope `recall` across `project` and `user` (or one when `scope_arg` is set).
+-- Multi-scope `recall` across `owner` and `user` (or one when `scope_arg` is set).
 -- BM25 cross-scope results are merged with Reciprocal Rank Fusion (RRF, k=60)
 -- with `0.5x` superseded down-weight so incomparable per-index BM25 scores never
 -- skew ranking. Regex cross-scope results are merged by timestamp (`entry.at DESC`)
--- so `project` never starves `user` hits.
+-- so `owner` never starves `user` hits.
 -- Returns `hits, nil, total, has_more` or `nil, err`.
 function M.recall_all(scopes: Scopes, query: string, opts: RecallOpts?): ({ RecallHit }?, string?, number?, boolean?)
 	local o: RecallOpts = opts or {}
@@ -1342,8 +1342,8 @@ function M.recall_all(scopes: Scopes, query: string, opts: RecallOpts?): ({ Reca
 		end
 		table.insert(targets, target)
 	else
-		if scopes.project ~= nil then
-			table.insert(targets, scopes.project)
+		if scopes.owner ~= nil then
+			table.insert(targets, scopes.owner)
 		end
 		table.insert(targets, scopes.user)
 	end

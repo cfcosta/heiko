@@ -22,7 +22,7 @@ use heiko_ui_state::{
 
 use crate::common::host::host;
 
-/// A driven host on a script of `turns` replies, with an empty project.
+/// A driven host on a script of `turns` replies, with an empty owner.
 pub(crate) fn driven(
     turns: usize,
 ) -> (std::sync::Arc<Host>, HostChannels, OwnerId) {
@@ -30,13 +30,13 @@ pub(crate) fn driven(
         llm.turn(move |t| t.text(format!("done {n}")))
     });
     let (host, events) = host(llm);
-    let project = heiko_ui_plugin::OwnerId::Personal;
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let (host, channels) = host.drive(events);
-    (host, channels, project)
+    (host, channels, owner)
 }
 
 fn new_run(
-    project: &OwnerId,
+    owner: &OwnerId,
     request: RequestId,
     issue: Option<&str>,
 ) -> WorkspaceEvent {
@@ -44,7 +44,7 @@ fn new_run(
         checkout: None,
         prompt: "do the work".into(),
         model: ModelChoice::default(),
-        project: *project,
+        owner: *owner,
         images: Vec::new(),
         issue: issue.map(str::to_owned),
         request,
@@ -120,7 +120,7 @@ fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
     assert!(reply(&host, &mut ui, new_run(&nowhere, id, None)).is_err());
     assert!(host.block_on(host.history()).unwrap().is_empty());
     let view = reply(&host, &mut ui, new_run(&owner, id, None)).unwrap();
-    assert_eq!(view.project, owner);
+    assert_eq!(view.owner, owner);
     host.cancel_all();
     host.detach();
 }

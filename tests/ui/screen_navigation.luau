@@ -1,5 +1,5 @@
 local fixtures = require("fixtures")
--- Desktop sidebar, project switching, history, and phone navigation.
+-- Desktop sidebar, owner switching, history, and phone navigation.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -87,7 +87,7 @@ t.screen("desktop sidebar navigates cleanly across every core route", function(a
 	end
 end)
 
-t.screen("sidebar plugin project entries open their plugin pages", function(app)
+t.screen("sidebar plugin workspace entries open their plugin pages", function(app)
 	app:desktop()
 	-- Tall enough that the scrolling sidebar shows every plugin entry
 	-- above its footer: a click lands where a person would see the row.
@@ -102,7 +102,7 @@ t.screen("sidebar plugin project entries open their plugin pages", function(app)
 			table.insert(plugin_buttons, btn)
 		end
 	end
-	t.equal(#plugin_buttons >= 2, true, "sidebar lists project plugin pages")
+	t.equal(#plugin_buttons >= 2, true, "sidebar lists owner plugin pages")
 
 	for i = 1, math.min(#plugin_buttons, 4) do
 		local btn = plugin_buttons[i]
@@ -117,15 +117,15 @@ t.screen("sidebar plugin project entries open their plugin pages", function(app)
 	end
 end)
 
-t.screen("desktop sidebar switches workspaces without a project dialog", function(app)
+t.screen("desktop sidebar switches workspaces without a workspace dialog", function(app)
 	app:desktop()
 	app:open("inbox")
 	click_rail_button(app, "docbert")
-	local peer = app:active_project()
+	local peer = app:active_owner()
 	app:assert_layout_clean()
-	t.equal(rail_button(app, "Add project"), nil)
+	t.equal(rail_button(app, "Add owner"), nil)
 	click_rail_button(app, "Personal")
-	t.equal(peer ~= nil and app:active_project() ~= peer, true, "the active tracker changed")
+	t.equal(peer ~= nil and app:active_owner() ~= peer, true, "the active tracker changed")
 	app:assert_layout_clean()
 end)
 
@@ -218,7 +218,7 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 	})
 	app:seed_run({
 		id = "run-orig",
-		project = "personal",
+		owner = "personal",
 		checkout = "repo-1",
 		title = "Review input",
 		model = "gpt-6.2-sol",
@@ -226,9 +226,9 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 	})
 	app:seed_run({
 		id = "run-issue",
-		project = "personal",
+		owner = "personal",
 		checkout = "repo-1",
-		title = "Test project issue creation",
+		title = "Test local issue creation",
 		model = "gpt-6.2-sol",
 		status = "done",
 	})
@@ -237,9 +237,9 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 	app:assert_layout_clean()
 
 	local orig = rail_button(app, "Review input")
-	local issue = rail_button(app, "Test project issue creation")
+	local issue = rail_button(app, "Test local issue creation")
 	t.equal(orig ~= nil and issue ~= nil, true, "both independent runs render in sidebar")
-	t.equal(orig.x, issue.x, "unrelated runs in same project share the same x (not nested as parent/child)")
+	t.equal(orig.x, issue.x, "unrelated runs in same owner share the same x (not nested as parent/child)")
 end)
 
 t.screen("history rows navigate to the clicked run", function(app)
@@ -361,15 +361,15 @@ local function press_phone_nav(app, label)
 	app:click(hittable[1])
 end
 
-t.screen("client_phone_navigation keeps cached projects, tabs and nested Back on the phone", function(app)
+t.screen("client_phone_navigation keeps cached owners, tabs and nested Back on the phone", function(app)
 	app:resize(390, 844)
 	app:open("client-phone-navigation-cached")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()
 	press_phone_nav(app, "Menu")
 	app:assert_visible("Navigation menu")
-	press_phone_nav(app, "Phone project B")
-	t.equal(app:active_project(), fixtures.scope("beta"))
+	press_phone_nav(app, "Phone workspace B")
+	t.equal(app:active_owner(), fixtures.scope("beta"))
 	t.equal(#app:take_events(), 0)
 
 	press_phone_nav(app, "Inbox")
@@ -430,7 +430,7 @@ t.screen("client_phone_lists restores the last run and exact scroll position aft
 	local root = app:root()
 	t.equal(root.owner.package, "heiko-default-root")
 	app:take_events()
-	t.equal(list_row(app, "Other project only"), nil)
+	t.equal(list_row(app, "Other owner only"), nil)
 	app:open("client-phone-lists-last-run")
 	local last = assert(list_row(app, "Cached run 200"))
 	app:assert_hittable(last.id)
@@ -441,11 +441,11 @@ t.screen("client_phone_lists restores the last run and exact scroll position aft
 	local restored = assert(list_row(app, "Cached run 200"))
 	t.equal(restored.id, last.id)
 	assert(math.abs(restored.y - last.y) <= 1)
-	t.equal(list_row(app, "Other project only"), nil)
+	t.equal(list_row(app, "Other owner only"), nil)
 	t.equal(#app:take_events(), 0)
 end)
 
-t.screen("client_phone_lists opens the exact More destinations and updates project scope", function(app)
+t.screen("client_phone_lists opens the exact More destinations and updates owner scope", function(app)
 	app:resize(390, 844)
 	app:open("client-phone-lists-more")
 	t.equal(app:root().owner.package, "heiko-default-root")
@@ -462,18 +462,18 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 		local entries = sidebar_buttons(app, "Memory")
 		t.equal(#entries, 1)
 		app:click(entries[1])
-		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "' .. workspace .. '"} }')
+		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "owner": "' .. workspace .. '", "page": "notes"} }')
 	end
 	if app:root().platform == "desktop" then
 		open_memory("personal")
 		press_phone_nav(app, "Back")
 	end
-	app:open("client-phone-lists-other-project")
+	app:open("client-phone-lists-other-owner")
 	t.equal(app:route(), "Inbox { done: false, item: None }")
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "More options")
 	t.equal(app:route(), "More")
-	t.equal(app:active_project(), fixtures.scope("beta"))
+	t.equal(app:active_owner(), fixtures.scope("beta"))
 	t.equal(#app:take_events(), 0)
 	if app:root().platform == "desktop" then open_memory(fixtures.scope("beta")) end
 end)

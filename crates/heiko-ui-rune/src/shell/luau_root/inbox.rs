@@ -71,7 +71,7 @@ impl InboxPage {
                         .synced
                         .runs
                         .iter()
-                        .filter(|run| workspace.run_in_active_project(run))
+                        .filter(|run| workspace.run_in_active_owner(run))
                         .filter_map(|run| {
                             let started = run.started.trim();
                             (!started.is_empty())
@@ -84,7 +84,7 @@ impl InboxPage {
                     ScreenScope::new(
                         state,
                         workspace.route().clone(),
-                        workspace.project,
+                        workspace.owner,
                     ),
                     workspace.inbox_history_available(),
                     started,
@@ -293,7 +293,7 @@ pub(super) fn choices<'a>(
 pub(super) fn origin(owner: OwnerId, item: &InboxItem) -> Origin {
     Origin {
         run: item.run.clone(),
-        params: [("project".into(), owner.to_string())].into(),
+        params: [("owner".into(), owner.to_string())].into(),
     }
 }
 

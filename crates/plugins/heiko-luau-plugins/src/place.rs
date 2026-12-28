@@ -51,7 +51,7 @@ impl Chat {
         id: &heiko_agent::tool::RunId,
         decide: bool,
     ) -> Value {
-        let mut run = json!({"kind":"chat","project":self.owner.id(),"model":self.model,"id":id.0.as_ref(),"decide":decide});
+        let mut run = json!({"kind":"chat","owner":self.owner.id(),"model":self.model,"id":id.0.as_ref(),"decide":decide});
         if let Some(repo) = &self.checkout {
             run["checkout"] = repo.clone();
         }

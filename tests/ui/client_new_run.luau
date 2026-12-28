@@ -18,7 +18,7 @@ local function seed_launch_reply(app, ask, id)
 	app:seed_run({
 		id = id,
 		title = "Settled " .. id,
-		project = ask.project,
+		owner = ask.owner,
 		model = ask.model.model,
 		prompt = ask.prompt,
 		request = ask.request,
@@ -52,7 +52,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:seed_run({
 				id = "peer-unknown",
 				title = "Peer run",
-				project = ask_a.project,
+				owner = ask_a.owner,
 				model = ask_a.model.model,
 				prompt = ask_a.prompt,
 				request = "91659c8f-532e-4ee4-bb73-e4497bb2f888",
@@ -76,11 +76,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, "Audit launch A", min_x), false, "settled launch A clears from pending rows")
 			app:assert_text("Audit launch B")
 
-			-- 4. Retry failed launch B keeps exact request, prompt, model, and project.
+			-- 4. Retry failed launch B keeps exact request, prompt, model, and owner.
 			click_button(app, "Retry", min_x)
 			local retried = ui.events(app, "NewRun")
 			t.equal(#retried, 1, "Retry emits exactly one NewRun")
-			t.equal(retried[1], ask_b, "Retry preserves exact request, prompt, model, and project")
+			t.equal(retried[1], ask_b, "Retry preserves exact request, prompt, model, and owner")
 			t.equal(find_button(app, "Retry", min_x), nil, "Retry button hides while launch is pending again")
 			app:assert_layout_clean()
 
@@ -103,17 +103,17 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 end
 
 t.screen(
-	"client_new_run isolates launches across project switch",
+	"client_new_run isolates launches across owner switch",
 	function(app)
 		app:desktop()
 		app:open("client-new-run")
 		require_client_root(app, "NewRun")
 		app:take_events()
 
-		-- Launch in current project and fail it.
-		local ask = submit_prompt(app, "Scoped project launch")
+		-- Launch in current workspace and fail it.
+		local ask = submit_prompt(app, "Scoped owner launch")
 		app:host_update({ LaunchFailed = { request = ask.request, error = "network down" } })
-		app:assert_text("Scoped project launch")
+		app:assert_text("Scoped owner launch")
 		app:assert_text("network down")
 
 		-- Switching away to Inbox and answering the launch does not steal focus.
@@ -126,7 +126,7 @@ t.screen(
 		-- Return to New run: settled launch row is gone and layout is clean.
 		click_button(app, "New run")
 		require_client_root(app, "NewRun")
-		t.equal(has_text(app, "Scoped project launch", 244), false, "settled launch does not reappear")
+		t.equal(has_text(app, "Scoped owner launch", 244), false, "settled launch does not reappear")
 		app:assert_layout_clean()
 	end
 )

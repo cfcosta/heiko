@@ -62,7 +62,7 @@ pub struct Catalog {
     /// The models the picker offers, and the user's choices about them.
     #[n(14)]
     pub models: crate::models::Models,
-    /// Each plugin's data across projects, by plugin (`UiPlugin::data`).
+    /// Each plugin's data across owners, by plugin (`UiPlugin::data`).
     #[n(15)]
     #[serde(default)]
     pub plugin_data: std::collections::BTreeMap<String, PluginValue>,
@@ -214,7 +214,7 @@ pub struct SlotInfo {
 }
 
 /// A repository runs work in: its path and trunk are its own;
-/// everything else is its project's.
+/// everything else is its workspace's.
 #[derive(
     Debug,
     Clone,

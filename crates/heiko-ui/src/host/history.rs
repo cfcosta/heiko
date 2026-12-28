@@ -105,7 +105,7 @@ pub(super) async fn stored_view(
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
-    view.project = start.origin.owner;
+    view.owner = start.origin.owner;
     view.checkout = start.origin.checkout;
     view.issue = start.issue.map(Into::into);
     if let Some(plan) = start.plan {

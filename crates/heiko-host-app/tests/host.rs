@@ -533,12 +533,12 @@ fn a_personal_chat_continues_without_a_repository() {
         .turn(|t| t.text("hi"))
         .turn(|t| t.text("again"));
     let (host, mut events) = host(llm.clone());
-    let project = heiko_ui_plugin::OwnerId::Personal;
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let view = host
         .block_on(host.start_scoped(
             "hello",
             &ModelChoice::default(),
-            &project,
+            &owner,
             None,
             None,
         ))
@@ -550,7 +550,7 @@ fn a_personal_chat_continues_without_a_repository() {
     llm.assert_exhausted();
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|run| run.id == view.id).unwrap();
-    assert_eq!(stored.project, project);
+    assert_eq!(stored.owner, owner);
     assert!(stored.checkout.is_none());
     assert!(stored.items.contains(&Item::User("and more".into())));
 }
@@ -575,8 +575,8 @@ fn runs_come_back_under_their_repository() {
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
     assert_eq!(home_of(&host, &there), "other");
-    assert_eq!(here.project, heiko_ui_plugin::OwnerId::Personal);
-    assert_eq!(here.project, there.project);
+    assert_eq!(here.owner, heiko_ui_plugin::OwnerId::Personal);
+    assert_eq!(here.owner, there.owner);
     assert_ne!(here.checkout, there.checkout);
     finish_run(&host, &mut events, &there.id);
 
@@ -585,14 +585,11 @@ fn runs_come_back_under_their_repository() {
         history
             .iter()
             .find(|view| view.id == id)
-            .map(|view| (home_of(&host, view), view.project))
+            .map(|view| (home_of(&host, view), view.owner))
             .unwrap()
     };
-    assert_eq!(repo_of(here.id.clone()), (REPO.to_owned(), here.project));
-    assert_eq!(
-        repo_of(there.id.clone()),
-        ("other".to_owned(), there.project)
-    );
+    assert_eq!(repo_of(here.id.clone()), (REPO.to_owned(), here.owner));
+    assert_eq!(repo_of(there.id.clone()), ("other".to_owned(), there.owner));
     // A repository that is not listed runs nothing.
     assert!(
         host.block_on(host.start("nowhere", &ModelChoice::default(), "none"))
@@ -1191,7 +1188,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         .turn(|t| t.text("changed"));
     let (host, mut events) =
         common::host::host_in_dir(repos.path(), llm, checkout);
-    // What memory keeps of the project, and its notes page as text.
+    // What memory keeps of the workspace, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         catalog
@@ -1204,7 +1201,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             .unwrap_or_default()
     };
     let page = |host: &Host, note_id: Option<&str>| {
-        let project = heiko_ui_plugin::OwnerId::Personal;
+        let owner = heiko_ui_plugin::OwnerId::Personal;
         let mut params = std::collections::BTreeMap::new();
         if let Some(id) = note_id {
             params.insert("note".to_owned(), id.to_owned());
@@ -1212,7 +1209,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         let query = heiko_luau_plugins::Fetch::Page {
             plugin: heiko_luau_plugins::names::MEMORY.into(),
             page: "notes".into(),
-            scope: project.into(),
+            scope: owner.into(),
             params: params.into(),
             decide: false,
             drafts: Default::default(),
@@ -2042,7 +2039,7 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
             .block_on(host.start("checklist", &choice, REPO))
             .unwrap();
         finish_run(&host, &mut events, &mine.id);
-        assert_eq!(mine.project, heiko_ui_plugin::OwnerId::Personal);
+        assert_eq!(mine.owner, heiko_ui_plugin::OwnerId::Personal);
         let issue = host
             .block_on(host.issue_head_of(&mine.id))
             .unwrap()
@@ -2104,7 +2101,7 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
             .block_on(host.start_as("edit", &choice, owner, Some(&repo), None))
             .unwrap();
         finish_run(&host, &mut events, &first.id);
-        assert_eq!(first.project, owner.scope());
+        assert_eq!(first.owner, owner.scope());
         assert_eq!(first.checkout.as_ref(), Some(&repo));
         let dir = host.block_on(host.workspace(&first.id)).unwrap();
         assert_eq!(
@@ -2120,7 +2117,7 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
         assert_ne!(dir, their);
         assert!(!their.join("draft").exists());
         assert!(!their.join("work.txt").exists());
-        assert_eq!(other.project, peer.scope());
+        assert_eq!(other.owner, peer.scope());
         host.block_on(host.remove_repo(REPO)).unwrap();
         assert!(
             host.block_on(host.start_as(
@@ -2137,7 +2134,7 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
     let (host, mut events) = open();
     let history = host.block_on(host.history()).unwrap();
     let prior = history.iter().find(|view| view.id == change).unwrap();
-    assert_eq!(prior.project, owner.scope());
+    assert_eq!(prior.owner, owner.scope());
     assert_eq!(prior.checkout.as_ref(), Some(&repo));
     host.block_on(host.resume(&change, "continue", &choice))
         .unwrap();
@@ -2201,7 +2198,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
         .block_on(host.start_as("hello", &choice, id, None, None))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
-    assert_eq!(view.project, id.scope());
+    assert_eq!(view.owner, id.scope());
     assert!(view.checkout.is_none());
     host.block_on(host.plugin_act(
         heiko_agents::NAME,
@@ -2215,7 +2212,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     finish_run(&host, &mut events, &view.id);
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
-    assert_eq!(history[0].project, id.scope());
+    assert_eq!(history[0].owner, id.scope());
     let requests = model.requests();
     assert!(instructions_of(&requests[0]).contains("Your name is triage."));
     assert!(instructions_of(&requests[1]).contains("Your name is watch."));
@@ -2847,16 +2844,10 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
         })
         .turn(|t| t.text("finished"));
     let (host, mut events) = host(llm.clone());
-    let project = heiko_ui_plugin::OwnerId::Personal;
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let choice = ModelChoice::default();
     let view = host
-        .block_on(host.start_scoped(
-            "Take notes",
-            &choice,
-            &project,
-            None,
-            None,
-        ))
+        .block_on(host.start_scoped("Take notes", &choice, &owner, None, None))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     let requests = llm.requests();
@@ -2899,12 +2890,12 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
         .turn(|t| t.text("ready"))
         .turn(|t| t.text("resumed"));
     let (host, mut events) = host(llm);
-    let project = heiko_ui_plugin::OwnerId::Personal;
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let view = host
         .block_on(host.start_scoped(
             "capture",
             &ModelChoice::default(),
-            &project,
+            &owner,
             None,
             None,
         ))
@@ -3111,7 +3102,7 @@ fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
         wait_until_done(&host, &run);
         let history = host.block_on(host.history()).unwrap();
         let view = history.iter().find(|view| view.id == run).unwrap();
-        assert_eq!(view.project, owner);
+        assert_eq!(view.owner, owner);
         assert_eq!(view.checkout, None);
     }
     assert!(

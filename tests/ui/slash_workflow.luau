@@ -5,8 +5,8 @@ local g = t.gen
 local element = require("ui").find_by_id
 local click_search_result = ui.click_search_result
 
-local function choose_project(model, project)
-	local label = if project == "personal" then "Personal" else project
+local function choose_owner(model, owner)
+	local label = if owner == "personal" then "Personal" else owner
 	local app = model.app
 	if model.phone then
 		ui.click_button(app, "Search")
@@ -16,7 +16,7 @@ local function choose_project(model, project)
 		ui.click_button(app, label)
 	end
 	ui.click_button(app, "New run")
-	model.project = project
+	model.owner = owner
 	model.open = false
 end
 
@@ -55,26 +55,26 @@ t.screen("typing a slash filters suggestions and Escape keeps the input", functi
 	app:assert_hittable("slash-models")
 end)
 
-t.screen_machine("slash toolbar preserves drafts across dismissal, resize and projects", {
+t.screen_machine("slash toolbar preserves drafts across dismissal, resize and owners", {
 	init = function(draw, app)
 		local phone = draw(g.booleans())
 		if phone then app:phone() else app:desktop() end
 		app:open("new-run")
-		return { app = app, phone = phone, project = "personal", drafts = {}, open = false }
+		return { app = app, phone = phone, owner = "personal", drafts = {}, open = false }
 	end,
 	steps = 12,
 	invariant = function(m)
 		m.app:assert_route("NewRun")
-		t.equal(element(m.app, "composer-input").text, m.drafts[m.project] or "")
+		t.equal(element(m.app, "composer-input").text, m.drafts[m.owner] or "")
 		t.equal(element(m.app, "slash-popover") ~= nil, m.open)
 	end,
 	rules = {
 		edit = function(m, draw)
-			t.assume(not m.open and m.drafts[m.project] == nil)
+			t.assume(not m.open and m.drafts[m.owner] == nil)
 			local value = draw(g.sampled_from({ "work", "café", "ação" }))
 			m.app:click("composer-input")
 			m.app:type(value)
-			m.drafts[m.project] = value
+			m.drafts[m.owner] = value
 		end,
 		toggle = function(m)
 			m.app:take_events()
@@ -92,17 +92,17 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and pr
 			m.phone = not m.phone
 		end,
 		switch = function(m)
-			choose_project(m, m.project == "personal" and "docbert" or "personal")
+			choose_owner(m, m.owner == "personal" and "docbert" or "personal")
 		end,
 		submit = function(m)
-			t.assume(not m.open and m.drafts[m.project] ~= nil)
+			t.assume(not m.open and m.drafts[m.owner] ~= nil)
 			m.app:take_events()
 			m.app:click("composer-submit")
 			local launches = ui.events(m.app, "NewRun")
 			t.equal(#launches, 1)
-			t.equal(launches[1].prompt, m.drafts[m.project])
-			t.equal(launches[1].project, if m.project == "personal" then "personal" else fixtures.scope(m.project))
-			m.drafts[m.project] = nil
+			t.equal(launches[1].prompt, m.drafts[m.owner])
+			t.equal(launches[1].owner, if m.owner == "personal" then "personal" else fixtures.scope(m.owner))
+			m.drafts[m.owner] = nil
 		end,
 	},
 }, { cases = 12 })

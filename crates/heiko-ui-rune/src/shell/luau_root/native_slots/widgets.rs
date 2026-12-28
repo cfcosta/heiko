@@ -44,7 +44,7 @@ pub(crate) fn draw_issue_triage_reason_input(
             .placeholder("Reason for blocking (optional)", theme.dim)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 let active_matches = s.with_workspace(|ws| {
-                    ws.project == target.owner
+                    ws.owner == target.owner
                         && matches!(
                                                     ws.route(),
                         Route::Issue { issue } if *issue == target.id

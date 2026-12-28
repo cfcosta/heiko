@@ -66,7 +66,7 @@ fn project_events(events: &[WorkspaceEvent]) -> Result<Value, String> {
         .enumerate()
         .map(|(index, event)| {
             project_event(event).map_err(|error| {
-                format!("could not project workspace event {index}: {error}")
+                format!("could not render workspace event {index}: {error}")
             })
         })
         .collect::<Result<Vec<_>, _>>()
@@ -83,7 +83,7 @@ pub(super) fn set_remote_shell(state: &mut RuneShellState, connected: bool) {
     state.set_remote_connection(connected);
 }
 
-pub(super) fn replace_catalog_projects(
+pub(super) fn replace_catalog_owners(
     state: &mut RuneShellState,
     owners: heiko_ui_state::catalog::OwnerCatalog,
 ) {
@@ -98,7 +98,7 @@ pub(super) fn replace_catalog_projects(
 pub(super) fn demo_run_view(
     id: impl Into<std::sync::Arc<str>>,
     label: impl Into<String>,
-    project: heiko_ui_plugin::OwnerId,
+    owner: heiko_ui_plugin::OwnerId,
 ) -> heiko_ui_state::view::RunView {
     let mut run = heiko_ui_state::view::RunView::new(
         heiko_agent::tool::RunId(id.into()),
@@ -106,7 +106,7 @@ pub(super) fn demo_run_view(
         "coder",
         "model",
     );
-    run.project = project;
+    run.owner = owner;
     run
 }
 
@@ -668,7 +668,7 @@ impl RuneSession {
                     true
                 }
                 "settings-compaction"
-                | "settings-project"
+                | "settings-owner"
                 | "settings-unavailable"
                 | "settings-back" => {
                     let state = self.runner.state_mut();
@@ -690,7 +690,7 @@ impl RuneSession {
                                     heiko_ui_plugin::ENTRY.to_owned(),
                                     "heiko-compaction".to_owned(),
                                 )]);
-                            if client == "settings-project" {
+                            if client == "settings-owner" {
                                 params.insert(
                                     heiko_ui_plugin::SCOPE.to_owned(),
                                     "personal".into(),
@@ -1058,7 +1058,7 @@ impl RuneSession {
                     .map_err(|e| format!("answering file dialog: {e:?}"))?;
                 Ok(Value::Null)
             }
-            "active_project" => Ok(json!(self.runner.state().active_owner())),
+            "active_owner" => Ok(json!(self.runner.state().active_owner())),
             "take_open_urls" => {
                 let urls: Vec<String> = self
                     .runner

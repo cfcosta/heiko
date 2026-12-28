@@ -31,7 +31,7 @@ local function consume(app, phone, command, token, keyboard)
 	app:assert_route("NewRun")
 	t.equal(draft(app), "")
 	-- A later host update reprojects workspace state into the editor.
-	app:seed_run({ id = "other", title = "Other run", project = "personal" })
+	app:seed_run({ id = "other", title = "Other run", owner = "personal" })
 	t.equal(draft(app), "")
 end
 

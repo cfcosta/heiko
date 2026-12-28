@@ -145,7 +145,7 @@ fn apply_new_run_launch(
             && ws
                 .launches
                 .get(request)
-                .is_some_and(|launch| launch.ask.project == ws.project)
+                .is_some_and(|launch| launch.ask.owner == ws.owner)
     }) {
         return;
     }

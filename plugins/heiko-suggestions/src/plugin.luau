@@ -1,6 +1,6 @@
 --!strict
--- Suggestions for the next run (ADR 0063): when a run in a project
--- ends, what it was about is kept in the project's store, and a tick
+-- Suggestions for the next run (ADR 0063): when a run in a workspace
+-- ends, what it was about is kept in the workspace's store, and a tick
 -- asks the plan's smallest model what the person may ask next. The
 -- newest is what the empty composer of a new run there says; Tab writes
 -- it. Nothing waits on the model: the run ends as it would have.
@@ -145,7 +145,7 @@ return heiko.plugin({
 		return nil
 	end,
 
-	-- Every few seconds, each project's request is asked. One tick at
+	-- Every few seconds, each workspace's request is asked. One tick at
 	-- a time: a slow answer holds the next back, not the person.
 	jobs = {
 		suggest = {

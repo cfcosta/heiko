@@ -51,19 +51,19 @@ impl Inspector {
         drawer_open: bool,
         selected_section: Option<&str>,
     ) -> Option<Self> {
-        let (route, project, live_run) = state.with_workspace(|workspace| {
+        let (route, owner, live_run) = state.with_workspace(|workspace| {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
             let live_run = workspace.selected_client_run()?.clone();
-            Some((workspace.route().clone(), workspace.project, live_run))
+            Some((workspace.route().clone(), workspace.owner, live_run))
         })?;
         let open = if allows_inspector {
             state.inspector_open
         } else {
             drawer_open
         };
-        let scope = scoped_plugin::Scope::new(state, route, project);
+        let scope = scoped_plugin::Scope::new(state, route, owner);
 
         let mut selected_panel = None;
         if open && let Some(selected) = selected_section {

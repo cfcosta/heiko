@@ -83,11 +83,11 @@ pub(super) fn capture(
 
         let route = heiko_ui_client::route::Route::from(ws.route());
         let owner = OwnerSummary {
-            id: ws.project,
+            id: ws.owner,
             name: ws
                 .synced
                 .catalog
-                .owner(ws.project)
+                .owner(ws.owner)
                 .map(|o| o.name.clone())
                 .unwrap_or_default(),
         };

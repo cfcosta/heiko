@@ -29,7 +29,7 @@ end
 t.screen("client_search keeps a result by identity when paging, resizing and editing", function(app)
 	app:seed_catalog({ owners = fixtures.owners({ { id = "personal", name = "Palette" } }) })
 	for i = 1, 27 do
-		app:seed_run({ id = "palette-" .. i, title = "Palette match " .. i, project = "personal" })
+		app:seed_run({ id = "palette-" .. i, title = "Palette match " .. i, owner = "personal" })
 	end
 	open(app)
 	search(app)
@@ -77,7 +77,7 @@ end)
 
 t.screen("client_search opens the owner page without sending route fields as parameters", function(app)
 	open(app)
-	-- The registry-free fixture has no project-installed Memory page.
+	-- The registry-free fixture has no workspace-installed Memory page.
 	if app:root().platform == "phone" then
 		search(app)
 		app:type("history")
@@ -91,7 +91,7 @@ t.screen("client_search opens the owner page without sending route fields as par
 	app:take_events()
 	app:key("enter")
 	local destination = app:route()
-	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "personal"} }')
+	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "owner": "personal", "page": "notes"} }')
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local fetch = assert(events[1].PluginFetch)

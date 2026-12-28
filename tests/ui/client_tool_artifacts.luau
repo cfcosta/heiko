@@ -79,7 +79,7 @@ local function make_grants(run_id, include_text)
 				size_bytes = 512,
 			},
 			owner_run_id = "other-run",
-			source = "/home/secret-user/other-project/leak.txt",
+			source = "/home/secret-user/other-owner/leak.txt",
 			source_complete = true,
 		},
 	}
@@ -102,7 +102,7 @@ local function make_run(id, include_text)
 	return {
 		Run = fixtures.run({
 			id = id,
-			project = "personal",
+			owner = "personal",
 			title = "Edit two roots",
 			model = "gpt-6-luna",
 			status = { Finished = "Stop" },

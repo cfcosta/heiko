@@ -151,7 +151,7 @@ pub(crate) fn outputs_route_context(
     }
     let mut ctx = output_context(host);
     if params
-        .get(luau::PROJECT_PARAM)
+        .get(luau::OWNER_PARAM)
         .is_none_or(|raw| raw.parse::<OwnerId>().ok() != Some(ctx.owner))
     {
         ctx.plugin_meta = None;

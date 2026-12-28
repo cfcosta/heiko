@@ -2,7 +2,7 @@ local t = require("heiko").test
 local ui = require("ui")
 local owner = ui.assert_default_root
 
-local function fetch(app, project)
+local function fetch(app, owner)
 	app:assert_text("Drawing…")
 	local events = app:events()
 	t.equal(app:events(), events)
@@ -13,7 +13,7 @@ local function fetch(app, project)
 	t.equal(request.plugin, "heiko-luau-plugins")
 	t.equal(request.query.view, "settings")
 	t.equal(request.query.plugin, "heiko-compaction")
-	t.equal(request.query.fields, "luau-settings/heiko-compaction/" .. (project or "") .. "/")
+	t.equal(request.query.fields, "luau-settings/heiko-compaction/" .. (owner or "") .. "/")
 	assert(
 		request.key:find("heiko-plugin-details-settings/", 1, true) == 1
 			or request.key:find("heiko-settings-child/", 1, true) == 1,
@@ -39,7 +39,7 @@ local function assert_absent(app, label)
 	assert(not ui.has_text(app, label), "unexpected " .. label)
 end
 
-local function save(app, label, project)
+local function save(app, label, owner)
 	app:open("client-settings-bottom")
 	app:assert_visible(label)
 	app:assert_hittable(label)
@@ -59,8 +59,8 @@ local function save(app, label, project)
 	t.equal(request.plugin, "heiko-luau-plugins")
 	local edit = request.edit
 	local settings = edit.defaults
-	if project then
-		t.equal(edit.override.owner, project)
+	if owner then
+		t.equal(edit.override.owner, owner)
 		t.equal(settings, nil)
 		settings = edit.override.value
 	end
@@ -85,20 +85,20 @@ for _, mode in {"desktop", "phone"} do
 			assert_absent(app, "Drawing…")
 			save(app, "Global idle compaction", nil)
 
-			app:open("client-settings-project")
+			app:open("client-settings-owner")
 			owner(app)
 			assert(app:route():find('"scope": "personal"', 1, true))
-			local project = fetch(app, "personal")
-			assert(project.key ~= global.key)
+			local owner = fetch(app, "personal")
+			assert(owner.key ~= global.key)
 			reply(app, global, global.key, "Late global result")
 			assert_absent(app, "Late global result")
 			app:assert_text("Drawing…")
-			reply(app, project, project.key, "Project idle compaction")
+			reply(app, owner, owner.key, "Workspace idle compaction")
 			assert_absent(app, "Drawing…")
-			save(app, "Project idle compaction", "personal")
+			save(app, "Workspace idle compaction", "personal")
 			app:open("client-settings-back")
 			t.equal(app:route(), global_route)
-			assert_absent(app, "Project idle compaction")
+			assert_absent(app, "Workspace idle compaction")
 			local revisited = fetch(app, nil)
 			assert(revisited.key ~= global.key)
 			app:open("client-settings-back")

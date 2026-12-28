@@ -1,4 +1,4 @@
--- heiko-suggestions in a run, its tick and a project's page: a run
+-- heiko-suggestions in a run, its tick and a workspace's page: a run
 -- that ends keeps a request and asks no model; the tick asks it and the
 -- composer says the newest; a run that starts with its prompt took it;
 -- the page dismisses one and asks again; a cancelled run
@@ -20,7 +20,7 @@ local ANSWER = {
 	},
 }
 
--- A run in the project "test" (the harness's), whose model is asked
+-- A run in the workspace "test" (the harness's), whose model is asked
 -- through `infer`, counted in `asked`.
 local function run(spec)
 	spec = spec or {}
@@ -130,8 +130,8 @@ end)
 local function demo_run()
 	local r = run({
 		now = "2026-01-05T09:00:00Z",
-		project = "personal",
-		project_name = "Personal",
+		owner = "personal",
+		owner_name = "Personal",
 		transcript = array({
 			{ role = "user", text = "Make the retry wait the server's Retry-After header." },
 			{ role = "assistant", text = "", calls = { { name = "exec_command" } } },

@@ -251,7 +251,7 @@ pub struct ComposerAnswer {
     pub args: serde_json::Value,
 }
 
-/// What a plugin puts in a project's inbox ([`INBOX`], ADR 0075): a
+/// What a plugin puts in a workspace's inbox ([`INBOX`], ADR 0075): a
 /// thing that waits on the person, answered where it is listed. The
 /// plugin lists it while it waits, and stops once it is answered.
 #[derive(
@@ -358,7 +358,7 @@ pub struct InboxAction {
     #[n(0)]
     #[serde(default)]
     pub label: String,
-    /// The plugin's action, as a button of its page of the project
+    /// The plugin's action, as a button of its workspace page
     /// carries it out.
     #[n(1)]
     #[serde(default)]
@@ -398,7 +398,7 @@ pub struct InboxOpen {
     pub link: crate::Link,
 }
 
-/// The project's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
+/// The owner's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
 /// them gives them: core knows an issue as an id on a run, and reads the
 /// rest here.
 #[derive(
@@ -821,7 +821,7 @@ pub struct MoveAnswer {
     #[n(0)]
     #[serde(default)]
     pub label: String,
-    /// The plugin's action, as a button of its page of the project
+    /// The plugin's action, as a button of its workspace page
     /// carries it out.
     #[n(1)]
     #[serde(default)]

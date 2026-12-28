@@ -148,12 +148,12 @@ fn capture_transcript_page(
         rows.push(TranscriptPageRow {
             id,
             selected: row_selected,
-            item: project_page_row_kind(item, ended),
+            item: owner_page_row_kind(item, ended),
         });
     }
 
     let revision = digest((
-        run.project,
+        run.owner,
         run.id.0.as_ref(),
         count,
         start,
@@ -173,7 +173,7 @@ fn capture_transcript_page(
     }
 }
 
-fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
+fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
     match item {
         Item::Events(card) => TranscriptPageItem::Events {
             span: card.span.clone(),
@@ -425,7 +425,7 @@ fn capture_transcript_text(
     let has_context =
         !contributions_by(state, points::CONTEXT, &at_run).is_empty();
     let revision =
-        digest((run.project, run.id.0.as_ref(), ended, &row_ids, has_context));
+        digest((run.owner, run.id.0.as_ref(), ended, &row_ids, has_context));
     for row in &mut rows {
         row.revision.clone_from(&revision);
     }
@@ -455,7 +455,7 @@ fn capture_transcript_tools(
     let run_str = run.id.0.as_ref();
     TranscriptToolsState {
         run: run_str.to_owned(),
-        revision: digest((run.project, run_str, &row_digests)),
+        revision: digest((run.owner, run_str, &row_digests)),
         rows,
     }
 }
@@ -696,7 +696,7 @@ fn capture_inspector(
     let run_str = live_run.id.0.as_ref();
     InspectorState {
         revision: digest((
-            live_run.project,
+            live_run.owner,
             run_str,
             placement,
             open,

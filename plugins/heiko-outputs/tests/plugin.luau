@@ -1,5 +1,5 @@
 -- heiko-outputs in a run: the agent hands files over, a copy is kept as
--- they were then, the run's inspector and the project's page list them,
+-- they were then, the run's inspector and the workspace's page list them,
 -- and Save writes the copy to Downloads beside, never over, a file of the
 -- same name.
 local heiko = require("heiko")
@@ -99,7 +99,7 @@ t.case("only the exact handed version can be saved", function()
 	end
 end)
 
-t.case("the project's page lists every run's outputs, each with its run", function()
+t.case("the workspace's page lists every run's outputs, each with its run", function()
 	local r = run()
 	t.equal(t.ui.has_text(r:page("outputs", {}), "No run has handed over"), true)
 	r:tool("output", { path = REPORT, title = "Latency report" })

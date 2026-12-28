@@ -50,7 +50,7 @@ impl PluginDetailsSettingsSlot {
         let (scope, settings_params) = state.with_workspace(|workspace| {
             let settings_params = settings_params(workspace)?.clone();
             let scope =
-                Scope::new(state, workspace.route().clone(), workspace.project);
+                Scope::new(state, workspace.route().clone(), workspace.owner);
             Some((scope, settings_params))
         })?;
 

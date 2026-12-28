@@ -94,11 +94,11 @@ t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed tur
 	-- Zero disk files written in data or repository directories!
 	t.equal(next(run.data), nil, "zero data files on disk")
 	t.equal(next(run.repository), nil, "zero repository files on disk")
-	-- SQLite stores hold the project and user memories!
+	-- SQLite stores hold the workspace and user memories!
 	t.equal(run.store["meta"].count, 2)
 	t.equal(run.app_store["meta"].count, 1)
 
-	-- Request 4 is Turn 1 of the fresh Run 2: wakes immediately with both project and user memories!
+	-- Request 4 is Turn 1 of the fresh Run 2: wakes immediately with both workspace and user memories!
 	local wake_msg = first(run.requests[4])
 	t.equal(contains(wake_msg, "<memory"), true, wake_msg)
 	t.equal(contains(wake_msg, "Retry-After header can be seconds or an HTTP-date [+detail]"), true, wake_msg)

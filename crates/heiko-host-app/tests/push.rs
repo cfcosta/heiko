@@ -140,7 +140,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
             None,
         ))
         .unwrap();
-    assert_eq!(run.project, owner.scope());
+    assert_eq!(run.owner, owner.scope());
     finish_run(&host, &mut events, &run.id);
 
     let issue_before =

@@ -1,4 +1,4 @@
-//! App and project chrome contributions drawn from active Luau plugins.
+//! App and owner chrome contributions drawn from active Luau plugins.
 
 use std::collections::BTreeMap;
 
@@ -206,8 +206,8 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
     (!sections.is_empty()).then(|| Node::stack(sections))
 }
 
-/// The active plugins' entries under the project with the id `project`,
-/// each opening its page there, with what it keeps of the project: its
+/// The active plugins' entries under the workspace with the id `owner`,
+/// each opening its page there, with what it keeps of the owner: its
 /// `nav`'s `detail`. What of it waits on the person is an item of its
 /// `inbox` ([`inbox_items`]), never a mark on its row (ADR 0075).
 pub(super) fn owner_nav_entries<'a>(
@@ -356,14 +356,14 @@ fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
     })
 }
 
-/// The issues of the project with the id `project` (ADR 0075), from the
+/// The issues of the workspace with the id `owner` (ADR 0075), from the
 /// first active plugin whose `owner_data` keeps an `issues` table
 /// there: `{ columns, issues, moves, filters, views, save, edit }`, as
 /// [`IssueBook`] names them. An action it names (`save`, `edit`, a move's
 /// `confirm.action` and `refuse.action`, an issue's `triage` answers) is
 /// one of the plugin's own,
-/// carried out in the project; a view is `{ label, page, params }`, one
-/// of its pages of the project. A table that does not read as a book
+/// carried out in the owner; a view is `{ label, page, params }`, one
+/// of its pages of the workspace. A table that does not read as a book
 /// gives none.
 pub(super) fn issue_book(
     overview: &Overview,
@@ -442,8 +442,8 @@ pub(super) fn app_waiting(
     (!groups.is_empty()).then_some(heiko_ui_plugin::Waiting { groups })
 }
 
-/// App-backed run status badge for a run of the project with the id
-/// `project`, from active plugins' `app.run_status[project]`
+/// App-backed run status badge for a run of the workspace with the id
+/// `owner`, from active plugins' `app.run_status[owner]`
 /// (`{ name?, state, tone? }`, ADR 0071).
 pub(super) fn app_run_status<'a>(
     overview: &'a Overview,

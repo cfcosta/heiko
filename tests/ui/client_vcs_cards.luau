@@ -32,7 +32,7 @@ local function seed_vcs_run(app, mode, run_id)
 	app:seed_run({
 		id = run_id,
 		title = "VCS cards run",
-		project = "personal",
+		owner = "personal",
 		status = "waiting",
 		prompt = "Inspect repo diff and log",
 	})

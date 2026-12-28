@@ -114,7 +114,7 @@ end
 -- The folders that are no skill, as one item in the inbox (ADR 0075):
 -- each by name with why the model is not offered it, and the way to its
 -- folder, where the person fixes or removes it. It waits while any
--- such folder is there, in every project: skills are the app's.
+-- such folder is there, in every workspace: skills are the app's.
 local function inbox(problems)
 	if #problems == 0 then
 		return nil

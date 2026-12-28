@@ -18,7 +18,7 @@ local function import(app, folder)
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local ask = events[1].AddLocalRepo
-	t.equal(ask.project, nil)
+	t.equal(ask.owner, nil)
 	t.equal(ask.folder, folder)
 	t.equal(type(ask.request), "string")
 	t.equal(#ask.request, 36)
@@ -90,7 +90,7 @@ local third_owners = {
 	{id = fixtures.scope("gamma"), name = "Gamma team"},
 }
 
-local function third_project(app, phone)
+local function third_owner(app, phone)
 	if phone then app:phone() else app:desktop() end
 	app:seed_catalog({owners = fixtures.owners(third_owners), pull_requests = true})
 	app:open("client-repository-add-third")
@@ -101,7 +101,7 @@ end
 local click = ui.click
 
 t.screen("client_repository_add keeps native paths private and correlates retries", function(app)
-	third_project(app, false)
+	third_owner(app, false)
 	if app:root().platform == "phone" then
 		ui.assert_not_hittable(app, "Add local folder")
 		return
@@ -134,7 +134,7 @@ t.screen("client_repository_add keeps native paths private and correlates retrie
 end)
 
 t.screen("client_repository_add drops the reply to a revoked native chooser", function(app)
-	third_project(app, false)
+	third_owner(app, false)
 	if app:root().platform == "phone" then
 		ui.assert_not_hittable(app, "Add local folder")
 		return
@@ -149,7 +149,7 @@ end)
 
 for _, phone in ipairs({false, true}) do
 	t.screen("client_repository_add correlates forge retries and Back at " .. (if phone then "phone" else "desktop") .. " width", function(app)
-		third_project(app, phone)
+		third_owner(app, phone)
 		if phone then ui.assert_not_hittable(app, "Add local folder") end
 		click(app, "Add a repository")
 		app:assert_route("Setup(Repos)")

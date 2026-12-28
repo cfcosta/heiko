@@ -126,7 +126,7 @@ fn rename_keeps_inbox_links_stable_and_a_reused_name_has_its_own_inbox() {
     let original = agent("greet", Vec::new());
     let scope = original.id.scope();
     let entry = heiko_agents::ui::wakes_entry(&original);
-    assert_eq!(entry.to.params["project"], scope.to_string());
+    assert_eq!(entry.to.params["owner"], scope.to_string());
     assert_eq!(entry.to.params[heiko_agents::ui::SECTION], "wakes");
     let next = Agent {
         name: "review".into(),

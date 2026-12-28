@@ -50,13 +50,13 @@ function M.range_infer_all(
 	end
 end
 
--- Runs `fn(scopes.project, scopes.user, scopes)` inside a `t.run(spec)` call.
-function M.with_scope(t: any, fn: (project: any, user: any, scopes: any) -> any, spec: { [string]: any }?, project_id: string?): any
-	local pid = project_id or (if spec ~= nil then spec.project else nil) or "test"
+-- Runs `fn(scopes.owner, scopes.user, scopes)` inside a `t.run(spec)` call.
+function M.with_scope(t: any, fn: (owner: any, user: any, scopes: any) -> any, spec: { [string]: any }?, owner_id: string?): any
+	local pid = owner_id or (if spec ~= nil then spec.owner else nil) or "test"
 	local run = t.run(spec or {})
 	return run:call(function()
-		local scopes = memory.scopes({ project = { id = pid, name = pid, repos = {} } })
-		return fn(scopes.project, scopes.user, scopes)
+		local scopes = memory.scopes({ owner = { id = pid, name = pid, repos = {} } })
+		return fn(scopes.owner, scopes.user, scopes)
 	end)
 end
 

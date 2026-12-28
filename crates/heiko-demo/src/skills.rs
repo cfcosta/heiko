@@ -70,7 +70,7 @@ pub fn app_view(
         loaded,
     };
     let context = runtime::Context {
-        project: serde_json::Value::Null,
+        owner: serde_json::Value::Null,
         run: serde_json::json!({ "kind": "app" }),
         now: serde_json::json!({}),
         settings: active.settings.clone(),

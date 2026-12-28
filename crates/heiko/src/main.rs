@@ -458,7 +458,7 @@ impl RichDemoBridge {
                 WorkspaceEvent::Command(HostCommand::NewRun {
                     prompt,
                     model,
-                    project,
+                    owner,
                     checkout,
                     issue,
                     request,
@@ -476,7 +476,7 @@ impl RichDemoBridge {
                         &model.model,
                     )
                     .started("just now");
-                    view.project = project;
+                    view.owner = owner;
                     view.checkout = checkout;
                     view.issue = issue;
                     view.push_user(&prompt);
@@ -1507,7 +1507,7 @@ mod tests {
         for id in ["a", "b"] {
             let mut run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "before");
-            run.project = OwnerId::Personal;
+            run.owner = OwnerId::Personal;
             run.items.push(Item::Text("Waiting for an answer.".into()));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
@@ -1604,7 +1604,7 @@ mod tests {
     }
 
     #[test]
-    fn single_workspace_delivery_desktop_keeps_launch_cancel_and_project_selection()
+    fn single_workspace_delivery_desktop_keeps_launch_cancel_and_owner_selection()
      {
         let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
         install_default_root(runner.state_mut());
@@ -1643,9 +1643,9 @@ mod tests {
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::Command(HostCommand::NewRun { project, checkout: None, model, prompt, .. }),
+                    WorkspaceEvent::Command(HostCommand::NewRun { owner, checkout: None, model, prompt, .. }),
                     WorkspaceEvent::Command(HostCommand::Cancel { run }),
-                ] if project == &OwnerId::Personal
+                ] if owner == &OwnerId::Personal
                     && model.model == "claude-sonnet-4"
                     && prompt == "start from heiko"
                     && run.0.as_ref() == "run-1"

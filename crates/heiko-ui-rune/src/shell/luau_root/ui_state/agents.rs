@@ -136,7 +136,7 @@ fn events_label(count: usize) -> String {
 
 pub(crate) fn live_chat_run(
     ws: &HeadlessWorkspace,
-    project_id: heiko_ui_plugin::OwnerId,
+    owner_id: heiko_ui_plugin::OwnerId,
     chat: Option<&str>,
 ) -> Option<String> {
     let chat = chat.map(str::trim).filter(|id| !id.is_empty())?;
@@ -147,7 +147,7 @@ pub(crate) fn live_chat_run(
             .runs
             .iter()
             .find(|r| r.id == run_id)
-            .is_none_or(|r| r.project != project_id)
+            .is_none_or(|r| r.owner != owner_id)
     {
         return None;
     }
@@ -233,9 +233,9 @@ fn notice_surface(
         return Some(("overview", agent));
     }
     match ws.route() {
-        Route::Inbox { done: false, .. } => Some(("inbox", ws.project.agent())),
+        Route::Inbox { done: false, .. } => Some(("inbox", ws.owner.agent())),
         Route::Run(id) => {
-            Some(("inspector", Some(ws.owned_run(id)?.project.agent()?)))
+            Some(("inspector", Some(ws.owned_run(id)?.owner.agent()?)))
         }
         _ => None,
     }
@@ -363,7 +363,7 @@ pub(crate) fn panel_agent(ws: &HeadlessWorkspace) -> Option<&Agent> {
         return None;
     }
     let live_run = ws.owned_run(run_id)?;
-    ph::read_overview(ws)?.owner(live_run.project)
+    ph::read_overview(ws)?.owner(live_run.owner)
 }
 
 fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
@@ -411,7 +411,7 @@ pub(crate) fn agent_section(
             == Some(section.as_str())
     {
         let owner = params
-            .get(heiko_ui_state::route::PROJECT_PARAM)?
+            .get(heiko_ui_state::route::OWNER_PARAM)?
             .parse()
             .ok()?;
         return Some((

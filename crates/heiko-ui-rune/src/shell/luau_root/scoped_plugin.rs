@@ -53,7 +53,7 @@ impl Scope {
             && self.peer == state.client_scope
             && state.with_workspace(|workspace| {
                 workspace.route() == &self.route
-                    && self.owner == workspace.project
+                    && self.owner == workspace.owner
             })
             && (self.setup_revision.is_none()
                 || crate::plugins::plugin_setup_steps(state).iter().any(

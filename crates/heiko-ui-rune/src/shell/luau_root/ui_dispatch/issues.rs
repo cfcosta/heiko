@@ -11,7 +11,7 @@ use heiko_ui_client::bridge::{
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
     launch::LaunchState,
-    route::{IssuesView, PROJECT_PARAM, Route},
+    route::{IssuesView, OWNER_PARAM, Route},
 };
 use serde_json::{Value, json};
 
@@ -151,7 +151,7 @@ fn active_board_owner(
     state: &RuneShellState,
 ) -> Option<heiko_ui_plugin::OwnerId> {
     state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Issues { .. }).then_some(ws.project)
+        matches!(ws.route(), Route::Issues { .. }).then_some(ws.owner)
     })
 }
 
@@ -160,7 +160,7 @@ fn resolve_live_issue(
     target: &IssueTarget,
 ) -> Option<(&'static str, IssueBook, IssueHead)> {
     if !state.with_workspace(|ws| {
-        ws.project == target.owner
+        ws.owner == target.owner
             && matches!(ws.route(),Route::Issue{issue} if issue==&target.id)
     }) {
         return None;
@@ -198,10 +198,10 @@ fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
 }
 
 fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
-    let Some(project) = active_board_owner(state) else {
+    let Some(owner) = active_board_owner(state) else {
         return;
     };
-    let Some((book_plugin, book)) = tracker(state, project) else {
+    let Some((book_plugin, book)) = tracker(state, owner) else {
         return;
     };
     let mut seen_ids = BTreeSet::new();
@@ -213,8 +213,8 @@ fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
             .unwrap_or_else(|| book_plugin.to_owned());
         let mut params = entry.link.params.clone();
         params
-            .entry(PROJECT_PARAM.to_owned())
-            .or_insert_with(|| project.to_string());
+            .entry(OWNER_PARAM.to_owned())
+            .or_insert_with(|| owner.to_string());
         let base_id =
             digest((&target_plugin, &entry.link.page, &params, &entry.label));
         let id = if seen_ids.contains(&base_id) {
@@ -422,8 +422,8 @@ fn apply_triage_proposal(
     choice: MoveChoice,
 ) {
     let Some((owner, issue)) = state.with_workspace(|ws| match ws.route() {
-        Route::Issues { .. } => Some((ws.project, None)),
-        Route::Issue { issue } => Some((ws.project, Some(issue.clone()))),
+        Route::Issues { .. } => Some((ws.owner, None)),
+        Route::Issue { issue } => Some((ws.owner, Some(issue.clone()))),
         _ => None,
     }) else {
         return;

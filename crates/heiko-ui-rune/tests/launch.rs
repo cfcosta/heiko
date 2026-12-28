@@ -124,7 +124,7 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
 }
 
 #[test]
-fn a_reply_after_switching_projects_does_not_steal_focus() {
+fn a_reply_after_switching_owners_does_not_steal_focus() {
     let mut a = client(1);
     let ra = submit(&mut a, "prompt A");
     a.state_mut().update_workspace(|ws| {
@@ -241,7 +241,7 @@ fn issue_label(runner: &RuneScreenRunner) -> Option<String> {
 }
 
 #[test]
-fn an_issue_picked_for_one_project_is_not_sent_from_another() {
+fn an_issue_picked_for_one_owner_is_not_sent_from_another() {
     let mut a = client(1);
     a.state_mut()
         .apply(heiko_ui_rune::ShellAction::SelectIssue(Some(
@@ -269,8 +269,8 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            WorkspaceEvent::Command(HostCommand::NewRun { project, issue: None, .. })
-                if project.to_string() == "agent-0199b283-f06a-722b-8c75-476700ee1001"
+            WorkspaceEvent::Command(HostCommand::NewRun { owner, issue: None, .. })
+                if owner.to_string() == "agent-0199b283-f06a-722b-8c75-476700ee1001"
         )),
         "{events:?}"
     );

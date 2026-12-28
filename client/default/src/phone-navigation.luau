@@ -18,18 +18,18 @@ end
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local state = window.state
 	local phone = assert(state.phone_navigation)
-	local project_name = if type(phone.project) == "string" and #phone.project > 0
-		then phone.project
-		else "Projects"
+	local owner_name = if type(phone.owner) == "string" and #phone.owner > 0
+		then phone.owner
+		else "Workspaces"
 	local leading = if phone.back
 		then ui.style(ui.button(phone.title, kit.dispatch({ kind = "back" }), "phone-back"), {
 			accessible_name = "Back",
 			icon = "back",
 			variant = "ghost",
 		})
-		else ui.style(ui.button(project_name .. " ▾", kit.dispatch({ kind = "open_overlay", id = DRAWER }), "phone-menu"), {
+		else ui.style(ui.button(owner_name .. " ▾", kit.dispatch({ kind = "open_overlay", id = DRAWER }), "phone-menu"), {
 			accessible_name = "Menu",
-			mark = "project-filled:" .. initials(project_name),
+			mark = "owner-filled:" .. initials(owner_name),
 			variant = "ghost",
 		})
 	local actions = kit.row({

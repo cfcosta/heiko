@@ -238,7 +238,7 @@ local function selected_epic(all, wanted)
 end
 
 -- The selected epic's picker, progress and graph. Both pages and
--- bounded project snapshots can supply the same issue map.
+-- bounded workspace snapshots can supply the same issue map.
 function graph.presentation(all, params)
 	local epics, epic = selected_epic(all, params.epic)
 	if not epic then

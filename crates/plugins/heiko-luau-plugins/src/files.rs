@@ -1,7 +1,7 @@
 //! What a Luau plugin's tools read and keep (ADR 0050, gap G): the files
 //! of the folders its `uses.files` names, read-only, a path relative to
 //! the run's workspace, `~/` from home, or absolute; and blobs, the
-//! bytes of files it keeps in the run's project for `ui.image`, which
+//! bytes of files it keeps in the run's owner for `ui.image`, which
 //! never pass through the VM.
 //!
 //! A path is read where it really is: through a link or `..`, it must
@@ -28,7 +28,7 @@ pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum directory entries returned by `files_list`.
 const MAX_LIST_ENTRIES: usize = 10_000;
 
-/// The most a plugin's blobs in a project take in all: 1 GiB.
+/// The most a plugin's blobs in a workspace take in all: 1 GiB.
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// One read of a blob: the most a range gives that is a multiple of 3,
@@ -257,7 +257,7 @@ impl Files {
                 let dir = self
                     .blobs
                     .clone()
-                    .ok_or("this hook keeps no blobs: it is in no project")?;
+                    .ok_or("this hook keeps no blobs: it is in no workspace")?;
                 let path = self.writable(input).await?;
                 let saved = save(input, dir, &args["blob"], &path).await?;
                 self.note_changed();
@@ -446,7 +446,7 @@ impl Files {
         let dir = self
             .blobs
             .clone()
-            .ok_or("this hook keeps no blobs: it is in no project")?;
+            .ok_or("this hook keeps no blobs: it is in no workspace")?;
         let bytes = read_bounded(input, path, MAX_BYTES, "a blob").await?;
         put_bytes(dir, bytes)
             .await

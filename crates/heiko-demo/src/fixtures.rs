@@ -115,7 +115,7 @@ impl From<CatalogSeed> for Catalog {
 pub struct SessionSeed {
     id: RunId,
     title: String,
-    project: OwnerId,
+    owner: OwnerId,
     checkout: Option<RepoId>,
     agent: Option<String>,
     model: Option<String>,
@@ -144,7 +144,7 @@ impl From<SessionSeed> for HostUpdate {
             seed.agent.unwrap_or_else(|| "coder".into()),
             seed.model.unwrap_or_else(|| "gpt-6.2-sol".into()),
         );
-        view.project = seed.project;
+        view.owner = seed.owner;
         view.checkout = seed.checkout;
         view.ending = seed.ending;
         if let Some(prompt) = seed.prompt {

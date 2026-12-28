@@ -9,7 +9,7 @@ local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
 
-local function seed_projects()
+local function seed_owners()
 	return {
 		{ id = "personal", name = "Home" },
 		{
@@ -74,7 +74,7 @@ end
 
 local function publish(app, agents)
 	app:host_update(fixtures.catalog({
-		owners = fixtures.owners(seed_projects()),
+		owners = fixtures.owners(seed_owners()),
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },
 		},

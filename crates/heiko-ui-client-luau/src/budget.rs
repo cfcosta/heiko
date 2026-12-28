@@ -71,7 +71,7 @@ pub(crate) struct UnplacedEditor;
 
 impl fmt::Display for UnplacedEditor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("return a ui.project_page with an editors entry created by ui.row_editor")
+        f.write_str("return a ui.owner_page with an editors entry created by ui.row_editor")
     }
 }
 
@@ -114,7 +114,7 @@ impl Failure {
                 heiko_ui_client::plan::LAYOUT_CHILD_LIMIT
             }
             FailureKind::UnplacedEditor => {
-                "return a ui.project_page with an editors entry created by ui.row_editor"
+                "return a ui.owner_page with an editors entry created by ui.row_editor"
             }
             FailureKind::Runtime => "evaluation or validation failed",
         };

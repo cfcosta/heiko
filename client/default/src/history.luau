@@ -14,7 +14,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 			kit.dispatch({
 				kind = "history_open",
 				run = run.id,
-				project = page.project,
+				owner = page.owner,
 				revision = page.revision,
 			}),
 			"open"
@@ -60,7 +60,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		}),
 		{ spacing = "none", grow = true }
 	)
-	local project_name = if type(run.project) == "string" and #run.project > 0 then run.project else "—"
+	local owner_name = if type(run.owner) == "string" and #run.owner > 0 then run.owner else "—"
 	local tokens_col = ui.style(
 		ui.row({ ui.style(ui.text(tokens), { text = "mono" }) }),
 		{ justify = "end", max_width = TOKENS_COL_WIDTH, align = "center" }
@@ -72,7 +72,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	return ui.style(
 		ui.row({
 			run_col,
-			ui.style(ui.text(project_name), { text = "caption", grow = true }),
+			ui.style(ui.text(owner_name), { text = "caption", grow = true }),
 			tokens_col,
 			status_col,
 		}),
@@ -92,7 +92,7 @@ local function table_head(): heiko.Piece
 	return ui.style(
 		ui.row({
 			ui.style(ui.text("Run"), { text = "caption", grow = true }),
-			ui.style(ui.text("Project"), { text = "caption", grow = true }),
+			ui.style(ui.text("Workspace"), { text = "caption", grow = true }),
 			tokens_col,
 			status_col,
 		}),

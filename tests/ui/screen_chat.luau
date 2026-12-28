@@ -104,7 +104,7 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 	})
 	app:seed_run({
 		id = "run-md",
-		project = "personal",
+		owner = "personal",
 		checkout = "repo-1",
 		title = "Audit valuations",
 		model = "gpt-6.2-sol",

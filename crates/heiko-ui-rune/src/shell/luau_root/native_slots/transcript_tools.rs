@@ -407,7 +407,7 @@ pub(crate) struct TranscriptTools {
 
 impl TranscriptTools {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (route, project, run) = state.with_workspace(|workspace| {
+        let (route, owner, run) = state.with_workspace(|workspace| {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
@@ -418,10 +418,10 @@ impl TranscriptTools {
                 return None;
             }
             let run = run.clone();
-            let project = workspace.project;
-            Some((workspace.route().clone(), project, run))
+            let owner = workspace.owner;
+            Some((workspace.route().clone(), owner, run))
         })?;
-        let scope = scoped_plugin::Scope::new(state, route, project);
+        let scope = scoped_plugin::Scope::new(state, route, owner);
 
         let mut slots = BTreeMap::new();
         for (_, card) in select_tool_items(&run.items, 0..run.items.len()) {

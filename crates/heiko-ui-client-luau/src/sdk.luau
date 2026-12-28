@@ -111,8 +111,8 @@ function heiko.ui.row_editor(spec: { [string]: any }): { [string]: any }
 	return declaration("row_editor", spec, editorFields)
 end
 
-function heiko.ui.project_page(spec: { [string]: any }): { [string]: any }
-	return declaration("project_page", spec, pageFields)
+function heiko.ui.owner_page(spec: { [string]: any }): { [string]: any }
+	return declaration("owner_page", spec, pageFields)
 end
 
 function heiko.ui.root(spec: { [string]: any }): { [string]: any }

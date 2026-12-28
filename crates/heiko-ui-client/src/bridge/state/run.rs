@@ -18,7 +18,7 @@ pub enum LaunchStatusView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NewRunLaunchRow {
     pub request: heiko_identity::RequestId,
-    pub project: String,
+    pub owner: String,
     pub headline: String,
     pub model: String,
     pub status: LaunchStatusView,
@@ -40,7 +40,7 @@ pub struct NewRunReadyIssueRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NewRunState {
-    pub project: String,
+    pub owner: String,
     pub revision: String,
     pub headline: &'static str,
     pub launches: Vec<NewRunLaunchRow>,

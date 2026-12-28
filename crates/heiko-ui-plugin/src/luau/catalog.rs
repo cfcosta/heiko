@@ -32,7 +32,7 @@ pub struct Uses {
     /// run's own when it names none.
     #[serde(default)]
     pub model: Option<String>,
-    /// A store of its own in each project (`ctx.store`).
+    /// A store of its own in each workspace (`ctx.store`).
     #[serde(default)]
     pub store: bool,
     /// A full-text BM25 search index of its own (`heiko.search`).
@@ -42,7 +42,7 @@ pub struct Uses {
     #[serde(default)]
     pub transcript: bool,
     /// Its jobs wake chats (`ctx.chats.wake`), and reach its store in
-    /// every project (ADR 0050, gap D).
+    /// every workspace (ADR 0050, gap D).
     #[serde(default)]
     pub chats: bool,
     /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).
@@ -253,7 +253,7 @@ pub struct Hooks {
     /// `pr_draft`: composes a pull request draft, for `heiko.pr-draft`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pr_draft: bool,
-    /// `owner_data`: what it keeps of a project, for its sidebar entry
+    /// `owner_data`: what it keeps of a workspace, for its sidebar entry
     /// and pages there.
     #[serde(default)]
     pub owner_data: bool,
@@ -812,7 +812,7 @@ impl Entry {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppView {
     /// What `app` gave; its `nav` gives the sidebar entry's `detail`,
-    /// and its `inbox` its items in every project's inbox.
+    /// and its `inbox` its items in every workspace's inbox.
     pub value: Value,
     /// What `commands.list` gave of it.
     #[serde(default)]

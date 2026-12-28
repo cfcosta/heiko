@@ -1,4 +1,4 @@
--- Tantivy BM25 full-text search over project issues via `issue_search`.
+-- Tantivy BM25 full-text search over local issues via `issue_search`.
 local heiko = require("heiko")
 local t = heiko.test
 local H = require("test_helpers")

@@ -357,7 +357,7 @@ pub trait ClientSurfaceExt: ClientSurfaceHost {
             .map(|pv| pv.get::<T>().clone())
     }
 
-    /// Reads typed plugin settings for `plugin` (global or project-scoped),
+    /// Reads typed plugin settings for `plugin` (global or owner-scoped),
     /// defaulting when absent or null.
     fn plugin_defaults<T: DeserializeOwned + Default + Clone + 'static>(
         &self,

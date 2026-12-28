@@ -602,7 +602,7 @@ local function dir_prefix(path)
 	return if path == "." then "" else (string.gsub(path, "/$", "") .. "/")
 end
 
-local function install_files_fakes(fakes, files, folders_made, spec, plugin, project)
+local function install_files_fakes(fakes, files, folders_made, spec, plugin, owner)
 	local function file(args)
 		local found = files[args.path]
 		if found == nil then
@@ -788,7 +788,7 @@ function test.run(spec)
 	local defaults = plugin.settings and plugin.settings.default or {}
 	local now = spec.now or "2026-01-05T09:00:00Z"
 	local offset = spec.offset or 0
-	local project = spec.project or "test"
+	local owner = spec.owner or "test"
 
 	local checkout = nil
 	if spec.checkout then
@@ -796,7 +796,7 @@ function test.run(spec)
 		checkout = { id = spec.checkout.id or name, name = name }
 	end
 	local kept, app_kept, stores = spec.store or {}, spec.app_store or {}, spec.stores or {}
-	stores[project] = kept
+	stores[owner] = kept
 	local files, folders_made = spec.files or {}, {}
 	local secrets, notices, infers, woken = spec.secrets or {}, array({}), {}, {}
 	local chats_asked, agents_asked = array({}), array({})
@@ -873,7 +873,7 @@ function test.run(spec)
 		search_prefix = "run-" .. tostring(test._next_search_run)
 	end
 	if uses.search then
-		install_search_fakes(fakes, "search", function() return search_prefix .. ":owner:" .. tostring(spec.project or "default") end)
+		install_search_fakes(fakes, "search", function() return search_prefix .. ":owner:" .. tostring(spec.owner or "default") end)
 		install_search_fakes(fakes, "app_search", function() return search_prefix .. ":app" end)
 	end
 	if uses.network and #uses.network > 0 then
@@ -886,7 +886,7 @@ function test.run(spec)
 		end
 	end
 	if uses.files then
-		install_files_fakes(fakes, files, folders_made, spec, plugin, project)
+		install_files_fakes(fakes, files, folders_made, spec, plugin, owner)
 	end
 	if uses.infer then
 		local answers, next_answer = spec.infer, 1
@@ -974,15 +974,15 @@ function test.run(spec)
 			if args.issue ~= nil and (type(args.issue) ~= "string" or not args.issue:match("^%S") or not args.issue:match("%S$")) then
 				error("expected an issue id", 0)
 			end
-			local req = { project = project, text = args.text, issue = args.issue }
-			table.insert(chats_asked, { kind = "start", project = project, text = args.text, issue = args.issue })
+			local req = { owner = owner, text = args.text, issue = args.issue }
+			table.insert(chats_asked, { kind = "start", owner = owner, text = args.text, issue = args.issue })
 			local handler = spec.chats and spec.chats.start
 			if type(handler) == "function" then
 				local res = handler(req)
-				return if type(res) == "string" then { run = res, project = project } else res
+				return if type(res) == "string" then { run = res, owner = owner } else res
 			end
 			next_chat += 1
-			return { run = "chat_" .. next_chat, project = project }
+			return { run = "chat_" .. next_chat, owner = owner }
 		end
 		fakes.chat_steer = function(args)
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })
@@ -1032,13 +1032,13 @@ function test.run(spec)
 		secrets = secrets, notices = notices, logs = {},
 		data = {
 			run = {
-				id = spec.id or "test", kind = "chat", project = project,
+				id = spec.id or "test", kind = "chat", owner = owner,
 				checkout = checkout, agent = spec.agent, model = spec.model or "test",
 				external = if spec.external == true then true else nil, turn = 1,
 				live = spec.live == true, decide = spec.decide ~= nil,
 			},
 			now = now_of(now, offset),
-			project = { id = project, name = spec.project_name or project },
+			owner = { id = owner, name = spec.owner_name or owner },
 			settings = merge_settings(defaults, spec.settings),
 			models = spec.models or array({}),
 		},
@@ -1095,7 +1095,7 @@ function test.run(spec)
 		local env_run = context.run or run.data.run
 		local env = {
 			run = env_run,
-			project = if not context.app and env_run.project ~= nil then run.data.project else nil,
+			owner = if not context.app and env_run.owner ~= nil then run.data.owner else nil,
 			now = run.data.now, settings = run.data.settings, models = run.data.models,
 			drafts = context.drafts, seen = context.seen,
 		}
@@ -1124,7 +1124,7 @@ function test.run(spec)
 	end
 	local function draw(hook, input)
 		return actor_of("state").draw_with(hook, input, {
-			run = run.data.run, project = run.data.project, now = run.data.now,
+			run = run.data.run, owner = run.data.owner, now = run.data.now,
 			settings = run.data.settings, models = run.data.models,
 		})
 	end
@@ -1181,7 +1181,7 @@ function test.run(spec)
 		of.call = call_id or "call_1"
 		local actor = actor_of("state")
 		local env = {
-			run = of, project = run.data.project, now = run.data.now,
+			run = of, owner = run.data.owner, now = run.data.now,
 			settings = run.data.settings, models = run.data.models,
 		}
 		next_id += 1
@@ -1221,7 +1221,7 @@ function test.run(spec)
 	function run:page(name, params)
 		local page = need((plugin.pages or {})[name], "page " .. name)
 		local given = table.clone(params or {})
-		given.project = project
+		given.owner = owner
 		return call(page, given)
 	end
 	function run:forge(name, input)
@@ -1233,7 +1233,7 @@ function test.run(spec)
 	end
 	function run:app_page_of(name, params)
 		local given = table.clone(params or {})
-		given.project = nil
+		given.owner = nil
 		return call_in({ run = { kind = "app" } }, need((plugin.pages or {})[name], "page " .. name), given)
 	end
 	function run:commands(app)
@@ -1360,7 +1360,7 @@ require("heiko_client_test")(test, app_calls)
 local APP_NO_ARG = {
 	"root", "take_tree_actions", "preview", "reset", "fresh", "answer_pairing",
 	"elements", "route", "events", "take_events", "take_clipboard",
-	"take_open_urls", "take_desktop_actions", "active_project", "assert_layout_clean",
+	"take_open_urls", "take_desktop_actions", "active_owner", "assert_layout_clean",
 }
 local APP_ONE_ARG = {
 	open = { "screen", true }, render_tree = { "node", false },
