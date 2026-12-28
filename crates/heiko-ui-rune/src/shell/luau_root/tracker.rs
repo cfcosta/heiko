@@ -1,7 +1,7 @@
 //! Both tracker screens use the same provider and the same live proposals.
 use heiko_ui_plugin::{
     OwnerId,
-    points::{self, AtProject, IssueBook, ProposedMove},
+    points::{self, AtProject, IssueBook, IssueHead, ProposedMove},
 };
 
 use super::canonical_digest;
@@ -34,4 +34,15 @@ pub(super) fn proposals<'a>(
             offer,
         ))
     })
+}
+
+pub(super) fn linked_runs(
+    issue: &IssueHead,
+) -> impl Iterator<Item = (&heiko_agent::tool::RunId, &'static str)> {
+    let origin = issue.made_in.iter().filter(|id| !issue.runs.contains(id));
+    issue
+        .runs
+        .iter()
+        .map(|id| (id, "working"))
+        .chain(origin.map(|id| (id, "created in")))
 }

@@ -165,6 +165,71 @@ fn acted(runner: &mut RuneScreenRunner) -> Vec<(String, Value)> {
 }
 
 #[test]
+fn an_issue_can_only_link_to_the_owners_own_work() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::view::RunView;
+    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let mut input = book();
+    input["issues"][0]["runs"] = json!(["local", "foreign"]);
+    input["issues"][0]["made_in"] = json!("foreign");
+    let mut state = with_book(DESKTOP.0, input.clone());
+    let mut catalog =
+        make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+    catalog.plugin_data.insert(
+        PLUGIN.into(),
+        PluginValue::from_json(json!({"personal":input})),
+    );
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+    for (id, title, owner) in [
+        ("local", "My work", OwnerId::Personal),
+        ("foreign", "Private peer work", peer),
+    ] {
+        let mut run = RunView::new(RunId(id.into()), title, "coder", "model");
+        run.project = owner;
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 3);
+    }
+    let mut runner = RuneScreenRunner::new(state, DESKTOP);
+    runner.settle();
+    let link = |runner: &RuneScreenRunner| {
+        runner
+            .elements()
+            .into_iter()
+            .find(|el| {
+                !el.exiting
+                    && el.role == "button"
+                    && el.rect[0] >= 244.
+                    && el.label.as_deref() == Some("My work")
+            })
+            .expect("issue run link in detail")
+    };
+    assert!(button_by_label(&runner, "Private peer work").is_none());
+    assert!(button_by_label(&runner, "foreign").is_none());
+    runner.state_mut().navigate_workspace(Route::board());
+    runner.invalidate();
+    runner.settle();
+    assert!(!has_live_text(&runner, "Private peer work"));
+    assert!(runner.elements().into_iter().any(|el| !el.exiting
+        && el.rect[0] >= 244.
+        && el.text.as_deref() == Some("My work")));
+    open(&mut runner, "is-1");
+    runner.click(&link(&runner).key.unwrap()).unwrap();
+    assert_eq!(runner.state().route(), Route::run_id("local"));
+    open(&mut runner, "is-1");
+    let [x, y, w, h] = link(&runner).rect;
+    let mut updated =
+        make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+    updated.plugin_data.insert(
+        PLUGIN.into(),
+        PluginValue::from_json(json!({"personal":book()})),
+    );
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Catalog(Box::new(updated)), 4);
+    runner.click_xy(x + w / 2., y + h / 2.);
+    assert_eq!(runner.state().route(), Route::issue("is-1"));
+}
+
+#[test]
 fn a_proposal_click_belongs_to_the_offer_drawn() {
     for route in [Route::board(), Route::issue("is-1")] {
         let mut before = book();

@@ -226,7 +226,7 @@ local function render(
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
-				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", run = run.id }), "issue-run-" .. run.id),
+				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", project = detail.project, issue = detail.issue, run = run.id }), "issue-run-" .. run.id),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then

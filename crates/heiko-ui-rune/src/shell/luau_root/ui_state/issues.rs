@@ -34,7 +34,7 @@ use super::{
         canonical_digest as digest,
         display_capped as display,
         plugin_helpers::local_ui_get_raw,
-        tracker::{proposals, tracker},
+        tracker::{linked_runs, proposals, tracker},
     },
     insert_view,
 };
@@ -114,6 +114,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 .synced
                 .runs
                 .iter()
+                .filter(|run| workspace.run_in_active_project(run))
                 .map(|run| {
                     let id = run.id.0.to_string();
                     let title = label_or(&run.title, &id, 180);
@@ -319,19 +320,15 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 .find(|(id, _, _)| id == column)
                 .map(|(_, title, _)| title.as_str())
                 .unwrap_or(issue.column.as_str());
-            let (run_title, run_status) = match issue.runs.last() {
-                Some(last_run) => {
-                    let rid = last_run.0.as_ref();
-                    match ws_runs.get(rid) {
-                        Some((r_title, r_status)) => (
-                            Some(r_title.clone()),
-                            Some((*r_status).to_owned()),
-                        ),
-                        None => (Some(display(rid, 180)), None),
-                    }
-                }
-                None => (None, None),
-            };
+            let mut linked = issue
+                .runs
+                .iter()
+                .filter_map(|id| ws_runs.get(id.0.as_ref()));
+            let run_count = linked.clone().count();
+            let latest = linked.next_back();
+            let (run_title, run_status) = latest
+                .map(|(title, status)| (title.clone(), (*status).to_owned()))
+                .unzip();
             let blocked_by = issue
                 .waits_on
                 .first()
@@ -355,7 +352,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 column: column.to_owned(),
                 column_title: column_title.to_owned(),
                 priority: display(&issue.priority, 32),
-                runs: issue.runs.len(),
+                runs: run_count,
                 run_title,
                 run_status,
                 blocked_by,
@@ -484,39 +481,20 @@ fn capture_issue_detail(
         String::new()
     };
 
-    let mut run_ids = Vec::new();
-    let mut runs = Vec::new();
-    if let Some(issue) = found_issue {
-        let mut raw_runs: Vec<(String, &'static str)> = issue
-            .runs
-            .iter()
-            .map(|rid| (rid.0.to_string(), "working"))
-            .collect();
-        if let Some(made_in) = &issue.made_in {
-            let id_str = made_in.0.to_string();
-            if !raw_runs.iter().any(|(r, _)| r == &id_str) {
-                raw_runs.push((id_str, "created in"));
-            }
-        }
-        state.with_workspace(|ws| {
-            for (rid, kind) in raw_runs {
-                let run_title = ws
-                    .synced
-                    .runs
-                    .iter()
-                    .find(|r| r.id.0.as_ref() == rid)
-                    .map(|r| display(&r.title, 180))
-                    .unwrap_or_else(|| rid.clone());
-                run_ids.push(rid.clone());
-                runs.push(IssueRunLink {
-                    id: rid,
-                    title: run_title,
+    let runs: Vec<_> = state.with_workspace(|ws| {
+        found_issue
+            .into_iter()
+            .flat_map(linked_runs)
+            .filter_map(|(id, kind)| {
+                let run = ws.owned_run(id)?;
+                Some(IssueRunLink {
+                    id: id.0.to_string(),
+                    title: label_or(&run.title, &id.0, 180),
                     kind,
-                });
-            }
-        });
-    }
-
+                })
+            })
+            .collect()
+    });
     fn map_deps(
         deps: &[heiko_ui_plugin::points::IssueRef],
     ) -> (Vec<&str>, Vec<IssueDepLink>) {
@@ -580,7 +558,7 @@ fn capture_issue_detail(
         can_edit,
         &waits_ids,
         &blocks_ids,
-        &run_ids,
+        &runs,
     ));
 
     IssueDetailState {

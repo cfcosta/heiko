@@ -17,7 +17,7 @@ use super::super::{
     canonical_digest as digest,
     display_capped as display,
     plugin_helpers::{local_ui_get, local_ui_set, plugin_input_text},
-    tracker::{proposals, tracker},
+    tracker::{linked_runs, proposals, tracker},
 };
 use crate::{
     RuneShellState,
@@ -71,9 +71,18 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssueDetailStartRun { project, issue } => {
             apply_detail_start_run(state, &project, &issue);
         }
-        IssuesDispatchEvent::IssueDetailOpenRun { run } => {
-            if !run.is_empty() {
-                state.apply(crate::ShellAction::Navigate(Route::run_id(run)));
+        IssuesDispatchEvent::IssueDetailOpenRun {
+            project,
+            issue,
+            run,
+        } => {
+            if let Some((_, _, head)) =
+                resolve_live_issue(state, &project, &issue)
+                && let Some((id, _)) =
+                    linked_runs(&head).find(|(id, _)| id.0.as_ref() == run)
+                && state.with_workspace(|ws| ws.owned_run(id).is_some())
+            {
+                state.navigate_workspace(Route::Run(id.clone()));
             }
         }
         IssuesDispatchEvent::IssueDetailOpenEdit { project, issue } => {

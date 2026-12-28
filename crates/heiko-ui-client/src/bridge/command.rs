@@ -200,6 +200,8 @@ pub enum IssuesCommand {
         issue: String,
     },
     IssueDetailOpenRun {
+        project: String,
+        issue: String,
         run: String,
     },
     IssueDetailOpenEdit {
