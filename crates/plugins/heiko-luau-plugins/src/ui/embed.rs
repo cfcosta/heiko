@@ -3,6 +3,7 @@
 use heiko_ui_client::plan::ButtonVariant;
 use heiko_ui_plugin::{
     Link,
+    Scope,
     points::AtCard,
     tree::{Node, PieceSource, Tone},
 };
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{
     actions::SUBMIT,
-    pages::{page_link, small},
+    pages::{PageParams, small},
 };
 
 /// What the actions of a Luau plugin's tree start with, once it sits in
@@ -36,60 +37,39 @@ pub const PAGE_PARAM: &str = "page";
 /// The page parameter naming the project a plugin's page shows, by its id.
 pub const PROJECT_PARAM: &str = "project";
 
-fn qualify_own_link(
-    mut to: Link,
-    plugin: &str,
-    default_project: Option<&str>,
-) -> Link {
-    if to.plugin.is_some() {
-        return to;
+pub(super) fn prefix(scope: Scope) -> &'static str {
+    match scope {
+        Scope::App => LUAU_APP,
+        Scope::Owner(_) => LUAU_PROJECT,
     }
-    let owner = to.params.remove(PROJECT_PARAM);
-    page_link(
-        plugin,
-        &to.page,
-        default_project.or(owner.as_deref()),
-        to.params,
-    )
 }
 
 pub fn embed(piece: &Value, plugin: &str) -> Node {
-    embed_with(piece, plugin, LUAU, None)
+    lower(piece, plugin, None)
 }
 
-pub fn embed_app(piece: &Value, plugin: &str) -> Node {
-    embed_with(piece, plugin, LUAU_APP, None)
+pub fn embed_page(piece: &Value, plugin: &str, scope: Scope) -> Node {
+    lower(piece, plugin, Some(scope))
 }
 
-pub fn embed_project(piece: &Value, plugin: &str, project: &str) -> Node {
-    embed_with(piece, plugin, LUAU_PROJECT, Some(project))
-}
-
-fn embed_with(
-    piece: &Value,
-    plugin: &str,
-    mark: &str,
-    project: Option<&str>,
-) -> Node {
-    let map = |to| Some(qualify_own_link(to, plugin, project));
+fn lower(piece: &Value, plugin: &str, page: Option<Scope>) -> Node {
+    let map = |to: Link| {
+        if to.plugin.is_some() {
+            return Some(to);
+        }
+        let scope = match (page, to.params.get(PROJECT_PARAM)) {
+            (Some(Scope::Owner(owner)), _) => Scope::Owner(owner),
+            (_, Some(raw)) => Scope::Owner(raw.parse().ok()?),
+            _ => Scope::App,
+        };
+        Some(PageParams::from(to.params).link(plugin, &to.page, scope))
+    };
     Node::lower(
         piece,
         Some(&PieceSource {
             plugin,
-            action_prefix: mark,
+            action_prefix: page.map_or(LUAU, prefix),
             map_link: Some(&map),
-            submit_action: Some(SUBMIT),
-        }),
-    )
-}
-
-pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
-    Node::lower(
-        piece,
-        Some(&PieceSource {
-            plugin,
-            action_prefix: mark,
-            map_link: None,
             submit_action: Some(SUBMIT),
         }),
     )

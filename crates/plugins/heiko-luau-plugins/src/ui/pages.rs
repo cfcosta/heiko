@@ -15,7 +15,7 @@ use serde_json::json;
 use super::{
     LuauPluginsUi,
     PAGE,
-    embed::{LUAU_APP, PAGE_PARAM, PROJECT_PARAM, embed_as},
+    embed::{PAGE_PARAM, PROJECT_PARAM, embed_page},
 };
 use crate::Fetch;
 
@@ -41,6 +41,17 @@ impl From<BTreeMap<String, String>> for PageParams {
 }
 
 impl PageParams {
+    pub(super) fn link(
+        mut self,
+        plugin: &str,
+        page: &str,
+        scope: Scope,
+    ) -> Link {
+        let mut link = page_link(plugin, page, scope);
+        link.params.append(&mut self.0);
+        link
+    }
+
     pub fn get(&self, key: &str) -> Option<&str> {
         self.0.get(key).map(String::as_str)
     }
@@ -59,7 +70,9 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     let Some(page) = view.params.get(PAGE_PARAM) else {
         return app
             .and_then(|app| app.page.as_ref())
-            .map_or_else(Node::empty, |tree| embed_as(tree, entry, LUAU_APP));
+            .map_or_else(Node::empty, |tree| {
+                embed_page(tree, entry, Scope::App)
+            });
     };
     let (scope, kept) = match view.params.get(PROJECT_PARAM) {
         Some(raw) => {
@@ -122,32 +135,13 @@ pub fn entry_link(entry: &str) -> Link {
     Link::page(PAGE).param(ENTRY, entry)
 }
 
-/// The link to `plugin`'s page `page` of the app (ADR 0050, gap L).
-pub fn app_page_link(plugin: &str, page: &str) -> Link {
-    page_link(plugin, page, None, BTreeMap::new())
-}
-
-/// The link to `plugin`'s page `page` of the project with the id
-/// `project`.
-pub fn project_page_link(plugin: &str, page: &str, project: &str) -> Link {
-    page_link(plugin, page, Some(project), BTreeMap::new())
-}
-
-/// Routing is fixed by the contribution. Only page-local data comes
-/// from its parameter bag.
-pub(super) fn page_link(
-    plugin: &str,
-    page: &str,
-    owner: Option<&str>,
-    params: BTreeMap<String, String>,
-) -> Link {
-    let mut params = PageParams::from(params);
-    let mut link = entry_link(plugin).param(PAGE_PARAM, page);
-    if let Some(owner) = owner {
-        link = link.param(PROJECT_PARAM, owner);
+/// The host supplies the address. A package can only add page-local fields.
+pub fn page_link(plugin: &str, page: &str, scope: Scope) -> Link {
+    let link = entry_link(plugin).param(PAGE_PARAM, page);
+    match scope {
+        Scope::App => link,
+        Scope::Owner(owner) => link.param(PROJECT_PARAM, owner.to_string()),
     }
-    link.params.append(&mut params.0);
-    link
 }
 
 /// Small print in mono.

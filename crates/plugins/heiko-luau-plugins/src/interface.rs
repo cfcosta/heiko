@@ -7,7 +7,7 @@ use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Declaration;
+use crate::{Declaration, Scope, ui::PageParams};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -35,8 +35,8 @@ pub enum InterfaceAction {
     Cancel,
     Open {
         page: String,
-        project: Option<String>,
-        params: BTreeMap<String, String>,
+        scope: Scope,
+        params: PageParams,
     },
 }
 
@@ -118,27 +118,43 @@ impl InterfaceAction {
             }
             "open_run" => Self::OpenRun(RunId(required("run")?.into())),
             "cancel" => Self::Cancel,
-            "open" => Self::Open {
-                page: required("page")?,
-                project: args["project"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                params: args["params"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(name, value)| {
-                        (
-                            name.clone(),
-                            match value {
-                                Value::String(s) => s.clone(),
-                                other => other.to_string(),
-                            },
-                        )
-                    })
-                    .collect(),
-            },
+            "open" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Open {
+                    page: String,
+                    #[serde(default)]
+                    project: Option<heiko_ui_plugin::OwnerId>,
+                    #[serde(default)]
+                    params: BTreeMap<String, Value>,
+                }
+                let Open {
+                    page,
+                    project,
+                    params,
+                } = serde_json::from_value(args.clone())
+                    .map_err(|e| format!("Invalid page address: {e}"))?;
+                if page.trim().is_empty() {
+                    return Err("Missing page name".into());
+                }
+                Self::Open {
+                    page,
+                    scope: project.map_or(Scope::App, Scope::Owner),
+                    params: params
+                        .into_iter()
+                        .map(|(name, value)| {
+                            (
+                                name,
+                                match value {
+                                    Value::String(s) => s,
+                                    other => other.to_string(),
+                                },
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                        .into(),
+                }
+            }
             _ => {
                 return Err(format!(
                     "`heiko.{action}` is not one of heiko's actions"

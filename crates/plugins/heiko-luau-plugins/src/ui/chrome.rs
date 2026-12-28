@@ -4,6 +4,8 @@ use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     NavEntry,
+    OwnerId,
+    Scope,
     points::{
         ComposerHint,
         InboxAction,
@@ -20,8 +22,8 @@ use heiko_ui_plugin::{
 use serde_json::Value;
 
 use super::{
-    embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as, embed_project},
-    pages::{app_page_link, entry_link, project_page_link},
+    embed::{LUAU_PROJECT, embed_page, prefix},
+    pages::{PageParams, entry_link, page_link},
 };
 use crate::{EntryState, Overview, PluginOrigin};
 
@@ -55,7 +57,7 @@ pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
                 Some("before_repositories") => SetupAt::BeforeRepositories,
                 _ => SetupAt::AfterRepositories,
             };
-            let body = embed_as(&setup["body"], plugin, LUAU_APP);
+            let body = embed_page(&setup["body"], plugin, Scope::App);
             Some(SetupView {
                 step: crate::interned(&format!("{plugin}/{}", text("step"))),
                 at,
@@ -88,7 +90,8 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
                 return None;
             };
             let models = app.models.as_ref()?;
-            (!models.is_null()).then(|| embed_as(models, &entry.name, LUAU_APP))
+            (!models.is_null())
+                .then(|| embed_page(models, &entry.name, Scope::App))
         })
         .collect();
     (!sections.is_empty()).then(|| Node::stack(sections))
@@ -101,7 +104,7 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
 pub(super) fn project_nav_entries<'a>(
     overview: &'a Overview,
     kept: Option<&'a crate::ProjectValues>,
-    project: &'a str,
+    owner: OwnerId,
 ) -> impl Iterator<Item = NavEntry> + 'a {
     overview.plugins.iter().filter_map(move |entry| {
         let EntryState::Active { declaration, .. } = &entry.state else {
@@ -115,7 +118,7 @@ pub(super) fn project_nav_entries<'a>(
         let mut item = NavEntry::new(
             nav.label.clone(),
             icon,
-            project_page_link(&entry.name, &nav.page, project),
+            page_link(&entry.name, &nav.page, Scope::Owner(owner)),
         );
         item.detail = said
             .and_then(|nav| nav["detail"].as_str())
@@ -160,7 +163,7 @@ pub(super) fn composer_hint(
 pub(super) fn inbox_items(
     overview: &Overview,
     kept: Option<&crate::ProjectValues>,
-    project: &str,
+    owner: OwnerId,
 ) -> Vec<InboxItem> {
     let mut notices = Vec::new();
     for entry in &overview.plugins {
@@ -169,7 +172,9 @@ pub(super) fn inbox_items(
         };
         let local = kept.and_then(|kept| kept.0.get(&entry.name));
         let global = app.as_ref().map(|app| &app.value);
-        for (scope, value) in [(Some(project), local), (None, global)] {
+        for (scope, value) in
+            [(Scope::Owner(owner), local), (Scope::App, global)]
+        {
             if let Some(items) = value.and_then(|v| v["inbox"].as_array()) {
                 notices.extend(
                     items.iter().filter_map(|item| {
@@ -184,11 +189,11 @@ pub(super) fn inbox_items(
 
 fn contributed_link(
     plugin: &str,
-    owner: Option<&str>,
+    scope: Scope,
     target: &Value,
 ) -> Option<heiko_ui_plugin::Link> {
     let page = target["page"].as_str()?;
-    let params = target["params"]
+    let params: std::collections::BTreeMap<_, _> = target["params"]
         .as_object()
         .into_iter()
         .flatten()
@@ -196,14 +201,10 @@ fn contributed_link(
             Some((key.clone(), value.as_str()?.to_owned()))
         })
         .collect();
-    Some(super::pages::page_link(plugin, page, owner, params))
+    Some(PageParams::from(params).link(plugin, page, scope))
 }
 
-fn inbox_item(
-    plugin: &str,
-    item: &Value,
-    project: Option<&str>,
-) -> Option<InboxItem> {
+fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let some = |value: &Value| {
         value
@@ -211,10 +212,7 @@ fn inbox_item(
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let mark = match project {
-        Some(_) => LUAU_PROJECT,
-        None => LUAU_APP,
-    };
+    let mark = prefix(scope);
     let id = some(&item["id"])?;
     let title = some(&item["title"])?;
     let drawn_with = match (item["status"].as_str(), item["icon"].as_str()) {
@@ -241,15 +239,15 @@ fn inbox_item(
     let open = item["open"].as_object().and_then(|open| {
         Some(InboxOpen {
             label: open.get("label")?.as_str()?.to_owned(),
-            link: contributed_link(plugin, project, &item["open"])?,
+            link: contributed_link(plugin, scope, &item["open"])?,
         })
     });
     Some(InboxItem {
         // The bridge is one provider for every package. Package names
         // are single path components, while the final id is opaque.
-        id: match project {
-            Some(_) => format!("owner/{plugin}/{id}"),
-            None => format!("app/{plugin}/{id}"),
+        id: match scope {
+            Scope::Owner(_) => format!("owner/{plugin}/{id}"),
+            Scope::App => format!("app/{plugin}/{id}"),
         },
         mark: drawn_with,
         title,
@@ -257,10 +255,9 @@ fn inbox_item(
         at: item["at"].as_i64(),
         run: some(&item["run"]).map(|run| RunId(run.into())),
         issue: some(&item["issue"]),
-        detail: match (&item["detail"], project) {
-            (Value::Null, _) => Node::empty(),
-            (detail, Some(project)) => embed_project(detail, plugin, project),
-            (detail, None) => embed_app(detail, plugin),
+        detail: match &item["detail"] {
+            Value::Null => Node::empty(),
+            detail => embed_page(detail, plugin, scope),
         },
         prompt: text(&item["prompt"]),
         actions,
@@ -280,7 +277,7 @@ fn inbox_item(
 pub(super) fn issue_book(
     overview: &Overview,
     kept: Option<&crate::ProjectValues>,
-    project: &str,
+    owner: OwnerId,
 ) -> Option<IssueBook> {
     overview.plugins.iter().find_map(|entry| {
         let EntryState::Active { .. } = &entry.state else {
@@ -318,7 +315,11 @@ pub(super) fn issue_book(
             .filter_map(|view| {
                 Some(IssueView {
                     label: view["label"].as_str()?.to_owned(),
-                    link: contributed_link(&entry.name, Some(project), view)?,
+                    link: contributed_link(
+                        &entry.name,
+                        Scope::Owner(owner),
+                        view,
+                    )?,
                 })
             })
             .collect();
@@ -356,8 +357,9 @@ pub(super) fn app_waiting(
 /// (`{ name?, state, tone? }`, ADR 0071).
 pub(super) fn app_run_status<'a>(
     overview: &'a Overview,
-    project: &'a str,
+    owner: OwnerId,
 ) -> impl Iterator<Item = heiko_ui_plugin::PluginStatus> + 'a {
+    let key = owner.to_string();
     overview.plugins.iter().filter_map(move |entry| {
         let EntryState::Active { app: Some(app), .. } = &entry.state else {
             return None;
@@ -365,7 +367,7 @@ pub(super) fn app_run_status<'a>(
         let status = app
             .value
             .get("run_status")?
-            .get(project)
+            .get(&key)
             .filter(|v| !v.is_null())?;
         let state = status.get("state")?.as_str()?.to_owned();
         let name = status
@@ -396,7 +398,7 @@ pub(super) fn nav_entries(
         let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
         // Its page of the app, when it names one; else its card's.
         let to = match &nav.page {
-            Some(page) => app_page_link(&entry.name, page),
+            Some(page) => page_link(&entry.name, page, Scope::App),
             None => entry_link(&entry.name),
         };
         let mut item = NavEntry::new(nav.label.clone(), icon, to);

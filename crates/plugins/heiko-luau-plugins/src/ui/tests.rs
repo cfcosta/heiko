@@ -3,7 +3,9 @@ use heiko_ui_plugin::{
     CardMark,
     Fold,
     NavEntry,
+    OwnerId,
     RunInfo,
+    Scope,
     points::{
         ComposerHint,
         InboxAction,
@@ -477,7 +479,8 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
         ]
         .into(),
     );
-    let items: Vec<InboxItem> = inbox_items(&overview, Some(&kept), "work");
+    let items: Vec<InboxItem> =
+        inbox_items(&overview, Some(&kept), OwnerId::Personal);
     assert_eq!(
         items,
         [
@@ -509,7 +512,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
                 ],
                 open: Some(InboxOpen {
                     label: "All rules".into(),
-                    link: project_page_link("todo", "rules", "work")
+                    link: page_link("todo", "rules", OwnerId::Personal.into())
                         .param("rule", "R6"),
                 }),
             },
@@ -528,7 +531,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             },
         ]
     );
-    assert_eq!(inbox_items(&overview, None, "work").len(), 0);
+    assert_eq!(inbox_items(&overview, None, OwnerId::Personal).len(), 0);
 }
 
 /// What an active plugin keeps of the app as `inbox` is not one
@@ -592,11 +595,14 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         }],
         open: Some(InboxOpen {
             label: "All skills".into(),
-            link: app_page_link("skills", "list").param("dir", "notes"),
+            link: page_link("skills", "list", Scope::App).param("dir", "notes"),
         }),
     };
     // With nothing kept of the project, and in each project alike.
-    for project in ["work", "home"] {
+    for project in [
+        OwnerId::Personal,
+        heiko_ui_plugin::agents::AgentId::allocate().scope(),
+    ] {
         let items: Vec<InboxItem> = inbox_items(&overview, None, project);
         assert_eq!(items, std::slice::from_ref(&of_the_app), "in {project}");
     }
@@ -608,7 +614,8 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         )]
         .into(),
     );
-    let items: Vec<InboxItem> = inbox_items(&overview, Some(&kept), "work");
+    let items: Vec<InboxItem> =
+        inbox_items(&overview, Some(&kept), OwnerId::Personal);
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].id, "owner/skills/not-skills");
     assert_eq!(items[0].title, "Here");
@@ -629,7 +636,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         .into(),
     );
     let ids: std::collections::HashSet<_> =
-        inbox_items(&overview, Some(&kept), "work")
+        inbox_items(&overview, Some(&kept), OwnerId::Personal)
             .into_iter()
             .map(|item| item.id)
             .collect();
@@ -715,7 +722,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         ]
         .into(),
     );
-    let book = issue_book(&overview, Some(&kept), "work").unwrap();
+    let book = issue_book(&overview, Some(&kept), OwnerId::Personal).unwrap();
     let answer = |label: &str, action: &str| MoveAnswer {
         label: label.into(),
         action: format!("luau-project/tracker/{action}"),
@@ -779,12 +786,20 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             views: vec![
                 IssueView {
                     label: "Graph".into(),
-                    link: project_page_link("tracker", "graph", "work")
-                        .param("depth", "2"),
+                    link: page_link(
+                        "tracker",
+                        "graph",
+                        OwnerId::Personal.into()
+                    )
+                    .param("depth", "2"),
                 },
                 IssueView {
                     label: "Beads".into(),
-                    link: project_page_link("tracker", "beads", "work"),
+                    link: page_link(
+                        "tracker",
+                        "beads",
+                        OwnerId::Personal.into()
+                    ),
                 },
             ],
             save: Some("luau-project/tracker/save_issue".into()),
@@ -796,11 +811,11 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
     assert_eq!(book.moves_of("is-1").count(), 1);
     assert!(book.issue("is-2").is_some());
     // Nothing kept, or a plugin with no `issues` table alone.
-    assert_eq!(issue_book(&overview, None, "work"), None);
+    assert_eq!(issue_book(&overview, None, OwnerId::Personal), None);
     let none = crate::ProjectValues(
         [("notes".to_owned(), json!({ "home": { "rows": [] } }))].into(),
     );
-    assert_eq!(issue_book(&overview, Some(&none), "work"), None);
+    assert_eq!(issue_book(&overview, Some(&none), OwnerId::Personal), None);
 }
 
 /// The composer's suggestion is the first active plugin's `composer`
@@ -1121,24 +1136,40 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
             })
             .unwrap_or_else(|| panic!("not a link: {embedded:?}"))
     };
+    let broken = embed(
+        &link(json!({"project":"ghost"}), Value::Null),
+        "rules-plugin",
+    );
+    assert!(broken.plan_parts().unwrap().1.is_empty());
+    let other = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let bound = embed_page(
+        &link(json!({"project":other}), Value::Null),
+        "rules-plugin",
+        OwnerId::Personal.into(),
+    );
+    let (_, bindings, _) = bound.plan_parts().unwrap();
+    assert!(
+        matches!(bindings.values().next(),Some(heiko_ui_plugin::tree::Act::Navigate(link))
+        if *link == page_link("rules-plugin","rules",OwnerId::Personal.into()))
+    );
     let opened = to(link(
-        json!({ "project": "p-docbert", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
+        json!({ "project": "personal", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
         Value::Null,
     ));
     assert_eq!(
         opened,
-        project_page_link("rules-plugin", "rules", "p-docbert")
+        page_link("rules-plugin", "rules", OwnerId::Personal.into())
             .param("rule", "R2")
     );
     // One that names no project opens its page of the app (ADR 0050,
     // gap L).
     assert_eq!(
         to(link(json!({ "note": "a" }), Value::Null)),
-        app_page_link("rules-plugin", "rules").param("note", "a")
+        page_link("rules-plugin", "rules", Scope::App).param("note", "a")
     );
     assert_eq!(
         to(link(
-            json!({ "project": "p-docbert" }),
+            json!({ "project": "personal" }),
             json!("heiko-decide")
         ))
         .plugin,
@@ -1195,7 +1226,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
         ..Overview::default()
     };
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
-    assert_eq!(nav[0].to, app_page_link("heiko-memory", "notes"));
+    assert_eq!(nav[0].to, page_link("heiko-memory", "notes", Scope::App));
 
     let step = setup_step(&overview, 0).unwrap();
     assert_eq!(step.body, Node::text("none picked"));
@@ -1218,10 +1249,10 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
             })
             .unwrap_or_default()
     };
-    let embedded_graph = embed_app(&graph, "heiko-memory");
+    let embedded_graph = embed_page(&graph, "heiko-memory", Scope::App);
     assert_eq!(
         opens(&embedded_graph),
-        [app_page_link("heiko-memory", "notes").param("note", "b")]
+        [page_link("heiko-memory", "notes", Scope::App).param("note", "b")]
     );
 }
 
@@ -1575,7 +1606,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                             }]
                         },
                         "run_status": {
-                            "p-triage": { "name": "agents", "state": "waiting", "tone": "good" }
+                            "personal": { "name": "agents", "state": "waiting", "tone": "good" }
                         }
                     }),
                     ..crate::AppView::default()
@@ -1599,9 +1630,16 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     );
 
     // The repository's name is no key.
-    assert_eq!(chrome::app_run_status(&overview, "triage").count(), 0);
+    assert_eq!(
+        chrome::app_run_status(
+            &overview,
+            heiko_ui_plugin::agents::AgentId::allocate().scope()
+        )
+        .count(),
+        0
+    );
     let statuses: Vec<_> =
-        chrome::app_run_status(&overview, "p-triage").collect();
+        chrome::app_run_status(&overview, OwnerId::Personal).collect();
     assert_eq!(statuses.len(), 1);
     assert_eq!(statuses[0].name, "agents");
     assert_eq!(statuses[0].state, "waiting");
@@ -1631,9 +1669,19 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
         &handle,
     ));
     assert!(matches!(asked.borrow_mut().pop(), Some(Request::Note(_))));
+    for invalid in [
+        json!({"page":"board","project":"ghost"}),
+        json!({"page":"board","repo":"docbert"}),
+        json!({"page":"board","project":42}),
+        json!({"page":"board","project":""}),
+        json!({"page":"  "}),
+    ] {
+        assert!(kernel_action("heiko.open", &invalid, None, caps, &handle));
+        assert!(matches!(asked.borrow_mut().pop(), Some(Request::Note(_))));
+    }
     assert!(kernel_action(
         "heiko.open",
-        &json!({ "page": "board", "project": "p-1", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "id": 7 } }),
+        &json!({ "page": "board", "project": "personal", "params": { "entry":"another", "page":"other", "scope":"personal", "project":"personal", "id": 7 } }),
         None,
         caps,
         &handle
@@ -1641,7 +1689,7 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     // The old `repo` names no project: the page of the app.
     assert!(kernel_action(
         "heiko.open",
-        &json!({ "page": "board", "repo": "docbert" }),
+        &json!({ "page": "board" }),
         None,
         caps,
         &handle
@@ -1650,11 +1698,13 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
         asked.borrow().as_slice(),
         [
             Request::Navigate(
-                project_page_link("todo", "board", "p-1")
+                page_link("todo", "board", OwnerId::Personal.into())
                     .param("id", "7")
                     .from(NAME)
             ),
-            Request::Navigate(app_page_link("todo", "board").from(NAME)),
+            Request::Navigate(
+                page_link("todo", "board", Scope::App).from(NAME)
+            ),
         ]
     );
 }

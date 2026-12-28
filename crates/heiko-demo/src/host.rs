@@ -496,10 +496,7 @@ fn luau_page(
             if tree.is_null() {
                 return None;
             }
-            match project.as_deref() {
-                Some(repo) => ui::embed_project(tree, &luau, repo),
-                None => ui::embed_app(tree, &luau),
-            }
+            ui::embed_page(tree, &luau, scope)
         }
         Fetch::Page {
             plugin: luau,
@@ -512,7 +509,7 @@ fn luau_page(
             if tree.is_null() {
                 return None;
             }
-            ui::embed_project(tree, &luau, repo)
+            ui::embed_page(tree, &luau, owner.into())
         }
         Fetch::Page {
             plugin: luau,
@@ -521,7 +518,11 @@ fn luau_page(
             ..
         } if luau == names::OUTPUTS => {
             let page = crate::luau_fixture(&luau, "page");
-            ui::embed_project(&page["page"], &luau, "personal")
+            ui::embed_page(
+                &page["page"],
+                &luau,
+                heiko_ui_plugin::OwnerId::Personal.into(),
+            )
         }
         Fetch::Settings {
             plugin: luau,

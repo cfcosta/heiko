@@ -56,9 +56,9 @@ use chrome::{
 pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
-pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
+pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_page};
 use pages::page;
-pub use pages::{PageParams, app_page_link, entry_link, project_page_link};
+pub use pages::{PageParams, entry_link, page_link};
 use run::{
     declared,
     drawn,
@@ -205,15 +205,9 @@ impl UiPlugin for LuauPluginsUi {
                 // alone: which issue a page shows, say.
                 let mut args = args.clone();
                 if let Value::Object(fields) = &mut args {
-                    let params: serde_json::Map<String, Value> = view
-                        .params
-                        .iter()
-                        .filter(|(name, _)| {
-                            *name != PAGE_PARAM && *name != PROJECT_PARAM
-                        })
-                        .map(|(name, value)| (name.clone(), json!(value)))
-                        .collect();
-                    fields.entry("params").or_insert(Value::Object(params));
+                    fields.entry("params").or_insert_with(|| {
+                        json!(PageParams::from(view.params.clone()))
+                    });
                 }
                 view.handle.act_for_action(Act::PageAction {
                     plugin: plugin.to_owned(),
@@ -462,8 +456,7 @@ impl UiPlugin for LuauPluginsUi {
             })
             // What each plugin puts in the project's inbox (ADR 0075).
             .contribute_many(points::INBOX, |at: &AtProject, view| {
-                let project = &at.project.to_string();
-                inbox_items(view.data, view.owner_data(at.project), project)
+                inbox_items(view.data, view.owner_data(at.project), at.project)
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
@@ -473,8 +466,7 @@ impl UiPlugin for LuauPluginsUi {
             // The project's issues, from the plugin that keeps them (ADR
             // 0075).
             .contribute(points::ISSUES, |at: &AtProject, view| {
-                let project = &at.project.to_string();
-                issue_book(view.data, view.owner_data(at.project), project)
+                issue_book(view.data, view.owner_data(at.project), at.project)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
@@ -482,16 +474,14 @@ impl UiPlugin for LuauPluginsUi {
             // App-backed run status badges (`app.run_status[project]`,
             // ADR 0071).
             .contribute_many(points::STATUS, |at: &AtRun, view| {
-                chrome::app_run_status(view.data, &at.run.project.to_string())
-                    .collect()
+                chrome::app_run_status(view.data, at.run.project).collect()
             })
             // Under each project, the plugins' entries for it.
             .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = &at.project.to_string();
                 project_nav_entries(
                     view.data,
                     view.owner_data(at.project),
-                    project,
+                    at.project,
                 )
                 .collect()
             })

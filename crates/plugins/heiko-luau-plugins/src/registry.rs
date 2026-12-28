@@ -1213,14 +1213,7 @@ impl Registry {
             .await;
         match outcome.error {
             Some(error) => failed(error),
-            None => match project {
-                Some(project) => crate::ui::embed_project(
-                    &outcome.value,
-                    plugin,
-                    &project.to_string(),
-                ),
-                None => crate::ui::embed_app(&outcome.value, plugin),
-            },
+            None => crate::ui::embed_page(&outcome.value, plugin, scope),
         }
     }
 

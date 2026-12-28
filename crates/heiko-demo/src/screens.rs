@@ -15,7 +15,7 @@ use heiko_ai::message::{
     UserMessage,
 };
 use heiko_luau_plugins::names as luau_names;
-use heiko_ui_plugin::{PluginValue, UiEvent};
+use heiko_ui_plugin::{OwnerId, PluginValue, Scope, UiEvent};
 use heiko_ui_state::{
     pairing::PairStep,
     route::{IssuesView, Route},
@@ -157,15 +157,19 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("new", open_new_run),
     ("new-run", open_new_run),
     // Memory & Constitution & Suggestions & MCP & Skills
-    ("memory", |ws, _| memory_at(ws, Some("personal"), "notes")),
-    ("memory-you", |ws, _| memory_at(ws, None, "notes")),
+    ("memory", |ws, _| {
+        luau_page(ws, luau_names::MEMORY, "notes", OwnerId::Personal.into())
+    }),
+    ("memory-you", |ws, _| {
+        luau_page(ws, luau_names::MEMORY, "notes", Scope::App)
+    }),
     ("memory-note", |ws, _| {
         navigate_luau_link(
             ws,
-            heiko_luau_plugins::ui::project_page_link(
+            heiko_luau_plugins::ui::page_link(
                 luau_names::MEMORY,
                 "notes",
-                "personal",
+                OwnerId::Personal.into(),
             )
             .param("note", "0"),
         );
@@ -180,14 +184,18 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     ("memory-import-banner", |ws, _| {
-        memory_at(
-            ws,
-            Some("agent-0199b283-f06a-722b-8c75-476700ee1001"),
-            "notes",
-        )
+        let owner: OwnerId = "agent-0199b283-f06a-722b-8c75-476700ee1001"
+            .parse()
+            .unwrap();
+        luau_page(ws, luau_names::MEMORY, "notes", owner.into())
     }),
     ("suggestions", |ws, _| {
-        luau_project_page(ws, luau_names::SUGGESTIONS, "suggested", "personal")
+        luau_page(
+            ws,
+            luau_names::SUGGESTIONS,
+            "suggested",
+            OwnerId::Personal.into(),
+        )
     }),
     ("mcp", |ws, _| {
         nav(
@@ -217,7 +225,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
     ("outputs-saved", |ws, _| outputs_at(ws, "saved")),
     ("outputs-page", |ws, _| {
-        luau_project_page(ws, luau_names::OUTPUTS, "outputs", "personal")
+        luau_page(ws, luau_names::OUTPUTS, "outputs", OwnerId::Personal.into())
     }),
     ("pr", |ws, _| open_pr(ws, pull_request())),
     ("pr-opened", |ws, _| open_pr(ws, opened_pull_request())),
@@ -714,28 +722,16 @@ fn navigate_luau_link(ws: &mut HeadlessWorkspace, link: heiko_ui_plugin::Link) {
     );
 }
 
-fn luau_project_page(
+fn luau_page(
     ws: &mut HeadlessWorkspace,
     plugin: &str,
     page: &str,
-    project: &str,
+    scope: Scope,
 ) {
     navigate_luau_link(
         ws,
-        heiko_luau_plugins::ui::project_page_link(plugin, page, project),
+        heiko_luau_plugins::ui::page_link(plugin, page, scope),
     );
-}
-
-fn memory_at(ws: &mut HeadlessWorkspace, project: Option<&str>, page: &str) {
-    let link = match project {
-        Some(project) => heiko_luau_plugins::ui::project_page_link(
-            luau_names::MEMORY,
-            page,
-            project,
-        ),
-        None => heiko_luau_plugins::ui::app_page_link(luau_names::MEMORY, page),
-    };
-    navigate_luau_link(ws, link);
 }
 
 fn luau_entry(ws: &mut HeadlessWorkspace, entry: &str) {
