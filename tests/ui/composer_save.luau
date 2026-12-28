@@ -9,7 +9,7 @@ local function write(app, text)
 	app:type(text)
 end
 
-local function submit(app, text, project)
+local function submit(app, text, owner)
 	app:take_events()
 	app:click("composer-save-later")
 	local events = app:take_events()
@@ -17,7 +17,8 @@ local function submit(app, text, project)
 	local save = events[1].PluginAct
 	t.equal(save.plugin, "heiko-luau-plugins")
 	t.equal(save.action.plugin, "heiko-issues")
-	t.equal(save.action.project, if project == "personal" then "personal" else fixtures.scope(project))
+	t.equal(save.action.act, "page_action")
+	t.equal(save.action.scope.owner, if owner == "personal" then "personal" else fixtures.scope(owner))
 	t.equal(save.action.action, "save")
 	t.equal(save.action.args.text, string.match(text, "^%s*(.-)%s*$"))
 	t.equal(type(save.request), "string")
@@ -64,7 +65,7 @@ for _, screen in ipairs({ "new", "new-run" }) do
 	end)
 end
 
-t.screen("#162 success in another project clears only the original draft", function(app)
+t.screen("#162 a save that completes after switching workspaces clears only its own draft", function(app)
 	app:desktop()
 	app:open("new-run")
 	write(app, "Collect invoice figures")
@@ -93,26 +94,26 @@ t.screen("#162 recovery keeps subsequent edits", function(app)
 	t.equal(composer(app), "Collect invoice figures tomorrow")
 end)
 
-t.screen_machine("#162 correlated saves preserve per-project drafts through generated histories", {
+t.screen_machine("#162 correlated saves preserve per-owner drafts through generated histories", {
 	init = function(_, app)
 		app:desktop()
 		app:open("new-run")
 		return {
-			app = app, project = "personal",
+			app = app, owner = "personal",
 			drafts = { ["personal"] = { text = "", revision = 0 }, docbert = { text = "", revision = 0 } },
 		}
 	end,
 	steps = 12,
 	rules = {
 		edit = function(m)
-			local draft = m.drafts[m.project]
+			local draft = m.drafts[m.owner]
 			write(m.app, "x")
 			draft.text ..= "x"
 			draft.revision += 1
 		end,
 		switch = function(m)
-			m.project = m.project == "personal" and "docbert" or "personal"
-			m.app:click(if m.project == "personal" then "Personal" else m.project)
+			m.owner = m.owner == "personal" and "docbert" or "personal"
+			m.app:click(if m.owner == "personal" then "Personal" else m.owner)
 			m.app:click("New run")
 		end,
 		navigate = function(m)
@@ -120,10 +121,10 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 			m.app:click("New run")
 		end,
 		save = function(m)
-			local draft = m.drafts[m.project]
+			local draft = m.drafts[m.owner]
 			t.assume(draft.pending == nil)
 			t.assume(draft.failed ~= nil or draft.text ~= "")
-			if m.project == "docbert" then
+			if m.owner == "docbert" then
 				-- The fixture contributes the issue tracker only for Heiko.
 				m.app:take_events()
 				m.app:click("composer-save-later")
@@ -132,13 +133,13 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 			end
 			local text = if draft.failed then draft.failed.text else draft.text
 			local rev = if draft.failed then draft.failed.revision else draft.revision
-			draft.pending = { save = submit(m.app, text, m.project), text = text, revision = rev }
+			draft.pending = { save = submit(m.app, text, m.owner), text = text, revision = rev }
 			draft.failed = nil
 			t.equal(pcall(function() m.app:assert_hittable("composer-save-later") end), false)
 		end,
 		reply = function(m, draw)
-			local project = if draw(t.gen.booleans()) then "personal" else "docbert"
-			local draft = m.drafts[project]
+			local owner = if draw(t.gen.booleans()) then "personal" else "docbert"
+			local draft = m.drafts[owner]
 			t.assume(draft.pending ~= nil)
 			local failure = if draw(t.gen.booleans()) then "Issue storage offline" else nil
 			local pending = draft.pending
@@ -153,13 +154,13 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 			end
 		end,
 		stale = function(m)
-			local draft = m.drafts[m.project]
+			local draft = m.drafts[m.owner]
 			t.assume(draft.last ~= nil)
 			finish(m.app, draft.last)
 		end,
 	},
 	invariant = function(m)
-		t.equal(composer(m.app), m.drafts[m.project].text)
+		t.equal(composer(m.app), m.drafts[m.owner].text)
 	end,
 }, { cases = 12 })
 
