@@ -706,16 +706,6 @@ pub enum PluginOrigin {
     User {},
 }
 
-/// A failing user update may retain its working version. An override
-/// masks the shipped version even when it fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RejectedBuild {
-    NoActiveVersion,
-    PreviousActive,
-    BuiltInOverride,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryState {
@@ -728,12 +718,11 @@ pub enum EntryState {
         source: PackageSource,
     },
     Failing {
-        declaration: Box<Declaration>,
-        rejected: RejectedBuild,
+        source: PackageSource,
     },
     Broken {
         error: String,
-        rejected: RejectedBuild,
+        source: PackageSource,
     },
 }
 
@@ -768,9 +757,8 @@ impl Entry {
     /// Declaration at trunk, when the plugin loaded.
     pub fn declaration(&self) -> Option<&Declaration> {
         match &self.state {
-            EntryState::Active { declaration, .. }
-            | EntryState::Failing { declaration, .. } => Some(declaration),
-            EntryState::Disabled { .. } | EntryState::Broken { .. } => None,
+            EntryState::Active { declaration, .. } => Some(declaration),
+            _ => None,
         }
     }
 
@@ -793,27 +781,10 @@ impl Entry {
                     overridden: false, ..
                 } => PackageSource::BuiltIn,
             },
-            EntryState::Disabled { source } => *source,
-            EntryState::Broken { rejected, .. }
-            | EntryState::Failing { rejected, .. } => match rejected {
-                RejectedBuild::BuiltInOverride => PackageSource::Override,
-                RejectedBuild::PreviousActive
-                | RejectedBuild::NoActiveVersion => PackageSource::User,
-            },
+            EntryState::Disabled { source }
+            | EntryState::Broken { source, .. }
+            | EntryState::Failing { source } => *source,
         }
-    }
-
-    pub fn keeps_earlier(&self) -> bool {
-        matches!(
-            self.state,
-            EntryState::Broken {
-                rejected: RejectedBuild::PreviousActive,
-                ..
-            } | EntryState::Failing {
-                rejected: RejectedBuild::PreviousActive,
-                ..
-            }
-        )
     }
 
     pub fn disable(&mut self) {
@@ -915,7 +886,8 @@ mod tests {
             missing,
             user,
             json!({"kind":"disabled","source":"user","app":{}}),
-            json!({"kind":"broken","error":"syntax","rejected":"built_in_override","keeps_earlier":true}),
+            json!({"kind":"broken","error":"syntax","source":"override","app":{}}),
+            json!({"kind":"failing","source":"user","declaration":{"name":"bad"}}),
         ] {
             assert!(
                 serde_json::from_value::<EntryState>(invalid.clone()).is_err(),

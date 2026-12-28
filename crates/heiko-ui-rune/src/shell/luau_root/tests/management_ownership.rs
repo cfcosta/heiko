@@ -53,7 +53,7 @@ fn management_catalog(digest: &str) -> Catalog {
                     "name": "failing-plugin",
                     "version": digest, "description": "",
                     "tests": [],
-                    "state":{"kind":"failing", "declaration":{"name":"failing-plugin"}, "rejected":"no_active_version"}
+                    "state":{"kind":"failing", "source":"user"}
                 },
                 {
                     "name": "alpha",

@@ -1,7 +1,4 @@
-//! The plugins repository's registry (ADR 0027): a version activates by
-//! itself when its tests pass and it reaches nothing it was not allowed;
-//! one that reaches further waits for the person, and one whose tests
-//! fail or that does not load leaves the version before active.
+//! Only the passing versions on trunk can contribute plugins.
 
 #![allow(
     clippy::disallowed_methods,
@@ -123,7 +120,7 @@ fn active_description(registry: &Registry) -> Option<String> {
 }
 
 #[test]
-fn versions_activate_or_keep_the_one_before() {
+fn a_rejected_update_deactivates_a_plugin_until_repaired() {
     let home = tempfile::tempdir().unwrap();
     let refreshed = Arc::new(AtomicUsize::new(0));
     let seen = refreshed.clone();
@@ -160,21 +157,28 @@ fn versions_activate_or_keep_the_one_before() {
     block_on_io(registry.reload(&v2, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
 
-    // Its tests fail: the version before stays active.
-    let (v3, trunk) = checkout(home.path(), 3, BLOCKING, Some(FAILING));
-    block_on_io(registry.reload(&v3, &trunk));
-    assert_eq!(standing(&registry), Standing::Failing);
-    assert!(block_on_io(registry.overview()).plugins[0].keeps_earlier());
-    assert_eq!(
-        active_description(&registry).as_deref(),
-        Some("Says hello, and blocks rm.")
-    );
-
-    // It does not load: the version before stays, and the error shows.
-    let (v4, trunk) = checkout(home.path(), 4, "return heiko.plugin {", None);
-    block_on_io(registry.reload(&v4, &trunk));
-    assert!(matches!(standing(&registry), Standing::Broken));
-    assert_eq!(block_on_io(registry.active()).len(), 1);
+    for (n, source, tests, status) in [
+        (3, BLOCKING, Some(FAILING), Standing::Failing),
+        (5, "return heiko.plugin {", None, Standing::Broken),
+    ] {
+        let (broken, trunk) = checkout(home.path(), n, source, tests);
+        let cold = open_registry(home.path());
+        for current in [&registry, &cold] {
+            block_on_io(current.reload(&broken, &trunk));
+            let overview = block_on_io(current.overview());
+            let [entry] = overview.plugins.as_slice() else {
+                panic!("{overview:?}");
+            };
+            assert_eq!(entry.standing(), status);
+            assert!(entry.declaration().is_none());
+            assert!(active_names(current).is_empty());
+        }
+        reload_greet(home.path(), &registry, n + 1, TOOL_ONLY, Some(PASSING));
+        assert_eq!(
+            active_description(&registry).as_deref(),
+            Some("Says hello.")
+        );
+    }
 }
 
 /// A plugin's own settings page is drawn on the host, of the settings it
@@ -214,6 +218,13 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             .page
             .is_err()
     );
+
+    reload_greet(home.path(), &registry, 2, PAGED, Some(FAILING));
+    assert_eq!(standing(&registry), Standing::Failing);
+    let rejected = block_on_io(
+        registry.settings_page("greet", serde_json::json!({ "loud": true })),
+    );
+    assert!(rejected.page.is_err());
 }
 
 /// Writes `greet` into a workspace `dir`: its plugin and, when given, a
@@ -526,7 +537,7 @@ fn title_policy_choice_models_failure_and_reload(tc: hegel::TestCase) {
         },
     );
     block_on_io(registry.reload(&broken, &bad));
-    check_title_policy(&registry, &all, preference);
+    check_title_policy(&registry, &remaining, preference);
     let (fixed, fresh) = title_checkout(
         &home.path().join("repaired"),
         title_package("alpha", " v2"),
@@ -1110,7 +1121,6 @@ fn a_built_in_override_activates_and_keeps_slot_order() {
         .collect();
     assert_eq!(entries, [("shipped", true, true), ("greet", false, false)]);
     assert_eq!(overview.plugins[0].standing(), Standing::Active);
-    assert!(!overview.plugins[0].keeps_earlier());
     let active = block_on_io(registry.active());
     assert_eq!(active[0].loaded.declaration.description, "Custom shipped.");
 }
@@ -1681,7 +1691,6 @@ impl OverrideRegistryMachine {
                 entry.source() == PackageSource::Override,
                 slot.trunk.is_some()
             );
-            assert!(!entry.keeps_earlier());
             if slot.disabled {
                 assert_eq!(entry.standing(), Standing::Disabled);
             } else {

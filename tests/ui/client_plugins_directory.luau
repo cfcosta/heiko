@@ -25,7 +25,7 @@ end
 
 local function entry(name, kind, version)
 	local state = if kind == "broken"
-		then { kind = "broken", error = "Fixture error", rejected = "no_active_version" }
+		then { kind = "broken", error = "Fixture error", source = "user" }
 		elseif kind == "disabled" then { kind = "disabled", source = if name == "disabled-override" then "override" else "user" }
 		else fixtures.active_package(name)
 	return {

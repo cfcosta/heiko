@@ -292,7 +292,6 @@ fn summary(catalog: &Catalog, entry: &Entry) -> PluginPackageSummary {
         version: (!entry.version.trim().is_empty())
             .then(|| display(&entry.version, 64)),
         standing: entry.standing(),
-        keeps_earlier: entry.keeps_earlier(),
         source: entry.source(),
         passed_tests,
         failed_tests: entry.tests.len() - passed_tests,

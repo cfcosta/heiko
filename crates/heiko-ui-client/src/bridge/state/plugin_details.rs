@@ -30,7 +30,6 @@ pub struct PluginPackageSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     pub standing: Standing,
-    pub keeps_earlier: bool,
     pub source: PackageSource,
     pub passed_tests: usize,
     pub failed_tests: usize,

@@ -459,8 +459,6 @@ local function render_detail(
 					{ surface = "card", spacing = "small" }
 				)
 			)
-		elseif pkg.standing == "failing" and pkg.keeps_earlier then
-			table.insert(body_items, kit.caption("Runs keep the version before."))
 		end
 
 		if #detail.steps_in > 0 then

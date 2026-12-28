@@ -24,39 +24,23 @@ folder each:
 `0.1.0`; `description`, one line for the Plugins screen; and `entry`, if
 the plugin starts anywhere but `src/plugin.luau`. Nothing else goes in
 it. The name and the description live only there: `heiko.plugin { ... }`
-refuses them. A plugin is active once its
-commit is on `main` and its tests pass. Write it, write its tests, run
-`plugin_test` with the plugin's name until they pass, then commit. When
-your turn ends, heiko lands your commits on `main` by itself if every
-plugin you changed passes and reaches nothing new; this chat goes on.
+refuses them. Run `plugin_test` on the package before publishing it
+through the usual repository workflow.
 
-## What the person sees
+## Activation
 
-When `main` moves, heiko loads every plugin, runs its tests and shows the
-outcome on the Plugins screen:
+Heiko loads and tests the published revision from the configured
+repository. The Plugins screen shows one of four states.
 
-- **Active**: its tests pass, and it reaches nothing it did not before.
-- **Waiting**: it reaches further than the version the person allowed:
-  a new tool in `uses`, `decide` or `infer`, or a new `before_tool` or
-  `before_stop`. The person clicks Allow; until then, the version
-  before stays active. Say so when you commit such a change.
-- **Failing**: its tests fail; the version before stays active.
-- **Broken**: it does not load; the error and its line show.
+- **Active** packages supply hooks, views, tools and jobs.
+- **Disabled** packages stay off until enabled in settings.
+- **Failing** packages show the tests that failed.
+- **Broken** packages show the load error.
 
-A change is live at once, with no new chat or message:
-
-- **In this chat**, a plugin as this workspace has it runs from your
-  next model request, once `plugin_test` would pass and it reaches
-  nothing new. Write it, test it, then use it right here.
-- **Everywhere else**, once it lands on `main`: heiko lands this chat's
-  commits when a turn ends with every plugin you changed passing and
-  reaching nothing new, and this chat goes on from there. Work that
-  fails its tests, waits for the person, or would conflict stays here
-  until a later turn fixes it; say so to the person.
-- A tool the run did not start with is not in your tool list: call it
-  from `codemode`, where `search_tools` finds it. From the next message
-  it is a tool like the others. A changed tool you already have runs
-  its new version.
+A failing or broken package stops contributing, including its settings
+hook. An override keeps the bundled package hidden until the override
+is fixed or removed. Heiko checks the active versions for a live chat
+at the next model request.
 
 ## The plugin
 

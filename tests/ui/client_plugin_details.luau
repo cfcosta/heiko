@@ -33,7 +33,7 @@ t.screen(
 					name = "push-helper",
 					description = "Shared package label",
 					version = "2.0.0",
-					state = { kind = "failing", declaration = {name = "push-helper"}, rejected = "previous_active" },
+					state = { kind = "failing", source = "user" },
 
 					tests = {
 						{ file = "tests/push.luau", name = "push · allows safe branch", passed = true },
@@ -95,7 +95,7 @@ t.screen(
 					version = "0.2.0",
 					state = {
 						kind = "broken",
-						rejected = "no_active_version",
+						source = "user",
 
 						error = "[string \"local leaked_token = 'xyz'\"]:4: cannot open /home/bob/.ssh/id_ed25519",
 					},

@@ -205,7 +205,6 @@ export type PluginPackageSummary = {
 	description: string,
 	version: string?,
 	standing: PluginStandingKind,
-	keeps_earlier: boolean,
 	source: "built_in" | "override" | "user",
 	passed_tests: number,
 	failed_tests: number,

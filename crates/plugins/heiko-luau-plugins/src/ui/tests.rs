@@ -435,8 +435,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             }
         } else {
             EntryState::Failing {
-                declaration: Box::new(Declaration::named(name)),
-                rejected: crate::RejectedBuild::NoActiveVersion,
+                source: crate::PackageSource::User,
             }
         },
         tests: Vec::new(),
@@ -660,8 +659,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             }
         } else {
             EntryState::Failing {
-                declaration: Box::new(Declaration::named(name)),
-                rejected: crate::RejectedBuild::NoActiveVersion,
+                source: crate::PackageSource::User,
             }
         },
         tests: Vec::new(),
@@ -833,8 +831,7 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
             }
         } else {
             EntryState::Failing {
-                declaration: Box::new(Declaration::named(name)),
-                rejected: crate::RejectedBuild::NoActiveVersion,
+                source: crate::PackageSource::User,
             }
         },
         tests: Vec::new(),
