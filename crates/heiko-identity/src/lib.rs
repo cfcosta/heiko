@@ -140,39 +140,46 @@ impl std::str::FromStr for OwnerId {
     }
 }
 
-impl TryFrom<String> for OwnerId {
-    type Error = &'static str;
+// Both wire formats use the canonical Display / FromStr representation.
+// Keep the CBOR keys of agent maps as strict as the JSON keys.
+macro_rules! wire_key {
+    ($key:ty) => {
+        impl TryFrom<String> for $key {
+            type Error = &'static str;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                value.parse()
+            }
+        }
 
-impl From<OwnerId> for String {
-    fn from(id: OwnerId) -> Self {
-        id.to_string()
-    }
-}
+        impl From<$key> for String {
+            fn from(id: $key) -> Self {
+                id.to_string()
+            }
+        }
 
-impl<C> minicbor::Encode<C> for OwnerId {
-    fn encode<W: minicbor::encode::Write>(
-        &self,
-        e: &mut minicbor::Encoder<W>,
-        _: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        e.str(&self.to_string())?;
-        Ok(())
-    }
-}
+        impl<C> minicbor::Encode<C> for $key {
+            fn encode<W: minicbor::encode::Write>(
+                &self,
+                e: &mut minicbor::Encoder<W>,
+                _: &mut C,
+            ) -> Result<(), minicbor::encode::Error<W::Error>> {
+                e.str(&self.to_string())?;
+                Ok(())
+            }
+        }
 
-impl<'b, C> minicbor::Decode<'b, C> for OwnerId {
-    fn decode(
-        d: &mut minicbor::Decoder<'b>,
-        _: &mut C,
-    ) -> Result<Self, minicbor::decode::Error> {
-        d.str()?.parse().map_err(minicbor::decode::Error::message)
-    }
+        impl<'b, C> minicbor::Decode<'b, C> for $key {
+            fn decode(
+                d: &mut minicbor::Decoder<'b>,
+                _: &mut C,
+            ) -> Result<Self, minicbor::decode::Error> {
+                d.str()?.parse().map_err(minicbor::decode::Error::message)
+            }
+        }
+    };
 }
+wire_key!(OwnerId);
 
 /// Stable across name, purpose and capability changes. A name alone
 /// cannot be decoded as the owner of a stored session.
@@ -207,18 +214,7 @@ impl std::fmt::Display for AgentId {
     }
 }
 
-impl From<AgentId> for String {
-    fn from(id: AgentId) -> Self {
-        id.to_string()
-    }
-}
-
-impl TryFrom<String> for AgentId {
-    type Error = &'static str;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
+wire_key!(AgentId);
 
 impl std::str::FromStr for AgentId {
     type Err = &'static str;
@@ -389,7 +385,11 @@ mod identity_tests {
             serde_json::from_value::<AgentId>(serde_json::json!(id)).unwrap(),
             id
         );
+        let wire = minicbor::to_vec(id).unwrap();
+        assert_eq!(minicbor::decode::<&str>(&wire).unwrap(), id.to_string());
+        assert_eq!(minicbor::decode::<AgentId>(&wire).unwrap(), id);
         for bad in [
+            "personal",
             "",
             "triage",
             "../secret",
@@ -397,6 +397,10 @@ mod identity_tests {
             "0199b283-f06a-422b-8c75-476700ee3488",
             "0199B283-F06A-722B-8C75-476700EE3488",
         ] {
+            assert!(
+                minicbor::decode::<AgentId>(&minicbor::to_vec(bad).unwrap())
+                    .is_err()
+            );
             assert!(
                 serde_json::from_value::<AgentId>(serde_json::json!(bad))
                     .is_err()
