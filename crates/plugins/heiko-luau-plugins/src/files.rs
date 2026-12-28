@@ -319,17 +319,9 @@ impl Files {
             .as_str()
             .ok_or_else(|| format!("`{name}` needs its `path`, a string"))?;
         if name == "files_remote" {
-            let remote = if self.declares_repository() {
-                let path = self.path_of(input)?;
-                let real = tokio::fs::canonicalize(&path)
-                    .await
-                    .map_err(|error| format!("Cannot read {input}: {error}"))?;
-                crate::remote::of_folder(&real).await
-            } else {
-                let path = self.resolve(input).await?;
-                let roots = self.canonical_roots().await;
-                crate::remote::of_folder_confined(&path, &roots).await
-            };
+            let path = self.resolve(input).await?;
+            let roots = self.canonical_roots().await;
+            let remote = crate::remote::of_folder_confined(&path, &roots).await;
             let reply = remote.map(|url| {
                 json!({
                     "normalized": crate::remote::normalize(&url),

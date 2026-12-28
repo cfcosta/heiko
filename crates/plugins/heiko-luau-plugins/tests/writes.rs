@@ -524,48 +524,19 @@ fn a_folder_has_its_repositorys_remote() {
                 .is_some_and(|url| url.contains("example")),
         "{plain}"
     );
-    // A folder it does not read has no remote it may see when it does not
-    // declare `repository`.
-    let error = call(
-        &Files::new(&["~/elsewhere".to_owned()], None, None),
-        "files_remote",
-        json!({ "path": root.join("checkout").display().to_string() }),
-    )
-    .unwrap_err();
-    assert!(error.contains("does not read"), "{error}");
-    // A plugin that declares `repository` (such as `heiko-memory`) resolves
-    // the remote URL of external checkouts outside `uses.files` so it can
-    // match them against heiko's managed clones, while returning an error on
-    // missing paths so callers can walk up to the nearest existing ancestor.
-    let with_repo = Files::new(&["repository".to_owned()], None, None);
-    assert_eq!(
-        call(
+    // Declaring the checkout metadata directory grants no access
+    // to a remote in an unrelated directory.
+    let with_repo = Files::new(&["repository".to_owned()], None, None)
+        .with_repository(Some(root.join("plain")));
+    for folder in ["checkout/src/deep", "jj"] {
+        let result = call(
             &with_repo,
             "files_remote",
-            json!({ "path": root.join("checkout/src/deep").display().to_string() }),
-        )
-        .unwrap(),
-        origin
-    );
-    assert_eq!(
-        call(
-            &with_repo,
-            "files_remote",
-            json!({ "path": root.join("jj").display().to_string() }),
-        )
-        .unwrap(),
-        json!({
-            "url": "ssh://git@host.example:22/a/b/",
-            "normalized": "host.example/a/b",
-        })
-    );
-    let missing_err = call(
-        &with_repo,
-        "files_remote",
-        json!({ "path": root.join("checkout/does-not-exist").display().to_string() }),
-    )
-    .unwrap_err();
-    assert!(missing_err.contains("Cannot read"), "{missing_err}");
+            json!({"path":root.join(folder)}),
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains("does not read"), "{error}");
+    }
     assert_eq!(
         remote::normalize("https://GitHub.com/o/n.git/"),
         Some("github.com/o/n".into())
