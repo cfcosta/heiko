@@ -23,8 +23,11 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         view.entry().map(str::to_owned),
         view.params.get(PAGE_PARAM).cloned(),
     ) {
-        return match view.params.get(PROJECT_PARAM).cloned() {
-            Some(project) => project_page(&entry, &page, &project, view),
+        return match view.params.get(PROJECT_PARAM) {
+            Some(project) => match project.parse() {
+                Ok(owner) => owner_page(&entry, &page, owner, view),
+                Err(_) => Node::empty(),
+            },
             None => app_page(&entry, &page, view),
         };
     }
@@ -72,14 +75,14 @@ fn fetched_page(
 /// `plugin`'s page `page` of the project with the id `project`, drawn
 /// by its host half: fetched again whenever what it keeps of the project
 /// changes.
-fn project_page(
+fn owner_page(
     plugin: &str,
     page: &str,
-    project: &str,
+    owner: heiko_ui_plugin::OwnerId,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) -> Node {
     let kept = view
-        .project(project)
+        .owner_data(owner)
         .and_then(|values| values.0.get(plugin))
         .map(Value::to_string)
         .unwrap_or_default();

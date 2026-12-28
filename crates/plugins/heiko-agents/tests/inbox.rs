@@ -2,22 +2,19 @@
 //! its triggers name that the store lacks, as one item, and that
 //! nothing wakes it. What it left the person is `alert`'s.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 use hegel::generators::{self as gs, Generator as _};
-use heiko_agent::tool::RunId;
 use heiko_agents::{
     Agent,
     NAME,
     Overview,
     SecretState,
-    Settings,
     Status,
     ui::{self, AgentsUi, BROKEN_ITEM, KEYS, KEYS_ITEM, SECTION},
 };
 use heiko_ui_plugin::{
     Handle,
-    ViewCx,
     points::{AtProject, InboxItem, InboxMark},
     tree::{Node, State},
 };
@@ -94,26 +91,12 @@ fn inbox_of(
         agents: agents.to_vec(),
         ..Overview::default()
     };
-    let settings = Settings::default();
-    let values = BTreeMap::new();
-    let params = BTreeMap::new();
-    let runs = Vec::new;
-    let cards = |_: &RunId| Vec::new();
-    let mut view = ViewCx::new(
+    heiko_ui_plugin::testing::with_view(
         &AgentsUi,
-        None,
-        &overview,
-        &settings,
-        &values,
-        None,
-        &params,
-        false,
-        1400.,
+        overview,
         Handle::new(NAME, Rc::new(|_, _| {})),
-        &runs,
-        &cards,
-    );
-    ui::inbox(&AtProject::new(project), &mut view)
+        |view| ui::inbox(&AtProject::new(project), view),
+    )
 }
 
 /// However two agents look, over a few looks: each one's own project

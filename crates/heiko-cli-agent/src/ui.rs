@@ -223,7 +223,7 @@ fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     use heiko_ui_client::plan::Node as PlanNode;
     use heiko_ui_plugin::{Handle, Request};
@@ -261,30 +261,16 @@ mod tests {
     fn pressed(action: &str, args: Value) -> Vec<Request> {
         let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
         let heard = asked.clone();
-        let params = BTreeMap::new();
-        let projects = BTreeMap::new();
-        let settings = CliSettings::default();
-        let data = CliData::default();
         let plugin = CliUi::<Fake>::default();
-        let mut view = ViewCx::new(
+        heiko_ui_plugin::testing::with_view(
             &plugin,
-            None,
-            &data,
-            &settings,
-            &projects,
-            None,
-            &params,
-            false,
-            1400.,
+            CliData::default(),
             Handle::new(
                 Fake::NAME,
                 Rc::new(move |_, request| heard.borrow_mut().push(request)),
             ),
-            &Vec::new,
-            &|_| Vec::new(),
+            |view| plugin.on_action(action, &args, view),
         );
-        plugin.on_action(action, &args, &mut view);
-        drop(view);
         asked.take()
     }
 

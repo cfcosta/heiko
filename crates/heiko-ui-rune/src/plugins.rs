@@ -94,15 +94,6 @@ fn with_plugin_handle<R>(
             .ok()
             .and_then(|scope| ws.synced.catalog.settings.get(name, scope))
             .unwrap_or(&no_settings);
-        let projects: BTreeMap<String, &PluginValue> = ws
-            .synced
-            .catalog
-            .projects
-            .iter()
-            .filter_map(|project| {
-                Some((project.id.to_string(), project.plugins.get(name)?))
-            })
-            .collect();
         let runs = || -> Vec<(RunInfo, PluginValue)> {
             ws.synced
                 .runs
@@ -137,7 +128,7 @@ fn with_plugin_handle<R>(
             state: run_state.or(run.map(|_| &no_state)),
             data,
             settings,
-            projects: &projects,
+            owners: &ws.synced.catalog.projects,
             run: info.as_ref(),
             params,
             compact,

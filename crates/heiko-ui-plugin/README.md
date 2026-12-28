@@ -123,9 +123,9 @@ already has a host half.
 
 ## Features
 
-| Feature   | What it adds                                                                                    |
-| --------- | ----------------------------------------------------------------------------------------------- |
-| `testing` | `heiko_ui_plugin::testing`: `FakeRun`, `run_ctx`, `fold` and `ProjectValues`, to test a UI half |
+| Feature   | What it adds                                                                                |
+| --------- | ------------------------------------------------------------------------------------------- |
+| `testing` | `heiko_ui_plugin::testing`: `FakeRun`, `run_ctx`, `fold` and `with_view`, to test a UI half |
 
 Plugin crates turn it on in their dev-dependencies.
 

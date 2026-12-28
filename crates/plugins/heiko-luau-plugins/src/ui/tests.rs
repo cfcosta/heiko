@@ -1652,44 +1652,27 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
 
 #[test]
 fn authoring_needs_a_source_checkout_and_no_project() {
-    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
-    use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::{Request, ViewCx};
+    use heiko_ui_plugin::Request;
     let overview = |id: Option<&str>| Overview {
         source: id.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
         ..Overview::default()
     };
-    let projects = BTreeMap::new();
-    let runs = Vec::new;
-    let cards = |_: &RunId| Vec::new();
     let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let settings = crate::LuauSettings::default();
-    let params = BTreeMap::new();
-    let plugin = LuauPluginsUi;
-    let data = overview(Some("p-own"));
-    let view_of = |data| {
+    let start = |data| {
         let sink = asked.clone();
-        ViewCx::new(
-            &plugin,
-            None,
+        heiko_ui_plugin::testing::with_view(
+            &LuauPluginsUi,
             data,
-            &settings,
-            &projects,
-            None,
-            &params,
-            false,
-            1200.0,
             Handle::new(
                 NAME,
                 Rc::new(move |_, request| sink.borrow_mut().push(request)),
             ),
-            &runs,
-            &cards,
-        )
+            |view| commands::start_plugin_chat("a todo list", view),
+        );
     };
-    let mut view = view_of(&data);
-    commands::start_plugin_chat("a todo list", &mut view);
+    start(overview(Some("p-own")));
     assert_eq!(
         asked.borrow().as_slice(),
         [Request::AuthorPlugin {
@@ -1698,9 +1681,7 @@ fn authoring_needs_a_source_checkout_and_no_project() {
         }]
     );
     asked.borrow_mut().clear();
-    let unlisted = overview(None);
-    let mut view = view_of(&unlisted);
-    commands::start_plugin_chat("a todo list", &mut view);
+    start(overview(None));
     assert!(
         matches!(asked.borrow().as_slice(), [Request::Note(_)]),
         "{:?}",

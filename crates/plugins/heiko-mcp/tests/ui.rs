@@ -13,7 +13,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::tool::RunId;
 use heiko_mcp::{
     Host,
     McpHost,
@@ -793,17 +792,7 @@ fn with_view_handle<R>(
     handle: Handle,
     f: impl FnOnce(&mut ViewCx<'_, McpUi>) -> R,
 ) -> R {
-    let data = servers();
-    let settings = Settings::default();
-    let list = Vec::new;
-    let cards = |_: &RunId| Vec::new();
-    let empty = BTreeMap::new();
-    let params = BTreeMap::new();
-    let mut view = ViewCx::new(
-        &McpUi, None, &data, &settings, &empty, None, &params, false, 1400.,
-        handle, &list, &cards,
-    );
-    f(&mut view)
+    heiko_ui_plugin::testing::with_view(&McpUi, servers(), handle, f)
 }
 
 #[test]

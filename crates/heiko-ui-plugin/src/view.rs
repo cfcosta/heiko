@@ -601,9 +601,7 @@ pub struct ViewCx<'a, P: UiPlugin> {
     pub state: Option<&'a P::State>,
     pub data: &'a P::Data,
     pub settings: &'a P::Settings,
-    /// The plugin's data for each project, by id: see
-    /// [`Self::project`] and [`Self::projects`].
-    projects: &'a BTreeMap<String, &'a crate::PluginValue>,
+    owners: &'a [crate::Project],
     /// The run drawn, when there is one.
     pub run: Option<&'a RunInfo>,
     /// A page's parameters; empty elsewhere.
@@ -621,52 +619,24 @@ pub struct ViewCx<'a, P: UiPlugin> {
     ui_state: &'a BTreeMap<String, Value>,
 }
 
-/// No plugin's data, for a view made without it.
-static NO_OTHERS: BTreeMap<String, crate::PluginValue> = BTreeMap::new();
-/// No UI state, for a view made without it.
-static NO_UI_STATE: BTreeMap<String, Value> = BTreeMap::new();
-
 impl<'a, P: UiPlugin> ViewCx<'a, P> {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        plugin: &'a P,
-        state: Option<&'a P::State>,
-        data: &'a P::Data,
-        settings: &'a P::Settings,
-        projects: &'a BTreeMap<String, &'a crate::PluginValue>,
-        run: Option<&'a RunInfo>,
-        params: &'a BTreeMap<String, String>,
-        compact: bool,
-        width: f32,
-        handle: Handle,
-        runs: &'a dyn Fn() -> Vec<(RunInfo, crate::PluginValue)>,
-        cards: &'a dyn Fn(&RunId) -> Vec<crate::CardInfo>,
-    ) -> Self {
+    pub(crate) fn bind(plugin: &'a P, env: crate::Env<'a>) -> Self {
         Self {
             plugin,
-            state,
-            data,
-            settings,
-            projects,
-            run,
-            params,
-            compact,
-            width,
-            handle,
-            runs,
-            cards,
-            others: &NO_OTHERS,
-            ui_state: &NO_UI_STATE,
+            state: env.state.map(crate::PluginValue::get::<P::State>),
+            data: env.data.get(),
+            settings: env.settings.get(),
+            owners: env.owners,
+            run: env.run,
+            params: env.params,
+            compact: env.compact,
+            width: env.width,
+            handle: env.handle,
+            runs: env.runs,
+            cards: env.cards,
+            others: env.others,
+            ui_state: env.ui_state,
         }
-    }
-
-    /// The same view, reading the plugin's UI state from `ui_state`.
-    pub fn with_ui_state(
-        mut self,
-        ui_state: &'a BTreeMap<String, Value>,
-    ) -> Self {
-        self.ui_state = ui_state;
-        self
     }
 
     /// `key` of the plugin's UI state, as every interface has it
@@ -678,15 +648,6 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
     /// The plugin's whole UI state.
     pub fn ui_state(&self) -> &'a BTreeMap<String, Value> {
         self.ui_state
-    }
-
-    /// The same view, reading other plugins' data from `others`.
-    pub fn with_others(
-        mut self,
-        others: &'a BTreeMap<String, crate::PluginValue>,
-    ) -> Self {
-        self.others = others;
-        self
     }
 
     /// What the plugin `plugin` knows across projects, as JSON: one
@@ -728,20 +689,14 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             .collect()
     }
 
-    /// The plugin's data for the project with the id `id`.
-    pub fn project(&self, id: &str) -> Option<&'a P::ProjectData> {
-        self.projects
-            .get(id)
-            .map(|value| value.get::<P::ProjectData>())
-    }
-
-    /// The plugin's data for each project, by id.
-    pub fn projects(
-        &self,
-    ) -> impl Iterator<Item = (&'a str, &'a P::ProjectData)> {
-        self.projects
+    /// This plugin's data for the owner addressed by the contribution.
+    pub fn owner_data(&self, id: crate::OwnerId) -> Option<&'a P::ProjectData> {
+        self.owners
             .iter()
-            .map(|(id, value)| (id.as_str(), value.get::<P::ProjectData>()))
+            .find(|entry| entry.id == id)?
+            .plugins
+            .get(self.plugin.name())
+            .map(crate::PluginValue::get)
     }
 
     /// The page's parameter `name`, or nothing.

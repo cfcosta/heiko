@@ -32,8 +32,8 @@ pub struct Env<'a> {
     pub state: Option<&'a PluginValue>,
     pub data: &'a PluginValue,
     pub settings: &'a PluginValue,
-    /// Its data for each project, by id.
-    pub projects: &'a BTreeMap<String, &'a PluginValue>,
+    /// Borrowed from the catalog so only views needing owner data look it up.
+    pub owners: &'a [crate::Project],
     pub run: Option<&'a RunInfo>,
     pub params: &'a BTreeMap<String, String>,
     pub compact: bool,
@@ -292,22 +292,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
         env: Env<'_>,
         f: impl for<'b> FnOnce(&mut ViewCx<'b, P>) -> R,
     ) -> R {
-        let mut view = ViewCx::new(
-            &self.plugin,
-            env.state.map(PluginValue::get::<P::State>),
-            env.data.get::<P::Data>(),
-            env.settings.get::<P::Settings>(),
-            env.projects,
-            env.run,
-            env.params,
-            env.compact,
-            env.width,
-            env.handle,
-            env.runs,
-            env.cards,
-        )
-        .with_others(env.others)
-        .with_ui_state(env.ui_state);
+        let mut view = ViewCx::bind(&self.plugin, env);
         f(&mut view)
     }
 }
@@ -541,13 +526,13 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         point_cx: &dyn Any,
         env: Env<'_>,
     ) -> Vec<(i32, Box<dyn Any>)> {
-        let mine: Vec<_> = self
+        let mut mine = self
             .manifest
             .contributions
             .iter()
             .filter(|contribution| contribution.point == point)
-            .collect();
-        if mine.is_empty() {
+            .peekable();
+        if mine.peek().is_none() {
             return Vec::new();
         }
         self.with_view(env, |view| {

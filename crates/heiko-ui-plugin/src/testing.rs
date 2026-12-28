@@ -129,30 +129,27 @@ pub fn fold<P: UiPlugin>(
     *state = value.get::<P::State>().clone();
 }
 
-/// Each project's data as the interface holds it, by id, for a
-/// [`crate::ViewCx`] made by hand: build it once, then pass
-/// [`ProjectValues::refs`].
-pub struct ProjectValues(BTreeMap<String, PluginValue>);
-
-impl ProjectValues {
-    pub fn new<T>(repos: &BTreeMap<String, T>) -> Self
-    where
-        T: serde::Serialize + Clone + Send + Sync + 'static,
-    {
-        Self(
-            repos
-                .iter()
-                .map(|(name, data)| {
-                    (name.clone(), PluginValue::typed(data.clone()))
-                })
-                .collect(),
-        )
-    }
-
-    pub fn refs(&self) -> BTreeMap<String, &PluginValue> {
-        self.0
-            .iter()
-            .map(|(name, value)| (name.clone(), value))
-            .collect()
-    }
+/// Run a standalone contribution with the same binding as a live view.
+pub fn with_view<P: UiPlugin, R>(
+    plugin: &P,
+    data: P::Data,
+    handle: crate::Handle,
+    f: impl FnOnce(&mut crate::ViewCx<'_, P>) -> R,
+) -> R {
+    let env = crate::Env {
+        state: None,
+        data: &PluginValue::typed(data),
+        settings: &PluginValue::typed(P::Settings::default()),
+        owners: &[],
+        run: None,
+        params: &BTreeMap::new(),
+        compact: false,
+        width: 1400.,
+        handle,
+        runs: &Vec::new,
+        cards: &|_| Vec::new(),
+        others: &BTreeMap::new(),
+        ui_state: &BTreeMap::new(),
+    };
+    f(&mut crate::ViewCx::bind(plugin, env))
 }

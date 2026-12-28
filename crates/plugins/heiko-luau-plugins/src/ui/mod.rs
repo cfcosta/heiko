@@ -528,18 +528,19 @@ impl UiPlugin for LuauPluginsUi {
             // What each plugin puts in the project's inbox (ADR 0075).
             .contribute_many(points::INBOX, |at: &AtProject, view| {
                 let project = &at.project.to_string();
-                inbox_items(view.data, view.project(project), project).collect()
+                inbox_items(view.data, view.owner_data(at.project), project)
+                    .collect()
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
             .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
-                composer_hint(view.data, view.project(&at.project.to_string()))
+                composer_hint(view.data, view.owner_data(at.project))
             })
             // The project's issues, from the plugin that keeps them (ADR
             // 0075).
             .contribute(points::ISSUES, |at: &AtProject, view| {
                 let project = &at.project.to_string();
-                issue_book(view.data, view.project(project), project)
+                issue_book(view.data, view.owner_data(at.project), project)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
@@ -553,8 +554,12 @@ impl UiPlugin for LuauPluginsUi {
             // Under each project, the plugins' entries for it.
             .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
                 let project = &at.project.to_string();
-                project_nav_entries(view.data, view.project(project), project)
-                    .collect()
+                project_nav_entries(
+                    view.data,
+                    view.owner_data(at.project),
+                    project,
+                )
+                .collect()
             })
     }
 }
