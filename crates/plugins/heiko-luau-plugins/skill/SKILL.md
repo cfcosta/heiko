@@ -70,12 +70,12 @@ return heiko.plugin {
   view = function(model, env) end,
   actions = { name = function(args, model, env) end },
   nav = { label = "Deploys", icon = "plug", page = "deploys" },  -- its sidebar entry
-  pages = { board = function(params, model, env) end },  -- its pages, of a project or of the app
-  owner_nav = { label = "Todo", page = "board", icon = "list" },  -- its entry under each project
-  keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the project
+  pages = { board = function(params, model, env) end },  -- its pages, of a workspace or of the app
+  owner_nav = { label = "Todo", page = "board", icon = "list" },  -- its entry under each workspace
+  keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the workspace
   accent = "teal",                 -- optional theme accent: orange, teal, yellow, cyan, blue, sky, purple, green (also allowed in heiko.toml)
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
-  owner_data = function(_, model, env) end,   -- what its entry under a project shows
+  owner_data = function(_, model, env) end,   -- what its entry under a workspace shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
   run_started = function(input, model, env) end,  -- local tracker assignment
   run_published = function(input, model, env) end,   -- publication update for the tracker
@@ -215,7 +215,7 @@ heiko outside that time, with a limit of its own.
   Plugins screen; the first active plugin by name that fills it does.
   - `heiko.title`: `title` writes a run's title from its `task` (at most
     36 characters; `nil` leaves the prompt's first line). It runs
-    outside any run: `env.run` and `model` are empty.
+    at app scope with an empty `model`. There is no `env.run`.
   - `heiko.notify`: `notify` gets each notice heiko would show while its
     window is not in front. `heiko.give(cmd.notice{ title, body })` shows
     it on the desktop, and a click opens its chat; or the plugin sends
@@ -315,7 +315,7 @@ heiko.log("read " .. #text .. " bytes")                    -- a line in its log
 awaits, nothing else touches the model: that stretch of code is one
 step. While a hook waits, other things run on the same model: an
 action the person pressed, another hook, a job's tick. Another run in
-the project may write the store. So after each await, read the model
+the workspace may write the store. So after each await, read the model
 fields and the store keys you use again. Do not keep a value from
 before an await and then decide on it, or write it back. `t.hooks`
 (below) finds a hook that does.
@@ -348,14 +348,19 @@ why it failed. One that fails does not raise.
 
 `env` holds:
 
-| Field          | What it is                                                                                                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `env.run`      | `{ id, kind = "chat", project, checkout?, agent?, model, turn }` in a session. Actions also see `live` and `decide`. Owner hooks outside a session receive `{ project }`.                  |
-| `env.project`  | The owner’s `{ id, name }`, when present.                                                                                                                                                  |
-| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970 |
-| `env.settings` | what the person set, over `settings.default`; per project when one keeps its own copy                                                                                                      |
-| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                        |
-| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                           |
+For type checking, load `heiko.d.luau` in Luau LSP. The definitions
+export `HookEnv` for hook arguments, `Heiko` for the plugin API and
+`HeikoCmd` for the command constructors.
+
+| Field          | What it is                                                                                                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env.owner`    | The workspace's stable `id` and display `name`. Absent for app hooks and jobs.                                                                                                                       |
+| `env.run`      | Present only in a session. Includes `id` and optional `checkout = { id, name }`. Turns provide `model`, `turn`, `external` and the tool's `call` ID when applicable. Session actions provide `live`. |
+| `env.decide`   | Whether the host reports a configured decider for this invocation.                                                                                                                                   |
+| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970           |
+| `env.settings` | what the person set, over `settings.default`; per workspace when one keeps its own copy                                                                                                              |
+| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                  |
+| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                     |
 
 The commands, in `heiko.cmd`:
 
@@ -365,17 +370,18 @@ The commands, in `heiko.cmd`:
 | `cmd.infer(request)`                                                                                                           | with `uses.infer`: the person's model (below); awaited                                                                                                                                                                              |
 | `cmd.decide.ask(request)`                                                                                                      | with `uses.decide`: the decider, in a tool's `call` and every run hook but `on_event`, booked to the run; awaited, it gives `(answers, cost)`                                                                                       |
 | `cmd.http.request(request)`                                                                                                    | with `uses.network`: an HTTP request (below); awaited                                                                                                                                                                               |
-| `cmd.store.get(key)`, `get_many(keys)`, `list(prefix, opts?)`, `search(prefix, query, opts?)`, `commit(spec)`; `put`, `delete` | with `uses.store`: the plugin's store in the project (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                                  |
-| `cmd.app_store.*`                                                                                                              | with `uses.store`: the plugin's app-wide store across projects, with the same commands as `cmd.store`                                                                                                                               |
-| `cmd.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)`, `query(text, opts?)`      | with `uses.search`: the plugin's Tantivy BM25 full-text search index in the project; writes are given and committed together at step end, `query` is awaited                                                                        |
-| `cmd.app_search.*`                                                                                                             | with `uses.search`: the plugin's app-wide full-text search index across projects, with the same commands as `cmd.search`                                                                                                            |
+| `cmd.store.get(key)`, `get_many(keys)`, `list(prefix, opts?)`, `search(prefix, query, opts?)`, `commit(spec)`; `put`, `delete` | with `uses.store`: the plugin's store in the workspace (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                                |
+| `cmd.app_store.*`                                                                                                              | with `uses.store`: the plugin's app-wide store across workspaces, with the same commands as `cmd.store`                                                                                                                             |
+| `cmd.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)`, `query(text, opts?)`      | with `uses.search`: the plugin's Tantivy BM25 full-text search index in the workspace; writes are given and committed together at step end, `query` is awaited                                                                      |
+| `cmd.app_search.*`                                                                                                             | with `uses.search`: the plugin's app-wide full-text search index across workspaces, with the same commands as `cmd.search`                                                                                                          |
 | `cmd.transcript()`                                                                                                             | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
 | `cmd.files.*`                                                                                                                  | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `write`, `remove`, `rename`, `mkdir` (below)                                                                                                          |
-| `cmd.blobs.put_file(path)`                                                                                                     | with `uses.files`: keeps a file's bytes in the run's project, for `ui.image` (below); awaited                                                                                                                                       |
+| `cmd.blobs.put_file(path)`                                                                                                     | with `uses.files`: keeps a file's bytes in the run's workspace, for `ui.image` (below); awaited                                                                                                                                     |
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)`                                                   | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
-| `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`, `cmd.chats.{wake, start, steer}`                                   | with `uses.chats`: the ids of the owners with stores, another owner's store or search index (`uses.search`), and waking, starting or steering chats (below)                                                                         |
+| `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`                                                                     | Jobs with `uses.chats` also need `uses.store` for owner stores or `uses.search` for indexes.                                                                                                                                        |
+| `cmd.chats.wake`, `start`, `steer`                                                                                             | With `uses.chats`, jobs can wake sessions. Hooks with an owner can request a new session or steer one within that workspace.                                                                                                        |
 | `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`                                                              | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
@@ -388,7 +394,7 @@ It needs no `give`.
 the hook calls too. It does not work in `view`, a `step` or
 `settings.view`, nor in a coroutine the plugin makes itself.
 
-`model` is stored with the run: a resumed or forked run keeps it.
+A session keeps its `model` across resumptions.
 JSON has no empty array: use `array({})` for one that must stay a list.
 
 ### The model
@@ -514,7 +520,7 @@ so far, to count steps without reading it.
   `receipt({ key = ... })` to read its delivery status.
   Declare `audience = "agent"` to load tools and hooks only for named
   agents, or `audience = "interactive"` for personal sessions. The
-  default is `"all"`. `env.run.agent` holds the current display name.
+  default is `"all"`. `env.owner.name` holds the current display name.
 - `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
   and action answers.
 - `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to
@@ -569,7 +575,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.values.strip_nulls(value)`                                                                     | recursively drops `json.null` (omitting null fields, compacting arrays) while preserving `array({})` metatables                                                        |
 | `heiko.values.sorted_keys(map)`                                                                       | deterministic sorted array of `map`'s keys                                                                                                                             |
 | `heiko.store.get(key)`, `get_many(keys)`, `list(prefix, opts?)`, `search(prefix, query, opts?)`       | with `uses.store`: awaited reads, batch lookup, range/reverse scans (`{ from?, to?, limit?, reverse? }`), and full-text keyword or regex (`{ regex?, limit? }`) search |
-| `heiko.store.app`                                                                                     | store handle for the plugin's app-wide store across projects                                                                                                           |
+| `heiko.store.app`                                                                                     | store handle for the plugin's app-wide store across workspaces                                                                                                         |
 | `heiko.store.put(key, value)`, `delete(key)`                                                          | writes, given: they land when the step ends                                                                                                                            |
 | `heiko.store.commit({ expect, put, delete })`                                                         | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                             |
 | `heiko.store.transact(fn, opts)`                                                                      | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete, bump}` with read-your-writes and deep-copied `expect`)                               |
@@ -577,7 +583,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.store.of(owner)`, `owners()`                                                                   | store helpers for `owner` in a job, and awaited list of `{ id, name }` owners (`uses.chats`)                                                                           |
 | `heiko.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)` | with `uses.search`: Tantivy full-text BM25 index writes, given and committed together at step end (`opts = { namespace? }`)                                            |
 | `heiko.search.query(text, opts?)`                                                                     | with `uses.search`: awaited BM25 full-text query returning `{ { id, score, snippet? }, ... }` (`opts = { limit?, fields?, namespace?, filter? }`)                      |
-| `heiko.search.namespace(name)`, `app`, `of(project)`                                                  | scoped namespace handle, app-wide index, and per-project index in a job (`uses.chats`)                                                                                 |
+| `heiko.search.namespace(name)`, `app`, `of(owner)`                                                    | scoped namespace handle, app-wide index, and workspace index in a job (`uses.chats`)                                                                                   |
 | `heiko.files.*`                                                                                       | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `write`, `remove`, `rename`, `mkdir`                                |
 | `heiko.files.normalize_remote(url)`                                                                   | pure canonicalization of a Git remote URL or path (`github.com/o/n`, `[::1]/o/n`, `/srv/r`) matching `remote`                                                          |
 | `heiko.http.request(request)`                                                                         | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                  |
@@ -695,8 +701,8 @@ App-level views returned from `app()` may also populate:
 
 - `app.waiting`: `{ groups = { { name, run?, items = { ... }, away? } } }`,
   pending items waiting on the person for desktop/phone notifications.
-- `app.run_status`: `{ [project] = { name?, state, tone? } }`, app-backed
-  run status line entry for the runs of the project with that id.
+- `app.run_status`: `{ [owner] = { name?, state, tone? } }`, app-backed
+  run status line entry for the runs of the workspace with that id.
 
 `view` is drawn after each step that changed the model, from a frozen
 copy of it: `view(model, env)` reads, and cannot change the model nor
@@ -782,8 +788,8 @@ A plugin's `commands` are slash commands in the composer's menu, each
 with its `description`, what follows it (`args`, such as
 `"<version>"`) and an `icon`. Typed in a chat, `/name text` runs
 `run(text, model, env)` on that chat's model, as an action does. Typed
-outside a chat, it runs with `env.run.id` empty and an empty model: what it
-keeps is dropped, and `heiko.give(heiko.cmd.interface("send", { text }))` starts a chat
+outside a chat, it has no `env.run`. The host discards its temporary
+model after the call. Use `heiko.give(heiko.cmd.interface("send", { text }))` to start a chat
 with `text`. In tests,
 `run:action("/name", { text = "..." })`. A chat started with `/name
 text` takes its title from `text`, its leading `--flag value` pairs
@@ -799,51 +805,45 @@ sends the composer on Enter and keeps what it says. In tests,
 An action of a plugin with `uses.decide`, a button's or a page's, may
 await `cmd.decide` too, the host's, and has a tool's time for it.
 
-A plugin's `jobs` are work it does by itself while heiko runs: each
-`run(_, model, env)` once `every` seconds passed since it last ran (at least 1),
-heiko's restarts or not, shown with the person's other jobs. One that
-runs more often than every minute is a tick: it is not shown, and when
-it last ran is kept only while heiko runs. Its `model` is its own,
-kept from run to run; `env.run` is empty, and it has no `env.project`. A job reaches what the
-plugin's other hooks outside a run do: HTTP to its hosts, and `infer`
-with `uses.model`. A new job is new reach. In tests, `run:job(name)`.
+A job runs while Heiko is open. Declare `every` in whole seconds
+(minimum 1) and implement `run(_, model, env)`. The host keeps each job's
+model across invocations. Intervals below one minute run in the background.
+Longer jobs appear in the jobs list. Jobs run at app scope, with access to
+the plugin's declared HTTP hosts and, with `uses.model`, inference.
 
-With `uses = { chats = true }`, a job reaches every chat: `heiko.await(cmd.owners())`
-lists the ids of the owners the plugin keeps a store in, `cmd.stores(owner)`
-is one's store, as `cmd.store` is in a hook (`heiko.await(cmd.stores(owner).get(key))`,
-`heiko.give(cmd.stores(owner).put(key, value))`), and
-`heiko.await(cmd.chats.wake(run, text))` starts a turn of the chat `run`
-on heiko's message `text`. It answers `"started"`, `"busy"` when a turn of the chat is going, or
-`"gone"` when the chat takes no more messages, and fails when the turn
-could not start; what the job wrote to its stores is kept just before,
-as the turn may read them. `uses.chats` is new reach: the plugin starts
-turns, which cost.
+A job with `uses.chats` can send a message to an existing session with
+`heiko.await(cmd.chats.wake(run, text))`. The result is `"started"`,
+`"busy"` or `"gone"`. Starting a turn can incur model costs. With
+`uses.store` as well, `heiko.await(cmd.owners())` lists owners whose stores
+the plugin has created and `cmd.stores(owner)` selects one. A job with
+`uses.chats` and `uses.search` can use `cmd.searches(owner)`. Writes before
+a wake are visible to the receiving turn.
 
 A plugin with `nav`, `{ label, icon? }`, has an entry in the sidebar that
 opens its page; `icon` names one of the interface's icons.
 
 ### Store ownership and checkout access
 
-Use `env.run.project` as a stable store key. A display name can change.
-A session with a checkout exposes `env.run.checkout` as `{ id, name }`.
-Use the file operations for access to granted folders.
+Use `env.owner.id` for a stable workspace identity. Names can change.
+Every session belongs to a workspace and can have one checkout.
+`env.run.checkout` provides its ID and display name. Read files through
+the granted folders.
 
-Pages, `owner_data`, `recover` and other hooks outside a session have
-no checkout. They receive `env.run = { project }` and the owner's
-`env.project = { id, name }`. App pages, setup and jobs have no owner.
+| Hook                                                                   | `env.owner` | `env.run` | `cmd.store` and `cmd.search` |
+| ---------------------------------------------------------------------- | ----------- | --------- | ---------------------------- |
+| Session turn or action                                                 | Yes         | Yes       | Workspace                    |
+| Owner page, owner action, `owner_data`, `recover`, tracker delivery    | Yes         | No        | Workspace                    |
+| App page, app action, setup, job, forge, title, notification, PR draft | No          | No        | App                          |
 
-With `uses = { store = true }`, a plugin keeps a store in each
-project, apart from heiko's and from every other plugin's and from its
-own in any other project: keys and
-JSON values. Reads are awaited, `heiko.await(cmd.store.get(key))` (`nil`
-when the key is not there) and `heiko.await(cmd.store.list(prefix))`
-(each `{ key, value }`, in key order); writes are given,
-`heiko.give(cmd.store.put(key, value))` and
-`heiko.give(cmd.store.delete(key))`. A read after a write sees it. The
-store is shared by every run in the project, whichever of its
-repositories each works in, and taken a step at a
-time: a step's writes are kept when it ends, all of them or, when it
-fails, none. Across an await, another run may write. So a hook that
+With `uses.store`, each plugin has a separate key-value store in each
+workspace and one shared app store. `heiko.await(cmd.store.get(key))`
+returns `nil` for a missing key. `heiko.await(cmd.store.list(prefix))`
+returns `{ key, value }` pairs in key order. Use `heiko.give` for
+`cmd.store.put(key, value)` and `cmd.store.delete(key)`. All sessions of
+the same owner share their workspace store. The current step sees its
+own writes and commits them together on success.
+
+Across an await, another run may write. So a hook that
 reads, then writes, as claiming something does, reads again after any
 await between the two. A store is new reach.
 
@@ -859,26 +859,20 @@ local function claim(id, env)
 end
 ```
 
-`pages` are the plugin's pages of a project: each `page(params,
-model, env)` returns a view tree, `params.project` the project's id, its
-store in `cmd.store`, and `env.run.decide` whether a decider key is saved. A
-page is a hook: it may await its store and files. A run's view
-links to one of them with `params.project`:
-`ui.link("Review", "rules", { params = { project = env.run.project } })`. `owner_nav`, `{ label, page, icon? }`, is its entry under
-each project in the sidebar, opening that page of that project; `owner_data(_, model, env)`
-returns what the entry shows, `{ nav = { detail? } }` among it:
-`detail` is a count (`"8 notes"`), which the row draws as a quiet
-number, and nothing on the row asks for attention. Its `owner_data.composer`, `{ placeholder, prompt }`, is a
-suggestion for the next run there: the empty composer of a new run says
-`placeholder`, and Tab puts `prompt` in it. The first active plugin's
-shows. A page's buttons and inputs carry out the plugin's `actions`
-in that project, on its store there, with the page's own params in
-`args.params`. Its links to its own pages (`ui.link(label, page, {
-params })`) open them of that project.
+A page in `pages` takes `(params, model, env)` and returns a view tree.
+The host supplies `params.owner` for an owner page. It can await store
+and file operations. Link to it from a session with
+`ui.link("Review", "rules", { params = { owner = env.owner.id } })`.
+Page actions run with the same scope and receive `args.params`.
 
-`recover(input, model, env)` is called once as heiko starts, in each
-project, with `input.runs`, the runs heiko found cut off when it last
-closed: what the plugin keeps for them it lets go of there.
+`owner_nav = { label, page, icon? }` adds a page under each workspace.
+`owner_data(_, model, env)` can return `nav = { detail = "8 notes" }`
+and a `composer = { placeholder, prompt }` suggestion. Tab inserts the
+first active plugin's suggestion into an empty new session.
+
+On startup, `recover(input, model, env)` runs for each owner, including
+owners with stored data. Use `input.runs` to release resources held by
+interrupted sessions.
 
 The local tracker receives `run_started(input, model, env)` when a
 session starts or resumes on an assigned issue. Its input is
@@ -894,18 +888,17 @@ to the same pull by repository and number within the owning tracker.
 Return `true` when the tracker changed and `false` for a duplicate.
 Heiko replays saved publications when it starts.
 
-The plugin's `owner_data.issues` is
-the project's issues as heiko shows them: `{ columns = { { id, title }
+`owner_data.issues` describes the workspace tracker. `{ columns = { { id, title }
 }, issues = { { id, title, description, column, priority, maker
 ("person" or "agent"), made_in?, created?, runs, waits_on, blocks, tags,
 shown_by? } }, moves = { { id, issue, run?, to, title, line, confirm = {
 label, action, args }, refuse = { label, action, args } } }, filters = {
 { id, label } }, views = { { label, page, params? } }, save? }`. `save`
 and a move's `action`s name the plugin's own `actions`, carried out in
-the project (`save` with `{ text }`); a view opens one of its pages
+the workspace (`save` with `{ text }`); a view opens one of its pages
 there.
 
-What waits on the person's decision is an item in the project's inbox,
+What waits on the person's decision is an item in the workspace's inbox,
 never a mark on a sidebar row. `owner_data.inbox` is the plugin's
 items there: `{ { id, icon or status, title, line, at?, run?, issue?,
 detail?, prompt?, actions?, open? } }`. `id` is the item's own and
@@ -916,21 +909,21 @@ run it holds, which makes it that run's one item, and `issue` the issue
 it is about; `detail` is a tree drawn beside the list; `prompt` is the
 bold line of its card of answers; each of `actions` is `{ label,
 action, args?, primary?, said? }`, one of the plugin's own `actions`
-carried out in the project, `said` being what the Done tab says once
+carried out in the workspace, `said` being what the Done tab says once
 that answer was given (`"You sent it back"`); and `open` is `{ label,
-page, params? }`, one of its pages of the project. List an item while
+page, params? }`, one of its pages of the workspace. List an item while
 the thing waits, exactly one per thing, and leave it out once it is
 answered: every answer on the card must take the item away. The same
-list in what `app` returns (`app.inbox`) is not one project's and shows
-in every project's inbox, its actions carried out with no project. In
-tests, read it from `run:owner_data().inbox` or `run:app().inbox`,
-carry an action out with `run:action(action.action, action.args)`, and
-draw `detail` with `t.screen` at both sizes.
+list in `app.inbox` appears across workspaces. Its actions run at app
+scope. In tests, obtain the inbox with `run:owner_data()` or `run:app()`.
+Use `run:page_action(name, args)` for workspace entries and
+`run:app_action(name, args)` for app entries. Check the detail view on
+desktop and phone with `t.screen`.
 
 With `uses = { chats = true }`, call
 `heiko.await(heiko.cmd.chats.start{ text = message, issue = id })`.
 The host opens a conversation for the current owner and returns
-`{ run, project }`. The issue is optional and must belong to that owner.
+`{ run, owner }`. The issue is optional and must belong to that owner.
 A conversation starts without a checkout. Send work to a peer through
 `heiko.cmd.agents.handoff`. To steer a chat owned by the same agent, call
 `heiko.await(heiko.cmd.chats.steer{ run = id, text = message })`.
@@ -966,7 +959,7 @@ it reads (8 MiB without one); `cmd.files.list(path)` what a folder
 holds, `{ name, dir, size }` each; `cmd.files.image(path)` its `size`
 and, when heiko draws it, its `mime`, `width` and `height` (none for an
 SVG). `cmd.blobs.put_file(path)` keeps a file of at most 8 MiB in the
-run's project and gives `{ id, digest, size_bytes }`, for
+run's workspace and gives `{ id, digest, size_bytes }`, for
 `ui.image`: its bytes never pass through the plugin. Each folder is new
 reach.
 
@@ -987,9 +980,7 @@ the folders it is in; `cmd.files.remove(path)` removes a file or an
 empty folder; `cmd.files.rename(from, to)` moves one, in place of a file
 there; `cmd.files.mkdir(path)` makes a folder. A path is written where
 it really is, and nothing past the written folders, nor the folder
-itself, is. `"repository"` names heiko's own folder for one repository,
-beside its rules: in a run, the run's home repository's; in a hook of a
-project outside a run, the project's first repository's. A plugin's own
+itself, is. A plugin's own
 folders, `"data/<name>"` and `"repository/<name>"`, are written with no
 Allow, and any other it writes waits for an Allow of its own.
 The `repository` folder belongs to the checkout attached to this session.
@@ -1024,18 +1015,18 @@ The host runs `app` as it draws the catalog, at most once a second; its
 `nav` gives the sidebar entry's `detail`, a count, and its `inbox` what
 of the app waits on the person. `page` draws in
 place of the plugin's card on the plugins page, and its buttons are its
-actions, run with no run and no project; `heiko.reveal` shows a folder
+actions, run with no run and no workspace; `heiko.reveal` shows a folder
 `uses.files` names in the file manager. `commands.list` gives the
 composer's commands by name, and `run` carries one out. A test reaches
 them with `run:app()`, `run:app_page(app)` and `run:commands(app)`, its
 `spec.roots` saying where each folder is.
 
-A page of `pages` is drawn outside any project too, as a page of
-the app: a link that names no `project` opens it there, as `nav.page`
+A page of `pages` is drawn outside any workspace too, as a page of
+the app: a link that names no `owner` opens it there, as `nav.page`
 does, with `cmd.files` and the plugin's store of the app, and it is
 drawn again as what `app` keeps changes. A page reads what the inputs
 `drafts` names hold as `params.drafts`, drawn again as they change. A
-button may name `heiko.open` (`{ page, params, project }`), and an action
+button may name `heiko.open` (`{ page, params, owner }`), and an action
 give `heiko.give(heiko.cmd.interface("open", { ... }))`: one of the plugin's own pages,
 for the selected owner or for the app.
 `ui.switch(label, detail, on, action, args)` is a switch whose flip
@@ -1048,7 +1039,7 @@ setup. Return `{ step, at, title, heading, detail, body }` with `at` set to
 The plugin renders its own configuration. Repository choices stay in the
 picker. Use `models(app)` for the Models screen. Their buttons may name `heiko.copy` (`text`,
 and a `url` to open after), `heiko.open_url` (an `https` one) and
-`heiko.setup_done`. Outside a project, `cmd.store` in `app`, a page of
+`heiko.setup_done`. Outside a workspace, `cmd.store` in `app`, a page of
 the app, its actions and a job is the plugin's store of the app. A test
 reaches them with `run:setup(app)`, `run:models(app)`, and a forge's
 hooks with `run:forge(name, input)`.
@@ -1077,7 +1068,7 @@ chat's side panel. Three pieces are bound to a key of the settings
 - `ui.field(key, { kind = "number", placeholder = "..." })`: a line of
   text, or a number; Enter saves it.
 
-The person sets them everywhere or per project. A value the schema
+The person sets them everywhere or per workspace. A value the schema
 no longer accepts gives way to the defaults, and the pane says so.
 
 ### Modules
@@ -1162,8 +1153,8 @@ local t = heiko.test
 t.case("what it checks", function()
   local run = t.run {
     now = "2026-10-09T10:00:00Z",  -- an ISO date: a Friday
-    id = "r1", project = "p-1",    -- the run's id and its project's id, else "test"
-    project_name = "heiko",        -- env.project.name, else the project's id
+    id = "r1", owner = "personal",  -- session ID and workspace ID
+    owner_name = "Personal",       -- defaults to the workspace ID
     checkout = { id = "r", name = "heiko" }, -- omit for a conversation without a checkout
     settings = { ... },            -- else the defaults
     state = { ... },               -- the model, else {}
@@ -1182,7 +1173,7 @@ t.case("what it checks", function()
     http = function(request) return { status = 200, json = { ... } } end,  -- cmd.http.request
     secrets = { github = true },   -- which secrets are set
     offset = 3 * 3600,             -- the host's seconds from UTC, else 0
-    stores = { other = { ... } },  -- a job's cmd.stores, by project id; the run's own is under its project's
+    stores = { other = { ... } },  -- a job's cmd.stores, keyed by owner ID
     wake = "started",              -- what cmd.chats.wake answers: a value, or a function of run and text
     job_state = { ... },           -- a job's own model, else {}
     files = { ["plot.png"] = { size = 120, image = { mime = "image/png", width = 4, height = 3 } },
@@ -1209,14 +1200,15 @@ end)
   `run:view()`; each takes what the hook is given, and runs it to its
   end, answering each await from the fakes. `run:call(f)` runs
   `f(model, env)` as a hook, for a module's function that awaits.
-- `run:page(name, params)` draws a page of the run's project
-  (`params.project` is its id unless given), `run:owner_data()` what
-  the plugin keeps of it and `run:recover(input)` its `recover`: each
-  with the run's `env.run` and `env.project`. `run:started{ run, issue }`
-  calls `run_started` and `run:published` calls `run_published`. `run.chats` is each chat
-  asked for, `{ kind = "start", project, text, issue? }` or
-  `{ kind = "steer", run, text }`. A new chat starts with the caller's
-  owner. `run.stores` includes the run's own store (`run.store`).
+- `run:page(name, params)` draws an owner page. The harness supplies
+  `params.owner` from the workspace. `run:page_action(name, args)` uses
+  the same workspace store. `run:app_action(name, args)` uses
+  `run.app_store`. `run:action(name, args)` targets the session.
+- `run:owner_data()`, `run:recover(input)`, `run:started{ run, issue }`
+  and `run:published(input)` receive the owner without a session.
+  `run.stores` includes this workspace's `run.store`. Inspect
+  `run.chats` for `{ kind = "start", owner, text, issue? }` and
+  `{ kind = "steer", run, text }`.
 - `run:at(iso)` moves the run's clock, `env.now`.
 - `run.notices` is each notice `cmd.notice` showed, in order.
 - `run.files` is `files` as the plugin left them, what it wrote too;
@@ -1369,15 +1361,16 @@ end)
   `model` (each turn a part or a list: `{ text }`, `{ thinking }`,
   `{ tool, args }`, `{ usage = { input, output } }`,
   `{ error = { code, message } }`, `{ stop = "length" }`), `name` (the
-  model's id), `settings`, `kind`, `project` (the run's project's id,
-  `test` unless given; it works in the one repository `test`), `files` (text,
+  model's ID), `settings`, `agent` (a named agent identity, omitted for
+  a personal session), `files` (text,
   `t.bytes(base64)` or `t.png(w, h)`), `tools` (fake tools: a name to a
   text, a list taken in order, or `{ error }`; `{path}` in a text is the
   call's argument, `{x*size}` is `x` that many times), `decide` (rules,
   first match answers: `{ id = "call_", predicate = 0.9 }`,
-  `{ has = "error[", predicate = 0.95 }`, or `{ error = 503 }`), and `then`
-  (forks, each from where the run before it ended, with its own
-  `prompt`, `steer`, `settings` and `decide`), `data` and `repository`
+  `{ has = "error[", predicate = 0.95 }`, or `{ error = 503 }`), and `steps`.
+  Use `{ kind = "fresh", prompt }` for a new session,
+  `{ kind = "resume", prompt }` for a continuation, or
+  `{ kind = "compact" }` for idle compaction. Use `data` and `repository`
   (what heiko's data folder and its folder for the run's home repository hold, as
   `files`), and `commits` (`{ turn, change, paths }`, the commit a turn
   leaves, for `turn_end`).
@@ -1385,7 +1378,7 @@ end)
   `outcome` (`text`, `stop`, `usage`), `error`, `events`, `state`,
   `rewrites` (the context's, by plugin), `logs`, `charged`, `archive`
   (each archived file's `text` and `mode`), and for the first run
-  `forks`, `requests` (each request the model got: its `messages`,
+  `steps`, `requests` (each request the model got: its `messages`,
   `instructions`, `tools`), `decide` (what the decider was asked), `workspace`,
   `blobs`, and `data` and `repository` (each file there as the loop left
   it, by path).

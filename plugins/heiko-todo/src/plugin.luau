@@ -8,8 +8,7 @@ local TODOS_SEARCH = heiko.search.namespace("todos")
 
 -- Indexes this run's checklist items into the owner-level Tantivy `todos`
 -- namespace and removes any trailing slots if the list shrank.
-local function sync_search(run_id, list, prev_count)
-	local scope = (type(run_id) == "string" and run_id ~= "") and run_id or "default"
+local function sync_search(scope, list, prev_count)
 	for i, step in ipairs(list) do
 		TODOS_SEARCH.upsert(scope .. ":" .. tostring(i), {
 			title = step.text,
@@ -150,7 +149,7 @@ local tools = {
 			model.ended = nil
 			model.step_calls = model.step_calls or array({})
 			table.insert(model.step_calls, env.run.call)
-			sync_search(env.run and env.run.id, list, prev_count)
+			sync_search(env.run.id, list, prev_count)
 			return { steps = #list, done = steps.done(list) }
 		end,
 		-- How far the list is; its line shows only where a view leaves it
@@ -183,7 +182,7 @@ local tools = {
 				opts.filter = { status = status }
 			end
 			local hits = TODOS_SEARCH.query(query, opts)
-			local current_run = (env.run and env.run.id and env.run.id ~= "") and env.run.id or "default"
+			local current_run = env.run.id
 			local out = array({})
 			for _, hit in ipairs(hits) do
 				local run_id, idx = string.match(hit.id, "^(.*):(%d+)$")

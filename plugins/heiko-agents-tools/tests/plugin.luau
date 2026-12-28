@@ -2,7 +2,7 @@ local heiko = require("heiko")
 local t = heiko.test
 
 local function agent_run(agents)
-	return t.run({ agent = "triage", agents = agents })
+	return t.run({ owner_name = "triage", agents = agents })
 end
 
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()

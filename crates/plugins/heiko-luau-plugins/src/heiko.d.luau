@@ -46,50 +46,31 @@ type ModelInfo = {
 	efforts: { string },
 }
 
--- A repository of a workspace: its id, the name the workspace lists it
--- under, and its checkout.
-type RepoEnv = {
-	id: string,
-	name: string,
-	path: string,
-}
+type OwnerEnv = { id: string, name: string }
+type Checkout = { id: string, name: string }
 
--- The workspace a hook works in: its id, which keys what a plugin keeps of
--- it, the name the switcher lists it under, and all its repositories.
-type OwnerEnv = {
-	id: string,
-	name: string,
-	repos: { RepoEnv },
-}
-
-type RunEnv = {
-	id: string?,
-	kind: ("chat" | "app")?,
-	-- The owner's id.
-	owner: string?,
-	-- In a run, the repositories it works in, its home first; in a hook
-	-- of a workspace outside a run, all the workspace's.
-	repos: { RepoEnv }?,
-	repo_kind: string?,
-	model: string?,
-	turn: number?,
+type Session = { id: string, checkout: Checkout? }
+type TurnEnv = Session & {
+	model: string,
+	external: boolean,
+	turn: number,
 	call: string?,
-	live: boolean?,
-	decide: boolean?,
-	picked: { { name: string, id: string, folder: string?, remote: string? } }?,
 }
+type ActionEnv = Session & { live: boolean }
 
-type Env = {
-	run: RunEnv,
-	-- In every hook that has a workspace.
-	owner: OwnerEnv?,
+export type HookEnv = {
+	decide: boolean,
 	now: Now,
 	settings: { [string]: any },
 	models: { ModelInfo },
 	drafts: { [string]: string }?,
-	-- In an action: the model as the device that sent it had it.
+	-- The session model seen by the device that sent this action.
 	seen: any?,
-}
+} & (
+	{ owner: nil, run: nil }
+	| { owner: OwnerEnv, run: nil }
+	| { owner: OwnerEnv, run: TurnEnv | ActionEnv }
+)
 
 type UiPiece = {
 	piece: string,
@@ -142,7 +123,7 @@ type InferRequest = {
 	instructions: string?,
 	messages: { { role: "user" | "assistant", text: string | { string } } }?,
 	conversation: (boolean | number)?,
-	tools: { string | { name: string, description: string?, parameters: { [string]: any }?, call: (args: any, model: any, env: Env) -> any } }?,
+	tools: { string | { name: string, description: string?, parameters: { [string]: any }?, call: (args: any, model: any, env: HookEnv) -> any } }?,
 	wait_for: { string }?,
 	rounds: number?,
 }
@@ -305,8 +286,6 @@ type HeikoFiles = {
 	roots: () -> { [string]: string },
 	remote: (path: string) -> { url: string, normalized: string }?,
 	-- decode_path removed
-	repositories: () -> { { id: string, owner: string, name: string, folder: string?, remote: string?, normalized: string? } },
-	repository: (name: string) -> string?,
 	write: (path: string, text: string) -> (),
 	remove: (path: string) -> (),
 	rename: (from: string, to: string) -> (),
@@ -388,7 +367,7 @@ type CmdSearch = {
 	query: (text: string, opts: SearchQueryOpts?) -> Command,
 }
 
-type HeikoCmd = {
+export type HeikoCmd = {
 	store: CmdStore,
 	app_store: CmdStore,
 	stores: (owner: string) -> CmdStore,
@@ -403,8 +382,6 @@ type HeikoCmd = {
 		frontmatter: (path: string) -> Command,
 		roots: () -> Command,
 		remote: (path: string) -> Command,
-		repositories: () -> Command,
-		repository: (name: string) -> Command,
 		write: (path: string, text: string) -> Command,
 		remove: (path: string) -> Command,
 		rename: (from: string, to: string) -> Command,
@@ -439,7 +416,7 @@ type HeikoCmd = {
 	notice: (notice: { title: string, body: string? }) -> Command,
 	chats: {
 		wake: (run: string, text: string) -> Command,
-		start: (chat: { owner: string?, repo: string?, text: string, issue: string? }) -> Command,
+		start: (chat: { text: string, issue: string? }) -> Command,
 		steer: (chat: { run: string, text: string }) -> Command,
 	},
 	agents: {
@@ -731,7 +708,7 @@ type HeikoTest = {
 	hooks: (name: string, spec: { [string]: any }, opts: { cases: number?, reproduce: string? }?) -> (),
 }
 
-type Heiko = {
+export type Heiko = {
 	plugin: (spec: { [string]: any }) -> { [string]: any },
 	agent: (spec: { [string]: any }) -> { [string]: any },
 	secret: (name: string, prefix: string?) -> SecretRef,
@@ -775,8 +752,8 @@ type Heiko = {
 		models: { { id: string, family: string?, tier: string?, efforts: { string }?, [string]: any } }?,
 		wanted: string?
 	) -> { id: string, family: string?, tier: string?, efforts: { string }?, [string]: any }?,
-	now: (env: Env) -> number,
-	now_ms: (env: Env) -> number,
+	now: (env: HookEnv) -> number,
+	now_ms: (env: HookEnv) -> number,
 	test: HeikoTest,
 }
 
