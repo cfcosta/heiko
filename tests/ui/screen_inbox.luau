@@ -40,13 +40,8 @@ t.screen("inbox triage covers waiting variants, done tab, and opening runs", fun
 	local inbox_screens = {
 		"inbox",
 		"inbox-ask",
-		"inbox-stopped",
-		"inbox-land",
 		"inbox-move",
 		"inbox-pr",
-		"inbox-issues",
-		"inbox-rule",
-		"inbox-server",
 		"inbox-done",
 	}
 	for _, name in ipairs(inbox_screens) do
@@ -78,35 +73,25 @@ t.screen("inbox triage covers waiting variants, done tab, and opening runs", fun
 	app:assert_layout_clean()
 end)
 
-t.screen("inbox renders plugin INBOX items and dispatches their action buttons", function(app)
-	app:desktop()
-	for _, name in ipairs({ "inbox-rule", "inbox-server", "inbox-move" }) do
-		app:open(name)
-		app:assert_layout_clean()
-	end
+local function expect_confirmation(app)
+	local sent = ui.events(app, "PluginAct")
+	t.equal(#sent, 1, "the inbox sends one decision")
+	local message = sent[1]
+	t.equal(message.plugin, "heiko-luau-plugins")
+	t.equal(message.action.act, "project_action")
+	t.equal(message.action.plugin, "heiko-issues")
+	t.equal(message.action.project, "heiko-agent")
+	t.equal(message.action.action, "confirm")
+	t.equal(message.action.args.move, "mv-1")
+end
 
-	-- Find any rendered plugin inbox action button and verify clicking it emits PluginAct.
-	app:open("inbox-rule")
+t.screen("inbox sends the selected issue move to its tracker", function(app)
+	app:desktop()
+	app:open("inbox-move")
+	app:assert_layout_clean()
 	app:take_events()
-	local act_btn = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 17) == "inbox-plugin-act-" then
-			act_btn = el
-			break
-		end
-	end
-	t.equal(act_btn ~= nil, true, "the inbox rule has a plugin action")
-	do
-		app:click(act_btn.id)
-		local events = app:take_events()
-		local saw_act = false
-		for _, ev in ipairs(events) do
-			if type(ev) == "table" and ev.PluginAct ~= nil then
-				saw_act = true
-			end
-		end
-		t.equal(saw_act, true, "clicking plugin inbox action emits PluginAct")
-	end
+	ui.click_button(app, "Move to Done")
+	expect_confirmation(app)
 	app:assert_layout_clean()
 end)
 
@@ -169,7 +154,8 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 		app:take_events()
 		seed(app, "waiting-c", "Waiting newer", "waiting", "earlier offscreen preview payload")
 		app:assert_hittable("Waiting")
-		app:assert_text("3")
+		-- On a phone, opening alpha read the reply. The desktop only previewed it.
+		app:assert_text(if width < 720 then "2" else "3")
 		if width >= 720 then
 			app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
 			app:assert_text("alpha preview details")
@@ -220,7 +206,7 @@ t.screen("client_inbox_list mounts the native plugin row without answering on re
 		ui.assert_not_hittable(app, "Open the run")
 		return
 	end
-	app:open("inbox-rule")
+	app:open("inbox-move")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()
 	local selected = nil
@@ -230,14 +216,12 @@ t.screen("client_inbox_list mounts the native plugin row without answering on re
 			break
 		end
 	end
-	assert(selected, "the mounted inbox rule provides its real action")
+	assert(selected, "the pending move provides its real action")
 	app:resize(720, 900)
 	app:resize(1440, 900)
 	for _, event in ipairs(app:take_events()) do t.equal(event.PluginAct, nil) end
 	click(app, selected.id)
-	local sent = ui.events(app, "PluginAct")
-	t.equal(#sent, 1)
-	t.equal(sent[1].plugin == "heiko-luau-plugins" or sent[1].plugin == "heiko-mcp", true, "plugin inbox action emits PluginAct")
+	expect_confirmation(app)
 end)
 
 t.screen("client_inbox_list keeps offscreen preview bodies out of the list", function(app)
@@ -390,7 +374,7 @@ t.screen("client_inbox_preview dispatches plugin preview actions without redraw 
 	if app:root().platform == "phone" then
 		return
 	end
-	app:open("inbox-rule")
+	app:open("inbox-move")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	local preview_btn = nil
 	for _, el in ipairs(app:elements()) do
@@ -424,9 +408,7 @@ t.screen("client_inbox_preview dispatches plugin preview actions without redraw 
 	end
 	assert(answer_btn, "Luau Inbox preview renders plugin answer button")
 	click(app, answer_btn.id)
-	local acts = ui.events(app, "PluginAct")
-	t.equal(#acts, 1, "clicking plugin preview answer emits one PluginAct")
-	t.equal(acts[1].plugin == "heiko-luau-plugins" or acts[1].plugin == "heiko-mcp", true, "plugin preview action emits PluginAct")
+	expect_confirmation(app)
 	app:assert_layout_clean()
 end)
 

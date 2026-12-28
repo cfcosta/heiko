@@ -3,7 +3,7 @@
 local t = require("heiko").test
 local ui = require("ui")
 local families = {
-	Inbox = "inbox agents-home inbox-ask inbox-stopped inbox-move inbox-land inbox-pr inbox-issues inbox-server inbox-rule inbox-done",
+	Inbox = "inbox agents-home inbox-ask inbox-move inbox-pr inbox-done",
 	More = "more",
 	Runs = "runs",
 	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "

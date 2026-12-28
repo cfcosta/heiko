@@ -67,14 +67,20 @@ fn assistant_msg(model: impl Into<String>, body: &str) -> Message {
 pub static SCREENS: &[(&str, Screen)] = &[
     // Inbox variants
     ("inbox", open_inbox),
-    ("inbox-ask", open_inbox),
-    ("inbox-stopped", open_inbox),
-    ("inbox-land", open_inbox),
-    ("inbox-move", open_inbox),
-    ("inbox-pr", open_inbox),
-    ("inbox-issues", open_inbox),
-    ("inbox-rule", open_inbox),
-    ("inbox-server", open_inbox),
+    ("inbox-ask", |ws, host| {
+        open_inbox(ws, host);
+        ask_at(ws, "ask");
+        nav(ws, Route::inbox());
+    }),
+    ("inbox-move", |ws, host| {
+        propose_move(ws, host);
+        nav(ws, Route::inbox());
+    }),
+    ("inbox-pr", |ws, _| {
+        let review = rotation_jitter();
+        let _ = ws.apply(&HostUpdate::Run(Box::new(review)), 0);
+        nav(ws, Route::inbox());
+    }),
     ("inbox-done", |ws, _| {
         nav(
             ws,
@@ -94,9 +100,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("active", |ws, _| {
         ensure_retry_after(ws);
         nav(ws, Route::Active);
-    }),
-    ("land-repositories", |ws, _| {
-        nav(ws, Route::Run(rid("rotation-jitter")))
     }),
     ("history", |ws, _| nav(ws, Route::History)),
     ("plugins", |ws, _| nav(ws, Route::Plugins)),
@@ -236,9 +239,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("issues", open_issues_board),
     ("issues-board", open_issues_board),
     ("issues-proposed", |ws, host| {
-        host.landed();
-        let catalog = host.catalog(crate::catalog());
-        let _ = ws.apply(&HostUpdate::catalog(catalog), 0);
+        propose_move(ws, host);
         nav(ws, Route::board());
     }),
     ("issues-list", |ws, _| {
@@ -376,8 +377,26 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("todo", |ws, _| open_todo(ws)),
 ];
 
+fn propose_move(ws: &mut HeadlessWorkspace, host: &DemoHost) {
+    host.propose_move();
+    let catalog = host.catalog(crate::catalog());
+    let _ = ws.apply(&HostUpdate::catalog(catalog), 0);
+}
+
 fn open_inbox(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     nav(ws, Route::inbox());
+    let id = rid("retry-review");
+    if !ws.synced.runs.iter().any(|r| r.id == id) {
+        let mut review = RunView::new(id, "Retry limits", "reviewer", MODEL)
+            .in_repo("heiko-agent");
+        review.status = RunStatus::Finished(StopReason::Stop);
+        review.push_user("Review the retry policy.");
+        review.items.push(heiko_ui_state::view::Item::Text("The client now respects Retry-After. Should the cap also apply to streamed responses?".into()));
+        review
+            .items
+            .push(heiko_ui_state::view::Item::TurnEnd { turn: 1 });
+        let _ = ws.apply(&HostUpdate::Run(Box::new(review)), 0);
+    }
 }
 
 fn open_run(ws: &mut HeadlessWorkspace, _: &DemoHost) {

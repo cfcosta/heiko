@@ -69,18 +69,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		local target
 		if mode == "desktop" then
-			app:open("inbox")
-			local in_list = false
-			for _, element in ipairs(app:elements()) do
-				if element.id == "client-list-inbox-waiting" then
-					in_list = true
-				elseif in_list and element.kind == "button" then
-					app:assert_hittable(element.id)
-					app:click(element.id)
-					target = string.match(app:route(), 'item: Some%("inbox%-(.-)"%)')
-					if target then break end
-				end
-			end
+			local fixtures = require("fixtures")
+			fixtures.seed_alpha(app)
+			app:host_update({ History = json.decode("[]") })
+			app:open("client-inbox")
+			target = "command-target"
+			fixtures.seed_waiting(app, target, "Command target", "Show next steps")
+			ui.click_button(app, "Command target", 244)
+			app:assert_route('Inbox { done: false, item: Some("inbox-command-target") }')
 		else
 			app:open("run")
 			target = string.match(app:route(), '^Run%(RunId%("(.-)"%)%)$')

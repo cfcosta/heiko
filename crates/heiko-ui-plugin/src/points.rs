@@ -900,6 +900,36 @@ pub struct MoveAnswer {
 }
 
 /// An item in a run's transcript, at a plugin's anchor.
+/// Project an existing decision into the inbox. The board and the inbox
+/// dispatch the same actions with the same proposal identifier.
+impl From<ProposedMove> for InboxItem {
+    fn from(proposed: ProposedMove) -> Self {
+        let answer = |a: MoveAnswer, primary| InboxAction {
+            label: a.label,
+            action: a.action,
+            args: a.args,
+            primary,
+            said: String::new(),
+        };
+        Self {
+            id: format!("move/{}", proposed.id),
+            mark: InboxMark::default(),
+            title: proposed.title,
+            line: proposed.line,
+            at: None,
+            run: proposed.run,
+            issue: Some(proposed.issue),
+            detail: Node::empty(),
+            prompt: String::new(),
+            actions: vec![
+                answer(proposed.confirm, true),
+                answer(proposed.refuse, false),
+            ],
+            open: None,
+        }
+    }
+}
+
 pub const TRANSCRIPT: Point<AtAnchor> = Point::new("heiko.run.transcript");
 /// Under the inspector's context meter.
 pub const CONTEXT: Point<AtRun> = Point::new("heiko.run.context");

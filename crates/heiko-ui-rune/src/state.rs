@@ -2007,11 +2007,20 @@ impl RuneShellState {
             return Vec::new();
         };
         let at = heiko_ui_plugin::points::AtProject { project: proj_id };
-        crate::plugins::contributions_by(
-            self,
-            heiko_ui_plugin::points::INBOX,
-            &at,
-        )
+        use heiko_ui_plugin::points::{INBOX, ISSUES};
+        let mut items = crate::plugins::contributions_by(self, INBOX, &at);
+        if let Some((plugin, book)) =
+            crate::plugins::contributions_by(self, ISSUES, &at)
+                .into_iter()
+                .next()
+        {
+            items.extend(
+                book.moves
+                    .into_iter()
+                    .map(|proposal| (plugin, proposal.into())),
+            );
+        }
+        items
     }
 
     /// Records a resolved Inbox item (e.g. after clicking a plugin approval)

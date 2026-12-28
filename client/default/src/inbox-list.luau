@@ -10,6 +10,7 @@ local mcp_contributions = require("./mcp-contributions")
 local function render_preview(
 	preview: heiko.InboxPreview,
 	compact: boolean,
+	narrow: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local title = kit.heading(preview.title)
@@ -22,15 +23,14 @@ local function render_preview(
 			title,
 		}, "small")
 		else title
-	local top_row: heiko.Piece = if preview.can_open_run
-		then ui.style(ui.row({
-			leading,
-			ui.style(ui.button("Open the run", kit.dispatch({kind = "inbox_preview_open_run"}), "open-run"), {
-				kbd = "↵",
-				variant = "ghost",
-			}),
-		}), {justify = "between"})
-		else leading
+	local top_row = leading
+	if preview.can_open_run then
+		local open = ui.style(ui.button("Open the run", kit.dispatch({kind = "inbox_preview_open_run"}), "open-run"), {
+			kbd = "↵", variant = "ghost",
+		})
+		top_row = if compact or narrow then kit.stack({leading, open}, "small")
+			else ui.style(ui.row({ui.style(ui.stack({leading}), {grow = true}), open}), {justify = "between"})
+	end
 	local header: heiko.Piece = if type(preview.caption) == "string" and #preview.caption > 0
 		then kit.stack({
 			top_row,
@@ -82,7 +82,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	local preview_view: heiko.InboxPreview? = (state and state.inbox_preview) or window.inbox_preview
 	local compact = window.viewport.width < 720
 	if compact and preview_view then
-		return render_preview(preview_view, true, children)
+		return render_preview(preview_view, true, true, children)
 	end
 	local function tab(label: string, count: number, done: boolean): heiko.Piece
 		local key = if done then "done" else "waiting"
@@ -138,9 +138,10 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 					local trailing: heiko.Piece? = if ts and preview_btn
 						then kit.row({ts, preview_btn}, "small")
 						else ts or preview_btn
-					local heading: heiko.Piece = if trailing
-						then ui.style(ui.row({name, trailing}), {align = "center", spacing = "small"})
-						else name
+					-- The title flexes horizontally even when a row has no timestamp.
+					local heading = ui.style(ui.row(if trailing then { name, trailing } else { name }), {
+						align = "center", spacing = "small",
+					})
 					local item_style: heiko.Style = if compact
 						then {spacing = "none"}
 						else {spacing = "none", surface = "inset"}
@@ -194,7 +195,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	if compact then
 		return list
 	end
-	local preview = if preview_view then render_preview(preview_view, false, children) else nil
+	local preview = if preview_view then render_preview(preview_view, false, window.viewport.width < 960, children) else nil
 	return ui.split(list, preview or ui.text(if inbox_view.count > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
 end
 

@@ -219,7 +219,7 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 	for _, screen in ipairs({
 		"inbox",
 		"inbox-ask",
-		"inbox-land",
+		"inbox-move",
 		"run",
 		"ask",
 		"pr",

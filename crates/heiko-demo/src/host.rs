@@ -84,9 +84,8 @@ pub struct DemoHost {
     built_in: Vec<heiko_luau_plugins::runtime::Loaded>,
     settings: Arc<Mutex<SettingsStore>>,
     pushed: Mutex<Option<mpsc::UnboundedReceiver<Push>>>,
-    /// Whether the run that is ready to land has landed: it proposes
-    /// moving its issue only then.
-    landed: AtomicBool,
+    /// Show a pending tracker proposal on the board and in the inbox.
+    proposed: AtomicBool,
     /// Plugins whose entry and data a screen set, whatever their host
     /// half says.
     pinned: Mutex<Vec<(PluginInfo, PluginValue)>>,
@@ -219,7 +218,7 @@ impl DemoHost {
             built_in,
             settings,
             pushed: Mutex::new(Some(pushed)),
-            landed: AtomicBool::new(false),
+            proposed: AtomicBool::new(false),
             pinned: Mutex::default(),
             skills_app,
             github,
@@ -233,7 +232,7 @@ impl DemoHost {
     #[cfg(feature = "test-harness")]
     pub(crate) fn reset_screen_overrides(&self) {
         self.pinned.lock().expect("not poisoned").clear();
-        self.landed.store(false, Ordering::Relaxed);
+        self.proposed.store(false, Ordering::Relaxed);
     }
 
     /// Shows `info` and `data` for its plugin from now on, in place of
@@ -242,10 +241,9 @@ impl DemoHost {
         self.pinned.lock().expect("not poisoned").push((info, data));
     }
 
-    /// The run that was ready to land has landed: its issue's move is
-    /// proposed from here on.
-    pub fn landed(&self) {
-        self.landed.store(true, Ordering::Relaxed);
+    /// Keep the proposed issue move visible until the demo is reset.
+    pub fn propose_move(&self) {
+        self.proposed.store(true, Ordering::Relaxed);
     }
 
     /// `catalog` with what the plugins have now: their entries, data and
@@ -253,8 +251,7 @@ impl DemoHost {
     pub fn catalog(&self, mut catalog: Catalog) -> Catalog {
         let mut plugins = vec![PluginInfo {
             name: "workspace".into(),
-            description: "Gives each run an isolated workspace and a commit \
-                          per turn so you can fork from any step."
+            description: "Keeps an isolated checkout and a commit per turn for each change."
                 .into(),
             reach: heiko_ui_plugin::Reach {
                 seams: vec![heiko_ui_plugin::Seam::Start],
@@ -338,7 +335,7 @@ impl DemoHost {
                 )
             })
             .collect();
-        let landed = self.landed.load(Ordering::Relaxed);
+        let proposed = self.proposed.load(Ordering::Relaxed);
         for repo in &mut catalog.projects {
             if let Some(ctx) = self.cx.project(&repo.id.0) {
                 repo.plugins = self.runtime.block_on(hosted::project_data(
@@ -358,7 +355,7 @@ impl DemoHost {
                     crate::luau_fixture(plugin, "demo")["project_data"]
                         [&repo.id.0]
                         .clone();
-                if !landed
+                if !proposed
                     && let Some(moves) = kept.pointer_mut("/issues/moves")
                 {
                     *moves = serde_json::json!([]);
