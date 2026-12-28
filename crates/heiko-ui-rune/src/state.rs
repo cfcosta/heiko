@@ -153,7 +153,6 @@ pub struct RuneShellState {
     pub(crate) pair_revision: u64,
     /// Runs for which a `Cancel` request is currently in flight.
     pub cancelling_runs: HashSet<RunId>,
-    pub(crate) setup_project_name: SyncedEdit,
     pub(crate) repo_filter: SyncedEdit,
     pub(crate) pair_address: SyncedEdit,
     pub(crate) pair_code: TextEdit,
@@ -288,7 +287,6 @@ impl RuneShellState {
             pair_scope: None,
             pair_revision: 0,
             cancelling_runs: HashSet::new(),
-            setup_project_name: SyncedEdit::default(),
             repo_filter: SyncedEdit::default(),
             pair_address: SyncedEdit::default(),
             pair_code: TextEdit::new("").secure(),
@@ -526,8 +524,6 @@ impl RuneShellState {
             // Push any local Rune TextEdit edits into `ws.fields` before
             // running `f` so workspace actions (like `toggle_repo` or
             // `clone_selected`) see what the user typed and never clobber it.
-            self.setup_project_name
-                .push_to_workspace(|v| ws.fields.project_name.set_text(v));
             self.repo_filter
                 .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
             self.pair_address
@@ -827,8 +823,6 @@ impl RuneShellState {
             ws.composer_draft_key(),
             ws.fields.composer.text(),
         );
-        self.setup_project_name
-            .pull_from_workspace(ws.fields.project_name.text().to_owned());
         self.repo_filter
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
         self.ship_requests.retain(|run, flow| {

@@ -15,62 +15,22 @@ t.screen("failed repo fetch can retry and skip", function(app)
 	t.equal(events[1], "RefreshRepos", "clicking Try again emits RefreshRepos")
 
 	app:click("Skip for now")
-	-- After Repos, onboarding advances to the Memories step (or Ready/NewRun).
 	local route = app:route()
 	t.equal(route ~= "Setup(Repos)", true, "Skip for now leaves the Repos step")
 end)
 
-t.screen("failed clone on Ready can retry or skip to app", function(app)
-	app:open("ready")
-	app:host_update({
-		Setup = {
-			Clone = {
-				name = "cfcosta/heiko-agent",
-				state = { Failed = "network timeout" },
-				id = json.null,
-			},
-		},
-	})
-	app:assert_visible("Retry clone")
-
-	app:take_events()
-	app:click("Retry clone")
-	local events = app:take_events()
-	t.equal(
-		events[1],
-		{ CloneRepos = { repos = { "cfcosta/heiko-agent" }, into = { New = "heiko" } } },
-		"clicking Retry clone re-emits CloneRepos into the named project"
-	)
-
-	app:click("Skip to app")
-	-- The app opens on the inbox, on its Waiting tab with no item open.
-	t.equal(app:route(), "Inbox { done: false, item: None }", "Skip to app exits onboarding to the inbox")
-end)
-
-t.screen("new project requires a name before cloning", function(app)
-	app:open("new-project")
-	app:assert_visible("Clone 2 repositories")
-	app:take_events()
-	app:click("Clone 2 repositories")
-	t.equal(#app:take_events(), 0, "clicking disabled Clone 2 repositories emits nothing")
-	t.equal(app:route(), "Setup(Repos)", "stays on Setup(Repos) until named")
-end)
-
-t.screen("onboarding repo filter narrows visible repositories without losing project name", function(app)
+t.screen("a filtered repository list keeps the hidden selection", function(app)
 	app:desktop()
-	app:open("new-project")
-	app:assert_visible("input-project-name")
-	app:assert_visible("input-repo-filter")
-
-	app:click("input-project-name")
-	app:type("heiko-core")
-	app:assert_text("heiko-core")
-
+	app:open("repos")
+	app:take_events()
 	app:click("input-repo-filter")
 	app:type("docbert")
-	app:assert_text("docbert")
-	app:assert_text("heiko-core")
+	app:assert_visible("cfcosta/docbert")
+	require("ui").assert_not_hittable(app, "cfcosta/heiko-agent")
 	app:assert_layout_clean()
+	require("ui").click(app, "Clone 2 repositories")
+	require("checkout").requests(app, {"cfcosta/heiko-agent", "cfcosta/docbert"})
+	app:assert_route("Setup(Ready)")
 end)
 
 t.screen("onboarding advances from welcome through model and github skip to repos", function(app)
@@ -123,33 +83,6 @@ t.screen("onboarding welcome advances to model setup and renders plugin steps", 
 
 	app:open("ready")
 	app:assert_layout_clean()
-end)
-
-t.screen("selecting a repository during onboarding preserves the typed project name", function(app)
-	app:desktop()
-	app:open("new-project")
-	app:assert_visible("input-project-name")
-
-	app:click("input-project-name")
-	app:type("my-app")
-	app:assert_text("my-app")
-
-	-- Toggling a repository must not reset the project name field.
-	app:click("cfcosta/heiko-agent")
-	app:assert_text("my-app")
-
-	-- With a project name and selected repositories, clicking Clone emits CloneRepos into that project.
-	app:take_events()
-	app:click("clone")
-	local events = app:take_events()
-	local cloned = false
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.CloneRepos ~= nil then
-			t.equal(ev.CloneRepos.into, { New = "my-app" }, "clones into the typed project name")
-			cloned = true
-		end
-	end
-	t.equal(cloned, true, "clicking clone emits CloneRepos")
 end)
 
 t.screen("GitHub onboarding Copy code copies the device code", function(app)

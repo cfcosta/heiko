@@ -22,12 +22,12 @@ function ScriptedHost.new(app, viewport, spec)
 		pull_requests = spec.pull_requests or false,
 		projects = spec.projects or {},
 		available_repos = spec.available_repos or (mobile and {
-			{ name = "acme/mobile", description = "Mobile app", branch = "main", selected = false },
-			{ name = "acme/api", description = "Backend API", branch = "main", selected = false },
+			{ name = "acme/mobile", description = "Mobile app", branch = "main" },
+			{ name = "acme/api", description = "Backend API", branch = "main" },
 		} or {
-			{ name = "acme/api", description = "Core HTTP API", branch = "main", selected = false },
-			{ name = "acme/web", description = "Web dashboard", branch = "main", selected = false },
-			{ name = "acme/docs", description = "Product docs", branch = "main", selected = false },
+			{ name = "acme/api", description = "Core HTTP API", branch = "main" },
+			{ name = "acme/web", description = "Web dashboard", branch = "main" },
+			{ name = "acme/docs", description = "Product docs", branch = "main" },
 		}),
 		id_prefix = mobile and "mrun-" or "scripted-",
 		reply_prefix = mobile and "Mobile reply: " or "Working on: ",
@@ -58,43 +58,18 @@ function ScriptedHost:step()
 			self.app:host_update({
 				Setup = { Repos = self.available_repos },
 			})
-		elseif type(ev) == "table" and ev.CloneRepos ~= nil then
-			local req = ev.CloneRepos
-			local project_name = (type(req.into) == "table" and req.into.New) or "acme"
-			local cloned_repos = {}
-			for _, repo_name in ipairs(req.repos) do
-				if self.fail_first_clone then
-					self.fail_first_clone = false
-					self.app:host_update({
-						Setup = {
-							Clone = {
-								name = repo_name,
-								state = { Failed = "temporary network reset" },
-								id = json.null,
-							},
-						},
-					})
-				else
-					self.app:host_update({
-						Setup = {
-							Clone = {
-								name = repo_name,
-								state = "Ready",
-								id = repo_name,
-							},
-						},
-					})
-					table.insert(cloned_repos, { name = repo_name, branch = "main" })
-				end
-			end
-			if #cloned_repos > 0 then
+		elseif type(ev) == "table" and ev.CloneRepo ~= nil then
+			local req = ev.CloneRepo
+			local failed = self.fail_first_clone
+			self.fail_first_clone = false
+			if not failed then
 				table.insert(self.projects, {
-					id = project_name,
-					name = project_name,
-					repos = cloned_repos,
+					id = req.name, name = req.name,
+					repos = {{ name = req.name, branch = "main" }},
 				})
 				self:push_catalog()
 			end
+			require("checkout").complete(self.app, req.request, if failed then "Failed" else "Added")
 		elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then
 			self.default_model = ev.SetDefaultModel.choice.model
 			self:push_catalog()
@@ -173,13 +148,7 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:assert_text("acme/api")
 	app:assert_text("acme/web")
 
-	-- Name the project, select a repository, and verify the name is preserved.
-	app:click("input-project-name")
-	app:type("acme-app")
-	app:assert_text("acme-app")
-
 	app:click(host.available_repos[1].name)
-	app:assert_text("acme-app")
 
 	-- Clone triggers first-attempt failure on Ready, then Retry clone succeeds.
 	app:click("Clone 1 repository")
@@ -191,10 +160,10 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	host:step()
 	app:assert_layout_clean()
 
-	-- Finish setup into the live workspace with the newly cloned project.
+	app:assert_text("Cloned")
 	app:click("Skip to app")
 	app:assert_route("NewRun")
-	app:assert_text("acme-app")
+	t.equal(host.projects[1].repos[1].name, "acme/api")
 	app:assert_layout_clean()
 end)
 
@@ -287,13 +256,10 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_route("Setup(Repos)")
 	app:assert_layout_clean()
 
-	-- Load repos, type project name, pick repo, clone, and enter app.
+	-- Pick one repository and enter the app.
 	app:host_update({ Setup = { Repos = host.available_repos } })
 	app:assert_text("acme/mobile")
-	app:click("input-project-name")
-	app:type("mobile-ws")
 	app:click(host.available_repos[1].name)
-	app:assert_text("mobile-ws")
 	app:assert_layout_clean()
 
 	app:click("Clone 1 repository")
@@ -303,7 +269,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 
 	app:click("Skip to app")
 	app:assert_route("NewRun")
-	app:assert_text("mobile-ws")
+	t.equal(host.projects[1].repos[1].name, "acme/mobile")
 	app:assert_layout_clean()
 end)
 

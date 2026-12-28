@@ -69,8 +69,7 @@ pub struct SetupReposState {
     pub total_repositories: usize,
     pub selected: usize,
     pub unavailable_selected: usize,
-    pub title: String,
-    pub show_project_name: bool,
+    pub title: &'static str,
     pub state: SetupReposFetchState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
@@ -83,8 +82,8 @@ pub struct SetupReposState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SetupClonePhase {
     Ready,
-    Failed { message: String },
-    Progress { percent: u8, detail: String },
+    Failed,
+    Fetching,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -96,6 +95,7 @@ pub struct SetupCloneRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SetupReadyState {
+    pub exit_label: &'static str,
     pub count: usize,
     pub clone_revision: String,
     pub start: usize,
@@ -169,31 +169,10 @@ pub struct RepositoryRowsState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepositoryAddCloneRow {
-    pub id: String,
-    pub name: String,
-    pub percent: u8,
-    pub state: &'static str,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepositoryAddClones {
-    pub revision: String,
-    pub count: usize,
-    pub start: usize,
-    pub destination_available: bool,
-    pub rows: Vec<RepositoryAddCloneRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RepositoryAddState {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
     pub can_choose_folder: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub clones: Option<RepositoryAddClones>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

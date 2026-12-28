@@ -112,7 +112,7 @@ t.screen("repositories screen expands row details and Add a repository enters se
 end)
 
 for _, mode in ipairs({ "desktop", "phone" }) do
-	t.screen(mode .. " clone and retry use the selected project ID", function(app)
+	t.screen(mode .. " catalog lists the right clone after a retry", function(app)
 		app[mode](app)
 		app:open("repositories")
 		app:seed_catalog({
@@ -127,34 +127,25 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:assert_route("Repositories")
 		ui.click_button(app, "Add a repository")
 		app:host_update({ Setup = { Repos = {
-			{ name = "team/lib", description = "Library", branch = "main", selected = true },
+			{ name = "team/lib", description = "Library", branch = "main" },
 		} } })
 		app:take_events()
+		ui.click_button(app, "team/lib")
 		click_clone_submit(app)
-		local clones = ui.events(app, "CloneRepos")
-		t.equal(#clones, 1)
-		t.equal(clones[1].repos, { "team/lib" })
-		t.equal(clones[1].into, { Project = "project-7" })
-		app:host_update({ Setup = { CloneForProject = {
-			project = "project-8", clone = { name = "team/lib", state = "Ready" }, request = clones[1].request,
-		} } })
-		app:assert_route("Setup(Repos)")
-		app:host_update({ Setup = { CloneForProject = {
-			project = "project-7", clone = { name = "team/lib", state = { Failed = "Offline" } }, request = clones[1].request,
-		} } })
-		app:assert_text("Could not clone repository.")
-		ui.click_button(app, "Retry team/lib")
-		local retries = ui.events(app, "CloneRepos")
-		t.equal(#retries, 1)
-		t.equal(retries[1].repos, { "team/lib" })
-		t.equal(retries[1].into, { Project = "project-7" })
+		local checkout = require("checkout")
+		local request = checkout.requests(app, {"team/lib"})["team/lib"]
+		checkout.complete(app, "00000000-0000-4000-8000-000000000000", "Added")
+		app:assert_route("Setup(Ready)")
+		checkout.complete(app, request, "Failed")
+		app:assert_text("Clone failed")
+		ui.click_button(app, "Retry clone")
+		local retry = checkout.requests(app, {"team/lib"})["team/lib"]
+		t.equal(retry == request, false)
 		app:host_update({ Repo = {
 			project = { id = "project-7", name = "Acme team", repos = { "repo-123" } },
 			repo = { id = "repo-123", project = "project-7", name = "lib", path = "/mock/lib" },
 		} })
-		app:host_update({ Setup = { CloneForProject = {
-			project = "project-7", clone = { name = "team/lib", state = "Ready", id = "repo-123" }, request = retries[1].request,
-		} } })
+		checkout.complete(app, retry, "Added")
 		app:assert_route("Repositories")
 		local min_x = if mode == "desktop" then 244 else 0
 		t.equal(ui.find_button(app, "lib", min_x) ~= nil, true, "cloned repository lib is listed")
@@ -167,31 +158,6 @@ t.screen("canceling the repository picker without a forge session returns to Rep
 	app:seed_catalog({ pull_requests = false, projects = { { id = "team" } } })
 	ui.click_button(app, "Add a repository")
 	app:assert_route("Setup(Repos)")
-	click_setup_cancel(app)
-	app:assert_route("Repositories")
-end)
-
-t.screen("removed clone destination cannot become a new project", function(app)
-	app:desktop()
-	app:open("repositories")
-	app:seed_catalog({ pull_requests = true, projects = { { id = "project-7" } } })
-	ui.click_button(app, "Add a repository")
-	app:host_update({ Setup = { Repos = {
-		{ name = "team/lib", description = "Library", branch = "main", selected = true },
-	} } })
-	app:seed_catalog({ pull_requests = true, projects = { { id = "project-8" } } })
-	app:take_events()
-	local clone_btn = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.text, 1, 6) == "Clone " then
-			clone_btn = el
-			break
-		end
-	end
-	if clone_btn ~= nil then
-		app:click(clone_btn.id)
-	end
-	t.equal(#app:take_events(), 0)
 	click_setup_cancel(app)
 	app:assert_route("Repositories")
 end)

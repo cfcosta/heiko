@@ -7,7 +7,7 @@ local function owner(app)
 end
 
 local function repo(name, description)
-	return {name = "team/" .. name, description = description, branch = "main", selected = false}
+	return {name = "team/" .. name, description = description, branch = "main"}
 end
 
 local function list(app, rows)
@@ -20,15 +20,14 @@ local function clear(app, field, text)
 	for _ = 1, #text do app:key("backspace") end
 end
 
-t.screen("client_setup_repos preserves native fields and exact picks through a failed fetch and retry", function(app)
-	local project = "team-workspace"
+t.screen("client_setup_repos preserves filter and exact picks through a failed fetch and retry", function(app)
 	local alpha = repo("alpha", "Alpha service")
 	local beta = repo("beta", "Beta service")
 	local decoy = repo("gamma", "Gamma service")
 	for _, width in {390, 1440} do
 		app:fresh()
 		app:resize(width, 900)
-		app:open("client-setup-repos-new")
+		app:open("client-setup-repos")
 		owner(app)
 		app:seed_catalog({pull_requests = true, signed_in = true})
 		list(app, {alpha, beta, decoy})
@@ -43,18 +42,10 @@ t.screen("client_setup_repos preserves native fields and exact picks through a f
 		clear(app, "input-repo-filter", "alpha")
 		click(app, "team/beta")
 		app:assert_text("2 of 3")
-		unavailable(app, "Clone 2 repositories")
-		app:assert_text("Enter a project name to continue.")
-		t.equal(#app:take_events(), 0)
-
-		click(app, "input-project-name")
-		app:type(project)
-		app:assert_text(project)
 		app:assert_hittable("Clone 2 repositories")
 		app:host_update({Setup = {ReposFailed = "offline"}})
 		app:assert_text("Could not load repositories: offline")
 		app:assert_text("2 of 3")
-		app:assert_text(project)
 		click(app, "Try again")
 		t.equal(app:take_events(), {"RefreshRepos"})
 		unavailable(app, "Try again")
@@ -63,24 +54,22 @@ t.screen("client_setup_repos preserves native fields and exact picks through a f
 
 		app:seed_catalog({pull_requests = false, signed_in = true})
 		list(app, {decoy, beta})
-		app:assert_text(project)
 		app:assert_text("Unavailable · previously selected")
 		unavailable(app, "Clone 2 repositories")
 		t.equal(#app:take_events(), 0)
 		app:seed_catalog({pull_requests = true, signed_in = true})
 		list(app, {beta, decoy, alpha})
 		app:assert_text("2 of 3")
-		app:assert_text(project)
 		app:assert_layout_clean()
 		click(app, "Clone 2 repositories")
-		t.equal(ui.events(app, "CloneRepos"), {{repos = {"team/beta", "team/alpha"}, into = { New = project }}})
+		require("checkout").requests(app, {"team/beta", "team/alpha"})
 	end
 end)
 
 t.screen("client_setup_repos can remove an unavailable choice and skip through the existing transition", function(app)
 	app:fresh()
 	app:resize(390, 844)
-	app:open("client-setup-repos-new")
+	app:open("client-setup-repos")
 	owner(app)
 	local alpha = repo("alpha", "Alpha service")
 	local beta = repo("beta", "Beta service")

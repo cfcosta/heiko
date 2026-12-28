@@ -53,7 +53,7 @@ use crate::{
     catalog::{Catalog, PluginInfo, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     pull_request::PrState,
-    setup::{CloneState, RepoClone, SetupUpdate},
+    setup::SetupUpdate,
     update::{HostUpdate, Input, Resumption},
     view::{Ending, HEIKO_MESSAGE_RECORD, Picture, RunView, Stored},
     workspace::{AddTo, WorkspaceEvent},

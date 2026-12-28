@@ -224,7 +224,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         HostUpdate::Alert { .. }
         | HostUpdate::ShipFailed { .. }
         | HostUpdate::LaunchFailed { .. }
-        | HostUpdate::ProjectCreationFinished { .. }
         | HostUpdate::RepositoryFinished { .. }
         | HostUpdate::SayFinished { .. }
         | HostUpdate::Stopped(_)

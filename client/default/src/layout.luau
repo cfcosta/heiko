@@ -187,10 +187,6 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	if state and state.pair_flow then
 		return require("./pair-flow").render(state.pair_flow, navigation, children, window)
 	end
-	local adding = state and state.repository_add
-	if adding and adding.clones then
-		return require("./repository-add").render_progress(adding, adding.clones, window, navigation)
-	end
 	if state and state.setup then
 		return require("./setup").render(window, state.setup, navigation, children)
 	end

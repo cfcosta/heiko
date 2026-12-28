@@ -291,7 +291,6 @@ pub enum SetupCommand {
     RepoRowRemove { repository: String },
     RepoAddClone,
     RepoAddChooseFolder,
-    RepoAddRetryClone { row: String },
 }
 
 /// Sidebar, phone nav, active work, history, inbox, plugin chats, and plugin directory commands.

@@ -1,8 +1,16 @@
 //! Domain-grouped [`WorkspaceEvent`] dispatch for [`super::Host::drive`].
 
 use heiko_crdt::dot::Hlc;
-use heiko_ui_plugin::app::Commit;
-use heiko_ui_state::class_a::ClassAState;
+use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
+use heiko_ui_state::{
+    class_a::ClassAState,
+    setup::{ImportOutcome, RequestId},
+};
+
+enum Import {
+    Local(std::path::PathBuf),
+    Forge(RepositoryName),
+}
 
 use super::*;
 
@@ -41,20 +49,63 @@ impl<'a> EventCtx<'a> {
         }
     }
 
-    fn parse_v4_request(
-        &mut self,
-        request: Option<&str>,
-    ) -> Option<Option<uuid::Uuid>> {
-        match request {
-            Some(req) => match uuid::Uuid::parse_str(req) {
-                Ok(id) if id.get_version_num() == 4 => Some(Some(id)),
-                _ => {
-                    let _ = self.take_commit();
-                    None
-                }
-            },
-            None => Some(None),
+    fn import(&mut self, request: RequestId, source: Import) {
+        if !self.try_claim(Some(&request.to_string())) {
+            return;
         }
+        let commit = self.take_commit();
+        let out = self.out.clone();
+        let respond: fn(RequestId, ImportOutcome) -> SetupUpdate =
+            match &source {
+                Import::Local(_) => |request, result| {
+                    SetupUpdate::LocalRepoAdded { request, result }
+                },
+                Import::Forge(_) => |request, result| {
+                    SetupUpdate::CloneFinished { request, result }
+                },
+            };
+        self.spawn_result(
+            async move |host| {
+                let repo = match source {
+                    Import::Local(folder) => {
+                        host.add_local(&folder, |_| {
+                            std::ops::ControlFlow::Continue(())
+                        })
+                        .await?
+                    }
+                    Import::Forge(name) => {
+                        host.acquire_clone(name, &AddTo::Own).await?
+                    }
+                };
+                let project = host.project_entry(&repo.project).await;
+                Ok((project, repo))
+            },
+            move |result| {
+                let outcome = match result {
+                    Ok((project, repo)) => {
+                        send_update(
+                            &out,
+                            HostUpdate::Repo {
+                                project,
+                                repo: Box::new(repo),
+                            },
+                        );
+                        ImportOutcome::Added
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "heiko-ui: repository import failed: {error}"
+                        );
+                        ImportOutcome::Failed
+                    }
+                };
+                // A rejected import is terminal for this attempt. A retry has its own request.
+                if let Some(commit) = commit {
+                    commit.confirm();
+                }
+                HostUpdate::Setup(respond(request, outcome))
+            },
+        );
     }
 
     fn take_commit(&mut self) -> Option<Commit> {
@@ -236,140 +287,10 @@ pub(super) fn handle_workspace_event(
             });
         }
         WorkspaceEvent::AddLocalRepo { request, folder } => {
-            use crate::setup::ImportOutcome;
-            let finished = move |result| {
-                HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
-                    request,
-                    result,
-                })
-            };
-            ctx.spawn_job(
-                async move |host| {
-                    let repo = host
-                        .add_local(&folder, |_| {
-                            std::ops::ControlFlow::Continue(())
-                        })
-                        .await?;
-                    let project = host.project_entry(&repo.project).await;
-                    Ok((project, repo))
-                },
-                move |(project, repo), out| {
-                    send_update(
-                        out,
-                        HostUpdate::Repo {
-                            project,
-                            repo: Box::new(repo),
-                        },
-                    );
-                    send_update(out, finished(ImportOutcome::Added));
-                },
-                move |error, out| {
-                    eprintln!(
-                        "heiko-ui: could not add local repository: {error}"
-                    );
-                    send_update(out, finished(ImportOutcome::Failed));
-                },
-            );
+            ctx.import(request, Import::Local(folder))
         }
-        WorkspaceEvent::CloneRepos {
-            repos,
-            into,
-            request,
-        } => {
-            if request.is_some_and(|request| {
-                !matches!(into, AddTo::Project(_))
-                    || !ctx.host.claim_request(&request.to_string())
-            }) {
-                let _ = ctx.take_commit();
-                return;
-            }
-            let commit = request.and_then(|_| ctx.take_commit());
-            let (host, out) = (ctx.host.clone(), ctx.out.clone());
-            ctx.host.runtime.spawn(async move {
-                let target = match &into {
-                    AddTo::New(name) => {
-                        match host.ensure_new_project(name).await {
-                            Ok(id) => {
-                                host.catalog_changed();
-                                AddTo::Project(id)
-                            }
-                            Err(error) => {
-                                send_alert(
-                                    &out,
-                                    "Could not create the project",
-                                    format!("{error:#}"),
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    other => other.clone(),
-                };
-                let existing_project = match into {
-                    AddTo::Project(project) => Some(project),
-                    _ => None,
-                };
-                let jobs = repos
-                    .iter()
-                    .map(|name| {
-                        clone_into_heiko(
-                            &host,
-                            name,
-                            &target,
-                            existing_project.clone(),
-                            request,
-                            &out,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                if let Some(commit) = commit {
-                    let results = futures_util::future::join_all(jobs).await;
-                    if results.into_iter().all(|result| result.is_ok()) {
-                        commit.confirm();
-                    }
-                }
-            });
-        }
-        WorkspaceEvent::CreateProject { name, request } => {
-            let Some(operation) = ctx.parse_v4_request(request.as_deref())
-            else {
-                return;
-            };
-            let tracked = request.is_some();
-            let commit = ctx.take_commit();
-            ctx.spawn_job(
-                async move |host| {
-                    match host
-                        .create_project_for_request(&name, operation)
-                        .await
-                    {
-                        Ok(project) => {
-                            host.catalog_changed();
-                            Ok(Some(project))
-                        }
-                        // Tracked forms can correct a rejected submission.
-                        // Finish the phone delivery so its outbox cannot
-                        // later try the old name alongside the correction.
-                        Err(_) if tracked => Ok(None),
-                        Err(error) => Err(error),
-                    }
-                },
-                move |project, out| {
-                    if let Some(commit) = commit {
-                        commit.confirm();
-                    }
-                    if let Some(request) = request {
-                        send_update(
-                            out,
-                            HostUpdate::ProjectCreationFinished {
-                                request,
-                                project,
-                            },
-                        );
-                    }
-                },
-                alert_handler("Could not create the project"),
-            );
+        WorkspaceEvent::CloneRepo { name, request } => {
+            ctx.import(request, Import::Forge(name))
         }
 
         // Runs and turns

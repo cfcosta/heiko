@@ -277,41 +277,35 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
 
 #[test]
 fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
-    use heiko_ui_state::{
-        setup::{CloneState, RepoClone, SetupStep, SetupUpdate},
-        workspace::AddTo,
-    };
-    let clone = |state: CloneState, ready: bool| {
-        HostUpdate::Setup(SetupUpdate::Clone(RepoClone {
-            name: "org/web".into(),
-            state,
-            id: ready.then(|| RepoId("org/web".to_owned())),
-        }))
-    };
+    use heiko_ui_state::setup::{ImportOutcome, SetupStep, SetupUpdate};
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([4; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.adding_to = AddTo::New("fresh".into());
-    ws.apply(
-        &clone(
-            CloneState::Cloning {
-                share: 0.1,
-                detail: "objects".into(),
-            },
-            false,
-        ),
-        2,
-    );
-    ws.navigate(Route::Setup(SetupStep::Ready));
+    ws.start_setup(SetupStep::Repos);
+    ws.setup.update(SetupUpdate::Repos(vec![
+        heiko_ui_plugin::forge::ForgeRepo {
+            name: "org/web".parse().unwrap(),
+            branch: "main".into(),
+            description: String::new(),
+        },
+    ]));
+    ws.setup.toggle("org/web");
+    let [WorkspaceEvent::CloneRepo { request, .. }] =
+        ws.clone_selected(&[])[..]
+    else {
+        panic!("expected a clone");
+    };
+    let late = HostUpdate::Setup(SetupUpdate::CloneFinished {
+        request,
+        result: ImportOutcome::Added,
+    });
     let mut state = RuneShellState::from_workspace(ws, 1440.0);
     install_default_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     runner.state_mut().take_workspace_events();
     runner.settle();
-    assert!(has_text_substr(&runner, "objects"));
+    assert!(has_text_substr(&runner, "Fetching…"));
     click_label(&mut runner, "Skip to app");
-    runner
-        .state_mut()
-        .apply_host_update(&clone(CloneState::Ready, true), 4);
+    runner.state_mut().apply_host_update(&late, 4);
     runner.invalidate();
     runner.settle();
     assert_eq!(

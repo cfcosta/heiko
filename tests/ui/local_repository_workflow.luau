@@ -93,7 +93,6 @@ local function third_project(app, phone)
 	if phone then app:phone() else app:desktop() end
 	app:seed_catalog({projects = third_projects, pull_requests = true})
 	app:open("client-repository-add-third")
-	app:assert_text("Adding to Gamma team")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()
 end
@@ -153,76 +152,31 @@ for _, phone in ipairs({false, true}) do
 		if phone then ui.assert_not_hittable(app, "Add local folder") end
 		click(app, "Add a repository")
 		app:assert_route("Setup(Repos)")
-		app:assert_text("Add a repository to Gamma team")
+		app:assert_text("Add a repository")
 		t.equal(app:take_events(), {"RefreshRepos"})
 		app:host_update({Setup = {Repos = {
-			{name = "team/client-lib", branch = "trunk", description = "Client library", selected = false},
+			{name = "team/client-lib", branch = "trunk", description = "Client library"},
 		}}})
 		click(app, "team/client-lib")
 		click(app, "Clone 1 repository")
-		local events = app:take_events()
-		t.equal(#events, 1)
-		local first = assert(events[1].CloneRepos)
-		t.equal(first.repos, {"team/client-lib"})
-		t.equal(first.into, {Project = "team-gamma"})
-		t.equal(type(first.request), "string")
-		app:assert_text("Adding to Gamma team")
-		app:assert_text("Cloning 0%")
-		local function publish(project, request, state, id)
-			app:host_update({Setup = {CloneForProject = {
-				project = project, request = request,
-				clone = {name = "team/client-lib", state = state, id = id},
-			}}})
-		end
-		publish("team-beta", first.request, {Failed = "wrong project"})
-		app:assert_text("Cloning 0%")
-		publish("team-gamma", first.request, {Failed = "offline"})
-		app:assert_text("Could not clone repository.")
-		click(app, "Retry team/client-lib")
-		events = app:take_events()
-		t.equal(#events, 1)
-		local retry = assert(events[1].CloneRepos)
-		t.equal(retry.into, first.into)
-		t.equal(retry.repos, first.repos)
-		t.equal(retry.request == first.request, false)
-		publish("team-gamma", first.request, {Failed = "old reply"})
-		publish("team-gamma", retry.request, "Ready", "client-lib-id")
-		app:assert_text("Cloning 0%")
-		t.equal(#app:take_events(), 0)
-		if phone then
-			app:host_update({Repo = {
-				project = {id = "team-gamma", name = "Gamma team", repos = {"client-lib-id"}},
-				repo = {id = "client-lib-id", project = "team-gamma", name = "client-lib", path = ""},
-			}})
-			publish("team-gamma", retry.request, "Ready", "client-lib-id")
-			app:assert_hittable("client-lib")
-		else
-			click(app, "Back to repositories")
-			publish("team-gamma", retry.request, {Failed = "late after Back"})
-		end
+		local checkout = require("checkout")
+		local first = checkout.requests(app, {"team/client-lib"})["team/client-lib"]
+		app:assert_route("Setup(Ready)")
+		app:assert_text("Fetching…")
+		checkout.complete(app, first, "Failed")
+		click(app, "Retry clone")
+		local retry = checkout.requests(app, {"team/client-lib"})["team/client-lib"]
+		t.equal(first == retry, false)
+		checkout.complete(app, first, "Added")
+		app:assert_text("Fetching…")
+		click(app, "Back to repositories")
+		checkout.complete(app, retry, "Failed")
 		app:assert_route("Repositories")
-		app:assert_text("Adding to Gamma team")
-		app:assert_layout_clean()
+		t.equal(#app:take_events(), 0)
+		click(app, "Add a repository")
+		app:assert_route("Setup(Repos)")
+		checkout.complete(app, retry, "Added")
+		app:assert_route("Setup(Repos)")
+		ui.assert_not_hittable(app, "Retry clone")
 	end)
 end
-
-t.screen("client_repository_add rejects clone completion after the original project disappears", function(app)
-	third_project(app, true)
-	click(app, "Add a repository")
-	app:take_events()
-	app:host_update({Setup = {Repos = {{name = "team/client-lib", branch = "main", description = "", selected = false}}}})
-	click(app, "team/client-lib")
-	click(app, "Clone 1 repository")
-	local batch = assert(app:take_events()[1].CloneRepos)
-	app:seed_catalog({projects = {third_projects[1], third_projects[2]}, pull_requests = true})
-	app:host_update({Setup = {CloneForProject = {
-		project = "team-gamma", request = batch.request,
-		clone = {name = "team/client-lib", state = "Ready", id = "work"},
-	}}})
-	app:assert_route("Setup(Repos)")
-	app:assert_text("The destination project is no longer listed.")
-	t.equal(#app:take_events(), 0)
-	ui.assert_not_hittable(app, "Retry team/client-lib")
-	click(app, "Back to repositories")
-	app:assert_route("Repositories")
-end)

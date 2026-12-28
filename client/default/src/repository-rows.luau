@@ -125,44 +125,27 @@ end
 
 local function render_header(window: heiko.Window, compact: boolean): heiko.Piece
 	local state: any = (window :: any).state
-	local destination: any = if state and state.repository_add then state.repository_add else window.repository_add
-	if destination then
-		local project_name = kit.non_empty(destination.project)
-		local target_caption = kit.caption(if project_name then "Adding to " .. project_name else "New project")
-		local actions: { heiko.Piece } = {}
-		if not compact then
-			table.insert(actions, target_caption)
-		end
-		if destination.can_choose_folder then
-			local folder = kit.dispatch({ kind = "repo_add_choose_folder" })
-			table.insert(actions, kit.button("Add local folder", folder, "folder", "ghost"))
-		end
-		local clone = kit.dispatch({ kind = "repo_add_clone" })
-		table.insert(actions, ui.style(ui.button("Add a repository", clone, "clone"), { variant = "secondary", icon = "plus" }))
-
-		local subtitle_items: { heiko.Piece } = {}
-		if compact then
-			table.insert(subtitle_items, target_caption)
-		end
-		local status = kit.non_empty(destination.status)
-		if status then
-			local failed = status ~= "choosing" and status ~= "adding" and status ~= "added"
-			local tone: kit.Tone = if failed then "bad" elseif status == "added" then "good" else "neutral"
-			table.insert(subtitle_items, kit.caption(add_messages[status] or status, tone))
-		end
-		local subtitle: heiko.Piece? = if #subtitle_items == 1
-			then subtitle_items[1]
-			elseif #subtitle_items > 1 then kit.stack(subtitle_items, "none")
-			else nil
-
-		return kit.page_header({
-			title = "Repositories",
-			actions = actions,
-			subtitle = subtitle,
-			compact = compact,
-		})
+	local add: any = state.repository_add
+	local actions: { heiko.Piece } = {}
+	if add.can_choose_folder then
+		local folder = kit.dispatch({ kind = "repo_add_choose_folder" })
+		table.insert(actions, kit.button("Add local folder", folder, "folder", "ghost"))
 	end
-	return kit.page_header({ title = "Repositories", compact = compact })
+	local clone = kit.dispatch({ kind = "repo_add_clone" })
+	table.insert(actions, kit.button("Add a repository", clone, "clone", "secondary"))
+	local status = kit.non_empty(add.status)
+	local subtitle: heiko.Piece? = nil
+	if status then
+		local failed = status ~= "choosing" and status ~= "adding" and status ~= "added"
+		local tone: kit.Tone = if failed then "bad" elseif status == "added" then "good" else "neutral"
+		subtitle = kit.caption(add_messages[status], tone)
+	end
+	return kit.page_header({
+		title = "Repositories",
+		actions = actions,
+		subtitle = subtitle,
+		compact = compact,
+	})
 end
 
 local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece

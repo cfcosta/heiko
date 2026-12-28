@@ -7,8 +7,6 @@ use heiko_ui_client::bridge::state::setup::{
     PairedPhoneRow,
     PhoneAddressRow,
     PhonesManagementState,
-    RepositoryAddCloneRow,
-    RepositoryAddClones,
     RepositoryAddState,
     RepositoryRow,
     RepositoryRowsState,
@@ -32,7 +30,7 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
-    workspace::{AddTo, headless::HeadlessWorkspace},
+    workspace::{SetupGoal, headless::HeadlessWorkspace},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -70,7 +68,7 @@ pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
         (
             route,
             capture_setup_repos(state, ws),
-            capture_setup_ready(state, ws),
+            capture_setup_ready(ws),
             capture_pair_flow(ws),
             capture_phones_management(state, ws),
             capture_repository_rows(state, ws),
@@ -137,13 +135,9 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
         _ => None,
     };
     let cancel = state.with_workspace(|ws| {
-        ws.setup_goal.map(|_| {
-            if ws.project_add_clones.is_empty() {
-                "Cancel"
-            } else {
-                "Back to app"
-            }
-        })
+        (ws.setup_goal == SetupGoal::AddRepositories
+            && current != SetupStep::Ready)
+            .then_some("Cancel")
     });
     let active_stage = current.stage(&stages).map(|index| index + 1);
     let stage_names: Vec<String> =
@@ -164,55 +158,18 @@ fn capture_setup_repos(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
 ) -> Option<SetupReposState> {
-    if workspace.route() != &Route::Setup(SetupStep::Repos)
-        || !workspace.project_add_clones.is_empty()
-    {
+    if workspace.route() != &Route::Setup(SetupStep::Repos) {
         return None;
     }
     let filter = state.repo_filter.text();
-    let name = state.setup_project_name.text().trim();
     let (choices, hidden) = workspace.setup.shown(filter, state.repos_expanded);
     let selected = workspace.setup.selected().collect::<Vec<_>>();
     let total = workspace.setup.available_count();
     let unavailable_selected =
         selected.iter().filter(|repo| !repo.available()).count();
-    let show_project_name = matches!(workspace.adding_to, AddTo::New(_));
-    let into = match &workspace.adding_to {
-        AddTo::New(saved) => {
-            let typed = if name.is_empty() { saved.trim() } else { name };
-            (!typed.is_empty()).then(|| AddTo::New(typed.into()))
-        }
-        _ => workspace.adding_into(),
-    };
-    let destination_valid = into.is_some()
-        && unavailable_selected == 0
-        && (!selected.is_empty() || show_project_name);
-    let can_skip = !matches!(workspace.adding_to, AddTo::Project(_));
-    let title = match &workspace.adding_to {
-        AddTo::New(_) => "New project".to_owned(),
-        AddTo::Project(project) if workspace.scoped_project_clones() => {
-            let catalog = &workspace.synced.catalog;
-            match catalog
-                .project(project)
-                .filter(|_| catalog.is_listed_project(project))
-            {
-                Some(project) => format!(
-                    "Add a repository to {}",
-                    capped(&project.name, 100)
-                ),
-                None => {
-                    "The destination project is no longer listed.".to_owned()
-                }
-            }
-        }
-        AddTo::Project(_) => "Add a repository".to_owned(),
-        AddTo::Own => "Pick repositories".to_owned(),
-    };
-    let submit = match (&workspace.adding_to, selected.len()) {
-        (AddTo::New(_), 0) => "Create project".into(),
-        (AddTo::Project(_), 0) => "Add repositories".into(),
-        (_, 0) => "Clone repositories".into(),
-        (_, count) => format!("Clone {}", counted(count, "repository")),
+    let submit = match selected.len() {
+        0 => "Clone repositories".into(),
+        count => format!("Clone {}", counted(count, "repository")),
     };
     let fetch_state = match &workspace.setup.repos_state {
         ReposState::Idle => SetupReposFetchState::Idle,
@@ -251,56 +208,47 @@ fn capture_setup_repos(
         total_repositories: total,
         selected: selected.len(),
         unavailable_selected,
-        title,
-        show_project_name,
+        title: if workspace.setup_goal == SetupGoal::AddRepositories {
+            "Add a repository"
+        } else {
+            "Pick repositories"
+        },
         state: fetch_state,
         more,
         submit,
-        can_submit: destination_valid,
-        can_skip,
+        can_submit: workspace.setup.can_clone(),
+        can_skip: workspace.setup_goal == SetupGoal::Onboarding,
     })
 }
 
 fn capture_setup_ready(
-    state: &RuneShellState,
     workspace: &HeadlessWorkspace,
 ) -> Option<SetupReadyState> {
     if workspace.route() != &Route::Setup(SetupStep::Ready) {
         return None;
     }
-    let into = workspace
-        .adding_into()
-        .unwrap_or_else(|| workspace.adding_to.clone());
-    let mut seen = BTreeSet::new();
-    let mut clone_ids = Vec::new();
-    let mut clones = Vec::new();
-    for clone in &workspace.setup.clones {
-        let id = digest((&into, state.setup_revision, &clone.name));
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let phase = match &clone.state {
-            CloneState::Ready => SetupClonePhase::Ready,
-            CloneState::Failed(message) => SetupClonePhase::Failed {
-                message: capped(message, 180),
+    let clones = workspace
+        .setup
+        .clones()
+        .iter()
+        .map(|entry| SetupCloneRow {
+            id: entry.request.to_string(),
+            name: capped(entry.name.as_str(), 128),
+            state: match entry.state {
+                CloneState::Ready => SetupClonePhase::Ready,
+                CloneState::Failed => SetupClonePhase::Failed,
+                CloneState::Fetching => SetupClonePhase::Fetching,
             },
-            CloneState::Cloning { share, detail } => {
-                SetupClonePhase::Progress {
-                    percent: (share.clamp(0.0, 1.0) * 100.0).round() as u8,
-                    detail: capped(detail, 100),
-                }
-            }
-        };
-        clone_ids.push(id.clone());
-        clones.push(SetupCloneRow {
-            id,
-            name: capped(&clone.name, 128),
-            state: phase,
-        });
-    }
+        })
+        .collect::<Vec<_>>();
     Some(SetupReadyState {
         count: clones.len(),
-        clone_revision: digest(&clone_ids),
+        clone_revision: digest(&clones),
+        exit_label: if workspace.setup_goal == SetupGoal::AddRepositories {
+            "Back to repositories"
+        } else {
+            "Skip to app"
+        },
         start: 0,
         clones,
     })
@@ -495,73 +443,10 @@ fn capture_repository_add(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
 ) -> Option<RepositoryAddState> {
-    let catalog = &workspace.synced.catalog;
-    let progressing = workspace.route() == &Route::Setup(SetupStep::Repos)
-        && workspace.scoped_project_clones()
-        && !workspace.project_add_clones.is_empty();
-    let project = match workspace.route() {
-        Route::Repositories => workspace
-            .project
-            .as_ref()
-            .filter(|id| catalog.is_listed_project(id)),
-        Route::Setup(SetupStep::Repos) if progressing => {
-            match &workspace.adding_to {
-                AddTo::Project(project) => Some(project),
-                _ => return None,
-            }
-        }
-        _ => return None,
-    };
-    let name = project
-        .and_then(|id| catalog.project(id))
-        .map(|project| capped(&project.name, 128));
-    let can_choose_folder = !progressing
-        && repository_add::supports_folder(state)
-        && !repository_add::pending(state);
-    let status = if progressing {
-        None
-    } else {
-        repository_add::folder_status(state)
-    };
-    let clones = project.filter(|_| progressing).map(|project| {
-        let clones = &workspace.project_add_clones;
-        let ids = clones
-            .iter()
-            .map(|clone| digest(&clone.name))
-            .collect::<Vec<_>>();
-        let revision = digest((project, &ids));
-        let rows = clones
-            .iter()
-            .zip(ids)
-            .map(|(clone, id)| {
-                let (state_str, percent) = match &clone.state {
-                    CloneState::Cloning { share, .. } => {
-                        ("cloning", (share.clamp(0.0, 1.0) * 100.0) as u8)
-                    }
-                    CloneState::Ready => ("ready", 100),
-                    CloneState::Failed(_) => ("failed", 0),
-                };
-                RepositoryAddCloneRow {
-                    id,
-                    name: capped(&clone.name, 128),
-                    percent,
-                    state: state_str,
-                }
-            })
-            .collect::<Vec<_>>();
-        RepositoryAddClones {
-            revision,
-            count: rows.len(),
-            start: 0,
-            destination_available: catalog.is_listed_project(project),
-            rows,
-        }
-    });
-    Some(RepositoryAddState {
-        project: name,
-        can_choose_folder,
-        status,
-        clones,
+    (workspace.route() == &Route::Repositories).then(|| RepositoryAddState {
+        can_choose_folder: repository_add::supports_folder(state)
+            && !repository_add::pending(state),
+        status: repository_add::folder_status(state),
     })
 }
 

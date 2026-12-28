@@ -591,11 +591,6 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
 
 const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
     (
-        "setup_repos",
-        "show_project_name",
-        native_slots::widgets::SETUP_REPOS_NAME_SLOT,
-    ),
-    (
         "issue_triage",
         "has_reason_slot",
         native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT,
@@ -1602,9 +1597,6 @@ impl Live {
             native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT => {
                 native_slots::pairing::draw_pair_flow(state, child_frame)
             }
-            native_slots::widgets::SETUP_REPOS_NAME_SLOT => Some(
-                native_slots::setup::setup_project_name(state, frame.theme),
-            ),
             native_slots::widgets::SETUP_REPOS_FILTER_SLOT => {
                 Some(native_slots::setup::setup_repo_filter(state, frame.theme))
             }

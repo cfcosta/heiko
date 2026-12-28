@@ -4,8 +4,8 @@ use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
-    setup::{CloneState, ReposState, SetupStep},
-    workspace::{AddTo, WorkspaceEvent, headless::PluginSetupStep},
+    setup::{ReposState, SetupStep},
+    workspace::{SetupGoal, WorkspaceEvent, headless::PluginSetupStep},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -53,7 +53,8 @@ pub(super) fn apply(
         SetupDispatchEvent::SetupSkip => apply_setup_skip(state),
         SetupDispatchEvent::SetupCancel => {
             if state.with_workspace(|ws| {
-                matches!(ws.route(), Route::Setup(_)) && ws.setup_goal.is_some()
+                matches!(ws.route(), Route::Setup(_))
+                    && ws.setup_goal == SetupGoal::AddRepositories
             }) {
                 state.update_workspace(|ws| ((), ws.leave_setup()));
             }
@@ -69,8 +70,6 @@ pub(super) fn apply(
         SetupDispatchEvent::SetupReposSkip => {
             let can_skip = state.with_workspace(|ws| {
                 ws.route() == &Route::Setup(SetupStep::Repos)
-                    && ws.project_add_clones.is_empty()
-                    && !matches!(ws.adding_to, AddTo::Project(_))
             });
             if can_skip {
                 let steps = plugin_setup_meta(state);
@@ -168,9 +167,6 @@ pub(super) fn apply(
         SetupDispatchEvent::RepoAddChooseFolder => {
             apply_repo_add_choose_folder(state, effects);
         }
-        SetupDispatchEvent::RepoAddRetryClone { row } => {
-            apply_repo_add_retry_clone(state, &row);
-        }
     }
 }
 
@@ -241,9 +237,7 @@ fn apply_setup_skip(state: &mut RuneShellState) {
 
 fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
     let target = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Repos)
-            || !ws.project_add_clones.is_empty()
-        {
+        if ws.route() != &Route::Setup(SetupStep::Repos) {
             return None;
         }
         let filter = state.repo_filter.text();
@@ -263,9 +257,7 @@ fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
 
 fn apply_setup_repos_retry(state: &mut RuneShellState) {
     let can_retry = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Repos)
-            || !ws.project_add_clones.is_empty()
-        {
+        if ws.route() != &Route::Setup(SetupStep::Repos) {
             return false;
         }
         let total = ws.setup.available_count();
@@ -278,56 +270,23 @@ fn apply_setup_repos_retry(state: &mut RuneShellState) {
 }
 
 fn apply_setup_repos_submit(state: &mut RuneShellState) {
-    let can_submit = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Repos)
-            || !ws.project_add_clones.is_empty()
-        {
-            return false;
-        }
-        let name = state.setup_project_name.text().trim();
-        let selected: Vec<_> = ws.setup.selected().collect();
-        let show_project_name = matches!(ws.adding_to, AddTo::New(_));
-        let into = match &ws.adding_to {
-            AddTo::New(saved) => {
-                let typed = if name.is_empty() { saved.trim() } else { name };
-                (!typed.is_empty()).then(|| AddTo::New(typed.into()))
-            }
-            _ => ws.adding_into(),
-        };
-        into.is_some()
-            && (!selected.is_empty() || show_project_name)
-            && selected.iter().all(|repo| repo.available())
-    });
-    if !can_submit {
-        return;
-    }
     let steps = plugin_setup_meta(state);
-    let typed = state.setup_project_name.text().to_owned();
-    state.update_workspace(|ws| {
-        if !typed.trim().is_empty() {
-            ws.set_project_name(&typed);
-        }
-        ((), ws.clone_selected(&steps))
-    });
+    state.update_workspace(|ws| ((), ws.clone_selected(&steps)));
 }
 
 fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
-    let target = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Ready) {
-            return None;
-        }
-        let into = ws.adding_into().unwrap_or_else(|| ws.adding_to.clone());
-        ws.setup.clones.iter().find_map(|clone| {
-            let id = digest((&into, state.setup_revision, &clone.name));
-            (id == row && matches!(clone.state, CloneState::Failed(_)))
-                .then(|| clone.name.clone())
-        })
+    state.update_workspace(|ws| {
+        let request = ws
+            .setup
+            .clones()
+            .iter()
+            .find(|c| c.request.to_string() == row)
+            .map(|c| c.request);
+        let retry = request
+            .filter(|_| ws.route() == &Route::Setup(SetupStep::Ready))
+            .and_then(|request| ws.setup.retry_clone(request));
+        ((), retry.into_iter().collect())
     });
-    if let Some(name) = target {
-        state.update_workspace(|ws| {
-            ((), ws.retry_clone(&name).into_iter().collect())
-        });
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -457,27 +416,10 @@ fn apply_repo_row(
 }
 
 fn apply_repo_add_clone(state: &mut RuneShellState) {
-    let Some(project) = state.with_workspace(|ws| {
-        if ws.route() != &Route::Repositories {
-            return None;
-        }
-        Some(
-            ws.project
-                .as_ref()
-                .filter(|id| ws.synced.catalog.is_listed_project(id))
-                .cloned(),
-        )
-    }) else {
-        return;
-    };
-    let steps = plugin_setup_meta(state);
-    state.update_workspace(|ws| {
-        let events = match project {
-            Some(project) => ws.pick_project_repos_scoped(project, &steps),
-            None => ws.new_project(&steps),
-        };
-        ((), events)
-    });
+    if state.with_workspace(|ws| ws.route() == &Route::Repositories) {
+        let steps = plugin_setup_meta(state);
+        state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
+    }
 }
 
 fn apply_repo_add_choose_folder(
@@ -485,33 +427,6 @@ fn apply_repo_add_choose_folder(
     effects: &mut Vec<ShellEffect>,
 ) {
     effects.extend(repository_add::choose_folder(state));
-}
-
-fn apply_repo_add_retry_clone(state: &mut RuneShellState, row: &str) {
-    let target = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Repos)
-            || !ws.scoped_project_clones()
-            || ws.project_add_clones.is_empty()
-        {
-            return None;
-        }
-        let AddTo::Project(project) = &ws.adding_to else {
-            return None;
-        };
-        if !ws.synced.catalog.is_listed_project(project) {
-            return None;
-        }
-        ws.project_add_clones.iter().find_map(|clone| {
-            (digest(&clone.name) == row
-                && matches!(clone.state, CloneState::Failed(_)))
-            .then(|| clone.name.clone())
-        })
-    });
-    if let Some(name) = target {
-        state.update_workspace(|ws| {
-            ((), ws.retry_clone(&name).into_iter().collect())
-        });
-    }
 }
 
 fn start_scan(state: &mut RuneShellState) {

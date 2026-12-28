@@ -19,7 +19,7 @@ local families = {
 	Models = "models models-not-ready models-cli-path",
 	Accounts = "accounts",
 	NewRun = "new new-run",
-	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos new-project",
+	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
 	PullRequest = "pr ship-review pr-opened ship-draft ship-outdated ship-stale ship-ready",
 	Issues = "issues issues-board issues-list issues-proposed",
 	Issue = "issue issue-pr issue-empty issue-edit",
@@ -45,7 +45,7 @@ local function setup(app, name)
 	elseif name == "ready" then
 		click(app, "Skip to app")
 		app:assert_route("Inbox { done: false, item: None }")
-	elseif name == "repos" or name == "new-project" then
+	elseif name == "repos" then
 		local before = selection(app)
 		click(app, "cfcosta/heiko-agent")
 		t.equal(math.abs(selection(app) - before), 1)

@@ -353,7 +353,6 @@ impl Synced {
             HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
-            | HostUpdate::ProjectCreationFinished { .. }
             | HostUpdate::RepositoryFinished { .. }
             | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)

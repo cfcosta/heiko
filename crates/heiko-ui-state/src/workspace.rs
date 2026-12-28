@@ -305,13 +305,6 @@ define_workspace_events! {
             5 => request: Option<String>,
             6 => checkout: Option<heiko_ui_plugin::RepoId>,
         },
-        /// Create a new project with 0 repositories (ADR 0076).
-        5 => CreateProject {
-            0 => name: String,
-            /// Window-local operation that receives a correlated outcome.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => request: Option<String>,
-        },
         /// Refresh or unlist one repository by its stable ID.
         7 => Repository { 0 => scope: RepoOperation },
         /// A plugin's UI asks its host half to carry out `action`.
@@ -417,13 +410,10 @@ define_workspace_events! {
         },
         /// Fetch the forge's repository list again during setup.
         34 => RefreshRepos,
-        /// Clone these repositories (`owner/name`) into heiko's storage,
-        /// each into the project `into` says.
-        35 => CloneRepos {
-            0 => repos: Vec<String>,
-            1 => into: AddTo,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            2 [with = "crate::setup::cbor_opt_uuid"] => request: Option<uuid::Uuid>,
+        /// Acquire one repository through the configured forge.
+        35 => CloneRepo {
+            0 => name: heiko_ui_plugin::forge::RepositoryName,
+            1 => request: crate::setup::RequestId,
         },
         /// Write a pull request draft from the run.
         37 => PreparePullRequest {
@@ -522,11 +512,11 @@ pub enum AddTo {
     Project(#[n(0)] heiko_ui_plugin::ProjectId),
 }
 
-/// What an onboarding step opened from the app is for.
+/// Determines where to return after the last setup step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupGoal {
-    /// Clone repositories from where they are hosted.
-    Repos,
+    Onboarding,
+    AddRepositories,
 }
 
 #[derive(

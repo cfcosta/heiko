@@ -18,7 +18,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     view::{Item, RunView},
     workspace::{
-        AddTo,
+        SetupGoal,
         WorkspaceEvent,
         headless::{BACK_STACK_DEPTH, HeadlessWorkspace, PluginSetupStep},
     },
@@ -389,26 +389,19 @@ impl OnboardingModel {
     }
 
     #[rule(weight = 3)]
-    fn edit_project_name_and_toggle_repo(&mut self, tc: TestCase) {
-        let name =
-            tc.draw(gs::sampled_from(vec!["", "   ", "alpha", "  beta  "]));
-        self.ws.set_project_name(name);
-        if tc.draw(gs::booleans()) {
-            self.ws.toggle_repo("team/one");
-        } else {
-            self.ws.toggle_repo("team/two");
+    fn toggle_a_repository(&mut self, tc: TestCase) {
+        if self.ws.route() != &Route::Setup(SetupStep::Repos) {
+            return;
         }
-        if matches!(self.ws.adding_to, AddTo::New(ref s) if s.trim().is_empty())
-            && name.trim().is_empty()
-        {
-            assert_eq!(self.ws.adding_into(), None);
-            let before = self.ws.route().clone();
-            let events = self.ws.clone_selected(&self.plugin_steps);
-            assert!(
-                events.is_empty(),
-                "blank project name must block clone_selected"
-            );
-            assert_eq!(self.ws.route(), &before);
+        let name = if tc.draw(gs::booleans()) {
+            "team/one"
+        } else {
+            "team/two"
+        };
+        self.ws.setup.toggle(name);
+        if self.ws.setup.selected().next().is_none() {
+            assert!(self.ws.clone_selected(&self.plugin_steps).is_empty());
+            assert_eq!(self.ws.route(), &Route::Setup(SetupStep::Repos));
         }
     }
 
@@ -421,8 +414,7 @@ impl OnboardingModel {
                 self.ws.leave_setup()
             }
         } else {
-            self.ws
-                .pick_repos_into(AddTo::New(String::new()), &self.plugin_steps)
+            self.ws.pick_repos(&self.plugin_steps)
         };
     }
 
@@ -435,7 +427,7 @@ impl OnboardingModel {
                 .any(|s| s.step == step && s.disabled);
             assert!(!disabled, "onboarding landed on disabled step {step:?}");
         } else {
-            assert_eq!(self.ws.setup_goal, None);
+            assert_eq!(self.ws.setup_goal, SetupGoal::Onboarding);
         }
     }
 }

@@ -320,44 +320,6 @@ fn scoped_provider_body(
         )))
 }
 
-pub(crate) fn setup_project_name(s: &RuneShellState, t: &Theme) -> El {
-    col()
-        .key("project-name")
-        .w_full()
-        .min_w(0.0)
-        .gap(sp(2.0))
-        .mb(sp(6.0))
-        .child(pieces::sub_heading("Project", t))
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::BUTTON)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(t.card)
-                .border(size::LINE, t.border_strong)
-                .child(
-                    text_input(
-                        &s.setup_project_name.edit,
-                        text_style(Type::BODY),
-                    )
-                    .key("input-project-name")
-                    .color(t.text)
-                    .placeholder("Project name", t.dim)
-                    .w_full()
-                    .min_w(0.0)
-                    .on_edit(edit_access(
-                        |st: &mut RuneShellState| {
-                            &mut st.setup_project_name.edit
-                        },
-                    )),
-                ),
-        )
-}
-
 pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
     row()
         .w_full()

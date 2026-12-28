@@ -136,9 +136,7 @@ impl PhoneEvent {
             Self::Ui { event, .. } => {
                 (format!("Screen of {}", event.plugin), None)
             }
-            Self::CreateProject { name, .. } => {
-                (format!("New project {}", quoted(name)), None)
-            }
+            Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
             Self::SetDefaultModel { agent, .. } => {
                 (format!("Default model of {agent}"), None)
             }

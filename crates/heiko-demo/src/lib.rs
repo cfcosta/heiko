@@ -21,7 +21,7 @@ use heiko_ui_state::{
         Review,
         Revisions,
     },
-    setup::{CloneState, RepoClone, Setup, SetupStep},
+    setup::{ImportOutcome, Setup, SetupStep, SetupUpdate},
     update::HostUpdate,
     view::{
         ContextWindow,
@@ -427,31 +427,13 @@ pub fn pairing(step: PairStep) -> Pairing {
 
 pub fn setup(step: SetupStep) -> Setup {
     let mut setup = repo_picker();
-    let clones = !matches!(
-        step,
-        SetupStep::Welcome
-            | SetupStep::Repos
-            | SetupStep::Plugin {
-                plugin: heiko_luau_plugins::NAME | heiko_chatgpt::NAME,
-                ..
-            }
-    );
-    if clones {
-        setup.clones = vec![
-            RepoClone {
-                name: "cfcosta/heiko-agent".into(),
-                state: CloneState::Ready,
-                id: Some(heiko_ui_plugin::RepoId("heiko-agent".into())),
-            },
-            RepoClone {
-                name: "cfcosta/docbert".into(),
-                state: CloneState::Cloning {
-                    share: 0.64,
-                    detail: "41 MB of 64 MB".into(),
-                },
-                id: None,
-            },
-        ];
+    if step == SetupStep::Ready {
+        setup.begin_clones();
+        let request = setup.clones()[0].request;
+        setup.update(SetupUpdate::CloneFinished {
+            request,
+            result: ImportOutcome::Added,
+        });
     }
     setup
 }

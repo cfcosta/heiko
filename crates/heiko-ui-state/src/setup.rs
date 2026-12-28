@@ -8,7 +8,10 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::{forge::ForgeRepo, points::SetupAt};
+use heiko_ui_plugin::{
+    forge::{ForgeRepo, RepositoryName},
+    points::SetupAt,
+};
 use serde::{Deserialize, Serialize};
 
 /// The screens of onboarding, in order.
@@ -110,36 +113,6 @@ impl SetupStep {
     }
 }
 
-pub(crate) mod cbor_opt_uuid {
-    use minicbor::{Decoder, Encoder, data::Type};
-
-    pub fn encode<C, W: minicbor::encode::Write>(
-        value: &Option<uuid::Uuid>,
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        match value {
-            Some(id) => heiko_crdt::canonical::cbor::uuid::encode(id, e, ctx),
-            None => {
-                e.null()?;
-                Ok(())
-            }
-        }
-    }
-
-    pub fn decode<C>(
-        d: &mut Decoder<'_>,
-        ctx: &mut C,
-    ) -> Result<Option<uuid::Uuid>, minicbor::decode::Error> {
-        if d.datatype()? == Type::Null {
-            d.null()?;
-            Ok(None)
-        } else {
-            heiko_crdt::canonical::cbor::uuid::decode(d, ctx).map(Some)
-        }
-    }
-}
-
 /// Correlates a single folder import or forge clone with its initiator.
 #[derive(
     Clone,
@@ -161,6 +134,12 @@ pub struct RequestId(
 impl RequestId {
     pub fn fresh() -> Self {
         Self(uuid::Uuid::new_v4())
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -211,78 +190,52 @@ impl RepoChoice {
 /// Maximum initial rows, excluding additional selected repositories.
 pub const SHOWN_REPOS: usize = 20;
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloneState {
-    /// How far the clone is, from 0 to 1, and what it is doing.
-    #[n(0)]
-    Cloning {
-        #[n(0)]
-        share: f32,
-        #[n(1)]
-        detail: String,
-    },
-    #[n(1)]
+    Fetching,
     Ready,
-    #[n(2)]
-    Failed(#[n(0)] String),
+    Failed,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// The request identifies one attempt. Retry replaces the entire attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoClone {
-    #[n(0)]
-    pub name: String,
-    #[n(1)]
+    pub name: RepositoryName,
+    pub request: RequestId,
     pub state: CloneState,
-    /// heiko's id for the repository, once its clone is listed.
-    #[n(2)]
-    #[serde(default)]
-    pub id: Option<heiko_ui_plugin::RepoId>,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+impl RepoClone {
+    fn start(name: RepositoryName) -> Self {
+        Self {
+            name,
+            request: RequestId::fresh(),
+            state: CloneState::Fetching,
+        }
+    }
+
+    fn event(&self) -> crate::workspace::WorkspaceEvent {
+        crate::workspace::WorkspaceEvent::CloneRepo {
+            name: self.name.clone(),
+            request: self.request,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ReposState {
     #[default]
-    #[n(0)]
     Idle,
-    #[n(1)]
     Loading,
-    #[n(2)]
     Ready,
-    #[n(3)]
-    Failed(#[n(0)] String),
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setup {
     repos: Vec<RepoChoice>,
     pub repos_state: ReposState,
-    pub clones: Vec<RepoClone>,
+    clones: Vec<RepoClone>,
     /// Display paths for setup. Both stay on the client.
     pub storage: String,
     pub config: String,
@@ -333,17 +286,11 @@ pub enum SetupUpdate {
     #[n(2)]
     ReposFailed(#[n(0)] String),
     #[n(3)]
-    Clone(#[n(0)] RepoClone),
-    /// A clone requested for a project that already exists.
-    #[n(4)]
-    CloneForProject {
+    CloneFinished {
         #[n(0)]
-        project: heiko_ui_plugin::ProjectId,
+        request: RequestId,
         #[n(1)]
-        clone: RepoClone,
-        #[cbor(n(2), with = "cbor_opt_uuid")]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        request: Option<uuid::Uuid>,
+        result: ImportOutcome,
     },
     /// Result of adding a folder on the host computer.
     #[n(5)]
@@ -385,15 +332,65 @@ impl Setup {
             SetupUpdate::ReposFailed(error) => {
                 self.repos_state = ReposState::Failed(error);
             }
-            SetupUpdate::Clone(clone) => {
-                match self.clones.iter_mut().find(|c| c.name == clone.name) {
-                    Some(known) => *known = clone,
-                    None => self.clones.push(clone),
+            SetupUpdate::CloneFinished { request, result } => {
+                if let Some(entry) = self.clones.iter_mut().find(|entry| {
+                    entry.request == request
+                        && entry.state == CloneState::Fetching
+                }) {
+                    entry.state = match result {
+                        ImportOutcome::Added => CloneState::Ready,
+                        ImportOutcome::Failed => CloneState::Failed,
+                    };
                 }
             }
-            SetupUpdate::CloneForProject { .. }
-            | SetupUpdate::LocalRepoAdded { .. } => {}
+            SetupUpdate::LocalRepoAdded { .. } => {}
         }
+    }
+
+    pub fn clones(&self) -> &[RepoClone] {
+        &self.clones
+    }
+
+    pub fn can_clone(&self) -> bool {
+        self.clones.is_empty()
+            && self.selected().next().is_some()
+            && self.selected().all(RepoChoice::available)
+    }
+
+    pub fn begin_clones(&mut self) -> Vec<crate::workspace::WorkspaceEvent> {
+        if !self.can_clone() {
+            return Vec::new();
+        }
+        self.clones = self
+            .selected()
+            .map(|entry| RepoClone::start(entry.repo.name.clone()))
+            .collect();
+        self.clear_selection();
+        self.clones.iter().map(RepoClone::event).collect()
+    }
+
+    pub fn retry_clone(
+        &mut self,
+        request: RequestId,
+    ) -> Option<crate::workspace::WorkspaceEvent> {
+        let entry = self.clones.iter_mut().find(|entry| {
+            entry.request == request && entry.state == CloneState::Failed
+        })?;
+        *entry = RepoClone::start(entry.name.clone());
+        Some(entry.event())
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        !self.clones.is_empty()
+            && self
+                .clones
+                .iter()
+                .all(|entry| entry.state == CloneState::Ready)
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.clear_selection();
+        self.clones.clear();
     }
 
     // The active forge resolves a clone by full name. A repository can
@@ -436,7 +433,7 @@ impl Setup {
         self.repos.iter().filter(|entry| entry.selected())
     }
 
-    pub fn clear_selection(&mut self) {
+    fn clear_selection(&mut self) {
         self.repos.retain_mut(|entry| {
             if !entry.available() {
                 return false;
@@ -534,14 +531,11 @@ mod tests {
     }
 
     #[test]
-    fn existing_project_picker_preserves_the_destination_through_forge_sign_in()
-    {
+    fn importing_from_the_catalog_returns_there_after_sign_in_and_clone() {
         use crate::{
-            catalog::{Catalog, Project},
             route::Route,
             update::HostUpdate,
             workspace::{
-                AddTo,
                 WorkspaceEvent,
                 headless::{HeadlessWorkspace, PluginSetupStep},
             },
@@ -549,13 +543,6 @@ mod tests {
 
         let mut ws = HeadlessWorkspace::new(
             heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
-        );
-        ws.apply(
-            &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![Project::new("project-7", "Example Team", [])],
-                ..Catalog::default()
-            })),
-            1,
         );
         ws.navigate(Route::Repositories);
         let sign_in = SetupStep::Plugin {
@@ -579,15 +566,23 @@ mod tests {
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
         ws.setup
             .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
-        ws.toggle_repo("team/lib");
-        assert_eq!(
-            ws.clone_selected(&steps),
-            [WorkspaceEvent::CloneRepos {
-                repos: vec!["team/lib".into()],
-                into: AddTo::Project("project-7".into()),
-                request: None,
-            }]
+        ws.setup.toggle("team/lib");
+        let events = ws.clone_selected(&steps);
+        let [WorkspaceEvent::CloneRepo { name, request }] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(name.as_str(), "team/lib");
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
+        ws.apply(
+            &HostUpdate::Setup(SetupUpdate::CloneFinished {
+                request: *request,
+                result: ImportOutcome::Added,
+            }),
+            2,
         );
+        assert_eq!(ws.route(), &Route::Repositories);
+        assert!(ws.setup.clones().is_empty());
     }
 
     /// The picker shows the first twenty matches and any picked one past
@@ -631,36 +626,53 @@ mod tests {
         assert_eq!(setup.selected().count(), 0);
     }
 
-    /// A clone's update replaces the one of its name, in its place, and
-    /// leaves the others; a new name joins at the end.
     #[test]
-    fn clone_updates_replace_by_name() {
-        let mut setup = Setup::default();
-        let cloning = |name: &str, share| RepoClone {
-            name: name.into(),
-            state: CloneState::Cloning {
-                share,
-                detail: String::new(),
-            },
-            id: None,
+    fn completion_targets_one_attempt_and_retry_replaces_only_a_failed_request()
+    {
+        use ImportOutcome::*;
+
+        use crate::workspace::WorkspaceEvent::CloneRepo;
+        let mut s = Setup::default();
+        assert!(s.begin_clones().is_empty());
+        let repos = vec![repo("org/a", ""), repo("org/b", "")];
+        s.update(SetupUpdate::Repos(repos.clone()));
+        s.toggle("org/b");
+        s.toggle("org/a");
+        s.update(SetupUpdate::Repos(vec![repos[1].clone()]));
+        assert!(s.begin_clones().is_empty());
+        s.update(SetupUpdate::Repos(repos));
+        let requests = s.begin_clones();
+        let [CloneRepo { request: a, .. }, CloneRepo { request: b, .. }] =
+            requests.as_slice()
+        else {
+            panic!("{requests:?}");
         };
-        setup.update(SetupUpdate::Clone(cloning("a/heiko", 0.1)));
-        setup.update(SetupUpdate::Clone(cloning("a/docs", 0.2)));
-        setup.update(SetupUpdate::Clone(cloning("a/heiko", 0.5)));
-        assert_eq!(
-            setup.clones,
-            [cloning("a/heiko", 0.5), cloning("a/docs", 0.2)]
-        );
-        setup.update(SetupUpdate::Clone(cloning("a/docs", 0.9)));
-        setup.update(SetupUpdate::Clone(cloning("a/web", 0.0)));
-        assert_eq!(
-            setup.clones,
-            [
-                cloning("a/heiko", 0.5),
-                cloning("a/docs", 0.9),
-                cloning("a/web", 0.0)
-            ]
-        );
+        assert_ne!(a, b);
+        assert!(s.retry_clone(*a).is_none());
+        assert!(s.begin_clones().is_empty());
+        let finish =
+            |request, result| SetupUpdate::CloneFinished { request, result };
+        s.update(finish(*b, Failed));
+        s.update(finish(*a, Added));
+        s.update(finish(*a, Failed));
+        assert!(!s.finished());
+        assert!(s.retry_clone(*a).is_none());
+        let Some(CloneRepo {
+            name,
+            request: retry,
+        }) = s.retry_clone(*b)
+        else {
+            panic!("expected one retry")
+        };
+        assert_eq!(name.as_str(), "org/b");
+        assert_ne!(retry, *b);
+        s.update(finish(*b, Added));
+        assert!(!s.finished());
+        s.update(finish(retry, Added));
+        assert!(s.finished());
+        s.reset();
+        s.update(finish(retry, Failed));
+        assert!(s.clones().is_empty());
     }
 
     /// Plugins' steps sit first, before the repositories or between
@@ -730,7 +742,6 @@ mod tests {
         setup: Setup,
         repos_state: ReposState,
         selected: std::collections::HashSet<String>,
-        clones: std::collections::HashMap<String, CloneState>,
     }
 
     impl SetupModel {
@@ -739,27 +750,23 @@ mod tests {
                 setup: Setup::from_xdg(None, None),
                 repos_state: ReposState::Idle,
                 selected: std::collections::HashSet::new(),
-                clones: std::collections::HashMap::new(),
             }
         }
 
         fn check(&self) {
             assert_eq!(self.setup.repos_state, self.repos_state);
-            // Clones are deduplicated by name.
-            let clone_names: std::collections::HashSet<&str> =
-                self.setup.clones.iter().map(|c| c.name.as_str()).collect();
-            assert_eq!(clone_names.len(), self.setup.clones.len());
-            assert_eq!(self.setup.clones.len(), self.clones.len());
-
+            let available =
+                self.setup.selected().filter(|r| r.available()).count();
+            assert_eq!(
+                self.setup.can_clone(),
+                !self.selected.is_empty() && available == self.selected.len()
+            );
             let selected = self
                 .setup
                 .selected()
                 .map(|r| r.repo.name.to_string())
                 .collect::<std::collections::HashSet<_>>();
             assert_eq!(selected, self.selected);
-            for clone in &self.setup.clones {
-                assert_eq!(self.clones.get(&clone.name), Some(&clone.state));
-            }
         }
     }
 
@@ -811,28 +818,28 @@ mod tests {
             self.check();
         }
 
-        #[rule(weight = 4)]
-        fn clone_update(&mut self, tc: hegel::TestCase) {
-            let i =
-                tc.draw(hegel::generators::integers::<usize>().max_value(2));
-            let name = format!("a/r{i}");
-            let state = match tc
-                .draw(hegel::generators::integers::<u8>().max_value(2))
-            {
-                0 => CloneState::Cloning {
-                    share: 0.5,
-                    detail: "fetching".into(),
-                },
-                1 => CloneState::Ready,
-                _ => CloneState::Failed("denied".into()),
-            };
-            self.setup.update(SetupUpdate::Clone(RepoClone {
-                name: name.clone(),
-                state: state.clone(),
-                id: matches!(state, CloneState::Ready)
-                    .then(|| heiko_ui_plugin::RepoId(format!("id-{i}"))),
-            }));
-            self.clones.insert(name, state);
+        #[rule]
+        fn submit(&mut self, _tc: hegel::TestCase) {
+            let expected = self.setup.can_clone();
+            let requests = self.setup.begin_clones();
+            if expected {
+                let names = requests
+                    .iter()
+                    .map(|event| match event {
+                        crate::workspace::WorkspaceEvent::CloneRepo {
+                            name,
+                            ..
+                        } => name.to_string(),
+                        _ => panic!("unexpected event {event:?}"),
+                    })
+                    .collect::<std::collections::HashSet<_>>();
+                assert_eq!(requests.len(), self.selected.len());
+                assert_eq!(names, self.selected);
+                self.selected.clear();
+                self.setup.reset();
+            } else {
+                assert!(requests.is_empty());
+            }
             self.check();
         }
     }

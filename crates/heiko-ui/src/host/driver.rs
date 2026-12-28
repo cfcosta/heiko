@@ -1322,62 +1322,33 @@ mod tests {
     #[test]
     fn client_repository_add_host_replies_for_one_clone_attempt() {
         let (_dir, host) = test_host();
-        let project = ProjectId::from("third-project");
-        host.catalog_state().list.projects.push(
-            crate::host::config::ListedProject {
-                id: project.clone(),
-                name: "Third project".into(),
-                repos: Vec::new(),
-                hidden: false,
-            },
-        );
-        let request = uuid::Uuid::new_v4();
-        let event = WorkspaceEvent::CloneRepos {
-            repos: vec!["team/library".into()],
-            into: AddTo::Project(project.clone()),
-            request: Some(request),
+        use crate::setup::{ImportOutcome, RequestId};
+        let request = RequestId::fresh();
+        let event = WorkspaceEvent::CloneRepo {
+            name: "team/library".parse().unwrap(),
+            request,
         };
         let (out, mut rx) = out_channel(&host);
         let (commit, delivered) = commit_oneshot();
         handle_workspace_event(&host, event.clone(), &out, Some(commit));
         handle_workspace_event(&host, event, &out, None);
-        let (started, finished, delivered) = block_on(&host, async {
+        let (finished, delivered) = block_on(&host, async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                (
-                    rx.recv().await.unwrap().0,
-                    rx.recv().await.unwrap().0,
-                    delivered.await.unwrap(),
-                )
+                (rx.recv().await.unwrap().0, delivered.await.unwrap())
             })
             .await
             .unwrap()
         });
-        for (event, pending) in [(started, true), (finished, false)] {
-            let HostOut::Update(HostUpdate::Setup(
-                SetupUpdate::CloneForProject {
-                    project: target,
-                    clone,
-                    request: Some(id),
-                },
-            )) = event
-            else {
-                panic!("expected a scoped clone reply");
-            };
-            assert_eq!(target, project);
-            assert_eq!(id, request);
-            assert_eq!(clone.name, "team/library");
-            if pending {
-                assert!(matches!(
-                    clone.state,
-                    heiko_ui_state::setup::CloneState::Cloning { .. }
-                ));
-            } else {
-                assert!(matches!(
-                    clone.state,
-                    heiko_ui_state::setup::CloneState::Failed(_)
-                ));
+        let HostOut::Update(HostUpdate::Setup(reply)) = finished else {
+            panic!("expected an import reply");
+        };
+        assert_eq!(
+            reply,
+            SetupUpdate::CloneFinished {
+                request,
+                result: ImportOutcome::Failed
             }
-        }
+        );
         assert!(delivered);
         assert!(rx.try_recv().is_err());
     }
@@ -1525,43 +1496,6 @@ mod tests {
         .unwrap();
         assert_eq!(repeated, id);
         assert_eq!(host.catalog_state().list, persisted);
-    }
-
-    #[test]
-    fn client_project_picker_rejected_phone_delivery_is_terminal() {
-        let (dir, host) = test_host();
-        std::fs::create_dir(dir.path().join("projects.json")).unwrap();
-        let (out, mut rx) = out_channel(&host);
-        let (commit, recorded) = commit_oneshot();
-        let request = uuid::Uuid::new_v4().to_string();
-        let original = host.catalog_state().list.clone();
-
-        handle_workspace_event(
-            &host,
-            WorkspaceEvent::CreateProject {
-                name: "Original rejected draft".into(),
-                request: Some(request.clone()),
-            },
-            &out,
-            Some(commit),
-        );
-        let (durable, result) = block_on(&host, async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                (recorded.await.unwrap(), rx.recv().await.unwrap().0)
-            })
-            .await
-            .unwrap()
-        });
-        assert!(
-            durable,
-            "a corrected draft cannot leave the old delivery queued"
-        );
-        assert!(
-            matches!(result, HostOut::Update(HostUpdate::ProjectCreationFinished {
-            request: reported, project: None,
-        }) if reported == request)
-        );
-        assert_eq!(host.catalog_state().list, original);
     }
 
     #[test]

@@ -73,13 +73,14 @@ both("#135 filtering reveals the newly active result", function(app)
 	app:assert_route("Models")
 end)
 
-both("#137 clone targets the selected project", function(app, min_x)
+both("#137 clone targets the selected repository", function(app, min_x)
 	search(app, "repositories")
 	ui.click_button(app, "Add a repository", min_x)
 	app:host_update({ Setup = { Repos = {
-		{ name = "team/lib", description = "Library", branch = "main", selected = true },
+		{ name = "team/lib", description = "Library", branch = "main" },
 	} } })
 	app:take_events()
+	ui.click_button(app, "team/lib")
 	local clone_btn = assert(
 		ui.find_element(app, function(el)
 			return el.kind == "button" and string.sub(el.text, 1, 5) == "Clone"
@@ -87,10 +88,7 @@ both("#137 clone targets the selected project", function(app, min_x)
 		"missing Clone button"
 	)
 	click(app, clone_btn.id)
-	local clones = commands(app, "CloneRepos")
-	t.equal(#clones, 1)
-	t.equal(clones[1].repos, { "team/lib" })
-	t.equal(clones[1].into, { Project = "heiko-agent" })
+	require("checkout").requests(app, {"team/lib"})
 end)
 
 both("#138 search cannot trap an existing workspace in onboarding", function(app)

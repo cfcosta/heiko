@@ -1660,7 +1660,10 @@ mod tests {
             build_live_state(&Args::default(), Some(Catalog::default()), true);
         state.with_workspace(|ws| {
             assert_eq!(ws.route(), &Route::Setup(SetupStep::Welcome));
-            assert_eq!(ws.adding_into(), None);
+            assert_eq!(
+                ws.setup_goal,
+                heiko_ui_state::workspace::SetupGoal::Onboarding
+            );
         });
     }
 

@@ -28,7 +28,6 @@ use heiko_ui_plugin::{
 };
 
 use super::{
-    AddTo,
     AppliedUpdate,
     ClassAStamp,
     SetupGoal,
@@ -43,7 +42,7 @@ use crate::{
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     route::{Route, Tab},
-    setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
+    setup::{Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
     view::RunView,
 };
@@ -89,8 +88,6 @@ pub struct WorkspaceFields {
     /// A computer's typed address.
     pub pair_address: TextFieldState,
     pub repo_filter: TextFieldState,
-    /// The name of the project being made.
-    pub project_name: TextFieldState,
 }
 
 /// A plugin's step of first-run setup, as onboarding's transitions need
@@ -276,13 +273,7 @@ pub struct HeadlessWorkspace {
     back_stack: Vec<NavigationEntry>,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
-    /// Why an onboarding step was opened from the app, if it was.
-    pub setup_goal: Option<SetupGoal>,
-    /// The project the repositories being added go into.
-    pub adding_to: AddTo,
-    /// Progress of the current add-to-existing-project batch.
-    pub project_add_clones: Vec<RepoClone>,
-    project_clone_requests: Option<BTreeMap<String, uuid::Uuid>>,
+    pub setup_goal: SetupGoal,
     pub pairing: Pairing,
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
@@ -326,10 +317,7 @@ impl HeadlessWorkspace {
             route: Route::inbox(),
             back_stack: Vec::new(),
             setup: Setup::default(),
-            setup_goal: None,
-            adding_to: AddTo::New(String::new()),
-            project_add_clones: Vec::new(),
-            project_clone_requests: None,
+            setup_goal: SetupGoal::Onboarding,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
             project: None,
@@ -791,52 +779,15 @@ impl HeadlessWorkspace {
         let out = self.synced.apply_as(role, &mut self.hlc, now, update);
         let mut events = Vec::new();
         match update {
-            HostUpdate::Setup(SetupUpdate::CloneForProject {
-                project,
-                clone,
-                request,
-            }) => {
-                let expected = self
-                    .project_clone_requests
-                    .as_ref()
-                    .and_then(|requests| requests.get(&clone.name).copied());
-                let request_matches = if self.scoped_project_clones() {
-                    expected.is_some() && expected == *request
-                } else {
-                    request.is_none()
-                };
-                let ready_in_project = !self.scoped_project_clones()
-                    || clone.state != CloneState::Ready
-                    || clone.id.as_ref().is_some_and(|id| {
-                        self.synced.catalog.repo_by_id(id).is_some_and(|repo| {
-                            !repo.hidden && repo.project == *project
-                        })
-                    });
-                if self.route == Route::Setup(SetupStep::Repos)
-                    && self.adding_to == AddTo::Project(project.clone())
-                    && self.synced.catalog.is_listed_project(project)
-                    && request_matches
-                    && ready_in_project
-                    && let Some(active) =
-                        self.project_add_clones.iter_mut().find(|entry| {
-                            entry.name == clone.name
-                                && matches!(
-                                    entry.state,
-                                    CloneState::Cloning { .. }
-                                )
-                        })
+            HostUpdate::Setup(update) => {
+                self.setup.update(update.clone());
+                if self.setup_goal == SetupGoal::AddRepositories
+                    && self.route == Route::Setup(SetupStep::Ready)
+                    && self.setup.finished()
                 {
-                    *active = clone.clone();
-                    if self
-                        .project_add_clones
-                        .iter()
-                        .all(|entry| entry.state == CloneState::Ready)
-                    {
-                        events.extend(self.leave_setup());
-                    }
+                    events.extend(self.leave_setup());
                 }
             }
-            HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
                 self.restore_projects();
             }
@@ -1193,12 +1144,10 @@ impl HeadlessWorkspace {
             self.project = Some(project);
         }
         if !matches!(self.route, Route::Setup(_)) {
-            self.setup_goal = None;
-            self.project_add_clones.clear();
-            self.project_clone_requests = None;
+            self.setup_goal = SetupGoal::Onboarding;
+            self.setup.reset();
         } else if self.route == Route::Setup(SetupStep::Repos)
-            && self.setup_goal == Some(SetupGoal::Repos)
-            && matches!(self.adding_to, AddTo::Project(_))
+            && self.setup_goal == SetupGoal::AddRepositories
         {
             events.push(self.retry_repos());
         }
@@ -1335,8 +1284,8 @@ impl HeadlessWorkspace {
     /// Opens onboarding at `step`, with no way back until it is done.
     pub fn start_setup(&mut self, step: SetupStep) -> Vec<WorkspaceEvent> {
         self.back_stack.clear();
-        self.fields.project_name.clear();
-        self.adding_to = AddTo::New(String::new());
+        self.setup_goal = SetupGoal::Onboarding;
+        self.setup.reset();
         self.route = Route::Setup(step);
         self.entered()
     }
@@ -1356,7 +1305,7 @@ impl HeadlessWorkspace {
     fn repos_to_pick(&self) -> bool {
         self.setup.available_count() > 0
             || self.synced.catalog.pull_requests
-            || self.setup_goal == Some(SetupGoal::Repos)
+            || self.setup_goal == SetupGoal::AddRepositories
     }
 
     /// Goes on from `from` to the next of setup's steps: the model's
@@ -1419,7 +1368,7 @@ impl HeadlessWorkspace {
     }
 
     fn end_setup_steps(&mut self) -> Vec<WorkspaceEvent> {
-        if self.setup.clones.is_empty() {
+        if self.setup.clones().is_empty() {
             self.finish_setup()
         } else {
             self.navigate(Route::Setup(SetupStep::Ready))
@@ -1518,53 +1467,12 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
-    /// Adds repositories to the selected project, or starts a new
-    /// project when none is listed.
+    /// Importing from the catalog may first require a forge sign-in.
     pub fn pick_repos(
         &mut self,
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        let selected = self
-            .project
-            .clone()
-            .filter(|id| self.synced.catalog.is_listed_project(id));
-        match selected {
-            Some(project) => {
-                self.pick_repos_into(AddTo::Project(project), plugin_steps)
-            }
-            None => self.new_project(plugin_steps),
-        }
-    }
-
-    /// Starts a new project: clears its name field and opens repository
-    /// picking into [`AddTo::New`].
-    pub fn new_project(
-        &mut self,
-        plugin_steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
-        self.fields.project_name.clear();
-        self.pick_repos_into(AddTo::New(String::new()), plugin_steps)
-    }
-
-    /// Sets the project name field on the New project / repository screen.
-    pub fn set_project_name(&mut self, name: &str) {
-        self.fields.project_name.set_text(name);
-    }
-
-    /// Picks repositories to clone into `into`: through the steps before
-    /// the repositories (the forge's sign-in) while the forge is not
-    /// signed in, then back to where the person was.
-    pub fn pick_repos_into(
-        &mut self,
-        into: AddTo,
-        plugin_steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
-        self.adding_to = into;
-        self.project_add_clones.clear();
-        self.project_clone_requests = None;
-        if matches!(self.adding_to, AddTo::Project(_)) {
-            self.setup.clear_selection();
-        }
+        self.setup.reset();
         let first = plugin_steps
             .iter()
             .find(|found| {
@@ -1575,194 +1483,49 @@ impl HeadlessWorkspace {
             Some(step) if !self.synced.catalog.pull_requests => step,
             _ => SetupStep::Repos,
         };
-        self.setup_goal = Some(SetupGoal::Repos);
+        self.setup_goal = SetupGoal::AddRepositories;
         self.navigate(Route::Setup(step))
     }
 
-    /// Starts the repository picker from a client layout with per-attempt replies.
-    pub fn pick_project_repos_scoped(
-        &mut self,
-        project: ProjectId,
-        plugin_steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
-        if !self.synced.catalog.is_listed_project(&project) {
-            return Vec::new();
-        }
-        let events =
-            self.pick_repos_into(AddTo::Project(project), plugin_steps);
-        self.project_clone_requests = Some(BTreeMap::new());
-        events
-    }
-
-    pub fn scoped_project_clones(&self) -> bool {
-        self.project_clone_requests.is_some()
-    }
-
-    /// The project the repositories being added go into, once named:
-    /// `None` while a new project's name is blank, so a pick of several
-    /// repositories never splits into a project each.
-    pub fn adding_into(&self) -> Option<AddTo> {
-        match &self.adding_to {
-            AddTo::New(saved) => {
-                let typed = self.fields.project_name.text().trim();
-                let name = if typed.is_empty() {
-                    saved.trim()
-                } else {
-                    typed
-                };
-                (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
-            }
-            AddTo::Project(id)
-                if !self.synced.catalog.is_listed_project(id) =>
-            {
-                None
-            }
-            into => Some(into.clone()),
-        }
-    }
-
-    pub fn toggle_repo(&mut self, name: &str) {
-        self.setup.toggle(name);
-    }
-
-    /// Asks the host to fetch the forge's repository list again.
     pub fn retry_repos(&mut self) -> WorkspaceEvent {
         self.setup.update(SetupUpdate::ReposLoading);
         WorkspaceEvent::RefreshRepos
     }
 
-    /// Retries a single repository clone that failed during setup.
-    pub fn retry_clone(&mut self, name: &str) -> Option<WorkspaceEvent> {
-        let into = self.adding_into()?;
-        let retrying = RepoClone {
-            name: name.to_owned(),
-            state: CloneState::Cloning {
-                share: 0.0,
-                detail: "retrying".into(),
-            },
-            id: None,
-        };
-        if matches!(into, AddTo::Project(_)) {
-            let clone = self.project_add_clones.iter_mut().find(|entry| {
-                entry.name == name
-                    && matches!(entry.state, CloneState::Failed(_))
-            })?;
-            *clone = retrying;
-        } else {
-            self.setup.update(SetupUpdate::Clone(retrying));
-        }
-        let request = self.project_clone_requests.as_mut().map(|requests| {
-            let request = uuid::Uuid::new_v4();
-            requests.insert(name.to_owned(), request);
-            request
-        });
-        Some(WorkspaceEvent::CloneRepos {
-            repos: vec![name.to_owned()],
-            into,
-            request,
-        })
-    }
-
-    /// Clones the picked repositories, or makes the new project when
-    /// none is picked, then goes back to the app, or on through
-    /// onboarding. Nothing happens while a new project has no name.
     pub fn clone_selected(
         &mut self,
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        if self.setup.selected().any(|repo| !repo.available()) {
+        if self.route != Route::Setup(SetupStep::Repos) {
             return Vec::new();
         }
-        let Some(into) = self.adding_into() else {
-            return Vec::new();
-        };
-        let repos: Vec<String> = self
-            .setup
-            .selected()
-            .map(|r| r.repo.name.to_string())
-            .collect();
-        if repos.is_empty() && !matches!(into, AddTo::New(_)) {
-            return Vec::new();
+        let mut events = self.setup.begin_clones();
+        if events.is_empty() {
+            return events;
         }
-        if matches!(into, AddTo::Project(_)) {
-            if !self.project_add_clones.is_empty() {
-                return Vec::new();
+        match self.setup_goal {
+            SetupGoal::AddRepositories => {
+                self.route = Route::Setup(SetupStep::Ready);
+                events.extend(self.entered());
             }
-            self.project_add_clones = repos
-                .iter()
-                .map(|name| RepoClone {
-                    name: name.clone(),
-                    state: CloneState::Cloning {
-                        share: 0.0,
-                        detail: "starting".into(),
-                    },
-                    id: None,
-                })
-                .collect();
-            let request =
-                self.project_clone_requests.as_mut().map(|requests| {
-                    let request = uuid::Uuid::new_v4();
-                    requests.extend(
-                        repos.iter().map(|name| (name.clone(), request)),
-                    );
-                    request
-                });
-            return vec![WorkspaceEvent::CloneRepos {
-                repos,
-                into,
-                request,
-            }];
-        }
-        for name in &repos {
-            if !self.setup.clones.iter().any(|clone| &clone.name == name) {
-                self.setup.clones.push(RepoClone {
-                    name: name.clone(),
-                    state: CloneState::Cloning {
-                        share: 0.0,
-                        detail: "starting".into(),
-                    },
-                    id: None,
-                });
+            SetupGoal::Onboarding => {
+                let signed_in = self.synced.catalog.models.access.signed_in;
+                events.extend(self.advance_setup(
+                    SetupStep::Repos,
+                    plugin_steps,
+                    false,
+                    signed_in,
+                ));
             }
-        }
-        self.adding_to = into.clone();
-        let mut events = vec![if repos.is_empty() {
-            let AddTo::New(name) = into else {
-                unreachable!("only a new project is made with no repository")
-            };
-            WorkspaceEvent::CreateProject {
-                name,
-                request: None,
-            }
-        } else {
-            WorkspaceEvent::CloneRepos {
-                repos,
-                into,
-                request: None,
-            }
-        }];
-        if self.setup_goal == Some(SetupGoal::Repos) {
-            self.setup.clear_selection();
-            events.extend(self.leave_setup());
-        } else {
-            let signed_in = self.synced.catalog.models.access.signed_in;
-            events.extend(self.advance_setup(
-                SetupStep::Repos,
-                plugin_steps,
-                false,
-                signed_in,
-            ));
         }
         events
     }
 
-    /// Skips picking repositories: back to the app when opened from it,
-    /// else on through onboarding.
     pub fn skip_repos(
         &mut self,
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        if self.setup_goal == Some(SetupGoal::Repos) {
+        if self.setup_goal == SetupGoal::AddRepositories {
             self.leave_setup()
         } else {
             let signed_in = self.synced.catalog.models.access.signed_in;
@@ -1772,7 +1535,9 @@ impl HeadlessWorkspace {
 
     /// Leaves onboarding for a new run, or the inbox when there are runs.
     pub fn finish_setup(&mut self) -> Vec<WorkspaceEvent> {
-        self.setup.clear_selection();
+        if self.setup_goal == SetupGoal::AddRepositories {
+            return self.leave_setup();
+        }
         self.back_stack.clear();
         self.route = if self.synced.runs.is_empty() {
             Route::NewRun

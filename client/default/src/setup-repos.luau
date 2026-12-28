@@ -5,10 +5,6 @@ local KEY = "setup-repositories"
 
 local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local header: { heiko.Piece } = { kit.heading(repos.title) }
-	local name = children["native/setup-project-name"]
-	if repos.show_project_name and name then
-		table.insert(header, name)
-	end
 	local filter = children["native/setup-repository-filter"]
 	if filter then table.insert(header, filter) end
 	if repos.total_repositories > 0 or repos.state.kind == "ready" then
@@ -65,8 +61,6 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 	table.insert(footer, ui.style(ui.button(repos.submit, kit.dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit, variant = "primary" }))
 	if not repos.can_submit and repos.unavailable_selected > 0 then
 		table.insert(header, kit.caption("Review unavailable selections before cloning."))
-	elseif not repos.can_submit and repos.show_project_name then
-		table.insert(header, kit.caption("Enter a project name to continue."))
 	end
 	if repos.can_skip then
 		table.insert(footer, ui.style(ui.button("Skip for now", kit.dispatch({ kind = "setup_repos_skip" }), "skip"), { variant = "ghost" }))

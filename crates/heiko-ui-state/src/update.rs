@@ -94,15 +94,6 @@ pub enum HostUpdate {
     Run(#[n(0)] Box<RunView>),
     #[n(4)]
     Catalog(#[n(0)] Box<Catalog>),
-    /// The host finished the exact create-project request. An absent project
-    /// indicates rejection and carries no raw host error details.
-    #[n(5)]
-    ProjectCreationFinished {
-        #[n(0)]
-        request: String,
-        #[n(1)]
-        project: Option<heiko_ui_plugin::ProjectId>,
-    },
     /// Something went wrong that the person should hear about.
     #[n(6)]
     Alert {
@@ -457,7 +448,6 @@ impl HostUpdate {
             Self::Pictures { .. } => "pictures",
             Self::Picture { .. } => "picture",
             Self::LaunchFailed { .. } => "launch failed",
-            Self::ProjectCreationFinished { .. } => "project creation finished",
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFold { .. } => "plugin fold",
             Self::PluginFolded { .. } => "plugin folded",
@@ -506,9 +496,7 @@ impl HostUpdate {
     pub fn for_phones(mut self) -> Option<Self> {
         let kept = |plugin: &str| !computer_only(plugin);
         match &mut self {
-            Self::Setup(
-                SetupUpdate::Clone(_) | SetupUpdate::LocalRepoAdded { .. },
-            ) => return None,
+            Self::Setup(SetupUpdate::LocalRepoAdded { .. }) => return None,
             Self::Catalog(catalog) => catalog.strip_for_phones(),
             Self::Snapshot(synced) => synced.strip_for_phones(),
             Self::History(runs) => {

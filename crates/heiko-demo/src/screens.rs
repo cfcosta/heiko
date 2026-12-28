@@ -308,10 +308,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("repos", |ws, _| setup_at(ws, SetupStep::Repos)),
     ("ready", |ws, _| setup_at(ws, SetupStep::Ready)),
-    ("new-project", |ws, _| {
-        ws.setup = setup(SetupStep::Repos);
-        let _ = ws.new_project(&[]);
-    }),
     // Pairing & Phones
     ("pair", |ws, _| pair_at(ws, PairStep::Welcome)),
     ("pair-scan", |ws, _| pair_at(ws, PairStep::Scan)),
@@ -672,27 +668,6 @@ fn outputs_at(ws: &mut HeadlessWorkspace, fixture: &str) {
 
 fn setup_at(ws: &mut HeadlessWorkspace, step: SetupStep) {
     ws.setup = setup(step);
-    if step == SetupStep::Ready {
-        ws.set_project_name("heiko");
-        let catalog = &mut ws.synced.catalog;
-        let additional = heiko_ui_plugin::RepoId("docbert".into());
-        if let Some(project) = catalog
-            .projects
-            .iter_mut()
-            .find(|p| p.id.as_str() == "heiko-agent")
-        {
-            project.name = "heiko".into();
-            if !project.repos.contains(&additional) {
-                project.repos.push(additional.clone());
-            }
-        }
-        if let Some(repo) =
-            catalog.repos.iter_mut().find(|r| r.id == additional)
-        {
-            repo.project = "heiko-agent".into();
-        }
-        catalog.projects.retain(|p| p.id.as_str() != "docbert");
-    }
     nav(ws, Route::Setup(step));
 }
 

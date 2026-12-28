@@ -9,11 +9,10 @@ local function clone_row(repo: any): heiko.Piece
 		kit.body(repo.name),
 	}
 	if state.kind == "failed" then
-		table.insert(row, kit.caption(state.message, "bad"))
+		table.insert(row, kit.caption("Clone failed", "bad"))
 		table.insert(row, ui.button("Retry clone", kit.dispatch({kind = "setup_ready_retry", row = repo.id}), "retry"))
-	elseif state.kind == "progress" then
-		local label = if type(state.detail) == "string" and #state.detail > 0 then state.detail else string.format("%d%%", state.percent)
-		table.insert(row, kit.caption(label, "info"))
+	elseif state.kind == "fetching" then
+		table.insert(row, kit.caption("Fetching…", "info"))
 	else
 		table.insert(row, kit.caption("Cloned", "good"))
 	end
@@ -22,7 +21,7 @@ end
 
 local function render(ready: any, viewport: heiko.VirtualViewport?): heiko.Piece
 	local title = kit.heading("Repository setup")
-	local skip = ui.button("Skip to app", kit.dispatch({kind = "setup_ready_skip"}), "skip")
+	local skip = ui.button(ready.exit_label, kit.dispatch({kind = "setup_ready_skip"}), "skip")
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = ready.count,

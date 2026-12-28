@@ -116,79 +116,6 @@ impl std::fmt::Display for NotAdded {
 
 impl std::error::Error for NotAdded {}
 
-/// Clones a repository from the forge on the host's runtime, reporting
-/// how it goes to onboarding's list, and adds it to the sidebar once
-/// done.
-pub(super) fn clone_into_heiko(
-    host: &Arc<Host>,
-    name: &str,
-    into: &AddTo,
-    existing_project: Option<ProjectId>,
-    request: Option<uuid::Uuid>,
-    out: &super::driver::OutTx,
-) -> tokio::task::JoinHandle<()> {
-    let report = {
-        let name = name.to_owned();
-        move |state, id| {
-            let clone = RepoClone {
-                name: name.clone(),
-                state,
-                id,
-            };
-            match &existing_project {
-                Some(project) => SetupUpdate::CloneForProject {
-                    project: project.clone(),
-                    clone,
-                    request,
-                },
-                None => SetupUpdate::Clone(clone),
-            }
-        }
-    };
-    let detail = match host.forge() {
-        Some(forge) => format!("fetching from {}", forge.name()),
-        None => "fetching".into(),
-    };
-    super::driver::send_update(
-        out,
-        HostUpdate::Setup(report(
-            CloneState::Cloning { share: 0.3, detail },
-            None,
-        )),
-    );
-    let job = {
-        let (name, into) = (name.to_owned(), into.clone());
-        host.spawn(async move |cloner| {
-            let repo = cloner.clone_from_forge_into(&name, &into).await?;
-            let project = cloner.project_entry(&repo.project).await;
-            anyhow::Ok((project, repo))
-        })
-    };
-    let out = out.clone();
-    host.runtime.spawn(async move {
-        let cloned = match job.await {
-            Ok(result) => result.map_err(|error| format!("{error:#}")),
-            Err(error) => Err(error.to_string()),
-        };
-        let (state, id) = match cloned {
-            Ok((project, repo)) => {
-                let id = repo.id.clone();
-                super::driver::send_update(
-                    &out,
-                    HostUpdate::Repo {
-                        project,
-                        repo: Box::new(repo),
-                    },
-                );
-                (CloneState::Ready, Some(id))
-            }
-            Err(error) => (CloneState::Failed(error), None),
-        };
-        let update = report(state, id);
-        super::driver::send_update(&out, HostUpdate::Setup(update));
-    })
-}
-
 impl Host {
     pub(super) async fn repository(
         &self,
@@ -517,9 +444,16 @@ impl Host {
                 "The destination project is no longer listed"
             );
         }
+        self.acquire_clone(full_name.parse().map_err(anyhow::Error::msg)?, into)
+            .await
+    }
+
+    pub(super) async fn acquire_clone(
+        &self,
+        full_name: heiko_ui_plugin::forge::RepositoryName,
+        into: &AddTo,
+    ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
-        let full_name: heiko_ui_plugin::forge::RepositoryName =
-            full_name.parse().map_err(anyhow::Error::msg)?;
         let dir = self.config.forge_dir(&forge.id()?).join(full_name.as_str());
         let remote = forge.remote(&full_name).await?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;

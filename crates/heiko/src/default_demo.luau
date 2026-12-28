@@ -93,30 +93,13 @@ function M.on_event(demo, ev)
 		demo.host_update({
 			Setup = { Repos = state.available_repos },
 		})
-	elseif type(ev) == "table" and ev.CloneRepos ~= nil then
-		local req = ev.CloneRepos
-		local project_name = (type(req.into) == "table" and req.into.New) or "acme"
-		local cloned = {}
-		for _, repo_name in ipairs(req.repos) do
-			demo.host_update({
-				Setup = {
-					Clone = {
-						name = repo_name,
-						state = "Ready",
-						id = repo_name,
-					},
-				},
-			})
-			table.insert(cloned, { name = repo_name, branch = "main" })
-		end
-		if #cloned > 0 then
-			table.insert(state.projects, {
-				id = project_name,
-				name = project_name,
-				repos = cloned,
-			})
-			push_catalog(demo)
-		end
+	elseif type(ev) == "table" and ev.CloneRepo ~= nil then
+		local req = ev.CloneRepo
+		table.insert(state.projects, {
+			id = req.name, name = req.name, repos = {{name = req.name, branch = "main"}},
+		})
+		push_catalog(demo)
+		demo.host_update({Setup = {CloneFinished = {request = req.request, result = "Added"}}})
 	elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then
 		state.default_model = ev.SetDefaultModel.choice.model
 		push_catalog(demo)

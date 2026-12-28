@@ -1037,7 +1037,7 @@ mod tests {
         use heiko_remote::wire::Down;
         use heiko_ui_state::remote::machine::decode_down;
 
-        use crate::setup::{CloneState, RepoClone, SetupUpdate};
+        use crate::setup::{ImportOutcome, RequestId, SetupUpdate};
 
         let choice = heiko_ui_plugin::forge::ForgeRepo {
             name: "example/lib".parse().unwrap(),
@@ -1060,20 +1060,17 @@ mod tests {
         };
         assert_eq!(repo, &choice);
 
-        let clone = RepoClone {
-            name: "example/lib".into(),
-            state: CloneState::Ready,
-            id: None,
-        };
+        let request = RequestId::fresh();
+        let result = ImportOutcome::Added;
         assert!(
-            to_phones(&HostUpdate::Setup(SetupUpdate::Clone(clone.clone())))
-                .is_none()
+            to_phones(&HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
+                request,
+                result
+            }))
+            .is_none()
         );
-        let scoped = HostUpdate::Setup(SetupUpdate::CloneForProject {
-            project: "project-7".into(),
-            clone,
-            request: Some(uuid::Uuid::new_v4()),
-        });
+        let scoped =
+            HostUpdate::Setup(SetupUpdate::CloneFinished { request, result });
         assert!(!transient(&scoped));
         let delivered = decode_down(Down::Message {
             seq: 1,
