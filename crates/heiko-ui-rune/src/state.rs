@@ -201,11 +201,9 @@ pub struct RuneShellState {
     pub inspector_open: bool,
     pub resolved_inbox: Vec<ResolvedInboxItem>,
     pub composer: TextEdit,
-    /// Images attached to the active composer draft (via clipboard paste).
-    pub composer_images: Vec<ComposerImage>,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media:
-        crate::shell::luau_root::ui_state::run::media_store::DraftMediaStore,
+        crate::composer::media::DraftMediaStore,
     pub(crate) openrouter_signin: Arc<
         Mutex<crate::shell::luau_root::ui_state::models::openrouter_account::Tracker>,
     >,
@@ -313,9 +311,8 @@ impl RuneShellState {
             inspector_open: true,
             resolved_inbox: Vec::new(),
             composer: TextEdit::default(),
-            composer_images: Vec::new(),
             draft_media:
-                crate::shell::luau_root::ui_state::run::media_store::DraftMediaStore::default(),
+                crate::composer::media::DraftMediaStore::default(),
             openrouter_signin: Arc::new(Mutex::new(
                 crate::shell::luau_root::ui_state::models::openrouter_account::Tracker::default(),
             )),
@@ -445,12 +442,11 @@ impl RuneShellState {
         editor_epoch: u64,
         label: Option<&str>,
     ) -> Result<Vec<String>, &'static str> {
-        let target =
-            crate::shell::luau_root::ui_state::run::media_store::PasteTarget {
-                draft_key,
-                project,
-                editor_epoch,
-            };
+        let target = crate::composer::media::PasteTarget {
+            draft_key,
+            project,
+            editor_epoch,
+        };
         let png = rune::clipboard::ClipboardImage::from_rgba(
             2,
             2,
@@ -460,7 +456,7 @@ impl RuneShellState {
             ],
         )
         .expect("valid 2x2 PNG");
-        let content = crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload {
+        let content = crate::composer::media::ClipboardPayload {
             files: Vec::new(),
             png: Some((png.png().to_vec(), png.size())),
         };
@@ -474,7 +470,7 @@ impl RuneShellState {
         }
         self.draft_media = store;
         result.map_err(|err| {
-            use crate::shell::luau_root::ui_state::run::media_store::PasteRejection;
+            use crate::composer::media::PasteRejection;
             match err {
                 PasteRejection::UnsupportedDevice => "unsupported_device",
                 PasteRejection::StaleTarget => "stale_target",
@@ -501,51 +497,24 @@ impl RuneShellState {
 
     /// Number of image attachments on the active composer draft.
     pub fn active_composer_image_count(&self) -> usize {
-        let draft_count = self
-            .active_draft_key()
+        self.active_draft_key()
             .as_deref()
-            .map(|key| self.draft_media.attachments_for(key).len())
-            .unwrap_or(0);
-        draft_count + self.composer_images.len()
+            .map_or(0, |key| self.draft_media.attachments_for(key).len())
     }
 
     pub(crate) fn has_active_composer_images(&self) -> bool {
         self.active_composer_image_count() > 0
     }
 
-    fn push_composer_image_to_active_draft(&mut self, image: ComposerImage) {
+    fn attach(&mut self, image: ComposerImage) {
         if let Some(key) = self.active_draft_key() {
             self.draft_media.push_attachment(key, image);
-        } else {
-            self.composer_images.push(image);
         }
     }
 
-    fn take_active_composer_images(
-        &mut self,
-        draft_key: Option<&str>,
-    ) -> Vec<ComposerImage> {
-        let mut images = draft_key
-            .map(|key| {
-                self.draft_media.freeze_submission(
-                    format!("submit-{key}"),
-                    key,
-                    "",
-                )
-            })
-            .unwrap_or_default();
-        images.extend(std::mem::take(&mut self.composer_images));
-        images
-    }
-
-    fn clear_active_composer_images(&mut self) -> bool {
-        let cleared_draft = self
-            .active_draft_key()
-            .as_deref()
-            .is_some_and(|key| self.draft_media.clear(key));
-        let cleared_legacy = !self.composer_images.is_empty();
-        self.composer_images.clear();
-        cleared_draft || cleared_legacy
+    /// Invalidate both unsent attachments and pending clipboard reads when unpairing.
+    pub fn reset_composer_media(&mut self) {
+        self.draft_media.reset();
     }
 
     fn lock_workspace(&self) -> std::sync::MutexGuard<'_, HeadlessWorkspace> {
@@ -664,7 +633,7 @@ impl RuneShellState {
                 ws.composer_draft_key().as_deref().is_some_and(|key| {
                     !self.draft_media.attachments_for(key).is_empty()
                 });
-            if !self.composer_images.is_empty() || has_draft_media {
+            if has_draft_media {
                 ws.keep_composing();
             }
             self.edit_buffers
@@ -1274,7 +1243,7 @@ impl RuneShellState {
                 self.set_composer_text(merged);
             }
             for image in entry.images {
-                self.push_composer_image_to_active_draft(image);
+                self.attach(image);
             }
         }
     }
@@ -1615,7 +1584,9 @@ impl RuneShellState {
             }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
-                let draft_key = self.active_draft_key();
+                let Some(draft_key) = self.active_draft_key() else {
+                    return;
+                };
                 if prompt.is_empty() && !self.has_active_composer_images() {
                     return;
                 }
@@ -1647,8 +1618,7 @@ impl RuneShellState {
                     return;
                 }
                 self.clear_composer_draft_in_workspace();
-                let attached_images =
-                    self.take_active_composer_images(draft_key.as_deref());
+                let attached_images = self.draft_media.take(&draft_key);
                 let model_choice = self.active_model_choice();
                 let wire_images = attached_images
                     .iter()
@@ -1733,28 +1703,7 @@ impl RuneShellState {
             }
             ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
-                self.push_composer_image_to_active_draft(image);
-            }
-            ShellAction::RemoveComposerImage(idx) => {
-                let draft_key = self.active_draft_key();
-                let draft_len = draft_key
-                    .as_deref()
-                    .map(|key| self.draft_media.attachments_for(key).len())
-                    .unwrap_or(0);
-                let removed = if idx < draft_len {
-                    draft_key
-                        .as_deref()
-                        .is_some_and(|key| self.draft_media.remove_at(key, idx))
-                } else {
-                    let legacy_idx = idx - draft_len;
-                    if legacy_idx < self.composer_images.len() {
-                        self.composer_images.remove(legacy_idx);
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if removed {}
+                self.attach(image);
             }
             ShellAction::ApplySlashCommand(cmd) => {
                 self.dismiss_slash_suggestions();
@@ -2188,8 +2137,8 @@ impl RuneShellState {
             launch.ask.source
         {
             for image in images {
-                self.composer_images.push(ComposerImage::from_image_content(
-                    format!("Image {}", self.composer_images.len() + 1),
+                self.attach(ComposerImage::from_image_content(
+                    format!("Image {}", self.active_composer_image_count() + 1),
                     image,
                 ));
             }
@@ -2201,7 +2150,9 @@ impl RuneShellState {
         match command {
             "/clear" => {
                 self.clear_composer_draft_in_workspace();
-                self.clear_active_composer_images();
+                if let Some(key) = self.active_draft_key() {
+                    self.draft_media.clear(&key);
+                }
             }
             "/models" => {
                 self.clear_composer_draft_in_workspace();
@@ -2652,7 +2603,7 @@ impl RuneShellState {
         &mut self,
         content: &rune::ClipboardContent,
     ) -> bool {
-        let payload = crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload {
+        let payload = crate::composer::media::ClipboardPayload {
             files: content.files().to_vec(),
             png: content
                 .image()
@@ -2663,7 +2614,7 @@ impl RuneShellState {
 
     pub fn attach_clipboard_payload(
         &mut self,
-        content: &crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload,
+        content: &crate::composer::media::ClipboardPayload,
     ) -> bool {
         let Some(target) = self.draft_media.capture_paste_target(self) else {
             return false;

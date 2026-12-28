@@ -218,7 +218,7 @@ impl PhoneBridge {
             shell.client_scope = None;
             shell.set_remote_connection(false);
             self.paired_computer = None;
-            shell.composer_images.clear();
+            shell.reset_composer_media();
         }
         if applied.persist_replica {
             self.persist_replica(shell);

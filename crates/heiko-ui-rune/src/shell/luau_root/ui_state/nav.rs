@@ -1017,7 +1017,7 @@ fn capture_inbox_preview(
     };
     let can_send = reply
         && (!state.composer_text().trim().is_empty()
-            || !state.composer_images.is_empty());
+            || state.has_active_composer_images());
     Some(InboxPreviewState {
         revision: digest((
             done,

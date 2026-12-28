@@ -214,18 +214,6 @@ impl DraftMediaStore {
         true
     }
 
-    /// Removes one attachment by index from `draft_key`.
-    pub(crate) fn remove_at(&mut self, draft_key: &str, idx: usize) -> bool {
-        let Some(id) = self
-            .attachments_for(draft_key)
-            .get(idx)
-            .map(|item| item.id.clone())
-        else {
-            return false;
-        };
-        self.remove(draft_key, &id)
-    }
-
     /// Clears all attachments for `draft_key`, returning `true` if any were
     /// removed.
     pub(crate) fn clear(&mut self, draft_key: &str) -> bool {
@@ -234,14 +222,14 @@ impl DraftMediaStore {
 
     /// Freezes the owning draft's current attachments for an in-flight
     /// submission and returns their images for `Say`/`NewRun` wire payloads.
-    pub(crate) fn freeze_submission(
-        &mut self,
-        _request_id: impl Into<String>,
-        draft_key: &str,
-        _revision: impl Into<String>,
-    ) -> Vec<ComposerImage> {
+    pub(crate) fn take(&mut self, draft_key: &str) -> Vec<ComposerImage> {
         let attachments = self.by_draft.remove(draft_key).unwrap_or_default();
         attachments.into_iter().map(|item| item.image).collect()
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.bump_editor_epoch();
+        self.by_draft.clear();
     }
 
     fn allocate_id(&mut self) -> String {

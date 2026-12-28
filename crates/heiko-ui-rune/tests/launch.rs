@@ -153,16 +153,17 @@ fn failed(request: &str) -> HostUpdate {
 fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
 {
     let mut a = client(1);
-    a.state_mut().composer_images.push(
-        heiko_ui_rune::ComposerImage::from_bytes(
-            "shot.png",
-            "image/png",
-            &[1, 2, 3],
-            None,
-        ),
-    );
+    a.state_mut()
+        .apply(heiko_ui_rune::ShellAction::AttachComposerImage(
+            heiko_ui_rune::ComposerImage::from_bytes(
+                "shot.png",
+                "image/png",
+                &[1, 2, 3],
+                None,
+            ),
+        ));
     let ra = submit(&mut a, "prompt A");
-    assert!(a.state().composer_images.is_empty());
+    assert_eq!(a.state().active_composer_image_count(), 0);
     a.state_mut().apply_host_update(&failed(&ra), 10);
     a.invalidate();
     a.settle();
@@ -192,7 +193,27 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
     a.invalidate();
     a.settle();
     assert_eq!(a.state().composer_text(), "newer idea\n\nprompt A");
-    assert_eq!(a.state().composer_images.len(), 1, "the image is back");
+    assert_eq!(
+        a.state().active_composer_image_count(),
+        1,
+        "the image is back"
+    );
+    a.open(Route::run_id("other"));
+    assert_eq!(
+        a.state().active_composer_image_count(),
+        0,
+        "a recovered image belongs to one draft"
+    );
+    a.open(Route::NewRun);
+    assert_eq!(a.state().active_composer_image_count(), 1);
+    let target = a.state().composer_media_capture_target().unwrap();
+    a.state_mut().reset_composer_media();
+    assert_eq!(a.state().active_composer_image_count(), 0);
+    assert_eq!(
+        a.state_mut()
+            .composer_media_complete_paste(target.0, target.1, target.2, None),
+        Err("stale_target")
+    );
     assert!(!has_live_text(&a, "prompt A"));
 }
 

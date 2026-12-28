@@ -135,7 +135,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 resolve_inbox_preview(state, phone_layout(state))
                 && inbox_preview_run_state(state, &target).1
                 && (!state.composer_text().trim().is_empty()
-                    || !state.composer_images.is_empty())
+                    || state.has_active_composer_images())
             {
                 state.apply(ShellAction::SubmitPrompt);
             }

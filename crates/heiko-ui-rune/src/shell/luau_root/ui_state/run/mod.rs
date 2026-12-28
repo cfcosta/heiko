@@ -1,7 +1,6 @@
 //! Run, transcript and inspector views.
 
 mod chrome;
-pub(crate) mod media_store;
 pub(in crate::shell::luau_root) mod transcript;
 
 use std::collections::BTreeSet;

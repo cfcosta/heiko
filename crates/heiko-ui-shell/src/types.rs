@@ -311,7 +311,6 @@ pub enum ShellAction {
     SubmitPrompt,
     SaveForLater,
     AttachComposerImage(ComposerImage),
-    RemoveComposerImage(usize),
     ApplySlashCommand(String),
     StopActiveRun,
     ActivateModel(String),

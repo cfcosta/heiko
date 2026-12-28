@@ -383,11 +383,9 @@ mod tests {
             runner.open(Route::History);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 0);
-            assert!(runner.state().composer_images.is_empty());
             runner.open(Route::NewRun);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 1);
-            assert!(runner.state().composer_images.is_empty());
         }
     }
 }

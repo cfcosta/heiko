@@ -1,5 +1,7 @@
 //! Native composer and run footer mounted by Luau new-run, inbox, and transcript slices.
 
+pub(crate) mod media;
+
 use std::rc::Rc;
 
 use heiko_ui_kit_rune::{
@@ -659,9 +661,7 @@ fn draw_composer(
         .as_deref()
         .map(|key| s.draft_media.attachments_for(key))
         .unwrap_or(&[]);
-    let input_area = if draft_attachments.is_empty()
-        && s.composer_images.is_empty()
-    {
+    let input_area = if draft_attachments.is_empty() {
         field
     } else {
         let mut chips = row()
@@ -671,15 +671,11 @@ fn draw_composer(
             .flex_wrap()
             .gap(sp(1.5))
             .mb(sp(2.0));
-        let owner_key = draft_key.clone().unwrap_or_default();
-        for (idx, (image, draft_att_id)) in draft_attachments
-            .iter()
-            .map(|item| (&item.image, Some(item.id.clone())))
-            .chain(s.composer_images.iter().map(|img| (img, None)))
-            .enumerate()
-        {
+        for (idx, attachment) in draft_attachments.iter().enumerate() {
+            let image = &attachment.image;
+            let id = attachment.id.clone();
             let meta = image.size_label();
-            let remove_key = owner_key.clone();
+            let remove_key = draft_key.clone();
             let chip = row()
                 .key(format!("composer-attachment-{idx}"))
                 .min_w(0.0)
@@ -709,14 +705,8 @@ fn draw_composer(
                         .radius(radius::CONTROL)
                         .hover_fill(t.card)
                         .on_press(move |state: &mut RuneShellState| {
-                            if let Some(att_id) = draft_att_id.as_deref() {
-                                if state.draft_media.remove(&remove_key, att_id)
-                                {
-                                }
-                            } else {
-                                state.apply(ShellAction::RemoveComposerImage(
-                                    idx,
-                                ));
+                            if let Some(key) = remove_key.as_deref() {
+                                state.draft_media.remove(key, &id);
                             }
                         })
                         .child(
