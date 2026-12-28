@@ -714,21 +714,13 @@ impl Node {
 
     /// Lowers a raw JSON piece (as emitted by Luau `heiko.ui`) with options.
     pub fn lower(value: &Value, opts: &LowerOptions<'_>) -> Self {
-        if let Some(obj) = value.as_object()
-            && obj.get("piece").and_then(Value::as_str) == Some("fetched")
-        {
-            return Self::Fetched {
-                key: str_field(obj, "key"),
-                fetch: obj.get("fetch").cloned().unwrap_or(Value::Null),
-            };
-        }
         let mut lowerer = PieceLowerer::new(opts);
         let root = lowerer.lower(value, 0);
         Self::Plan {
             root,
             bindings: lowerer.bindings,
             inputs: lowerer.inputs,
-            fetches: lowerer.fetches,
+            fetches: BTreeMap::new(),
         }
     }
 }
@@ -751,10 +743,8 @@ pub struct LowerOptions<'a> {
 struct PieceLowerer<'a> {
     opts: &'a LowerOptions<'a>,
     next_id: u64,
-    next_mount: u64,
     bindings: BTreeMap<u64, Act>,
     inputs: BTreeMap<String, InputMeta>,
-    fetches: BTreeMap<u64, FetchSpec>,
 }
 
 impl<'a> PieceLowerer<'a> {
@@ -762,10 +752,8 @@ impl<'a> PieceLowerer<'a> {
         Self {
             opts,
             next_id: 1,
-            next_mount: 1,
             bindings: BTreeMap::new(),
             inputs: BTreeMap::new(),
-            fetches: BTreeMap::new(),
         }
     }
 
@@ -792,12 +780,6 @@ impl<'a> PieceLowerer<'a> {
     }
 
     fn qualify_action(&self, action: &str) -> String {
-        if action.starts_with("luau/")
-            || action.starts_with("luau-project/")
-            || action.starts_with("luau-app/")
-        {
-            return action.to_owned();
-        }
         match (self.opts.action_prefix, self.opts.plugin) {
             (Some(prefix), Some(plugin)) => {
                 format!("{prefix}{plugin}/{action}")
@@ -844,21 +826,6 @@ impl<'a> PieceLowerer<'a> {
             obj.get("piece").and_then(Value::as_str).unwrap_or_default();
         let next = depth + 1;
         match piece {
-            "fetched" => {
-                let mount_id = self.next_mount;
-                self.next_mount += 1;
-                self.fetches.insert(
-                    mount_id,
-                    FetchSpec {
-                        key: str_field(obj, "key"),
-                        fetch: obj.get("fetch").cloned().unwrap_or(Value::Null),
-                    },
-                );
-                PlanNode::Mount {
-                    key: self.alloc_key("fetch"),
-                    token: MountToken(mount_id),
-                }
-            }
             "stack" | "scroll" | "modal" => {
                 let mut children = Vec::new();
                 if piece == "modal" {
@@ -2167,6 +2134,40 @@ mod tests {
             assert_eq!(PlanNode::decode(raw.clone()).unwrap(), root);
             raw["height"] = serde_json::json!(256);
             assert!(PlanNode::decode(raw).is_err());
+        }
+    }
+
+    #[test]
+    fn a_piece_cannot_pick_a_different_plugin_or_submit_a_host_fetch() {
+        let opts = LowerOptions {
+            plugin: Some("demo"),
+            action_prefix: Some("luau/"),
+            ..Default::default()
+        };
+        for local in [
+            "luau/peer/accept",
+            "luau-app/peer/grant",
+            "luau-project/peer/close",
+        ] {
+            let button = Node::lower(
+                &json!({"piece": "button", "action": local}),
+                &opts,
+            );
+            let (_, bindings, _) = button.plan_parts().expect("button");
+            assert!(
+                matches!(bindings.values().next(), Some(Act::Plugin { action, .. })
+                if action == &format!("luau/demo/{local}")),
+                "{bindings:?}"
+            );
+        }
+        let fetch =
+            json!({"piece": "fetched", "key":"a", "fetch":{"plugin":"peer"}});
+        for piece in
+            [fetch.clone(), json!({"piece":"stack", "children":[fetch]})]
+        {
+            assert!(
+                matches!(Node::lower(&piece, &opts), Node::Plan { fetches, .. } if fetches.is_empty())
+            );
         }
     }
 
