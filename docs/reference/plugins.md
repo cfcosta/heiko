@@ -1128,98 +1128,19 @@ Token estimates and overflow detection, which the loop uses for
 `ContextView` and plugins use to decide when to rewrite, are in
 `heiko_agent::context`.
 
-### `heiko-memory`: SQLite hierarchical chronological memory (OptMem)
+### `heiko-memory`
 
-Built: `plugins/heiko-memory`, a Luau plugin heiko comes with (ADR 0050,
-gap L). Research background: [research/memory.md](../research/memory.md).
+Each named agent and the personal workspace has its own SQLite log.
+`memory_note` writes there unless the caller explicitly selects the
+shared `user` scope. `memory_recall` searches both logs by default.
+`memory_zoom` expands a summary or reads a note and `memory_forget`
+requests a rebuild of a summary. Changing repositories preserves
+the log of the workspace.
 
-- **Seams:** four tools (`memory_note`, `memory_zoom`, `memory_recall`,
-  `memory_forget`), `start` (zero-turn hierarchical wake injection),
-  `rewritten` (pre-compaction flush before conversation turns drop),
-  `turn_end` and `after_tool_result` (stale marks from commits and file
-  edits), `run_end` (post-run consolidation pass), background `jobs.memory`
-  (parallel binary-tree compression via `heiko.infer_all`) and
-  `jobs.import` (external agent imports), project and app Memory pages
-  (`Wake view` and `All memories`), `app`, `setup`, settings pane, and UI
-  actions (`forget`, `act`, `import`, `setup_choose`, `setup_start`).
-- **Storage (SQLite only):** zero Markdown, text, or JSON memory files are
-  written to disk.
-  - Project memories and summary trees live in `heiko.store`
-    (`<stores>/heiko-memory/<project_id>.db`).
-  - Cross-project user preferences (`user:<id>`) and external agent import
-    checkpoints, chunk buffers, and held entries live in `heiko.store.app`
-    (`<stores>/heiko-memory/.app.db`).
-  - Key layout inside each SQLite store: `"meta"` (`{ count, levels,
-    updated }`), `"log:<10-digit id>"` (`{ id, date, at, text, detail?,
-    files?, stale?, supersedes?, superseded_by?, source, search }`),
-    `"tree:<10-digit size>:<10-digit k>"` (`{ lo, hi, text, at, model? }`),
-    and `"about:<repo path>"` (reverse file-to-entry index for `O(1)`
-    staleness marking).
-  - Full-text BM25 ranking runs natively inside SQLite FTS5 (`kv_fts`,
-    `unicode61` tokenizer), and `regex = true` streams a linear-time Rust
-    case-insensitive regex scan over `"log:"` entries.
-- **Chronological log & power-of-two summary tree:**
-  - Each memory `#id` has a required one-line headline `text` of at most
-    `280` UTF-8 bytes, optional Markdown `detail` (for exact commands,
-    flags, versions, error strings, or failed attempts), optional tracked
-    repository `files`, optional `supersedes` integer id, and `source`
-    provenance (`by`, `run`, `model`, `imported`).
-  - Aligned power-of-two blocks `[lo, hi)` of size `<= 16` (`RAW_MAX`)
-    compress directly from raw log headlines (preventing multi-hop drift on
-    the first four tree levels); blocks of size `>= 32` merge their two
-    settled half-summaries `[lo, mid)` and `[mid, hi)` into one `<= 280`
-    UTF-8 byte line.
-  - `jobs.memory` (`every = 2`) compresses up to `NAP_BATCH = 8` blocks per
-    level in parallel via `heiko.infer_all` off the coding agent's critical
-    path, retrying once if a reply exceeds 280 bytes.
-- **Tools & sub-agent gating:**
-  - `memory_note { text, detail?, files?, supersedes?, scope? }` appends a
-    new entry immediately (`O(1)` SQLite CAS transaction, never blocking on
-    foreground tree merges).
-  - `memory_zoom { id, scope? }` splits a summary block `"16-31"` into its
-    two halves `#16-23` and `#24-31` (down to raw lines) or opens a single
-    entry `"42"` / `"user:3"` into its full detail card.
-  - `memory_recall { query, regex?, limit?, scope? }` searches raw memories
-    across `project` and `user` scopes via SQLite FTS5 BM25 (down-weighting
-    superseded entries) or streaming regex.
-  - `memory_forget { id, scope? }` drops a bad summary block `<lo>-<hi>`
-    and its ancestor summaries from `tree:` while leaving `log:` intact so
-    `jobs.memory` rebuilds them cleanly.
-  - Sub-agents (`env.run.kind == "sub_agent"`) receive read-only wake
-    context plus `memory_zoom` and `memory_recall`; `memory_note`,
-    `memory_forget`, `rewritten` flush, and `run_end` distillation are
-    structurally disabled.
-- **Zero-turn `start` wake & prompt-cache stability:**
-  - On Turn 1 of a chat, `start` computes `tree.resolved_cover(T, budget,
-    levels)` (`wake_lines = 96` default for project, `1/3` for user),
-    expanding any not-yet-settled tail block into its settled children or
-    raw lines so `start` never fails or stalls, and fetches all lines in
-    two SQLite queries (`get("meta")` + `get_many(keys)`).
-  - Follow-up turns in the same chat preserve the WebSocket prompt-cache
-    prefix by injecting nothing when counts are unchanged and only newly
-    appended delta lines otherwise; compaction (`drops_conversation`)
-    resets `state.given` so the next message re-wakes in full.
-- **At compaction & after a run:** `rewritten` (`FLUSH_PROMPT`) and
-  `run_end` (`CONSOLIDATE_PROMPT`, gated on `after_each_run = true` and
-  non-trivial run signal) run `heiko.infer` on the configured writer model
-  (`luna` at `low` effort by default) with `memory_recall`, `memory_zoom`,
-  and `memory_note`.
-- **Staleness & safety:** `after_tool_result` (on `edit`/`write`) and
-  `turn_end` (on `{ change, paths }` commits) mark active memories tracking
-  touched `files` (written at or before the turn began) as `stale`. Secrets
-  are redacted (`[REDACTED]`) before storage and prompt-injection text or
-  hidden characters are refused.
-- **Evaluation (`crates/evals/heiko-memory-e2e`):** benchmarks
-  `heiko-memory` (`memory` and `memory_consolidate`) against `optmem` (a
-  faithful foreground CLI/tool OptMem baseline), `none`, `memory_md`,
-  `transcripts`, and `tree` across unchanged, changed-fact staleness, and
-  zero-keyword-overlap paraphrase tasks.
-- **Importing what Claude Code, Codex, and Antigravity learned**
-  ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)):
-  reads `~/.claude`, `~/.codex`, `~/.gemini/antigravity`, and
-  `~/.gemini/antigravity-cli` strictly read-only, storing all scan state,
-  checkpoints, 32 kB reading chunks, setup choices, and held entries for
-  unlisted folders in `heiko.store.app` under `"import:*"` keys.
+The [memory plugin guide](../../plugins/heiko-memory/README.md)
+describes the storage keys, search and background compression.
+The host exposes these tools through the same plugin interfaces as
+other packages.
 
 ### `heiko-fast-compaction`: prune stale tool history
 

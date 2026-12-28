@@ -4,7 +4,7 @@
 -- Architecture:
 -- - Chronological log (`log:<id>`) + power-of-two binary summary tree
 --   (`tree:<size>:<k>`) stored in `heiko.store` (per project) and
---   `heiko.store.app` (cross-project user preferences + external agent imports).
+--   `heiko.store.app` (shared user preferences).
 -- - Zero-turn `start` wake: injects the age-decayed hierarchical cover of
 --   `project` and `user` memories directly into Turn 1 context (with prompt-cache
 --   deduplication across subsequent turns of the same chat), never failing or

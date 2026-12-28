@@ -22,7 +22,6 @@ export type EntrySource = {
 	by: string?,
 	run: string?,
 	model: string?,
-	imported: any?,
 }
 
 export type MemoryEntry = {
@@ -261,8 +260,7 @@ function Scope.all_entries(self: Scope): { MemoryEntry }
 end
 
 -- Lazily backfills or heals the Tantivy `log` index from SQLite whenever the
--- indexed entry count watermark does not match `meta.count` (e.g., first run,
--- after `import_log`, or after a crash before commit).
+-- indexed entry count differs from `meta.count`, including after a crash.
 function Scope.ensure_search_index(self: Scope): boolean
 	local meta = self:meta()
 	if meta.count == 0 then
@@ -388,13 +386,7 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 	end
 
 	local date = date_str or M.date_of(nil, now_ms)
-	local src_in: EntrySource = draft.source or { by = "agent" }
-	local source: EntrySource = {
-		by = src_in.by or "agent",
-		run = src_in.run,
-		model = src_in.model,
-		imported = src_in.imported,
-	}
+	local source: EntrySource = draft.source or { by = "agent" }
 
 	local ok, result_or_err = pcall(self.store.transact, function(tx: any)
 		local meta = clean_meta(tx.get("meta"))
@@ -1418,153 +1410,6 @@ function M.recall_all(scopes: Scopes, query: string, opts: RecallOpts?): ({ Reca
 		table.remove(all_hits)
 	end
 	return all_hits, nil, total, has_more
-end
-
--- OptMem plain-text `LOG.txt` import / export helpers -------------------------
-
-local DAYS_IN_MONTH: { number } = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
-
-local function is_leap_year(y: number): boolean
-	return (y % 4 == 0 and y % 100 ~= 0) or (y % 400 == 0)
-end
-
--- Validates a strict `YYYY-MM-DD` calendar date (including leap years).
-function M.is_valid_date(s: unknown): boolean
-	if type(s) ~= "string" then
-		return false
-	end
-	local ys, ms, ds = string.match(s, "^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
-	if ys == nil then
-		return false
-	end
-	local y, m, d = tonumber(ys), tonumber(ms), tonumber(ds)
-	if y == nil or m == nil or d == nil or y < 1 or m < 1 or m > 12 or d < 1 then
-		return false
-	end
-	local max_d = DAYS_IN_MONTH[m]
-	if m == 2 and is_leap_year(y) then
-		max_d = 29
-	end
-	return d <= max_d
-end
-
-export type ParsedLogLine = {
-	id: number?,
-	date: string,
-	text: string,
-}
-
--- Parses one OptMem `LOG.txt` line (`YYYY-MM-DD <text>` or `#id YYYY-MM-DD <text>`)
--- with strict calendar date validation, valid UTF-8, and the 280-byte headline cap.
--- Returns `{ id?, date, text }, nil` or `nil, why`.
-function M.parse_log_line(raw_line: unknown): (ParsedLogLine?, string?)
-	if type(raw_line) ~= "string" then
-		return nil, "line must be a string"
-	end
-	if utf8.len(raw_line) == nil then
-		return nil, "line is not valid UTF-8"
-	end
-	local line: string = heiko.text.trim(raw_line)
-	if line == "" then
-		return nil, "empty line"
-	end
-	local id_num: number? = nil
-	local rest = line
-	local id_str, after_id = string.match(line, "^#(%d+)%s+(.+)$")
-	if id_str ~= nil and after_id ~= nil then
-		id_num = tonumber(id_str)
-		rest = after_id
-	end
-	local date_str, body = string.match(rest, "^(%d%d%d%d%-%d%d%-%d%d)%s+(.+)$")
-	if date_str == nil or body == nil then
-		return nil, "expected `YYYY-MM-DD <text>` or `#id YYYY-MM-DD <text>`"
-	end
-	if not M.is_valid_date(date_str) then
-		return nil, string.format("invalid calendar date %q", date_str)
-	end
-	local headline: string?, bad_head: string? = tree.check_headline(body)
-	if headline == nil then
-		return nil, bad_head
-	end
-	return {
-		id = id_num,
-		date = date_str,
-		text = headline,
-	}, nil
-end
-
--- Exports all raw memories in chronological order as OptMem `LOG.txt` lines
--- (`YYYY-MM-DD <text>`, or `#<id> YYYY-MM-DD <text>` when `opts.with_ids` is true).
-function Scope.export_log(self: Scope, opts: { with_ids: boolean? }?): string
-	local o: { with_ids: boolean? } = opts or {}
-	local with_ids = o.with_ids == true
-	local entries = self:all_entries()
-	if #entries == 0 then
-		return ""
-	end
-	local lines: { string } = {}
-	for _, e in entries do
-		local date_str: string = if e.date ~= nil and M.is_valid_date(e.date)
-			then e.date
-			else M.date_of(nil, e.at)
-		local text: string = heiko.text.one_line(e.text or "")
-		if with_ids then
-			table.insert(lines, `#{e.id} {date_str} {text}`)
-		else
-			table.insert(lines, `{date_str} {text}`)
-		end
-	end
-	return `{table.concat(lines, "\n")}\n`
-end
-
--- Imports OptMem plain-text `LOG.txt` content (`YYYY-MM-DD <text>` or
--- `#id YYYY-MM-DD <text>`) into this scope with strict date + UTF-8 280-byte
--- validation. When `opts.strict` is true, rejects the entire import if any
--- non-blank line fails validation.
--- Returns `{ imported = n, skipped = m, errors = { { line = i, error = why }, ... } }`.
-function Scope.import_log(
-	self: Scope,
-	content: unknown,
-	now_ms: number?,
-	opts: { strict: boolean? }?
-): { imported: number, skipped: number, errors: { { line: number, error: string? } } }
-	local o: { strict: boolean? } = opts or {}
-	local strict = o.strict == true
-	local base_ms = tonumber(now_ms) or 0
-	if type(content) ~= "string" then
-		return { imported = 0, skipped = 0, errors = { { line = 0, error = "content must be a string" } } }
-	end
-	local parsed_rows: { { line: number, parsed: ParsedLogLine } } = {}
-	local errors: { { line: number, error: string? } } = {}
-	local skipped = 0
-	for idx, raw_line in heiko.text.lines(content) do
-		if heiko.text.trim(raw_line) ~= "" then
-			local parsed, err = M.parse_log_line(raw_line)
-			if parsed == nil then
-				skipped += 1
-				table.insert(errors, { line = idx, error = err })
-			else
-				table.insert(parsed_rows, { line = idx, parsed = parsed })
-			end
-		end
-	end
-	if strict and #errors > 0 then
-		return { imported = 0, skipped = skipped, errors = errors }
-	end
-	local imported = 0
-	for i, item in parsed_rows do
-		local written, why = self:note({
-			text = item.parsed.text,
-			source = { by = "import", imported = { from = "log_txt" } },
-		}, base_ms + (i - 1), item.parsed.date)
-		if written ~= nil then
-			imported += 1
-		else
-			skipped += 1
-			table.insert(errors, { line = item.line, error = why })
-		end
-	end
-	return { imported = imported, skipped = skipped, errors = errors }
 end
 
 return M

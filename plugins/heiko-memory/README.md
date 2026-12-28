@@ -1,38 +1,31 @@
 # heiko-memory
 
-SQLite-backed hierarchical chronological memory (OptMem) for heiko's runs
-(`docs/reference/plugins.md`, `heiko-memory`).
+Heiko keeps a chronological log for each named agent and another for
+the personal workspace. Ending a chat or changing checkouts leaves that
+log in place. Shared user preferences have a separate app-wide log.
 
-Every project keeps an append-only chronological log (`log:<id>`) and a
-power-of-two binary summary tree (`tree:<size>:<k>`) in its own SQLite
-plugin store (`heiko.store`), while lasting cross-project user preferences
-and external agent import state live in the app-level SQLite store
-(`heiko.store.app`). No text, Markdown, or JSON memory files are written
-to disk.
+- `memory_note` appends to the current workspace by default. Use
+  `scope = "user"` only for preferences that should apply everywhere.
+- `memory_recall` searches both logs unless the caller selects one.
+  Keyword queries use Tantivy and regex queries scan the SQLite log.
+- `memory_zoom` opens a note or expands one level of a summary. The
+  `user:` prefix selects a shared entry.
+- `memory_forget` drops a summary and its ancestors so the background
+  job can rebuild them. The raw entries remain available.
 
-- `src/plugin.luau`: the four tools (`memory_note`, `memory_zoom`,
-  `memory_recall`, `memory_forget`), zero-turn `start` wake injection with
-  follow-up prompt-cache deduplication, sub-agent read-only gating,
-  pre-compaction (`rewritten`) and post-run (`run_end`) distillation,
-  VCS commit and edit staleness marks, background parallel tree compression
-  (`jobs.memory`), external agent imports (`jobs.import`), and UI pages.
-- `src/tree.luau`: pure OptMem block math (`ENTRY_BYTES = 280`,
-  `RAW_MAX = 16`, `cover`, non-blocking `resolved_cover`, `pending`,
-  `pending_level`, and padded SQLite B-tree keys).
-- `src/memory.luau`: SQLite `Scope` operations (`note`, `wake`, `zoom`,
-  `recall` over SQLite FTS5 BM25 and streaming regex, `forget`,
-  `mark_stale`, and parallel `nap_batch` via `heiko.infer_all`).
-- `src/render.luau`: Turn-1 `<memory>` wake context, 280-byte scale
-  reference (`SCALE_280`), compression and distillation prompts (`WORTH`),
-  and tool replies.
-- `src/safety.luau`: secret redaction and prompt-injection refusal.
-- `src/import_read.luau` and `src/import.luau`: read-only
-  scanning of Claude Code, Codex, and Antigravity folders and SQLite-backed
-  import checkpoints, chunk buffers, and held entries.
-- `src/ui_notes.luau`, `src/ui_import.luau`, and `src/ui_settings.luau`:
-  the two-tab Memory page (`Wake view` and `All memories`), summary block
-  inspection with `Rebuild summary`, external import setup/banners, and
-  settings (`wake_lines`, `after_each_run`, writer model/reasoning).
+## How notes reach the next run
 
-`heiko-plugin test plugins/heiko-memory` runs its unit, property, and loop
-tests; `--bless` updates its fixtures.
+`src/plugin.luau` supplies the first turn with a compact view of each
+log and sends further updates as changes arrive. It marks notes tied
+to edited files as stale and can collect findings during compaction
+and after a run. The settings pane controls `wake_lines` and
+`after_each_run`.
+
+`src/memory.luau` stores `log:<id>` entries and `tree:<size>:<k>`
+summaries. The `memory` job compresses adjacent blocks in parallel.
+`src/tree.luau` picks a cover of recent notes and older summaries,
+using smaller blocks while a summary is pending. The Memory page
+lets you inspect the underlying entries and request a rebuild.
+
+Run `heiko-plugin test plugins/heiko-memory` to check the tools,
+storage, compression and run hooks.

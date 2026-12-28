@@ -19,7 +19,7 @@ export type MemoryEntry = {
 	stale: string?,
 	superseded_by: number?,
 	supersedes: number?,
-	source: { model: string?, by: string?, imported: any? }?,
+	source: { model: string?, by: string? }?,
 	at: number?,
 }
 

@@ -13,7 +13,6 @@ local ui: any = heiko.ui
 export type EntrySource = {
 	by: string?,
 	model: string?,
-	imported: any?,
 }
 
 export type MemoryEntry = {
@@ -109,18 +108,8 @@ function M.ago(now: number?, then_: number?): string
 	return `{heiko.count.plural(count, unit)} ago`
 end
 
-local IMPORTED_BY: { [string]: string } = {
-	claude_code = "from Claude Code",
-	codex = "from Codex",
-	antigravity = "from Antigravity",
-}
-
 local function by_of(source: EntrySource?): string
 	local src: EntrySource = source or {}
-	local imported = src.imported
-	if type(imported) == "table" and imported ~= json.null then
-		return IMPORTED_BY[imported.from] or "imported"
-	end
 	if src.by == "user" then
 		return "from the user"
 	elseif src.by == "agent" then

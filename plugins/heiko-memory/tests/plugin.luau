@@ -218,7 +218,7 @@ t.case("start refreshes full wake mid-chat once omitted_before settles to 0", fu
 
 	-- Populate 130 raw entries without running `jobs.memory` so `resolved_cover` caps at 128 (`omitted_before = 2`).
 	for i = 0, 129 do
-		run:tool("memory_note", { text = "Bulk imported fact " .. i })
+		run:tool("memory_note", { text = "Bulk note " .. i })
 	end
 
 	local chat = t.run({
