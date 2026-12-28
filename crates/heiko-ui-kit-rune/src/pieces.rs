@@ -30,7 +30,6 @@ use crate::{
         Type,
         Weight,
         radius,
-        shadow_menu,
         shadow_ring,
         size,
         sp,
@@ -1130,17 +1129,6 @@ pub fn touch_row(
     side_row(leading, label, trailing, selected, t).h(size::TOUCH)
 }
 
-/// A menu row (32 pt).
-pub fn menu_row(
-    leading: Option<El>,
-    label: impl Into<String>,
-    trailing: Option<El>,
-    selected: bool,
-    t: &Theme,
-) -> El {
-    side_row(leading, label, trailing, selected, t).h(size::MENU_ROW)
-}
-
 /// Quiet metadata text at the right end of a sidebar row.
 pub fn row_meta(label: impl Into<String>, t: &Theme) -> El {
     text(label)
@@ -1162,27 +1150,6 @@ pub fn side_section(label: impl Into<String>, t: &Theme) -> El {
         .mb(sp(1.0))
         .px(sp(2.0))
         .child(text(label).font(text_style(Type::LABEL)).color(t.dim))
-}
-
-/// Indented fork rows under a parent run in the sidebar.
-pub fn side_tree(rows: Vec<El>, t: &Theme) -> El {
-    col()
-        .ml(sp(3.5))
-        .pl(sp(1.75))
-        .border_sides([0.0, 0.0, 0.0, 1.0], t.border_strong)
-        .children(rows)
-}
-
-/// Floating switcher menu box.
-pub fn switcher_menu(rows: Vec<El>, t: &Theme) -> El {
-    col()
-        .w(size::MENU)
-        .padding(sp(1.5))
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .radius(radius::LARGE)
-        .box_shadow(shadow_menu(t))
-        .children(rows)
 }
 
 // ── Content panel & layout ────────────────────────────────────────────────────

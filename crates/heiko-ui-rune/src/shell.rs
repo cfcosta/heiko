@@ -2,17 +2,13 @@
 //! design language.
 
 use heiko_ui_kit_rune::{
-    assets::{Icon, icon},
-    pieces::{self, BtnKind, BtnSize, SquareLook},
-    theme::{IconSize, Theme, Type, radius, size, sp, text_style},
+    pieces::{self, BtnKind, BtnSize},
+    theme::{Theme, Type, radius, size, sp, text_style},
 };
 use heiko_ui_state::route::Route;
-use rune::{Cursor, Cx, El, KeyEvent, Tx, col, row, text, tok};
+use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
-use crate::{
-    plugins::plugin_setup_meta,
-    state::{RuneShellState, ShellAction, ShellLayout},
-};
+use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
 mod frame;
 pub(crate) mod luau_root;
@@ -26,7 +22,6 @@ pub(crate) use luau_root::{
 mod phone_client;
 #[cfg(test)]
 mod point_inventory_tests;
-pub(crate) mod project_picker;
 pub mod root;
 mod search;
 mod shortcuts;
@@ -176,20 +171,6 @@ fn active_route_title(s: &RuneShellState) -> String {
     })
 }
 
-fn project_initials(name: &str, used_first_letters: &[char]) -> String {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return "P".to_owned();
-    };
-    let upper = first.to_ascii_uppercase();
-    if used_first_letters.contains(&upper)
-        && let Some(second) = chars.next()
-    {
-        return format!("{upper}{}", second.to_ascii_lowercase());
-    }
-    upper.to_string()
-}
-
 fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
     // When macOS traffic lights sit over the top-left of the sidebar, align the
     // brand on the same 44pt draggable band to their right.
@@ -219,115 +200,6 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
             .child(pieces::brand(t))
             .window_drag()
     }
-}
-
-fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
-    let projects: Vec<(String, String)> = s.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .listed_projects()
-            .map(|p| (p.id.0.clone(), p.name.clone()))
-            .collect()
-    });
-    let current_project = s
-        .selected_project()
-        .as_deref()
-        .and_then(|id| projects.iter().find(|(pid, _)| pid == id))
-        .or_else(|| projects.first());
-
-    let mut used_letters: Vec<char> = Vec::new();
-    let mut project_row = row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .gap(sp(1.5))
-        .h(size::ROW)
-        .px(sp(2.5))
-        .mb(sp(1.5));
-
-    if let Some((cur_id_ref, cur_name)) = current_project {
-        let cur_initials = project_initials(cur_name, &used_letters);
-        if let Some(ch) = cur_name.chars().next() {
-            used_letters.push(ch.to_ascii_uppercase());
-        }
-        let cur_id = cur_id_ref.clone();
-        project_row = project_row.child(
-            row()
-                .key(format!("{key_prefix}project-{cur_id_ref}"))
-                .role("button")
-                .label(cur_name.clone())
-                .focusable(true)
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(sp(2.0))
-                .cursor(Cursor::Pointer)
-                .on_press(move |state: &mut RuneShellState| {
-                    state.apply(ShellAction::SelectProject(cur_id.clone()));
-                })
-                .child(pieces::project_square(
-                    cur_initials,
-                    SquareLook::Current,
-                    t,
-                ))
-                .child(
-                    text(cur_name)
-                        .font(text_style(Type::CONTROL))
-                        .color(t.text)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
-        );
-    }
-
-    for (proj_id_ref, proj_name) in &projects {
-        if current_project.is_some_and(|(c_id, _)| c_id == proj_id_ref) {
-            continue;
-        }
-        let initials = project_initials(proj_name, &used_letters);
-        if let Some(ch) = proj_name.chars().next() {
-            used_letters.push(ch.to_ascii_uppercase());
-        }
-        let proj_id = proj_id_ref.clone();
-        project_row = project_row.child(
-            pieces::project_square(initials, SquareLook::Dim, t)
-                .key(format!("{key_prefix}project-{proj_id_ref}"))
-                .role("button")
-                .label(proj_name.clone())
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .hover_fill(t.border_strong)
-                .motion(tok::motion::SNAPPY)
-                .on_press(move |state: &mut RuneShellState| {
-                    state.apply(ShellAction::SelectProject(proj_id.clone()));
-                }),
-        );
-    }
-
-    // Trailing `+` square button on the project switcher row.
-    project_row.child(
-        row()
-            .key(format!("{key_prefix}btn-add-project"))
-            .role("button")
-            .label("Add project")
-            .focusable(true)
-            .center()
-            .size(size::SQUARE, size::SQUARE)
-            .radius(radius::TAG)
-            .fill(t.raised)
-            .hover_fill(t.border_strong)
-            .cursor(Cursor::Pointer)
-            .motion(tok::motion::SNAPPY)
-            .on_press(|state: &mut RuneShellState| {
-                let meta = plugin_setup_meta(state);
-                state.update_workspace(|ws| {
-                    let events = ws.new_project(&meta);
-                    ((), events)
-                });
-            })
-            .child(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
-    )
 }
 
 #[cfg(test)]

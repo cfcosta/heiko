@@ -380,15 +380,13 @@ fn resolve_sidebar_target(
     compact: bool,
     row_id: &str,
 ) -> Option<SidebarTarget> {
-    if compact
-        && let Some(project_id) = state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .listed_projects()
-                .find(|e| address_id("nav-project", &e.id.0) == row_id)
-                .map(|e| e.id.0.clone())
-        })
-    {
+    if let Some(project_id) = state.with_workspace(|ws| {
+        ws.synced
+            .catalog
+            .listed_projects()
+            .find(|e| address_id("nav-owner", &e.id.0) == row_id)
+            .map(|e| e.id.0.clone())
+    }) {
         return Some(SidebarTarget::Project(project_id));
     }
     match row_id {

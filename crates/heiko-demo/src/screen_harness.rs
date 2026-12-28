@@ -31,7 +31,6 @@ use serde_json::{Value, json};
 
 mod phone_lists;
 mod phone_navigation;
-mod project_picker;
 mod sidebar;
 mod tree_sandbox;
 
@@ -394,18 +393,10 @@ impl RuneSession {
             root::Choice::Bundled => None,
             root::Choice::Installed(owner) => Some(owner),
         };
-        let (owner, digest): (
-            Option<&heiko_ui_client::ClientContribution>,
-            Option<&str>,
-        ) = if mounted {
-            (selected.as_ref(), None)
-        } else {
-            (None, None)
-        };
+        let owner = selected.as_ref().filter(|_| mounted);
         Ok(json!({
             "kind": if mounted { "luau" } else { "native" },
             "owner": owner,
-            "digest": digest,
             "body_adapter": mounted && contains("legacy-root-body"),
             "platform": match self.profile.platform { ScreenPlatform::Desktop => "desktop", ScreenPlatform::Phone => "phone" },
             "selected_owner": selected,
@@ -661,10 +652,6 @@ impl RuneSession {
         } else if let Some(s) = phone_navigation::Scenario::parse(screen) {
             self.ensure_packaged_fixture_root()?;
             s.open(self.runner.state_mut());
-            true
-        } else if let Some(s) = project_picker::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
-            s.open(self.runner.state_mut(), phone)?;
             true
         } else if let Some(s) = sidebar::Scenario::parse(screen) {
             self.ensure_packaged_fixture_root()?;

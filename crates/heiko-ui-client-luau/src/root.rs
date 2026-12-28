@@ -218,7 +218,7 @@ impl Root {
                 parse_view_prop(view, "search")?;
             let value = render.call((
                 snapshot_window_props(lua, view, viewports)?,
-                navigation(lua, &frame, view, search_view.clone())?,
+                navigation(lua, &frame, search_view.clone())?,
                 sealed,
                 slots,
             ))?;
@@ -424,30 +424,14 @@ impl Root {
             };
             let (value, definitions, search_definition) = window(value)?;
             let plan = decode(&mut lower, value)?;
-            let editor =
-                heiko_ui_client::bridge::project_picker::NAME_EDITOR_SLOT;
-            if lower.used_children().any(|(name, _)| name == editor) {
-                return Err(Error::runtime(
-                    "the project name editor requires the create dialog",
-                ));
-            }
             let mut overlays = BTreeMap::new();
             let mut list_keys: BTreeSet<_> = plan.virtual_lists().into_iter().cloned().collect();
             for definition in definitions {
                 let spec = parse_overlay(lua, &definition)?;
                 let content = definition.raw_get("content")?;
                 let (_, mut overlay_lower) = Lower::seal(lua)?;
-                // The create dialog can place its sealed name editor, and the
-                // inspector drawer can place its scoped panel slot. The base
-                // body and other named native children remain unavailable.
-                let lent_slot =
-                    if spec.id.0 == heiko_ui_client::bridge::project_picker::OVERLAY {
-                        Some(editor)
-                    } else if spec.id.0 == "inspector-drawer" {
-                        Some("native/inspector-panel")
-                    } else {
-                        None
-                    };
+                // Only the inspector drawer may borrow its native panel.
+                let lent_slot=(spec.id.0=="inspector-drawer").then_some("native/inspector-panel");
                 if let Some(slot) = lent_slot {
                     lower.lend_editor(&mut overlay_lower, slot);
                 }
@@ -536,16 +520,8 @@ impl Root {
                     ));
                 }
             }
-            let is_search_effect = |effect: &Effect| match effect {
-                Effect::Search(_) => true,
-                Effect::Dispatch(value) => matches!(
-                    value.get("kind").and_then(serde_json::Value::as_str),
-                    Some("search_open" | "search_close")
-                ),
-                _ => false,
-            };
             if targets.iter().any(|(local, effect)| {
-                is_search_effect(effect)
+                matches!(effect,Effect::Search(_))
                     != search
                         .as_ref()
                         .is_some_and(|search| search.controls.contains(local))
@@ -806,79 +782,9 @@ fn nav_effect(
     })
 }
 
-fn bind_view_action<V, A>(
-    lua: &Lua,
-    nav: &Table,
-    frame: &Arc<()>,
-    parsed: Option<V>,
-    nav_name: &str,
-    unavailable: &'static str,
-    bind: impl Fn(&V, A) -> Option<(String, Effect)> + Send + 'static,
-) -> mlua::Result<()>
-where
-    V: Send + 'static,
-    A: serde::de::DeserializeOwned,
-{
-    let Some(parsed) = parsed else {
-        return Ok(());
-    };
-    let current = frame.clone();
-    nav.raw_set(
-        nav_name,
-        lua.create_function(move |lua, value: Value| {
-            let action: A = decode_output(lua, value)?;
-            let (key, effect) = bind(&parsed, action)
-                .ok_or_else(|| Error::runtime(unavailable))?;
-            nav_effect(lua, &current, key, effect)
-        })?,
-    )
-}
-
-fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
-    match name {
-        "agent_form" => Some("this Agent form action is unavailable"),
-        "project_picker" => Some("project creation is not available"),
-        "search" => Some("this search action is unavailable"),
-        _ => None,
-    }
-}
-
-const NAV_FALLBACK_MT_KEY: &str = "__heiko_nav_fallback_mt";
-
-fn nav_fallback_metatable(lua: &Lua) -> mlua::Result<Table> {
-    if let Ok(mt) = lua.named_registry_value::<Table>(NAV_FALLBACK_MT_KEY) {
-        return Ok(mt);
-    }
-    let mt = lua.create_table()?;
-    mt.raw_set(
-        "__index",
-        lua.create_function(|lua, (_table, key): (Table, Value)| {
-            let Value::String(name) = key else {
-                return Ok(Value::Nil);
-            };
-            let Ok(name) = name.to_str() else {
-                return Ok(Value::Nil);
-            };
-            let Some(unavailable) = absent_nav_unavailable(&name) else {
-                return Ok(Value::Nil);
-            };
-            let reject = lua.create_function(
-                move |_lua, _value: Value| -> mlua::Result<AnyUserData> {
-                    Err(Error::runtime(unavailable))
-                },
-            )?;
-            Ok(Value::Function(reject))
-        })?,
-    )?;
-    mt.set_readonly(true);
-    lua.set_named_registry_value(NAV_FALLBACK_MT_KEY, mt.clone())?;
-    Ok(mt)
-}
-
 fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
-    view: &impl WindowView,
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
@@ -949,34 +855,24 @@ fn navigation(
         )?;
     }
 
-    bind_view_action::<heiko_ui_client::bridge::project_picker::View, _>(
-        lua,
-        &nav,
-        frame,
-        parse_view_prop(view, "project_picker")?,
-        "project_picker",
-        "project creation is not available",
-        |view, action| {
-            let key = format!("project-picker:{action:?}");
-            Some((key, Effect::ProjectPicker(view.bind(action))))
-        },
-    )?;
-    bind_view_action(
-        lua,
-        &nav,
-        frame,
-        search,
-        "search",
-        "this search action is unavailable",
-        |view, action| {
-            let binding = view.bind(action)?;
-            Some((
-                format!("search:{:?}", binding.action),
-                Effect::Search(binding),
-            ))
-        },
-    )?;
-    nav.set_metatable(Some(nav_fallback_metatable(lua)?))?;
+    if let Some(view) = search {
+        let current = frame.clone();
+        nav.raw_set(
+            "search",
+            lua.create_function(move |lua, value: Value| {
+                let binding =
+                    view.bind(decode_output(lua, value)?).ok_or_else(|| {
+                        Error::runtime("search result is unavailable")
+                    })?;
+                nav_effect(
+                    lua,
+                    &current,
+                    format!("search:{:?}", binding.action),
+                    Effect::Search(binding),
+                )
+            })?,
+        )?;
+    }
     nav.set_readonly(true);
     Ok(nav)
 }
@@ -1363,16 +1259,13 @@ mod route_type_tests {
     use super::*;
 
     #[test]
-    fn absent_and_null_slices_skip_deserialization_and_reject_lazily() {
+    fn an_absent_search_has_no_navigation_capability() {
         let script = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)
     assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
-    assert(type(nav.agent_form) == "function", "absent manual slice stays callable")
-    assert(type(nav.project_picker) == "function", "absent custom slice stays callable")
-    if window.call_absent == "agent_form" then
-        nav.agent_form({ kind = "cancel" })
-    elseif window.call_absent == "mutate_nav" then
+    assert(nav.search == nil, "a closed search has no actions")
+    if window.call_absent == "mutate_nav" then
         nav.back = function() end
     end
     local has_vl = window.virtual_lists ~= nil and window.virtual_lists.list1 ~= nil
@@ -1389,8 +1282,6 @@ end }
         .unwrap();
 
         let view = json!({
-            "agent_form": null,
-            "project_picker": null,
             "search": null,
         });
         let mut viewports = BTreeMap::new();
@@ -1410,16 +1301,6 @@ end }
             matches!(frame.plan.root(), Node::Text { text, .. } if text == "true"),
             "unexpected root: {:?}",
             frame.plan.root()
-        );
-
-        let err = root
-            .render(&json!({ "call_absent": "agent_form" }))
-            .err()
-            .expect("absent slice call must fail");
-        assert!(
-            err.to_string()
-                .contains("this Agent form action is unavailable"),
-            "unexpected error: {err}"
         );
 
         assert!(

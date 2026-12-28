@@ -79,7 +79,6 @@ impl Clone for ShellObservation {
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
-    pub(crate) project_picker: crate::shell::project_picker::Picker,
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) ignored_edit: TextEdit,
     pub(crate) packaged_root_recovery: bool,
@@ -287,7 +286,6 @@ impl RuneShellState {
             run_alert: None,
             models_page_error: None,
             open_model_selector: None,
-            project_picker: Default::default(),
             client_scope: None,
             setup_route: None,
             setup_revision: 0,
@@ -768,10 +766,6 @@ impl RuneShellState {
         self.observe_ship_update(update);
         self.pending_workspace_events.extend(events);
         self.reconcile_workspace();
-        if let HostUpdate::ProjectCreationFinished { request, project } = update
-        {
-            self.finish_project_picker(request, project.as_ref());
-        }
         crate::plugins::update_active_plugin_page(self, update);
         derived
     }

@@ -2,11 +2,7 @@ local t = require("heiko").test
 
 local function open(app)
 	app:open("client-search")
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(#root.digest, 64)
+	require("ui").assert_default_root(app)
 end
 
 local function visible_button(app, label)

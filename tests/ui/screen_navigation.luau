@@ -22,7 +22,7 @@ end
 local function rail_run_buttons(app)
 	local skip = {
 		["heiko-agent"] = true, ["docbert"] = true, ["homelab"] = true,
-		["Add project"] = true, ["New run"] = true, ["Inbox"] = true,
+		["New run"] = true, ["Inbox"] = true,
 		["Issues"] = true, ["Workspace"] = true, ["Repositories"] = true,
 		["Plugins"] = true, ["History"] = true, ["Phones"] = true,
 		["Models and accounts"] = true, ["Search"] = true, ["Active work"] = true,
@@ -116,20 +116,15 @@ t.screen("sidebar plugin project entries open their plugin pages", function(app)
 	end
 end)
 
-t.screen("project switcher switches projects and plus button opens new project setup", function(app)
+t.screen("desktop sidebar switches workspaces without a project dialog", function(app)
 	app:desktop()
 	app:open("inbox")
-
-	t.equal(rail_button(app, "docbert") ~= nil, true, "docbert project switcher button is visible")
-	app:take_events()
 	click_rail_button(app, "docbert")
+	local peer = app:active_project()
 	app:assert_layout_clean()
-
-	-- Clicking `+` ("Add project") opens the New project popover.
-	click_rail_button(app, "Add project")
-	app:assert_text("New project")
-	t.equal(ui.find_button(app, "Create project") ~= nil, true, "Create project button is shown")
-	t.equal(ui.find_button(app, "Cancel") ~= nil, true, "Cancel button is shown")
+	t.equal(rail_button(app, "Add project"), nil)
+	click_rail_button(app, "heiko-agent")
+	t.equal(peer ~= nil and app:active_project() ~= peer, true, "the active tracker changed")
 	app:assert_layout_clean()
 end)
 

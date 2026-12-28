@@ -23,9 +23,9 @@ pub use command::{
     UiCommand,
 };
 use serde::{Deserialize, Serialize};
-pub use shell::{project_picker, search};
+pub use shell::search;
 
-/// Project summary exposed to Luau navigation and project-picker screens.
+/// Workspace summary exposed to Luau navigation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSummary {
     pub id: String,
@@ -57,8 +57,6 @@ pub struct UiStateSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_plugins: Option<Vec<String>>,
     pub settings_store: serde_json::Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_picker: Option<project_picker::View>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<search::View>,
     #[serde(skip_serializing_if = "Option::is_none")]

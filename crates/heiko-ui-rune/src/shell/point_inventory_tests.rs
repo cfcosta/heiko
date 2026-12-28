@@ -1,5 +1,6 @@
 use std::process::Command;
 
+use heiko_ui_kit_rune::assets::Icon;
 use heiko_ui_plugin::{
     Declaration,
     Link,
@@ -13,7 +14,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{plugins, route::Route};
 
-use super::{Icon, RuneShellState};
+use super::RuneShellState;
 use crate::RuneScreenRunner;
 
 struct SearchProvider;

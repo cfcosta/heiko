@@ -8,13 +8,9 @@ use std::{
 };
 
 use heiko_ui_client::{
-    PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, LocalControl, MountId, Owner, Registry},
-    bridge::{
-        project_picker::{Action as PickerAction, Phase as PickerPhase},
-        search as search_contract,
-    },
+    bridge::search as search_contract,
     plan::{NodeKey, VirtualList, VirtualViewport},
 };
 use heiko_ui_client_luau::root::{Frame, Root};
@@ -28,7 +24,6 @@ use rune::{El, Key, Tx, col, row, text};
 
 use super::{
     ContentFrame,
-    project_picker,
     root::{ActiveRoot, Prepared, Render},
     search,
     shortcuts::{Binding as ShortcutBinding, Specification},
@@ -151,13 +146,11 @@ pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
     };
     let live = Arc::clone(live);
     let mut live = live.lock().expect("client root");
-    let Some(top) = live.overlays.top().cloned() else {
+    if live.overlays.top().is_none() {
         return false;
-    };
-    if live.activation_allowed(state)
-        && live.project_picker_can_close(state, &top)
-    {
-        live.close_top(state);
+    }
+    if live.activation_allowed(state) {
+        live.close_top();
     }
     true
 }
@@ -304,13 +297,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
     live.attach_account_trackers(state);
-    let input = Input::capture(
-        state,
-        state.window_size,
-        Some((live.root.identity(), installation)),
-        &live.root.identity().package,
-        None,
-    );
+    let input = Input::capture(state, state.window_size, None);
     live.refresh(state, input)?;
     Ok(live.into_prepared())
 }
@@ -456,7 +443,6 @@ struct Input {
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
     search: Option<search::Snapshot>,
-    project_picker: heiko_ui_client::bridge::project_picker::View,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
     settings_slot: Option<native_slots::settings::Page>,
@@ -527,10 +513,6 @@ macro_rules! impl_typed_window_props {
                 let (width, height) = self.input.viewport;
                 let mut map = serializer.serialize_map(None)?;
                 map.serialize_entry("project_pages", &[(); 0])?;
-                map.serialize_entry(
-                    "project_picker",
-                    &self.input.project_picker,
-                )?;
                 map.serialize_entry("slots", &[(); 0])?;
                 map.serialize_entry(
                     "viewport",
@@ -559,7 +541,6 @@ macro_rules! impl_typed_window_props {
         impl heiko_ui_client_luau::root::WindowView for TypedWindowProps<'_> {
             fn typed_prop(&self, name: &str) -> Option<&dyn std::any::Any> {
                 match name {
-                    "project_picker" => Some(&self.input.project_picker),
                     "search" => self
                         .search_override
                         .as_ref()
@@ -602,7 +583,6 @@ const DEDICATED_PLACEMENTS: &[(&str, &str)] = &[
 
 const STATE_KEY_SLOTS: &[(&str, &str)] = &[
     ("sidebar", native_slots::widgets::SIDEBAR_BRAND_SLOT),
-    ("sidebar", native_slots::widgets::SIDEBAR_PICKER_SLOT),
     (
         "setup_repos",
         native_slots::widgets::SETUP_REPOS_FILTER_SLOT,
@@ -648,8 +628,6 @@ impl Input {
     fn capture(
         state: &RuneShellState,
         viewport: (f32, f32),
-        mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
-        _selected: &PackageId,
         ctx: Option<CaptureContext<'_>>,
     ) -> Self {
         let ctx = ctx.unwrap_or(CaptureContext {
@@ -723,10 +701,6 @@ impl Input {
                 layout
             },
         );
-        let project_picker = state.project_picker_view(
-            mounting.map_or(0, |(_, installation)| installation),
-        );
-        ui_state.project_picker = Some(project_picker.clone());
         ui_state.search = search.as_ref().map(|s| s.view.clone());
         let dedicated_plugin_route = client_surfaces
             .has_dedicated_plugin_route()
@@ -757,7 +731,6 @@ impl Input {
             run_header,
             plugin_details_settings,
             search,
-            project_picker,
             selected_run_id,
             settings_slot,
             setup_provider_slot,
@@ -787,7 +760,6 @@ impl Input {
         let mut mount = |slot: &'static str| {
             mounts.insert(slot.into(), slot_mounts.native.mount_for(slot));
         };
-        mount(project_picker::SLOT);
         for &(key, slot) in STATE_KEY_SLOTS {
             if self.ui_state.contains_key(key) {
                 mount(slot);
@@ -1027,13 +999,7 @@ impl Live {
                 google_signin: &current.google_signin,
                 chatgpt_signin: &current.chatgpt_signin,
             };
-            let input = Input::capture(
-                state,
-                frame.viewport,
-                Some((current.root.identity(), current.installation)),
-                &current.root.identity().package,
-                Some(ctx),
-            );
+            let input = Input::capture(state, frame.viewport, Some(ctx));
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live)
         })
@@ -1070,15 +1036,6 @@ impl Live {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
             }
-        }
-        if self
-            .overlays
-            .top()
-            .is_some_and(|id| id.0 == project_picker::OVERLAY)
-            && !input.project_picker.open
-        {
-            self.overlays.pop();
-            self.overlay_changed = true;
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.ui_state.project != input.ui_state.project
@@ -1555,29 +1512,8 @@ impl Live {
             };
         }
         match slot {
-            project_picker::SLOT => {
-                let live = Arc::downgrade(controller);
-                Some(
-                    state
-                        .draw_project_picker_name(
-                            self.installation,
-                            frame.theme,
-                        )
-                        .on_submit(move |state: &mut RuneShellState, tx| {
-                            if let Some(live) = live.upgrade() {
-                                live.lock()
-                                    .expect("project picker")
-                                    .submit_project_picker(state);
-                                tx.instant();
-                            }
-                        }),
-                )
-            }
             native_slots::widgets::SIDEBAR_BRAND_SLOT => {
                 Some(super::sidebar_brand(frame.titlebar_inset, frame.theme))
-            }
-            native_slots::widgets::SIDEBAR_PICKER_SLOT => {
-                Some(super::project_selector(state, "", frame.theme))
             }
             ui_state::setup_helpers::REPO_ADD_SLOT => {
                 Some(native_slots::setup::repository_add_actions(
@@ -2147,12 +2083,6 @@ impl Live {
                     action: search_contract::Action::Open { row },
                     ..
                 })) => row == id,
-                Some(Effect::Dispatch(value)) => {
-                    value.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("search_open")
-                        && value.get("row").and_then(serde_json::Value::as_str)
-                            == Some(id)
-                }
                 _ => false,
             });
         let control = controls.next()?;
@@ -2258,36 +2188,14 @@ impl Live {
         else {
             return;
         };
-        let binding = match resolved_effect {
-            Effect::Search(binding) => binding.clone(),
-            Effect::Dispatch(value) => {
-                match serde_json::from_value::<
-                    heiko_ui_client::bridge::ShellCommand,
-                >(value.clone())
-                {
-                    Ok(heiko_ui_client::bridge::ShellCommand::SearchOpen {
-                        row,
-                    }) => search_contract::Binding {
-                        revision: snapshot.view.revision.clone(),
-                        action: search_contract::Action::Open { row },
-                    },
-                    Ok(heiko_ui_client::bridge::ShellCommand::SearchClose) => {
-                        search_contract::Binding {
-                            revision: snapshot.view.revision.clone(),
-                            action: search_contract::Action::Close,
-                        }
-                    }
-                    _ => return,
-                }
-            }
-            _ => return,
+        let Effect::Search(binding) = resolved_effect else {
+            return;
         };
-        let expected_effect = resolved_effect.clone();
         let layout = state.layout();
         let Some(latest) = search::Snapshot::capture(state, layout) else {
             return;
         };
-        let Some(target) = snapshot.resolve(&binding, &latest) else {
+        let Some(target) = snapshot.resolve(binding, &latest) else {
             return;
         };
         if self
@@ -2296,7 +2204,7 @@ impl Live {
                 &self.registry,
                 &current.owner,
                 &Event::capture(handle, source),
-                |effect| effect == &expected_effect,
+                |effect| effect == resolved_effect,
                 |_| unreachable!("search uses direct bindings"),
             )
             .is_ok()
@@ -2334,19 +2242,6 @@ impl Live {
         {
             self.activate(state, handle, Source::Keyboard);
         }
-    }
-
-    fn submit_project_picker(&mut self, state: &mut RuneShellState) {
-        self.submit_unique_exposed(state, None, |effect| match effect {
-            Effect::ProjectPicker(binding) => {
-                binding.action == PickerAction::Submit
-            }
-            Effect::Dispatch(value) => {
-                value.get("kind").and_then(serde_json::Value::as_str)
-                    == Some("project_picker_submit")
-            }
-            _ => false,
-        });
     }
 
     fn submit_setup_task(
@@ -2419,23 +2314,6 @@ impl Live {
         let effect = effect.clone();
         let owner = current.owner.clone();
         match &effect {
-            Effect::ProjectPicker(binding) => {
-                let valid = self
-                    .overlays
-                    .top()
-                    .is_some_and(|id| id.0 == project_picker::OVERLAY)
-                    && state
-                        .project_picker_view(self.installation)
-                        .admits(binding);
-                if valid && self.activate_direct(&owner, &event, &effect) {
-                    match binding.action {
-                        PickerAction::Cancel => self.close_top(state),
-                        PickerAction::Submit => state
-                            .apply_project_picker(self.installation, binding),
-                    }
-                }
-                return;
-            }
             Effect::OpenOverlay(id) => {
                 let opened_from = current
                     .frame
@@ -2456,9 +2334,6 @@ impl Live {
                 if let Some(anchor) = opened_from
                     && self.activate_direct(&owner, &event, &effect)
                 {
-                    if id.0 == project_picker::OVERLAY {
-                        state.begin_project_picker(self.installation);
-                    }
                     let overlay = &self
                         .rendered
                         .as_ref()
@@ -2472,52 +2347,13 @@ impl Live {
             }
             Effect::DismissOverlay(id) => {
                 if current.overlays.top() == Some(id)
-                    && self.project_picker_can_close(state, id)
                     && self.activate_direct(&owner, &event, &effect)
                 {
-                    self.close_top(state);
+                    self.close_top();
                 }
                 return;
             }
             Effect::Dispatch(value) => {
-                if let Some(kind) =
-                    value.get("kind").and_then(serde_json::Value::as_str)
-                {
-                    match kind {
-                        "project_picker_cancel" => {
-                            let view =
-                                state.project_picker_view(self.installation);
-                            let binding = view.bind(PickerAction::Cancel);
-                            let valid = self.overlays.top().is_some_and(|id| {
-                                id.0 == project_picker::OVERLAY
-                            }) && view.admits(&binding);
-                            if valid
-                                && self.activate_direct(&owner, &event, &effect)
-                            {
-                                self.close_top(state);
-                            }
-                            return;
-                        }
-                        "project_picker_submit" => {
-                            let view =
-                                state.project_picker_view(self.installation);
-                            let binding = view.bind(PickerAction::Submit);
-                            let valid = self.overlays.top().is_some_and(|id| {
-                                id.0 == project_picker::OVERLAY
-                            }) && view.admits(&binding);
-                            if valid
-                                && self.activate_direct(&owner, &event, &effect)
-                            {
-                                state.apply_project_picker(
-                                    self.installation,
-                                    &binding,
-                                );
-                            }
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
                 if self.activate_direct(&owner, &event, &effect) {
                     if let Some((proj, run_id)) =
                         ui_dispatch::nav::validate_history_open(state, value)
@@ -2618,32 +2454,14 @@ impl Live {
                 .as_ref()
                 .is_none_or(|current| current.mount != mount)
             || self.overlays.top() != Some(id)
-            || !self.project_picker_can_close(state, id)
         {
             return false;
         }
-        self.close_top(state);
+        self.close_top();
         true
     }
 
-    fn project_picker_can_close(
-        &self,
-        state: &RuneShellState,
-        id: &NodeKey,
-    ) -> bool {
-        id.0 != project_picker::OVERLAY
-            || state.project_picker_view(self.installation).phase
-                != PickerPhase::Saving
-    }
-
-    fn close_top(&mut self, state: &mut RuneShellState) {
-        if self
-            .overlays
-            .top()
-            .is_some_and(|id| id.0 == project_picker::OVERLAY)
-        {
-            state.close_project_picker();
-        }
+    fn close_top(&mut self) {
         self.overlays.pop();
         self.overlay_changed = true;
     }
@@ -3233,11 +3051,8 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(
-            &state,
-            Input::capture(&state, (390.0, 844.0), None, &id.package, None),
-        )
-        .unwrap();
+        old.refresh(&state, Input::capture(&state, (390.0, 844.0), None))
+            .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
         let key = rendered.frame.bindings.values().next().unwrap();
@@ -3408,7 +3223,6 @@ end }
     mod management_ownership;
     mod nav_ownership;
     mod overlay_focus;
-    mod project_picker;
     mod run_ownership;
     mod setup_ownership;
     mod theme_tokens;

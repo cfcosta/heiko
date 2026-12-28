@@ -113,9 +113,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 state.apply(ShellAction::SelectProject(project));
             }
         }
-        ShellCommand::SearchClose => {
-            state.apply(ShellAction::CloseSearch);
-        }
         ShellCommand::SettingsPatch {
             namespace,
             project,
@@ -130,9 +127,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
             );
         }
         ShellCommand::OpenOverlay { .. }
-        | ShellCommand::DismissOverlay { .. }
-        | ShellCommand::ProjectPickerCancel
-        | ShellCommand::ProjectPickerSubmit
-        | ShellCommand::SearchOpen { .. } => {}
+        | ShellCommand::DismissOverlay { .. } => {}
     }
 }

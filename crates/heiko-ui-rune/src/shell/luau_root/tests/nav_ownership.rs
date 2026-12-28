@@ -76,11 +76,11 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
         .into_iter()
         .find(|el| {
             !el.exiting
-                && (el.key.as_deref() == Some("project-home")
+                && (el.text.as_deref() == Some("Home layout")
                     || el.label.as_deref() == Some("Home layout"))
         })
         .and_then(|el| el.key)
-        .expect("project switcher button for home");
+        .expect("workspace row for home");
     runner.click(&project_key).expect("switch project to home");
     runner.settle();
     steps.push(snapshot(&mut runner));

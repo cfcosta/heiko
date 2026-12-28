@@ -139,15 +139,11 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small", align = "center" })
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, window: heiko.Window?): heiko.Piece
+local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then
 		table.insert(pieces, brand)
-	end
-	local project_picker = picker or children["native/project-picker"]
-	if project_picker then
-		table.insert(pieces, project_picker)
 	end
 	table.insert(pieces, virtual_rows(sidebar, viewport, "desktop-sidebar"))
 	if window ~= nil then

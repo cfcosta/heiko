@@ -88,6 +88,7 @@ export type VirtualViewport = {
 export type RootChildren = { [string]: Piece }
 
 export type Navigation = {
+	search: (action: { kind: "open", row: string } | { kind: "close" }) -> Action,
 	route: { route: string, [string]: any },
 	project: string?,
 	go: (target: { route: string, [string]: any }) -> Action,

@@ -996,8 +996,6 @@ pub mod size {
     pub const LINE: f32 = 1.;
     /// The sidebar's width.
     pub const SIDEBAR: f32 = 244.;
-    /// The project switcher's menu.
-    pub const MENU: f32 = 264.;
     /// The brand's row and the switcher's row.
     pub const BRAND_ROW: f32 = 30.;
     /// The brand's mark.
@@ -1021,7 +1019,6 @@ pub mod size {
     pub const ICON_BUTTON_TOUCH: f32 = 40.;
     /// A sidebar row, and one in a menu.
     pub const ROW: f32 = 28.;
-    pub const MENU_ROW: f32 = 32.;
     /// Buttons: small, base, medium, and a phone's answer.
     pub const BUTTON_SMALL: f32 = 24.;
     pub const BUTTON: f32 = 28.;

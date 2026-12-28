@@ -131,7 +131,6 @@ pub(super) fn capture(
         },
         enabled_plugins: enabled_plugins_opt,
         settings_store,
-        project_picker: None,
         search: None,
         issues_graph: None,
         domains,

@@ -199,14 +199,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 		window,
 		{ navigation = navigation, children = children }
 	)
-	local name_field = children["native/project-create-name"]
-	local picker: heiko.Piece? = nil
 	local overlays: { heiko.Overlay } = {}
-	if name_field and state and state.project_picker then
-		local project_overlay: heiko.Overlay
-		picker, project_overlay = require("./project-picker").render(window, navigation, name_field, (state and state.phone_navigation) ~= nil)
-		table.insert(overlays, project_overlay)
-	end
 	local insp = state and state.inspector
 	local inspector_drawer_id: string? = nil
 	if insp and insp.placement == "drawer" then
@@ -222,15 +215,13 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local phone_drawer_data = state and state.phone_drawer
 	if sidebar_data then
 		content = heiko.ui.split(
-			require("./sidebar").render(sidebar_data, window.virtual_lists["desktop-sidebar"], navigation, children, picker, window),
+			require("./sidebar").render(sidebar_data, window.virtual_lists["desktop-sidebar"], navigation, children, window),
 			content
 		)
 	elseif phone_nav_data and phone_drawer_data then
 		local drawer: heiko.Overlay
-		content, drawer = require("./phone-navigation").render(window, navigation, content, picker, inspector_drawer_id)
+		content, drawer = require("./phone-navigation").render(window, navigation, content, inspector_drawer_id)
 		table.insert(overlays, drawer)
-	elseif picker then
-		content = heiko.ui.with_header(picker, content)
 	end
 	local search = if state and state.search then require("./search-palette").render(state.search, navigation) else nil
 	if #overlays > 0 or search then

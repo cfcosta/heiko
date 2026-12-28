@@ -87,14 +87,6 @@ pub enum ShellCommand {
     OpenOverlay { id: String },
     /// Dismisses the topmost client overlay if it matches `id`.
     DismissOverlay { id: String },
-    /// Cancels the project-creation popover.
-    ProjectPickerCancel,
-    /// Submits the project-creation popover.
-    ProjectPickerSubmit,
-    /// Opens a search palette result row by id.
-    SearchOpen { row: String },
-    /// Closes the search palette.
-    SearchClose,
     /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
     SettingsPatch {
         namespace: String,

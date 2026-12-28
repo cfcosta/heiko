@@ -13,7 +13,6 @@ use crate::{
 };
 
 pub(crate) const SIDEBAR_BRAND_SLOT: &str = "native/sidebar-brand";
-pub(crate) const SIDEBAR_PICKER_SLOT: &str = "native/project-picker";
 pub(crate) const SIDEBAR_LIST_KEY: &str = "desktop-sidebar";
 pub(crate) const SIDEBAR_DRAWER_KEY: &str = "phone-sidebar";
 pub(crate) const HISTORY_LIST_KEY: &str = "history";

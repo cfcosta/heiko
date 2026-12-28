@@ -490,20 +490,15 @@ fn capture_sidebar(
 ) -> SidebarPageState {
     let mut sb = SidebarBuilder::default();
     let (route, work, repo_count) = state.with_workspace(|ws| {
-        if compact {
-            let mut projects = ws.synced.catalog.listed_projects().peekable();
-            if projects.peek().is_some() {
-                sb.heading("heading-projects", "Projects");
-                for entry in projects {
-                    sb.link(
-                        false,
-                        &address_id("nav-project", &entry.id.0),
-                        &entry.name,
-                        None,
-                        project == Some(entry.id.as_str()),
-                    );
-                }
-            }
+        let owners = ws.synced.catalog.listed_projects();
+        for entry in owners {
+            sb.link(
+                false,
+                &address_id("nav-owner", &entry.id.0),
+                &entry.name,
+                None,
+                project == Some(entry.id.as_str()),
+            );
         }
         let work = active_work_runs(ws);
         let needs_you = work

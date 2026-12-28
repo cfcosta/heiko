@@ -54,7 +54,6 @@ pub enum Effect {
     OpenOverlay(crate::plan::NodeKey),
     DismissOverlay(crate::plan::NodeKey),
     Dispatch(Value),
-    ProjectPicker(crate::bridge::project_picker::Binding),
     Search(crate::bridge::search::Binding),
 }
 

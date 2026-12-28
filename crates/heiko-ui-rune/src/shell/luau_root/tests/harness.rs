@@ -25,7 +25,6 @@ use super::{ActiveRoot, Input, Live, Roots, RuneScreenRunner, RuneShellState};
 
 const DEFAULT_ROOT_PACKAGE: &str = "heiko-default-root";
 pub(super) const DESKTOP_VIEWPORT: (f32, f32) = (1280.0, 860.0);
-pub(super) const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 
 fn default_root_src_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/default/src")
@@ -70,11 +69,6 @@ pub(super) fn register_default_root(roots: &mut Roots) -> ClientContribution {
 /// Creates a desktop `RuneScreenRunner` at [`DESKTOP_VIEWPORT`].
 pub(super) fn desktop_runner(state: RuneShellState) -> RuneScreenRunner {
     RuneScreenRunner::new(state, DESKTOP_VIEWPORT)
-}
-
-/// Creates a phone `RuneScreenRunner` at [`PHONE_VIEWPORT`].
-pub(super) fn phone_runner(state: RuneShellState) -> RuneScreenRunner {
-    RuneScreenRunner::new(state, PHONE_VIEWPORT)
 }
 
 /// Returns the installed [`Live`] Luau root handle, panicking if none is mounted.
@@ -159,22 +153,9 @@ pub(super) fn keypress(runner: &mut RuneScreenRunner, key: Key) {
     });
 }
 
-/// Sends `text` as character `Key::Text` events without modifiers.
-pub(super) fn type_text(runner: &mut RuneScreenRunner, text: &str) {
-    for ch in text.chars() {
-        keypress(runner, Key::Text(ch.to_string()));
-    }
-}
-
 /// Asserts that `canary` does not appear in Luau props, accessibility JSON, or rendered elements.
 pub(super) fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let input = Input::capture(
-        runner.state(),
-        runner.viewport(),
-        None,
-        &PackageId::new(DEFAULT_ROOT_PACKAGE),
-        None,
-    );
+    let input = Input::capture(runner.state(), runner.viewport(), None);
     let props = input.props().to_string();
     assert!(!props.contains(canary), "canary leaked into Luau props");
     let a11y = runner.accessibility_json().to_string();
