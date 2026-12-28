@@ -13,11 +13,10 @@ use std::{
 
 use edit::Queued;
 use heiko_ai::message::{AssistantBlock, InputBlock, Message, UserContent};
-use heiko_store::{MessageId, Positions, Revision};
+use heiko_store::{ExchangeKind, MessageId, Revision, Transcript};
 pub use traces::TraceWriter;
 
 use crate::{
-    context::Exchanges,
     plugin::{Rewrite, RunPlan},
     runner::Clock,
 };
@@ -78,12 +77,11 @@ impl ContextMirror {
 
     pub(crate) async fn write(
         &self,
-        messages: &[Message],
-        positions: &Positions,
+        messages: &Transcript,
         active: Option<MessageId>,
     ) -> Result<(), String> {
         *self.access.lock().expect("not poisoned") = Access::Closed;
-        let view = View::render(messages, positions, active)?;
+        let view = View::render(messages, active);
         let text = view.text.clone();
         *self.access.lock().expect("not poisoned") = Access::Rendered(view);
         heiko_ai::files::write_private_async(&self.path, text.as_bytes())
@@ -110,17 +108,13 @@ impl ContextMirror {
 }
 
 impl View {
-    fn render(
-        messages: &[Message],
-        positions: &Positions,
-        active: Option<MessageId>,
-    ) -> Result<Self, String> {
-        let exchanges =
-            Exchanges::parse(messages).map_err(|error| error.to_string())?;
+    fn render(messages: &Transcript, active: Option<MessageId>) -> Self {
+        let positions = messages.positions();
         let revision = positions.revision();
         let mut text = format!("# Context · revision {}\n", revision.0);
         let mut groups = Vec::new();
-        for rows in exchanges.iter() {
+        for exchange in messages.exchanges() {
+            let rows = exchange.rows();
             let id = positions.ids()[rows.start];
             let protected = Some(id) == active;
             let label = if protected {
@@ -129,7 +123,7 @@ impl View {
                 ""
             };
             let _ = writeln!(text, "\n## Exchange {}{label}", id.0);
-            for message in &messages[rows.clone()] {
+            for message in exchange.messages() {
                 render_message(&mut text, message);
             }
             groups.push(Group {
@@ -138,11 +132,11 @@ impl View {
                 protected,
             });
         }
-        Ok(Self {
+        Self {
             revision,
             groups,
             text: text.into(),
-        })
+        }
     }
 }
 
@@ -210,14 +204,14 @@ fn render_message(text: &mut String, message: &Message) {
 
 /// An overflow may evict one complete tool batch before any later steer.
 pub(crate) fn rollback_range(
-    messages: &[Message],
+    messages: &Transcript,
 ) -> Option<std::ops::Range<usize>> {
-    let exchange = Exchanges::parse(messages)
-        .ok()?
-        .iter()
+    let exchange = messages
+        .exchanges()
         .rev()
-        .find(|range| !matches!(messages[range.start], Message::User(_)))?;
-    (exchange.len() > 1 && exchange.start > 0).then_some(exchange)
+        .find(|e| e.kind() != ExchangeKind::User)?;
+    (exchange.kind() == ExchangeKind::Tools && exchange.rows().start > 0)
+        .then(|| exchange.rows())
 }
 
 #[cfg(test)]

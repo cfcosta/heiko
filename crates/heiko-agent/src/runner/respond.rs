@@ -175,7 +175,7 @@ impl Caller for Turn<'_> {
         &mut self,
         budget: &AttemptBudget,
     ) -> Result<EventStream, Self::Error> {
-        let timestamp = (self.runner.clock)();
+        let timestamp = (self.runner.sink.clock)();
         self.timestamp = Some(timestamp);
         Ok(self.runner.session.respond_history(
             self.transcript,
@@ -185,7 +185,7 @@ impl Caller for Turn<'_> {
     }
 
     fn poll_steer(&mut self, cx: &mut Context<'_>) -> Poll<Option<Prompt>> {
-        self.runner.steering.poll_recv(cx)
+        self.runner.sink.steering.poll_recv(cx)
     }
 
     async fn retry(
@@ -196,8 +196,9 @@ impl Caller for Turn<'_> {
     ) {
         self.timestamp = None;
         self.runner
+            .sink
             .emit(RunEvent::Retry {
-                run: self.runner.run.clone(),
+                run: self.runner.sink.run.clone(),
                 turn: self.turn,
                 attempt,
                 delay,
@@ -207,7 +208,7 @@ impl Caller for Turn<'_> {
     }
 
     async fn emit(&mut self, delta: Delta<'_>) {
-        let run = self.runner.run.clone();
+        let run = self.runner.sink.run.clone();
         let event = match delta {
             Delta::Text { delta, .. } => RunEvent::TextDelta { run, delta },
             Delta::Thinking { delta, .. } => {
@@ -219,7 +220,7 @@ impl Caller for Turn<'_> {
                 json_fragment: delta,
             },
         };
-        self.runner.emit(event).await;
+        self.runner.sink.emit(event).await;
     }
 }
 
@@ -238,7 +239,7 @@ impl Runner {
         turn: u32,
         started: Instant,
     ) -> Reply<AssistantMessage> {
-        let cancel = self.cancel.clone();
+        let cancel = self.sink.cancel.clone();
         let budget = self.inference_budget(started);
         let mut request = Turn {
             runner: self,
@@ -270,7 +271,7 @@ impl Runner {
             error_message: None,
             timestamp: request
                 .timestamp
-                .unwrap_or_else(|| (request.runner.clock)()),
+                .unwrap_or_else(|| (request.runner.sink.clock)()),
         });
         let failure = match end {
             End::Response | End::ContextOverflow | End::Cut => None,
@@ -300,10 +301,10 @@ impl Runner {
     /// Fails every call of a response cut off by the output limit.
     pub(super) async fn fail_truncated(
         &mut self,
-        calls: &[MessageToolCall],
-    ) -> Vec<ToolResultMessage> {
-        let mut results = Vec::new();
-        for call in calls {
+        tools: &PendingTools,
+    ) -> Vec<ToolOutcome> {
+        let mut results = Vec::with_capacity(tools.count());
+        for call in tools.answer().tool_calls() {
             let args = Value::Object(call.arguments.clone());
             self.emit_start(&call.id, &call.name, args, None).await;
             let output = ToolOutput::text(format!(
@@ -311,7 +312,7 @@ impl Runner {
                 call.name
             ));
             self.emit_end(&call.id, &output, true, None).await;
-            results.push(self.result_message(call, output, true));
+            results.push(self.outcome(output, true));
         }
         results
     }

@@ -1,10 +1,9 @@
 //! What the `claude` CLI is started with and what its lines mean:
 //! [`ClaudeCode`] as the [`CliBackend`] the shared runner drives.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use heiko_agent::{external::ExternalRunSession, tool::ToolOutput};
-use heiko_ai::message::{StopReason as MessageStop, Usage};
 use heiko_cli_agent::{
     config::effort_flag,
     runner::{CliBackend, Invocation, Reported},
@@ -26,7 +25,6 @@ pub struct Turn {
     streamed_text_in_msg: bool,
     streamed_thinking_in_msg: bool,
     seen_tool_ids: HashSet<String>,
-    tool_names: HashMap<String, String>,
     final_result_text: Option<String>,
 }
 
@@ -113,7 +111,6 @@ impl CliBackend for ClaudeCode {
                 }
                 ClaudeEvent::ToolUse { id, name, input } => {
                     if turn.seen_tool_ids.insert(id.clone()) {
-                        turn.tool_names.insert(id.clone(), name.clone());
                         session.tool_start(&id, &name, input).await;
                     }
                 }
@@ -123,21 +120,9 @@ impl CliBackend for ClaudeCode {
                     details,
                     is_error,
                 } => {
-                    let name = turn
-                        .tool_names
-                        .get(&tool_use_id)
-                        .map(String::as_str)
-                        .unwrap_or("tool");
                     let mut output = ToolOutput::text(text);
                     output.details = details;
-                    session
-                        .tool_end(&tool_use_id, name, output, is_error)
-                        .await;
-                    // Close this turn's assistant+tool_result batch so
-                    // the next assistant response starts a fresh turn.
-                    session
-                        .end_turn(Usage::default(), MessageStop::ToolUse, None)
-                        .await?;
+                    session.tool_result(&tool_use_id, output, is_error).await?;
                     turn.streamed_text_in_msg = false;
                     turn.streamed_thinking_in_msg = false;
                 }
@@ -186,13 +171,13 @@ mod tests {
 
     use heiko_agent::{
         agent::Agent,
+        event::StopReason,
         external::{ExternalAgent, ExternalResolver},
     };
     use heiko_ai::{
         llm::{Llm, LlmError, LlmSession},
         responses::request::Settings,
     };
-    use heiko_agent::event::StopReason;
     use heiko_cli_agent::runner::CliAgent;
     use heiko_store::Store;
     use heiko_store_sqlite::SqliteStore;

@@ -36,10 +36,12 @@ fn pruning_keeps_exactly_the_unselected_exchanges_and_the_editing_batch(
 ) {
     let before = tc.draw(transcript());
     let batch = tc.draw(transcript());
-    let mut positions = Positions::default();
-    positions.append(before.len());
-    let view =
-        View::render(&before, &positions, Some(positions.ids()[0])).unwrap();
+    let stored = Transcript::replay(
+        before.iter().cloned().map(heiko_store::Entry::Message),
+    )
+    .unwrap();
+    let positions = stored.positions();
+    let view = View::render(&stored, Some(positions.ids()[0]));
     let mut ids = Vec::new();
     let mut expected = Vec::new();
     let mut keep = true;
@@ -91,6 +93,10 @@ fn rollback_targets_only_the_last_assistant_batch_and_keeps_steering(
         .rposition(|m| matches!(m, Message::Assistant(_)))
         .unwrap();
     history.push(history[0].clone());
+    let history = Transcript::replay(
+        history.into_iter().map(heiko_store::Entry::Message),
+    )
+    .unwrap();
     assert_eq!(
         rollback_range(&history),
         (end > start + 1).then_some(start..end)

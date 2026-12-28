@@ -46,7 +46,7 @@ fn archive_rows(
         })
         .peekable();
     for (index, (&id, message)) in transcript
-        .positions
+        .positions()
         .ids()
         .iter()
         .zip(transcript.iter())
@@ -58,6 +58,29 @@ fn archive_rows(
         }
     }
     Ok(archived)
+}
+
+/// A proposal and the history it produces. No edit reaches persistence
+/// or plugin callbacks until it has been compiled against this session.
+pub(super) struct PreparedRewrite {
+    proposal: Rewrite,
+    next: heiko_store::Transcript,
+}
+
+impl PreparedRewrite {
+    fn plugin(history: &History, proposal: Rewrite) -> Result<Self, String> {
+        let next = proposal.apply_to(history)?;
+        Ok(Self { proposal, next })
+    }
+
+    /// Overflow recovery can evict the tail batch itself.
+    pub(super) fn internal(
+        history: &History,
+        proposal: Rewrite,
+    ) -> Result<Self, StoreError> {
+        let next = history.projected(&proposal.slots)?;
+        Ok(Self { proposal, next })
+    }
 }
 
 impl Runner {
@@ -77,7 +100,7 @@ impl Runner {
         };
         let mut failures: Failures = Vec::new();
         let mut chosen = None;
-        for plugin in &mut self.plugins {
+        for plugin in &mut self.sink.plugins {
             match plugin.run.before_request(&view, &plugin.ctx).await {
                 Ok(None) => {}
                 Ok(Some(patch)) => {
@@ -93,7 +116,7 @@ impl Runner {
         {
             self.session.set_reasoning(reasoning);
         }
-        self.report_failures(&failures).await;
+        self.sink.report_failures(&failures).await;
     }
 
     /// Offers the transcript to each plugin, in order. For
@@ -117,7 +140,7 @@ impl Runner {
         let mut failures: Failures = Vec::new();
         let mut last_plugin: Option<Arc<str>> = None;
 
-        for idx in 0..self.plugins.len() {
+        for idx in 0..self.sink.plugins.len() {
             let result = {
                 let conversation = RunConversation {
                     session: tokio::sync::Mutex::new(&mut *self.session),
@@ -130,38 +153,42 @@ impl Runner {
                     turn,
                     conversation: &conversation,
                 };
-                let plugin = &mut self.plugins[idx];
+                let plugin = &mut self.sink.plugins[idx];
                 let name: Arc<str> = plugin.ctx.plugin().into();
                 (name, plugin.run.rewrite_context(&view, &plugin.ctx).await)
             };
             let (name, outcome) = result;
             match outcome {
                 Ok(None) => {}
-                Ok(Some(rewrite)) => match rewrite.preview(transcript) {
-                    Ok(_) => {
-                        tokens = self
-                            .apply_rewrite(
-                                transcript,
-                                name.clone(),
-                                rewrite,
-                                tokens,
-                                trigger,
-                            )
-                            .await?;
-                        last_plugin = Some(name);
-                        let resolved = trigger != Trigger::Overflow
-                            || window.is_none_or(|w| tokens < w);
-                        if resolved {
-                            break;
+                Ok(Some(rewrite)) => {
+                    match PreparedRewrite::plugin(transcript, rewrite) {
+                        Ok(rewrite) => {
+                            tokens = self
+                                .apply_rewrite(
+                                    transcript,
+                                    name.clone(),
+                                    rewrite,
+                                    tokens,
+                                    trigger,
+                                )
+                                .await?;
+                            last_plugin = Some(name);
+                            let resolved = trigger != Trigger::Overflow
+                                || window.is_none_or(|w| tokens < w);
+                            if resolved {
+                                break;
+                            }
                         }
+                        Err(problem) => failures.push((
+                            name,
+                            format!("rejected rewrite: {problem}"),
+                        )),
                     }
-                    Err(problem) => failures
-                        .push((name, format!("rejected rewrite: {problem}"))),
-                },
+                }
                 Err(error) => failures.push((name, describe(&error))),
             }
         }
-        self.report_failures(&failures).await;
+        self.sink.report_failures(&failures).await;
         match last_plugin {
             Some(plugin) => Ok(Ok(Compacted {
                 plugin,
@@ -179,16 +206,14 @@ impl Runner {
         let Some(mirror) = self.context_mirror.as_mut() else {
             return;
         };
-        if let Err(err) = mirror
-            .write(transcript, &transcript.positions, transcript.active)
-            .await
-        {
-            self.emit(RunEvent::PluginError {
-                run: self.run.clone(),
-                plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
-                message: format!("failed to write context mirror: {err}"),
-            })
-            .await;
+        if let Err(err) = mirror.write(transcript, transcript.active).await {
+            self.sink
+                .emit(RunEvent::PluginError {
+                    run: self.sink.run.clone(),
+                    plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
+                    message: format!("failed to write context mirror: {err}"),
+                })
+                .await;
         }
     }
 
@@ -204,21 +229,22 @@ impl Runner {
         else {
             return Ok(false);
         };
-        let notice = self.user(
+        let notice = self.sink.user(
             "[Context overflow. The last tool exchange was removed from this view. \
              Use the context tool to free space before continuing.]".to_owned(),
         );
         let slots = (0..range.start)
             .map(Slot::Keep)
-            .chain(std::iter::once(Slot::insert(notice)))
+            .chain(std::iter::once(Slot::insert(Message::User(notice))))
             .chain((range.end..transcript.len()).map(Slot::Keep))
             .collect();
         let rewrite = Rewrite {
             slots,
             drops_conversation: false,
-            details: serde_json::json!({"op":"overflow_rollback","exchange":transcript.positions.ids()[range.start]}),
+            details: serde_json::json!({"op":"overflow_rollback","exchange":transcript.positions().ids()[range.start]}),
         };
         let tokens = estimate_context_tokens(transcript);
+        let rewrite = PreparedRewrite::internal(transcript, rewrite)?;
         self.apply_rewrite(
             transcript,
             Arc::from(crate::context_mirror::PLUGIN_NAME),
@@ -248,7 +274,7 @@ impl Runner {
         if text.is_empty() {
             return Ok(None);
         }
-        crate::symbolic_io::publish_archive(config, text, &self.cancel)
+        crate::symbolic_io::publish_archive(config, text, &self.sink.cancel)
             .await
             .map(Some)
             .map_err(|error| StoreError::Archive(Box::new(error)))
@@ -258,10 +284,14 @@ impl Runner {
         &mut self,
         transcript: &mut History,
         plugin: Arc<str>,
-        mut rewrite: Rewrite,
+        prepared: PreparedRewrite,
         tokens: u64,
         trigger: Trigger,
     ) -> Result<u64, StoreError> {
+        let PreparedRewrite {
+            proposal: mut rewrite,
+            mut next,
+        } = prepared;
         // The messages it kept are stored once already: the rewrite
         // points at them, and stores only the ones it made or changed.
         let mut entries = Vec::new();
@@ -285,7 +315,10 @@ impl Runner {
                     matches!(slot, Slot::Keep(i) if matches!(transcript[*i], Message::Assistant(_)))
                 });
                 if let Some(at) = batch {
-                    rewrite.slots.insert(at, Slot::insert(self.user(notice)));
+                    rewrite.slots.insert(
+                        at,
+                        Slot::insert(Message::User(self.sink.user(notice))),
+                    );
                 }
             } else if let Some(text) =
                 rewrite.slots.iter_mut().find_map(|slot| {
@@ -304,18 +337,14 @@ impl Runner {
                 text.push_str("\n\n");
                 text.push_str(&notice);
             }
+            // Archive publication can add a notice to the accepted proposal.
+            next = transcript.projected(&rewrite.slots)?;
         }
-        let messages = heiko_store::project(
-            &rewrite.slots,
-            transcript.iter().cloned(),
-            Message::clone,
-        )?;
-        let tokens_after = tokens_after(tokens, transcript, &messages);
-        let positions = transcript.positions.revised(&rewrite.slots)?;
+        let tokens_after = tokens_after(tokens, transcript, &next);
         entries.push(Entry::Context {
             plugin: plugin.to_string(),
             edit: ContextEdit {
-                base: transcript.positions.revision(),
+                base: transcript.positions().revision(),
                 details: rewrite.details.clone(),
                 slots: rewrite.slots.clone(),
                 tokens_before: tokens,
@@ -323,48 +352,30 @@ impl Runner {
                 trigger,
             },
         });
-        self.persist_entries(entries, &Usage::default(), 0).await?;
+        self.sink
+            .persist_entries(entries, &Usage::default(), 0)
+            .await?;
         drop(archive);
         // Every plugin sees what the rewrite dropped before it is gone.
         let mut failures = Vec::new();
-        for other in &mut self.plugins {
+        for other in &mut self.sink.plugins {
             if let Err(error) =
                 other.run.rewritten(transcript, &rewrite, &other.ctx).await
             {
                 failures.push((other.ctx.plugin().into(), describe(&error)));
             }
         }
-        self.report_failures(&failures).await;
-        transcript.replace(messages, positions);
-        self.emit(RunEvent::ContextRewritten {
-            run: self.run.clone(),
-            plugin,
-            tokens_before: tokens,
-            tokens_after,
-            trigger,
-        })
-        .await;
+        self.sink.report_failures(&failures).await;
+        transcript.replace(next);
+        self.sink
+            .emit(RunEvent::ContextRewritten {
+                run: self.sink.run.clone(),
+                plugin,
+                tokens_before: tokens,
+                tokens_after,
+                trigger,
+            })
+            .await;
         Ok(tokens_after)
-    }
-
-    /// Asks each plugin, in order, whether the run may stop after
-    /// `message`. Returns the first plugin that continues it, and the
-    /// text to continue with.
-    pub(super) async fn before_stop(
-        &mut self,
-        message: &AssistantMessage,
-    ) -> Option<(Arc<str>, String)> {
-        self.sink().before_stop(message).await
-    }
-
-    /// Stores the usage plugins charged since the last write, if any.
-    pub(super) async fn save_charged(&mut self) -> Result<(), StoreError> {
-        self.sink().save_charged().await
-    }
-
-    /// Reports each plugin's failure at a seam as a
-    /// `RunEvent::PluginError`, in order.
-    pub(super) async fn report_failures(&mut self, failures: &Failures) {
-        self.sink().report_failures(failures).await;
     }
 }

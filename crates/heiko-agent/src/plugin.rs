@@ -246,7 +246,7 @@ impl PluginRun for () {}
 /// What [`PluginRun::rewrite_context`] is offered.
 #[derive(Debug, Clone, Copy)]
 pub struct ContextView<'a> {
-    pub transcript: &'a [Message],
+    pub transcript: &'a heiko_store::Transcript,
     /// The loop's estimate of the transcript's size
     /// (`docs/reference/compaction.md`, "Token estimate").
     pub tokens: u64,
@@ -356,18 +356,32 @@ pub struct Rewrite {
     pub details: Value,
 }
 
+fn problem(error: heiko_store::StoreError) -> String {
+    match error {
+        heiko_store::StoreError::CorruptHistory(problem) => problem,
+        other => other.to_string(),
+    }
+}
+
 impl Rewrite {
     /// Project the plugin proposal over the actual view it was offered.
     /// The last row is retained by identity, even when it has a twin.
     pub fn project(&self, before: &[Message]) -> Result<Vec<Message>, String> {
-        Ok(self.preview(before)?.into_iter().cloned().collect())
+        self.check_tail(before)?;
+        heiko_store::project_messages(before, &self.slots).map_err(problem)
     }
 
-    /// Inspect a proposal without copying any retained messages or images.
-    pub(crate) fn preview<'a>(
-        &'a self,
-        before: &'a [Message],
-    ) -> Result<Vec<&'a Message>, String> {
+    /// Bind the proposal to an actual session. The result is safe for
+    /// another plugin to edit or for the driver to install after commit.
+    pub fn apply_to(
+        &self,
+        before: &heiko_store::Transcript,
+    ) -> Result<heiko_store::Transcript, String> {
+        self.check_tail(before)?;
+        before.projected(&self.slots).map_err(problem)
+    }
+
+    fn check_tail(&self, before: &[Message]) -> Result<(), String> {
         let Some(last) = self.slots.last() else {
             return Err("it is empty".into());
         };
@@ -377,15 +391,7 @@ impl Rewrite {
                 "it does not end with the transcript's last message".into()
             );
         }
-        let messages = heiko_store::project(
-            &self.slots,
-            before.iter(),
-            std::convert::identity,
-        )
-        .map_err(|error| error.to_string())?;
-        crate::context::Exchanges::parse(&messages)
-            .map_err(|e| e.to_string())?;
-        Ok(messages)
+        Ok(())
     }
 
     /// Compose a cascade of plugin edits while retaining original row IDs.

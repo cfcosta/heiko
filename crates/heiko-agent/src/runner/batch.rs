@@ -260,17 +260,17 @@ impl Runner {
     /// the running tools make are prepared and run as they come.
     pub(super) async fn execute(
         &mut self,
-        calls: &[MessageToolCall],
+        tools: &PendingTools,
         transcript: &[Message],
-        message: &AssistantMessage,
     ) -> (
-        Vec<ToolResultMessage>,
+        Vec<ToolOutcome>,
         Vec<crate::symbolic_io::ExternalizedHandle>,
     ) {
+        let message = tools.answer();
         let mut outcomes: Vec<Option<(ToolOutput, bool)>> =
-            vec![None; calls.len()];
+            vec![None; tools.count()];
         let mut ready: Vec<Ready> = Vec::new();
-        for (index, call) in calls.iter().enumerate() {
+        for (index, call) in message.tool_calls().enumerate() {
             let args = Value::Object(call.arguments.clone());
             self.emit_start(&call.id, &call.name, args.clone(), None)
                 .await;
@@ -340,18 +340,19 @@ impl Runner {
             outcomes[index] = Some((output, true));
         }
 
-        let mut results = Vec::with_capacity(calls.len());
+        let mut results = Vec::with_capacity(tools.count());
         let mut symbolic_handles = Vec::new();
-        for (call, outcome) in calls.iter().zip(outcomes) {
-            let (output, is_error) =
-                outcome.unwrap_or_else(|| (ToolOutput::text(CANCELLED), true));
+        for (call, outcome) in message.tool_calls().zip(outcomes) {
+            let (output, is_error) = outcome.expect(
+                "each prepared, skipped or completed call has an outcome",
+            );
             let output = if let Some(config) = &self.symbolic_io {
                 let (output, handles) =
                     crate::symbolic_io::externalize_tool_output(
                         config,
                         &call.name,
                         output,
-                        &self.cancel,
+                        &self.sink.cancel,
                     )
                     .await;
                 symbolic_handles.extend(handles);
@@ -359,7 +360,7 @@ impl Runner {
             } else {
                 output
             };
-            results.push(self.result_message(call, output, is_error));
+            results.push(self.outcome(output, is_error));
         }
         (results, symbolic_handles)
     }
@@ -501,7 +502,7 @@ impl Runner {
             message,
         };
         let mut failures: Failures = Vec::new();
-        for plugin in &mut self.plugins {
+        for plugin in &mut self.sink.plugins {
             if let Err(error) = plugin
                 .run
                 .after_tool_result(&view, &mut output, &plugin.ctx)
@@ -510,7 +511,7 @@ impl Runner {
                 failures.push((plugin.ctx.plugin().into(), describe(&error)));
             }
         }
-        self.report_failures(&failures).await;
+        self.sink.report_failures(&failures).await;
         self.emit_end(&call.id, &output, is_error, origin.parent())
             .await;
         match origin {
@@ -542,7 +543,7 @@ impl Runner {
         args: Value,
         parent: Option<&str>,
     ) -> Prepared {
-        if self.cancel.is_cancelled() {
+        if self.sink.cancel.is_cancelled() {
             return Prepared::Immediate(ToolOutput::text(CANCELLED));
         }
         let tool = match tool {
@@ -566,7 +567,7 @@ impl Runner {
             args,
             parent: parent.map(str::to_owned),
         };
-        for plugin in &mut self.plugins {
+        for plugin in &mut self.sink.plugins {
             let before = call_seen.args.clone();
             match plugin.run.before_tool(&mut call_seen, &plugin.ctx).await {
                 Ok(Decision::Allow) => {}
@@ -610,7 +611,7 @@ impl Runner {
             && let Some(group) = groups.pop_front()
         {
             for (index, tool, call) in group {
-                if self.cancel.is_cancelled() {
+                if self.sink.cancel.is_cancelled() {
                     skipped.push((index, call));
                     continue;
                 }
@@ -618,7 +619,7 @@ impl Runner {
                     batch,
                     tool,
                     call,
-                    self.cancel.clone(),
+                    self.sink.cancel.clone(),
                     Origin::Batch(index),
                 );
             }
@@ -652,10 +653,10 @@ impl Runner {
         let ctx = ToolCtx {
             cancel,
             updates: ToolUpdates::new(id.clone(), batch.updates.clone()),
-            run: self.run.clone(),
+            run: self.sink.run.clone(),
             plugin: tool
                 .owner
-                .and_then(|owner| self.plugins.get(owner))
+                .and_then(|owner| self.sink.plugins.get(owner))
                 .map(|plugin| plugin.ctx.clone()),
             nesting: Some(Nesting {
                 scope: key,

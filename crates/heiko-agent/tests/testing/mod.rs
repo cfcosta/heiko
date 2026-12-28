@@ -13,7 +13,6 @@ use heiko_agent::{
         driver::{IdleRun, Loop, LoopRun, Step},
     },
 };
-use heiko_ai::message::UserContent;
 use heiko_store::StoreError;
 
 /// Every loop heiko-agent checks its run suites against: its own, and one
@@ -43,12 +42,8 @@ pub struct Stepwise;
 
 #[async_trait]
 impl Loop for Stepwise {
-    async fn run(
-        &self,
-        run: LoopRun,
-        input: UserContent,
-    ) -> Result<RunResult, StoreError> {
-        let mut session = run.begin(input).await?;
+    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+        let mut session = run.begin().await?;
         let mut turn = session.turn();
         loop {
             assert!(!session.transcript().is_empty());

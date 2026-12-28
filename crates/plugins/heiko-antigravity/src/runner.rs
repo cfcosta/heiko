@@ -4,7 +4,6 @@
 use std::{collections::HashSet, path::Path, time::Duration};
 
 use heiko_agent::{external::ExternalRunSession, tool::ToolOutput};
-use heiko_ai::message::{StopReason as MessageStop, Usage};
 use heiko_cli_agent::{
     config::effort_flag,
     process::read_stdout,
@@ -132,15 +131,7 @@ impl CliBackend for Antigravity {
                     let is_error = state != "DONE" || error.is_some();
                     let text = error.or(output).unwrap_or_default();
                     session
-                        .tool_end(
-                            &call_id,
-                            &tool_name,
-                            ToolOutput::text(text),
-                            is_error,
-                        )
-                        .await;
-                    session
-                        .end_turn(Usage::default(), MessageStop::ToolUse, None)
+                        .tool_result(&call_id, ToolOutput::text(text), is_error)
                         .await?;
                     turn.streamed_any_text = false;
                 } else if let Some(partial) = output
@@ -192,13 +183,13 @@ mod tests {
 
     use heiko_agent::{
         agent::Agent,
+        event::StopReason,
         external::{ExternalAgent, ExternalResolver},
     };
     use heiko_ai::{
         llm::{Llm, LlmError, LlmSession},
         responses::request::Settings,
     };
-    use heiko_agent::event::StopReason;
     use heiko_cli_agent::runner::CliAgent;
     use heiko_store::Store;
     use heiko_store_sqlite::SqliteStore;

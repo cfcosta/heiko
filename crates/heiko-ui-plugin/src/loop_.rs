@@ -15,7 +15,6 @@ use heiko_agent::{
         driver::{IdleRun, Kernel, Loop, LoopRun},
     },
 };
-use heiko_ai::message::UserContent;
 use heiko_store::StoreError;
 
 use crate::slots::{Fills, Slot};
@@ -48,12 +47,8 @@ impl SlotLoop {
 
 #[async_trait]
 impl Loop for SlotLoop {
-    async fn run(
-        &self,
-        run: LoopRun,
-        input: UserContent,
-    ) -> Result<RunResult, StoreError> {
-        self.now().run(run, input).await
+    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+        self.now().run(run).await
     }
 
     async fn compact_idle(
@@ -84,13 +79,9 @@ mod tests {
 
     #[async_trait]
     impl Loop for Counting {
-        async fn run(
-            &self,
-            run: LoopRun,
-            input: UserContent,
-        ) -> Result<RunResult, StoreError> {
+        async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
             self.0.fetch_add(1, Ordering::SeqCst);
-            Kernel.run(run, input).await
+            Kernel.run(run).await
         }
 
         async fn compact_idle(

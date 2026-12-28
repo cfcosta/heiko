@@ -581,3 +581,148 @@ fn context_rewrites_preserve_isolation_and_records() {
         });
     });
 }
+
+/// Provider IDs can repeat on resume. A kept result retains the identity
+/// of its original assistant, even if the same tool was called again.
+#[test]
+fn rewrites_keep_reused_ids_with_their_original_calls() {
+    use crate::common::{drain_run, echo_text_tool, tool_result_text};
+
+    #[derive(Clone)]
+    struct Select(usize);
+    #[async_trait]
+    impl PluginRun for Select {
+        async fn rewrite_context(
+            &mut self,
+            view: &ContextView<'_>,
+            _ctx: &PluginCtx,
+        ) -> Result<Option<Rewrite>, PluginError> {
+            assert_eq!(view.trigger, Trigger::Start);
+            let mut pairs = view.transcript.exchanges().flat_map(|e| e.calls());
+            let (a, b) = (pairs.next().unwrap(), pairs.next().unwrap());
+            assert_eq!(a.call.id, b.call.id);
+            assert_eq!(a.call.arguments["text"], "A");
+            assert_eq!(b.call.arguments["text"], "B");
+            // Retain the first call, one result and the latest prompt.
+            Ok(Some(Rewrite {
+                slots: [0, 1, self.0, 8].into_iter().map(Slot::Keep).collect(),
+                drops_conversation: true,
+                details: json!({}),
+            }))
+        }
+    }
+
+    block_on(async {
+        for result in [2, 6] {
+            let store = memory_store().await;
+            let echo = |text: &str| {
+                Agent::new(
+                    ScriptedModel::new()
+                        .turn(|t| t.tool_call("echo", json!({"text":text})))
+                        .turn(|t| t.text("done")),
+                )
+                .tool(echo_text_tool())
+            };
+            let id = echo("A").run("do A", &store).await.unwrap().run;
+            // The fresh provider starts numbering its calls from zero.
+            echo("B").resume(&id).run("do B", &store).await.unwrap();
+            let model = ScriptedModel::new().turn(|t| t.text("recap"));
+            let (events, _) = drain_run(
+                Agent::new(model.clone())
+                    .plugin(RunPlugin::new("select", Select(result)))
+                    .resume(&id)
+                    .start("recap", &store),
+            )
+            .await;
+            let requests = model.requests();
+            let sent = &requests[0].transcript;
+            let history = store.transcript(&id.0).await.unwrap();
+            assert_eq!(&history[..sent.len()], sent);
+            assert_eq!(tool_result_text(&sent[2]), "A");
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, RunEvent::ContextRewritten { .. })),
+                result == 2
+            );
+            let rejected = events.iter().any(|event| {
+                matches!(event, RunEvent::PluginError { message, .. }
+                    if message.contains("different tool exchanges"))
+            });
+            assert_eq!(rejected, result == 6);
+            assert_eq!(sent.len(), if result == 2 { 4 } else { 9 });
+        }
+    });
+}
+
+#[test]
+fn ambiguous_calls_are_rejected_before_any_tool_runs() {
+    use heiko_ai::message::{AssistantMessage, StopReason, ToolCall, Usage};
+
+    use crate::common::drain_run;
+
+    block_on(async {
+        for duplicate in [false, true] {
+            let store = memory_store().await;
+            let executed = Arc::new(AtomicUsize::new(0));
+            let counter = executed.clone();
+            let tool =
+                FnTool::sync("write", json!({"type":"object"}), move |_, _| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Ok(ToolOutput::text("written"))
+                });
+            let model = ScriptedModel::new()
+                .turn_with(move |_| {
+                    let call = |id: &str| {
+                        AssistantBlock::ToolCall(ToolCall {
+                            id: id.to_owned(),
+                            name: "write".into(),
+                            arguments: Default::default(),
+                            arguments_error: None,
+                        })
+                    };
+                    AssistantMessage {
+                        content: vec![
+                            call("a"),
+                            call(if duplicate { "a" } else { "b" }),
+                        ],
+                        model: "test".into(),
+                        response_id: None,
+                        usage: Usage::default(),
+                        stop_reason: StopReason::ToolUse,
+                        error_message: None,
+                        timestamp: 0,
+                    }
+                })
+                .turn(|t| t.text("done"));
+            let (events, outcome) =
+                drain_run(Agent::new(model).tool(tool).start("run", &store))
+                    .await;
+            let expected = if duplicate { 0 } else { 2 };
+            assert_eq!(executed.load(Ordering::SeqCst), expected);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, RunEvent::ToolStart { .. }))
+                    .count(),
+                expected
+            );
+            let history = store.transcript(&outcome.run.0).await.unwrap();
+            let exchange = history.exchanges().nth(1).unwrap();
+            assert_eq!(exchange.calls().count(), expected);
+            if duplicate {
+                assert!(
+                    matches!(&outcome.stop, heiko_agent::event::StopReason::Error(reason) if reason.contains("duplicate tool call")),
+                    "{:?}",
+                    outcome.stop
+                );
+                assert_eq!(
+                    exchange.kind(),
+                    heiko_store::ExchangeKind::Interrupted
+                );
+            } else {
+                assert_eq!(outcome.text, "done");
+            }
+        }
+    });
+}

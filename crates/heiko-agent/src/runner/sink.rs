@@ -6,44 +6,100 @@
 use std::sync::{Arc, Mutex};
 
 use heiko_ai::{
-    message::{AssistantMessage, Message, Usage},
+    message::{AssistantMessage, Message, Usage, UserContent, UserMessage},
     responses::request::Settings,
 };
-use heiko_store::{Completion, Entry, Store, StoreError, TurnUsage};
+use heiko_store::{
+    ClosedTurn,
+    Completion,
+    Entry,
+    Store,
+    StoreError,
+    TurnUsage,
+};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     error::describe,
     event::{RunEvent, StopReason},
     plugin::{Charged, FinishedRun, Reports, StopDecision},
     record::RunRecord,
-    runner::{ActivePlugin, RunResult, last_text, turn_usage},
+    runner::{
+        ActivePlugin,
+        Clock,
+        History,
+        RunResult,
+        last_text,
+        symbolic_handle_entry,
+        turn_usage,
+    },
     tool::RunId,
 };
 
-/// Borrowed view of the run lifecycle fields shared by [`super::Runner`] and
-/// [`crate::external::ExternalRunSession`].
-pub(crate) struct RunSink<'a> {
-    pub run: &'a RunId,
-    pub plugins: &'a mut [ActivePlugin],
-    pub store: &'a Store,
-    pub events: &'a mut Option<mpsc::Sender<RunEvent>>,
-    pub reports: &'a Reports,
-    pub charged: &'a Mutex<Charged>,
+/// The run's effects, shared by native and external drivers. An idle
+/// compaction also has a sink but never acquires a live session.
+pub(crate) struct RunSink {
+    pub run: RunId,
+    pub plugins: Vec<ActivePlugin>,
+    pub store: Store,
+    pub events: Option<mpsc::Sender<RunEvent>>,
+    pub reports: Reports,
+    pub charged: Arc<Mutex<Charged>>,
+    pub clock: Clock,
+    pub cancel: CancellationToken,
+    pub steering: mpsc::UnboundedReceiver<crate::agent::Prompt>,
     pub idle: bool,
 }
 
-impl RunSink<'_> {
-    /// The start event acknowledges the initial write in both drivers.
-    /// Startup reports and charges follow the start before any other event.
+/// A prepared input and all rows that must commit with it.
+pub(crate) struct Start {
+    pub record: RunRecord,
+    pub agent: Arc<str>,
+    pub input: UserContent,
+    pub with_input: Vec<Entry>,
+    pub history: History,
+    pub turns_before: u32,
+}
+
+/// Created by a successful input write and consumed by completion. Counts
+/// apply to this start alone. Events continue the run's original numbering.
+pub(crate) struct Session {
+    record: RunRecord,
+    pub history: History,
+    pub own: Usage,
+    turns_before: u32,
+    pub taken: u32,
+}
+
+impl Session {
+    pub fn turn(&self) -> u32 {
+        self.turns_before + self.taken
+    }
+}
+
+impl RunSink {
     pub(crate) async fn begin(
         &mut self,
-        record: RunRecord,
-        agent: Arc<str>,
-        entries: Vec<Entry>,
-        usage: &Usage,
-    ) -> Result<(), StoreError> {
-        self.persist_entries(entries, usage, 0).await?;
+        start: Start,
+        timestamp: u64,
+        own: Usage,
+        handles: &[crate::symbolic_io::ExternalizedHandle],
+    ) -> Result<Session, StoreError> {
+        let Start {
+            record,
+            agent,
+            input,
+            with_input,
+            mut history,
+            turns_before,
+        } = start;
+        let user = UserMessage {
+            content: input,
+            timestamp,
+        };
+        self.store_user(&user, &own, handles, with_input).await?;
+        history.push_prompt(user);
         record.input_stored();
         self.deliver(RunEvent::RunStart {
             run: self.run.clone(),
@@ -51,7 +107,127 @@ impl RunSink<'_> {
         })
         .await;
         self.flush().await;
+        Ok(Session {
+            record,
+            history,
+            own,
+            turns_before,
+            taken: 0,
+        })
+    }
+
+    pub(super) fn user(&self, text: String) -> UserMessage {
+        UserMessage {
+            content: UserContent::Text(text),
+            timestamp: (self.clock)(),
+        }
+    }
+
+    async fn store_user(
+        &mut self,
+        user: &UserMessage,
+        usage: &Usage,
+        handles: &[crate::symbolic_io::ExternalizedHandle],
+        records: Vec<Entry>,
+    ) -> Result<(), StoreError> {
+        let mut entries = Vec::with_capacity(1 + handles.len() + records.len());
+        entries.push(Entry::Message(Message::User(user.clone())));
+        entries.extend(handles.iter().map(symbolic_handle_entry));
+        entries.extend(records);
+        self.persist_entries(entries, usage, 0).await
+    }
+
+    pub(crate) async fn start_turn(&mut self, session: &mut Session) -> u32 {
+        session.taken += 1;
+        let turn = session.turn();
+        self.emit(RunEvent::TurnStart {
+            run: self.run.clone(),
+            turn,
+        })
+        .await;
+        turn
+    }
+
+    pub(crate) async fn steer(
+        &mut self,
+        history: &mut History,
+        user: UserMessage,
+        text: String,
+        request: Option<String>,
+        handles: &[crate::symbolic_io::ExternalizedHandle],
+    ) -> Result<(), StoreError> {
+        self.store_user(&user, &Usage::default(), handles, Vec::new())
+            .await?;
+        history.push_prompt(user);
+        self.emit(RunEvent::Steered {
+            run: self.run.clone(),
+            text,
+            request,
+        })
+        .await;
         Ok(())
+    }
+
+    /// Only a reply can continue. Tool exchanges await the next model
+    /// response, and an interruption terminates the run.
+    pub(crate) async fn continue_after_reply(
+        &mut self,
+        history: &mut History,
+    ) -> Result<Option<String>, StoreError> {
+        let Some(answer) = history.last_reply() else {
+            return Ok(None);
+        };
+        let Some((plugin, message)) = self.before_stop(answer).await else {
+            return Ok(None);
+        };
+        let user = self.user(message.clone());
+        self.store_user(&user, &Usage::default(), &[], Vec::new())
+            .await?;
+        history.push_continuation(user);
+        self.emit(RunEvent::Continued {
+            run: self.run.clone(),
+            plugin,
+            message: message.clone(),
+        })
+        .await;
+        Ok(Some(message))
+    }
+
+    /// Commit a whole exchange before changing the in-memory view. An
+    /// empty cut still costs a turn, but contributes no assistant row.
+    pub(crate) async fn commit_turn(
+        &mut self,
+        session: &mut Session,
+        turn: Option<ClosedTurn>,
+        usage: &Usage,
+        handles: &[crate::symbolic_io::ExternalizedHandle],
+    ) -> Result<(), StoreError> {
+        let mut entries = Vec::new();
+        if let Some(turn) = &turn {
+            entries.extend(
+                turn.exchange()
+                    .messages()
+                    .iter()
+                    .cloned()
+                    .map(Entry::Message),
+            );
+        }
+        entries.extend(handles.iter().map(symbolic_handle_entry));
+        self.persist_entries(entries, usage, 1).await?;
+        session.own += usage;
+        if let Some(turn) = turn {
+            session.history.append_turn(turn);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn end_turn(&mut self, session: &Session, usage: Usage) {
+        self.emit(RunEvent::TurnEnd {
+            run: self.run.clone(),
+            turn: session.turn(),
+            usage,
+        })
+        .await;
     }
 
     pub(crate) async fn emit(&mut self, event: RunEvent) {
@@ -93,7 +269,7 @@ impl RunSink<'_> {
             && events.send(event).await.is_err()
         {
             // The subscriber is gone; the run goes on without one.
-            *self.events = None;
+            self.events = None;
         }
     }
 
@@ -114,7 +290,7 @@ impl RunSink<'_> {
 
     /// Asks each plugin, in order, whether the run may stop after `message`.
     /// Returns the first plugin that continues it and its continuation text.
-    pub(crate) async fn before_stop(
+    async fn before_stop(
         &mut self,
         message: &AssistantMessage,
     ) -> Option<(Arc<str>, String)> {
@@ -185,15 +361,19 @@ impl RunSink<'_> {
     /// the ending in `record`, emits `RunEnd`, runs every plugin's `finish`,
     /// flushes post-finish charges/reports, and constructs [`RunResult`].
     pub(crate) async fn finish_run(
-        &mut self,
-        record: RunRecord,
-        transcript: &[Message],
+        mut self,
+        session: Session,
         stop: StopReason,
-        own: &Usage,
         request: Settings,
     ) -> Result<RunResult, StoreError> {
-        let total = self.total_usage(own);
-        let text = last_text(transcript);
+        let Session {
+            record,
+            history,
+            own,
+            ..
+        } = session;
+        let total = self.total_usage(&own);
+        let text = last_text(&history);
         self.save_charged().await?;
         let completion = match &stop {
             StopReason::Stop => Completion::Done { text: text.clone() },
@@ -217,7 +397,7 @@ impl RunSink<'_> {
         })
         .await;
         let finished = FinishedRun {
-            transcript,
+            transcript: &history,
             stop: &stop,
             usage: &total,
             text: &text,
@@ -228,7 +408,7 @@ impl RunSink<'_> {
         let _ = self.save_charged().await;
         let finish_reports =
             std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        let usage = self.total_usage(own);
+        let usage = self.total_usage(&own);
         Ok(RunResult(crate::agent::Outcome {
             run: self.run.clone(),
             stop,
@@ -239,7 +419,7 @@ impl RunSink<'_> {
         }))
     }
 
-    fn total_usage(&self, own: &Usage) -> Usage {
+    pub(super) fn total_usage(&self, own: &Usage) -> Usage {
         self.charged.lock().expect("not poisoned").including(own)
     }
 }

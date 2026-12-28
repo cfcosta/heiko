@@ -40,7 +40,15 @@ use crate::{
     limits::Limits,
     plugin::{FinishedRun, Plugin, RunPlan, RunShared},
     record::RunRecord,
-    runner::{ActivePlugin, Clock, LoopTool, Runner, Toolbox, system_clock},
+    runner::{
+        ActivePlugin,
+        Clock,
+        LoopTool,
+        Runner,
+        Toolbox,
+        sink::{RunSink, Start},
+        system_clock,
+    },
     schema::to_strict,
     tool::{AgentTool, RunId, ToolSource},
     validation::ArgumentSchema,
@@ -618,30 +626,23 @@ impl Resumed {
         let session = agent.0.llm.open(request).await?;
         let (_steer, steering) = mpsc::unbounded_channel();
         let runner = Runner {
-            // Idle, the run has ended already: nothing here ends it.
-            record: RunRecord::running(
-                store.clone(),
-                id.clone(),
-                &agent.0.model,
-            ),
-            run: id.clone(),
-            agent: agent.0.name.clone(),
+            sink: RunSink {
+                run: id.clone(),
+                plugins,
+                store: store.clone(),
+                events,
+                steering,
+                cancel,
+                clock: agent.0.clock.clone(),
+                reports: shared.reports,
+                charged: shared.charged,
+                idle: true,
+            },
             tools: Arc::new(Toolbox::new(Vec::new(), agent.0.sources.clone())),
-            plugins,
             limits: agent.0.limits,
             session,
-            store: store.clone(),
-            events,
-            steering,
-            cancel,
-            clock: agent.0.clock.clone(),
-            with_input: Vec::new(),
-            reports: shared.reports,
-            charged: shared.charged,
             retry: agent.0.retry,
             warmup: false,
-            idle: true,
-            turns_before: record.turns,
             context_window: agent.0.context_window,
             context_mirror: None,
             symbolic_io: agent.0.symbolic_io.clone(),
@@ -650,7 +651,11 @@ impl Resumed {
         Ok(agent
             .0
             .driver
-            .compact_idle(crate::runner::driver::IdleRun(runner, history))
+            .compact_idle(crate::runner::driver::IdleRun(
+                runner,
+                history,
+                record.turns,
+            ))
             .await?)
     }
 }
@@ -874,6 +879,26 @@ async fn run_task(
         path: id.0.to_string(),
         parent: None,
     };
+    let mut sink = RunSink {
+        run: id.clone(),
+        plugins,
+        store,
+        events,
+        steering,
+        cancel,
+        clock: agent.0.clock.clone(),
+        reports: shared.reports,
+        charged: shared.charged,
+        idle: false,
+    };
+    let start = |input, history| Start {
+        record: record.clone(),
+        agent: agent.0.name.clone(),
+        input,
+        with_input,
+        history,
+        turns_before,
+    };
     if let Some(external) = agent
         .0
         .external
@@ -891,31 +916,18 @@ async fn run_task(
             lineage: Some(lineage),
         };
         let first = first_message(plan.context, plan.input, plan.images);
-        let session = crate::external::ExternalRunSession::new(
-            crate::external::ExternalRunInit {
-                run: id.clone(),
-                agent: agent.0.name.clone(),
-                model: agent.0.model.clone(),
-                instructions: plan.instructions,
-                reasoning: plan.reasoning,
-                input: first,
-                working_dir: agent.0.working_dir.clone(),
-                resumed,
-                plugins,
-                store,
-                record: record.clone(),
-                events,
-                steering,
-                cancel,
-                clock: agent.0.clock.clone(),
-                history: history.into_messages(),
-                with_input,
-                reports: shared.reports,
-                charged: shared.charged,
-                turns_before,
-                settings,
-            },
-        );
+        let session = match crate::external::ExternalRunSession::begin(
+            sink,
+            start(first, history),
+            settings,
+            agent.0.working_dir.clone(),
+            resumed,
+        )
+        .await
+        {
+            Ok(session) => session,
+            Err(error) => return Err(record.fail(error.into()).await),
+        };
         let result = match external.run(session).await {
             Ok(result) => result,
             Err(error) => return Err(record.fail(error.into()).await),
@@ -932,7 +944,7 @@ async fn run_task(
                 Err(error) => {
                     return Err(fail_start(
                         &record,
-                        &mut plugins,
+                        &mut sink.plugins,
                         &history,
                         error,
                     )
@@ -952,33 +964,24 @@ async fn run_task(
         Ok(session) => session,
         Err(error) => {
             let error = AgentError::Llm(error);
-            return Err(
-                fail_start(&record, &mut plugins, &history, error).await
-            );
+            return Err(fail_start(
+                &record,
+                &mut sink.plugins,
+                &history,
+                error,
+            )
+            .await);
         }
     };
     let context_blocks = plan.context.len();
     let first = first_message(plan.context, plan.input, plan.images);
     let result = Runner {
-        record: record.clone(),
-        run: id.clone(),
-        agent: agent.0.name.clone(),
+        sink,
         tools,
-        plugins,
         limits: agent.0.limits,
         session,
-        store,
-        events,
-        steering,
-        cancel,
-        clock: agent.0.clock.clone(),
-        with_input,
-        reports: shared.reports,
-        charged: shared.charged,
         retry: agent.0.retry,
         warmup: agent.0.warmup,
-        idle: false,
-        turns_before,
         context_window: agent.0.context_window,
         context_mirror,
         symbolic_io: agent.0.symbolic_io.clone(),
@@ -987,7 +990,10 @@ async fn run_task(
     let result = match agent
         .0
         .driver
-        .run(crate::runner::driver::LoopRun(result, history), first)
+        .run(crate::runner::driver::LoopRun(
+            result,
+            start(first, history),
+        ))
         .await
     {
         Ok(result) => result,

@@ -16,7 +16,7 @@ use heiko_agent::{
     external::{ExternalAgent, ExternalRunSession},
     runner::RunResult,
 };
-use heiko_ai::message::{StopReason as MessageStop, Usage};
+use heiko_ai::message::Usage;
 use heiko_store::StoreError;
 use heiko_ui_plugin::provider::ModelOption;
 use serde_json::json;
@@ -112,7 +112,6 @@ impl<P: CliBackend> ExternalAgent for CliAgent<P> {
         &self,
         mut session: ExternalRunSession,
     ) -> Result<RunResult, StoreError> {
-        session.begin().await?;
         let prior_records = session.load_plugin_records(P::NAME).await?;
         let mut cli_session = saved_record_str(&prior_records, P::SESSION_KEY);
         let mut next_prompt = session.input_text();
@@ -130,18 +129,13 @@ impl<P: CliBackend> ExternalAgent for CliAgent<P> {
             );
             is_first_invocation = false;
 
-            let outcome = self
+            let (usage, stop) = self
                 .run_one_invocation(&mut session, invocation, &mut cli_session)
                 .await?;
 
-            match outcome {
-                InvocationStop::Done => {}
-                InvocationStop::Cancelled => {
-                    return session.finish(StopReason::Cancelled).await;
-                }
-                InvocationStop::Error(err) => {
-                    return session.finish(StopReason::Error(err)).await;
-                }
+            session.end_turn(usage, &stop).await?;
+            if stop != StopReason::Stop {
+                return session.finish(stop).await;
             }
 
             if let Some(steered) = session.next_steer().await? {
@@ -157,19 +151,13 @@ impl<P: CliBackend> ExternalAgent for CliAgent<P> {
     }
 }
 
-enum InvocationStop {
-    Done,
-    Cancelled,
-    Error(String),
-}
-
 impl<P: CliBackend> CliAgent<P> {
     async fn run_one_invocation(
         &self,
         session: &mut ExternalRunSession,
         invocation: Invocation,
         cli_session: &mut Option<String>,
-    ) -> Result<InvocationStop, StoreError> {
+    ) -> Result<(Usage, StopReason), StoreError> {
         session.start_turn().await;
         let cancel = session.cancel_token().clone();
         let working_dir = session.working_dir().map(PathBuf::from);
@@ -184,16 +172,7 @@ impl<P: CliBackend> CliAgent<P> {
             cancel,
         ) {
             Ok(proc) => proc,
-            Err(err) => {
-                session
-                    .end_turn(
-                        Usage::default(),
-                        MessageStop::Error,
-                        Some(err.clone()),
-                    )
-                    .await?;
-                return Ok(InvocationStop::Error(err));
-            }
+            Err(err) => return Ok((Usage::default(), StopReason::Error(err))),
         };
 
         while let Some(line) = proc.next_line().await {
@@ -216,15 +195,11 @@ impl<P: CliBackend> CliAgent<P> {
         }
 
         if outcome.cancelled || session.is_cancelled() {
-            session.end_turn(usage, MessageStop::Aborted, None).await?;
-            return Ok(InvocationStop::Cancelled);
+            return Ok((usage, StopReason::Cancelled));
         }
 
         if let Some(err) = error {
-            session
-                .end_turn(usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
+            return Ok((usage, StopReason::Error(err)));
         }
 
         if outcome.exit_code != Some(0) {
@@ -235,16 +210,12 @@ impl<P: CliBackend> CliAgent<P> {
             } else {
                 format!("{binary} failed: {detail}")
             };
-            session
-                .end_turn(usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
+            return Ok((usage, StopReason::Error(err)));
         }
 
         if let Some(text) = P::unstreamed_text(turn, session) {
             session.text_delta(&text).await;
         }
-        session.end_turn(usage, MessageStop::Stop, None).await?;
-        Ok(InvocationStop::Done)
+        Ok((usage, StopReason::Stop))
     }
 }

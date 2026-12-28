@@ -13,7 +13,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use async_trait::async_trait;
@@ -21,7 +21,6 @@ use heiko_ai::{
     message::{
         AssistantBlock,
         AssistantMessage,
-        Message,
         StopReason as MessageStop,
         TextContent,
         ThinkingContent,
@@ -33,17 +32,18 @@ use heiko_ai::{
     },
     responses::request::{ReasoningEffort, Settings},
 };
-use heiko_store::{Entry, Store, StoreError, TurnUsage};
+use heiko_store::{ClosedTurn, Entry, StoreError, TurnUsage};
 use serde_json::{Map, Value};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::Prompt,
     event::{RunEvent, StopReason},
-    plugin::{Charged, Reports},
-    record::RunRecord,
-    runner::{ActivePlugin, CANCELLED, Clock, RunResult, sink::RunSink},
+    runner::{
+        CANCELLED,
+        RunResult,
+        sink::{RunSink, Session, Start},
+    },
     tool::{RunId, ToolOutput},
 };
 
@@ -69,114 +69,65 @@ pub trait ExternalResolver: Send + Sync + 'static {
 /// In-flight state of the current external turn before it is flushed to the
 /// store and closed with [`RunEvent::TurnEnd`].
 struct ActiveTurn {
-    turn: u32,
     blocks: Vec<AssistantBlock>,
     results: Vec<ToolResultMessage>,
-    /// Tool calls emitted via `tool_start` that have not yet received
-    /// `tool_end`, mapped from `call_id` to tool name.
-    open_tools: HashMap<String, String>,
+    /// A completed ID stays reserved until the entire batch has ended.
+    calls: HashMap<String, CallState>,
 }
 
-/// Initialization parameters assembled by `run_task` for an
-/// [`ExternalRunSession`].
-pub(crate) struct ExternalRunInit {
-    pub run: RunId,
-    pub agent: Arc<str>,
-    pub model: String,
-    pub instructions: Option<String>,
-    pub reasoning: Option<ReasoningEffort>,
-    pub input: UserContent,
-    pub working_dir: Option<PathBuf>,
-    pub resumed: bool,
-    pub plugins: Vec<ActivePlugin>,
-    pub store: Store,
-    pub record: RunRecord,
-    pub events: Option<mpsc::Sender<RunEvent>>,
-    pub steering: mpsc::UnboundedReceiver<Prompt>,
-    pub cancel: CancellationToken,
-    pub clock: Clock,
-    pub history: Vec<Message>,
-    pub with_input: Vec<Entry>,
-    pub reports: Reports,
-    pub charged: Arc<Mutex<Charged>>,
-    pub turns_before: u32,
-    pub settings: Settings,
+enum CallState {
+    Running(String),
+    Finished,
 }
 
-/// Managed session handle handed to an [`ExternalAgent`].
+/// A managed session handed to an external agent after the input commits.
 pub struct ExternalRunSession {
-    run: RunId,
-    agent: Arc<str>,
-    model: String,
-    instructions: Option<String>,
-    reasoning: Option<ReasoningEffort>,
+    sink: RunSink,
+    state: Session,
+    settings: Settings,
     input: UserContent,
     working_dir: Option<PathBuf>,
     resumed: bool,
-    plugins: Vec<ActivePlugin>,
-    store: Store,
-    record: RunRecord,
-    events: Option<mpsc::Sender<RunEvent>>,
-    steering: mpsc::UnboundedReceiver<Prompt>,
-    cancel: CancellationToken,
-    clock: Clock,
-    history: Vec<Message>,
-    with_input: Vec<Entry>,
-    reports: Reports,
-    charged: Arc<Mutex<Charged>>,
-    settings: Settings,
-    begun: bool,
-    turn: u32,
-    own: Usage,
-    transcript: Vec<Message>,
     active: Option<ActiveTurn>,
 }
 
 impl ExternalRunSession {
-    pub(crate) fn new(init: ExternalRunInit) -> Self {
-        Self {
-            run: init.run,
-            agent: init.agent,
-            model: init.model,
-            instructions: init.instructions,
-            reasoning: init.reasoning,
-            input: init.input,
-            working_dir: init.working_dir,
-            resumed: init.resumed,
-            plugins: init.plugins,
-            store: init.store,
-            record: init.record,
-            events: init.events,
-            steering: init.steering,
-            cancel: init.cancel,
-            clock: init.clock,
-            history: init.history,
-            with_input: init.with_input,
-            reports: init.reports,
-            charged: init.charged,
-            settings: init.settings,
-            begun: false,
-            turn: init.turns_before,
-            own: Usage::default(),
-            transcript: Vec::new(),
+    pub(crate) async fn begin(
+        mut sink: RunSink,
+        start: Start,
+        settings: Settings,
+        working_dir: Option<PathBuf>,
+        resumed: bool,
+    ) -> Result<Self, StoreError> {
+        let input = start.input.clone();
+        let state = sink
+            .begin(start, (sink.clock)(), Usage::default(), &[])
+            .await?;
+        Ok(Self {
+            sink,
+            state,
+            settings,
+            input,
+            working_dir,
+            resumed,
             active: None,
-        }
+        })
     }
 
     pub fn run_id(&self) -> &RunId {
-        &self.run
+        &self.sink.run
     }
 
     pub fn model(&self) -> &str {
-        &self.model
+        &self.settings.model
     }
 
     pub fn instructions(&self) -> Option<&str> {
-        self.instructions.as_deref()
+        self.settings.instructions.as_deref()
     }
 
     pub fn reasoning(&self) -> Option<ReasoningEffort> {
-        self.reasoning
+        self.settings.reasoning
     }
 
     pub fn input(&self) -> &UserContent {
@@ -196,35 +147,11 @@ impl ExternalRunSession {
     }
 
     pub fn cancel_token(&self) -> &CancellationToken {
-        &self.cancel
+        &self.sink.cancel
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
-
-    /// Emits [`RunEvent::RunStart`] after persisting the initial user message
-    /// (plus any prelude and `with_input` plugin entries).
-    pub async fn begin(&mut self) -> Result<(), StoreError> {
-        if self.begun {
-            return Ok(());
-        }
-        let started_at = (self.clock)();
-        let first = Message::User(UserMessage {
-            content: self.input.clone(),
-            timestamp: started_at,
-        });
-        let mut entries = vec![Entry::Message(first.clone())];
-        entries.extend(std::mem::take(&mut self.with_input));
-        let (record, agent) = (self.record.clone(), self.agent.clone());
-        self.sink()
-            .begin(record, agent, entries, &Usage::default())
-            .await?;
-        self.begun = true;
-        let mut transcript = std::mem::take(&mut self.history);
-        transcript.push(first);
-        self.transcript = transcript;
-        Ok(())
+        self.sink.cancel.is_cancelled()
     }
 
     /// Loads previously persisted `Entry::Plugin` JSON records for `plugin`
@@ -233,7 +160,7 @@ impl ExternalRunSession {
         &mut self,
         plugin: &str,
     ) -> Result<Vec<Value>, StoreError> {
-        let raw = self.store.records(&self.run.0, plugin).await?;
+        let raw = self.sink.store.records(&self.sink.run.0, plugin).await?;
         Ok(raw
             .into_iter()
             .filter_map(|body| serde_json::from_str::<Value>(&body).ok())
@@ -246,9 +173,10 @@ impl ExternalRunSession {
         plugin: &str,
         body: &Value,
     ) -> Result<i64, StoreError> {
-        self.store
+        self.sink
+            .store
             .append_charged(
-                &self.run.0,
+                &self.sink.run.0,
                 &[Entry::Plugin {
                     plugin: plugin.to_owned(),
                     body: body.to_string(),
@@ -264,19 +192,12 @@ impl ExternalRunSession {
         if self.active.is_some() {
             return;
         }
-        self.turn += 1;
-        let turn = self.turn;
+        self.sink.start_turn(&mut self.state).await;
         self.active = Some(ActiveTurn {
-            turn,
             blocks: Vec::new(),
             results: Vec::new(),
-            open_tools: HashMap::new(),
+            calls: HashMap::new(),
         });
-        self.emit(RunEvent::TurnStart {
-            run: self.run.clone(),
-            turn,
-        })
-        .await;
     }
 
     /// Appends a streamed assistant text delta to the current turn.
@@ -294,11 +215,12 @@ impl ExternalRunSession {
                 })),
             }
         }
-        self.emit(RunEvent::TextDelta {
-            run: self.run.clone(),
-            delta: delta.to_owned(),
-        })
-        .await;
+        self.sink
+            .emit(RunEvent::TextDelta {
+                run: self.sink.run.clone(),
+                delta: delta.to_owned(),
+            })
+            .await;
     }
 
     /// Appends a streamed thinking/reasoning delta to the current turn.
@@ -321,17 +243,25 @@ impl ExternalRunSession {
                 )),
             }
         }
-        self.emit(RunEvent::ThinkingDelta {
-            run: self.run.clone(),
-            delta: delta.to_owned(),
-        })
-        .await;
+        self.sink
+            .emit(RunEvent::ThinkingDelta {
+                run: self.sink.run.clone(),
+                delta: delta.to_owned(),
+            })
+            .await;
     }
 
     /// Records the start of an external tool call and emits
     /// [`RunEvent::ToolStart`].
     pub async fn tool_start(&mut self, call_id: &str, tool: &str, args: Value) {
         self.start_turn().await;
+        let active = self.active.as_mut().expect("started");
+        let std::collections::hash_map::Entry::Vacant(slot) =
+            active.calls.entry(call_id.to_owned())
+        else {
+            return;
+        };
+        slot.insert(CallState::Running(tool.to_owned()));
         let arguments = match &args {
             Value::Object(map) => map.clone(),
             other => {
@@ -342,74 +272,100 @@ impl ExternalRunSession {
                 map
             }
         };
-        if let Some(active) = self.active.as_mut() {
-            active
-                .blocks
-                .push(AssistantBlock::ToolCall(MessageToolCall {
-                    id: call_id.to_owned(),
-                    name: tool.to_owned(),
-                    arguments,
-                    arguments_error: None,
-                }));
-            active
-                .open_tools
-                .insert(call_id.to_owned(), tool.to_owned());
-        }
-        self.emit(RunEvent::ToolStart {
-            run: self.run.clone(),
-            call_id: call_id.to_owned(),
-            tool: Arc::from(tool),
-            args,
-            parent: None,
-        })
-        .await;
+        active
+            .blocks
+            .push(AssistantBlock::ToolCall(MessageToolCall {
+                id: call_id.to_owned(),
+                name: tool.to_owned(),
+                arguments,
+                arguments_error: None,
+            }));
+        self.sink
+            .emit(RunEvent::ToolStart {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_owned(),
+                tool: Arc::from(tool),
+                args,
+                parent: None,
+            })
+            .await;
     }
 
     /// Emits a live progress update for an in-flight external tool call.
     pub async fn tool_update(&mut self, call_id: &str, partial: ToolOutput) {
-        self.emit(RunEvent::ToolUpdate {
-            run: self.run.clone(),
-            call_id: call_id.to_owned(),
-            partial: Arc::new(partial),
-            parent: None,
-        })
-        .await;
+        if !matches!(
+            self.active
+                .as_ref()
+                .and_then(|turn| turn.calls.get(call_id)),
+            Some(CallState::Running(_))
+        ) {
+            return;
+        }
+        self.sink
+            .emit(RunEvent::ToolUpdate {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_owned(),
+                partial: Arc::new(partial),
+                parent: None,
+            })
+            .await;
     }
 
-    /// Records completion of an external tool call and emits
-    /// [`RunEvent::ToolEnd`].
+    /// Answer an in-flight call once. A duplicate or late notification
+    /// cannot create a result without a call.
     pub async fn tool_end(
         &mut self,
         call_id: &str,
-        tool: &str,
         output: ToolOutput,
         is_error: bool,
     ) {
-        let resolved_tool = self
-            .active
-            .as_mut()
-            .and_then(|active| active.open_tools.remove(call_id))
-            .unwrap_or_else(|| tool.to_owned());
-        let result_msg = ToolResultMessage {
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        let Some(slot) = active.calls.get_mut(call_id) else {
+            return;
+        };
+        let CallState::Running(tool_name) =
+            std::mem::replace(slot, CallState::Finished)
+        else {
+            return;
+        };
+        active.results.push(ToolResultMessage {
             tool_call_id: call_id.to_owned(),
-            tool_name: resolved_tool,
+            tool_name,
             content: output.content.clone(),
             details: output.details.clone(),
             meter: None,
             is_error,
-            timestamp: (self.clock)(),
-        };
-        if let Some(active) = self.active.as_mut() {
-            active.results.push(result_msg);
+            timestamp: (self.sink.clock)(),
+        });
+        self.sink
+            .emit(RunEvent::ToolEnd {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_owned(),
+                output: Arc::new(output),
+                is_error,
+                parent: None,
+            })
+            .await;
+    }
+
+    /// CLI tool events can complete in any order. The last one closes
+    /// this response, leaving the next assistant free to open another.
+    pub async fn tool_result(
+        &mut self,
+        call_id: &str,
+        output: ToolOutput,
+        is_error: bool,
+    ) -> Result<(), StoreError> {
+        self.tool_end(call_id, output, is_error).await;
+        if self.active.as_ref().is_some_and(|turn| {
+            !turn.calls.is_empty() && turn.results.len() == turn.calls.len()
+        }) {
+            self.close_turn(Usage::default(), MessageStop::ToolUse, None)
+                .await?;
         }
-        self.emit(RunEvent::ToolEnd {
-            run: self.run.clone(),
-            call_id: call_id.to_owned(),
-            output: Arc::new(output),
-            is_error,
-            parent: None,
-        })
-        .await;
+        Ok(())
     }
 
     /// Whether the current turn has any recorded blocks or open tool calls.
@@ -423,90 +379,93 @@ impl ExternalRunSession {
     pub async fn end_turn(
         &mut self,
         usage: Usage,
+        stop: &StopReason,
+    ) -> Result<(), StoreError> {
+        let (reason, error) = match stop {
+            StopReason::Cancelled => (MessageStop::Aborted, None),
+            StopReason::Error(error) => {
+                (MessageStop::Error, Some(error.clone()))
+            }
+            StopReason::Stop | StopReason::Limit(_) => {
+                (MessageStop::Stop, None)
+            }
+        };
+        self.close_turn(usage, reason, error).await
+    }
+
+    async fn close_turn(
+        &mut self,
+        usage: Usage,
         stop_reason: MessageStop,
         error_message: Option<String>,
     ) -> Result<(), StoreError> {
-        let Some(mut active) = self.active.take() else {
+        let Some(turn) = self.active.as_ref() else {
+            // Some CLIs report usage only on exit, after the last tool
+            // result closed the turn. Charge it without inventing a turn.
+            if usage != Usage::default() {
+                self.sink.persist_entries(Vec::new(), &usage, 0).await?;
+                self.state.own += &usage;
+            }
             return Ok(());
         };
-        // Guarantee every started tool call has a matching ToolEnd and
-        // ToolResultMessage so the transcript and UI stay balanced.
-        let dangling: Vec<(String, String)> =
-            active.open_tools.drain().collect();
-        for (call_id, tool_name) in dangling {
-            let output = ToolOutput::text(CANCELLED);
-            active.results.push(ToolResultMessage {
-                tool_call_id: call_id.clone(),
-                tool_name,
-                content: output.content.clone(),
-                details: None,
-                meter: None,
-                is_error: true,
-                timestamp: (self.clock)(),
-            });
-            self.emit(RunEvent::ToolEnd {
-                run: self.run.clone(),
-                call_id,
-                output: Arc::new(output),
-                is_error: true,
-                parent: None,
+        let dangling: Vec<_> = turn
+            .calls
+            .iter()
+            .filter_map(|(id, state)| {
+                matches!(state, CallState::Running(_)).then_some(id.clone())
             })
-            .await;
+            .collect();
+        for id in dangling {
+            self.tool_end(&id, ToolOutput::text(CANCELLED), true).await;
         }
-        let mut new_messages = Vec::new();
-        if !active.blocks.is_empty() || error_message.is_some() {
+        let active = self.active.take().expect("turn still active");
+        let closed = if !active.blocks.is_empty() || error_message.is_some() {
             let assistant = AssistantMessage {
                 content: active.blocks,
-                model: self.model.clone(),
+                model: self.settings.model.clone(),
                 response_id: None,
                 usage: usage.clone(),
                 stop_reason,
                 error_message,
-                timestamp: (self.clock)(),
+                timestamp: (self.sink.clock)(),
             };
-            new_messages.push(Message::Assistant(assistant));
-        }
-        new_messages
-            .extend(active.results.into_iter().map(Message::ToolResult));
-        self.own += &usage;
-        let entries: Vec<Entry> =
-            new_messages.iter().cloned().map(Entry::Message).collect();
-        self.persist_entries(entries, &usage, 1).await?;
-        self.transcript.extend(new_messages);
-        self.emit(RunEvent::TurnEnd {
-            run: self.run.clone(),
-            turn: active.turn,
-            usage,
-        })
-        .await;
+            Some(ClosedTurn::close(assistant, active.results).map_err(
+                |error| StoreError::CorruptHistory(error.to_string()),
+            )?)
+        } else {
+            None
+        };
+        self.sink
+            .commit_turn(&mut self.state, closed, &usage, &[])
+            .await?;
+        self.sink.end_turn(&self.state, usage).await;
         Ok(())
     }
 
     /// Drains one queued steering message from the user, if any, persisting
     /// it to the store and emitting [`RunEvent::Steered`].
     pub async fn next_steer(&mut self) -> Result<Option<Prompt>, StoreError> {
-        let Ok(prompt) = self.steering.try_recv() else {
+        if self.active.is_some() {
+            return Ok(None);
+        }
+        let Ok(prompt) = self.sink.steering.try_recv() else {
             return Ok(None);
         };
         let content =
             Prompt::content(vec![prompt.text.clone()], prompt.images.clone());
-        let message = Message::User(UserMessage {
+        let user = UserMessage {
             content,
-            timestamp: (self.clock)(),
-        });
-        self.persist_entries(
-            vec![Entry::Message(message.clone())],
-            &Usage::default(),
-            0,
-        )
-        .await?;
-        self.transcript.push(message);
-        self.emit(RunEvent::Steered {
-            run: self.run.clone(),
-            text: prompt.text.clone(),
-            request: prompt.request.clone(),
-        })
-        .await;
+            timestamp: (self.sink.clock)(),
+        };
+        self.sink
+            .steer(
+                &mut self.state.history,
+                user,
+                prompt.text.clone(),
+                prompt.request.clone(),
+                &[],
+            )
+            .await?;
         Ok(Some(prompt))
     }
 
@@ -516,45 +475,12 @@ impl ExternalRunSession {
     pub async fn check_before_stop(
         &mut self,
     ) -> Result<Option<String>, StoreError> {
-        let last_assistant = self
-            .transcript
-            .iter()
-            .rev()
-            .find_map(|msg| match msg {
-                Message::Assistant(a) => Some(a.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| AssistantMessage {
-                content: Vec::new(),
-                model: self.model.clone(),
-                response_id: None,
-                usage: Usage::default(),
-                stop_reason: MessageStop::Stop,
-                error_message: None,
-                timestamp: (self.clock)(),
-            });
-        let Some((by, text)) = self.sink().before_stop(&last_assistant).await
-        else {
+        if self.active.is_some() {
             return Ok(None);
-        };
-        let message = Message::User(UserMessage {
-            content: UserContent::Text(text.clone()),
-            timestamp: (self.clock)(),
-        });
-        self.persist_entries(
-            vec![Entry::Message(message.clone())],
-            &Usage::default(),
-            0,
-        )
-        .await?;
-        self.transcript.push(message);
-        self.emit(RunEvent::Continued {
-            run: self.run.clone(),
-            plugin: by,
-            message: text.clone(),
-        })
-        .await;
-        Ok(Some(text))
+        }
+        self.sink
+            .continue_after_reply(&mut self.state.history)
+            .await
     }
 
     /// Finishes the run: flushes any active turn, records the ending in the
@@ -564,66 +490,10 @@ impl ExternalRunSession {
         mut self,
         stop: StopReason,
     ) -> Result<RunResult, StoreError> {
-        if !self.begun {
-            self.begin().await?;
-        }
         if self.active.is_some() {
-            let (msg_stop, msg_err) = match &stop {
-                StopReason::Cancelled => (MessageStop::Aborted, None),
-                StopReason::Error(err) => {
-                    (MessageStop::Error, Some(err.clone()))
-                }
-                _ => (MessageStop::Stop, None),
-            };
-            self.end_turn(Usage::default(), msg_stop, msg_err).await?;
+            self.end_turn(Usage::default(), &stop).await?;
         }
-        let record = self.record;
-        let transcript = self.transcript;
-        let own = self.own;
-        let request = self.settings;
-        let mut sink = RunSink {
-            run: &self.run,
-            plugins: &mut self.plugins,
-            store: &self.store,
-            events: &mut self.events,
-            reports: &self.reports,
-            charged: &self.charged,
-            idle: false,
-        };
-        sink.finish_run(record, &transcript, stop, &own, request)
-            .await
-    }
-
-    fn sink(&mut self) -> RunSink<'_> {
-        RunSink {
-            run: &self.run,
-            plugins: &mut self.plugins,
-            store: &self.store,
-            events: &mut self.events,
-            reports: &self.reports,
-            charged: &self.charged,
-            idle: false,
-        }
-    }
-
-    async fn persist_entries(
-        &mut self,
-        entries: Vec<Entry>,
-        usage: &Usage,
-        turns: u32,
-    ) -> Result<(), StoreError> {
-        if entries.is_empty()
-            && turns == 0
-            && *usage == Usage::default()
-            && !self.charged.lock().expect("not poisoned").has_unsaved()
-        {
-            return Ok(());
-        }
-        self.sink().persist_entries(entries, usage, turns).await
-    }
-
-    async fn emit(&mut self, event: RunEvent) {
-        self.sink().emit(event).await;
+        self.sink.finish_run(self.state, stop, self.settings).await
     }
 }
 
@@ -659,6 +529,7 @@ mod tests {
         message::UsageCost,
         responses::request::Settings,
     };
+    use heiko_store::{Message, Store};
     use heiko_store_sqlite::SqliteStore;
     use serde_json::json;
 
@@ -703,7 +574,6 @@ mod tests {
             &self,
             mut session: ExternalRunSession,
         ) -> Result<RunResult, StoreError> {
-            session.begin().await?;
             let prior = session.load_plugin_records("fake-cli").await?;
             let was_resumed = !prior.is_empty();
             session
@@ -722,12 +592,7 @@ mod tests {
                 return session.finish(StopReason::Cancelled).await;
             }
             session
-                .tool_end(
-                    "call-1",
-                    "Read",
-                    ToolOutput::text("hello world"),
-                    false,
-                )
+                .tool_end("call-1", ToolOutput::text("hello world"), false)
                 .await;
             let reply = if was_resumed {
                 "resumed: hello world"
@@ -745,7 +610,7 @@ mod tests {
                 },
                 ..Usage::default()
             };
-            session.end_turn(usage, MessageStop::Stop, None).await?;
+            session.end_turn(usage, &StopReason::Stop).await?;
             session.finish(StopReason::Stop).await
         }
     }
@@ -831,5 +696,174 @@ mod tests {
         let outcome = run.outcome().await.expect("cancelled run finishes");
         assert_eq!(outcome.stop, StopReason::Cancelled);
         assert!(saw_tool_end_error.into_inner());
+        let id = &outcome.run;
+        let view = store.transcript(&id.0).await.unwrap();
+        let aborted = view.exchanges().next_back().unwrap();
+        assert_eq!(aborted.kind(), heiko_store::ExchangeKind::Interrupted);
+        let pair = aborted.calls().next().unwrap();
+        assert_eq!(pair.call.id, "call-1");
+        assert!(pair.result.is_error);
+        assert_eq!(pair.result.tool_call_id, pair.call.id);
+        let keep = (0..view.len())
+            .map(heiko_store::Slot::Keep)
+            .collect::<Vec<_>>();
+        assert_eq!(&view.projected(&keep).unwrap()[..], &view[..]);
+
+        // The session retains the audit trail on native resume. Both
+        // providers omit the interrupted exchange, including its result.
+        let llm = heiko_testing::scripted::ScriptedModel::new()
+            .turn(|t| t.tool_call("missing", json!({})))
+            .turn(|t| t.text("done"));
+        Agent::new(llm.clone())
+            .resume(id)
+            .run("again", &store)
+            .await
+            .unwrap();
+        let requests = llm.requests();
+        for (request, wanted) in requests.iter().zip([2, 4]) {
+            let messages = &request.transcript;
+            assert_eq!(messages.len(), wanted + 2);
+            assert!(
+                matches!(&messages[1], Message::Assistant(a) if a.interrupted())
+            );
+            assert!(
+                matches!(&messages[2], Message::ToolResult(r) if r.is_error)
+            );
+            let expected: Vec<_> = messages[..1]
+                .iter()
+                .chain(&messages[3..])
+                .cloned()
+                .collect();
+            let openai = heiko_ai::responses::input::to_input;
+            let google = |rows: &[Message]| {
+                heiko_ai::google::build_request_body(&Settings::default(), rows)
+            };
+            assert_eq!(openai(messages), openai(&expected));
+            assert_eq!(google(messages), google(&expected));
+            assert_eq!(openai(messages).len(), wanted);
+            assert_eq!(
+                google(messages)["input"].as_array().unwrap().len(),
+                wanted
+            );
+        }
+        assert_eq!(requests.len(), 2);
+        let after = store.transcript(&id.0).await.unwrap();
+        assert_eq!(after[..view.len()], view[..]);
+        assert_eq!(after.exchanges().count(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_parallel_cli_batch_closes_only_after_the_last_result() {
+        struct Parallel {
+            cancel: bool,
+        }
+        #[async_trait]
+        impl ExternalAgent for Parallel {
+            async fn run(
+                &self,
+                mut session: ExternalRunSession,
+            ) -> Result<RunResult, StoreError> {
+                for id in ["a", "b", "a"] {
+                    session.tool_start(id, "Read", json!({"path":id})).await;
+                }
+                for id in ["unknown", "b", "b"] {
+                    session
+                        .tool_result(id, ToolOutput::text(id), false)
+                        .await?;
+                }
+                assert!(session.has_active_turn());
+                if self.cancel {
+                    return session.finish(StopReason::Cancelled).await;
+                }
+                session
+                    .tool_result("a", ToolOutput::text("a"), false)
+                    .await?;
+                assert!(!session.has_active_turn());
+                session
+                    .tool_result("a", ToolOutput::text("late"), false)
+                    .await?;
+                let usage = Usage {
+                    input: 42,
+                    output: 7,
+                    ..Usage::default()
+                };
+                session.end_turn(usage, &StopReason::Stop).await?;
+                session.finish(StopReason::Stop).await
+            }
+        }
+        for cancel in [false, true] {
+            let store = heiko_store_sqlite::memory().await.unwrap();
+            let agent = Agent::new(PanickingLlm)
+                .model("fake-cli/parallel")
+                .with_external_resolver(Arc::new(StaticResolver {
+                    prefix: "fake-cli/",
+                    backend: Arc::new(Parallel { cancel }),
+                }));
+            let mut run = agent.start("files", &store);
+            let events = run.events().collect::<Vec<_>>().await;
+            let outcome = run.outcome().await.unwrap();
+            let run = store.run(&outcome.run.0).await.unwrap().unwrap();
+            assert_eq!(run.turns, 1);
+            assert_eq!(
+                (run.input_tokens, run.output_tokens),
+                if cancel { (0, 0) } else { (42, 7) }
+            );
+            assert_eq!(outcome.usage.input as i64, run.input_tokens);
+            assert_eq!(outcome.usage.output as i64, run.output_tokens);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, RunEvent::TurnEnd { .. }))
+                    .count(),
+                1
+            );
+            let view = store.transcript(&outcome.run.0).await.unwrap();
+            assert_eq!(view.exchanges().count(), 2);
+            let turn = view.exchanges().next_back().unwrap();
+            assert_eq!(
+                turn.kind(),
+                if cancel {
+                    heiko_store::ExchangeKind::Interrupted
+                } else {
+                    heiko_store::ExchangeKind::Tools
+                }
+            );
+            let completed = turn
+                .calls()
+                .map(|pair| {
+                    assert_eq!(pair.call.id, pair.result.tool_call_id);
+                    assert_eq!(
+                        pair.result.content,
+                        ToolOutput::text(if cancel && pair.call.id == "a" {
+                            CANCELLED
+                        } else {
+                            &pair.call.id
+                        })
+                        .content
+                    );
+                    assert_eq!(
+                        pair.result.is_error,
+                        cancel && pair.call.id == "a"
+                    );
+                    pair.call.id.as_str()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(completed, ["a", "b"]);
+            let ends = events
+                .iter()
+                .filter_map(|event| match event {
+                    RunEvent::ToolEnd { call_id, .. } => Some(call_id.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ends, ["b", "a"]);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, RunEvent::ToolStart { .. }))
+                    .count(),
+                2
+            );
+        }
     }
 }

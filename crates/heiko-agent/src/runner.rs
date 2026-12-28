@@ -29,7 +29,6 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc,
-        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -44,8 +43,6 @@ use heiko_ai::{
         Message,
         StopReason as MessageStop,
         Timestamp,
-        ToolCall as MessageToolCall,
-        ToolResultMessage,
         Usage,
         UserContent,
         UserMessage,
@@ -53,7 +50,16 @@ use heiko_ai::{
     model,
     retry::{AttemptBudget, RetryPolicy},
 };
-use heiko_store::{ContextEdit, Entry, Slot, Store, StoreError, TurnUsage};
+use heiko_store::{
+    ClosedTurn,
+    ContextEdit,
+    Entry,
+    PendingTools,
+    Slot,
+    StoreError,
+    ToolOutcome,
+    TurnUsage,
+};
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -74,7 +80,6 @@ use crate::{
     limits::Limits,
     plugin::{
         AskError,
-        Charged,
         ContextView,
         Conversation,
         Decision,
@@ -86,7 +91,6 @@ use crate::{
         ToolResultView,
         Trigger,
     },
-    record::RunRecord,
     tool::{
         AgentTool,
         Catalog,
@@ -94,7 +98,6 @@ use crate::{
         ExecutionMode,
         NestedRequest,
         Nesting,
-        RunId,
         ToolCtx,
         ToolError,
         ToolOutput,
@@ -115,7 +118,7 @@ mod seams;
 pub(crate) mod sink;
 mod toolbox;
 
-use self::sink::RunSink;
+use self::sink::{RunSink, Session, Start};
 pub(crate) use self::toolbox::{LoopTool, Toolbox};
 
 /// The text of a tool call's result when the response was cut off by the
@@ -148,36 +151,12 @@ pub(crate) struct ActivePlugin {
 
 /// Everything one run needs.
 pub(crate) struct Runner {
-    pub run: RunId,
-    pub agent: Arc<str>,
+    pub sink: RunSink,
     pub tools: Arc<Toolbox>,
-    /// In registration order.
-    pub plugins: Vec<ActivePlugin>,
     pub limits: Limits,
     pub session: Box<dyn LlmSession>,
-    pub store: Store,
-    /// The run's record, closed by the final step.
-    pub record: RunRecord,
-    pub events: Option<mpsc::Sender<RunEvent>>,
-    pub steering: mpsc::UnboundedReceiver<crate::agent::Prompt>,
-    pub cancel: CancellationToken,
-    pub clock: Clock,
-    /// Plugin records stored in the same write as the input
-    /// ([`crate::plugin::RunPlan::record_with_input`]).
-    pub with_input: Vec<Entry>,
-    /// What plugins reported, to emit before the next event.
-    pub reports: crate::plugin::Reports,
-    /// What plugins charged to the run.
-    pub charged: Arc<Mutex<Charged>>,
     pub retry: RetryPolicy,
-    /// Warm the session up before the first turn.
     pub warmup: bool,
-    /// An idle compaction's: the run is at rest, and its writes are
-    /// refused once the run goes on.
-    pub idle: bool,
-    /// Turns the run took before this start: a resumed run keeps
-    /// counting. Limits apply to the turns of this start alone.
-    pub turns_before: u32,
     /// Context window supplied by the provider for the run's model, when
     /// known; falls back to `heiko_ai::model::find` when `None`.
     pub context_window: Option<u64>,
@@ -209,23 +188,19 @@ pub struct RunningSession {
     runner: Box<Runner>,
     started: Instant,
     started_at: Timestamp,
-    own: Usage,
-    transcript: History,
-    /// The turns of this start, for limits: a resumed run gets a fresh
-    /// budget.
-    taken: u32,
+    state: Session,
     continuations: u32,
 }
 
 impl RunningSession {
     /// The last turn taken, counting the turns before this start.
     pub fn turn(&self) -> u32 {
-        self.runner.turns_before + self.taken
+        self.state.turn()
     }
 
     /// The working transcript as the last step left it.
-    pub fn transcript(&self) -> &[Message] {
-        &self.transcript
+    pub fn transcript(&self) -> &heiko_store::Transcript {
+        &self.state.history
     }
 }
 
@@ -234,8 +209,7 @@ impl Runner {
     /// transcript can then be shortened before the first model turn.
     async fn begin(
         mut self,
-        input: UserContent,
-        mut transcript: History,
+        mut start: Start,
     ) -> Result<RunningSession, StoreError> {
         let started = Instant::now();
         let mut own = Usage::default();
@@ -245,10 +219,11 @@ impl Runner {
         {
             // A failed warm-up costs only its request: the first turn
             // then goes in full.
-            let warm_up = self.session.warm_up_with((self.clock)(), &budget);
+            let warm_up =
+                self.session.warm_up_with((self.sink.clock)(), &budget);
             tokio::select! {
                 biased;
-                _ = self.cancel.cancelled() => {}
+                _ = self.sink.cancel.cancelled() => {}
                 _ = respond::expire(budget.deadline()) => {}
                 result = warm_up => {
                     if let Ok(usage) = result {
@@ -257,39 +232,31 @@ impl Runner {
                 }
             }
         }
-        let started_at = (self.clock)();
+        let started_at = (self.sink.clock)();
         let (input, symbolic_handles) = match &self.symbolic_io {
             Some(config) => {
                 crate::symbolic_io::externalize_user_content_skipping(
                     config,
-                    input,
+                    start.input,
                     self.context_blocks,
-                    &self.cancel,
+                    &self.sink.cancel,
                 )
                 .await
             }
-            None => (input, Vec::new()),
+            None => (start.input, Vec::new()),
         };
-        let first = Message::User(UserMessage {
-            content: input,
-            timestamp: started_at,
-        });
-        let mut entries = vec![Entry::Message(first.clone())];
-        entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
-        entries.extend(std::mem::take(&mut self.with_input));
-        let (record, agent) = (self.record.clone(), self.agent.clone());
-        self.sink().begin(record, agent, entries, &own).await?;
-        let inherited = !transcript.is_empty();
-        transcript.push(first);
+        start.input = input;
+        let inherited = !start.history.is_empty();
+        let mut state = self
+            .sink
+            .begin(start, started_at, own, &symbolic_handles)
+            .await?;
         if inherited {
             // A transcript from another run, or another model, may not
             // fit this one's window. Failures were reported as events.
+            let first_turn = state.turn() + 1;
             let _ = self
-                .rewrite_context(
-                    &mut transcript,
-                    Trigger::Start,
-                    self.turns_before + 1,
-                )
+                .rewrite_context(&mut state.history, Trigger::Start, first_turn)
                 .await?;
         }
 
@@ -297,9 +264,7 @@ impl Runner {
             runner: Box::new(self),
             started,
             started_at,
-            own,
-            transcript,
-            taken: 0,
+            state,
             continuations: 0,
         })
     }
@@ -312,36 +277,27 @@ impl RunningSession {
         let Some(stop) = self.perform_turn().await? else {
             return Ok(driver::Step::Continue(self));
         };
-        let runner = &mut self.runner;
-        runner.mirror_context(&self.transcript).await;
-        let request = runner.session.settings().clone();
-        let record = runner.record.clone();
-        let result = runner
-            .sink()
-            .finish_run(record, &self.transcript, stop, &self.own, request)
+        self.runner.mirror_context(&self.state.history).await;
+        let request = self.runner.session.settings().clone();
+        let result = self
+            .runner
+            .sink
+            .finish_run(self.state, stop, request)
             .await?;
         Ok(driver::Step::Finished(result))
     }
 
     async fn perform_turn(&mut self) -> Result<Option<StopReason>, StoreError> {
-        self.taken += 1;
-        let (started, started_at, turn, taken) =
-            (self.started, self.started_at, self.turn(), self.taken);
+        let (started, started_at) = (self.started, self.started_at);
         let Self {
             runner,
-            own,
-            transcript,
+            state,
             continuations,
             ..
         } = self;
-        runner
-            .emit(RunEvent::TurnStart {
-                run: runner.run.clone(),
-                turn,
-            })
-            .await;
-
-        runner.choose_effort(transcript, turn).await;
+        let turn = runner.sink.start_turn(state).await;
+        let transcript = &mut state.history;
+        runner.choose_effort(transcript.buffer(), turn).await;
         let mut paid = Usage::default();
         let mut rolled_back = false;
         let mut rewritten = false;
@@ -353,7 +309,7 @@ impl RunningSession {
                 end,
                 spent,
                 steer,
-            } = runner.respond(transcript, turn, started).await;
+            } = runner.respond(transcript.buffer(), turn, started).await;
             paid += &spent;
             paid += &message.usage;
             // Each repair changes the input. Pay for the previous response
@@ -392,65 +348,70 @@ impl RunningSession {
                 .deadline(started)
                 .is_some_and(|at| at <= Instant::now())
                 && message.tool_calls().next().is_some()
-                && !runner.cancel.is_cancelled());
+                && !runner.sink.cancel.is_cancelled());
         if timed_out {
             message.stop_reason = MessageStop::Aborted;
             message.error_message = Some(respond::TIMED_OUT.to_owned());
         }
         transcript.checkpoint();
-        *own += &paid;
-        let failed = matches!(
-            message.stop_reason,
-            MessageStop::Error | MessageStop::Aborted
-        );
-        let calls: Vec<MessageToolCall> =
-            message.tool_calls().cloned().collect();
-        let (results, symbolic_handles) = if failed || calls.is_empty() {
-            (Vec::new(), Vec::new())
-        } else if message.stop_reason == MessageStop::Length {
-            (runner.fail_truncated(&calls).await, Vec::new())
+        let (mut closed, symbolic_handles) =
+            match heiko_store::Turn::from_response(message) {
+                heiko_store::Turn::Closed(turn) => (turn, Vec::new()),
+                heiko_store::Turn::Tools(batch) => {
+                    let (outcomes, handles) =
+                        if batch.answer().stop_reason == MessageStop::Length {
+                            (runner.fail_truncated(&batch).await, Vec::new())
+                        } else {
+                            if let Some(mirror) = &runner.context_mirror {
+                                mirror.begin_batch(batch.count());
+                            }
+                            runner.execute(&batch, transcript).await
+                        };
+                    let closed = batch.close(outcomes).map_err(|error| {
+                        StoreError::CorruptHistory(error.to_string())
+                    })?;
+                    (closed, handles)
+                }
+            };
+        let kind = closed.exchange().kind();
+        let answer = closed.answer();
+        let failure = answer.interrupted().then(|| {
+            StopReason::from_message(
+                answer.stop_reason,
+                answer.error_message.as_deref(),
+            )
+        });
+        let usage = answer.usage.clone();
+        let closed = if preempted.is_some() && answer.content.is_empty() {
+            None
         } else {
-            if let Some(mirror) = &runner.context_mirror {
-                mirror.begin_batch(calls.len());
+            if preempted.is_none() && kind == heiko_store::ExchangeKind::Tools {
+                let mut projected_usage = state.own.clone();
+                projected_usage += &paid;
+                runner.attach_meter(
+                    transcript.buffer(),
+                    &mut closed,
+                    turn,
+                    &projected_usage,
+                    (runner.sink.clock)().saturating_sub(started_at),
+                    prefix_invalidated,
+                );
             }
-            runner.execute(&calls, transcript, &message).await
+            Some(closed)
         };
-
-        // A response cut short before anything in it finished leaves
-        // nothing to keep.
-        let mut new = Vec::new();
-        if preempted.is_none() || !message.content.is_empty() {
-            new.push(Message::Assistant(message.clone()));
-        }
-        new.extend(results.into_iter().map(Message::ToolResult));
-        if !failed && preempted.is_none() {
-            let elapsed_ms = (runner.clock)().saturating_sub(started_at);
-            runner.attach_meter(
-                transcript,
-                &mut new,
-                turn,
-                &message.usage,
-                own,
-                elapsed_ms,
-                prefix_invalidated,
-            );
-        }
-        if symbolic_handles.is_empty() {
-            runner.persist_turn(&new, &paid).await?;
-        } else {
-            let mut entries: Vec<Entry> =
-                new.iter().cloned().map(Entry::Message).collect();
-            entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
-            runner.persist_entries(entries, &paid, 1).await?;
-        }
-        transcript.extend(new);
+        runner
+            .sink
+            .commit_turn(state, closed, &paid, &symbolic_handles)
+            .await?;
+        let transcript = &mut state.history;
         if let Some(edit) = runner
             .context_mirror
             .as_ref()
             .and_then(|mirror| mirror.end_batch(transcript.len()))
-            && !runner.cancel.is_cancelled()
+            && !runner.sink.cancel.is_cancelled()
         {
             let tokens = estimate_context_tokens(transcript);
+            let edit = seams::PreparedRewrite::internal(transcript, edit)?;
             runner
                 .apply_rewrite(
                     transcript,
@@ -464,93 +425,70 @@ impl RunningSession {
 
         let verdict = if timed_out {
             Some(StopReason::Limit(LimitKind::Time))
-        } else if failed {
-            Some(StopReason::from_message(
-                message.stop_reason,
-                message.error_message.as_deref(),
-            ))
-        } else if runner.cancel.is_cancelled() {
+        } else if failure.is_some() {
+            failure
+        } else if runner.sink.cancel.is_cancelled() {
             Some(StopReason::Cancelled)
         } else {
             runner
                 .limits
-                .reached(taken, &runner.total(own), started.elapsed())
+                .reached(
+                    state.taken,
+                    &runner.sink.total_usage(&state.own),
+                    started.elapsed(),
+                )
                 .map(StopReason::Limit)
         };
-        runner
-            .emit(RunEvent::TurnEnd {
-                run: runner.run.clone(),
-                turn,
-                usage: message.usage.clone(),
-            })
-            .await;
+        runner.sink.end_turn(state, usage).await;
+        let transcript = &mut state.history;
         if let Some(stop) = verdict {
             return Ok(Some(stop));
         }
 
         // One steering message per drain, after the tool batch: the
         // one that cut the response short first.
-        let steered = preempted.or_else(|| runner.steering.try_recv().ok());
+        let steered =
+            preempted.or_else(|| runner.sink.steering.try_recv().ok());
         // Read once stored: a steer the run could not store stays
         // unread, for the host to hand on.
-        if let Some(prompt) = steered.clone() {
-            let text = prompt.text.clone();
-            let request = prompt.request.clone();
-            let mut message = runner.said(prompt);
-            let mut entries = Vec::new();
-            if let (Some(config), Message::User(user)) =
-                (&runner.symbolic_io, &mut message)
-            {
-                let original = std::mem::replace(
-                    &mut user.content,
-                    UserContent::Text(String::new()),
-                );
-                let (content, handles) =
+        if let Some(prompt) = steered {
+            let content = crate::agent::Prompt::content(
+                vec![prompt.text.clone()],
+                prompt.images,
+            );
+            let timestamp = (runner.sink.clock)();
+            let (content, handles) = match &runner.symbolic_io {
+                Some(config) => {
                     crate::symbolic_io::externalize_user_content(
                         config,
-                        original,
-                        &runner.cancel,
+                        content,
+                        &runner.sink.cancel,
                     )
-                    .await;
-                user.content = content;
-                entries.push(Entry::Message(message.clone()));
-                entries.extend(handles.iter().map(symbolic_handle_entry));
-            } else {
-                entries.push(Entry::Message(message.clone()));
-            }
-            runner
-                .persist_entries(entries, &Usage::default(), 0)
-                .await?;
-            runner
-                .emit(RunEvent::Steered {
-                    run: runner.run.clone(),
-                    text,
-                    request,
-                })
-                .await;
-            transcript.push(message);
-        }
-        if calls.is_empty() && steered.is_none() {
-            if *continuations >= runner.limits.max_continuations {
-                return Ok(Some(StopReason::Stop));
-            }
-            let Some((plugin, text)) = runner.before_stop(&message).await
-            else {
-                return Ok(Some(StopReason::Stop));
+                    .await
+                }
+                None => (content, Vec::new()),
             };
-            *continuations += 1;
-            let message = runner.user(text.clone());
             runner
-                .persist(std::slice::from_ref(&message), &Usage::default())
+                .sink
+                .steer(
+                    transcript,
+                    UserMessage { content, timestamp },
+                    prompt.text,
+                    prompt.request,
+                    &handles,
+                )
                 .await?;
-            runner
-                .emit(RunEvent::Continued {
-                    run: runner.run.clone(),
-                    plugin,
-                    message: text,
-                })
-                .await;
-            transcript.extend(vec![message]);
+        } else if kind == heiko_store::ExchangeKind::Reply {
+            if *continuations >= runner.limits.max_continuations
+                || runner
+                    .sink
+                    .continue_after_reply(transcript)
+                    .await?
+                    .is_none()
+            {
+                return Ok(Some(StopReason::Stop));
+            }
+            *continuations += 1;
         }
         // Failures were reported as events; the run goes on with the
         // transcript as it is.
@@ -568,22 +506,19 @@ impl Runner {
     async fn compact_idle(
         mut self,
         mut transcript: History,
+        turn: u32,
     ) -> Result<Option<Compacted>, StoreError> {
         if transcript.is_empty() {
             return Ok(None);
         }
         let rewritten = self
-            .rewrite_context(&mut transcript, Trigger::Idle, self.turns_before)
+            .rewrite_context(&mut transcript, Trigger::Idle, turn)
             .await?;
         // What plugins charged for a rewrite that did not come still
         // counts, and is said.
-        self.save_charged().await?;
-        self.flush().await;
+        self.sink.save_charged().await?;
+        self.sink.flush().await;
         Ok(rewritten.ok())
-    }
-
-    fn total(&self, own: &Usage) -> Usage {
-        self.charged.lock().expect("not poisoned").including(own)
     }
 
     async fn emit_update(
@@ -592,13 +527,14 @@ impl Runner {
         partial: ToolOutput,
         parent: Option<Arc<str>>,
     ) {
-        self.emit(RunEvent::ToolUpdate {
-            run: self.run.clone(),
-            call_id: call_id.to_string(),
-            partial: Arc::new(partial),
-            parent: parent.map(|parent| parent.to_string()),
-        })
-        .await;
+        self.sink
+            .emit(RunEvent::ToolUpdate {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_string(),
+                partial: Arc::new(partial),
+                parent: parent.map(|parent| parent.to_string()),
+            })
+            .await;
     }
 
     async fn emit_start(
@@ -608,14 +544,15 @@ impl Runner {
         args: Value,
         parent: Option<String>,
     ) {
-        self.emit(RunEvent::ToolStart {
-            run: self.run.clone(),
-            call_id: call_id.to_owned(),
-            tool: tool.into(),
-            args,
-            parent,
-        })
-        .await;
+        self.sink
+            .emit(RunEvent::ToolStart {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_owned(),
+                tool: tool.into(),
+                args,
+                parent,
+            })
+            .await;
     }
 
     async fn emit_end(
@@ -625,96 +562,46 @@ impl Runner {
         is_error: bool,
         parent: Option<String>,
     ) {
-        self.emit(RunEvent::ToolEnd {
-            run: self.run.clone(),
-            call_id: call_id.to_owned(),
-            output: Arc::new(output.clone()),
-            is_error,
-            parent,
-        })
-        .await;
+        self.sink
+            .emit(RunEvent::ToolEnd {
+                run: self.sink.run.clone(),
+                call_id: call_id.to_owned(),
+                output: Arc::new(output.clone()),
+                is_error,
+                parent,
+            })
+            .await;
     }
 
-    fn sink(&mut self) -> RunSink<'_> {
-        RunSink {
-            run: &self.run,
-            plugins: &mut self.plugins,
-            store: &self.store,
-            events: &mut self.events,
-            reports: &self.reports,
-            charged: &self.charged,
-            idle: self.idle,
-        }
-    }
-
-    async fn emit(&mut self, event: RunEvent) {
-        self.sink().emit(event).await;
-    }
-
-    async fn flush(&mut self) {
-        self.sink().flush().await;
-    }
-
-    fn user(&self, text: String) -> Message {
-        Message::User(UserMessage {
-            content: UserContent::Text(text),
-            timestamp: (self.clock)(),
-        })
-    }
-
-    /// What the person said while the run went on, its images after its
-    /// text.
-    fn said(&self, prompt: crate::agent::Prompt) -> Message {
-        Message::User(UserMessage {
-            content: crate::agent::Prompt::content(
-                vec![prompt.text],
-                prompt.images,
-            ),
-            timestamp: (self.clock)(),
-        })
-    }
-
-    fn result_message(
-        &self,
-        call: &MessageToolCall,
-        output: ToolOutput,
-        is_error: bool,
-    ) -> ToolResultMessage {
-        ToolResultMessage {
-            tool_call_id: call.id.clone(),
-            tool_name: call.name.clone(),
+    fn outcome(&self, output: ToolOutput, is_error: bool) -> ToolOutcome {
+        ToolOutcome {
             content: output.content,
             details: output.details,
-            meter: None,
             is_error,
-            timestamp: (self.clock)(),
+            timestamp: (self.sink.clock)(),
         }
     }
 
     /// Attaches a 1-line resource meter onto the last tool result of `new`,
     /// keeping `content` pure for UI cards while exposing turn, context fill,
     /// cache hit rate, cost, and elapsed time to the model.
-    #[allow(clippy::too_many_arguments)]
     fn attach_meter(
         &self,
         transcript: &[Message],
-        new: &mut [Message],
+        new: &mut ClosedTurn,
         turn: u32,
-        turn_usage: &Usage,
         own: &Usage,
         elapsed_ms: u64,
         prefix_invalidated: Option<u64>,
     ) {
-        if !matches!(new.last(), Some(Message::ToolResult(_))) {
-            return;
-        }
-        let ctx_tokens = estimate_turn_context_tokens(transcript, new);
+        let ctx_tokens =
+            estimate_turn_context_tokens(transcript, new.exchange().messages());
         let window = self.context_window.or_else(|| {
             model::find(&self.session.settings().model)
                 .map(|model| model.context_window)
         });
-        let cached_pct = turn_usage.cache_read_percent();
-        let cost_usd = self.total(own).cost.total;
+        let cached_pct = new.answer().usage.cache_read_percent();
+        let cost_usd = self.sink.total_usage(own).cost.total;
         let meter = format_meter(
             turn,
             ctx_tokens,
@@ -725,49 +612,7 @@ impl Runner {
             elapsed_ms,
             self.context_mirror.is_some(),
         );
-        if let Some(Message::ToolResult(last)) = new.last_mut() {
-            last.meter = Some(meter);
-        }
-    }
-
-    /// Stores messages and the usage they cost in one write, with what
-    /// plugins charged since the last write.
-    async fn persist(
-        &mut self,
-        messages: &[Message],
-        usage: &Usage,
-    ) -> Result<(), StoreError> {
-        self.persist_entries(
-            messages.iter().cloned().map(Entry::Message).collect(),
-            usage,
-            0,
-        )
-        .await
-    }
-
-    /// Stores a turn's reply and tool results, counting the turn.
-    async fn persist_turn(
-        &mut self,
-        messages: &[Message],
-        usage: &Usage,
-    ) -> Result<(), StoreError> {
-        self.persist_entries(
-            messages.iter().cloned().map(Entry::Message).collect(),
-            usage,
-            1,
-        )
-        .await
-    }
-
-    /// Stores entries and the usage they cost in one write, with what
-    /// plugins charged since the last write.
-    async fn persist_entries(
-        &mut self,
-        entries: Vec<Entry>,
-        usage: &Usage,
-        turns: u32,
-    ) -> Result<(), StoreError> {
-        self.sink().persist_entries(entries, usage, turns).await
+        new.set_meter(meter);
     }
 }
 
@@ -895,7 +740,11 @@ pub(crate) fn last_text(transcript: &[Message]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ai::message::AssistantBlock;
+    use heiko_ai::message::{
+        AssistantBlock,
+        ToolCall as MessageToolCall,
+        ToolResultMessage,
+    };
 
     use super::{
         toolbox::{model_only, not_found},

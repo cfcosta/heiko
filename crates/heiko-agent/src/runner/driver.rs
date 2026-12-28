@@ -7,18 +7,17 @@
 //! ([`crate::agent::Agent::with_loop`]).
 
 use async_trait::async_trait;
-use heiko_ai::message::UserContent;
 use heiko_store::StoreError;
 
 pub use super::RunningSession;
-use super::{History, RunResult, Runner};
+use super::{History, RunResult, Runner, sink::Start};
 use crate::agent::Compacted;
 
-/// A run ready to accept its initial input. A loop takes ownership once.
-pub struct LoopRun(pub(crate) Runner, pub(crate) History);
+/// A run with its prepared initial input. A loop takes ownership once.
+pub struct LoopRun(pub(crate) Runner, pub(crate) Start);
 
 /// An idle run has no input, model turn or completion to drive.
-pub struct IdleRun(pub(crate) Runner, pub(crate) History);
+pub struct IdleRun(pub(crate) Runner, pub(crate) History, pub(crate) u32);
 
 /// A turn either yields the same session for the next turn or commits its
 /// terminal result. Only the first case can be advanced again.
@@ -30,18 +29,15 @@ pub enum Step {
 
 impl LoopRun {
     /// Commit the initial input and offer inherited history for a rewrite.
-    pub async fn begin(
-        self,
-        input: UserContent,
-    ) -> Result<RunningSession, StoreError> {
-        self.0.begin(input, self.1).await
+    pub async fn begin(self) -> Result<RunningSession, StoreError> {
+        self.0.begin(self.1).await
     }
 }
 
 impl IdleRun {
     /// Offers the idle run's transcript for a rewrite, and stops.
     pub async fn compact_idle(self) -> Result<Option<Compacted>, StoreError> {
-        self.0.compact_idle(self.1).await
+        self.0.compact_idle(self.1, self.2).await
     }
 }
 
@@ -51,12 +47,8 @@ impl IdleRun {
 /// checks a filler against them.
 #[async_trait]
 pub trait Loop: Send + Sync {
-    /// Drives `run` from `input` to its end.
-    async fn run(
-        &self,
-        run: LoopRun,
-        input: UserContent,
-    ) -> Result<RunResult, StoreError>;
+    /// Drives `run` from its initial input to completion.
+    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError>;
 
     /// Offers an idle run's transcript for a rewrite, and stops.
     async fn compact_idle(
@@ -71,12 +63,8 @@ pub struct Kernel;
 
 #[async_trait]
 impl Loop for Kernel {
-    async fn run(
-        &self,
-        run: LoopRun,
-        input: UserContent,
-    ) -> Result<RunResult, StoreError> {
-        let mut session = run.begin(input).await?;
+    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+        let mut session = run.begin().await?;
         loop {
             match session.advance().await? {
                 Step::Continue(next) => session = next,
