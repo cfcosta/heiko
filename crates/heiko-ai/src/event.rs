@@ -86,6 +86,31 @@ pub enum AssistantEvent {
     },
 }
 
+impl AssistantEvent {
+    /// Materialize a failure only once the route has been decided.
+    pub(crate) fn failure(
+        model: String,
+        timestamp: Timestamp,
+        class: Class,
+        message: String,
+        usage: Usage,
+    ) -> [Self; 2] {
+        [
+            Self::Start {
+                model,
+                timestamp,
+                response_id: None,
+            },
+            Self::Error {
+                reason: ErrorReason::Error,
+                message,
+                usage,
+                class,
+            },
+        ]
+    }
+}
+
 /// How a successful response ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DoneReason {

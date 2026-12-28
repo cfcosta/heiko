@@ -426,33 +426,17 @@ async fn credentials_rotated_or_revoked_between_transports_prevent_the_post() {
 #[tokio::test]
 async fn even_a_matching_status_after_upgrade_never_sends_an_http_request() {
     for accepted in [false, true] {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let account = Account::new(listener.local_addr().unwrap().port()).await;
-        let mut session = account.session().await;
-        let budget = AttemptBudget::default();
-        let response = session.respond_with(&hello(), 3, &budget);
-        let server = async {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(socket).await.unwrap();
-            let request =
-                ws.next().await.unwrap().unwrap().into_text().unwrap();
-            let request: Value = serde_json::from_str(&request).unwrap();
-            assert_eq!(request["input"], Value::Array(to_input(&hello())));
-            if accepted {
-                for frame in [
-                    json!({"type":"response.created","response":{"id":"accepted"}}),
-                    json!({"type":"response.output_text.delta","output_index":0,"delta":"abc"}),
-                ] {
-                    ws.send(Frame::text(frame.to_string())).await.unwrap();
-                }
-            }
-            ws.send(Frame::text(
-                r#"{"type":"error","status":405,"message":"POST required"}"#,
-            ))
-            .await
-            .unwrap();
-        };
-        let (events, ()) = tokio::join!(read(response), server);
+        let mut frames = Vec::new();
+        if accepted {
+            frames.extend([
+                json!({"type":"response.created","response":{"id":"accepted"}}),
+                json!({"type":"response.output_text.delta","output_index":0,"delta":"abc"}),
+            ]);
+        }
+        frames.push(
+            json!({"type":"error","status":405,"message":"POST required"}),
+        );
+        let (events, budget) = socket_failure(&frames).await;
         assert!(matches!(
             events.last(),
             Some(AssistantEvent::Error {
@@ -472,7 +456,6 @@ async fn even_a_matching_status_after_upgrade_never_sends_an_http_request() {
             }
         );
         assert_eq!(attempts[0].status, Some(405));
-        account.assert_dials(&["wss"]);
     }
 }
 
@@ -736,6 +719,26 @@ async fn changing_credentials_during_cooldown_requires_a_new_upgrade() {
 }
 
 #[tokio::test]
+async fn an_unread_upgrade_refusal_never_spends_the_http_attempt() {
+    let (port, requests) = spawn_mock_server(vec![unsupported()]).await;
+    let account = Account::new(port).await;
+    let mut session = account.session().await;
+    let budget = AttemptBudget::default();
+    let response = session.respond_with(&hello(), 2, &budget);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        budget.wait_for_idle(),
+    )
+    .await
+    .unwrap();
+    assert!(budget.history()[0].upgrade_generation.is_some());
+    drop(response);
+    assert_eq!(budget.number(), 1);
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    account.assert_dials(&["wss"]);
+}
+
+#[tokio::test]
 async fn another_lane_cannot_claim_the_original_upgrade_refusal() {
     let (port, requests) =
         spawn_mock_server(vec![unsupported(), success("own")]).await;
@@ -747,13 +750,13 @@ async fn another_lane_cannot_claim_the_original_upgrade_refusal() {
     let original = a.respond_with(&[user("original")], 1, &budget);
     // Leave the refusal queued. Only its original recipient has the right
     // to change routes, even if the other stream is read first.
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while budget.history()[0].upgrade_generation.is_none() {
-            tokio::task::yield_now().await;
-        }
-    })
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        budget.wait_for_idle(),
+    )
     .await
     .unwrap();
+    assert!(budget.history()[0].upgrade_generation.is_some());
     let duplicate = read(b.respond_with(&[user("another")], 2, &budget)).await;
     assert!(
         matches!(duplicate.last(),Some(AssistantEvent::Error{class:Class::Fatal,message,..}) if message.contains("budget")),

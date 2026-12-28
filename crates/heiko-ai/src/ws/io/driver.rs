@@ -47,7 +47,7 @@ use super::connection::{
     Sockets,
 };
 use crate::{
-    event::{AssistantEvent, ErrorReason},
+    event::AssistantEvent,
     message::{Timestamp, Usage},
     refusal::Refusal,
     responses::request::LITE_MARKER,
@@ -122,8 +122,6 @@ pub struct Response {
     lane: LaneId,
     events: Inbox,
     cancel: Ticket,
-    /// A rejected duplicate owns no upgrade refusal.
-    pub(crate) attempt: Option<u32>,
 }
 
 /// A lane could not be admitted or the transport stopped.
@@ -354,7 +352,6 @@ impl LaneHandle {
         );
         let response = Response {
             lane: self.lane,
-            attempt: activity.as_ref().ok().map(|claimed| claimed.number),
             events: receiver,
             cancel,
         };
@@ -393,6 +390,14 @@ impl Drop for LaneHandle {
 }
 
 impl Response {
+    /// For an opt-in route only, before the first public read.
+    pub(crate) async fn route(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Option<(Activity, u64)> {
+        self.events.route(budget).await
+    }
+
     /// The next event. Reading it returns its byte credits to the queues.
     pub async fn next(&mut self) -> Option<AssistantEvent> {
         let event = self.events.recv().await?;
@@ -916,16 +921,14 @@ impl Command {
 
 impl Events {
     fn reject(&self, model: String, timestamp: Timestamp, reason: &str) {
-        self.send(AssistantEvent::Start {
+        for event in AssistantEvent::failure(
             model,
             timestamp,
-            response_id: None,
-        });
-        self.send(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            class: Class::Fatal,
-            message: reason.to_owned(),
-            usage: Usage::default(),
-        });
+            Class::Fatal,
+            reason.to_owned(),
+            Usage::default(),
+        ) {
+            self.send(event);
+        }
     }
 }

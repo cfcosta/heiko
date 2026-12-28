@@ -162,22 +162,11 @@ impl Fallback {
         let policy = self.policy.clone();
         let endpoint = self.endpoint.clone();
         async move {
-            let first = socket.next().await;
+            let redirect = socket.route(&budget).await;
             if let Some(probe) = probe {
                 probe.finish();
             }
-            // A pre-upgrade refusal emits a synthetic Start and Error.
-            // Suppress both only with the proof for this exact attempt.
-            if matches!(
-                first,
-                Some(AssistantEvent::Start {
-                    response_id: None,
-                    ..
-                })
-            ) && let Some(number) = socket.attempt
-                && let Some((activity, generation)) =
-                    budget.http_fallback(number)
-            {
+            if let Some((activity, generation)) = redirect {
                 drop(socket);
                 return endpoint
                     .stream(
@@ -194,11 +183,10 @@ impl Fallback {
                     })
                     .boxed();
             }
-            stream::iter(first)
-                .chain(stream::unfold(socket, |mut response| async move {
-                    response.next().await.map(|event| (event, response))
-                }))
-                .boxed()
+            stream::unfold(socket, |mut response| async move {
+                response.next().await.map(|event| (event, response))
+            })
+            .boxed()
         }
         .flatten_stream()
         .boxed()

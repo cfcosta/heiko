@@ -22,7 +22,7 @@ use statig::{
 };
 
 use crate::{
-    event::{AssistantEvent, ErrorReason},
+    event::AssistantEvent,
     message::{Timestamp, Usage},
     refusal::Refusal,
     retry::{AttemptBudget, Class},
@@ -532,19 +532,14 @@ where
         class: Class,
         usage: Usage,
     ) -> Vec<AssistantEvent> {
-        vec![
-            AssistantEvent::Start {
-                model: self.model.clone(),
-                timestamp: self.timestamp,
-                response_id: None,
-            },
-            AssistantEvent::Error {
-                reason: ErrorReason::Error,
-                message,
-                usage,
-                class,
-            },
-        ]
+        AssistantEvent::failure(
+            self.model.clone(),
+            self.timestamp,
+            class,
+            message,
+            usage,
+        )
+        .into()
     }
 }
 

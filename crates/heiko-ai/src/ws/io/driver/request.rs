@@ -191,17 +191,15 @@ impl Request {
         usage: Usage,
     ) -> Outcome<State> {
         self.activity.finish(AttemptOutcome::Interrupted);
-        self.send(AssistantEvent::Start {
-            model: self.model.clone(),
-            response_id: None,
-            timestamp: self.timestamp,
-        });
-        self.send(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            class: Class::Fatal,
-            message: reason.to_owned(),
+        for event in AssistantEvent::failure(
+            self.model.clone(),
+            self.timestamp,
+            Class::Fatal,
+            reason.to_owned(),
             usage,
-        });
+        ) {
+            self.send(event);
+        }
         context.abort = true;
         Transition(State::over())
     }
@@ -222,17 +220,22 @@ impl Request {
             }
             AttemptOutcome::Rejected(refusal.class())
         });
-        self.send(AssistantEvent::Start {
-            model: self.model.clone(),
-            response_id: None,
-            timestamp: self.timestamp,
-        });
-        self.send(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: refusal.message.clone(),
-            usage: Usage::default(),
-            class: refusal.class(),
-        });
+        if self.start_sent {
+            self.send(AssistantEvent::Error {
+                reason: ErrorReason::Error,
+                message: refusal.message.clone(),
+                usage: Usage::default(),
+                class: refusal.class(),
+            });
+        } else {
+            self.events.refused(
+                self.activity.number,
+                self.model.clone(),
+                self.timestamp,
+                refusal.class(),
+                refusal.message.clone(),
+            );
+        }
     }
 
     /// Ends the request as `attempt`'s stream stands.

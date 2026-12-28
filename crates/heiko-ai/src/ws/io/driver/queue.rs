@@ -14,7 +14,8 @@ use super::Command;
 use crate::{
     admission::Admission,
     event::AssistantEvent,
-    retry::{Quota, RetryRate},
+    message::Timestamp,
+    retry::{AttemptBudget, Class, Quota, RetryRate, activity::Activity},
 };
 
 /// Admission and response limits for one transport. The number of open
@@ -109,29 +110,69 @@ struct Batch {
 #[derive(Debug)]
 enum Queued {
     Control(AssistantEvent),
+    /// Only a pre-stream refusal can offer a different transport.
+    Refused {
+        owner: u32,
+        model: String,
+        timestamp: Timestamp,
+        class: Class,
+        message: String,
+    },
     Content(Batch),
 }
 
 #[derive(Debug)]
 pub(super) struct Inbox {
     rx: mpsc::Receiver<Queued>,
-    current: Option<Batch>,
+    current: Option<Queued>,
 }
 
 impl Inbox {
+    /// Decide before exposing any public event. An abandoned response
+    /// never reserves another attempt or pays for an HTTP request.
+    pub(super) async fn route(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Option<(Activity, u64)> {
+        self.current = self.rx.recv().await;
+        if let Some(Queued::Refused { owner, .. }) = &self.current {
+            return budget.http_fallback(*owner);
+        }
+        None
+    }
+
     pub(super) async fn recv(&mut self) -> Option<AssistantEvent> {
         if self.current.is_none() {
-            match self.rx.recv().await? {
-                Queued::Control(event) => return Some(event),
-                Queued::Content(batch) => self.current = Some(batch),
+            self.current = self.rx.recv().await;
+        }
+        if let Some(Queued::Content(batch)) = &mut self.current {
+            let event = batch.events.next();
+            if batch.events.len() == 0 {
+                self.current = None;
             }
+            return event;
         }
-        let batch = self.current.as_mut()?;
-        let event = batch.events.next();
-        if batch.events.len() == 0 {
-            self.current = None;
+        match self.current.take()? {
+            Queued::Control(event) => Some(event),
+            Queued::Refused {
+                model,
+                timestamp,
+                class,
+                message,
+                ..
+            } => {
+                let [start, error] = AssistantEvent::failure(
+                    model,
+                    timestamp,
+                    class,
+                    message,
+                    Default::default(),
+                );
+                self.current = Some(Queued::Control(error));
+                Some(start)
+            }
+            Queued::Content(_) => unreachable!("handled above"),
         }
-        event
     }
 
     pub(super) fn close(&mut self) {
@@ -162,7 +203,28 @@ impl Events {
 
     pub(super) fn send(&self, event: AssistantEvent) {
         debug_assert!(payload(&event).is_none());
-        let sent = self.tx.try_send(Queued::Control(event));
+        self.control(Queued::Control(event));
+    }
+
+    pub(super) fn refused(
+        &self,
+        owner: u32,
+        model: String,
+        timestamp: Timestamp,
+        class: Class,
+        message: String,
+    ) {
+        self.control(Queued::Refused {
+            owner,
+            model,
+            timestamp,
+            class,
+            message,
+        });
+    }
+
+    fn control(&self, item: Queued) {
+        let sent = self.tx.try_send(item);
         debug_assert!(!matches!(sent, Err(mpsc::error::TrySendError::Full(_))));
     }
 
