@@ -37,8 +37,8 @@ impl<'a> EventCtx<'a> {
         self.save_settings(true);
     }
 
-    fn try_claim(&mut self, request: Option<&str>) -> bool {
-        if request.is_none_or(|req| self.host.claim_request(req)) {
+    fn try_claim(&mut self, request: RequestId) -> bool {
+        if self.host.claim_request(request) {
             true
         } else {
             let _ = self.take_commit();
@@ -47,7 +47,7 @@ impl<'a> EventCtx<'a> {
     }
 
     fn import(&mut self, request: RequestId, source: Import) {
-        if !self.try_claim(Some(&request.to_string())) {
+        if !self.try_claim(request) {
             return;
         }
         let commit = self.take_commit();
@@ -337,14 +337,14 @@ fn handle_command(
             issue,
             request,
         } => {
-            if !ctx.try_claim(request.as_deref()) {
+            if !ctx.try_claim(request) {
                 return;
             }
             let job_prompt = Prompt::new(&prompt).images(images);
             start_on_host(
                 ctx.host,
                 &prompt,
-                request.clone(),
+                request,
                 async move |host| {
                     let issue = issue
                         .map(IssueId::try_from)
@@ -359,7 +359,6 @@ fn handle_command(
                     )
                     .await
                 },
-                launch_failed(ctx.host, request),
                 ctx.out,
                 ctx.take_commit(),
             );
@@ -376,7 +375,7 @@ fn handle_command(
             images,
             class_a,
         } => {
-            if !ctx.try_claim(Some(&request.to_string())) {
+            if !ctx.try_claim(request) {
                 return;
             }
             let delta = ctx.host.mark_closed_crdt(&run, false, class_a);

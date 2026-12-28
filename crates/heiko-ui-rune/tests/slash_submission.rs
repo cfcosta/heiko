@@ -85,7 +85,7 @@ fn drain(
     shell: &mut RuneShellState,
     submissions: &mut Vec<Submission>,
     clears: &mut Vec<String>,
-) -> Option<(Submission, String)> {
+) -> Option<(Submission, heiko_ui_state::RequestId)> {
     let mut actual = Vec::new();
     let mut cleared = Vec::new();
     let mut retry = None;
@@ -115,10 +115,7 @@ fn drain(
                     prompt,
                     model: model.model,
                 };
-                retry = Some((
-                    submission.clone(),
-                    request.expect("causal launch identity"),
-                ));
+                retry = Some((submission.clone(), request));
                 actual.push(submission);
             }
             WorkspaceEvent::Command(HostCommand::Ui {
@@ -309,12 +306,13 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                 if let Some((submission, request)) = &retry {
                     shell.apply_host_update(
                         &HostUpdate::LaunchFailed {
-                            request: request.clone(),
+                            request: *request,
                             error: "fixture retry".into(),
                         },
                         9,
                     );
-                    shell.update_workspace(|ws| ((), ws.retry_launch(request)));
+                    shell
+                        .update_workspace(|ws| ((), ws.retry_launch(*request)));
                     submissions.push(submission.clone());
                 }
             }

@@ -199,7 +199,7 @@ pub enum HostUpdate {
     #[n(52)]
     Launched {
         #[n(0)]
-        request: String,
+        request: crate::RequestId,
         #[n(1)]
         view: Box<RunView>,
     },
@@ -207,7 +207,7 @@ pub enum HostUpdate {
     #[n(31)]
     LaunchFailed {
         #[n(0)]
-        request: String,
+        request: crate::RequestId,
         #[n(1)]
         error: String,
     },
@@ -357,11 +357,10 @@ pub enum HostUpdate {
 
 impl HostUpdate {
     /// Attach correlation only to the message that answers a launch.
-    pub fn started(view: RunView, request: Option<String>) -> Self {
-        let view = Box::new(view);
-        match request {
-            Some(request) => Self::Launched { request, view },
-            None => Self::Run(view),
+    pub fn started(view: RunView, request: crate::RequestId) -> Self {
+        Self::Launched {
+            request,
+            view: Box::new(view),
         }
     }
 
@@ -695,7 +694,7 @@ mod tests {
             16 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
-                HostUpdate::started(view, Some("launch-id".into()))
+                HostUpdate::started(view, crate::RequestId::fresh())
             }
             17 => {
                 let mut catalog = Catalog::default();

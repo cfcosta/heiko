@@ -195,9 +195,8 @@ fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
     } else {
         title.to_owned()
     };
-    let now = heiko_ui_state::class_a::now_nanos();
     state.update_workspace(|ws| {
-        ((), ws.launch_issue(issue_id, launch_title, model, now))
+        ((), ws.launch_issue(issue_id, launch_title, model))
     });
 }
 

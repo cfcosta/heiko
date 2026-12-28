@@ -15,10 +15,10 @@
 //! as it was, or taken back into the composer to edit.
 
 use heiko_ai::message::ImageContent;
-use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{OwnerId, RepoId};
 
 use crate::{
+    RequestId,
     models::ModelChoice,
     workspace::{HostCommand, WorkspaceEvent},
 };
@@ -33,7 +33,7 @@ pub enum LaunchState {
 /// One interface's local request. Only its event is sent over the wire.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
-    pub request: String,
+    pub request: RequestId,
     pub ask: LaunchAsk,
     pub state: LaunchState,
 }
@@ -82,7 +82,7 @@ impl Launch {
             checkout: self.ask.checkout.clone(),
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
-            request: Some(self.request.clone()),
+            request: self.request,
         })
     }
 
@@ -101,34 +101,25 @@ impl Launch {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Launches {
     list: Vec<Launch>,
-    /// How many launches this interface issued, for unique ids.
-    issued: u64,
 }
 
 impl Launches {
-    /// Records a new launch, at `now` on `replica`, and answers the
-    /// event that sends it. Its id is new: no earlier launch of this
-    /// interface, nor any of another, has it.
-    pub fn submit(
-        &mut self,
-        replica: ReplicaId,
-        now: u64,
-        ask: LaunchAsk,
-    ) -> WorkspaceEvent {
-        self.issued += 1;
+    /// Only the original sender remembers which launch may open its screen.
+    pub fn submit(&mut self, ask: LaunchAsk) -> (RequestId, WorkspaceEvent) {
+        let request = RequestId::fresh();
         let launch = Launch {
-            request: format!("new-{replica}-{now:x}-{}", self.issued),
+            request,
             ask,
             state: LaunchState::Pending,
         };
         let event = launch.event();
         self.list.push(launch);
-        event
+        (request, event)
     }
 
     /// The host started the run of `request`: the launch is done, and
     /// answered once. `None` when it is no launch of this interface.
-    pub fn started(&mut self, request: &str) -> Option<Launch> {
+    pub fn started(&mut self, request: RequestId) -> Option<Launch> {
         let at = self.list.iter().position(|l| l.request == request)?;
         Some(self.list.remove(at))
     }
@@ -136,7 +127,7 @@ impl Launches {
     /// The host could not start the run of `request`, for `error`: the
     /// launch waits to be sent again or edited. `false` when it is no
     /// pending launch of this interface.
-    pub fn failed(&mut self, request: &str, error: String) -> bool {
+    pub fn failed(&mut self, request: RequestId, error: String) -> bool {
         match self.list.iter_mut().find(|l| l.request == request) {
             Some(launch) if launch.state == LaunchState::Pending => {
                 launch.state = LaunchState::Failed(error);
@@ -149,25 +140,25 @@ impl Launches {
     /// Sends the failed launch `request` again, as it was and with its
     /// id, so it is the same launch to the host. `None` when it did not
     /// fail.
-    pub fn retry(&mut self, request: &str) -> Option<WorkspaceEvent> {
+    pub fn retry(&mut self, request: RequestId) -> Option<&Launch> {
         let launch = self.list.iter_mut().find(|l| l.request == request)?;
         if !matches!(launch.state, LaunchState::Failed(_)) {
             return None;
         }
         launch.state = LaunchState::Pending;
-        Some(launch.event())
+        Some(launch)
     }
 
     /// Takes back the failed launch `request`, to edit or drop: it is no
     /// launch any more. A pending one stays, as the host may start it.
-    pub fn take_failed(&mut self, request: &str) -> Option<Launch> {
+    pub fn take_failed(&mut self, request: RequestId) -> Option<Launch> {
         let at = self.list.iter().position(|l| {
             l.request == request && matches!(l.state, LaunchState::Failed(_))
         })?;
         Some(self.list.remove(at))
     }
 
-    pub fn get(&self, request: &str) -> Option<&Launch> {
+    pub fn get(&self, request: RequestId) -> Option<&Launch> {
         self.list.iter().find(|l| l.request == request)
     }
 

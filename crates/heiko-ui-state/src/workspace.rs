@@ -108,9 +108,8 @@ pub enum HostCommand {
         /// which the host echoes on the run it starts
         /// ([`crate::update::HostUpdate::Launched`]). The same request
         /// sent again starts no second run.
-        #[serde(skip_serializing_if = "Option::is_none")]
         #[n(5)]
-        request: Option<String>,
+        request: crate::RequestId,
         #[n(6)]
         checkout: Option<heiko_ui_plugin::RepoId>,
     },

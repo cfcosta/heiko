@@ -508,7 +508,7 @@ pub fn apply_plugin_request(
             project,
             images: Vec::new(),
             issue: None,
-            request: None,
+            request: heiko_ui_state::RequestId::fresh(),
         })
     };
     match request {
@@ -1201,7 +1201,6 @@ end }
                 WorkspaceEvent::Command(HostCommand::NewRun {
                     project: target,
                     prompt: text,
-                    request: Some(_),
                     ..
                 }),
             ] if !in_chat => {

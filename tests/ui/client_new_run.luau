@@ -48,14 +48,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 
 			-- 2. Unknown request ID cannot fail or settle any visible launch row.
-			app:host_update({ LaunchFailed = { request = "unknown-req-999", error = "ghost" } })
+			app:host_update({ LaunchFailed = { request = "91659c8f-532e-4ee4-bb73-e4497bb2f999", error = "ghost" } })
 			app:seed_run({
 				id = "peer-unknown",
 				title = "Peer run",
 				project = ask_a.project,
 				model = ask_a.model.model,
 				prompt = ask_a.prompt,
-				request = "unknown-req-888",
+				request = "91659c8f-532e-4ee4-bb73-e4497bb2f888",
 			})
 			app:assert_route("NewRun")
 			t.equal(has_text(app, "ghost", min_x), false, "unknown launch failure must not surface")

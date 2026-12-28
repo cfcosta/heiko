@@ -146,22 +146,20 @@ fn spawn_host_job<T, F>(
 /// be sent again.
 fn launch_failed(
     host: &Arc<Host>,
-    request: Option<String>,
+    request: heiko_ui_state::RequestId,
 ) -> impl FnOnce(String, &OutTx) + Send + 'static {
     let host = Arc::downgrade(host);
     move |error, out| {
-        if let Some(request) = request {
-            if let Some(host) = host.upgrade() {
-                host.release_request(&request);
-            }
-            send_update(
-                out,
-                HostUpdate::LaunchFailed {
-                    request,
-                    error: error.clone(),
-                },
-            );
+        if let Some(host) = host.upgrade() {
+            host.release_request(request);
         }
+        send_update(
+            out,
+            HostUpdate::LaunchFailed {
+                request,
+                error: error.clone(),
+            },
+        );
         send_alert(out, "Could not start the run", error);
     }
 }
@@ -752,9 +750,8 @@ fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
 fn start_on_host<F>(
     host: &Arc<Host>,
     prompt: &str,
-    request: Option<String>,
+    request: heiko_ui_state::RequestId,
     start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-    failed: impl FnOnce(String, &OutTx) + Send + 'static,
     out: &OutTx,
     commit: Option<Commit>,
 ) where
@@ -774,7 +771,7 @@ fn start_on_host<F>(
             flush_unshown(&titler, &run, out);
             title_in_background(&titler, &run, &prompt, out);
         },
-        failed,
+        launch_failed(host, request),
     );
 }
 

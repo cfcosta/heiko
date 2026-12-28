@@ -73,7 +73,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         state.take_workspace_events();
         state.apply_host_update(
             &HostUpdate::LaunchFailed {
-                request: "old-launch".into(),
+                request: heiko_ui_state::RequestId::fresh(),
                 error: "stale refusal".into(),
             },
             2,

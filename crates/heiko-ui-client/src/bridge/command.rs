@@ -324,13 +324,13 @@ pub enum NavCommand {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunCommand {
     NewRunRetryLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunEditLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunDismissLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunOpenRecentRun {
         run: String,

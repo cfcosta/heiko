@@ -2,7 +2,7 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
-use heiko_ui_state::{launch::LaunchState, route::Route};
+use heiko_ui_state::{RequestId, route::Route};
 
 use super::super::ui_state::run::{DETAILS_SECTION, TRANSCRIPT_LIST_KEY};
 use crate::{RuneShellState, ShellAction, effect::ShellEffect};
@@ -22,13 +22,13 @@ pub(super) fn apply(
 ) {
     match action {
         RunAction::NewRunRetryLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Retry);
+            apply_new_run_launch(state, request, LaunchOp::Retry);
         }
         RunAction::NewRunEditLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Edit);
+            apply_new_run_launch(state, request, LaunchOp::Edit);
         }
         RunAction::NewRunDismissLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Dismiss);
+            apply_new_run_launch(state, request, LaunchOp::Dismiss);
         }
         RunAction::NewRunOpenRecentRun { run } => {
             if !run.is_empty() {
@@ -137,36 +137,27 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
 
 fn apply_new_run_launch(
     state: &mut RuneShellState,
-    request: &str,
+    request: RequestId,
     op: LaunchOp,
 ) {
-    let eligible = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::NewRun) {
-            return false;
-        }
-        let project = ws.project;
-        ws.launches.get(request).is_some_and(|launch| {
-            launch.ask.project == project
-                && (!matches!(op, LaunchOp::Edit)
-                    || matches!(launch.state, LaunchState::Failed(_)))
-        })
-    });
-    if !eligible {
+    if !state.with_workspace(|ws| {
+        ws.route() == &Route::NewRun
+            && ws
+                .launches
+                .get(request)
+                .is_some_and(|launch| launch.ask.project == ws.project)
+    }) {
         return;
     }
     match op {
         LaunchOp::Retry => {
-            let req = request.to_owned();
-            state.update_workspace(|ws| ((), ws.retry_launch(&req)));
+            state.update_workspace(|ws| ((), ws.retry_launch(request)))
         }
         LaunchOp::Edit => state.edit_launch(request),
-        LaunchOp::Dismiss => {
-            let req = request.to_owned();
-            state.update_workspace(|ws| {
-                ws.dismiss_launch(&req);
-                ((), Vec::new())
-            });
-        }
+        LaunchOp::Dismiss => state.update_workspace(|ws| {
+            ws.dismiss_launch(request);
+            ((), Vec::new())
+        }),
     }
 }
 

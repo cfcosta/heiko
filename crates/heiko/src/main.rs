@@ -876,7 +876,7 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
                     WorkspaceEvent::Command(HostCommand::NewRun {
                         request,
                         ..
-                    }) => request,
+                    }) => Some(request),
                     _ => None,
                 }));
             }
@@ -884,8 +884,7 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
                 state.apply_host_update(
                     &HostUpdate::LaunchFailed {
                         request,
-                        error: "No project heiko-sync: it was removed \
-                                while the run was starting."
+                        error: "The selected agent was removed while the run was starting."
                             .into(),
                     },
                     now,
@@ -1644,7 +1643,7 @@ mod tests {
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::Command(HostCommand::NewRun { project, checkout: None, model, request: Some(_), prompt, .. }),
+                    WorkspaceEvent::Command(HostCommand::NewRun { project, checkout: None, model, prompt, .. }),
                     WorkspaceEvent::Command(HostCommand::Cancel { run }),
                 ] if project == &OwnerId::Personal
                     && model.model == "claude-sonnet-4"

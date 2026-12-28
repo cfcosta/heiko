@@ -6,6 +6,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{OwnerId, RepoId};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
+    RequestId,
     catalog::{Catalog, OwnerCatalog, Repo},
     route::Route,
     update::HostUpdate,
@@ -48,7 +49,7 @@ pub(crate) fn client(byte: u8) -> RuneScreenRunner {
 }
 
 /// Submits `prompt` from the composer and answers the launch's request.
-pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
+pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> RequestId {
     runner.set_composer(prompt);
     runner.click("composer-submit").expect("composer submit");
     let events = runner.state_mut().take_workspace_events();
@@ -60,7 +61,7 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
         .collect::<Vec<_>>();
     let [
         WorkspaceEvent::Command(HostCommand::NewRun {
-            request: Some(request),
+            request,
             prompt: sent,
             ..
         }),
@@ -69,13 +70,16 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
         panic!("expected one correlated NewRun per submit: {events:?}");
     };
     assert_eq!(sent, prompt);
-    request.clone()
+    *request
 }
 
-pub(crate) fn started(id: &str, request: Option<&str>) -> HostUpdate {
+pub(crate) fn started(id: &str, request: Option<&RequestId>) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.checkout = Some(RepoId("org/heiko".into()));
-    HostUpdate::started(run, request.map(str::to_owned))
+    match request {
+        Some(request) => HostUpdate::started(run, *request),
+        None => HostUpdate::Run(Box::new(run)),
+    }
 }
 
 #[test]
@@ -145,9 +149,9 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
     assert_eq!(route(&a), Route::NewRun);
 }
 
-fn failed(request: &str) -> HostUpdate {
+fn failed(request: &RequestId) -> HostUpdate {
     HostUpdate::LaunchFailed {
-        request: request.to_owned(),
+        request: *request,
         error: "Could not start the run".into(),
     }
 }
@@ -178,7 +182,7 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
     assert!(
         matches!(
             events.as_slice(),
-            [WorkspaceEvent::Command(HostCommand::NewRun { request: Some(r), prompt, images, .. })]
+            [WorkspaceEvent::Command(HostCommand::NewRun { request:r, prompt, images, .. })]
                 if *r == ra && prompt == "prompt A" && images.len() == 1
         ),
         "{events:?}"
@@ -342,7 +346,7 @@ fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
                 WorkspaceEvent::Command(HostCommand::NewRun {
                     request,
                     ..
-                }) => request.as_deref(),
+                }) => Some(request),
                 _ => None,
             })
             .unwrap();

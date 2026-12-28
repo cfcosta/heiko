@@ -279,7 +279,7 @@ pub struct HeadlessWorkspace {
     /// started (issue #102).
     pub launches: Launches,
     /// The New Run request that may still take the composer to its reply.
-    composer_launch_to_open: Option<String>,
+    composer_launch_to_open: Option<crate::RequestId>,
     /// Each new draft has an independent, explicit change target.
     new_work: BTreeMap<OwnerId, NewWork>,
 }
@@ -722,14 +722,14 @@ impl HeadlessWorkspace {
                 events.extend(self.reconcile_owner());
             }
             HostUpdate::Launched { request, view } => {
-                if let Some(launch) = self.launches.started(request)
+                if let Some(launch) = self.launches.started(*request)
                     && self.opens_launched(&launch)
                 {
                     events.extend(self.navigate(Route::Run(view.id.clone())));
                 }
             }
             HostUpdate::LaunchFailed { request, error } => {
-                self.launches.failed(request, error.clone());
+                self.launches.failed(*request, error.clone());
             }
             _ => {}
         }
@@ -769,7 +769,9 @@ impl HeadlessWorkspace {
             model,
             source: Source::Composer { issue, images },
         };
-        events.push(self.submit_composer_launch(now, ask));
+        let (request, event) = self.launches.submit(ask);
+        self.composer_launch_to_open = Some(request);
+        events.push(event);
         events
     }
 
@@ -790,11 +792,9 @@ impl HeadlessWorkspace {
         issue: String,
         prompt: String,
         model: crate::models::ModelChoice,
-        now: u64,
     ) -> Vec<WorkspaceEvent> {
         if let Some(launch) = self.issue_launch(&issue) {
-            let request = launch.request.clone();
-            return self.retry_launch(&request);
+            return self.retry_launch(launch.request);
         }
         let ask = LaunchAsk {
             project: self.project,
@@ -803,7 +803,7 @@ impl HeadlessWorkspace {
             model,
             source: Source::Issue(issue),
         };
-        vec![self.launches.submit(self.hlc.replica(), now, ask)]
+        vec![self.launches.submit(ask).1]
     }
 
     fn new_work(&self) -> Option<&NewWork> {
@@ -836,43 +836,31 @@ impl HeadlessWorkspace {
         }
     }
 
-    fn submit_composer_launch(
-        &mut self,
-        now: u64,
-        ask: LaunchAsk,
-    ) -> WorkspaceEvent {
-        let event = self.launches.submit(self.hlc.replica(), now, ask);
-        if let WorkspaceEvent::Command(HostCommand::NewRun {
-            request, ..
-        }) = &event
-        {
-            self.composer_launch_to_open.clone_from(request);
-        }
-        event
-    }
-
     /// Keeps a pending run from taking over a composer the user has reused.
     pub fn keep_composing(&mut self) {
         self.composer_launch_to_open = None;
     }
 
     /// Sends the failed launch `request` again, as it was (issue #101).
-    pub fn retry_launch(&mut self, request: &str) -> Vec<WorkspaceEvent> {
-        let Some(event) = self.launches.retry(request) else {
+    pub fn retry_launch(
+        &mut self,
+        request: crate::RequestId,
+    ) -> Vec<WorkspaceEvent> {
+        let can_open = self.route == Route::NewRun
+            && self.fields.composer.text().is_empty()
+            && self.new_work().is_none_or(|work| {
+                work.issue.is_none() && work.checkout.is_none()
+            });
+        let Some(launch) = self.launches.retry(request) else {
             return Vec::new();
         };
-        if self.route == Route::NewRun
-            && self.fields.composer.text().is_empty()
-            && self.new_run_issue().is_none()
-            && self.new_run_checkout().is_none()
-            && self.launches.get(request).is_some_and(|launch| {
-                matches!(launch.ask.source, Source::Composer { .. })
-                    && self.project == launch.ask.project
-            })
+        if can_open
+            && matches!(launch.ask.source, Source::Composer { .. })
+            && self.project == launch.ask.project
         {
-            self.composer_launch_to_open = Some(request.to_owned());
+            self.composer_launch_to_open = Some(request);
         }
-        vec![event]
+        vec![launch.event()]
     }
 
     /// Takes the failed launch `request` back into the composer, at
@@ -882,7 +870,7 @@ impl HeadlessWorkspace {
     /// picked now; its images are the caller's to put back.
     pub fn edit_launch(
         &mut self,
-        request: &str,
+        request: crate::RequestId,
         now: u64,
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
@@ -916,7 +904,10 @@ impl HeadlessWorkspace {
     }
 
     /// Drops the failed launch `request`.
-    pub fn dismiss_launch(&mut self, request: &str) -> Option<Launch> {
+    pub fn dismiss_launch(
+        &mut self,
+        request: crate::RequestId,
+    ) -> Option<Launch> {
         self.launches.take_failed(request)
     }
 
@@ -924,7 +915,7 @@ impl HeadlessWorkspace {
     fn opens_launched(&self, launch: &Launch) -> bool {
         let same_screen = match (&self.route, &launch.ask.source) {
             (Route::NewRun, Source::Composer { .. }) => {
-                self.composer_launch_to_open.as_deref() == Some(&launch.request)
+                self.composer_launch_to_open == Some(launch.request)
                     && self.fields.composer.text().is_empty()
             }
             (Route::Issue { issue }, Source::Issue(id)) => issue == id,

@@ -1528,7 +1528,7 @@ impl RuneShellState {
     /// Takes the failed launch `request` back into the composer (issue
     /// #101): its prompt after the composer's newer text, its images
     /// after the attached ones, and its issue when none is picked.
-    pub fn edit_launch(&mut self, request: &str) {
+    pub fn edit_launch(&mut self, request: RequestId) {
         let now = heiko_ui_state::class_a::now_nanos();
         let Some(launch) =
             self.update_workspace(|ws| match ws.edit_launch(request, now) {

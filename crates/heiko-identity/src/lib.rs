@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
     Debug,
     Eq,
     PartialEq,
+    Ord,
+    PartialOrd,
     Hash,
     Serialize,
     Deserialize,

@@ -17,7 +17,7 @@ pub enum LaunchStatusView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NewRunLaunchRow {
-    pub request: String,
+    pub request: heiko_identity::RequestId,
     pub project: String,
     pub headline: String,
     pub model: String,
