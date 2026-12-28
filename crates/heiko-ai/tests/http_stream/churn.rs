@@ -104,6 +104,7 @@ fn churn(rounds: usize) {
                 // The unread large responses each retire their own socket.
                 assert!(peer.used() >= 2 * rounds);
             }
+            peer.shutdown().await;
         }
     });
 }

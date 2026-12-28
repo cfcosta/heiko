@@ -18,6 +18,7 @@ use hyper::{body::Incoming, server::conn, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::{
     net::{TcpListener, TcpStream},
+    sync::oneshot,
     task::{JoinHandle, JoinSet},
 };
 use tokio_rustls::{
@@ -96,16 +97,20 @@ pub struct Peer {
     pub url: Url,
     pub tls: LocalTls,
     stats: Arc<Stats>,
+    stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
 }
 
-impl Drop for Peer {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 impl Peer {
+    /// Finish after sampling. Runtime teardown can otherwise cancel the
+    /// listener's children and hide a panic in the detached listener.
+    pub async fn shutdown(self) {
+        drop(self.stop);
+        self.task.await.expect("TLS listener");
+        assert_eq!(self.stats.active.load(Ordering::Relaxed), 0);
+        assert_eq!(self.stats.invalid.load(Ordering::Relaxed), 0);
+    }
+
     /// Returns (TLS connections, HTTP/2 connections, requests).
     pub fn counts(&self) -> (usize, usize, usize) {
         assert_eq!(self.stats.invalid.load(Ordering::Relaxed), 0);
@@ -176,10 +181,15 @@ impl Peer {
         .unwrap();
         let stats = Arc::new(Stats::default());
         let counters = stats.clone();
+        let (stop, mut stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
             let mut tasks = JoinSet::new();
             loop {
-                let (tcp, _) = listener.accept().await.unwrap();
+                let (tcp, _) = tokio::select! {
+                    biased;
+                    _ = &mut stopped => break,
+                    result = listener.accept() => result.unwrap(),
+                };
                 tcp.set_nodelay(true).unwrap();
                 let (counts, acceptor) = (counters.clone(), acceptor.clone());
                 let (expected, response) = (expected.clone(), response.clone());
@@ -248,8 +258,15 @@ impl Peer {
                     }
                 });
             }
+            tasks.abort_all();
+            while let Some(result) = tasks.join_next().await {
+                if let Err(error) = result {
+                    assert!(error.is_cancelled(), "TLS handler: {error}");
+                }
+            }
         });
         Self {
+            stop,
             url,
             tls,
             stats,

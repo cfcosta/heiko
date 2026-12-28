@@ -305,5 +305,6 @@ fn production_tls_rejects_an_untrusted_loopback_certificate_before_dispatch() {
         let mut response = trusted.open(request()).await.unwrap();
         assert_eq!(response.bytes().await.unwrap().unwrap(), "ok");
         assert_eq!(peer.counts(), (1, 1, 1));
+        peer.shutdown().await;
     });
 }

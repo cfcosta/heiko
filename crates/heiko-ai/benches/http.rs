@@ -160,6 +160,7 @@ async fn measure() {
             &measurements
         )
     );
+    peer.shutdown().await;
 }
 
 fn main() {

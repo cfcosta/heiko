@@ -676,6 +676,7 @@ fn alpn_must_negotiate_http2_and_may_stay_on_http1() {
                 assert!(body.bytes().await.unwrap().is_none());
             }
             assert_eq!(peer.counts(), (1, usize::from(h2), 3));
+            peer.shutdown().await;
         }
     });
 }
@@ -727,6 +728,7 @@ fn unread_http2_streams_respect_the_peers_cap_and_release_it_on_drop() {
         assert_eq!(last.bytes().await.unwrap().unwrap(), "ok");
         drop(stopped);
         assert_eq!(peer.counts(), (1, 1, 4));
+        peer.shutdown().await;
     });
 }
 
@@ -757,6 +759,7 @@ fn a_cold_burst_shares_the_first_negotiated_http2_connection() {
             result.unwrap();
         }
         assert_eq!(peer.counts(), (1, 1, 16));
+        peer.shutdown().await;
     });
 }
 
