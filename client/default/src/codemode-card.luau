@@ -35,10 +35,30 @@ local function nested_tool_icon(name: string, status: heiko.CodemodeNestedStatus
 	return "plug"
 end
 
+-- The header, nested calls and receipt footer all pair a description
+-- with controls. At phone widths give the controls their own line.
+local function receipt(compact: boolean, left: { heiko.Piece }, right: { heiko.Piece }): heiko.Piece
+	if compact then
+		local items = table.clone(left)
+		for _, piece in right do
+			table.insert(items, piece)
+		end
+		return kit.stack(items, "small")
+	end
+	local groups: { heiko.Piece } = {}
+	if #left > 0 then
+		table.insert(groups, kit.row(left, "small", "center"))
+	end
+	if #right > 0 then
+		table.insert(groups, kit.row(right, "small", "center"))
+	end
+	return kit.between(groups, "small", "center")
+end
+
 local function render_nested_row(
 	call_id: string,
 	row: heiko.CodemodeNestedCallRow,
-	_nav: heiko.Navigation,
+	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local accessible_title = if row.args_preview ~= ""
@@ -94,24 +114,14 @@ local function render_nested_row(
 		table.insert(right_parts, kit.caption("final usage unknown", "warn"))
 	end
 
-	local header_row = if #right_parts > 0
-		then ui.style(
-			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
-				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
-		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
-
-	local sections: { heiko.Piece } = { header_row }
+	local sections = { receipt(compact, left_parts, right_parts) }
 
 	if #row.marks > 0 then
 		local mark_pieces: { heiko.Piece } = {}
 		for _, mark in row.marks do
 			table.insert(mark_pieces, ui.style(ui.badge(mark), { tone = "warn" }))
 		end
-		table.insert(sections, ui.style(ui.row(mark_pieces), { spacing = "small", align = "center" }))
+		table.insert(sections, if compact then kit.stack(mark_pieces, "small") else kit.row(mark_pieces, "small", "center"))
 	end
 
 	if row.progress ~= nil and row.progress ~= "" then
@@ -145,11 +155,7 @@ end
 
 local function toggle_receipt_label(card: heiko.CodemodeCallCard): string
 	if #card.receipt > 0 then
-		local parts: { string } = {}
-		for _, item in card.receipt do
-			table.insert(parts, item)
-		end
-		return table.concat(parts, " · ")
+		return table.concat(card.receipt, " · ")
 	end
 	local count = #card.rows
 	if count == 1 then
@@ -162,31 +168,18 @@ end
 
 local function render_card(
 	card: heiko.CodemodeCallCard,
-	nav: heiko.Navigation,
+	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local left_parts: { heiko.Piece } = {
-		kit.mono("{}"),
-	}
-
-	if card.source_kind == "malformed" then
-		table.insert(left_parts, ui.style(ui.badge("malformed"), { tone = "bad" }))
-	end
-
-	local verb_tone: "info" | "bad" = if card.source_kind == "malformed" then "bad" else "info"
-	table.insert(left_parts, kit.mono("codemode", verb_tone))
-
-	if card.subject ~= "" then
-		table.insert(left_parts, kit.mono(card.subject))
-	end
-
+	local title = if card.subject ~= "" then "codemode " .. card.subject else "codemode"
+	local tone: "info" | "bad" = if card.source_kind == "malformed" then "bad" else "info"
+	local left_parts = { kit.mono(title, tone) }
 	local right_parts: { heiko.Piece } = {}
 	if card.failed ~= nil and card.failed ~= "" then
 		table.insert(right_parts, kit.caption(card.failed, "bad"))
 	end
 
 	local receipt_label = toggle_receipt_label(card)
-	local title = if card.subject ~= "" then "codemode " .. card.subject else "codemode"
 	local accessible_toggle = (if card.calls_open then "Hide " else "Show ") .. title .. " (" .. receipt_label .. ")"
 	table.insert(
 		right_parts,
@@ -208,15 +201,7 @@ local function render_card(
 		)
 	)
 
-	local header_row = ui.style(
-		ui.row({
-			ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
-			ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
-		}),
-		{ justify = "between", align = "center", spacing = "small" }
-	)
-
-	local sections: { heiko.Piece } = { header_row }
+	local sections = { receipt(compact, left_parts, right_parts) }
 
 	if card.calls_open then
 		local card_sections: { heiko.Piece } = {}
@@ -224,7 +209,7 @@ local function render_card(
 		if #card.rows > 0 then
 			local row_pieces: { heiko.Piece } = {}
 			for _, row in card.rows do
-				table.insert(row_pieces, render_nested_row(card.call_id, row, nav, children))
+				table.insert(row_pieces, render_nested_row(card.call_id, row, compact, children))
 			end
 			table.insert(card_sections, kit.stack(row_pieces, "small"))
 		elseif card.source_kind == "malformed" then
@@ -292,28 +277,7 @@ local function render_card(
 
 		if #footer_left > 0 or #footer_right > 0 then
 			table.insert(card_sections, ui.rule())
-			if #footer_left > 0 and #footer_right > 0 then
-				table.insert(
-					card_sections,
-					ui.style(
-						ui.row({
-							ui.style(ui.row(footer_left), { spacing = "small", align = "center" }),
-							ui.style(ui.row(footer_right), { spacing = "small", align = "center" }),
-						}),
-						{ justify = "between", align = "center", spacing = "small" }
-					)
-				)
-			elseif #footer_right > 0 then
-				table.insert(
-					card_sections,
-					ui.style(ui.row(footer_right), { justify = "end", align = "center", spacing = "small" })
-				)
-			else
-				table.insert(
-					card_sections,
-					ui.style(ui.row(footer_left), { spacing = "small", align = "center" })
-				)
-			end
+			table.insert(card_sections, receipt(compact, footer_left, footer_right))
 		end
 
 		if card.printed_open and #card.printed_lines > 0 then
@@ -339,22 +303,4 @@ local function render_card(
 	return kit.stack(sections, "small")
 end
 
-local function render(
-	view: heiko.CodemodeCard,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece?
-	if #view.cards == 0 then
-		return nil
-	end
-	local items: { heiko.Piece } = {}
-	for _, card in view.cards do
-		table.insert(items, render_card(card, nav, children))
-	end
-	return kit.stack(items, "small")
-end
-
-return table.freeze({
-	render = render,
-	render_card = render_card,
-})
+return table.freeze({ render_card = render_card })

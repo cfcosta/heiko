@@ -54,7 +54,7 @@ local function render_row(
 		if codemode_view ~= nil and row.tool == "codemode" then
 			local card = kit.find_card(codemode_view, row.call_id)
 			if card ~= nil then
-				return codemode_card.render_card(card, nav, children)
+				return codemode_card.render_card(card, window.viewport.width < 720, children)
 			end
 		end
 		local output_view: any = (state and state.tool_output) or window.tool_output

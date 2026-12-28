@@ -177,10 +177,10 @@ local function seed_audit_run(app, run_id)
 			output = {
 				content = { { type = "text", text = "codemode ok" } },
 				details = {
-					calls = {},
+					calls = empty,
 					complete = true,
 					wall_ms = 50,
-					output = {},
+					output = empty,
 				},
 			},
 			is_error = false,
@@ -212,6 +212,8 @@ t.screen("client_cards_ownership_audits_categories_multi_callback_and_registry_f
 		app:take_events()
 		assert_no_legacy_body_when_luau(app)
 		seed_audit_run(app, "run-audit-" .. mode)
+		t.equal(ui.has_text_substr(app, "Malformed codemode call details"), false, "empty calls are a valid array")
+		t.equal(ui.has_text_substr(app, "codemode"), true, "the script has its own card")
 		assert_no_legacy_body_when_luau(app)
 		app:assert_layout_clean()
 	end

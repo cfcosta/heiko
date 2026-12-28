@@ -1,4 +1,4 @@
--- Ported codemode call rows from streaming & stored data (#379).
+-- Stream nested calls, reopen their stored results, and isolate malformed details.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -31,7 +31,7 @@ local function setup_run(app, run_id, title)
 end
 
 t.screen(
-	"client_codemode_card_streams_out_of_order_matches_stored_and_reopens_offline",
+	"client_codemode_card_streams_out_of_order_matches_stored_and_reopens_from_active_work",
 	function(app)
 		app:desktop()
 		setup_run(app, "run-cm-live", "Codemode Live")
@@ -88,7 +88,7 @@ t.screen(
 		})
 
 		-- Open calls while live and expand nested call 2.
-		click_button(app, "codemode read, grep", 244)
+		click_button(app, "Show codemode read, grep (2 calls)", 244)
 		t.equal(has_text_substr(app, "1 of 2 failed", 244), true, "live error summary shown")
 		app:assert_layout_clean()
 
@@ -123,8 +123,7 @@ t.screen(
 							{ kind = "text", text = "printed-output-marker" },
 						},
 						store = {
-							set = { summary = "done" },
-							delete = json.decode("[]"),
+							changes = { summary = { inline = "done" } },
 						},
 					},
 				},
@@ -143,17 +142,19 @@ t.screen(
 		t.equal(has_text_substr(app, "printed-output-marker", 244), true, "printed output rendered")
 
 		-- Navigate away and reopen the run to verify stored state stays consistent.
-		app:open("client-inbox")
+		click_button(app, "Active work")
+		app:assert_route("Active")
 		click_button(app, "Codemode Live", 244)
-		click_button(app, "Open the run", 244)
 		app:assert_route('Run(RunId("run-cm-live"))')
 		t.equal(has_text_substr(app, "1.2 s", 244), true, "elapsed preserved after reopen")
 		t.equal(has_text_substr(app, "1 of 2 failed", 244), true, "error summary preserved after reopen")
 		app:assert_layout_clean()
 
 		-- Verify bounded phone layout.
-		app:resize(390, 844)
-		app:assert_layout_clean()
+		for _, width in { 390, 360 } do
+			app:resize(width, 844)
+			app:assert_layout_clean()
+		end
 	end
 )
 
@@ -250,10 +251,15 @@ t.screen(
 		})
 
 		-- Expanding cm-a must not expand cm-b.
-		click_button(app, "codemode read", 244)
-		t.equal(find_button(app, "Show the script", 244) ~= nil, true, "cm-a opened")
+		click_button(app, "Show codemode read (1 call)", 244)
+		t.equal(#ui.find_buttons(app, "Show the script", 244), 1, "only one script is available")
+		t.equal(find_button(app, "Hide codemode read (1 call)", 244) ~= nil, true, "cm-a opened")
+		t.equal(find_button(app, "Show codemode ls (1 call)", 244) ~= nil, true, "cm-b stayed closed")
 		t.equal(has_text_substr(app, "malformed", 244), true, "malformed card surfaces fallback")
 		t.equal(has_text_substr(app, "Malformed codemode call details", 244), true, "malformed never infers ok")
 		app:assert_layout_clean()
+		app:resize(360, 844)
+		app:assert_layout_clean()
+		t.equal(has_text_substr(app, "Malformed codemode call details"), true, "the phone shows the same error")
 	end
 )
