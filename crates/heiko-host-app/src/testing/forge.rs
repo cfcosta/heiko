@@ -90,7 +90,7 @@ struct StoredPull {
 #[derive(Default)]
 struct Gate(Mutex<Option<Pause>>);
 
-type Pause = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+pub type Pause = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 impl Gate {
     fn hold(&self) -> Pause {

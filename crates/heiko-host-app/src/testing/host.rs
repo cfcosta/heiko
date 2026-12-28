@@ -24,15 +24,15 @@ use super::LuauSettings as _;
 
 /// The repository a host under test lists, made from the clone it
 /// is given, as a clone from GitHub would be.
-pub(crate) const REPO: &str = "repo";
+pub const REPO: &str = "repo";
 
 /// A fresh temporary directory kept on disk for a test host's files.
-pub(crate) fn own_dir() -> PathBuf {
+pub fn own_dir() -> PathBuf {
     tempfile::tempdir().unwrap().keep()
 }
 
 /// Standard multi-threaded Tokio runtime for synchronous test entry points.
-pub(crate) fn runtime() -> tokio::runtime::Runtime {
+pub fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -42,12 +42,12 @@ pub(crate) fn runtime() -> tokio::runtime::Runtime {
 /// What a test's host gives its plugins: CLIs are looked for nowhere, so
 /// the Claude Code and Antigravity providers offer no model, whatever is
 /// on the `PATH` of the machine the test runs on.
-pub(crate) fn services() -> Services {
+pub fn services() -> Services {
     Services::default().with(CliSearchPath::nowhere())
 }
 
 /// Standard [`HostConfig`] rooted under `dir`.
-pub(crate) fn host_config(dir: &Path) -> HostConfig {
+pub fn host_config(dir: &Path) -> HostConfig {
     HostConfig {
         credentials: Credentials::new(dir.join("config")),
         model: Some("gpt-6-luna".into()),
@@ -61,26 +61,26 @@ pub(crate) fn host_config(dir: &Path) -> HostConfig {
 }
 
 /// Wraps `checkout` in a `JjRepository` with the default test identity.
-pub(crate) fn jj_repo(checkout: Checkout) -> Arc<heiko_vcs::JjRepository> {
+pub fn jj_repo(checkout: Checkout) -> Arc<heiko_vcs::JjRepository> {
     Arc::new(heiko_vcs::JjRepository::new(checkout, Identity::default()))
 }
 
 /// Turns off memory's post-run pass so scripted models only answer the
 /// requests their test scripts write.
-pub(crate) fn disable_memory_after_run(host: Host) -> Host {
+pub fn disable_memory_after_run(host: Host) -> Host {
     host.with_luau_settings(
         heiko_luau_plugins::names::MEMORY,
         serde_json::json!({ "after_each_run": false }),
     )
 }
 
-pub(crate) fn host(llm: ScriptedModel) -> (Host, heiko_ui::host::HostWiring) {
+pub fn host(llm: ScriptedModel) -> (Host, heiko_ui::host::HostWiring) {
     host_on(llm, &own_dir())
 }
 
 /// A checkout imported from `clone`, which is made a Git repository
 /// with one commit first if it is not one.
-pub(crate) fn checkout_of(clone: &Path) -> Checkout {
+pub fn checkout_of(clone: &Path) -> Checkout {
     if !clone.join(".git").exists() {
         git(clone, &["init", "--quiet"]);
         git(
@@ -98,13 +98,13 @@ pub(crate) fn checkout_of(clone: &Path) -> Checkout {
 }
 
 /// A checkout imported from a fresh empty-commit Git repository.
-pub(crate) fn fresh_checkout() -> Checkout {
+pub fn fresh_checkout() -> Checkout {
     checkout_of(&own_dir())
 }
 
 /// Initializes a Git repo at `src` with `README.md` (`"hello\n"`) if needed
 /// and imports it into `dst`.
-pub(crate) fn checkout_with_readme(src: &Path, dst: &Path) -> Checkout {
+pub fn checkout_with_readme(src: &Path, dst: &Path) -> Checkout {
     if !src.join(".git").exists() {
         git(src, &["init", "--quiet"]);
         std::fs::write(src.join("README.md"), "hello\n").unwrap();
@@ -122,13 +122,13 @@ pub(crate) fn checkout_with_readme(src: &Path, dst: &Path) -> Checkout {
 
 /// A host keeping all of its files under `dir`, with memory's post-run pass
 /// disabled.
-pub(crate) fn host_in(
+pub fn host_in(
     dir: &Path,
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
 ) -> (Host, heiko_ui::host::HostWiring) {
-    heiko::install();
+    crate::install();
     let (host, events) =
         Host::with_agent(runtime, agent, store, host_config(dir)).unwrap();
     (disable_memory_after_run(host), events)
@@ -136,7 +136,7 @@ pub(crate) fn host_in(
 
 /// [`host_in`] backed by an in-memory SQLite store and a `"coder"` agent on
 /// `llm`.
-pub(crate) fn host_in_memory(
+pub fn host_in_memory(
     dir: &Path,
     llm: ScriptedModel,
 ) -> (Host, heiko_ui::host::HostWiring) {
@@ -146,7 +146,7 @@ pub(crate) fn host_in_memory(
 }
 
 /// [`host_in_memory`] with `checkout` registered as [`REPO`].
-pub(crate) fn host_in_dir(
+pub fn host_in_dir(
     dir: &Path,
     llm: ScriptedModel,
     checkout: Checkout,
@@ -158,7 +158,7 @@ pub(crate) fn host_in_dir(
     )
 }
 
-pub(crate) fn host_on(
+pub fn host_on(
     llm: ScriptedModel,
     root: &Path,
 ) -> (Host, heiko_ui::host::HostWiring) {
@@ -169,7 +169,7 @@ pub(crate) fn host_on(
 
 /// [`host_on`] over a store in the file `db`, which a test can open
 /// again to look into.
-pub(crate) fn host_with_store(
+pub fn host_with_store(
     llm: ScriptedModel,
     root: &Path,
     db: &Path,
@@ -179,7 +179,7 @@ pub(crate) fn host_with_store(
     host_over(rt, store, llm, root)
 }
 
-pub(crate) fn host_over(
+pub fn host_over(
     runtime: tokio::runtime::Runtime,
     store: Store,
     llm: ScriptedModel,
@@ -189,7 +189,7 @@ pub(crate) fn host_over(
 }
 
 /// A host whose runs start from `agent`.
-pub(crate) fn host_of(
+pub fn host_of(
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
@@ -199,7 +199,7 @@ pub(crate) fn host_of(
 }
 
 /// [`host_on`] on a machine whose CLIs are in `search`.
-pub(crate) fn host_with_clis(
+pub fn host_with_clis(
     llm: ScriptedModel,
     root: &Path,
     search: CliSearchPath,
@@ -239,7 +239,7 @@ fn host_given(
         home: Some(own.join("home")),
         services,
     };
-    heiko::install();
+    crate::install();
     let (host, events) =
         Host::with_agent(runtime, agent, store, config).unwrap();
     let host = disable_memory_after_run(host);
@@ -251,7 +251,7 @@ fn host_given(
 }
 
 /// A repository list of the test's own, so tests do not share one.
-pub(crate) fn fresh_repo_list() -> PathBuf {
+pub fn fresh_repo_list() -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNT: AtomicU32 = AtomicU32::new(0);
     // A directory of its own: a host keeps its plugins' files next to
@@ -269,9 +269,9 @@ pub(crate) fn fresh_repo_list() -> PathBuf {
 /// How long a test waits for what a run does. Each wait ends as soon as
 /// the thing happens; the bound is generous because a run's turn ends
 /// with jj work, and the tests share the machine with every other test.
-pub(crate) const WAIT: Duration = Duration::from_secs(60);
+pub const WAIT: Duration = Duration::from_secs(60);
 
-pub(crate) fn try_run_event(
+pub fn try_run_event(
     events: &mut heiko_ui::host::HostWiring,
 ) -> Result<RunEvent, tokio::sync::mpsc::error::TryRecvError> {
     loop {
@@ -281,13 +281,11 @@ pub(crate) fn try_run_event(
     }
 }
 
-pub(crate) fn until_end(
-    events: &mut heiko_ui::host::HostWiring,
-) -> Vec<RunEvent> {
+pub fn until_end(events: &mut heiko_ui::host::HostWiring) -> Vec<RunEvent> {
     let deadline = std::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
     while std::time::Instant::now() < deadline {
-        match crate::common::host::try_run_event(events) {
+        match try_run_event(events) {
             Ok(event) => {
                 let end = matches!(event, RunEvent::RunEnd { .. });
                 seen.push(event);
@@ -303,13 +301,13 @@ pub(crate) fn until_end(
 
 /// Starts a top-level run in the repository with `prompt`, the run the
 /// others nest under (runs nest one level), and returns its id.
-pub(crate) fn top_level(host: &Host, prompt: &str) -> RunId {
+pub fn top_level(host: &Host, prompt: &str) -> RunId {
     host.block_on(host.start(prompt, &ModelChoice::default(), REPO))
         .unwrap()
         .id
 }
 
-pub(crate) fn wait_until_done(host: &Host, run: &RunId) {
+pub fn wait_until_done(host: &Host, run: &RunId) {
     let deadline = std::time::Instant::now() + WAIT;
     while host.is_running(run) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
@@ -318,7 +316,7 @@ pub(crate) fn wait_until_done(host: &Host, run: &RunId) {
 }
 
 /// Receives until `RunEnd` and then waits for `run` to stop running.
-pub(crate) fn finish_run(
+pub fn finish_run(
     host: &Host,
     events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
@@ -329,7 +327,7 @@ pub(crate) fn finish_run(
 }
 
 /// Starts a top-level run in [`REPO`] with `prompt` and waits for it to finish.
-pub(crate) fn start_and_finish(
+pub fn start_and_finish(
     host: &Host,
     events: &mut heiko_ui::host::HostWiring,
     prompt: &str,
@@ -341,7 +339,7 @@ pub(crate) fn start_and_finish(
 
 /// Resumes `run` with `prompt` (default model choice) and waits for it to
 /// finish.
-pub(crate) fn resume_and_finish(
+pub fn resume_and_finish(
     host: &Host,
     events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
@@ -354,7 +352,7 @@ pub(crate) fn resume_and_finish(
 
 /// A host keeping its files in `dir` with all built-in Luau plugins enabled,
 /// `checkout` registered as [`REPO`], and an optional decider service.
-pub(crate) fn host_with_luau_plugins(
+pub fn host_with_luau_plugins(
     dir: &Path,
     llm: ScriptedModel,
     checkout: Checkout,
@@ -370,7 +368,7 @@ pub(crate) fn host_with_luau_plugins(
 }
 
 /// A Luau plugin's folded state in `view`, or `Value::Null` when absent.
-pub(crate) fn luau_plugin_state(
+pub fn luau_plugin_state(
     view: &heiko_ui_state::view::RunView,
     plugin: &str,
 ) -> serde_json::Value {

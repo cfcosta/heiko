@@ -28,14 +28,19 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the shared agent overview declares its plugin identifier",
     ),
     (
+        "heiko-ui-plugin/src/decide.rs",
+        "heiko_decide",
+        "the shared decide contract declares its plugin identifier",
+    ),
+    (
+        "heiko-ui-plugin/src/luau/catalog.rs",
+        "heiko_luau_plugins",
+        "the shared Luau catalog declares its manager plugin identifier",
+    ),
+    (
         "heiko-ui-rune/src/plugins.rs",
         "heiko_luau_plugins",
         "plugin registry projects Luau plugin overview from heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/native_slots/agents.rs",
-        "heiko_luau_plugins",
-        "Luau root agents native slot queries heiko-luau-plugins manager",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/native_slots/phones_management.rs",
@@ -73,26 +78,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root UI state projects enabled heiko-tools state",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/plugin_details.rs",
-        "heiko_luau_plugins",
-        "Luau root plugin details UI state projects heiko-luau-plugins data",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/models/agent_keys.rs",
-        "heiko_agents",
-        "Luau root agent keys model reads heiko-agents catalog data",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/models/decide_settings.rs",
-        "heiko_decide",
-        "Luau root decide settings model binds heiko-decide settings",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
-        "heiko_luau_plugins",
-        "Luau root nav state projects heiko-luau-plugins entries",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
         "heiko_phones",
         "Luau root nav state exposes the heiko-phones plugin surface",
@@ -111,11 +96,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-rune/src/shell/search.rs",
         "heiko_phones",
         "shell search routes to the heiko-phones plugin surface",
-    ),
-    (
-        "heiko-ui-rune/src/state.rs",
-        "heiko_luau_plugins",
-        "shell state projects Luau plugin state from heiko-luau-plugins",
     ),
     (
         "heiko-ui-state/src/route.rs",

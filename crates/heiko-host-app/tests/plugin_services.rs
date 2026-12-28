@@ -106,7 +106,7 @@ fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         heiko_ui_state::plugins::install(
-            heiko::plugins().with_host(Resumer, ResumerHost),
+            heiko_host_app::plugins().with_host(Resumer, ResumerHost),
         )
     });
 }
@@ -312,7 +312,7 @@ fn the_store_is_opened_by_what_fills_its_slot() {
 #[test]
 fn the_kernels_slots_are_ones_a_plugin_declares_it_fills() {
     use std::collections::BTreeSet;
-    let registry = heiko::plugins();
+    let registry = heiko_host_app::plugins();
     let filled: BTreeSet<&str> = registry
         .plugins()
         .flat_map(|plugin| plugin.declaration().reach.fills.iter())

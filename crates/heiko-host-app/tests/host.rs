@@ -811,7 +811,7 @@ fn a_listed_repository_keeps_its_id() {
     // Every plugin's host half, as the app has them: heiko.forge is
     // heiko-luau-plugins' (heiko-github is a Luau plugin), there as heiko
     // starts and lists what it cloned, before the test's own forge.
-    heiko::install();
+    heiko_host_app::install();
     let data = tempfile::tempdir().unwrap();
     let remote = tempfile::tempdir().unwrap();
     served(remote.path(), "a/proj");
@@ -861,7 +861,7 @@ fn a_listed_repository_keeps_its_id() {
 }
 
 fn config_on(data: &Path) -> HostConfig {
-    heiko::install();
+    heiko_host_app::install();
     host_config(data)
 }
 
@@ -1142,7 +1142,7 @@ fn an_effort_the_model_does_not_take_runs_at_auto() {
 fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     // heiko-memory is a Luau plugin: the app's plugins, Luau's host half
     // with them.
-    heiko::install();
+    heiko_host_app::install();
     let src = tempfile::tempdir().unwrap();
     git(src.path(), &["init", "--quiet"]);
     std::fs::write(src.path().join("a.txt"), "one\n").unwrap();
@@ -1645,7 +1645,7 @@ fn conversations_go_back_to_their_connections() {
 /// prompt, on the newest luna at low.
 #[test]
 fn memory_saves_after_each_run_on_luna_by_default() {
-    heiko::install();
+    heiko_host_app::install();
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hello"))
         .turn(|t| t.text("nothing worth keeping"));
@@ -2388,7 +2388,7 @@ fn the_interfaces_state_comes_back_after_a_restart() {
             ..host_config(&dir)
         };
         let agent = Agent::new(ScriptedModel::new()).name("coder");
-        heiko::install();
+        heiko_host_app::install();
         Host::with_agent(rt, agent, store, config).unwrap().0
     };
     let set = |key: &str, value: Option<serde_json::Value>| UiEvent {
@@ -3289,7 +3289,7 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
 fn an_owner_override_is_visible_only_after_save_and_can_return_to_defaults() {
     use heiko_ui_plugin::{OwnerId, Scope, SettingsEdit};
     let data = tempfile::tempdir().unwrap();
-    heiko::install();
+    heiko_host_app::install();
     let open = || {
         let runtime = runtime();
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();

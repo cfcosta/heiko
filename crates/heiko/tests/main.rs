@@ -1,23 +1,13 @@
-//! Full-stack integration tests of the composed `heiko` desktop app (host +
-//! plugins), in one binary: linking one rather than one per file is most of
-//! what building the tests costs (docs/reference/testing.md, "One binary per
-//! crate").
+//! Desktop UI / Rune integration tests of the composed `heiko` app, in one
+//! binary: linking one rather than one per file is most of what building the
+//! tests costs (docs/reference/testing.md, "One binary per crate").
+//!
+//! Headless host integration tests live in `crates/heiko-host-app/tests/`.
 
 mod common;
 
 mod chat;
-mod compaction;
-mod crash_model;
 mod direnv;
-mod host;
 mod issues_model;
-mod kernel;
-mod launch;
 mod mcp;
-mod notify;
-mod perf;
-mod plugin_services;
-mod pr_open;
 mod pr_shipping_model;
-mod push;
-mod restart;

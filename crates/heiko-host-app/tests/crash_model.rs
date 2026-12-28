@@ -757,7 +757,7 @@ impl Life {
         });
         let root = disk.dir.path();
         let agent = Agent::new(Coder::default()).name("coder");
-        heiko::install();
+        heiko_host_app::install();
         let (host, events) =
             Host::with_agent_no_jobs(runtime, agent, store, host_config(root))
                 .unwrap();
@@ -1910,7 +1910,7 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     let list_path = root.join("repositories.json");
     let repos_dir = root.join("repos");
 
-    heiko::install();
+    heiko_host_app::install();
     let open_host = |db_path: PathBuf| {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1993,7 +1993,7 @@ fn folder_fixture(root: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn failed_relist_preserves_visibility_and_can_retry() {
-    heiko::install();
+    heiko_host_app::install();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = folder_fixture(root, "lib");
@@ -2019,7 +2019,7 @@ fn failed_relist_preserves_visibility_and_can_retry() {
 
 #[test]
 fn another_folder_can_finish_while_a_local_import_is_paused() {
-    heiko::install();
+    heiko_host_app::install();
     let dir = tempfile::tempdir().unwrap();
     let first = folder_fixture(dir.path(), "one");
     let second = folder_fixture(dir.path(), "two");
@@ -2060,7 +2060,7 @@ fn another_folder_can_finish_while_a_local_import_is_paused() {
 
 #[test]
 fn a_failed_interruption_pass_cannot_start_a_second_set_of_workers() {
-    heiko::install();
+    heiko_host_app::install();
     let root = tempfile::tempdir().unwrap();
     let runtime = crate::common::host::runtime();
     let fuse = Arc::new(Fuse::default());
