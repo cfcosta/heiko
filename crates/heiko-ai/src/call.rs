@@ -1,6 +1,14 @@
 //! One logical input across transport recoveries and delayed retries.
 //! The driver supplies events and wakeups. The call owns the answer,
-//! retry budget and usage of previous attempts. It never polls a stream.
+//! retry budget and charges outside the final answer. It never polls a stream.
+//!
+//! Begin with [`Input::Ready`]. On [`Effect::Send`], call the session with
+//! [`InferenceCall::budget`]. Feed events from that stream one at a time.
+//! On [`Effect::Retry`], drop the stream before waiting. A retry is already
+//! reserved. Feed [`Input::Ready`] again when the absolute wake time arrives.
+//! Supply only events from the current stream and signal cancellation or
+//! deadline expiry even when a read or wait is pending. Once the call emits
+//! [`Effect::Finish`], use [`InferenceCall::into_parts`] to account for it.
 
 use std::time::Duration;
 
@@ -115,6 +123,52 @@ impl InferenceCall {
     #[inline]
     pub fn advance(&mut self, input: Input) -> Effect<'_> {
         self.step(input, Instant::now, jitter)
+    }
+
+    /// Use an explicit clock reading and a full-jitter sample in `[0, 1)`.
+    /// This drives the same decisions as [`Self::advance`] during trace replay.
+    /// Supply nondecreasing times and a fresh budget for each replay. Send
+    /// [`Input::Deadline`] when a deadline interrupts a read or a wait.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use heiko_ai::{
+    ///     call::{Effect, End, InferenceCall, Input},
+    ///     event::{AssistantEvent, ErrorReason},
+    ///     retry::{AttemptBudget, Class, RetryPolicy},
+    /// };
+    /// use tokio::time::Instant;
+    ///
+    /// let policy = RetryPolicy {
+    ///     max_attempts: 2,
+    ///     base: Duration::from_secs(2),
+    ///     max_delay: Duration::from_secs(8),
+    /// };
+    /// let mut call = InferenceCall::new(AttemptBudget::new(policy));
+    /// let now = Instant::now();
+    /// assert!(matches!(call.advance_at(Input::Ready, now, 0.5), Effect::Send));
+    /// let start = AssistantEvent::Start {
+    ///     model: "test".into(), response_id: None, timestamp: 0,
+    /// };
+    /// assert!(matches!(call.advance(Input::Event(start)), Effect::Read));
+    /// let refused = AssistantEvent::Error {
+    ///     reason: ErrorReason::Error, message: "busy".into(),
+    ///     class: Class::Retryable, usage: Default::default(),
+    /// };
+    /// let Effect::Retry { at, .. } = call.advance_at(Input::Event(refused), now, 0.5)
+    ///     else { panic!("expected a retry") };
+    /// assert_eq!(at, now + Duration::from_secs(1));
+    /// assert!(matches!(call.advance_at(Input::Ready, now, 0.5), Effect::Ignore));
+    /// assert!(matches!(call.advance(Input::Cancel), Effect::Finish(End::Cancelled)));
+    /// assert!(matches!(call.advance_at(Input::Ready, at, 0.5), Effect::Ignore));
+    /// ```
+    pub fn advance_at(
+        &mut self,
+        input: Input,
+        now: Instant,
+        jitter: f64,
+    ) -> Effect<'_> {
+        self.step(input, || now, || jitter)
     }
 
     #[inline]

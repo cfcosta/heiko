@@ -95,10 +95,12 @@ setting or a late tool result can force a full request.
 
 - Give each logical input a fresh `AttemptBudget`. Configure it before
   cloning. Its default three attempts include the initial request, protocol
-  recovery, a fallback and any delayed retry, in total. The agent manages
-  backoff. Standalone callers can reserve a retry with `budget.retry` and
-  must wait for the returned duration. Use `observed()` to require separate
-  admission for each send.
+  recovery, a fallback and any delayed retry, in total. The agent and
+  plugin requests use [`call::InferenceCall`](../../docs/reference/inference.md#one-logical-call).
+  Standalone callers can use that same decision loop. A `Retry` effect
+  already reserves the next attempt. When managing retries directly with
+  `budget.retry`, wait for its returned duration. Use `observed()` to
+  require separate admission for each send.
 - A transient pre-dispatch failure or explicit refusal can qualify.
   A lost reply after possible delivery, an acknowledgement, usage or
   output prevents automatic repetition. A transient error class alone

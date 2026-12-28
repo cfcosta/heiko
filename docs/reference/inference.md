@@ -4,6 +4,43 @@ These rules apply to `heiko-ai` and the runner that consumes its events.
 Keep the transport tests offline. Use the real decoders, the accumulator
 and the runner to check the same contract from bytes to tool dispatch.
 
+## One logical call
+
+For one input, `call::InferenceCall` owns the answer, the attempt budget and
+the charges outside the answer. It never opens a socket or sleeps. Both
+the agent and plugin requests drive it with the same loop. A standalone
+caller can use the same transitions.
+
+| Input or effect                      | Driver action                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `Input::Ready`                       | Begin the input or wake at the requested retry time.                                                    |
+| `Effect::Send`                       | Admit one request, pass `call.budget()` to the session and own just that stream.                        |
+| `Effect::Read` or `Effect::Emit`     | Forward any accepted fragment once. Feed the next event or `Input::Closed` at EOF.                      |
+| `Effect::Retry`                      | Report the previous attempt, drop the stream and release its permit. Wait until the absolute `at` time. |
+| `Input::Cancel` or `Input::Deadline` | Interrupt the call, including a wait for another attempt.                                               |
+| `Effect::Finish`                     | Drop the stream and consume the result with `into_parts()`.                                             |
+| `Effect::Ignore`                     | Keep the current state. An early wakeup cannot start another send.                                      |
+
+During backoff the next attempt is already reserved. Only the current
+stream can supply events. Discard events from an old stream before
+dispatching its successor. For deterministic tests, use `advance_at` with
+the recorded time and jitter sample. The driver supplies deadline and
+cancellation signals even when a provider is silent.
+
+The agent checks cancellation and the absolute deadline before polling
+the stream. If output stays ready, it yields and checks for steering
+after at most 128 events. A steering cut retains completed calls and
+partial text. Cancellation, a missing terminal and a grammar error stop
+tool execution. A zero delay still yields once. A context repair starts a
+different input under the original run deadline.
+
+Add the usage returned by `into_parts()` to the answer's own usage once.
+The separate total includes earlier attempts and a charge on a rejected
+terminal. An attempt observer sees that individual charge too. Plugin
+requests with an observer use `AttemptBudget::observed()` to require
+admission before every send. Internal recovery and fallback are disabled
+on those requests.
+
 ## Event boundaries
 
 A Google Interactions or Responses SSE event ends at a blank line.
@@ -14,17 +51,20 @@ Ignore comments and unknown, well-formed event types. Fail the turn on
 invalid UTF-8, malformed JSON, a malformed known payload or a frame over the
 limit. The default inference line and accumulated data limit is 16 MiB.
 The general-purpose SSE decoder still offers an explicit lenient EOF flush
-for callers that need it.
+for callers that need it. A turn that already consumed bytes cannot
+dispatch a new HTTP request, even if the only input was a heartbeat.
+The first terminal closes the turn, including within a single parser batch.
 
 ## Tool safety
 
 A truncated turn cannot authorize tools. A Responses incomplete event must
 carry the matching status and a known reason. Accept the historical missing
 status on a completed text response only. Preserve usage even on an error.
-A successful Google function call needs a name and a closed step. The service
-can omit arguments for a call with no inputs. Explicit initial arguments
-must be an object and streamed argument fragments must be strings encoding
-an object. Malformed fields must never become a valid empty call.
+An executable Google function call needs an ID, a name, a closed step
+and an argument object. An explicit `{}` represents no inputs. Streamed
+argument fragments must be strings whose concatenation encodes an object.
+Missing arguments or an empty fragment without a complete object must
+never become a valid empty call.
 
 ## Attempt diagnostics
 

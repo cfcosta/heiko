@@ -251,7 +251,7 @@ fn replay_and_charges_follow_the_trace(tc: hegel::TestCase) {
     let mut reserved = 1;
     loop {
         let now = time(scheduled);
-        let entry = call.step(Input::Ready, || now, || unreachable!());
+        let entry = call.advance_at(Input::Ready, now, 0.5);
         if scheduled >= limit {
             assert!(matches!(entry, Effect::Finish(End::Deadline)));
             break;
@@ -313,7 +313,7 @@ fn replay_and_charges_follow_the_trace(tc: hegel::TestCase) {
             }
         };
         let next = scheduled + units;
-        let effect = call.step(input, || now, || 0.5);
+        let effect = call.advance_at(input, now, 0.5);
         if outcome >= 7 || visible || reserved >= max || next >= limit {
             assert!(matches!(effect,Effect::Finish(end) if end==expected));
             break;
