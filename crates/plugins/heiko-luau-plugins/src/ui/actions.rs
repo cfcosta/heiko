@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use super::{
     COMMAND,
     LuauPluginsUi,
-    embed::{PAGE_PARAM, PROJECT_PARAM},
     pages::{app_page_link, project_page_link},
 };
 use crate::{Act, Declaration};
@@ -28,140 +27,85 @@ pub(super) const SCOPE_TO: &str = "scope-to";
 /// An input's `submit` that sends the composer, as Enter there would.
 pub(super) const SUBMIT: &str = "heiko.submit";
 
-/// What a Luau tree's action starting with `heiko.` asks of the interface,
-/// on `run`, the run the tree is drawn in or its page shows: whether it
-/// was one. When `plugin` is `Some((declaration, built_in))`, privileged
-/// actions are checked against the plugin's declared capabilities.
+/// Synthetic submit controls already carry an input key from the rendered tree.
 pub(super) fn kernel_action(
     action: &str,
     args: &Value,
     run: Option<&RunId>,
-    plugin: Option<(&Declaration, bool)>,
+    (declaration, built_in): (&Declaration, bool),
     handle: &Handle,
 ) -> bool {
     let Some(kernel) = action.strip_prefix("heiko.") else {
         return false;
     };
-    if let Some((declaration, built_in)) = plugin
-        && let Err(reason) =
-            crate::allows_interface_action(declaration, built_in, kernel, args)
-    {
-        handle.note(reason);
-        return true;
-    }
-    let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
-    match kernel {
-        // To the run going on, cutting in.
-        "steer" => {
-            if let Some(run) = run {
-                handle.steer(run, text("text"));
-            }
+    if let Some(id) = kernel.strip_prefix("submit/") {
+        let text = args["text"].as_str().unwrap_or_default();
+        handle.set_ui(draft_key(id), (!text.is_empty()).then(|| text.into()));
+        handle.request(heiko_ui_plugin::Request::Submit);
+    } else {
+        match crate::InterfaceAction::parse(declaration, built_in, kernel, args)
+        {
+            Ok(effect) => effect.apply(&declaration.name, run, handle),
+            Err(reason) => handle.note(reason),
         }
-        // The next message: to the run, or as a new one.
-        "send" => handle.send(run, text("text")),
-        "composer" => handle.composer(text("text")),
-        // What the input `id` holds, as if the person had typed `text`:
-        // a draft to edit, such as a plan put back in its editor.
-        "draft" => {
-            let said = text("text");
-            // Its inputs' drafts are kept under the plugin's name, as
-            // its trees draw them.
-            let id = match plugin {
-                Some((declaration, _)) => {
-                    format!("{}/{}", declaration.name, text("id"))
-                }
-                None => text("id"),
-            };
-            handle.set_ui(
-                draft_key(&id),
-                (!said.is_empty()).then(|| said.into()),
-            );
-        }
-        // In the project's repository `repo` names, or its first.
-        "start" => {
-            match args["repo"].as_str().filter(|repo| !repo.is_empty()) {
-                Some(repo) => {
-                    handle.start_in(text("project"), repo, text("text"));
-                }
-                None => handle.start(text("project"), text("text")),
-            }
-        }
-        "alert" => handle.alert(text("title"), text("message")),
-        "details" => handle.run_details(),
-        "pane" => handle.open_pane(),
-        // A sign-in's code to paste, the page to paste it on, and setup's
-        // step done (ADR 0050, gap E).
-        "copy" => {
-            handle.copy(text("text"));
-            // And the page to paste it on, when it says one.
-            let url = text("url");
-            if crate::https_host(&url).is_some() {
-                handle.open_url(url);
-            }
-        }
-        "open_url" => {
-            let url = text("url");
-            if crate::https_host(&url).is_some() {
-                handle.open_url(url);
-            }
-        }
-        "setup_done" => handle.setup_done(),
-        "open_run" => handle.open_run(&RunId(text("run").into())),
-        // Stops the run, as its Stop button does.
-        "cancel" => {
-            if let Some(run) = run {
-                handle.cancel(run);
-            }
-        }
-        // Enter in an input of a command's popover: what it says stays
-        // its draft, which Enter would clear, and the composer is sent.
-        submit if submit.starts_with("submit/") => {
-            let id = &submit["submit/".len()..];
-            let said = text("text");
-            handle
-                .set_ui(draft_key(id), (!said.is_empty()).then(|| said.into()));
-            handle.request(heiko_ui_plugin::Request::Submit);
-        }
-        other => handle
-            .note(format!("`heiko.{other}` is not one of heiko's actions")),
     }
     true
 }
 
-/// `heiko.open`, which opens one of `plugin`'s own pages: `{ page, params,
-/// project }`, of the project whose id `project` is or of the app
-/// without one (ADR 0050, gap L). Whether `action` was it.
-pub(super) fn open_own(
-    plugin: &str,
-    action: &str,
-    args: &Value,
-    handle: &Handle,
-) -> bool {
-    if action != "heiko.open" {
-        return false;
-    }
-    let page = args["page"].as_str().unwrap_or_default();
-    let mut link = match args[PROJECT_PARAM]
-        .as_str()
-        .filter(|project| !project.is_empty())
-    {
-        Some(project) => project_page_link(plugin, page, project),
-        None => app_page_link(plugin, page),
-    };
-    if let Some(params) = args["params"].as_object() {
-        for (name, value) in params {
-            if name == PAGE_PARAM || name == PROJECT_PARAM {
-                continue;
+impl crate::InterfaceAction {
+    pub(super) fn apply(
+        self,
+        plugin: &str,
+        run: Option<&RunId>,
+        handle: &Handle,
+    ) {
+        match self {
+            Self::Steer(text) => {
+                if let Some(run) = run {
+                    handle.steer(run, text);
+                }
             }
-            let value = match value {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            };
-            link = link.param(name.clone(), value);
+            Self::Send(text) => handle.send(run, text),
+            Self::Composer(text) => handle.composer(text),
+            Self::Draft { id, text } => {
+                handle.set_ui(
+                    draft_key(&format!("{plugin}/{id}")),
+                    (!text.is_empty()).then(|| text.into()),
+                );
+            }
+            Self::Alert { title, message } => handle.alert(title, message),
+            Self::Details => handle.run_details(),
+            Self::Pane => handle.open_pane(),
+            Self::Copy { text, url } => {
+                handle.copy(text);
+                if let Some(url) = url {
+                    handle.open_url(url);
+                }
+            }
+            Self::OpenUrl(url) => handle.open_url(url),
+            Self::SetupDone => handle.setup_done(),
+            Self::OpenRun(run) => handle.open_run(&run),
+            Self::Cancel => {
+                if let Some(run) = run {
+                    handle.cancel(run);
+                }
+            }
+            Self::Open {
+                page,
+                project,
+                params,
+            } => {
+                let mut link = match project {
+                    Some(project) => project_page_link(plugin, &page, &project),
+                    None => app_page_link(plugin, &page),
+                };
+                for (name, value) in params {
+                    link = link.param(name, value);
+                }
+                handle.navigate(link);
+            }
         }
     }
-    handle.navigate(link);
-    true
 }
 
 pub(super) fn luau_action(

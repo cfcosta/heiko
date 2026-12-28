@@ -161,6 +161,16 @@ impl Catalog {
         self.repos.iter().find(|repo| &repo.id == id)
     }
 
+    /// The plugin editor always uses the installed source checkout.
+    pub fn plugin_source(&self) -> Option<&RepoId> {
+        self.repos
+            .iter()
+            .find(|repo| {
+                !repo.hidden && repo.kind.as_deref() == Some("plugins")
+            })
+            .map(|repo| &repo.id)
+    }
+
     /// A removed checkout still has a stable id in history.
     pub fn checkout_name<'a>(&'a self, id: &'a RepoId) -> &'a str {
         self.repo_by_id(id).map_or(&id.0, |repo| &repo.name)

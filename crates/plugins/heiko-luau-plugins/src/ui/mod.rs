@@ -49,14 +49,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use actions::{
-    kernel_action,
-    luau_action,
-    open_own,
-    page_action,
-    page_run,
-    reveal,
-};
+use actions::{kernel_action, luau_action, page_action, page_run, reveal};
 #[cfg(test)]
 use chrome::setup_step;
 use chrome::{
@@ -113,24 +106,8 @@ impl UiPlugin for LuauPluginsUi {
     /// What an action left.
     fn reply(&self, reply: Value, handle: &Handle) {
         if let Ok(done) = serde_json::from_value::<ActionReply>(reply) {
-            let run = done.run.as_ref();
-            if let Some(asked) = &done.interface {
-                let action = asked["action"].as_str().unwrap_or_default();
-                if open_own(
-                    &done.plugin,
-                    &format!("heiko.{action}"),
-                    &asked["args"],
-                    handle,
-                ) {
-                    return;
-                }
-                kernel_action(
-                    &format!("heiko.{action}"),
-                    &asked["args"],
-                    run,
-                    None,
-                    handle,
-                );
+            if let Some(effect) = done.interface {
+                effect.apply(&done.plugin, done.run.as_ref(), handle);
             }
         }
     }
@@ -171,16 +148,13 @@ impl UiPlugin for LuauPluginsUi {
             .strip_prefix(LUAU)
             .and_then(|rest| rest.split_once('/'))
         {
-            if open_own(plugin, own, args, &view.handle) {
-                return;
-            }
             let run = view.run.map(|run| run.id.clone());
             let (decl, built_in) = plugin_caps(plugin);
             if kernel_action(
                 own,
                 args,
                 run.as_ref(),
-                Some((&decl, built_in)),
+                (&decl, built_in),
                 &view.handle,
             ) {
                 return;
@@ -193,23 +167,20 @@ impl UiPlugin for LuauPluginsUi {
             .strip_prefix(LUAU_PAGE)
             .and_then(|rest| rest.split_once('/'))
         {
-            if open_own(plugin, own, args, &view.handle) {
-                return;
-            }
-            let Some(run) = page_run(plugin, view) else {
-                return;
-            };
+            let run = page_run(plugin, view);
             let (decl, built_in) = plugin_caps(plugin);
             if kernel_action(
                 own,
                 args,
-                Some(&run),
-                Some((&decl, built_in)),
+                run.as_ref(),
+                (&decl, built_in),
                 &view.handle,
             ) {
                 return;
             }
-            luau_action(plugin, own, args, Some(run), view);
+            if let Some(run) = run {
+                luau_action(plugin, own, args, Some(run), view);
+            }
             return;
         }
         if let Some((plugin, own)) = action
@@ -233,17 +204,8 @@ impl UiPlugin for LuauPluginsUi {
                 }
                 return;
             }
-            if open_own(plugin, own, args, &view.handle) {
-                return;
-            }
             let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(
-                own,
-                args,
-                None,
-                Some((&decl, built_in)),
-                &view.handle,
-            ) {
+            if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
             }
             view.handle.act(Act::AppAction {
@@ -257,17 +219,8 @@ impl UiPlugin for LuauPluginsUi {
             .strip_prefix(LUAU_PROJECT)
             .and_then(|rest| rest.split_once('/'))
         {
-            if open_own(plugin, own, args, &view.handle) {
-                return;
-            }
             let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(
-                own,
-                args,
-                None,
-                Some((&decl, built_in)),
-                &view.handle,
-            ) {
+            if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
             }
             if let Some(project) = view.params.get(PROJECT_PARAM) {

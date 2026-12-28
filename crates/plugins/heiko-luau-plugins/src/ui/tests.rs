@@ -152,10 +152,9 @@ fn an_action_may_ask_the_interface_when_done() {
         plugin: "p".into(),
         run: Some(RunId("r1".into())),
         error: None,
-        interface: Some(json!({
-            "action": "composer",
-            "args": { "text": "about the note" },
-        })),
+        interface: Some(crate::InterfaceAction::Composer(
+            "about the note".into(),
+        )),
     };
     LuauPluginsUi.reply(serde_json::to_value(&done).unwrap(), &handle);
     let asked = asked.borrow();
@@ -200,7 +199,7 @@ fn a_trees_heiko_actions_ask_the_interface() {
     let run = RunId("r1".into());
     let mut decl = Declaration::default();
     decl.uses.chats = true;
-    let caps = Some((&decl, false));
+    let caps = (&decl, false);
     assert!(kernel_action(
         "heiko.steer",
         &json!({ "text": "stop" }),
@@ -281,7 +280,7 @@ fn a_draft_action_fills_the_plugins_own_input() {
         name: "my-plugin".into(),
         ..Declaration::default()
     };
-    let caps = Some((&decl, true));
+    let caps = (&decl, true);
     for text in ["1. Parse the header", ""] {
         assert!(kernel_action(
             "heiko.draft",
@@ -1449,24 +1448,24 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     );
     let bare = Declaration::default();
     assert!(kernel_action(
-        "heiko.start",
-        &json!({ "project": "p", "text": "hi" }),
+        "heiko.send",
+        &json!({ "text": "hi" }),
         None,
-        Some((&bare, false)),
+        (&bare, false),
         &handle
     ));
     assert!(kernel_action(
         "heiko.open_url",
         &json!({ "url": "https://evil.example/" }),
         None,
-        Some((&bare, false)),
+        (&bare, false),
         &handle
     ));
     assert!(kernel_action(
         "heiko.setup_done",
         &json!({}),
         None,
-        Some((&bare, false)),
+        (&bare, false),
         &handle
     ));
     assert!(
@@ -1616,12 +1615,8 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(statuses[0].tone, heiko_ui_data::theme::Tone::Good);
 }
 
-/// ADR 0075, `heiko.start`: `{ project, repo?, text }` starts a run in
-/// the project with that id, in its repository named `repo`, or in its
-/// first when it names none. `heiko.open` opens a page of the project
-/// `project` names.
 #[test]
-fn heiko_start_and_open_take_a_project() {
+fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     use std::{cell::RefCell, rc::Rc};
 
     use heiko_ui_plugin::Request;
@@ -1633,47 +1628,34 @@ fn heiko_start_and_open_take_a_project() {
     );
     let mut decl = Declaration::default();
     decl.uses.chats = true;
-    let caps = Some((&decl, false));
+    decl.name = "todo".to_owned();
+    let caps = (&decl, false);
     assert!(kernel_action(
         "heiko.start",
-        &json!({ "project": "p-1", "text": "go" }),
+        &json!({"project":"someone-else", "repo":"private", "text":"write"}),
         None,
         caps,
-        &handle
+        &handle,
     ));
+    assert!(matches!(asked.borrow_mut().pop(), Some(Request::Note(_))));
     assert!(kernel_action(
-        "heiko.start",
-        &json!({ "project": "p-1", "repo": "docs", "text": "write" }),
-        None,
-        caps,
-        &handle
-    ));
-    assert!(open_own(
-        "todo",
         "heiko.open",
         &json!({ "page": "board", "project": "p-1", "params": { "id": 7 } }),
+        None,
+        caps,
         &handle
     ));
     // The old `repo` names no project: the page of the app.
-    assert!(open_own(
-        "todo",
+    assert!(kernel_action(
         "heiko.open",
         &json!({ "page": "board", "repo": "docbert" }),
+        None,
+        caps,
         &handle
     ));
     assert_eq!(
         asked.borrow().as_slice(),
         [
-            Request::Start {
-                project: "p-1".into(),
-                repo: None,
-                text: "go".into(),
-            },
-            Request::Start {
-                project: "p-1".into(),
-                repo: Some("docs".into()),
-                text: "write".into(),
-            },
             Request::Navigate(
                 project_page_link("todo", "board", "p-1")
                     .param("id", "7")
@@ -1684,55 +1666,18 @@ fn heiko_start_and_open_take_a_project() {
     );
 }
 
-/// ADR 0075, the plugins repository's own project and a setting's
-/// scope: a project's id says neither its name nor which project the
-/// plugins repository is, so the host says both (`Overview::projects`,
-/// `Overview::own_project`). "Applies to" names each project by its
-/// name and scopes by its id, without the plugins repository's own;
-/// the chats writing plugins are the runs of that project; and
-/// `/plugin` starts a chat in it, by id.
 #[test]
-fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
+fn authoring_needs_a_source_checkout_and_no_project() {
     use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
     use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::{PluginValue, Request, ViewCx};
-    let overview = |own: Option<&str>| Overview {
-        projects: vec![
-            crate::ProjectName {
-                id: "p-1".into(),
-                name: "Acme".into(),
-            },
-            crate::ProjectName {
-                id: "p-own".into(),
-                name: crate::REPO.into(),
-            },
-        ],
-        own_project: own.map(str::to_owned),
+    use heiko_ui_plugin::{Request, ViewCx};
+    let overview = |id: Option<&str>| Overview {
+        source: id.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
         ..Overview::default()
     };
-    let kept = heiko_ui_plugin::testing::ProjectValues::new(&BTreeMap::from([
-        ("p-1".to_owned(), crate::ProjectValues::default()),
-        ("p-own".to_owned(), crate::ProjectValues::default()),
-    ]));
-    let projects = kept.refs();
-    let run = |id: &str, project: &str| RunInfo {
-        id: RunId(id.into()),
-        project: project.into(),
-        checkout: None,
-        issue: None,
-        live: false,
-        title: format!("chat {id}"),
-        answer: None,
-        context: 0,
-        window: None,
-    };
-    let runs = || {
-        vec![
-            (run("r1", "p-1"), PluginValue::typed(State::default())),
-            (run("r2", "p-own"), PluginValue::typed(State::default())),
-        ]
-    };
+    let projects = BTreeMap::new();
+    let runs = Vec::new;
     let cards = |_: &RunId| Vec::new();
     let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
     let settings = crate::LuauSettings::default();
@@ -1763,14 +1708,11 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     commands::start_plugin_chat("a todo list", &mut view);
     assert_eq!(
         asked.borrow().as_slice(),
-        [Request::Start {
-            project: "p-own".into(),
-            repo: None,
+        [Request::AuthorPlugin {
+            checkout: heiko_ui_plugin::RepoId("p-own".into()),
             text: format!("/{} a todo list", crate::SKILL),
         }]
     );
-    // Before the host lists the plugins repository, there is no project
-    // to start in: its name is no id.
     asked.borrow_mut().clear();
     let unlisted = overview(None);
     let mut view = view_of(&unlisted);

@@ -395,7 +395,6 @@ local function open_plugins_yours_writable(app)
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {
-				own_project = "heiko-agent",
 				plugins = {
 					{
 						name = "commit-style",

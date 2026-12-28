@@ -28,6 +28,8 @@ pub mod chats;
 #[cfg(feature = "host")]
 #[cfg(feature = "host")]
 mod command_op;
+mod interface;
+pub use interface::InterfaceAction;
 #[cfg(feature = "host")]
 pub mod desktop;
 #[cfg(feature = "host")]
@@ -1208,10 +1210,9 @@ pub struct Overview {
     /// name is not in its id.
     #[serde(default)]
     pub projects: Vec<ProjectName>,
-    /// The project the plugins repository is, once the host lists it:
-    /// its id is given, never made from its name.
+    /// The editable plugin source, when available.
     #[serde(default)]
-    pub own_project: Option<String>,
+    pub source: Option<heiko_ui_plugin::RepoId>,
     /// The host's active Luau title policies, independently of plugin enablement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_policy: Option<heiko_ui_plugin::title::TitlePolicy>,
@@ -1344,7 +1345,7 @@ struct ActionReply {
     plugin: String,
     run: Option<heiko_agent::tool::RunId>,
     error: Option<String>,
-    interface: Option<Value>,
+    interface: Option<InterfaceAction>,
 }
 
 /// Host-local result. A live mailbox already persisted its model.
@@ -1356,7 +1357,7 @@ pub struct ActionDone {
     pub view: Option<Value>,
     pub logs: Vec<String>,
     pub error: Option<(String, String)>,
-    pub interface: Option<Value>,
+    pub interface: Option<InterfaceAction>,
 }
 
 impl ActionDone {
@@ -1390,98 +1391,6 @@ impl ActionDone {
             });
         }
         records
-    }
-}
-
-/// The host of an `https://` URL, rejecting userinfo (`@`), backslashes, and
-/// empty or malformed hosts.
-pub fn https_host(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty()
-        || authority.contains('@')
-        || authority.contains('\\')
-        || authority.bytes().any(|b| b.is_ascii_control() || b == b' ')
-    {
-        return None;
-    }
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        bracketed.split(']').next()?
-    } else {
-        authority.split(':').next()?
-    };
-    (!host.is_empty()).then_some(host)
-}
-
-/// Whether `declaration` (with `built_in` status) is permitted to invoke the
-/// kernel interface action `action` (without the `"heiko."` prefix) with
-/// `args`.
-pub fn allows_interface_action(
-    declaration: &Declaration,
-    built_in: bool,
-    action: &str,
-    args: &Value,
-) -> Result<(), String> {
-    let host_allowed = |url: &str| -> Result<(), String> {
-        let Some(host) = https_host(url) else {
-            return Err(format!("`{url}` is not a valid https:// URL"));
-        };
-        if declaration
-            .uses
-            .network
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(host))
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "this plugin does not reach `{host}`: add it to `uses.network`"
-            ))
-        }
-    };
-    match action {
-        "start" => {
-            if declaration.uses.chats {
-                Ok(())
-            } else {
-                Err("`heiko.start` requires `uses.chats`".into())
-            }
-        }
-        "send" | "steer" => {
-            if declaration.uses.chats
-                || !declaration.commands.is_empty()
-                || declaration.listed_commands
-            {
-                Ok(())
-            } else {
-                Err(format!(
-                    "`heiko.{action}` requires `uses.chats` or declared commands"
-                ))
-            }
-        }
-        "open_url" => {
-            let url = args["url"].as_str().unwrap_or_default();
-            if url.is_empty() {
-                return Err("`heiko.open_url` needs a url".into());
-            }
-            host_allowed(url)
-        }
-        "copy" => {
-            let url = args["url"].as_str().unwrap_or_default();
-            if !url.is_empty() {
-                host_allowed(url)?;
-            }
-            Ok(())
-        }
-        "setup_done" => {
-            if built_in && declaration.hooks.setup {
-                Ok(())
-            } else {
-                Err("`heiko.setup_done` is reserved for built-in setup plugins"
-                    .into())
-            }
-        }
-        _ => Ok(()),
     }
 }
 
@@ -1808,25 +1717,16 @@ mod tests {
     /// spoofing is rejected.
     #[test]
     fn privileged_interface_actions_require_declared_capabilities() {
+        let parse = |decl: &Declaration, built_in, name: &str, args: &Value| {
+            InterfaceAction::parse(decl, built_in, name, args)
+        };
         let bare = Declaration::default();
+        assert!(parse(&bare, false, "unknown", &Value::Null).is_err());
+        assert!(parse(&bare, false, "send", &Value::Null).is_err());
+        assert!(parse(&bare, false, "steer", &Value::Null).is_err());
+        assert!(parse(&bare, false, "cancel", &Value::Null).is_ok());
         assert!(
-            allows_interface_action(&bare, false, "start", &Value::Null)
-                .is_err()
-        );
-        assert!(
-            allows_interface_action(&bare, false, "send", &Value::Null)
-                .is_err()
-        );
-        assert!(
-            allows_interface_action(&bare, false, "steer", &Value::Null)
-                .is_err()
-        );
-        assert!(
-            allows_interface_action(&bare, false, "cancel", &Value::Null)
-                .is_ok()
-        );
-        assert!(
-            allows_interface_action(
+            parse(
                 &bare,
                 false,
                 "open_url",
@@ -1835,7 +1735,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            allows_interface_action(
+            parse(
                 &bare,
                 false,
                 "copy",
@@ -1844,7 +1744,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            allows_interface_action(
+            parse(
                 &bare,
                 false,
                 "copy",
@@ -1852,15 +1752,12 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(
-            allows_interface_action(&bare, false, "setup_done", &Value::Null)
-                .is_err()
-        );
+        assert!(parse(&bare, false, "setup_done", &Value::Null).is_err());
 
         let mut net = Declaration::default();
         net.uses.network = vec!["github.com".into()];
         assert!(
-            allows_interface_action(
+            parse(
                 &net,
                 false,
                 "open_url",
@@ -1870,7 +1767,7 @@ mod tests {
         );
         // Userinfo / backslash spoofing must fail.
         assert!(
-            allows_interface_action(
+            parse(
                 &net,
                 false,
                 "open_url",
@@ -1879,7 +1776,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            allows_interface_action(
+            parse(
                 &net,
                 false,
                 "open_url",

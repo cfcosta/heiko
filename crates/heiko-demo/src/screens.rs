@@ -849,7 +849,7 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
     };
     let overview = Overview {
         projects: Vec::new(),
-        own_project: None,
+        source: None,
         title_policy: None,
         commit: Some("4f2a9c1".into()),
         error: None,

@@ -1026,7 +1026,7 @@ impl Registry {
         declaration: &crate::Declaration,
         plugin: &str,
     ) -> (
-        Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+        Arc<std::sync::Mutex<Option<crate::InterfaceAction>>>,
         crate::slots::InterfaceSink,
     ) {
         let recorded = Arc::new(std::sync::Mutex::new(None));
@@ -1063,7 +1063,8 @@ impl Registry {
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
+    ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
+    {
         self.scoped_action_with_interface(
             plugin, None, action, args, chats, decide,
         )
@@ -1078,7 +1079,8 @@ impl Registry {
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
+    ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
+    {
         let active = self
             .plugin(plugin)
             .await
@@ -1450,7 +1452,8 @@ impl Registry {
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
+    ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
+    {
         self.scoped_action_with_interface(
             plugin,
             Some(project),

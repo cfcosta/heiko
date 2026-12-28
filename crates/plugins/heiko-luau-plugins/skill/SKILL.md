@@ -794,9 +794,8 @@ A button whose action starts with `heiko.` asks heiko, not the plugin, on
 the run the tree is drawn in (or its page shows):
 `ui.button("Ship it", "heiko.send", { text = "ship it" })` sends the next
 message; `heiko.steer` cuts into a turn going on; `heiko.composer` puts
-`text` in the composer; `heiko.start` (`{ project, repo?, text }`) starts
-a run with `text` in the project with the id `project`, in its
-repository named `repo`, or in its first when it names none;
+`text` in the composer. Use `heiko.cmd.chats.start` from an action to open
+a chat on its own tracker.
 `heiko.alert` shows `title` and `message`; `heiko.details` opens the run's
 details; `heiko.pane` opens the run's pane; `heiko.open_run` opens the run
 `run`; `heiko.cancel` stops the run, as its Stop button does. An action of the

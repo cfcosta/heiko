@@ -6,7 +6,7 @@ local button = ui.only_hittable_button
 local visible_text = ui.visible_text
 local empty = json.decode("[]")
 
-local function publish(app, own_project, with_manager)
+local function publish(app, source_available, with_manager)
 	local plugins = empty
 	if with_manager then
 		plugins = {
@@ -24,7 +24,7 @@ local function publish(app, own_project, with_manager)
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {
-				own_project = own_project,
+				source = if source_available then "heiko-plugins" else nil,
 				plugins = {
 					{
 						name = "todo-helper",
@@ -42,6 +42,7 @@ local function publish(app, own_project, with_manager)
 		repos = {
 			{
 				id = "heiko-plugins",
+				kind = "plugins",
 				project = "plugins-ws",
 				name = "heiko-plugins",
 				path = "/home/alice/secret/heiko-plugins",
@@ -57,7 +58,7 @@ local function publish_run(app, id, project, title)
 			title = title,
 			model = "gpt-6.2-sol",
 			project = project,
-			repos = empty,
+			checkout = if project == "plugins-ws" then "heiko-plugins" else nil,
 			status = "Interrupted",
 		}),
 	})
@@ -76,7 +77,7 @@ t.screen(
 			app:assert_layout_clean()
 			app:assert_text("Build todo plugin")
 
-			-- Open package detail, verify Applies to scopes omit own_project.
+			-- Open package detail, verify Applies to scopes omit source_available.
 			app:click(button(app, "Open todo-helper 1.0.0"))
 			app:assert_layout_clean()
 			app:assert_text("Applies to")

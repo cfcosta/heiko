@@ -42,7 +42,8 @@ pub(crate) fn context(
 pub(crate) struct InterfaceSink {
     pub declaration: crate::Declaration,
     pub built_in: bool,
-    pub recorded: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    pub recorded:
+        std::sync::Arc<std::sync::Mutex<Option<crate::InterfaceAction>>>,
 }
 
 /// What a hook outside any run reaches: `infer` through the person's
@@ -145,14 +146,14 @@ impl crate::runtime::Reach for ModelReach {
                     );
                 };
                 let action = call.args["action"].as_str().unwrap_or_default();
-                crate::allows_interface_action(
+                let effect = crate::InterfaceAction::parse(
                     &sink.declaration,
                     sink.built_in,
                     action,
                     &call.args["args"],
                 )?;
                 *sink.recorded.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(call.args);
+                    Some(effect);
                 Ok(heiko_luau::ToolReply::success(serde_json::Value::Null))
             }
             "infer" | "infer_turn" => {

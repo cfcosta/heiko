@@ -361,16 +361,12 @@ pub enum Request {
         #[n(1)]
         text: String,
     },
-    /// Starts a run in the project `project` with `text` as its first
-    /// message, and opens it: in its repository named `repo`, or its
-    /// first.
+    /// Start an authoring session on the installed plugin source.
     #[n(8)]
-    Start {
+    AuthorPlugin {
         #[n(0)]
-        project: String,
+        checkout: crate::RepoId,
         #[n(1)]
-        repo: Option<String>,
-        #[n(2)]
         text: String,
     },
     /// Puts `text` in the composer.
@@ -671,29 +667,6 @@ impl Handle {
     pub fn send(&self, run: Option<&RunId>, text: impl Into<String>) {
         self.request(Request::Send {
             run: run.cloned(),
-            text: text.into(),
-        });
-    }
-
-    /// Starts a run in `project`'s first repository.
-    pub fn start(&self, project: impl Into<String>, text: impl Into<String>) {
-        self.request(Request::Start {
-            project: project.into(),
-            repo: None,
-            text: text.into(),
-        });
-    }
-
-    /// Starts a run in `project`'s repository named `repo`.
-    pub fn start_in(
-        &self,
-        project: impl Into<String>,
-        repo: impl Into<String>,
-        text: impl Into<String>,
-    ) {
-        self.request(Request::Start {
-            project: project.into(),
-            repo: Some(repo.into()),
             text: text.into(),
         });
     }

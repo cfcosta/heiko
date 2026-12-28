@@ -5,7 +5,6 @@
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     ENTRY,
-    ProjectId,
     SCOPE,
     points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
@@ -541,32 +540,9 @@ fn apply_plugin_chats_write(state: &mut RuneShellState) {
     let Some(live) = state.with_workspace(resolve_plugin_chats) else {
         return;
     };
-    let (true, true, Some(own_project)) = (
-        live.can_write_plugin,
-        live.workspace_available,
-        live.own_project,
-    ) else {
-        return;
-    };
-    let selectable = state.with_workspace(|ws| {
-        let id = ProjectId::from(own_project.clone());
-        ws.synced.catalog.projects.is_empty()
-            || ws.synced.catalog.is_listed_project(&id)
-    });
-    if selectable {
-        state.apply(ShellAction::SelectProject(own_project));
-        state.apply(ShellAction::Navigate(Route::NewRun));
-        let existing = state.composer_text();
-        let next = if existing.starts_with(WRITE_DRAFT_PREFIX) {
-            existing.to_owned()
-        } else {
-            format!("{WRITE_DRAFT_PREFIX}{existing}")
-        };
-        state.set_composer_text(next);
-        state.focus_plugin_composer = true;
-    } else {
-        state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
-    }
+    let Some(checkout) = live.source else { return };
+    state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
+    state.apply(ShellAction::SelectCheckout(Some(checkout)));
 }
 
 fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {

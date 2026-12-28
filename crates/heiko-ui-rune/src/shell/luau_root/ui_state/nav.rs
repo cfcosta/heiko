@@ -32,7 +32,7 @@ use heiko_ui_plugin::{
     Group,
     ProjectId,
     SCOPE,
-    client_surface::{non_empty_str, str_field},
+    client_surface::str_field,
     points::{self, AtApp, AtProject, InboxItem as PluginItem},
 };
 use heiko_ui_state::{
@@ -1038,11 +1038,10 @@ fn capture_inbox_preview(
 }
 
 pub(in crate::shell::luau_root) struct PluginChatsLive {
-    pub(in crate::shell::luau_root) own_project: Option<String>,
+    pub(in crate::shell::luau_root) source: Option<heiko_ui_plugin::RepoId>,
     pub(in crate::shell::luau_root) route_params: BTreeMap<String, String>,
     pub(in crate::shell::luau_root) raw_entry: Option<String>,
     pub(in crate::shell::luau_root) can_write_plugin: bool,
-    pub(in crate::shell::luau_root) workspace_available: bool,
     pub(in crate::shell::luau_root) scopes: Vec<(String, String)>,
     pub(in crate::shell::luau_root) chats: Vec<(String, String, bool)>,
 }
@@ -1089,26 +1088,16 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
         return None;
     }
 
-    let own_project = managed
-        .and_then(|d| non_empty_str(d, "own_project"))
-        .map(str::to_owned);
     let can_write_plugin = managed.is_some()
         && catalog.plugins.iter().any(|info| info.name == MANAGER);
-    let workspace_available = own_project.as_deref().is_some_and(|own_id| {
-        let project_ok = catalog
-            .projects
-            .iter()
-            .find(|p| p.id.as_str() == own_id)
-            .is_some_and(|p| !p.hidden);
-        let has_repo =
-            catalog.repos.iter().any(|r| r.project.as_str() == own_id);
-        let repo_ok = !has_repo
-            || catalog
-                .repos
-                .iter()
-                .any(|r| r.project.as_str() == own_id && !r.hidden);
-        project_ok && repo_ok
-    });
+    let source = catalog
+        .plugin_source()
+        .filter(|id| {
+            can_write_plugin
+                && managed.and_then(|data| str_field(data, "source"))
+                    == Some(id.0.as_str())
+        })
+        .cloned();
 
     let raw_entry = requested_entry.map(str::to_owned);
     let mut scopes = Vec::new();
@@ -1116,7 +1105,6 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
         scopes.push((String::new(), "Everywhere".to_owned()));
         for p in catalog
             .listed_projects()
-            .filter(|p| Some(p.id.as_str()) != own_project.as_deref())
             .take(PLUGIN_CHATS_MAX_SCOPES.saturating_sub(1))
         {
             let label = if p.name.trim().is_empty() {
@@ -1128,15 +1116,14 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
         }
     }
     let chats = if raw_entry.is_none()
-        && workspace_available
-        && let Some(own_id) = own_project.as_deref()
+        && let Some(id) = &source
     {
         workspace
             .synced
             .runs
             .iter()
             .filter(|r| {
-                r.project.as_str() == own_id && !r.title.trim().is_empty()
+                r.checkout.as_ref() == Some(id) && !r.title.trim().is_empty()
             })
             .take(PLUGIN_CHATS_MAX_CHATS)
             .map(|r| (r.id.0.to_string(), r.title.clone(), r.status.is_live()))
@@ -1146,11 +1133,10 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
     };
 
     Some(PluginChatsLive {
-        own_project,
+        source,
         route_params: params.clone(),
         raw_entry,
         can_write_plugin,
-        workspace_available,
         scopes,
         chats,
     })
@@ -1162,7 +1148,7 @@ fn capture_plugin_chats(
     let live = resolve_plugin_chats(workspace)?;
     let notice = if !live.can_write_plugin {
         Some("Plugin writing is unavailable.")
-    } else if !live.workspace_available {
+    } else if live.source.is_none() {
         Some("The plugins repository is not listed yet.")
     } else {
         None
@@ -1185,13 +1171,12 @@ fn capture_plugin_chats(
             selected: selected_scope == *id,
         })
         .collect();
-    let own_id = live.own_project.as_deref().unwrap_or_default();
     let chats: Vec<PluginChatRow> = live
         .chats
         .iter()
         .map(|(run_id, title, is_live)| PluginChatRow {
             run_id: run_id.clone(),
-            revision: digest((run_id.as_str(), own_id, title, *is_live)),
+            revision: digest((run_id.as_str(), &live.source, title, *is_live)),
             title: display(title, 160),
             live: *is_live,
         })
@@ -1203,7 +1188,7 @@ fn capture_plugin_chats(
             &scopes,
             &chats,
             live.can_write_plugin,
-            live.workspace_available,
+            &live.source,
             notice,
         )),
         entry,
@@ -1211,7 +1196,7 @@ fn capture_plugin_chats(
         scopes,
         chats,
         can_write_plugin: live.can_write_plugin,
-        workspace_available: live.workspace_available,
+        workspace_available: live.source.is_some(),
         notice,
     })
 }

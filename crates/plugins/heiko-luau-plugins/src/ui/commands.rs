@@ -203,11 +203,13 @@ pub(super) fn start_plugin_chat(
         return;
     }
     // Its project's id is given by the host, never made from its name.
-    let Some(project) = view.data.own_project.clone() else {
+    let Some(checkout) = view.data.source.clone() else {
         view.handle
             .note("The plugins repository is not listed yet.");
         return;
     };
-    view.handle
-        .start(project, format!("/{} {args}", crate::SKILL));
+    view.handle.request(heiko_ui_plugin::Request::AuthorPlugin {
+        checkout,
+        text: format!("/{} {args}", crate::SKILL),
+    });
 }

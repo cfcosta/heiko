@@ -562,8 +562,7 @@ impl HostHalf for LuauPluginsHost {
         host.lists_projects(&cx.projects);
         let mut overview = host.app_overview().await;
         overview.title_policy = Some(host.title_policy());
-        // What a page names a project by, and which one the plugins
-        // repository is: an id says neither.
+        // Pages use display names independently of stable identities.
         overview.projects = cx
             .projects
             .iter()
@@ -572,11 +571,11 @@ impl HostHalf for LuauPluginsHost {
                 name: project.name.clone(),
             })
             .collect();
-        overview.own_project = cx
+        overview.source = cx
             .repos
             .iter()
             .find(|repo| host.is_source(repo))
-            .map(|repo| repo.project.0.clone());
+            .map(|repo| repo.id.clone());
         overview
     }
 
@@ -810,7 +809,7 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
 
 fn interface_action_done(
     plugin: String,
-    interface: Option<serde_json::Value>,
+    interface: Option<crate::InterfaceAction>,
 ) -> anyhow::Result<Option<serde_json::Value>> {
     let Some(interface) = interface else {
         return Ok(None);

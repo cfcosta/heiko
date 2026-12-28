@@ -14,7 +14,6 @@ use heiko_ui_plugin::{
     PluginValue,
     Point,
     PointCx,
-    ProjectId,
     Request,
     RunInfo,
     points::{self, AtSetup, SetupView},
@@ -599,15 +598,16 @@ pub fn apply_plugin_request(
         request: None,
         class_a: None,
     };
-    let new_run_event = |prompt, model, project| WorkspaceEvent::NewRun {
-        checkout: None,
-        prompt,
-        model,
-        project,
-        images: Vec::new(),
-        issue: None,
-        request: None,
-    };
+    let new_run_event =
+        |prompt, model, project, checkout| WorkspaceEvent::NewRun {
+            checkout,
+            prompt,
+            model,
+            project,
+            images: Vec::new(),
+            issue: None,
+            request: None,
+        };
     match request {
         Request::Act(action) => {
             queue_plugin_action(state, plugin, action, None);
@@ -743,22 +743,27 @@ pub fn apply_plugin_request(
                     None => new_run_event(
                         text,
                         model,
-                        ws.project.clone().unwrap_or_default(),
+                        ws.active_project_id().unwrap_or_default(),
+                        None,
                     ),
                 };
                 ((), vec![ev])
             });
         }
-        Request::Start {
-            project,
-            repo: _,
-            text,
-        } => {
+        Request::AuthorPlugin { checkout, text } => {
             state.update_workspace(|ws| {
+                if plugin != "heiko-luau-plugins"
+                    || ws.synced.catalog.plugin_source() != Some(&checkout)
+                {
+                    return ((), Vec::new());
+                }
+                let Some(project) = ws.active_project_id() else {
+                    return ((), Vec::new());
+                };
                 let model = default_model_for_ws(ws);
                 (
                     (),
-                    vec![new_run_event(text, model, ProjectId::from(project))],
+                    vec![new_run_event(text, model, project, Some(checkout))],
                 )
             });
         }
@@ -1273,6 +1278,43 @@ mod tests {
         assert!(
             matches!(events.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
             if plugin == DERIVED_OWNER && action == &json!({"action":"run_check","args":{"target":"all"}})),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn plugin_authoring_uses_only_the_installed_source_and_current_tracker() {
+        use heiko_ui_state::{
+            catalog::{Catalog, Project, Repo},
+            update::HostUpdate,
+        };
+        let mut state = RuneShellState::new_workspace(1200.0);
+        let mut source = Repo::new("edited-name", "/plugins");
+        source.kind = Some("plugins".into());
+        let fake = Repo::new("heiko-plugins", "/other");
+        state.apply_host_update(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![Project::new("home", "Home", [fake.id.clone()])],
+                repos: vec![fake.clone().in_project("home"), source.clone()],
+                ..Catalog::default()
+            }),
+            1,
+        );
+        state.select_workspace_project(&"home".into());
+        state.take_workspace_events();
+        let author = |repo: &Repo| Request::AuthorPlugin {
+            checkout: repo.id.clone(),
+            text: "test".into(),
+        };
+        let manager = "heiko-luau-plugins";
+        apply_plugin_request(&mut state, manager, author(&fake));
+        apply_plugin_request(&mut state, "another", author(&source));
+        assert!(state.take_workspace_events().is_empty());
+        apply_plugin_request(&mut state, manager, author(&source));
+        let events = state.take_workspace_events();
+        assert!(
+            matches!(events.as_slice(), [WorkspaceEvent::NewRun{project, checkout:Some(id),..}]
+            if project.as_str()=="home" && *id==source.id),
             "{events:?}"
         );
     }
