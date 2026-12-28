@@ -1,8 +1,6 @@
 //! Unified `tools.infer` engine with native async `batch` fan-out,
-//! true recursive RLM (`depth > 0`), hierarchical budgets, and a batching
-//! guardrail warning.
+//! recursive RLM and one session budget across all helper calls.
 
-mod budget;
 mod parse;
 
 use std::{
@@ -11,13 +9,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-pub use budget::{
-    BatchGuardrail,
-    HierarchicalBudget,
-    HierarchicalPermit,
-    SEQUENTIAL_UNBATCHED_WARN_THRESHOLD,
-    TINY_LEAF_CONTEXT_BYTES,
-};
 use heiko_agent::{
     error::ToolError,
     plugin::{AskObserver, AskPermit, AskReport, PluginCtx},
@@ -65,7 +56,7 @@ use crate::{
     ToolEntry,
     ToolReply,
     inference::InferRequest,
-    inference_budget::Budget,
+    inference_budget::{Budget, Permit},
     inference_trace::{self, Attempts, RawOutput},
     options,
     run,
@@ -109,7 +100,7 @@ async fn record_inference(
 // Each permit borrows its slot from the trace. The trace cannot close
 // while a provider still holds the permit.
 struct InferAttempt<'trace> {
-    permit: HierarchicalPermit,
+    permit: Permit,
     index: usize,
     attempts: &'trace Mutex<Vec<Option<AskReport>>>,
     updates: &'trace ToolUpdates,
@@ -172,7 +163,7 @@ impl AskPermit for InferAttempt<'_> {
 
 /// A dropped tool future must not allow further admissions in this run.
 struct TraceCompletionGuard {
-    budget: Arc<HierarchicalBudget>,
+    budget: Arc<Budget>,
     terminal_stored: bool,
 }
 
@@ -398,10 +389,36 @@ impl<'a> TraceSession<'a> {
     }
 }
 
-/// Shared execution engine for single, batched, and recursive `tools.infer`.
+/// Recommend a batch after four consecutive small, sequential leaf calls.
+#[derive(Debug, Default)]
+struct BatchGuardrail(Mutex<usize>);
+
+impl BatchGuardrail {
+    fn record_unbatched_leaf(
+        &self,
+        context_bytes: usize,
+        in_flight: usize,
+    ) -> Option<String> {
+        let mut streak = self.0.lock().unwrap();
+        if in_flight != 0 || context_bytes > 512 {
+            *streak = 0;
+            return None;
+        }
+        *streak += 1;
+        (*streak>=4).then(|| format!(
+            "Detected {streak} consecutive small sequential unbatched tools.infer calls. Prefer tools.infer({{ batch = {{ ... }} }}) or aggregate in Luau before calling infer."
+        ))
+    }
+
+    fn record_batch(&self) {
+        *self.0.lock().unwrap() = 0;
+    }
+}
+
+/// Execution shares the session's provider allowance through every level.
 #[derive(Clone)]
 struct InferEngine {
-    budget: Arc<HierarchicalBudget>,
+    budget: Arc<Budget>,
     host_model: String,
     inference_model: Option<String>,
     fast_model: Option<String>,
@@ -810,7 +827,7 @@ impl InferEngine {
 
         let max_conc = batch
             .concurrency
-            .unwrap_or_else(|| self.budget.max_concurrency())
+            .unwrap_or_else(|| self.budget.limits().max_concurrency.get())
             .clamp(1, MAX_BATCH_CONCURRENCY);
         let batch_sem = Arc::new(Semaphore::new(max_conc));
         let batch_cancel = cancel.child_token();
@@ -1627,7 +1644,7 @@ impl InferTool {
         Self {
             source: config.repo_tree,
             engine: Arc::new(InferEngine {
-                budget: HierarchicalBudget::root(config.budget),
+                budget: config.budget,
                 host_model: config.host_model,
                 inference_model: config.inference_model,
                 fast_model: config.fast_model,

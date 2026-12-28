@@ -1,6 +1,6 @@
 //! Tests for unified `tools.infer`: parallel `batch` fan-out, recursive RLM
 //! (`depth = 1..=3` + fallback at `depth = 0`), `ModelTier::Fast` leaf default,
-//! hierarchical budget enforcement, cancellation propagation, and batching
+//! session budget enforcement, cancellation propagation, and batching
 //! guardrail warnings.
 
 #![allow(
@@ -32,25 +32,15 @@ use heiko_ai::{
     responses::request::{ReasoningEffort, Settings},
 };
 use heiko_codemode::{
-    CancellationToken,
     Codemode,
     PLUGIN,
     infer_recursive::{
-        BatchGuardrail,
-        HierarchicalBudget,
         InferInput,
         MAX_BATCH_CONCURRENCY,
         MAX_BATCH_ITEMS,
-        SEQUENTIAL_UNBATCHED_WARN_THRESHOLD,
         parse_infer_input,
     },
-    inference_budget::{
-        BoundedConcurrency,
-        BoundedTimeout,
-        Budget,
-        Limits,
-        PositiveFiniteUsd,
-    },
+    inference_budget::Limits,
 };
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
@@ -472,48 +462,8 @@ return { tools_ok = tools_ok, leaf = leaf.value }
     });
 }
 
-#[tokio::test(start_paused = true)]
-async fn hierarchical_budget_enforces_limits_and_rolls_up_usage() {
-    let root_budget = Budget::new(Limits {
-        max_calls: 3,
-        max_concurrency: BoundedConcurrency::new(2).unwrap(),
-        timeout: BoundedTimeout::new(Duration::from_secs(10)).unwrap(),
-        max_tokens: Some(100),
-        max_cost_usd: Some(PositiveFiniteUsd::new(1.0).unwrap()),
-    });
-    let root = HierarchicalBudget::root(root_budget);
-    let child = root.child(Limits {
-        max_calls: 2,
-        max_concurrency: BoundedConcurrency::new(1).unwrap(),
-        timeout: BoundedTimeout::new(Duration::from_secs(30)).unwrap(),
-        max_tokens: Some(500),
-        max_cost_usd: Some(PositiveFiniteUsd::new(5.0).unwrap()),
-    });
-
-    // Child deadline is bounded by root's earlier deadline.
-    assert_eq!(child.deadline(), root.deadline());
-    assert_eq!(child.max_concurrency(), 1);
-
-    let cancel = CancellationToken::new();
-    let p1 = child.admit(&cancel).await.unwrap();
-    p1.report(&usage(60, 0.4));
-    assert_eq!(root.snapshot().calls, 1);
-    assert_eq!(root.snapshot().usage.input, 60);
-    assert_eq!(child.snapshot().calls, 1);
-
-    // Second child call succeeds and pushes root tokens to 100.
-    let p2 = child.admit(&cancel).await.unwrap();
-    p2.report(&usage(40, 0.2));
-    assert_eq!(root.snapshot().calls, 2);
-    assert_eq!(root.snapshot().usage.input, 100);
-
-    // Third call from root is rejected by root's token limit (100 >= 100).
-    let err = root.admit(&cancel).await.unwrap_err();
-    assert!(err.contains("token limit"), "unexpected err: {err}");
-}
-
 #[test]
-fn hierarchical_budget_stops_runaway_recursive_calls() {
+fn the_session_budget_stops_runaway_recursive_calls() {
     block_on(async {
         let root_script = r#"
 local r = tools.infer({ task = "bounded", context = 1, depth = 1 })
@@ -601,52 +551,51 @@ impl Llm for HangingInferLlm {
 #[test]
 fn cancellation_propagates_to_recursive_and_batch_calls() {
     block_on(async {
-        let script = r#"
-local r = tools.infer({ task = "hang", context = 1, depth = 1 })
-return r
-"#;
-        let outer = ScriptedModel::new().turn(outer_call(script));
-        let started = Arc::new(tokio::sync::Notify::new());
-        let llm = HangingInferLlm {
-            outer,
-            started: started.clone(),
-        };
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let agent = Agent::new(llm).plugin(Codemode::new(None));
+        for script in [
+            r#"return tools.infer({task="hang",context=1,depth=1})"#,
+            r#"return tools.infer({batch={{task="hang",context=1},{task="queued",context=2}},concurrency=1})"#,
+        ] {
+            let outer = ScriptedModel::new().turn(outer_call(script));
+            let started = Arc::new(tokio::sync::Notify::new());
+            let llm = HangingInferLlm {
+                outer,
+                started: started.clone(),
+            };
+            let store = heiko_store_sqlite::memory().await.unwrap();
+            let agent = Agent::new(llm).plugin(Codemode::new(None));
 
-        let handle = agent.start("go", &store);
+            let handle = agent.start("go", &store);
 
-        tokio::time::timeout(Duration::from_secs(5), started.notified())
-            .await
-            .expect("recursive call started");
-        handle.cancel();
-
-        let outcome =
-            tokio::time::timeout(Duration::from_secs(5), handle.outcome())
+            tokio::time::timeout(Duration::from_secs(5), started.notified())
                 .await
-                .expect("cancelled run must exit promptly");
-        assert!(outcome.is_ok() || outcome.is_err());
+                .expect("recursive call started");
+            handle.cancel();
+
+            let outcome =
+                tokio::time::timeout(Duration::from_secs(5), handle.outcome())
+                    .await
+                    .expect("cancelled run must exit promptly");
+            let outcome = outcome.expect("cancelled session has an outcome");
+            assert_eq!(outcome.stop, heiko_agent::event::StopReason::Cancelled);
+            let records: Vec<Value> = store
+                .records(&outcome.run.0, PLUGIN)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|body| serde_json::from_str(&body).unwrap())
+                .collect();
+            let restored =
+                heiko_codemode::inference_trace::restore_budget(&records)
+                    .unwrap();
+            assert_eq!(restored.calls, 1);
+            assert!(restored.incomplete_attempt);
+        }
     });
 }
 
 #[test]
 fn batching_guardrail_warns_after_sequential_tiny_leaf_calls_and_resets_on_batch()
  {
-    let guardrail = BatchGuardrail::default();
-    for i in 1..SEQUENTIAL_UNBATCHED_WARN_THRESHOLD {
-        assert!(
-            guardrail.record_unbatched_leaf(32, 0).is_none(),
-            "call {i} should not warn yet"
-        );
-    }
-    let warn = guardrail
-        .record_unbatched_leaf(32, 0)
-        .expect("threshold call should warn");
-    assert!(warn.contains("batch"));
-    guardrail.record_batch();
-    assert!(guardrail.record_unbatched_leaf(32, 0).is_none());
-
-    // End-to-end via scripted model
     block_on(async {
         let script = r#"
 local w = {}
