@@ -132,7 +132,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
     })
 }
 
-fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
+fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
     state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
@@ -161,8 +161,8 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             .as_ref()
             .filter(|alert| *run.id.0 == *alert.run)
             .map(|alert| RunAlertView {
-                title: alert.title.clone(),
-                message: alert.message.clone(),
+                title: &alert.title,
+                message: &alert.message,
             });
         let pending: Vec<PendingSteerRow> = state
             .pending_steers_for(run.id.0.as_ref())

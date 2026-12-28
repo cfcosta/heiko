@@ -1,16 +1,8 @@
 //! Populates `window.state` for Luau screens using the direct state bridge.
-//!
-//! Parallel migration waves add domain-specific sub-modules under
-//! `ui_state/<domain>.rs` and populate their top-level keys from [`capture`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_client::bridge::{
-    CapabilitiesState,
-    OwnerSummary,
-    UiStateSnapshot,
-    ViewportState,
-};
+use heiko_ui_client::bridge::{OwnerSummary, UiStateSnapshot};
 use serde_json::{Map, Value};
 
 use crate::RuneShellState;
@@ -56,7 +48,6 @@ pub(super) fn capture(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
 ) -> Captured {
-    let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
     let (route, owner, owners) = state.with_workspace(|ws| {
@@ -146,14 +137,6 @@ pub(super) fn capture(
             route,
             owner,
             owners,
-            viewport: ViewportState {
-                width,
-                height,
-                compact,
-            },
-            capabilities: CapabilitiesState {
-                direct_dispatch: true,
-            },
             enabled_plugins: enabled_plugins_opt,
             search: None,
             domains,

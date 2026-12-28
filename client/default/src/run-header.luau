@@ -26,7 +26,7 @@ local function render(
 	end
 
 	local compact = window.viewport.width < 720
-	local state: any = (window :: any).state
+	local state: any = window.state
 	local phone_nav = if state ~= nil then state.phone_navigation else nil
 	local phone_chrome = compact and phone_nav ~= nil
 	local items: { heiko.Piece } = {}
@@ -80,15 +80,6 @@ local function render(
 				items,
 				ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
 			)
-		end
-	end
-
-	for _, slot in window.slots do
-		if slot.point == "run_status" then
-			local child = children[slot.name]
-			if child then
-				table.insert(items, child)
-			end
 		end
 	end
 

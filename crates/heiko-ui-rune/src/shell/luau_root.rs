@@ -49,55 +49,6 @@ pub(crate) mod issue_editor;
 pub(crate) mod tracker;
 use heiko_ui_plugin::client_surface::canonical_digest;
 
-fn client_run_header(
-    workspace: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-    run: Option<&heiko_ui_state::view::RunView>,
-    fresh: bool,
-) -> Option<heiko_ui_client::common::RunHeaderRead> {
-    use heiko_ui_client::common::{
-        RUN_HEADER_VERSION as VERSION,
-        RunHeader,
-        RunHeaderRead,
-        RunStatus as ClientStatus,
-    };
-    use heiko_ui_state::view::RunStatus;
-
-    workspace.route().run()?;
-    let project = workspace.project;
-    let Some(run) = run.filter(|run| run.title.len() <= 8192) else {
-        return Some(RunHeaderRead::Unavailable);
-    };
-    let status = match run.status {
-        RunStatus::Planning => ClientStatus::Planning,
-        RunStatus::Running => ClientStatus::Running,
-        RunStatus::Finished(_) => ClientStatus::Finished,
-        RunStatus::Interrupted => ClientStatus::Interrupted,
-    };
-    let id = run.id.0.as_ref();
-    let revision = heiko_crdt::canonical::hash_value(&(
-        VERSION.get(),
-        project,
-        id,
-        &run.title,
-        status,
-    ))
-    .expect("run header is serializable");
-    let header = RunHeader {
-        project: project.to_string(),
-        id: id.to_owned(),
-        title: run.title.clone(),
-        status,
-        revision: heiko_ui_client::Revision::new(
-            heiko_crdt::canonical::hex_encode(&revision),
-        ),
-    };
-    Some(if fresh {
-        RunHeaderRead::Ready { header }
-    } else {
-        RunHeaderRead::Stale { header }
-    })
-}
-
 pub(crate) const MAX_LABEL_BYTES: usize = 256;
 
 pub(crate) fn display_capped(text: &str, limit: usize) -> String {
@@ -381,11 +332,8 @@ impl NativeMounts {
 
 #[derive(PartialEq)]
 struct Input {
-    run_header: Option<heiko_ui_client::common::RunHeaderRead>,
-    // 11 unmigrated B8b slices:
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
-    // Core / non-migrated slices:
     search: Option<search::Snapshot>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
@@ -403,82 +351,9 @@ struct Input {
     transcript_tools_slot:
         Option<native_slots::transcript_tools::TranscriptTools>,
     client_surfaces: client_surfaces::CapturedClientSurfaces,
-    viewport: (f32, f32),
+    viewport: heiko_ui_client::bridge::ViewportState,
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
 }
-
-macro_rules! impl_typed_window_props {
-    ($($df:ident),* $(,)?) => {
-        impl serde::Serialize for TypedWindowProps<'_> {
-            fn serialize<S: serde::Serializer>(
-                &self,
-                serializer: S,
-            ) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeMap;
-
-                #[derive(serde::Serialize)]
-                struct ViewportProp {
-                    width: f32,
-                    height: f32,
-                }
-
-                let (width, height) = self.input.viewport;
-                let mut map = serializer.serialize_map(None)?;
-                map.serialize_entry("project_pages", &[(); 0])?;
-                map.serialize_entry("slots", &[(); 0])?;
-                map.serialize_entry(
-                    "viewport",
-                    &ViewportProp { width, height },
-                )?;
-                let state_map = self
-                    .ui_state_override
-                    .as_ref()
-                    .unwrap_or(&self.input.ui_state);
-                map.serialize_entry("state", state_map)?;
-
-                if let Some(search) = self.search_override.as_ref().or_else(
-                    || self.input.search.as_ref().map(|v| &v.view),
-                ) {
-                    map.serialize_entry("search", search)?;
-                }
-                $(
-                    if let Some(entry) = &self.input.$df {
-                        map.serialize_entry(stringify!($df), entry)?;
-                    }
-                )*
-                map.end()
-            }
-        }
-
-        impl heiko_ui_client_luau::root::WindowView for TypedWindowProps<'_> {
-            fn typed_prop(&self, name: &str) -> Option<&dyn std::any::Any> {
-                match name {
-                    "search" => self
-                        .search_override
-                        .as_ref()
-                        .or_else(|| self.input.search.as_ref().map(|v| &v.view))
-                        .map(|v| v as &dyn std::any::Any),
-                    $(
-                        stringify!($df) => self
-                            .input
-                            .$df
-                            .as_ref()
-                            .map(|v| v as &dyn std::any::Any),
-                    )*
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-struct TypedWindowProps<'a> {
-    input: &'a Input,
-    search_override: Option<heiko_ui_client::bridge::search::View>,
-    ui_state_override: Option<heiko_ui_client::bridge::UiStateSnapshot>,
-}
-
-impl_typed_window_props!(run_header,);
 
 const DEDICATED_STATE_KEYS: &[&str] = &[
     "issues_board",
@@ -565,17 +440,12 @@ impl Input {
         let layout = crate::ShellLayout::from_width(viewport.0);
         let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
-        let (route, run_header, selected_run_id) =
-            state.with_workspace(|workspace| {
-                let selected_run = workspace.selected_client_run();
-                let run_header = client_run_header(
-                    workspace,
-                    selected_run,
-                    state.remote_connection().unwrap_or(true),
-                );
-                let selected_run_id = selected_run.map(|run| run.id.clone());
-                (workspace.route().clone(), run_header, selected_run_id)
-            });
+        let (route, selected_run_id) = state.with_workspace(|workspace| {
+            (
+                workspace.route().clone(),
+                workspace.selected_client_run().map(|run| run.id.clone()),
+            )
+        });
         let transcript_text_slot =
             native_slots::transcript_text::TranscriptText::capture(state);
         let transcript_tools_slot =
@@ -643,7 +513,6 @@ impl Input {
                 state, &route, owner,
             );
         Self {
-            run_header,
             plugin_details_settings,
             search,
             selected_run_id,
@@ -659,7 +528,11 @@ impl Input {
             transcript_text_slot,
             transcript_tools_slot,
             client_surfaces,
-            viewport,
+            viewport: heiko_ui_client::bridge::ViewportState {
+                width: viewport.0,
+                height: viewport.1,
+                compact,
+            },
             ui_state,
         }
     }
@@ -745,11 +618,10 @@ impl Input {
         mounts
     }
 
-    fn window_props(&self) -> TypedWindowProps<'_> {
-        TypedWindowProps {
-            input: self,
-            search_override: None,
-            ui_state_override: None,
+    fn window_props(&self) -> heiko_ui_client::bridge::Window<'_> {
+        heiko_ui_client::bridge::Window {
+            viewport: self.viewport,
+            state: std::borrow::Cow::Borrowed(&self.ui_state),
         }
     }
 
@@ -1074,29 +946,19 @@ impl Live {
             self.search_selected = None;
         }
         if let Some(selected) = &self.search_selected
-            && let Some(search) = &input.search
+            && let Some(view) = &mut props.state.to_mut().search
         {
-            let mut view = search.view.clone();
             view.selected = Some(selected.clone());
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
-            ui_state.search = Some(view.clone());
-            props.search_override = Some(view);
         }
         if input.ui_state.contains_domain("phone_navigation") {
             let drawer_open = self.overlays.contains(PHONE_DRAWER);
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
+            let ui_state = props.state.to_mut();
             if let Some(phone) = ui_state.domain_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
         }
         if let Some((proj, run_id)) = &self.history_selected {
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
+            let ui_state = props.state.to_mut();
             ui_state::nav::apply_history_selection(
                 ui_state,
                 proj.as_deref(),
@@ -2421,8 +2283,8 @@ local ui = require("heiko").ui
 local palette = require("search-palette")
 return ui.root { id = "window", render = function(view, nav)
     local opener = ui.stack({ui.button("Open palette", { kind = "phone_nav", action = "search" }, "opener")})
-    if view.search then
-        return ui.window(opener, {}, palette.render(view.search, nav))
+    if view.state.search then
+        return ui.window(opener, {}, palette.render(view.state.search, nav))
     end
     return opener
 end }
@@ -2644,12 +2506,12 @@ end }
 local h = require("heiko")
 return h.ui.root { id = "window", render = function(view)
     assert(view.workspace == nil and view.registry == nil)
-    local read = view.run_header
-    if read == nil then return h.ui.text("No selected run") end
-    if read.state == "unavailable" then return h.ui.text("Run unavailable") end
-    local header = read.header
-    assert(header.items == nil and header.transcript == nil)
-    return h.ui.text(read.state .. ":" .. header.project .. ":" .. header.title)
+    assert(view.run_header == nil and view.project_pages == nil and view.slots == nil)
+    local header = view.state.run_chrome
+    if header == nil then return h.ui.text("No selected run") end
+    assert(header.kind=="ready" and header.items == nil and header.transcript == nil)
+    local connection = if header.control.kind == "offline" then "offline" else "connected"
+    return h.ui.text(connection .. ":" .. view.state.owner.id .. ":" .. header.title)
 end }
 "#
                     .into(),
@@ -2673,12 +2535,12 @@ end }
                     == Some("PRIVATE TRANSCRIPT"))
             );
         };
-        shown(&runner, "ready:personal:Open alpha");
+        shown(&runner, "connected:personal:Open alpha");
         runner.state_mut().use_remote_shell();
         runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
-        shown(&runner, "stale:personal:Open alpha");
+        shown(&runner, "offline:personal:Open alpha");
         assert!(runner.state_mut().take_workspace_events().is_empty());
         runner.state_mut().navigate_workspace(Route::inbox());
         runner.invalidate();

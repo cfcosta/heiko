@@ -4,18 +4,6 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function find_row(view: any?, id: string): any?
-	if view == nil then
-		return nil
-	end
-	for _, row in view.rows do
-		if row.id == id then
-			return row
-		end
-	end
-	return nil
-end
-
 local function render_row(
 	row: any,
 	_nav: heiko.Navigation?,
@@ -120,33 +108,7 @@ local function render_context(
 	return children[view.context_slot]
 end
 
-local function render(
-	view_arg: any,
-	nav: heiko.Navigation?,
-	children: heiko.RootChildren,
-	window: any?
-): heiko.Piece
-	local view = if window and window.state and window.state.transcript_text ~= nil
-		then window.state.transcript_text
-		else view_arg
-	local items: { heiko.Piece } = {}
-	local context = render_context(view, children)
-	if context ~= nil then
-		table.insert(items, context)
-	end
-	for _, row in view.rows do
-		table.insert(items, render_row(row, nav, children))
-	end
-	return {
-		piece = "stack",
-		key = "transcript-text-" .. view.run,
-		children = items,
-	}
-end
-
 return table.freeze({
-	find_row = find_row,
 	render_row = render_row,
 	render_context = render_context,
-	render = render,
 })

@@ -124,7 +124,7 @@ local function repository_list(
 end
 
 local function render_header(window: heiko.Window, compact: boolean): heiko.Piece
-	local state: any = (window :: any).state
+	local state: any = window.state
 	local add: any = state.repository_add
 	local actions: { heiko.Piece } = {}
 	if add.can_choose_folder then
@@ -148,10 +148,9 @@ local function render_header(window: heiko.Window, compact: boolean): heiko.Piec
 	})
 end
 
-local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = (window :: any).state
-	local data: any = if state and state.repository_rows then state.repository_rows else page
-	local sidebar_open = (state and state.sidebar) or window.sidebar
+local function render(data: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state: any = window.state
+	local sidebar_open = state.sidebar
 	local available = math.max(200, window.viewport.width - (if sidebar_open then 244 else 0))
 	local compact = available < 900
 	local head = render_header(window, compact)

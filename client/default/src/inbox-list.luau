@@ -75,10 +75,9 @@ local function render_preview(
 	return content
 end
 
-local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state = (window :: any).state
-	local inbox_view: heiko.InboxList = (state and state.inbox_list) or inbox
-	local preview_view: heiko.InboxPreview? = (state and state.inbox_preview) or window.inbox_preview
+local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state = window.state
+	local preview_view: heiko.InboxPreview? = state.inbox_preview
 	local compact = window.viewport.width < 720
 	if compact and preview_view then
 		return render_preview(preview_view, true, true, children)
@@ -156,11 +155,10 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	}
 	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
 	local show_pending = not inbox_view.showing_done
-	local state: any = (window :: any).state
-	local direnv_inbox = if show_pending and state ~= nil and state.direnv_contributions ~= nil
+	local direnv_inbox = if show_pending and state.direnv_contributions ~= nil
 		then direnv_contributions.render_inbox(state.direnv_contributions, nav, children)
 		else nil
-	local notices_inbox = if show_pending and state ~= nil and state.agents_notices ~= nil and #state.agents_notices.notices > 0
+	local notices_inbox = if show_pending and state.agents_notices ~= nil and #state.agents_notices.notices > 0
 		then agents_notices.render(state.agents_notices, window, nav, children)
 		else nil
 	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil

@@ -78,7 +78,7 @@ end
 local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = (window :: any).state
+	local state: any = window.state
 	local ctx = { navigation = navigation, children = children }
 
 	local before_work = render_matching_route(builtin_plugins.before_work, window, ctx)
@@ -113,7 +113,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		end
 		local insp = state.inspector
 		local details_toggle = if insp and state.phone_navigation == nil
-			then require("./inspector").render_toggle(insp, navigation)
+			then require("./inspector").render_toggle(insp)
 			else nil
 		local run_view = require("./run-header").render(state.run_chrome, window, navigation, run_body, children, details_toggle)
 		if insp and insp.placement == "pane" and insp.open then
@@ -129,9 +129,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
-	local state: any = (window :: any).state
+	local state: any = window.state
 	if state and state.pair_flow then
-		return require("./pair-flow").render(state.pair_flow, navigation, children, window)
+		return require("./pair-flow").render(state.pair_flow, navigation, children)
 	end
 	if state and state.setup then
 		return require("./setup").render(window, state.setup, navigation, children)

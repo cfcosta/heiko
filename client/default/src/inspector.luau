@@ -59,9 +59,7 @@ local function detail_body(
 ): heiko.Piece
 	local sections: { heiko.Piece } = {}
 	local details = insp.details
-	local chrome = if window and window.state and window.state.run_chrome ~= nil
-		then window.state.run_chrome
-		else window.run_chrome
+	local chrome = window.state.run_chrome
 
 	if details ~= nil then
 		local status_style: heiko.Style = { text = "body", mark = details.status }
@@ -194,14 +192,11 @@ local function detail_body(
 end
 
 local function render_panel(
-	insp_arg: any,
+	insp: any,
 	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local insp = if window and window.state and window.state.inspector ~= nil
-		then window.state.inspector
-		else insp_arg
 	if not insp.open then
 		return kit.caption("Details")
 	end
@@ -353,10 +348,7 @@ local function render_drawer(
 	})
 end
 
-local function render_toggle(insp_arg: any, nav: heiko.Navigation, window: any?): heiko.Piece
-	local insp = if window and window.state and window.state.inspector ~= nil
-		then window.state.inspector
-		else insp_arg
+local function render_toggle(insp: any): heiko.Piece
 	local action: any = if insp.placement == "drawer"
 		then { kind = "open_overlay", id = DRAWER }
 		else { kind = "inspector_toggle" }

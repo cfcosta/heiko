@@ -32,44 +32,42 @@ local function render_row(
 	row: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
-	window: any?
+	window: heiko.Window
 ): heiko.Piece
-	if window ~= nil then
-		local state: any = window.state
-		local artifacts_view: any = (state and state.tool_artifacts) or window.tool_artifacts
-		if artifacts_view ~= nil then
-			local edit = tool_artifacts.find_edit(artifacts_view, row.call_id)
-			if edit ~= nil then
-				return tool_artifacts.render_edit_card(edit, nav, children)
-			end
+	local state: any = window.state
+	local artifacts_view: any = state.tool_artifacts
+	if artifacts_view ~= nil then
+		local edit = tool_artifacts.find_edit(artifacts_view, row.call_id)
+		if edit ~= nil then
+			return tool_artifacts.render_edit_card(edit, nav, children)
 		end
-		local vcs_view: any = (state and state.vcs_cards) or window.vcs_cards
-		if vcs_view ~= nil then
-			local card = vcs_cards.find_card(vcs_view, row.call_id)
-			if card ~= nil then
-				return vcs_cards.render_card(card, window.viewport.width < 720, nav, children)
-			end
+	end
+	local vcs_view: any = state.vcs_cards
+	if vcs_view ~= nil then
+		local card = vcs_cards.find_card(vcs_view, row.call_id)
+		if card ~= nil then
+			return vcs_cards.render_card(card, window.viewport.width < 720, nav, children)
 		end
-		local codemode_view: any = (state and state.codemode_card) or window.codemode_card
-		if codemode_view ~= nil and row.tool == "codemode" then
-			local card = kit.find_card(codemode_view, row.call_id)
-			if card ~= nil then
-				return codemode_card.render_card(card, window.viewport.width < 720, children)
-			end
+	end
+	local codemode_view: any = state.codemode_card
+	if codemode_view ~= nil and row.tool == "codemode" then
+		local card = kit.find_card(codemode_view, row.call_id)
+		if card ~= nil then
+			return codemode_card.render_card(card, window.viewport.width < 720, children)
 		end
-		local output_view: any = (state and state.tool_output) or window.tool_output
-		if output_view ~= nil and tool_output.supports_tool(output_view, row.tool) then
-			local card = kit.find_card(output_view, row.call_id)
-			if card ~= nil then
-				return tool_output.render_card(card, nav, children, output_view.page_size)
-			end
+	end
+	local output_view: any = state.tool_output
+	if output_view ~= nil and tool_output.supports_tool(output_view, row.tool) then
+		local card = kit.find_card(output_view, row.call_id)
+		if card ~= nil then
+			return tool_output.render_card(card, nav, children, output_view.page_size)
 		end
-		local mcp_contrib_view: any = state and state.mcp_contributions
-		if mcp_contrib_view ~= nil then
-			local card = kit.find_card(mcp_contrib_view, row.call_id)
-			if card ~= nil then
-				return mcp_contributions.render_card(card, mcp_contrib_view, nav)
-			end
+	end
+	local mcp_contrib_view: any = state.mcp_contributions
+	if mcp_contrib_view ~= nil then
+		local card = kit.find_card(mcp_contrib_view, row.call_id)
+		if card ~= nil then
+			return mcp_contributions.render_card(card, mcp_contrib_view, nav)
 		end
 	end
 	local left_parts: { heiko.Piece } = {}
@@ -192,36 +190,4 @@ local function render_row(
 	return kit.stack(sections, "none")
 end
 
-local function find_row(tools: any?, call_id: string): any?
-	if tools == nil then
-		return nil
-	end
-	for _, row in tools.rows do
-		if row.call_id == call_id then
-			return row
-		end
-	end
-	return nil
-end
-
-local function render(
-	tools_arg: any,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren,
-	window: any?
-): heiko.Piece
-	local tools = if window and window.state and window.state.transcript_tools ~= nil
-		then window.state.transcript_tools
-		else tools_arg
-	local items: { heiko.Piece } = {}
-	for _, row in tools.rows do
-		table.insert(items, render_row(row, nav, children, window))
-	end
-	return kit.stack(items, "small")
-end
-
-return table.freeze({
-	render = render,
-	render_row = render_row,
-	find_row = find_row,
-})
+return table.freeze({ render_row = render_row })

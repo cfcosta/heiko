@@ -50,9 +50,9 @@ pub struct NewRunState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunAlertView {
-    pub title: String,
-    pub message: String,
+pub struct RunAlertView<'a> {
+    pub title: &'a str,
+    pub message: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -67,7 +67,7 @@ pub enum RunControls {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RunChromeState {
+pub enum RunChromeState<'a> {
     Unavailable,
     Ready {
         run: String,
@@ -79,7 +79,7 @@ pub enum RunChromeState {
         #[serde(skip_serializing_if = "Option::is_none")]
         review: Option<ReviewChromeBadge>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        alert: Option<RunAlertView>,
+        alert: Option<RunAlertView<'a>>,
     },
 }
 

@@ -14,9 +14,7 @@ local function step_row(label: string, mark: string, detail: string?): heiko.Pie
 	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
 end
 
-local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
-	local state: any = if window then (window :: any).state else nil
-	local data: any = if state and state.pair_flow then state.pair_flow else pair
+local function render(data: any, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local step = data.step
 
 	local heading: string

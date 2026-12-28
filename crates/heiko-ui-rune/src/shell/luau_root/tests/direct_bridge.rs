@@ -18,9 +18,8 @@ return ui.root {
     render = function(window)
         local state = window.state
         local summary = tostring(state.route.route)
-            .. ":" .. tostring(state.viewport.width)
-            .. ":" .. tostring(state.viewport.compact)
-            .. ":" .. tostring(state.capabilities.direct_dispatch)
+            .. ":" .. tostring(window.viewport.width)
+            .. ":" .. tostring(window.viewport.compact)
         return ui.stack({
             ui.text(summary, "state-summary"),
             ui.button("Open Models", { kind = "navigate", route = "models" }, "open-models"),
@@ -45,7 +44,7 @@ return ui.root {
     let mut runner = desktop_runner(state);
 
     assert!(
-        has_text_substr(&runner, ":1280:false:true"),
+        has_text_substr(&runner, ":1280:false"),
         "expected window.state summary to be rendered"
     );
 
@@ -54,7 +53,7 @@ return ui.root {
     runner.click(&open_models_id).unwrap();
     assert_eq!(runner.state().route(), Route::Models);
     assert!(
-        has_text(&runner, "models:1280:false:true"),
+        has_text(&runner, "models:1280:false"),
         "window.state.route should update to models"
     );
 

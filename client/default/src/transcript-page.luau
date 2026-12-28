@@ -11,61 +11,39 @@ local agent_panel = require("./agent-panel")
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56
 
-local function find_tool_row(tools: any?, row_id: string): any?
-	if tools == nil then
-		return nil
-	end
-	for _, row in tools.rows do
-		if row.id == row_id then
-			return row
+local function index_rows(rows: { [string]: any }, view: any?)
+	if view then
+		for _, row in view.rows do
+			rows[row.id] = row
 		end
 	end
-	return nil
 end
 
 local function render_row(
 	row: any,
+	detail: any?,
 	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local item = row.item
-	local text_state = if window and window.state and window.state.transcript_text ~= nil
-		then window.state.transcript_text
-		else window.transcript_text
-	local tools_state = if window and window.state and window.state.transcript_tools ~= nil
-		then window.state.transcript_tools
-		else window.transcript_tools
-
 	if item.kind == "pending" then
 		return kit.caption("Loading message…")
 	elseif item.kind == "events" then
 		return agent_panel.render_event_card(item)
-	elseif item.kind == "user" then
-		local text_row = transcript_text.find_row(text_state, row.id)
-		if text_row ~= nil then
-			return transcript_text.render_row(text_row, nav, children)
+	elseif detail ~= nil then
+		if item.kind == "tool" then
+			return transcript_tools.render_row(detail, nav, children, window)
 		end
-		local label = if type(item.text) == "string" and #item.text > 0 then item.text else "Message"
-		return ui.style(
-			ui.button(label, { kind = "transcript_select", item = row.id }, "select"),
-			{ selected = row.selected, accessible_name = label }
-		)
-	elseif item.kind == "assistant" then
-		local text_row = transcript_text.find_row(text_state, row.id)
-		if text_row ~= nil then
-			return transcript_text.render_row(text_row, nav, children)
-		end
-		local label = if type(item.text) == "string" and #item.text > 0 then item.text else "Assistant"
+		return transcript_text.render_row(detail, nav, children)
+	elseif item.kind == "user" or item.kind == "assistant" then
+		local fallback = if item.kind == "user" then "Message" else "Assistant"
+		local label = if type(item.text) == "string" and #item.text > 0 then item.text else fallback
 		return ui.style(
 			ui.button(label, { kind = "transcript_select", item = row.id }, "select"),
 			{ selected = row.selected, accessible_name = label }
 		)
 	elseif item.kind == "tool" then
-		local tool_row = find_tool_row(tools_state, row.id)
-		if tool_row ~= nil then
-			return transcript_tools.render_row(tool_row, nav, children, window)
-		end
 		local title = if type(item.subject) == "string" and #item.subject > 0
 			then item.verb .. " " .. item.subject
 			else item.verb
@@ -83,10 +61,6 @@ local function render_row(
 			{ spacing = "none" }
 		)
 	elseif item.kind == "notice" then
-		local text_row = transcript_text.find_row(text_state, row.id)
-		if text_row ~= nil then
-			return transcript_text.render_row(text_row, nav, children)
-		end
 		local lines: { heiko.Piece } = {
 			kit.body(item.label, if item.error then "bad" else "neutral"),
 		}
@@ -99,10 +73,6 @@ local function render_row(
 	elseif item.kind == "pictures" then
 		return kit.caption(string.format("%d image attachment(s)", item.count))
 	elseif item.kind == "anchor" then
-		local text_row = transcript_text.find_row(text_state, row.id)
-		if text_row ~= nil then
-			return transcript_text.render_row(text_row, nav, children)
-		end
 		return kit.caption(item.plugin .. " · " .. item.key)
 	else
 		return kit.caption(item.label)
@@ -132,31 +102,19 @@ local function render_run_header(page: any, chrome: any, compact: boolean): heik
 end
 
 local function render(
-	page_arg: any,
+	page: any,
 	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local state = if window ~= nil then window.state else nil
-	local page = if page_arg ~= nil
-		then page_arg
-		elseif state ~= nil and state.transcript_page ~= nil
-		then state.transcript_page
-		else nil
-	if page == nil then
-		return kit.caption("No messages yet.")
-	end
-
-	local compact = window ~= nil and window.viewport ~= nil and window.viewport.width < 720
-	local chrome = if state ~= nil and state.run_chrome ~= nil
-		then state.run_chrome
-		else window.run_chrome
-	local text_state = if state ~= nil and state.transcript_text ~= nil
-		then state.transcript_text
-		else window.transcript_text
-	local tools_state = if state ~= nil and state.transcript_tools ~= nil
-		then state.transcript_tools
-		else window.transcript_tools
+	local state = window.state
+	local compact = window.viewport.width < 720
+	local chrome = state.run_chrome
+	local text_state = state.transcript_text
+	local tools_state = state.transcript_tools
+	local details: { [string]: any } = {}
+	index_rows(details, text_state)
+	index_rows(details, tools_state)
 	local run_header = render_run_header(page, chrome, compact)
 
 	local content: heiko.Piece
@@ -172,7 +130,7 @@ local function render(
 		for index = 0, page.count - 1 do
 			local entry = page.rows[index - page.start + 1]
 			if entry ~= nil then
-				table.insert(row_items, render_row(entry, window, nav, children))
+				table.insert(row_items, render_row(entry, details[entry.id], window, nav, children))
 			else
 				table.insert(row_items, kit.caption("Loading message…"))
 			end
@@ -203,7 +161,7 @@ local function render(
 				for index = start, start + length - 1 do
 					local entry = page.rows[index - page.start + 1]
 					if entry ~= nil then
-						table.insert(rows, { id = entry.id, content = render_row(entry, window, nav, no_mounts) })
+						table.insert(rows, { id = entry.id, content = render_row(entry, details[entry.id], window, nav, no_mounts) })
 					else
 						table.insert(rows, {
 							id = "pending:" .. page.run .. ":" .. tostring(index),
@@ -250,7 +208,7 @@ local function render(
 	end
 
 	local footer_parts: { heiko.Piece } = {}
-	if state ~= nil and state.direnv_contributions ~= nil then
+	if state.direnv_contributions ~= nil then
 		local direnv_composer = direnv_contributions.render_composer(state.direnv_contributions, nav, children)
 		if direnv_composer ~= nil then
 			table.insert(footer_parts, direnv_composer)

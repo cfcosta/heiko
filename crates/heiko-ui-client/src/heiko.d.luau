@@ -123,9 +123,7 @@ export type DirenvContributions = {
 export type Window = {
 	viewport: { width: number, height: number, compact: boolean? },
 	virtual_lists: { [string]: VirtualViewport },
-	state: { [string]: any }?,
-	settings: { [string]: any }?,
-	[string]: any,
+	state: { [string]: any },
 }
 
 export type StatusLine = {

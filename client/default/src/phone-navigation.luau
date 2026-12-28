@@ -16,8 +16,8 @@ local function initials(name: string): string
 end
 
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
-	local state = (window :: any).state
-	local phone = assert((state and state.phone_navigation) or window.phone_navigation)
+	local state = window.state
+	local phone = assert(state.phone_navigation)
 	local project_name = if type(phone.project) == "string" and #phone.project > 0
 		then phone.project
 		else "Projects"
@@ -106,7 +106,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		ui.button("Close menu", kit.dispatch({ kind = "dismiss_overlay", id = DRAWER }), "phone-menu-close"),
 		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
-	local drawer_data: heiko.Sidebar = assert((state and state.phone_drawer) or window.phone_drawer)
+	local drawer_data: heiko.Sidebar = assert(state.phone_drawer)
 	local rows = sidebar.rows(drawer_data, window.virtual_lists["phone-sidebar"], "phone-sidebar", 48)
 	local menu = ui.with_header(kit.row(tools, "small"), rows)
 	local drawer = ui.overlay({

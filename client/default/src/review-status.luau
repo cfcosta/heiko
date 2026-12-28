@@ -97,16 +97,15 @@ local function render_validation(item: any): heiko.Piece
 end
 
 local function render(
-	view_arg: any,
+	view: any,
 	window: any,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local state = window.state
-	local view = if state and state.review_status ~= nil then state.review_status else view_arg
-	local viewport_width = if state and state.viewport then state.viewport.width else window.viewport.width
+	local viewport_width = window.viewport.width
 	local compact = viewport_width < 720
-	local available = math.max(200, viewport_width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
+	local available = math.max(200, viewport_width - (if state.sidebar then 244 else 0))
 	local change = view.change
 
 	local nav_buttons: { heiko.Piece } = {}
