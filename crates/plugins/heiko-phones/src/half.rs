@@ -1,13 +1,7 @@
 //! heiko-phones' host half: the server phones connect to, on the window
 //! the host gives as [`heiko_ui_plugin::app::App`].
 
-use heiko_ui_plugin::{
-    Group,
-    HostHalf,
-    PluginHost,
-    PluginInfo,
-    ScopedHostCx,
-};
+use heiko_ui_plugin::{Group, HostHalf, PluginHost, PluginInfo, ScopedHostCx};
 
 use crate::{Act, PhonesData, PhonesUi, bridge::Phones};
 

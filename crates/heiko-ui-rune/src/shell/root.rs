@@ -130,7 +130,11 @@ impl Catalog {
 
     pub fn choices(&self) -> Vec<Choice> {
         std::iter::once(Choice::Bundled)
-            .chain(self.roots.iter().map(|(id, _)| Choice::Installed(id.clone())))
+            .chain(
+                self.roots
+                    .iter()
+                    .map(|(id, _)| Choice::Installed(id.clone())),
+            )
             .collect()
     }
 
@@ -361,7 +365,10 @@ mod tests {
         let digest = activate_with_override(&mut state, Some(dir.path()))
             .expect("embedded default root should activate");
         assert_eq!(digest, "embedded");
-        assert_eq!(state.selected_root(), Choice::Installed(default_identity()));
+        assert_eq!(
+            state.selected_root(),
+            Choice::Installed(default_identity())
+        );
         assert!(!state.packaged_root_recovery());
         assert_eq!(state.packaged_root_recovery_reason(), None);
 

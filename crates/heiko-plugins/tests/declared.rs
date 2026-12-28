@@ -49,18 +49,16 @@ fn the_registry_keeps_every_declared_order() {
 #[test]
 fn the_providers_come_in_setup_with_chatgpt_s_sign_in_first() {
     let registry = heiko_plugins::plugins();
-    let providers: Vec<&str> = registry
-        .plugins()
-        .filter(|plugin| {
-            plugin
-                .declaration()
-                .reach
-                .fills
-                .iter()
-                .any(|slot| slot == heiko_ui_plugin::provider::PROVIDER.name())
-        })
-        .map(|plugin| plugin.name())
-        .collect();
+    let providers: Vec<&str> =
+        registry
+            .plugins()
+            .filter(|plugin| {
+                plugin.declaration().reach.fills.iter().any(|slot| {
+                    slot == heiko_ui_plugin::provider::PROVIDER.name()
+                })
+            })
+            .map(|plugin| plugin.name())
+            .collect();
     assert_eq!(
         providers,
         [

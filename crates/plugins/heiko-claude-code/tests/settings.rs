@@ -162,7 +162,10 @@ async fn a_disabled_provider_offers_nothing_and_can_be_turned_on_again() {
 
     act(&host, &cx, json!({ "do": "set_enabled", "enabled": false })).await;
     // Saved in the settings' stored form, and the catalog asked for.
-    assert_eq!(stored(&cx), Some(json!({ "enabled": false, "binary": null })));
+    assert_eq!(
+        stored(&cx),
+        Some(json!({ "enabled": false, "binary": null }))
+    );
     assert_eq!(*pushes.lock().unwrap(), [Push::Catalog]);
     // From the next question on: not ready, no model, no agent to fit a
     // run to.
@@ -186,7 +189,9 @@ async fn a_provider_saved_as_disabled_starts_off() {
     let dir = tempfile::tempdir().unwrap();
     cli(&dir.path().join(CLI_BINARY), "by name");
     let (cx, _pushes) = context(only(dir.path())).await;
-    cx.save_settings(&json!({ "enabled": false })).await.unwrap();
+    cx.save_settings(&json!({ "enabled": false }))
+        .await
+        .unwrap();
     let host = host(&cx).await;
     assert!(!host.provider().is_ready());
     assert_eq!(host.provider().models(), Vec::new());
@@ -208,7 +213,9 @@ async fn a_configured_binary_is_probed_and_run_in_place_of_the_lookup() {
     assert!(!provider.is_ready());
 
     // Saved while the app runs, as a settings page does.
-    cx.save_settings(&json!({ "binary": configured })).await.unwrap();
+    cx.save_settings(&json!({ "binary": configured }))
+        .await
+        .unwrap();
     let data = catalog(&host, &cx).await;
     assert_eq!(data.error, None);
     assert!(data.available && data.enabled);
@@ -232,7 +239,9 @@ async fn a_configured_binary_is_run_though_the_cli_is_found_by_name() {
     // A run that started keeps the CLI it started with.
     let started = provider.external_agent().expect("found by name");
 
-    cx.save_settings(&json!({ "binary": configured })).await.unwrap();
+    cx.save_settings(&json!({ "binary": configured }))
+        .await
+        .unwrap();
     // Not the CLI found by name, even before the configured one was
     // probed.
     assert!(!provider.is_ready());
@@ -255,7 +264,9 @@ async fn a_missing_configured_binary_is_reported_and_not_ready() {
     cli(&dir.path().join(CLI_BINARY), "by name");
     let (cx, _pushes) = context(only(dir.path())).await;
     let missing = dir.path().join("gone");
-    cx.save_settings(&json!({ "binary": missing })).await.unwrap();
+    cx.save_settings(&json!({ "binary": missing }))
+        .await
+        .unwrap();
     let host = host(&cx).await;
     let provider = host.provider();
     assert!(!provider.is_ready());
@@ -313,7 +324,10 @@ async fn the_path_the_panel_saves_is_run_and_clearing_it_looks_the_name_up() {
     assert_eq!(answer(agent, dir.path()).await, "configured");
 
     act(&host, &cx, json!({ "do": "set_binary", "binary": null })).await;
-    assert_eq!(stored(&cx), Some(json!({ "enabled": true, "binary": null })));
+    assert_eq!(
+        stored(&cx),
+        Some(json!({ "enabled": true, "binary": null }))
+    );
     let data = catalog(&host, &cx).await;
     assert_eq!(data.error, None);
     assert_eq!(
@@ -325,7 +339,10 @@ async fn the_path_the_panel_saves_is_run_and_clearing_it_looks_the_name_up() {
 
     // A path of blanks alone is no path.
     act(&host, &cx, json!({ "do": "set_binary", "binary": "  " })).await;
-    assert_eq!(stored(&cx), Some(json!({ "enabled": true, "binary": null })));
+    assert_eq!(
+        stored(&cx),
+        Some(json!({ "enabled": true, "binary": null }))
+    );
 }
 
 // A path that is not there, or cannot be run, is saved all the same and
@@ -345,7 +362,10 @@ async fn a_bad_path_the_panel_saves_is_reported_under_its_field() {
     assert_eq!(data.binary_path, None);
     assert_eq!(
         data.error,
-        Some(format!("Configured binary `{}` was not found", gone.display()))
+        Some(format!(
+            "Configured binary `{}` was not found",
+            gone.display()
+        ))
     );
 
     let plain = dir.path().join("plain");
@@ -390,12 +410,16 @@ async fn a_provider_that_cannot_run_says_why_with_its_models() {
         not_ready.reason
     };
 
-    cx.save_settings(&json!({ "enabled": false })).await.unwrap();
+    cx.save_settings(&json!({ "enabled": false }))
+        .await
+        .unwrap();
     catalog(&host, &cx).await;
     assert_eq!(why(provider.as_ref()), "Disabled");
 
     let missing = dir.path().join("gone");
-    cx.save_settings(&json!({ "binary": missing })).await.unwrap();
+    cx.save_settings(&json!({ "binary": missing }))
+        .await
+        .unwrap();
     catalog(&host, &cx).await;
     assert_eq!(
         why(provider.as_ref()),
@@ -422,7 +446,9 @@ async fn a_cli_that_is_not_installed_lists_no_model() {
     let (cx, _pushes) = context(CliSearchPath::nowhere()).await;
     let host = host(&cx).await;
     assert_eq!(host.provider().not_ready(), None);
-    cx.save_settings(&json!({ "enabled": false })).await.unwrap();
+    cx.save_settings(&json!({ "enabled": false }))
+        .await
+        .unwrap();
     catalog(&host, &cx).await;
     assert_eq!(host.provider().not_ready(), None);
 }

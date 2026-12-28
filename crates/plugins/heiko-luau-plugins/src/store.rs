@@ -32,7 +32,6 @@ use sqlx::{
     },
 };
 
-
 /// Maximum bytes in a single KV key.
 pub const MAX_KEY_BYTES: usize = 4 * 1024;
 

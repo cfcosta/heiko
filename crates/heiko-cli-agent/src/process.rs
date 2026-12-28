@@ -366,8 +366,7 @@ mod tests {
         assert_eq!(probe.path, None);
         // A configured file is taken as it is, wherever CLIs are looked for.
         let nowhere = CliSearchPath::nowhere();
-        let probe =
-            probe_binary("other", path.to_str(), Some(&nowhere)).await;
+        let probe = probe_binary("other", path.to_str(), Some(&nowhere)).await;
         assert_eq!(probe.path.as_deref(), Some(path.as_path()));
     }
 

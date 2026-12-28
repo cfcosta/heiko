@@ -201,11 +201,7 @@ async fn full_sign_in_exchanges_code_with_dpop_and_persists_account() {
     assert_eq!(proof.nonce, None, "exchange proof carries no nonce");
 
     // Exchange nonce must not be persisted (refresh uses its own nonce).
-    let saved = store
-        .load_async(&signed_in.account)
-        .await
-        .unwrap()
-        .unwrap();
+    let saved = store.load_async(&signed_in.account).await.unwrap().unwrap();
     assert_eq!(saved.dpop.as_ref().unwrap().nonce, None);
 
     // Cached access token is returned without another network call.
@@ -551,10 +547,7 @@ async fn store_save_leaves_no_temp_files_and_supports_sync_reads() {
     assert_eq!(store.active().unwrap(), Some(id.clone()));
     assert_eq!(store.active_async().await.unwrap(), Some(id.clone()));
     assert_eq!(store.load(&id).unwrap().as_ref(), Some(&record));
-    assert_eq!(
-        store.load_async(&id).await.unwrap().as_ref(),
-        Some(&record)
-    );
+    assert_eq!(store.load_async(&id).await.unwrap().as_ref(), Some(&record));
 
     // No leaked `.accounts.*.tmp` in root or accounts directory, and 0700/0600 modes.
     for entry in std::fs::read_dir(&root).unwrap() {

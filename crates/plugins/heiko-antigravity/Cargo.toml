@@ -7,11 +7,7 @@ publish.workspace = true
 
 [features]
 default = ["host"]
-host = [
-  "dep:heiko-agent",
-  "dep:heiko-store",
-  "heiko-cli-agent/host",
-]
+host = ["dep:heiko-agent", "dep:heiko-store", "heiko-cli-agent/host"]
 
 [dependencies]
 heiko-agent = { workspace = true, optional = true }
