@@ -79,6 +79,16 @@ local function read_meta(store: any): Meta
 	return store.get("meta") or { count = 0, revision = 0, levels = {}, generation = 0 }
 end
 
+-- Invalidate derived rows in the same transaction as the edit. Advance
+-- the generation even before the first summary exists: a worker can
+-- already be compressing that note.
+local function invalidate(tx: any, meta: Meta, lo: number, size: number): { tree.Block }
+	local gone = tree.invalidate(meta.levels, lo, size)
+	for _, block in gone do tx.delete(tree.tree_key(block[1], block[2])) end
+	meta.generation += 1
+	return gone
+end
+
 -- Only mutations to searchable entries change this generation. Updating
 -- summaries changes neither the index nor the identity of a raw note.
 local function changed(tx: any, meta: Meta, now_ms: number)
@@ -274,7 +284,11 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 
 		if supersedes ~= nil then
 			local old_key = tree.log_key(supersedes)
-			local old = tx.get(old_key)
+			local old: MemoryEntry = tx.get(old_key)
+			if old.superseded_by then
+				error({ refused = `#{self.prefix}{supersedes} was already superseded by #{self.prefix}{old.superseded_by}` }, 0)
+			end
+			invalidate(tx, meta, supersedes, 2)
 			old.superseded_by = id
 			tx.put(old_key, old)
 		end
@@ -294,17 +308,9 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 		if files ~= nil then
 			for _, path in files do
 				local about_key = `about:{path}`
-				local ids = tx.get(about_key)
-				local next_ids: { number } = array({})
-				if type(ids) == "table" then
-					for _, existing_id in ids do
-						if existing_id ~= id then
-							table.insert(next_ids, existing_id)
-						end
-					end
-				end
-				table.insert(next_ids, id)
-				tx.put(about_key, next_ids)
+				local ids: { number } = tx.get(about_key) or array({})
+				table.insert(ids, id)
+				tx.put(about_key, ids)
 			end
 		end
 
@@ -599,12 +605,8 @@ function Scope.forget(self: Scope, target_str: unknown): ({ { number } }?, strin
 	local hi: number = hi_or_err
 	local dropped: { { number } } = self.store.transact(function(tx: any)
 		local meta = read_meta(tx)
-		local gone = tree.invalidate(meta.levels, lo, hi - lo)
-		if #gone > 0 then
-			for _, block in gone do tx.delete(tree.tree_key(block[1], block[2])) end
-			meta.generation += 1
-			tx.put("meta", meta)
-		end
+		local gone = invalidate(tx, meta, lo, hi - lo)
+		if #gone > 0 then tx.put("meta", meta) end
 		return gone
 	end)
 	if #dropped == 0 then
@@ -615,56 +617,27 @@ end
 
 -- Marks active entries tracking any path in `paths` (written at or before
 -- `written_by`) as `stale = why`. Zero full-table scans via `"about:<path>"`.
-function Scope.mark_stale(self: Scope, paths: { string }?, why: string, written_by: number, now_ms: number): { string }
-	if paths == nil or #paths == 0 then
-		return {}
-	end
-	local about_keys: { string } = {}
-	for _, p in paths do
-		if type(p) == "string" and p ~= "" then
-			table.insert(about_keys, `about:{p}`)
-		end
-	end
-	if #about_keys == 0 then
-		return {}
-	end
-	local found_about = self.store.get_many(about_keys)
-	local candidate_ids: { number } = {}
-	local seen: { [number]: boolean } = {}
-	for _, list in found_about do
-		if type(list) == "table" then
-			for _, id in list do
-				if type(id) == "number" and not seen[id] then
-					seen[id] = true
-					table.insert(candidate_ids, id)
-				end
-			end
-		end
-	end
-	if #candidate_ids == 0 then
-		return {}
-	end
-	table.sort(candidate_ids)
-
+function Scope.mark_stale(self: Scope, paths: { string }, why: string, written_by: number, now_ms: number): { string }
+	local keys = {}
+	for _, path in paths do table.insert(keys, `about:{path}`) end
 	return self.store.transact(function(tx: any)
+		local meta = read_meta(tx)
+		local candidates: { [number]: boolean } = {}
+		for _, ids in self.store.get_many(keys) do
+			for _, id in ids do candidates[id] = true end
+		end
 		local marked: { string } = {}
-		for _, id in candidate_ids do
+		for id in candidates do
 			local key = tree.log_key(id)
-			local entry = tx.get(key)
-			if
-				type(entry) == "table"
-				and entry.superseded_by == nil
-				and entry.stale == nil
-				and entry.at <= written_by
-			then
+			local entry: MemoryEntry = tx.get(key)
+			if not entry.superseded_by and not entry.stale and entry.at <= written_by then
 				entry.stale = why
 				tx.put(key, entry)
+				invalidate(tx, meta, id, 2)
 				table.insert(marked, `{self.prefix}{id}`)
 			end
 		end
-		if #marked > 0 then
-			changed(tx, read_meta(tx), now_ms)
-		end
+		if #marked > 0 then changed(tx, meta, now_ms) end
 		return marked
 	end)
 end

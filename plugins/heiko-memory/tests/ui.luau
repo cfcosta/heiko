@@ -64,6 +64,15 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	t.equal(t.ui.has_text(e0, "ascending SKU order"), true)
 	t.equal(t.ui.has_text(e0, "src/checkout.rs"), true)
 
+	-- An edit has already queued this path. A manual rebuild only makes
+	-- sense once the updated summary has actually been saved.
+	local pending = run:page("notes", { owner = "the-shop", note = "0-3" })
+	t.equal(t.ui.has_text(pending, "Merging in background…"), true)
+	t.equal(#t.ui.find(pending, "button", "Rebuild summary"), 0)
+	run:job("memory")
+	run:job("memory")
+	run:job("memory")
+
 	-- Opening summary block `0-3` shows its Halves (`#0-1`, `#2-3`), covered entries, and `Rebuild summary` button!
 	local b03 = run:page("notes", { owner = "the-shop", note = "0-3" })
 	t.equal(t.ui.has_text(b03, "#0-3"), true)
