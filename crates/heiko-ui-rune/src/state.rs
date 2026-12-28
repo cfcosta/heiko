@@ -780,8 +780,7 @@ impl RuneShellState {
         ) {
             self.pair_code.clear();
         }
-        self.repository_operations
-            .reconcile(&ws.synced.catalog, ws.route());
+        self.repository_operations.reconcile(&ws.synced.catalog);
         if ws.route() != &Route::Repositories {
             self.repository_focus = None;
         }

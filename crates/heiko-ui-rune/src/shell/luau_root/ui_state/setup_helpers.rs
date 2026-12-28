@@ -6,7 +6,7 @@ use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, Repo},
     route::Route,
-    workspace::{RepoOperation, WorkspaceEvent},
+    workspace::{RepoAction, RepoOperation, WorkspaceEvent},
 };
 
 use crate::{
@@ -184,38 +184,18 @@ pub(crate) fn finish(
 #[derive(Clone, Default)]
 pub(crate) struct RepositoryOperations {
     rows: BTreeMap<RepoId, Operation>,
-    picker: Option<(RepoId, ProjectId)>,
 }
 
 #[derive(Clone)]
-struct Operation {
-    scope: RepoOperation,
-    state: OperationState,
-}
-
-#[derive(Clone)]
-enum OperationState {
-    Pending(&'static str),
+enum Operation {
+    Pending(RepoOperation),
     Failed(String),
 }
 
 impl RepositoryOperations {
-    pub(crate) fn close_picker(&mut self) -> bool {
-        self.picker.take().is_some()
-    }
-
-    pub(crate) fn reconcile(&mut self, catalog: &Catalog, route: &Route) {
-        self.rows.retain(|id, operation| {
-            repo_visible(catalog, id, &operation.scope.owner)
-        });
-        if route != &Route::Repositories
-            || self
-                .picker
-                .as_ref()
-                .is_some_and(|(id, owner)| !repo_visible(catalog, id, owner))
-        {
-            self.picker = None;
-        }
+    pub(crate) fn reconcile(&mut self, catalog: &Catalog) {
+        self.rows
+            .retain(|id, _| catalog.listed().any(|repo| &repo.id == id));
     }
 
     pub(crate) fn finish(
@@ -226,13 +206,11 @@ impl RepositoryOperations {
         let Some(current) = self.rows.get_mut(&scope.repository) else {
             return;
         };
-        if current.scope != *scope
-            || !matches!(current.state, OperationState::Pending(_))
-        {
+        if !matches!(&*current, Operation::Pending(op) if op == scope) {
             return;
         }
         if let Some(error) = error {
-            current.state = OperationState::Failed(capped(error, 240));
+            *current = Operation::Failed(capped(error, 240));
         } else {
             self.rows.remove(&scope.repository);
         }
@@ -241,37 +219,18 @@ impl RepositoryOperations {
     pub(crate) fn begin(
         &mut self,
         repository: RepoId,
-        owner: ProjectId,
-        label: &'static str,
-    ) -> RepoOperation {
+        action: RepoAction,
+    ) -> WorkspaceEvent {
         let scope = RepoOperation {
-            repository: repository.clone(),
-            owner,
+            repository,
+            action,
             request: uuid::Uuid::new_v4(),
         };
         self.rows.insert(
-            repository,
-            Operation {
-                scope: scope.clone(),
-                state: OperationState::Pending(label),
-            },
+            scope.repository.clone(),
+            Operation::Pending(scope.clone()),
         );
-        scope
-    }
-
-    fn state_for(&self, repo: &Repo) -> Option<&OperationState> {
-        self.rows
-            .get(&repo.id)
-            .filter(|op| op.scope.owner == repo.project)
-            .map(|op| &op.state)
-    }
-
-    pub(crate) fn picker(&self) -> Option<&(RepoId, ProjectId)> {
-        self.picker.as_ref()
-    }
-
-    pub(crate) fn set_picker(&mut self, picker: Option<(RepoId, ProjectId)>) {
-        self.picker = picker;
+        WorkspaceEvent::Repository { scope }
     }
 
     pub(crate) fn pending(
@@ -279,27 +238,20 @@ impl RepositoryOperations {
         catalog: &Catalog,
         repo: &Repo,
     ) -> Option<&'static str> {
-        let local = match self.state_for(repo) {
-            Some(OperationState::Pending(label)) => Some(*label),
-            _ => None,
+        let action = match self.rows.get(&repo.id) {
+            Some(Operation::Pending(op)) => op.action,
+            _ => *catalog.maintenance.get(&repo.id)?,
         };
-        local.or_else(|| {
-            catalog.updating.contains(&repo.name).then_some("Updating…")
+        Some(match action {
+            RepoAction::Update => "Updating…",
+            RepoAction::Remove => "Removing…",
         })
     }
 
     pub(crate) fn error(&self, repo: &Repo) -> Option<String> {
-        match self.state_for(repo) {
-            Some(OperationState::Failed(error)) => Some(error.clone()),
+        match self.rows.get(&repo.id) {
+            Some(Operation::Failed(error)) => Some(error.clone()),
             _ => None,
         }
     }
-}
-
-fn repo_visible(catalog: &Catalog, id: &RepoId, owner: &ProjectId) -> bool {
-    catalog.repo_by_id(id).is_some_and(|repo| {
-        repo.project == *owner
-            && !repo.hidden
-            && catalog.is_listed_project(owner)
-    })
 }

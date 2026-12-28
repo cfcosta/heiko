@@ -11,7 +11,6 @@ local function find_repo_button(app, min_x)
 			and el.text ~= "Add a repository"
 			and el.text ~= "Add local folder"
 			and el.text ~= "Update"
-			and el.text ~= "Move to project"
 			and el.text ~= "Remove"
 			and el.text ~= "Back to repositories"
 			and el.text ~= "Search"
@@ -47,7 +46,7 @@ local function click_clone_submit(app)
 	error("missing Clone submit button")
 end
 
-t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and RemoveRepo", function(app)
+t.screen("repositories screen expands a row and targets update and removal by ID", function(app)
 	app:desktop()
 	app:open("repositories")
 	t.equal(ui.find_button(app, "Add a repository") ~= nil, true, "Add a repository button is visible")
@@ -63,66 +62,18 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 	t.equal(ui.find_button(app, "Remove") ~= nil, true, "Remove button is visible")
 	app:assert_layout_clean()
 
-	-- Click Update and assert WorkspaceEvent::UpdateRepo is emitted.
 	app:take_events()
 	ui.click_button(app, "Update")
-	local update_events = app:take_events()
-	local saw_update = false
-	for _, ev in ipairs(update_events) do
-		if type(ev) == "table" and ev.UpdateRepo ~= nil and ev.UpdateRepo.repo == repo_name then
-			saw_update = true
-		end
-	end
-	t.equal(saw_update, true, "clicking Update emits UpdateRepo for " .. repo_name)
-	-- Finish the pending update so row actions re-enable.
-	for _, ev in ipairs(update_events) do
-		if type(ev) == "table" and ev.UpdateRepo ~= nil and ev.UpdateRepo.scope ~= nil then
-			app:host_update({ RepositoryFinished = { scope = ev.UpdateRepo.scope } })
-		end
-	end
-
-	-- The demo has multiple projects. Require and exercise the Move flow.
-	ui.click_button(app, "Move to project")
-	local move_btn = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.text, 1, 8) == "Move to " then
-			move_btn = el
-			break
-		end
-	end
-	t.equal(move_btn ~= nil, true, "a repository can move to another project")
-	do
-		app:take_events()
-		ui.click(app, move_btn.id)
-		local move_events = app:take_events()
-		local saw_move = false
-		for _, ev in ipairs(move_events) do
-			if type(ev) == "table" and ev.MoveRepo ~= nil and ev.MoveRepo.repo == repo_name then
-				saw_move = true
-			end
-		end
-		t.equal(saw_move, true, "clicking Move emits MoveRepo for " .. repo_name)
-		for _, ev in ipairs(move_events) do
-			if type(ev) == "table" and ev.MoveRepo ~= nil and ev.MoveRepo.scope ~= nil then
-				app:host_update({ RepositoryFinished = { scope = ev.MoveRepo.scope } })
-			end
-		end
-	end
-
-	-- Return from destination picker if still open, then click Remove.
-	if ui.find_button(app, "Back to repositories") ~= nil then
-		ui.click_button(app, "Back to repositories")
-	end
-	app:take_events()
+	local update = ui.events(app, "Repository")
+	t.equal(#update, 1)
+	t.equal(update[1].scope.action, "Update")
+	t.equal(update[1].scope.repository, repo_name)
+	app:host_update({ RepositoryFinished = { scope = update[1].scope } })
 	ui.click_button(app, "Remove")
-	local remove_events = app:take_events()
-	local saw_remove = false
-	for _, ev in ipairs(remove_events) do
-		if type(ev) == "table" and ev.RemoveRepo ~= nil and ev.RemoveRepo.repo == repo_name then
-			saw_remove = true
-		end
-	end
-	t.equal(saw_remove, true, "clicking Remove emits RemoveRepo for " .. repo_name)
+	local remove = ui.events(app, "Repository")
+	t.equal(#remove, 1)
+	t.equal(remove[1].scope.action, "Remove")
+	t.equal(remove[1].scope.repository, repo_name)
 
 	-- Verify expanded repo row stays clean on narrow (720px) and phone (390px) widths.
 	app:resize(720, 900)
@@ -159,25 +110,6 @@ t.screen("repositories screen expands row details and Add a repository enters se
 	t.equal(string.sub(app:route(), 1, 6), "Setup(", "Add a repository enters Setup flow")
 	app:assert_layout_clean()
 end)
-
-for _, mode in ipairs({ "desktop", "phone" }) do
-	t.screen(mode .. " can move a repository to the third project", function(app)
-		app[mode](app)
-		app:open("repositories")
-		local min_x = if mode == "desktop" then 244 else 0
-		ui.click_button(app, "heiko-agent", min_x)
-		ui.click_button(app, "Move to project")
-		app:assert_hittable("Move to docbert")
-		app:assert_hittable("Move to homelab")
-		t.equal(ui.find_button(app, "Move to heiko-agent"), nil)
-		app:take_events()
-		ui.click_button(app, "Move to homelab")
-		local events = ui.events(app, "MoveRepo")
-		t.equal(#events, 1)
-		t.equal(events[1].repo, "heiko-agent")
-		t.equal(events[1].project, "homelab")
-	end)
-end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(mode .. " clone and retry use the selected project ID", function(app)
@@ -267,25 +199,19 @@ end)
 local source = { id = "source-id", name = "source-repo", branch = "trunk" }
 local other = { id = "other-id", name = "other-repo", branch = "dev" }
 
-local function publish(app, source_owner, reorder, third)
-	local alpha = { id = "team-alpha", name = "Alpha team", repos = { other } }
-	local beta = { id = "team-beta", name = "Beta team" }
-	local gamma = { id = "team-gamma", name = "Gamma team" }
-	if source_owner == "team-alpha" then
-		alpha.repos = if reorder then { other, source } else { source, other }
-	else
-		gamma.repos = { source }
-	end
-	app:seed_catalog({ projects = if third then { alpha, beta, gamma } else { alpha, beta } })
+local function publish(app, reorder)
+	app:seed_catalog({ projects = { {
+		id = "team-alpha", name = "Alpha team",
+		repos = if reorder then { other, source } else { source, other },
+	} } })
 end
 
-local function command(app, kind, name, id, owner)
-	local events = app:take_events()
+local function command(app, action, id)
+	local events = ui.events(app, "Repository")
 	t.equal(#events, 1)
-	local event = assert(events[1][kind])
-	t.equal(event.repo, name)
+	local event = events[1]
+	t.equal(event.scope.action, action)
 	t.equal(event.scope.repository, id)
-	t.equal(event.scope.owner, owner)
 	t.equal(type(event.scope.request), "string")
 	return event
 end
@@ -295,32 +221,19 @@ local function complete(app, event, error)
 end
 
 for _, layout in ipairs({"desktop", "phone"}) do
-	t.screen("client_repository_rows " .. layout .. " reorders and moves the exact repository", function(app)
+	t.screen("client_repository_rows " .. layout .. " keeps the selected repository across a reorder", function(app)
 		app[layout](app)
 		app:open("client-repositories")
-		publish(app, "team-alpha", false, true)
+		publish(app, false)
 		t.equal(app:root().owner.package, "heiko-default-root")
 		app:assert_hittable("Add a repository")
 		click(app, "source-repo")
 		app:assert_text("Branch: trunk")
-		app:assert_text("Project: Alpha team")
-		publish(app, "team-alpha", true, true)
+		publish(app, true)
 		app:assert_text("Branch: trunk")
-		click(app, "Move to project")
-		click(app, "Move to Gamma team")
-		local moved = command(app, "MoveRepo", "source-repo", "source-id", "team-alpha")
-		t.equal(moved.project, "team-gamma")
-		app:assert_text("Moving…")
-		complete(app, moved)
-		publish(app, "team-gamma", true, true)
-		app:assert_route("Repositories")
-		app:assert_text("Branch: trunk")
-		app:assert_text("Project: Gamma team")
 		click(app, "Update")
-		local update = command(app, "UpdateRepo", "source-repo", "source-id", "team-gamma")
-		complete(app, moved, "obsoleted move")
+		local update = command(app, "Update", "source-id")
 		app:assert_text("Updating…")
-		ui.assert_not_text(app, "obsoleted move")
 		complete(app, update)
 		app:assert_layout_clean()
 	end)
@@ -328,19 +241,17 @@ for _, layout in ipairs({"desktop", "phone"}) do
 	t.screen("client_repository_rows " .. layout .. " keeps independent errors and pending retries", function(app)
 		app[layout](app)
 		app:open("client-repositories")
-		publish(app, "team-alpha", false, true)
+		publish(app, false)
 
 		click(app, "source-repo")
-		click(app, "Move to project")
-		click(app, "Back to repositories")
 		click(app, "Update")
-		local first = command(app, "UpdateRepo", "source-repo", "source-id", "team-alpha")
+		local first = command(app, "Update", "source-id")
 		ui.assert_not_hittable(app, "Update")
 		t.equal(#app:take_events(), 0)
 		complete(app, first, "Source update failed")
 		app:assert_text("Source update failed")
 		click(app, "Update")
-		local retry = command(app, "UpdateRepo", "source-repo", "source-id", "team-alpha")
+		local retry = command(app, "Update", "source-id")
 		t.equal(retry.scope.request == first.scope.request, false)
 		complete(app, first, "obsolete failure")
 		app:assert_text("Updating…")
@@ -348,19 +259,14 @@ for _, layout in ipairs({"desktop", "phone"}) do
 
 		click(app, "other-repo")
 		click(app, "Update")
-		local other_event = command(app, "UpdateRepo", "other-repo", "other-id", "team-alpha")
+		local other_event = command(app, "Update", "other-id")
 		complete(app, other_event, "Other update failed")
 		complete(app, first)
 		app:assert_text("Other update failed")
 		click(app, "source-repo")
 		app:assert_text("Source retry failed")
-		click(app, "Move to project")
-		click(app, "Back to repositories")
-		click(app, "Move to project")
-		publish(app, "team-alpha", true, false)
-		ui.assert_not_hittable(app, "Move to Gamma team")
+		publish(app, true)
 		t.equal(#app:take_events(), 0)
-		click(app, "Back to repositories")
 		app:assert_text("Source retry failed")
 	end)
 end

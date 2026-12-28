@@ -59,10 +59,10 @@ type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 pub(super) struct CatalogState {
     pub(super) checkouts: std::collections::BTreeMap<RepoId, Checkout>,
     pub(super) list: ProjectList,
-    /// Repositories taking in new commits now.
-    pub(super) updating: Vec<String>,
-    /// What the latest update found.
-    pub(super) last_update: Option<String>,
+    pub(super) maintenance: std::collections::BTreeMap<
+        RepoId,
+        heiko_ui_state::workspace::RepoAction,
+    >,
 }
 
 impl CatalogState {
@@ -777,40 +777,35 @@ impl Host {
     /// New runs start from the new trunk; runs going on keep their code.
     /// Signed out, it fetches without a token.
     pub async fn update_repo(&self, name: &str) -> anyhow::Result<Updated> {
-        self.update_repo_with_scope(name, None).await
+        let slot = self
+            .catalog_state()
+            .list
+            .repo(name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+        self.update_listed(&slot).await
     }
 
-    pub(super) async fn update_repo_with_scope(
+    pub(super) async fn update_listed(
         &self,
-        name: &str,
-        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
+        slot: &Listed,
     ) -> anyhow::Result<Updated> {
-        let slot = {
-            let catalog = self.catalog_state();
-            if let Some(scope) = scope {
-                anyhow::ensure!(
-                    catalog.list.admits_repo_operation(name, scope),
-                    "Repository has changed"
-                );
-            }
-            catalog.list.repo(name).cloned()
-        }
-        .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-        let repository = self.repository(&slot).await?;
+        let name = &slot.name;
+        let repository = self.repository(slot).await?;
         if let Some(error) = self.local_has_no_remote(name) {
             return Err(error);
         }
         let forge = self.forge().ok_or_else(no_forge)?;
-        let full_name = self.forge_of(name).ok_or_else(|| {
+        let full_name = slot.source.forge().ok_or_else(|| {
             anyhow::anyhow!("{name} was not cloned from {}", forge.name())
         })?;
         // Signed in, fetch with the forge's token (even if the account display
         // name has not been cached yet); signed out, fetch anonymously so
         // public repositories still update.
-        let remote = match forge.remote(&full_name).await {
+        let remote = match forge.remote(full_name).await {
             Ok(remote) => remote,
             Err(_) => Remote {
-                url: forge.clone_url(&full_name),
+                url: forge.clone_url(full_name),
                 token: None,
             },
         };
@@ -893,18 +888,6 @@ impl Host {
             .and_then(|listed| listed.source.forge().map(str::to_owned))
     }
 
-    /// Gives the project another name. Its id, and with it every
-    /// plugin's store and settings for it, stays.
-    pub async fn rename_project(
-        &self,
-        id: &ProjectId,
-        name: &str,
-    ) -> anyhow::Result<()> {
-        let renamed = self.catalog_state().list.rename_project(id, name);
-        anyhow::ensure!(renamed.is_some(), "No project to name {name}");
-        self.save_list().await
-    }
-
     /// Creates a new project with 0 repositories under `name` (ADR 0076).
     pub async fn create_project(
         &self,
@@ -979,63 +962,25 @@ impl Host {
     /// Removes the repository `name` from its project. Its checkout and
     /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        self.remove_repo_with_scope(name, None).await
+        let id = self
+            .catalog_state()
+            .list
+            .repo(name)
+            .map(|slot| slot.id.clone())
+            .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+        self.remove_listed(id).await
     }
 
-    pub(super) async fn remove_repo_with_scope(
-        &self,
-        name: &str,
-        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
-    ) -> anyhow::Result<()> {
-        let name = name.to_owned();
-        let scope = scope.cloned();
+    pub(super) async fn remove_listed(&self, id: RepoId) -> anyhow::Result<()> {
         self.edit_project_list(move |list| {
-            if let Some(scope) = scope.as_ref() {
-                anyhow::ensure!(
-                    list.admits_repo_operation(&name, scope),
-                    "Repository has changed"
-                );
-            }
+            let name = list
+                .manageable(&id)
+                .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))?
+                .name
+                .clone();
             anyhow::ensure!(
                 list.remove_repo(&name),
                 "No repository {name} to remove"
-            );
-            Ok(())
-        })
-        .await
-    }
-
-    /// Moves the repository `name` into the project `to`. The project it
-    /// leaves goes when that was its last repository, and is no longer
-    /// listed when only removed ones are left in it.
-    pub async fn move_repo(
-        &self,
-        name: &str,
-        to: &ProjectId,
-    ) -> anyhow::Result<()> {
-        self.move_repo_with_scope(name, to, None).await
-    }
-
-    pub(super) async fn move_repo_with_scope(
-        &self,
-        name: &str,
-        to: &ProjectId,
-        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
-    ) -> anyhow::Result<()> {
-        let name = name.to_owned();
-        let to = to.clone();
-        let scope = scope.cloned();
-        self.edit_project_list(move |list| {
-            if let Some(scope) = scope.as_ref() {
-                anyhow::ensure!(
-                    list.admits_repo_operation(&name, scope)
-                        && list.admits_repo_destination(&to),
-                    "Repository or destination has changed"
-                );
-            }
-            anyhow::ensure!(
-                list.move_repo(&name, &to),
-                "{name} cannot move there"
             );
             Ok(())
         })

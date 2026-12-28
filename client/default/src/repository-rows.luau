@@ -124,34 +124,6 @@ local function repository_list(
 	})
 end
 
-local function destination_list(repo: any, page: any, window: heiko.Window): heiko.Piece
-	return kit.virtual_list({
-		key = "repository-destinations",
-		count = page.count,
-		revision = page.revision,
-		row_height = 48,
-		start = page.start,
-		rows = page.projects,
-		locate = function(anchor: string): number?
-			for i, project in page.projects do
-				if project.id == anchor then
-					return page.start + i - 1
-				end
-			end
-			return nil
-		end,
-		viewport = window.virtual_lists["repository-destinations"],
-		empty = ui.text("No other projects are available."),
-		render_row = function(project: { id: string, name: string })
-			if kit.non_empty(repo.pending) then
-				return { id = project.id, content = kit.caption(project.name) }
-			end
-			local action = kit.dispatch({ kind = "repo_row_move", repository = repo.id, project = project.id })
-			return { id = project.id, content = ui.button("Move to " .. project.name, action, "move") }
-		end,
-	})
-end
-
 local function render_header(window: heiko.Window, children: heiko.RootChildren, compact: boolean): heiko.Piece
 	local state: any = (window :: any).state
 	local destination: any = if state and state.repository_add then state.repository_add else window.repository_add
@@ -207,19 +179,6 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 	local compact = available < 900
 	local head = render_header(window, children, compact)
 	local repo = data.selected
-	local destinations = data.destinations
-	if repo and destinations then
-		local back = ui.style(
-			ui.button("Back to repositories", kit.dispatch({ kind = "repo_row_close_picker", repository = repo.id }), "back"),
-			{ variant = "ghost", icon = "back" }
-		)
-		local picker_head = kit.page_header({
-			title = "Move " .. repo.name .. " to a project",
-			actions = { back },
-			compact = compact,
-		})
-		return ui.with_header(picker_head, destination_list(repo, destinations, window))
-	end
 	local body = repository_list(data, window, compact, available)
 	if not compact then
 		body = ui.with_header(table_header(), body)
@@ -228,7 +187,6 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 		local details: { heiko.Piece } = {
 			kit.heading(repo.name),
 			kit.caption("Branch: " .. repo.branch),
-			kit.caption("Project: " .. repo.project),
 		}
 		local repo_err = kit.error_banner(repo.error)
 		if repo_err then
@@ -241,12 +199,6 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 			local actions: { heiko.Piece } = {
 				kit.button("Update", kit.dispatch({ kind = "repo_row_update", repository = repo.id }), "update", "secondary"),
 			}
-			if data.can_move then
-				table.insert(
-					actions,
-					kit.button("Move to project", kit.dispatch({ kind = "repo_row_open_picker", repository = repo.id }), "open-picker", "secondary")
-				)
-			end
 			table.insert(actions, kit.button("Remove", kit.dispatch({ kind = "repo_row_remove", repository = repo.id }), "remove", "danger"))
 			table.insert(details, kit.action_row(actions))
 		end

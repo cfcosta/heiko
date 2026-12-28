@@ -10,8 +10,6 @@ use heiko_ui_client::bridge::state::setup::{
     RepositoryAddCloneRow,
     RepositoryAddClones,
     RepositoryAddState,
-    RepositoryDestinationProject,
-    RepositoryDestinations,
     RepositoryRow,
     RepositoryRowsState,
     RepositoryRunSummary,
@@ -483,46 +481,11 @@ fn capture_repository_rows(
         id: repo.id.0.to_string(),
         name: capped(&repo.name, 120),
         branch: capped(repo.trunk.as_deref().unwrap_or("main"), 120),
-        project: catalog
-            .project(&repo.project)
-            .map_or_else(String::new, |p| capped(&p.name, 120)),
         open_prs: repo.open_prs,
         runs: repo_runs(workspace, repo),
         pending: operations.pending(catalog, repo).map(str::to_owned),
         error: operations.error(repo),
     };
-    let mut can_move = false;
-    let destinations = active.and_then(|repo| {
-        let projects = catalog
-            .listed_projects()
-            .filter(|project| project.id != repo.project)
-            .collect::<Vec<_>>();
-        can_move = !projects.is_empty();
-        if operations.picker() != Some(&(repo.id.clone(), repo.project.clone()))
-        {
-            return None;
-        }
-        let dest_revision = digest((
-            &repo.id,
-            projects
-                .iter()
-                .map(|project| &project.id)
-                .collect::<Vec<_>>(),
-        ));
-        let dest_rows = projects
-            .iter()
-            .map(|project| RepositoryDestinationProject {
-                id: project.id.to_string(),
-                name: capped(&project.name, 120),
-            })
-            .collect::<Vec<_>>();
-        Some(RepositoryDestinations {
-            revision: dest_revision,
-            count: dest_rows.len(),
-            start: 0,
-            projects: dest_rows,
-        })
-    });
     let rows = repos.iter().map(|repo| build_row(repo)).collect::<Vec<_>>();
     Some(RepositoryRowsState {
         revision,
@@ -530,8 +493,6 @@ fn capture_repository_rows(
         start: 0,
         rows,
         selected: active.map(build_row),
-        destinations,
-        can_move,
     })
 }
 

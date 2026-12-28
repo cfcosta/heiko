@@ -44,7 +44,6 @@ use heiko_store::{
 use heiko_testing::{files::copy_dir_all, git::git, scripted::ScriptedModel};
 use heiko_ui::host::{Host, HostConfig};
 use heiko_ui_plugin::{
-    ProjectId,
     registry::HostFuture,
     vcs::{
         After,
@@ -62,10 +61,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 
-use crate::common::{
-    host::{REPO, WAIT, disable_memory_after_run, host_config},
-    projects::{self, assert_one_project_each},
-};
+use crate::common::host::{REPO, WAIT, disable_memory_after_run, host_config};
 
 /// What a write fails with once heiko has closed.
 const CLOSED: &str = "heiko closed";
@@ -648,31 +644,13 @@ struct Disk {
     upstream: tempfile::TempDir,
     /// Trunk as the checkout was made: what every change counted is after.
     base: String,
-    /// The projects heiko lists as it first starts, each with its
-    /// repositories by name: the first is [`REPO`]'s.
-    layout: Vec<Vec<String>>,
+    /// Additional checkouts available alongside the main one.
+    layout: Vec<String>,
 }
 
-/// One project, of [`REPO`] alone.
-fn alone() -> Vec<Vec<String>> {
-    vec![vec![REPO.to_owned()]]
-}
-
-/// Two or three projects of one to three repositories each, the first
-/// [`REPO`]'s: at most four repositories beside it.
-fn layout(tc: &TestCase) -> Vec<Vec<String>> {
-    let projects = tc.draw(gs::integers::<usize>().min_value(2).max_value(3));
-    let mut left = 5 - projects;
-    [REPO, "other", "third"][..projects]
-        .iter()
-        .map(|home| {
-            let more = tc.draw(gs::integers::<usize>().max_value(left.min(2)));
-            left -= more;
-            std::iter::once((*home).to_owned())
-                .chain(["b", "c"][..more].iter().map(|n| format!("{home}-{n}")))
-                .collect()
-        })
-        .collect()
+fn layout(tc: &TestCase) -> Vec<String> {
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+    (0..count).map(|index| format!("other-{index}")).collect()
 }
 
 /// A repository with one commit as `clone`, imported beside it as
@@ -719,11 +697,11 @@ fn seed_upstream() -> &'static Path {
 }
 
 impl Disk {
-    fn new(layout: Vec<Vec<String>>) -> Self {
+    fn new(layout: Vec<String>) -> Self {
         let upstream = tempfile::tempdir().unwrap();
         copy_dir_all(seed_upstream(), upstream.path());
         let dir = tempfile::tempdir().unwrap();
-        for repo in layout.iter().flatten().filter(|repo| *repo != REPO) {
+        for repo in &layout {
             copy_dir_all(seed_other(), &dir.path().join("others").join(repo));
         }
         let checkout = CheckoutRepo::import(
@@ -743,7 +721,7 @@ impl Disk {
 
     /// The repositories beside [`REPO`], by name.
     fn others(&self) -> impl Iterator<Item = &String> {
-        self.layout.iter().flatten().filter(|repo| *repo != REPO)
+        self.layout.iter()
     }
 
     fn db(&self) -> PathBuf {
@@ -799,7 +777,6 @@ impl Life {
             fuse: fuse.clone(),
         });
         let root = disk.dir.path();
-        let first = !root.join("projects.json").exists();
         let agent = Agent::new(Coder::default()).name("coder");
         heiko::install();
         let (host, events) =
@@ -832,17 +809,6 @@ impl Life {
             )
             .unwrap()
         });
-        // Each is listed as a project of its own: the first time, a
-        // project's others join its home. Later starts find them where
-        // they were left.
-        if first {
-            for project in &disk.layout {
-                let home = host.project_of(&project[0]).expect("listed");
-                for repo in &project[1..] {
-                    host.block_on(host.move_repo(repo, &home)).unwrap();
-                }
-            }
-        }
         Self {
             host,
             events,
@@ -1010,30 +976,51 @@ struct Machine {
     /// working copy.
     main_dirty: bool,
     next: usize,
-    /// The projects as the last change to them left them: what every
-    /// start must list.
+    /// Expected identities and visibility after each operation.
     listing: Listing,
     /// Chats started in the other repositories, each with its home's
     /// name.
     elsewhere: Vec<(RunId, String)>,
 }
 
-use projects::Listing;
+type Listing = BTreeMap<heiko_ui_plugin::RepoId, Listed>;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Listed {
+    name: String,
+    path: String,
+    hidden: bool,
+}
+
+fn listing(catalog: &heiko_ui_state::catalog::Catalog) -> Listing {
+    let mut result = Listing::new();
+    for repo in &catalog.repos {
+        let entry = Listed {
+            name: repo.name.clone(),
+            path: repo.path.clone(),
+            hidden: repo.hidden,
+        };
+        assert!(
+            result.insert(repo.id.clone(), entry).is_none(),
+            "duplicate repository ID"
+        );
+    }
+    result
+}
 
 impl Machine {
     /// heiko with [`REPO`] alone.
     fn new() -> Self {
-        Self::in_layout(alone())
+        Self::in_layout(vec![])
     }
 
-    fn in_layout(layout: Vec<Vec<String>>) -> Self {
+    fn in_layout(layout: Vec<String>) -> Self {
         let disk = Disk::new(layout);
         let mut life = Life::open(&disk);
         life.start(&disk);
         let catalog = life.host.block_on(life.host.catalog());
-        assert_one_project_each(&catalog);
         let mut machine = Self {
-            listing: projects::listing(&catalog),
+            listing: listing(&catalog),
             elsewhere: Vec::new(),
             disk,
             life: Some(life),
@@ -1184,48 +1171,26 @@ impl Machine {
 
     /// Change the listed repositories while keeping the primary one
     /// available to the generated sessions.
-    fn change_projects(&mut self, tc: &TestCase) {
+    fn hide_another_repository(&mut self, tc: &TestCase) {
         let life = self.life.as_ref().unwrap();
         let host = &life.host;
         let catalog = host.block_on(host.catalog());
-        let ids: Vec<ProjectId> = catalog
-            .projects
-            .iter()
-            .filter(|project| catalog.project_kind(&project.id).is_none())
-            .map(|project| project.id.clone())
-            .collect();
-        let project = tc.draw(gs::sampled_from(ids).print_as_debug());
         let others: Vec<String> = catalog
             .repos
             .iter()
-            .filter(|repo| repo.kind.is_none() && repo.name != REPO)
+            .filter(|repo| {
+                !repo.hidden && repo.kind.is_none() && repo.name != REPO
+            })
             .map(|repo| repo.name.clone())
             .collect();
-        match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => {
-                self.next += 1;
-                let name = format!("named {}", self.next);
-                host.block_on(host.rename_project(&project, &name)).unwrap();
-            }
-            1 => {
-                if others.is_empty() {
-                    tc.reject();
-                }
-                let repo = tc.draw(gs::sampled_from(others));
-                let _ = host.block_on(host.remove_repo(&repo));
-            }
-            _ => {
-                // The chats' own repository moves too, and its runs
-                // with it.
-                let mut repos = others;
-                repos.push(REPO.to_owned());
-                let repo = tc.draw(gs::sampled_from(repos));
-                let _ = host.block_on(host.move_repo(&repo, &project));
-            }
+        if others.is_empty() {
+            tc.reject();
         }
-        let catalog = host.block_on(host.catalog());
-        assert_one_project_each(&catalog);
-        self.listing = projects::listing(&catalog);
+        let repo = tc.draw(gs::sampled_from(others));
+        host.block_on(host.remove_repo(&repo)).unwrap();
+        let id = &catalog.repo(&repo).unwrap().id;
+        self.listing.get_mut(id).unwrap().hidden = true;
+        assert_eq!(listing(&host.block_on(host.catalog())), self.listing);
     }
 
     fn write_to_chat(&mut self, tc: &TestCase) {
@@ -1474,8 +1439,8 @@ impl Machine {
     }
 
     #[rule(weight = 2)]
-    fn change_the_projects(&mut self, tc: TestCase) {
-        self.change_projects(&tc);
+    fn remove_a_repository(&mut self, tc: TestCase) {
+        self.hide_another_repository(&tc);
     }
 
     #[invariant(always_run)]
@@ -1626,15 +1591,12 @@ fn check(machine: &mut Machine) {
         }
     }
 
-    // The projects are as the last change left them, every repository
-    // in exactly one; and every run is at home where it started, in a
-    // repository the catalog still has, removed or not.
+    // Hidden checkouts still belong to the sessions that acquired them.
     let catalog = host.block_on(host.catalog());
-    assert_one_project_each(&catalog);
     assert_eq!(
-        projects::listing(&catalog),
+        listing(&catalog),
         machine.listing,
-        "a start changed the projects"
+        "restart changed the repository list"
     );
     let views = host.block_on(host.history()).unwrap();
     let home_of = |run: &RunId| {
@@ -1717,10 +1679,8 @@ fn a_crash_anywhere_loses_nothing_nightly(tc: TestCase) {
 /// cannot join the session on restart.
 #[test]
 fn a_chat_cut_off_before_its_first_answer_is_at_home() {
-    let mut machine = Machine::in_layout(vec![
-        vec![REPO.to_owned(), "repo-b".to_owned()],
-        vec!["other".to_owned()],
-    ]);
+    let mut machine =
+        Machine::in_layout(vec!["repo-b".to_owned(), "other".to_owned()]);
     let life = machine.life();
     life.fuse.arm_at("message assistant", 0);
     let started = life.host.block_on(life.host.start(

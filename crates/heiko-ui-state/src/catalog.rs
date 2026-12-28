@@ -69,14 +69,11 @@ pub struct Catalog {
     #[n(11)]
     #[serde(default)]
     pub slots: Vec<SlotInfo>,
-    /// All remote fetches in progress.
+    /// Only one maintenance operation may be active on a repository.
     #[n(12)]
     #[serde(default)]
-    pub updating: Vec<String>,
-    /// What the latest update of a repository found, for the status bar:
-    /// `heiko-agent is up to date`.
-    #[n(13)]
-    pub update: Option<String>,
+    pub maintenance:
+        std::collections::BTreeMap<RepoId, crate::workspace::RepoAction>,
     /// The models the picker offers, and the user's choices about them.
     #[n(14)]
     pub models: crate::models::Models,

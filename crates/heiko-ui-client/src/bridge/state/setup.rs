@@ -150,27 +150,12 @@ pub struct RepositoryRow {
     pub id: String,
     pub name: String,
     pub branch: String,
-    pub project: String,
     pub open_prs: u32,
     pub runs: Vec<RepositoryRunSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepositoryDestinationProject {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepositoryDestinations {
-    pub revision: String,
-    pub count: usize,
-    pub start: usize,
-    pub projects: Vec<RepositoryDestinationProject>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -181,9 +166,6 @@ pub struct RepositoryRowsState {
     pub rows: Vec<RepositoryRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<RepositoryRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub destinations: Option<RepositoryDestinations>,
-    pub can_move: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

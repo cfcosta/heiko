@@ -312,32 +312,8 @@ define_workspace_events! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             1 => request: Option<String>,
         },
-        /// Give the project another name. Its id stays.
-        6 => RenameProject {
-            0 => project: heiko_ui_plugin::ProjectId,
-            1 => name: String,
-        },
-        /// Remove the repository from its project, which keeps another. Its
-        /// runs and checkout stay.
-        7 => RemoveRepo {
-            0 => repo: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => scope: Option<RepoOperation>,
-        },
-        /// Move the repository into another project: it leaves the one it
-        /// was in, which goes with its last repository.
-        8 => MoveRepo {
-            0 => repo: String,
-            1 => project: heiko_ui_plugin::ProjectId,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            2 => scope: Option<RepoOperation>,
-        },
-        /// Bring new commits into the repository from its source.
-        9 => UpdateRepo {
-            0 => repo: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => scope: Option<RepoOperation>,
-        },
+        /// Refresh or unlist one repository by its stable ID.
+        7 => Repository { 0 => scope: RepoOperation },
         /// A plugin's UI asks its host half to carry out `action`.
         10 => PluginAct {
             0 => plugin: String,
@@ -560,7 +536,26 @@ pub enum SetupGoal {
     Repos,
 }
 
-/// The repository and ownership checked when a window requested an operation.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
+pub enum RepoAction {
+    #[n(0)]
+    Update,
+    #[n(1)]
+    Remove,
+}
+
+/// An operation on a repository selected in the catalog.
 /// Its request ID lets a window correlate one completion with one attempt.
 #[derive(
     Debug,
@@ -576,7 +571,7 @@ pub struct RepoOperation {
     #[n(0)]
     pub repository: heiko_ui_plugin::RepoId,
     #[n(1)]
-    pub owner: heiko_ui_plugin::ProjectId,
+    pub action: RepoAction,
     #[cbor(n(2), with = "heiko_crdt::canonical::cbor::uuid")]
     pub request: uuid::Uuid,
 }

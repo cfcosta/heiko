@@ -910,13 +910,12 @@ impl Host {
             accent: None,
         }];
         let source = self.access_label();
-        let (checkouts, list, updating, last_update) = {
+        let (checkouts, list, maintenance) = {
             let cat = self.catalog_state();
             (
                 cat.checkouts.clone(),
                 cat.list.clone(),
-                cat.updating.clone(),
-                cat.last_update.clone(),
+                cat.maintenance.clone(),
             )
         };
         let mut repos = Vec::with_capacity(list.repos.len());
@@ -989,8 +988,7 @@ impl Host {
             pull_requests: signed_in.is_some(),
             forge: self.forge().map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
-            updating,
-            update: last_update,
+            maintenance,
             models: self.models(),
             jobs: self.plugin_jobs.running(),
         }
@@ -2201,22 +2199,6 @@ mod tests {
         }
 
         #[rule(weight = 2)]
-        fn rename(&mut self, tc: hegel::TestCase) {
-            use hegel::generators::{self as gs, Generator as _};
-            let projects = self.projects();
-            if projects.is_empty() {
-                tc.reject();
-            }
-            let id = tc.draw(gs::sampled_from(projects).print_as_debug());
-            let repos = self.list.project(&id).unwrap().repos.clone();
-            let name =
-                tc.draw(gs::sampled_from(vec!["work", "play", "", "added-1"]));
-            let renamed = self.list.rename_project(&id, name);
-            assert_eq!(renamed.is_none(), name.is_empty());
-            assert_eq!(self.list.project(&id).unwrap().repos, repos);
-        }
-
-        #[rule(weight = 2)]
         fn create_project(&mut self, tc: hegel::TestCase) {
             use hegel::generators as gs;
             let name =
@@ -2245,22 +2227,6 @@ mod tests {
             if removed {
                 assert_eq!(self.list.repos_of(&project).len(), shown - 1);
             }
-        }
-
-        #[rule(weight = 3)]
-        fn move_repo(&mut self, tc: hegel::TestCase) {
-            use hegel::generators::{self as gs, Generator as _};
-            let (names, projects) = (self.names(), self.projects());
-            if names.is_empty() {
-                tc.reject();
-            }
-            let name = tc.draw(gs::sampled_from(names));
-            let to = tc.draw(gs::sampled_from(projects).print_as_debug());
-            let id = self.list.id_of(&name);
-            let from = self.list.project_of(&id).unwrap().id.clone();
-            let moved = self.list.move_repo(&name, &to);
-            assert_eq!(moved, from != to);
-            assert_eq!(self.list.project_of(&id).unwrap().id, to);
         }
 
         #[rule]

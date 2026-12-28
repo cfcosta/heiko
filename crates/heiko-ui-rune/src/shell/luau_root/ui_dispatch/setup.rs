@@ -162,29 +162,14 @@ pub(super) fn apply(
             apply_phones_revoke(state, &id, &paired_at);
         }
         SetupDispatchEvent::RepoRowToggle { repository } => {
-            apply_repo_row(state, RepoRowAction::Toggle, &repository, None);
+            apply_repo_row(state, &repository, None);
         }
         SetupDispatchEvent::RepoRowUpdate { repository } => {
-            apply_repo_row(state, RepoRowAction::Update, &repository, None);
+            apply_repo_row(state, &repository, Some(RepoAction::Update));
         }
         SetupDispatchEvent::RepoRowRemove { repository } => {
-            apply_repo_row(state, RepoRowAction::Remove, &repository, None);
+            apply_repo_row(state, &repository, Some(RepoAction::Remove));
         }
-        SetupDispatchEvent::RepoRowOpenPicker { repository } => {
-            apply_repo_row(state, RepoRowAction::OpenPicker, &repository, None);
-        }
-        SetupDispatchEvent::RepoRowClosePicker => {
-            state.repository_operations.set_picker(None);
-        }
-        SetupDispatchEvent::RepoRowMove {
-            repository,
-            project,
-        } => apply_repo_row(
-            state,
-            RepoRowAction::Move,
-            &repository,
-            Some(&project),
-        ),
         SetupDispatchEvent::RepoAddClone => apply_repo_add_clone(state),
         SetupDispatchEvent::RepoAddChooseFolder => {
             apply_repo_add_choose_folder(state, effects);
@@ -465,99 +450,36 @@ fn apply_phones_revoke(state: &mut RuneShellState, id: &str, paired_at: &str) {
     }
 }
 
-#[derive(Copy, Clone)]
-enum RepoRowAction {
-    Toggle,
-    Update,
-    Remove,
-    OpenPicker,
-    Move,
-}
+use heiko_ui_state::workspace::RepoAction;
 
 fn apply_repo_row(
     state: &mut RuneShellState,
-    action: RepoRowAction,
     repository: &str,
-    destination: Option<&str>,
+    action: Option<RepoAction>,
 ) {
-    let resolved = state.with_workspace(|workspace| {
-        let catalog = &workspace.synced.catalog;
+    let Some(id) = state.with_workspace(|workspace| {
         if workspace.route() != &Route::Repositories {
             return None;
         }
-        let repo = catalog
-            .listed()
-            .find(|repo| repo.id.0.as_str() == repository)?;
-        let operations = &state.repository_operations;
-        let picker = operations.picker()
-            == Some(&(repo.id.clone(), repo.project.clone()));
-        let selected = state.repo_row_menu.as_ref() == Some(&repo.id);
-        let ready = selected && operations.pending(catalog, repo).is_none();
-        let allowed = match action {
-            RepoRowAction::Toggle => operations.picker().is_none(),
-            RepoRowAction::Update | RepoRowAction::Remove => ready && !picker,
-            RepoRowAction::OpenPicker => {
-                ready
-                    && !picker
-                    && catalog
-                        .listed_projects()
-                        .any(|project| project.id != repo.project)
-            }
-            RepoRowAction::Move => {
-                ready
-                    && picker
-                    && destination.is_some_and(|project| {
-                        catalog.listed_projects().any(|dest| {
-                            dest.id.as_str() == project
-                                && dest.id != repo.project
-                        })
-                    })
-            }
-        };
-        allowed
-            .then(|| (repo.id.clone(), repo.project.clone(), repo.name.clone()))
-    });
-    let Some((id, owner, repo)) = resolved else {
+        let catalog = &workspace.synced.catalog;
+        let repo = catalog.listed().find(|r| r.id.0.as_str() == repository)?;
+        if action.is_some()
+            && (state.repo_row_menu.as_ref() != Some(&repo.id)
+                || state.repository_operations.pending(catalog, repo).is_some())
+        {
+            return None;
+        }
+        Some(repo.id.clone())
+    }) else {
         return;
     };
-    let operations = &mut state.repository_operations;
     match action {
-        RepoRowAction::Toggle => {
+        Some(action) => state
+            .pending_workspace_events
+            .push(state.repository_operations.begin(id, action)),
+        None => {
             state.repo_row_menu =
-                (state.repo_row_menu.as_ref() != Some(&id)).then_some(id);
-        }
-        RepoRowAction::OpenPicker => operations.set_picker(Some((id, owner))),
-        RepoRowAction::Update => {
-            let scope = operations.begin(id, owner, "Updating…");
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::UpdateRepo {
-                    repo,
-                    scope: Some(scope),
-                });
-        }
-        RepoRowAction::Remove => {
-            let scope = operations.begin(id, owner, "Removing…");
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::RemoveRepo {
-                    repo,
-                    scope: Some(scope),
-                });
-        }
-        RepoRowAction::Move => {
-            let Some(project) = destination else {
-                return;
-            };
-            operations.set_picker(None);
-            let scope = operations.begin(id, owner, "Moving…");
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::MoveRepo {
-                    repo,
-                    project: project.into(),
-                    scope: Some(scope),
-                });
+                (state.repo_row_menu.as_ref() != Some(&id)).then_some(id)
         }
     }
 }

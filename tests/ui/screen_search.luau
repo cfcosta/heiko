@@ -201,19 +201,17 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_hittable("Update")
 			app:take_events()
 			ui.click_button(app, "Update")
-			local updates = ui.events(app, "UpdateRepo")
+			local updates = ui.events(app, "Repository")
 			t.equal(#updates, 1)
-			t.equal(updates[1].repo, repo)
-			if updates[1].scope ~= nil then
-				app:host_update({ RepositoryFinished = { scope = updates[1].scope } })
-			end
+			t.equal(updates[1].scope.repository, repo)
+			t.equal(updates[1].scope.action, "Update")
+			app:host_update({ RepositoryFinished = { scope = updates[1].scope } })
 			ui.click_button(app, "Remove")
-			local removes = ui.events(app, "RemoveRepo")
+			local removes = ui.events(app, "Repository")
 			t.equal(#removes, 1)
-			t.equal(removes[1].repo, repo)
-			if removes[1].scope ~= nil then
-				app:host_update({ RepositoryFinished = { scope = removes[1].scope } })
-			end
+			t.equal(removes[1].scope.repository, repo)
+			t.equal(removes[1].scope.action, "Remove")
+			app:host_update({ RepositoryFinished = { scope = removes[1].scope } })
 		end
 	end)
 end
@@ -239,32 +237,54 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	ui.assert_not_hittable(app, "Remove")
 end)
 
-t.screen_property("search resize keeps the keyboard result hittable and focused", function(draw, app)
-	local phone = draw(t.gen.booleans())
+-- Result ordering depends on which plugins and repositories are available.
+-- Reach a known run using the keyboard, then follow the same control by ID.
+local function resize_selected(app, phone, repeats, width, height, expand)
 	if phone then app:phone() else app:desktop() end
 	app:open("inbox")
 	open_search(app)
-	for _ = 1, 22 do app:key("down") end
-	for _ = 1, draw(t.gen.integers({ min = 0, max = 4 })) do
+	local inside, steps, target = false, 0, nil
+	for _, el in app:elements() do
+		if el.id == "search-palette-dialog" then
+			inside = true
+		elseif inside and el.kind == "button" and el.text ~= "Close" then
+			if el.text == "pdf-ingest" then
+				target = el.id
+				break
+			end
+			steps += 1
+		end
+	end
+	assert(target and steps > 0, "missing keyboard destination")
+	for _ = 1, steps do app:key("down") end
+	for _ = 1, repeats do
 		app:key("up")
 		app:key("down")
 	end
-
-	local label = "pdf-ingest"
-	assert_palette_hittable(app, label)
+	app:assert_hittable(target)
 	local origin = app:route()
 	app:take_events()
-	app:resize(draw(t.gen.sampled_from({ 390, 640, 780 })), draw(t.gen.sampled_from({ 540, 672, 844 })))
-	assert_palette_hittable(app, label)
+	app:resize(width, height)
+	app:assert_hittable(target)
 	app:assert_route(origin)
 	t.equal(#app:take_events(), 0)
-
-	if draw(t.gen.booleans()) then
+	if expand then
 		app:desktop()
-		assert_palette_hittable(app, label)
+		app:assert_hittable(target)
 	end
 	app:key("enter")
 	app:assert_route('Run(RunId("pdf-ingest"))')
+end
+
+for _, size in { { 900, 844 }, { 900, 540 }, { 844, 540 } } do
+	t.screen("#148 keep the active result reachable from " .. size[1] .. " to " .. size[2], function(app)
+		resize_selected(app, size[1] == 844, 0, 390, size[2], false)
+	end)
+end
+
+t.screen_property("search resize keeps the keyboard result hittable and focused", function(draw, app)
+	resize_selected(app, draw(t.gen.booleans()), draw(t.gen.integers({ min = 0, max = 4 })),
+		draw(t.gen.sampled_from({ 390, 640, 780 })), draw(t.gen.sampled_from({ 540, 672, 844 })), draw(t.gen.booleans()))
 end, { cases = 16 })
 
 t.screen("search reflows an empty result list and restores keyboard selection", function(app)

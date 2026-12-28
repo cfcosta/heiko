@@ -215,9 +215,13 @@ pub(super) fn handle_workspace_event(
     let mut ctx = EventCtx::new(handler, out, incoming, commit);
     match event {
         // Repositories, setup & projects
-        WorkspaceEvent::UpdateRepo { repo, scope } => {
-            let request = scope.map(|scope| (scope, ctx.take_commit()));
-            update_in_background(ctx.host, &repo, true, request, ctx.out);
+        WorkspaceEvent::Repository { scope } => {
+            repository_in_background(
+                ctx.host,
+                ctx.out,
+                scope,
+                ctx.take_commit(),
+            );
         }
         WorkspaceEvent::RefreshRepos => list_forge_repos(ctx.host, ctx.out),
         WorkspaceEvent::RefreshModels => {
@@ -395,40 +399,6 @@ pub(super) fn handle_workspace_event(
                     }
                 },
                 alert_handler("Could not create the project"),
-            );
-        }
-        WorkspaceEvent::RenameProject { project, name } => {
-            ctx.confirm_job(
-                "Could not rename the project",
-                async move |host| {
-                    let renamed = host.rename_project(&project, &name).await;
-                    host.catalog_changed();
-                    renamed
-                },
-            );
-        }
-        WorkspaceEvent::RemoveRepo { repo, scope } => {
-            modify_repo_in_background(
-                ctx.host,
-                ctx.out,
-                repo,
-                None,
-                scope,
-                ctx.take_commit(),
-            );
-        }
-        WorkspaceEvent::MoveRepo {
-            repo,
-            project,
-            scope,
-        } => {
-            modify_repo_in_background(
-                ctx.host,
-                ctx.out,
-                repo,
-                Some(project),
-                scope,
-                ctx.take_commit(),
             );
         }
 

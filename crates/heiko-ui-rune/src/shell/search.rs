@@ -44,9 +44,8 @@ impl SearchTarget {
                     ws.synced.catalog.listed().position(|entry| entry.id == id)
                 });
                 state.repo_row_menu = repo_index.map(|_| id.clone());
-                let was_picking = state.repository_operations.close_picker();
                 if let Some(index) = repo_index {
-                    if !already_open || was_picking {
+                    if !already_open {
                         state.repository_focus = Some(id.clone());
                     }
                     tx.scroll_to_instant(

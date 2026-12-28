@@ -295,10 +295,17 @@ impl ProjectList {
         self.repos.iter().find(|listed| &listed.id == id)
     }
 
+    pub(super) fn manageable(&self, id: &RepoId) -> Option<&Listed> {
+        self.repo_by_id(id).filter(|repo| {
+            repo.source != RepoSource::Plugins && self.shows(&repo.name)
+        })
+    }
+
     pub(super) fn project(&self, id: &ProjectId) -> Option<&ListedProject> {
         self.projects.iter().find(|project| &project.id == id)
     }
 
+    #[cfg(test)]
     pub(super) fn project_mut(
         &mut self,
         id: &ProjectId,
@@ -346,31 +353,6 @@ impl ProjectList {
             && self
                 .project_of_named(name)
                 .is_some_and(|project| !project.hidden)
-    }
-
-    pub(super) fn admits_repo_destination(&self, id: &ProjectId) -> bool {
-        self.project(id).is_some_and(|project| {
-            !project.hidden
-                && project
-                    .repos
-                    .first()
-                    .and_then(|repo| self.repo_by_id(repo))
-                    .is_none_or(|repo| repo.source != RepoSource::Plugins)
-        })
-    }
-
-    pub(super) fn admits_repo_operation(
-        &self,
-        name: &str,
-        scope: &heiko_ui_state::workspace::RepoOperation,
-    ) -> bool {
-        self.repo(name).is_some_and(|listed| {
-            !listed.hidden
-                && listed.source != RepoSource::Plugins
-                && listed.id == scope.repository
-        }) && self
-            .project_of(&scope.repository)
-            .is_some_and(|project| !project.hidden && project.id == scope.owner)
     }
 
     /// Puts the repository `repo`, just listed, into the project `into`
@@ -573,27 +555,6 @@ impl ProjectList {
         true
     }
 
-    /// Gives the project another name; its id stays. A name another
-    /// project has is made unique. Says the name it got, when there is
-    /// such a project and the name is not empty.
-    pub(super) fn rename_project(
-        &mut self,
-        id: &ProjectId,
-        name: &str,
-    ) -> Option<String> {
-        let name = name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        let at = self.projects.iter().position(|project| &project.id == id)?;
-        if self.projects[at].name == name {
-            return Some(name.to_owned());
-        }
-        let name = self.free_project_name(name);
-        self.projects[at].name = name.clone();
-        Some(name)
-    }
-
     /// Creates a new listed project with 0 repositories under `name`
     /// (made unique if taken). Returns `None` when `name` is blank.
     pub(super) fn create_project(&mut self, name: &str) -> Option<ProjectId> {
@@ -658,29 +619,6 @@ impl ProjectList {
             }
             _ => false,
         }
-    }
-
-    /// Moves the repository listed as `name` into the project `to`: it
-    /// leaves the one it was in, which goes when that was its last
-    /// repository, and is no longer listed ([`Self::lists`]) when only
-    /// removed ones are left in it. Says whether it moved.
-    pub(super) fn move_repo(&mut self, name: &str, to: &ProjectId) -> bool {
-        let Some(id) = self.repo(name).map(|listed| listed.id.clone()) else {
-            return false;
-        };
-        if self.project(to).is_none()
-            || self.project_of(&id).is_some_and(|from| &from.id == to)
-        {
-            return false;
-        }
-        for project in &mut self.projects {
-            project.repos.retain(|repo| repo != &id);
-        }
-        if let Some(project) = self.project_mut(to) {
-            project.repos.push(id);
-        }
-        self.settle();
-        true
     }
 }
 

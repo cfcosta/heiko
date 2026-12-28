@@ -139,9 +139,6 @@ impl PhoneEvent {
             Self::CreateProject { name, .. } => {
                 (format!("New project {}", quoted(name)), None)
             }
-            Self::RenameProject { name, .. } => {
-                (format!("Rename a project to {}", quoted(name)), None)
-            }
             Self::SetDefaultModel { agent, .. } => {
                 (format!("Default model of {agent}"), None)
             }
