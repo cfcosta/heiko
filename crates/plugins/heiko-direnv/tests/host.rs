@@ -97,7 +97,6 @@ impl Fixture {
             self.runtime.handle().clone(),
             Services::default().with(self.saved.clone()),
             self.dir.path().join("heiko"),
-            vec![],
             Arc::new(|_| {}),
         )
         .with_repos(vec![self.repo.clone()])
@@ -905,7 +904,6 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
         fixture.runtime.handle().clone(),
         Services::default().with(fixture.saved.clone()),
         shared,
-        vec![],
         Arc::new(|_| {}),
     )
     .with_repos(vec![app.clone(), app_admin.clone()])

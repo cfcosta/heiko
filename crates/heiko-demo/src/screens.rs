@@ -814,7 +814,6 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
             .collect(),
     };
     let overview = Overview {
-        projects: Vec::new(),
         source: None,
         title_policy: None,
         commit: Some("4f2a9c1".into()),

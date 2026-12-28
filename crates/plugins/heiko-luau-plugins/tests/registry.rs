@@ -1302,18 +1302,6 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), APP_PAGES, None);
-    registry.lists_projects(&[
-        heiko_ui_plugin::ProjectCtx {
-            id: heiko_ui_plugin::OwnerId::Personal,
-            name: "Acme".into(),
-        },
-        heiko_ui_plugin::ProjectCtx {
-            id: "agent-0199b283-f06a-722b-8c75-476700ee0004"
-                .parse()
-                .unwrap(),
-            name: "Web".into(),
-        },
-    ]);
     let params = std::collections::BTreeMap::from([
         ("entry".to_owned(), "greet".to_owned()),
         ("page".to_owned(), "notes".to_owned()),
@@ -1354,7 +1342,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     ));
     let tree = shop["tree"].to_string();
     assert!(tree.contains("project personal/personal"), "{tree}");
-    assert!(tree.contains("named Acme"), "{tree}");
+    assert!(tree.contains("named Personal"), "{tree}");
     assert!(tree.contains("checkout nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-project/greet/tick"), "{tree}");
@@ -1407,7 +1395,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             tokio::runtime::Handle::current(),
             Services::default(),
             home.path().to_owned(),
-            vec![],
             Arc::new(|_| {}),
         );
         let origin = crate::common::action_origin(None);

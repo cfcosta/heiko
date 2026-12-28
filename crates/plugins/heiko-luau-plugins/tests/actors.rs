@@ -1579,11 +1579,6 @@ return heiko.plugin({{
             },
         );
         block_on_io(registry.load_built_in());
-        registry.knows_project(&heiko_ui_plugin::ProjectCtx {
-            id: heiko_ui_plugin::OwnerId::Personal,
-            name: "r1".into(),
-        });
-
         let expected = json!({
             "decide": uses_decide,
             "store": uses_store,

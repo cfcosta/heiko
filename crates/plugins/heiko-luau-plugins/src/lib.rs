@@ -1206,23 +1206,12 @@ pub struct Overview {
     pub plugins: Vec<Entry>,
     /// Why the repository could not be read, if it could not.
     pub error: Option<String>,
-    /// The projects the host lists, as a page names them: a project's
-    /// name is not in its id.
-    #[serde(default)]
-    pub projects: Vec<ProjectName>,
     /// The editable plugin source, when available.
     #[serde(default)]
     pub source: Option<heiko_ui_plugin::RepoId>,
     /// The host's active Luau title policies, independently of plugin enablement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_policy: Option<heiko_ui_plugin::title::TitlePolicy>,
-}
-
-/// A project the host lists: its id, and what the switcher calls it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectName {
-    pub id: String,
-    pub name: String,
 }
 
 impl Overview {

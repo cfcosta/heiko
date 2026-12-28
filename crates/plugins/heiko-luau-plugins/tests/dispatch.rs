@@ -81,7 +81,6 @@ return heiko.plugin { uses = { store = true, chats = true },
 fn registry(home: &std::path::Path) -> Registry {
     let registry = loaded_registry(home, "greet", "A plugin.", HAND_OFF, None);
     // The project `home`, of the one repository `home`.
-    registry.lists_projects(&[heiko_ui_plugin::ProjectCtx::personal()]);
     registry
 }
 

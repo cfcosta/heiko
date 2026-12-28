@@ -208,7 +208,6 @@ impl Host {
                 .offer(names::CONVERSATIONS, conversations)
                 .offer(names::APP, app),
         );
-        let projects = self.project_ctxs();
         let repos = self
             .catalog_state()
             .list
@@ -223,7 +222,6 @@ impl Host {
             self.runtime.handle().clone(),
             services,
             self.config.shared_dir(),
-            projects,
             Arc::new(move |push| {
                 let _ = pushes.send(push);
             }),
@@ -260,12 +258,6 @@ impl Host {
             .cloned()
     }
 
-    pub(super) fn identities(&self) -> Vec<heiko_ui_plugin::agents::Identity> {
-        self.agent_directory()
-            .map(|directory| directory.list())
-            .unwrap_or_default()
-    }
-
     pub(super) fn identity(
         &self,
         id: heiko_ui_plugin::agents::AgentId,
@@ -273,16 +265,6 @@ impl Host {
         self.agent_directory()
             .and_then(|directory| directory.lookup(id))
             .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))
-    }
-
-    pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
-        std::iter::once(heiko_ui_plugin::ProjectCtx::personal())
-            .chain(
-                self.identities()
-                    .into_iter()
-                    .map(|profile| profile.context()),
-            )
-            .collect()
     }
 
     /// This host's conversations, as plugins' host halves drive them
@@ -430,22 +412,6 @@ impl Host {
                 .workspace_closed(&hosted.state, &repo, dir)
                 .await;
         }
-    }
-
-    /// Each plugin's catalog entry, its data, and its settings.
-    pub(super) async fn registered_catalog(&self) -> hosted::Catalogued {
-        hosted::catalog(&self.hosted, &self.host_cx(), |plugin| {
-            self.plugin_settings(plugin, None)
-        })
-        .await
-    }
-
-    /// Each plugin's data for `project`.
-    pub(super) async fn registered_project_data(
-        &self,
-        project: &heiko_ui_plugin::ProjectCtx,
-    ) -> BTreeMap<String, PluginValue> {
-        hosted::project_data(&self.hosted, project, &self.host_cx()).await
     }
 
     /// Carries out what `plugin`'s UI asked; its answer, if any, goes

@@ -2,36 +2,11 @@
 
 use heiko_ui_plugin::{
     OwnerId,
-    ProjectCtx,
     RepoCtx,
     RunCtx,
     agents::{Actor, SessionOwner},
 };
 use serde_json::{Value, json};
-
-use crate::ProjectName;
-
-impl From<&ProjectCtx> for ProjectName {
-    fn from(project: &ProjectCtx) -> Self {
-        Self {
-            id: project.id.to_string(),
-            name: project.name.clone(),
-        }
-    }
-}
-
-impl ProjectName {
-    pub(crate) fn unlisted(id: heiko_ui_plugin::OwnerId) -> Self {
-        Self {
-            id: id.into(),
-            name: id.into(),
-        }
-    }
-
-    pub(crate) fn value(&self) -> Value {
-        json!(self)
-    }
-}
 
 /// The checkout ID names the repository. Its path cannot stand in for
 /// the session's private workspace.
@@ -68,7 +43,7 @@ impl Chat {
     }
 
     pub(crate) fn label(&self) -> Value {
-        ProjectName::from(&self.owner.context()).value()
+        json!({"id": self.owner.id(), "name":self.owner.label()})
     }
 
     pub(crate) fn info(

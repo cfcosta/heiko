@@ -244,3 +244,82 @@ async fn only_a_committed_selection_can_change_the_live_definition() {
     assert!(!f.install(HOURLY, FAILING).await.live);
     assert_eq!(f.pending().await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
+    use heiko_luau_plugins::{
+        registry::{Registry as Plugins, Setup},
+        runtime::{Files, Manifest, load},
+    };
+    use heiko_ui_plugin::{Services, services::names};
+    use serde_json::json;
+
+    let home = tempfile::tempdir().unwrap();
+    let roster = Roster::open(home.path().join("roster.json")).await.unwrap();
+    let register = || {
+        roster.create(
+            "greet".to_owned().try_into().unwrap(),
+            "Welcome new users".to_owned().try_into().unwrap(),
+            [].into(),
+            Settings::default(),
+        )
+    };
+    let profile = register().await.unwrap();
+    let id = profile.id.scope();
+    let package=Files{
+        manifest:Manifest::parse(&Manifest::text("notes","Personal notes")).unwrap(),
+        source:r#"
+            local heiko = require("heiko")
+            local store = heiko.cmd.store
+            return heiko.plugin({
+                uses = {store=true},
+                project_data = function(_,_,env)
+                    return {label=env.project.name, memo=heiko.await(store.get("memo"))}
+                end,
+                actions = { save=function(args) heiko.give(store.put("memo", args.memo)) end }
+            })
+        "#.into(),
+        ..Files::named("notes")
+    };
+    let loaded = load("notes", package).await.unwrap();
+    let registry = Plugins::at(
+        home.path().join("plugins"),
+        home.path().join("disabled.json"),
+        || {},
+        Setup {
+            built_in: vec![loaded],
+            ..Default::default()
+        },
+    );
+    registry.load_built_in().await;
+    registry.bind_services(&Services::default().offer(
+        names::AGENT_DIRECTORY,
+        Arc::new(roster.clone()) as Arc<dyn Directory>,
+    ));
+    registry
+        .project_action(
+            "notes",
+            &id.to_string(),
+            "save",
+            json!({"memo":"private"}),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let before = registry.project_data(id).await;
+    assert_eq!(before.0["notes"], json!({"label":"greet","memo":"private"}));
+    roster
+        .rename(profile.id, "welcome".to_owned().try_into().unwrap())
+        .await
+        .unwrap();
+    let replacement = register().await.unwrap();
+    let renamed = registry.project_data(id).await;
+    assert_eq!(
+        renamed.0["notes"],
+        json!({"label":"welcome","memo":"private"})
+    );
+    let fresh = registry.project_data(replacement.id.scope()).await;
+    assert_eq!(fresh.0["notes"]["label"], "greet");
+    assert!(fresh.0["notes"]["memo"].is_null());
+}

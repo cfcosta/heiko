@@ -31,20 +31,16 @@ impl SessionOwner {
         }
     }
 
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Personal => crate::OwnerId::PERSONAL_LABEL,
+            Self::Agent { name, .. } => name.as_str(),
+        }
+    }
     pub fn actor(&self) -> Option<Actor> {
         match self {
             Self::Personal => None,
             Self::Agent { actor, .. } => Some(*actor),
-        }
-    }
-
-    pub fn context(&self) -> crate::ProjectCtx {
-        match self {
-            Self::Personal => crate::ProjectCtx::personal(),
-            Self::Agent { actor, name, .. } => crate::ProjectCtx {
-                id: actor.id.scope(),
-                name: name.as_str().to_owned(),
-            },
         }
     }
 }
@@ -159,15 +155,6 @@ pub struct Identity {
     pub name: AgentName,
     pub purpose: Purpose,
     pub servers: std::collections::BTreeSet<String>,
-}
-
-impl Identity {
-    pub fn context(&self) -> crate::ProjectCtx {
-        crate::ProjectCtx {
-            id: self.id.scope(),
-            name: self.name.as_str().to_owned(),
-        }
-    }
 }
 
 /// Read access for the session host. Plugins receive only their current

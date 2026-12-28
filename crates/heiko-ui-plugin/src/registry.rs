@@ -149,7 +149,7 @@ pub trait ErasedPlugin: Send + Sync {
     fn project_data<'a>(
         &'a self,
         host: &'a HostState,
-        project: &'a crate::ProjectCtx,
+        project: crate::OwnerId,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue>;
     fn act<'a>(
@@ -476,7 +476,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn project_data<'a>(
         &'a self,
         host: &'a HostState,
-        project: &'a crate::ProjectCtx,
+        project: crate::OwnerId,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue> {
         Box::pin(async move {
@@ -1099,7 +1099,6 @@ mod tests {
             runtime.handle().clone(),
             crate::Services::default(),
             std::path::PathBuf::from("/data/heiko"),
-            Vec::new(),
             Arc::new(|_| {}),
         );
         let registry =

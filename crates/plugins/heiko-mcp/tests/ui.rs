@@ -295,7 +295,6 @@ impl Fixture {
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(user_dir.path().to_owned())),
             user_dir.path().join("data"),
-            vec![],
             Arc::new(move |push| pushed.lock().unwrap().push(push)),
         )
         .scoped(heiko_mcp::NAME, &[]);

@@ -130,14 +130,6 @@ impl DemoHost {
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let projects = catalog
-            .projects
-            .iter()
-            .map(|project| heiko_ui_plugin::ProjectCtx {
-                id: project.id,
-                name: project.name.clone(),
-            })
-            .collect();
         let settings: Arc<Mutex<SettingsStore>> = Arc::default();
         let (read_s, write_s) = (settings.clone(), settings.clone());
         let saved = SavedSettings::new(
@@ -174,7 +166,6 @@ impl DemoHost {
             runtime.handle().clone(),
             services,
             dir.path().to_owned(),
-            projects,
             Arc::new(move |push| {
                 let _ = pushes.send(push);
             }),
@@ -335,13 +326,11 @@ impl DemoHost {
             .collect();
         let proposed = self.proposed.load(Ordering::Relaxed);
         for repo in &mut catalog.projects {
-            if let Some(ctx) = self.cx.project(repo.id) {
-                repo.plugins = self.runtime.block_on(hosted::project_data(
-                    &self.hosted,
-                    ctx,
-                    &self.cx,
-                ));
-            }
+            repo.plugins = self.runtime.block_on(hosted::project_data(
+                &self.hosted,
+                repo.id,
+                &self.cx,
+            ));
             let mut values: BTreeMap<String, Value> = [
                 heiko_luau_plugins::names::MEMORY,
                 heiko_luau_plugins::names::ISSUES,
@@ -519,7 +508,6 @@ fn luau_built_ins(
     let active = plugins.len();
     let overview = Overview {
         commit: None,
-        projects: Vec::new(),
         source: None,
         title_policy: None,
         plugins,

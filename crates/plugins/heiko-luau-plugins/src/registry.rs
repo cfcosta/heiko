@@ -84,7 +84,7 @@ struct Shared {
     searches: Arc<crate::search::SearchIndexes>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
     blobs: PathBuf,
-    projects: RwLock<BTreeMap<OwnerId, heiko_ui_plugin::ProjectCtx>>,
+    directory: std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::Directory>>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
     /// The forms runs' tools ask the person, waiting for the answers.
@@ -152,19 +152,23 @@ struct State {
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
-    /// Cached `project_data` per project id, keyed by store-write generation,
-    /// timestamp (`APP_EVERY` TTL for external file changes), and effective
-    /// Luau settings so catalog rebuilds unrelated to plugin stores avoid
-    /// re-running Luau VMs.
-    project_data: BTreeMap<
-        OwnerId,
-        (
-            u64,
-            std::time::Instant,
-            crate::LuauSettings,
-            crate::ProjectValues,
-        ),
-    >,
+    project_data: BTreeMap<OwnerId, CachedPage>,
+}
+
+/// Resolve once per draw. All hooks see the same label and a rename
+/// invalidates the cached view immediately, even without store writes.
+#[derive(Debug, serde::Serialize)]
+struct PageOwner {
+    id: OwnerId,
+    name: String,
+}
+
+struct CachedPage {
+    generation: u64,
+    at: std::time::Instant,
+    name: String,
+    settings: crate::LuauSettings,
+    values: crate::ProjectValues,
 }
 
 /// How long what `app` kept is drawn before it is read again.
@@ -303,7 +307,7 @@ impl Registry {
             stores: Arc::new(stores),
             searches: Arc::new(searches),
             blobs,
-            projects: RwLock::default(),
+            directory: std::sync::OnceLock::new(),
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             agents: std::sync::OnceLock::new(),
@@ -331,38 +335,6 @@ impl Registry {
     /// alive past host drop.
     pub(crate) fn downgrade(&self) -> WeakRegistry {
         WeakRegistry(Arc::downgrade(&self.0))
-    }
-
-    pub fn knows_project(&self, project: &heiko_ui_plugin::ProjectCtx) {
-        self.0
-            .projects
-            .write()
-            .expect("not poisoned")
-            .insert(project.id, project.clone());
-    }
-
-    pub fn lists_projects(&self, projects: &[heiko_ui_plugin::ProjectCtx]) {
-        *self.0.projects.write().expect("not poisoned") =
-            projects.iter().map(|p| (p.id, p.clone())).collect();
-    }
-
-    pub fn project_ctx(
-        &self,
-        id: OwnerId,
-    ) -> Option<heiko_ui_plugin::ProjectCtx> {
-        self.0
-            .projects
-            .read()
-            .expect("not poisoned")
-            .get(&id)
-            .cloned()
-    }
-
-    pub(crate) fn project_at(&self, id: OwnerId) -> crate::ProjectName {
-        self.project_ctx(id).map_or_else(
-            || crate::ProjectName::unlisted(id),
-            |project| crate::ProjectName::from(&project),
-        )
     }
 
     /// Resolve roots from the grant, never from a workspace's display label.
@@ -442,12 +414,35 @@ impl Registry {
         self.0.forms.clone()
     }
 
-    /// Binds the autonomous-agent runtime control bridge once available (`resume`).
-    pub fn bind_agents(
-        &self,
-        agents: Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
-    ) {
-        let _ = self.0.agents.set(agents);
+    /// The roster is live. Reading an agent's label never grants the
+    /// ability to act on its behalf.
+    pub fn bind_services(&self, services: &heiko_ui_plugin::Services) {
+        if let Some(directory) =
+            services.get::<Arc<dyn heiko_ui_plugin::agents::Directory>>()
+        {
+            let _ = self.0.directory.set(directory.clone());
+        }
+        if let Some(agents) =
+            services.get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
+        {
+            let _ = self.0.agents.set(agents.clone());
+        }
+    }
+
+    fn page_owner(&self, owner: OwnerId) -> PageOwner {
+        let name = match owner {
+            OwnerId::Personal => OwnerId::PERSONAL_LABEL.to_owned(),
+            OwnerId::Agent(id) => self
+                .0
+                .directory
+                .get()
+                .and_then(|d| d.lookup(id))
+                .map_or_else(
+                    || owner.to_string(),
+                    |entry| entry.name.as_str().to_owned(),
+                ),
+        };
+        PageOwner { id: owner, name }
     }
 
     /// The bound autonomous-agent runtime control bridge, if any.
@@ -796,18 +791,17 @@ impl Registry {
         .await
     }
 
-    async fn project_context(
+    async fn page_context(
         &self,
         active: &Active,
-        project: OwnerId,
+        owner: &PageOwner,
     ) -> crate::runtime::Context {
-        let at = self.project_at(project);
         self.build_context(
             &active.loaded.declaration,
             active.settings.clone(),
-            Some(project),
-            serde_json::json!({"project":at.id}),
-            at.value(),
+            Some(owner.id),
+            serde_json::json!({"project":owner.id}),
+            serde_json::json!(owner),
             serde_json::json!({}),
         )
         .await
@@ -958,7 +952,9 @@ impl Registry {
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let mut context = match project {
-            Some(project) => self.project_context(&active, project).await,
+            Some(project) => {
+                self.page_context(&active, &self.page_owner(project)).await
+            }
             None => self.app_context(&active).await,
         };
         if let Some(run) = context.run.as_object_mut() {
@@ -1013,6 +1009,7 @@ impl Registry {
     /// `project` (`project_data`), by plugin. One whose hook fails gives
     /// nothing, and says why.
     pub async fn project_data(&self, project: OwnerId) -> crate::ProjectValues {
+        let owner = self.page_owner(project);
         let gen_before = self
             .0
             .project_data_gen
@@ -1020,13 +1017,13 @@ impl Registry {
         let settings = self.settings();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
-            if let Some((cached_gen, at, cached_settings, cached)) =
-                state.project_data.get(&project)
-                && *cached_gen == gen_before
-                && at.elapsed() < APP_EVERY
-                && *cached_settings == settings
+            if let Some(page) = state.project_data.get(&project)
+                && page.generation == gen_before
+                && page.at.elapsed() < APP_EVERY
+                && page.name == owner.name
+                && page.settings == settings
             {
-                return cached.clone();
+                return page.values.clone();
             }
             state
                 .active
@@ -1039,7 +1036,7 @@ impl Registry {
         for active in plugins {
             let name = active.loaded.declaration.name.clone();
             let active = self.with_effective_settings(active, &settings);
-            let context = self.project_context(&active, project).await;
+            let context = self.page_context(&active, &owner).await;
             let reach = self.reach(&active, Some(project), None, None);
             let outcome = active
                 .loaded
@@ -1074,12 +1071,13 @@ impl Registry {
                 .project_data
                 .insert(
                     project,
-                    (
-                        gen_before,
-                        std::time::Instant::now(),
+                    CachedPage {
+                        generation: gen_before,
+                        at: std::time::Instant::now(),
+                        name: owner.name,
                         settings,
-                        result.clone(),
-                    ),
+                        values: result.clone(),
+                    },
                 );
         }
         result
@@ -1109,7 +1107,8 @@ impl Registry {
             all.extend(self.0.stores.owners_of(&name).await);
 
             for project in all {
-                let context = self.project_context(&active, project).await;
+                let context =
+                    self.page_context(&active, &self.page_owner(project)).await;
                 let outcome = active
                     .loaded
                     .call(
@@ -1143,7 +1142,8 @@ impl Registry {
         hook: &crate::runtime::Hook,
         input: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let context = self.project_context(active, project).await;
+        let context =
+            self.page_context(active, &self.page_owner(project)).await;
         let outcome = active
             .loaded
             .call(
@@ -1213,7 +1213,9 @@ impl Registry {
         };
 
         let mut context = match project {
-            Some(project) => self.project_context(&active, project).await,
+            Some(project) => {
+                self.page_context(&active, &self.page_owner(project)).await
+            }
             None => self.app_context(&active).await,
         };
         context.run["decide"] = serde_json::json!(decide);
@@ -1728,10 +1730,9 @@ impl Registry {
                     Delivery::Live(live) => Some(live.clone()),
                     Delivery::Idle { .. } => None,
                 });
-        let at = owner.map(|id| self.project_at(id));
         let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
-        if let Some(at) = &at {
-            info["project"] = serde_json::json!(at.id);
+        if let Some(id) = owner {
+            info["project"] = serde_json::json!(id);
         }
         if let Some(repo) = checkout {
             info["checkout"] = crate::place::checkout_info(repo);
@@ -1742,7 +1743,7 @@ impl Registry {
                 crate::settings::effective(&loaded.declaration, settings).0,
                 owner,
                 info,
-                at.as_ref().map_or(serde_json::Value::Null, |at| at.value()),
+                serde_json::json!(owner.map(|id| self.page_owner(id))),
                 state.clone(),
             )
             .await;
@@ -2295,7 +2296,6 @@ mod tests {
             tokio::runtime::Handle::current(),
             services,
             dir.path().to_path_buf(),
-            Vec::new(),
             Arc::new(|_| {}),
         )
         .scoped(LuauPluginsUi.name(), &declaration.reach.services);

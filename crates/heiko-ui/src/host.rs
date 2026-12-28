@@ -869,18 +869,18 @@ impl Host {
             }
             repos.push(repo);
         }
+        let cx = self.host_cx();
         let mut projects = Vec::new();
-        for ctx in self.project_ctxs() {
-            let plugins = self.registered_project_data(&ctx).await;
-            projects.push(crate::catalog::Project {
-                id: ctx.id,
-                name: ctx.name,
-                plugins,
-            });
+        for (id, name) in cx.owners() {
+            let plugins =
+                crate::hosted::project_data(&self.hosted, id, &cx).await;
+            projects.push(crate::catalog::Project { id, name, plugins });
         }
-        // The plugins with their UI, with their data and settings.
         let (registered, plugin_data, plugin_settings) =
-            self.registered_catalog().await;
+            crate::hosted::catalog(&self.hosted, &cx, |plugin| {
+                self.plugin_settings(plugin, None)
+            })
+            .await;
         plugins.extend(registered);
         // The person: their account on the forge, else their user on
         // this machine.

@@ -42,22 +42,6 @@ impl std::fmt::Display for RepoId {
 
 pub use heiko_identity::{AgentName, OwnerId};
 
-/// The identity and display label for a plugin's data and pages.
-/// Merely selecting an owner never grants access to checkout files.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectCtx {
-    pub id: OwnerId,
-    pub name: String,
-}
-impl ProjectCtx {
-    pub fn personal() -> Self {
-        Self {
-            id: OwnerId::Personal,
-            name: "Personal".into(),
-        }
-    }
-}
-
 /// A repository's role comes from the registration that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoPurpose {
@@ -849,19 +833,25 @@ pub struct HostCore {
     /// heiko's directory for data shared by every repository.
     pub dir: PathBuf,
     pub repos: Arc<[RepoCtx]>,
-    pub projects: Vec<ProjectCtx>,
     push: Arc<dyn Fn(Push) + Send + Sync>,
 }
 
 impl HostCore {
+    /// Read the live roster once per catalog or recovery pass. Personal
+    /// work stays available even on a host with no agent service.
+    pub fn owners(&self) -> impl Iterator<Item = (OwnerId, String)> {
+        let directory =
+            self.services.get::<Arc<dyn crate::agents::Directory>>();
+        std::iter::once((OwnerId::Personal, OwnerId::PERSONAL_LABEL.to_owned()))
+            .chain(directory.into_iter().flat_map(|d| d.list()).map(|entry| {
+                (entry.id.scope(), entry.name.as_str().to_owned())
+            }))
+    }
+
     /// Where the plugin `plugin` keeps its own files, such as its
     /// database: a directory of its own under heiko's.
     pub fn plugin_dir(&self, plugin: &str) -> PathBuf {
         self.dir.join("plugins").join(plugin)
-    }
-
-    pub fn project(&self, id: OwnerId) -> Option<&ProjectCtx> {
-        self.projects.iter().find(|project| project.id == id)
     }
 
     /// The host's conversations, when it lets a host half drive them
@@ -890,7 +880,6 @@ impl UnscopedHostCx {
         runtime: tokio::runtime::Handle,
         services: Services,
         dir: PathBuf,
-        projects: Vec<ProjectCtx>,
         push: Arc<dyn Fn(Push) + Send + Sync>,
     ) -> Self {
         Self(HostCore {
@@ -899,7 +888,6 @@ impl UnscopedHostCx {
             services,
             dir,
             repos: Arc::default(),
-            projects,
             push,
         })
     }
@@ -1311,7 +1299,6 @@ mod tests {
             runtime.handle().clone(),
             services,
             PathBuf::from("/data/heiko"),
-            Vec::new(),
             Arc::new(move |push| heard.lock().unwrap().push(push)),
         );
         (runtime, store, cx, pushes)

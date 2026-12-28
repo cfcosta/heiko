@@ -134,7 +134,7 @@ pub async fn catalog(
 /// Each plugin's data for the project `project`.
 pub async fn project_data(
     hosted: &[Hosted],
-    project: &heiko_ui_plugin::ProjectCtx,
+    project: heiko_ui_plugin::OwnerId,
     cx: &UnscopedHostCx,
 ) -> BTreeMap<String, PluginValue> {
     let mut data = BTreeMap::new();

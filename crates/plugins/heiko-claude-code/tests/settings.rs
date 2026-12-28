@@ -74,7 +74,6 @@ async fn context(
             .with(SavedSettings::in_memory())
             .with(search),
         PathBuf::from("/data/heiko"),
-        Vec::new(),
         Arc::new(move |push| heard.lock().unwrap().push(push)),
     );
     (cx.scoped(NAME, &[]), pushes)

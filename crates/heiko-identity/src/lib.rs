@@ -25,6 +25,10 @@ pub enum OwnerId {
     Agent(AgentId),
 }
 
+impl OwnerId {
+    pub const PERSONAL_LABEL: &'static str = "Personal";
+}
+
 impl std::fmt::Display for OwnerId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

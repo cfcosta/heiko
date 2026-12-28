@@ -364,7 +364,6 @@ mod tests {
             tokio::runtime::Handle::current(),
             services,
             dir.path().to_path_buf(),
-            Vec::new(),
             Arc::new(|_| {}),
         )
         .scoped(AgentsUi.name(), &declaration.reach.services);

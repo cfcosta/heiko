@@ -16,7 +16,7 @@ use heiko_luau_plugins::{
     store::Stores,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_ui_plugin::{ProjectCtx, RepoCtx, RepoId};
+use heiko_ui_plugin::{OwnerId, RepoCtx, RepoId};
 use serde_json::{Value, json};
 
 use crate::common::{
@@ -105,20 +105,13 @@ const ALPHA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0003";
 const BETA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0004";
 const STORED: &str = "agent-0199b283-f06a-722b-8c75-476700ee0005";
 
-fn project(id: &str, name: &str) -> ProjectCtx {
-    ProjectCtx {
-        id: id.parse().unwrap(),
-        name: name.into(),
-    }
-}
-
 /// The project metadata is visible. No checkout folder was granted.
-fn assert_hook_is_in(seen: &Value, project: &ProjectCtx) {
-    assert_eq!(seen["run"]["project"], project.id.to_string());
+fn assert_hook_is_in(seen: &Value, project: &OwnerId) {
+    assert_eq!(seen["run"]["project"], project.to_string());
     assert!(seen["run"].get("checkout").is_none());
     assert_eq!(
         seen["project"],
-        json!({"id":project.id,"name":project.name})
+        json!({"id":*project,"name":project.to_string()})
     );
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
@@ -138,7 +131,6 @@ fn opening_an_agents_workspace_cannot_impersonate_it() {
         })
     "#,
     );
-    registry.lists_projects(&[project(ALPHA, "Acme")]);
     let error = block_on_io(registry.project_action(
         "probe",
         ALPHA,
@@ -157,20 +149,20 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let mut projects = Vec::new();
     for at in 0..count {
-        projects.push(project(
-            &format!("agent-0199b283-f06a-722b-8c75-476700ee{at:04}"),
-            &format!("Owner {at}"),
-        ));
+        projects.push(
+            format!("agent-0199b283-f06a-722b-8c75-476700ee{at:04}")
+                .parse::<OwnerId>()
+                .unwrap(),
+        );
     }
     let registry = registry_of(home.path(), PROBE);
-    registry.lists_projects(&projects);
     for project in &projects {
-        let kept = block_on_io(registry.project_data(project.id));
+        let kept = block_on_io(registry.project_data(*project));
         assert_hook_is_in(&kept.0["probe"], project);
-        assert_eq!(kept.0["probe"]["run"], json!({"project":project.id}));
+        assert_eq!(kept.0["probe"]["run"], json!({"project":*project}));
         let acted = block_on_io(registry.project_action(
             "probe",
-            &project.id.to_string(),
+            &project.to_string(),
             "seen",
             json!({}),
             None,
@@ -184,15 +176,7 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
 #[test]
 fn an_unlisted_owner_still_has_an_isolated_store() {
     let home = tempfile::tempdir().unwrap();
-    let known = project("agent-0199b283-f06a-722b-8c75-476700ee1001", "Early");
     let registry = registry_of(home.path(), PROBE);
-    registry.knows_project(&known);
-    let kept = block_on_io(registry.project_data(known.id));
-    let seen = &kept.0["probe"];
-    assert_hook_is_in(seen, &known);
-    assert_eq!(seen["project"]["name"], "Early");
-    assert_eq!(registry.project_ctx(known.id), Some(known));
-
     let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let never = block_on_io(registry.project_data(unknown));
     let seen = &never.0["probe"];
@@ -200,7 +184,6 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     assert_eq!(seen["project"]["id"], unknown.to_string(), "{seen}");
     assert_eq!(seen["project"]["name"], unknown.to_string(), "{seen}");
     assert_eq!(seen["roots"].get("repository/probe"), None, "{seen}");
-    assert_eq!(registry.project_ctx(unknown), None);
     // It reaches no repository's folder: not the known project's either.
     let theirs = home.path().join("heiko/one/probe/note.md");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
@@ -234,9 +217,6 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
 #[test]
 fn a_plugins_store_is_one_per_project_by_id() {
     let home = tempfile::tempdir().unwrap();
-    // Two projects whose repositories have each other's names: a
-    // repository's name keys no store.
-    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
     let registry = crate::common::open_with(
         home.path(),
         heiko_luau_plugins::registry::Setup {
@@ -246,7 +226,6 @@ fn a_plugins_store_is_one_per_project_by_id() {
         },
     );
     block_on_io(registry.load_built_in());
-    registry.lists_projects(&projects);
     let act = |project: &str, action: &str, args: Value| {
         block_on_io(
             registry.project_action("probe", project, action, args, None, None),
@@ -340,9 +319,8 @@ fn a_plugins_store_is_one_per_project_by_id() {
 #[test]
 fn recover_runs_in_each_project_by_id() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
+    let projects = [ALPHA, BETA].map(|s| s.parse::<OwnerId>().unwrap());
     let registry = registry_of(home.path(), PROBE);
-    registry.lists_projects(&projects);
     block_on_io(registry.project_action(
         "probe",
         STORED,
@@ -352,23 +330,19 @@ fn recover_runs_in_each_project_by_id() {
         None,
     ))
     .unwrap();
-    block_on_io(
-        registry
-            .recover(&projects.each_ref().map(|p| p.id), &["r-dead".into()]),
-    );
+    block_on_io(registry.recover(&projects, &["r-dead".into()]));
     for project in &projects {
-        let kv =
-            block_on_io(registry.stores().of("probe", project.id)).unwrap();
+        let kv = block_on_io(registry.stores().of("probe", *project)).unwrap();
         let kept = block_on_io(kv.everything()).unwrap();
         let recovered = &kept["recovered"];
         assert_eq!(recovered["runs"], json!(["r-dead"]));
         assert_eq!(
             recovered["run"],
             json!({
-                "project": project.id,
+                "project": *project,
             })
         );
-        assert_eq!(recovered["project"]["name"], json!(project.name));
+        assert_eq!(recovered["project"]["name"], json!(project.to_string()));
     }
     let kv = block_on_io(
         registry
@@ -387,8 +361,6 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry_of(home.path(), PROBE);
     let chats = Arc::new(Chats::default());
-    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
-    registry.lists_projects(&projects);
     let start = |owner: &str, args: Value| {
         block_on_io(registry.project_action(
             "probe",
@@ -545,10 +517,6 @@ return heiko.plugin({
 #[test]
 fn an_action_uses_only_the_attached_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [
-        project(ALPHA, "One"),
-        heiko_ui_plugin::ProjectCtx::personal(),
-    ];
     let repos = [repo(home.path(), "shop"), repo(home.path(), "docs")];
     let registry = registry_of(home.path(), PROBE);
     let missing = block_on_io(registry.target(
@@ -561,7 +529,6 @@ fn an_action_uses_only_the_attached_checkout() {
         },
     ));
     assert!(missing.is_err());
-    registry.lists_projects(&projects);
     let chats = Arc::new(Chats::default());
     let act = |action: &'static str| {
         let done = block_on_io(

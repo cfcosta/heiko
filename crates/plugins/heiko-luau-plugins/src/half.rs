@@ -2,14 +2,7 @@
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_data::theme::Tone;
-use heiko_ui_plugin::{
-    HostHalf,
-    Link,
-    PluginInfo,
-    ProjectCtx,
-    RunCtx,
-    ScopedHostCx,
-};
+use heiko_ui_plugin::{HostHalf, Link, PluginInfo, RunCtx, ScopedHostCx};
 use serde_json::Value;
 
 use crate::{Act, EntryState, LuauPluginsUi, LuauSettings, Overview, ui::PAGE};
@@ -140,7 +133,6 @@ impl HostHalf for LuauPluginsHost {
         settings: &LuauSettings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
-        host.knows_project(&run.owner.context());
         let checkout = run.checkout.as_ref();
         let workspace = run
             .services
@@ -156,13 +148,7 @@ impl HostHalf for LuauPluginsHost {
                 dir.clone(),
             )));
         }
-        if let Some(agents) = run
-            .services
-            .get::<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
-            .cloned()
-        {
-            host.bind_agents(agents);
-        }
+        host.bind_services(&run.services);
         let decide = run
             .services
             .get::<std::sync::Arc<dyn heiko_decide::Decider>>()
@@ -217,18 +203,9 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_vcs(vcs);
         }
-        if let Some(agents) = cx
-            .services
-            .get::<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
-            .cloned()
-        {
-            host.bind_agents(agents);
-        }
-        host.lists_projects(&cx.projects);
-        // What the plugins held for runs the last heiko left cut off goes.
-        let projects: Vec<_> =
-            cx.projects.iter().map(|project| project.id).collect();
-        host.recover(&projects, cx.interrupted()).await;
+        host.bind_services(&cx.services);
+        let owners: Vec<_> = cx.owners().map(|(id, _)| id).collect();
+        host.recover(&owners, cx.interrupted()).await;
         let Some(jobs) = cx.jobs().cloned() else {
             return;
         };
@@ -520,12 +497,8 @@ impl HostHalf for LuauPluginsHost {
     }
 
     async fn data(&self, host: &Self::Host, cx: &ScopedHostCx) -> Overview {
-        host.lists_projects(&cx.projects);
         let mut overview = host.app_overview().await;
         overview.title_policy = Some(host.title_policy());
-        // Pages use display names independently of stable identities.
-        overview.projects =
-            cx.projects.iter().map(crate::ProjectName::from).collect();
         overview.source = cx
             .repos
             .iter()
@@ -541,11 +514,11 @@ impl HostHalf for LuauPluginsHost {
     async fn project_data(
         &self,
         host: &Self::Host,
-        project: &ProjectCtx,
-        _cx: &ScopedHostCx,
+        project: heiko_ui_plugin::OwnerId,
+        cx: &ScopedHostCx,
     ) -> crate::ProjectValues {
-        host.knows_project(project);
-        host.project_data(project.id).await
+        host.bind_services(&cx.services);
+        host.project_data(project).await
     }
 
     async fn act(
@@ -554,8 +527,8 @@ impl HostHalf for LuauPluginsHost {
         action: Value,
         cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
+        host.bind_services(&cx.services);
         let action: Act = serde_json::from_value(action)?;
-        host.lists_projects(&cx.projects);
         let chats = cx.conversations();
         // The host's decider, for an action of a plugin that uses it.
         let host_decide = || {

@@ -1454,7 +1454,11 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         || {},
         Default::default(),
     );
-    registry.bind_agents(Arc::new(f.agents.downgrade()));
+    registry.bind_services(&heiko_ui_plugin::Services::default().offer(
+        heiko_ui_plugin::services::names::AGENTS,
+        Arc::new(f.agents.downgrade())
+            as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+    ));
     let active = Active {
         loaded,
         settings: json!({}),

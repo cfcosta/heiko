@@ -54,7 +54,6 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
         runtime.handle().clone(),
         Services::default().with(SavedSettings::in_memory()),
         dir.path().join("heiko"),
-        vec![],
         Arc::new(|_| {}),
     )
     .with_repos(vec![repo.clone()])

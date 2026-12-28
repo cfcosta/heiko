@@ -81,7 +81,6 @@ pub use host::{
     OutsideResources,
     OutsideTools,
     OwnerId,
-    ProjectCtx,
     Push,
     RepoCtx,
     RepoId,
@@ -659,7 +658,7 @@ pub trait HostHalf: Send + Sync + 'static {
     fn project_data(
         &self,
         _host: &Self::Host,
-        _project: &ProjectCtx,
+        _owner: OwnerId,
         _cx: &ScopedHostCx,
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send
     {

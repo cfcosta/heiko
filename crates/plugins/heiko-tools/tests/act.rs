@@ -62,7 +62,6 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
         runtime.handle().clone(),
         Services::default(),
         dir.path().into(),
-        vec![],
         Arc::new(|_| {}),
     )
     .scoped(heiko_tools::ui::NAME, &[]);
@@ -115,7 +114,6 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
         runtime.handle().clone(),
         Services::default(),
         tempfile::tempdir().unwrap().path().to_path_buf(),
-        Vec::new(),
         Arc::new(move |push| heard.lock().unwrap().push(push)),
     );
     let registry = Registry::new().with_host(ToolsUi, ToolsHost);
