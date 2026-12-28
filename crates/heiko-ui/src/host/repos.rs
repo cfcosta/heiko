@@ -194,8 +194,7 @@ impl Host {
         {
             let record = HostRecord::load(&self.store, &run.0).await?;
             anyhow::ensure!(
-                record.origin.owner == owner
-                    && record.origin.checkout.is_none(),
+                record.origin.inbox() == Some(agent),
                 "{run} is not an inbox conversation of {agent}"
             );
             return Ok((run, None));

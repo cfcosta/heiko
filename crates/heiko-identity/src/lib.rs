@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A client assigns one ID to a submission and reuses it on retransmission.
+/// A sender assigns one ID to a submission and reuses it on retransmission.
 #[derive(
     Clone,
     Copy,

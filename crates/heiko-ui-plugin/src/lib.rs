@@ -43,12 +43,12 @@ pub mod model_cache;
 pub mod notify;
 pub mod points;
 pub mod pr_draft;
-#[cfg(test)]
-mod project_tests;
 pub mod provider;
 pub mod registry;
 pub mod run;
 pub mod services;
+#[cfg(test)]
+mod session_tests;
 pub mod slots;
 pub mod step;
 pub mod store;

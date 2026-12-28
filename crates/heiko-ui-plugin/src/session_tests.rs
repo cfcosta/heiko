@@ -18,6 +18,52 @@ fn replay(entries: &[HostEntry]) -> Option<HostRecord> {
     HostRecord::of(bodies.iter().map(String::as_str))
 }
 
+fn plan(model: &str) -> SessionPlan {
+    SessionPlan {
+        choice: crate::choice::ModelChoice::new(
+            model,
+            crate::choice::Effort::Auto,
+        ),
+        window: Some(10),
+        access: "a".into(),
+        workspace: "here".into(),
+    }
+}
+
+#[test]
+fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
+    let owner = crate::agents::AgentId::allocate().scope();
+    let start =
+        |owner, checkout| HostEntry::Session(SessionOrigin { owner, checkout });
+    let request = crate::host::RequestId::fresh();
+    let delivered = HostEntry::Delivered {
+        request,
+        plan: plan("wake"),
+    };
+    let inbox = start(owner, None);
+    let record = replay(&[inbox.clone(), delivered.clone()]).unwrap();
+    assert_eq!(record.plan, Some(plan("wake")));
+    assert!(record.received(request));
+    assert!(!record.received(crate::host::RequestId::fresh()));
+
+    let later = HostEntry::Activated(plan("direct"));
+    let record =
+        replay(&[inbox.clone(), delivered.clone(), later.clone()]).unwrap();
+    assert_eq!(record.plan, Some(plan("direct")));
+    assert!(record.received(request));
+    assert_eq!(
+        replay(&[inbox, delivered.clone(), later, delivered.clone()]),
+        None
+    );
+
+    for other in [
+        start(OwnerId::Personal, None),
+        start(owner, Some(RepoId("change".into()))),
+    ] {
+        assert_eq!(replay(&[other, delivered.clone()]), None);
+    }
+}
+
 #[test]
 fn a_session_opens_once_and_has_at_most_one_issue() {
     let bare = HostEntry::Session(SessionOrigin {
@@ -71,12 +117,6 @@ fn activations_cannot_move_a_session_or_reassign_the_issue() {
             .as_str()]),
         None
     );
-    let plan = |m: &str| SessionPlan {
-        choice: crate::choice::ModelChoice::new(m, crate::choice::Effort::Auto),
-        window: Some(10),
-        access: "a".into(),
-        workspace: "here".into(),
-    };
     let second = HostEntry::Activated(plan("new"));
     let mut changed = serde_json::to_value(&second).unwrap();
     changed["checkout"] = "other".into();
@@ -90,14 +130,9 @@ fn activations_cannot_move_a_session_or_reassign_the_issue() {
         second,
     ])
     .unwrap();
-    assert_eq!(
-        history,
-        HostRecord {
-            origin,
-            plan: Some(plan("new")),
-            issue: Some("one".to_string().try_into().unwrap())
-        }
-    );
+    assert_eq!(history.origin, origin);
+    assert_eq!(history.plan, Some(plan("new")));
+    assert_eq!(history.issue, Some("one".to_string().try_into().unwrap()));
 }
 
 #[test]

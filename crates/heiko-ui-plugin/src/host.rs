@@ -40,7 +40,7 @@ impl std::fmt::Display for RepoId {
     }
 }
 
-pub use heiko_identity::{AgentName, OwnerId};
+pub use heiko_identity::{AgentName, OwnerId, RequestId};
 
 /// A repository's role comes from the registration that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +395,19 @@ pub struct SessionOrigin {
     pub checkout: Option<RepoId>,
 }
 
+impl SessionOrigin {
+    /// Only the agent's conversation can accept its automatic wakeups.
+    pub fn inbox(&self) -> Option<crate::agents::AgentId> {
+        match self {
+            Self {
+                owner: OwnerId::Agent(agent),
+                checkout: None,
+            } => Some(*agent),
+            _ => None,
+        }
+    }
+}
+
 /// The actual model, limits and location used together for a turn.
 #[derive(
     Clone,
@@ -424,7 +437,14 @@ pub struct SessionPlan {
 pub enum HostEntry {
     Session(SessionOrigin),
     Activated(SessionPlan),
-    Assigned { issue: IssueId },
+    /// The initial input and the receipt for an inbox turn commit together.
+    Delivered {
+        request: RequestId,
+        plan: SessionPlan,
+    },
+    Assigned {
+        issue: IssueId,
+    },
 }
 
 /// Read model of one session. The origin is required, a plan and an
@@ -434,9 +454,14 @@ pub struct HostRecord {
     pub origin: SessionOrigin,
     pub plan: Option<SessionPlan>,
     pub issue: Option<IssueId>,
+    received: std::collections::HashSet<RequestId>,
 }
 
 impl HostRecord {
+    pub fn received(&self, request: RequestId) -> bool {
+        self.received.contains(&request)
+    }
+
     /// Only the host log fixes a session's identity, even for an
     /// action issued by a disconnected client.
     pub async fn load(store: &Store, run: &str) -> anyhow::Result<Self> {
@@ -452,17 +477,29 @@ impl HostRecord {
             return None;
         };
         let mut plan = None;
+        let mut received = std::collections::HashSet::new();
         let assigned = IssueLink::default();
         for entry in entries {
             match entry.ok()? {
                 HostEntry::Session(_) => return None,
                 HostEntry::Activated(next) => plan = Some(next),
+                HostEntry::Delivered {
+                    request,
+                    plan: next,
+                } => {
+                    origin.inbox()?;
+                    if !received.insert(request) {
+                        return None;
+                    }
+                    plan = Some(next);
+                }
                 HostEntry::Assigned { issue } => assigned.attach(issue).ok()?,
             }
         }
         Some(Self {
             origin,
             plan,
+            received,
             issue: assigned.assignment().cloned(),
         })
     }
