@@ -1169,7 +1169,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         false,
         &Default::default(),
     ));
-    let tree = page["tree"].to_string();
+    let tree = page.value().to_string();
     assert!(tree.contains("eggs") && tree.contains("milk"), "{tree}");
     assert!(tree.contains("no key"), "{tree}");
     let keyed = block_on_io(registry.page(
@@ -1180,7 +1180,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         true,
         &Default::default(),
     ));
-    assert!(keyed["tree"].to_string().contains("keyed"), "{keyed}");
+    assert!(keyed.value().to_string().contains("keyed"), "{keyed:?}");
     // Its buttons act in the project the page shows.
     assert!(tree.contains("luau-project/greet/drop"), "{tree}");
     // Page data cannot turn an application fetch into a personal one.
@@ -1195,8 +1195,9 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         &params,
         false,
         &Default::default(),
-    ))["tree"]
-        .to_string();
+    ))
+    .value()
+    .to_string();
     assert!(!app.contains("eggs") && !app.contains("milk"), "{app}");
     assert!(app.contains("no key"), "{app}");
     block_on_io(registry.page_action(
@@ -1323,7 +1324,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         false,
         &drafts,
     ));
-    let tree = page["tree"].to_string();
+    let tree = page.value().to_string();
     assert!(tree.contains("project nil/nil"), "{tree}");
     assert!(tree.contains("named nil"), "{tree}");
     assert!(tree.contains("search milk"), "{tree}");
@@ -1333,10 +1334,26 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     assert!(!tree.contains(r#""project":"#), "{tree}");
     assert!(tree.contains("luau-app/greet/tick"), "{tree}");
 
+    // Reads and commands have disjoint wire shapes, even for this package.
+    let command = serde_json::json!({"act":"set_enabled","plugin":"greet","enabled":false});
+    let query = serde_json::json!({"view":"page","plugin":"greet","page":"notes","scope":"app","params":{}});
+    assert!(
+        serde_json::from_value::<heiko_luau_plugins::Act>(command.clone())
+            .is_ok()
+    );
+    assert!(
+        serde_json::from_value::<heiko_luau_plugins::Fetch>(query.clone())
+            .is_ok()
+    );
+    assert!(serde_json::from_value::<heiko_luau_plugins::Act>(query).is_err());
+    assert!(
+        serde_json::from_value::<heiko_luau_plugins::Fetch>(command).is_err()
+    );
     for invalid in ["", "shop", "personal "] {
-        let request = serde_json::json!({"act":"page","plugin":"greet","page":"notes","scope":{"owner":invalid},"params":{}});
+        let request = serde_json::json!({"view":"page","plugin":"greet","page":"notes","scope":{"owner":invalid},"params":{}});
         assert!(
-            serde_json::from_value::<heiko_luau_plugins::Act>(request).is_err()
+            serde_json::from_value::<heiko_luau_plugins::Fetch>(request)
+                .is_err()
         );
     }
     let shop = block_on_io(registry.page(
@@ -1347,7 +1364,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         false,
         &Default::default(),
     ));
-    let tree = shop["tree"].to_string();
+    let tree = shop.value().to_string();
     assert!(tree.contains("project personal/personal"), "{tree}");
     assert!(tree.contains("named Personal"), "{tree}");
     assert!(tree.contains("checkout nil"), "{tree}");

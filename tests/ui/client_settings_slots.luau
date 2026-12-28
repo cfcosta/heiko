@@ -11,9 +11,9 @@ local function fetch(app, project)
 	t.equal(#events, 1)
 	local request = assert(events[1].PluginFetch)
 	t.equal(request.plugin, "heiko-luau-plugins")
-	t.equal(request.action.act, "settings_view")
-	t.equal(request.action.plugin, "heiko-compaction")
-	t.equal(request.action.fields, "luau-settings/heiko-compaction/" .. (project or "") .. "/")
+	t.equal(request.query.view, "settings")
+	t.equal(request.query.plugin, "heiko-compaction")
+	t.equal(request.query.fields, "luau-settings/heiko-compaction/" .. (project or "") .. "/")
 	assert(
 		request.key:find("heiko-plugin-details-settings/", 1, true) == 1
 			or request.key:find("heiko-settings-child/", 1, true) == 1,
@@ -25,9 +25,12 @@ end
 local function reply(app, request, key, label)
 	app:host_update({PluginFetched = {
 		plugin = request.plugin, key = key,
-		reply = {tree = {
-			piece = "switch", label = label, on = true, action = "setting/set",
-			args = {key = "idle", value = false},
+		reply = {Ok = {
+			tree = "plan",
+			root = {piece = "button", key = "idle", label = label, binding = 1},
+			bindings = {["1"] = {
+				act = "plugin", action = "setting/set", args = {key = "idle", value = false},
+			}},
 		}},
 	}})
 end

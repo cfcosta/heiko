@@ -115,11 +115,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#events, 1, "opening Graph only fetches the contributed page")
 			local fetch = assert(events[1].PluginFetch, "Graph must fetch its plugin page")
 			t.equal(fetch.plugin, "heiko-luau-plugins")
-			t.equal(fetch.action.act, "page")
-			t.equal(fetch.action.plugin, "heiko-issues")
-			t.equal(fetch.action.page, "board")
-			t.equal(fetch.action.scope, { owner = "personal" })
-			t.equal(fetch.action.params, { view = "graph" })
+			t.equal(fetch.query.view, "page")
+			t.equal(fetch.query.plugin, "heiko-issues")
+			t.equal(fetch.query.page, "board")
+			t.equal(fetch.query.scope, { owner = "personal" })
+			t.equal(fetch.query.params, { view = "graph" })
 			app:assert_layout_clean()
 
 			-- Back from Graph restores the exact Issues route (List, column, filters).

@@ -1174,14 +1174,13 @@ impl Registry {
         params: &crate::ui::PageParams,
         decide: bool,
         drafts: &BTreeMap<String, String>,
-    ) -> serde_json::Value {
+    ) -> heiko_ui_plugin::tree::Node {
         let failed = |why: String| {
-            let tree = heiko_ui_plugin::tree::Node::toned(
+            heiko_ui_plugin::tree::Node::toned(
                 format!("Its page failed: {why}"),
                 heiko_ui_plugin::tree::Tone::Bad,
                 false,
-            );
-            serde_json::json!({ "tree": tree.value() })
+            )
         };
         let project = scope.owner();
         let Some(active) = self.plugin(plugin, scope) else {
@@ -1214,17 +1213,14 @@ impl Registry {
             .await;
         match outcome.error {
             Some(error) => failed(error),
-            None => {
-                let tree = match project {
-                    Some(project) => crate::ui::embed_project(
-                        &outcome.value,
-                        plugin,
-                        &project.to_string(),
-                    ),
-                    None => crate::ui::embed_app(&outcome.value, plugin),
-                };
-                serde_json::json!({ "tree": tree.value() })
-            }
+            None => match project {
+                Some(project) => crate::ui::embed_project(
+                    &outcome.value,
+                    plugin,
+                    &project.to_string(),
+                ),
+                None => crate::ui::embed_app(&outcome.value, plugin),
+            },
         }
     }
 

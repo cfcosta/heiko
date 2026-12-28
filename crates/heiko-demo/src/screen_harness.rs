@@ -1290,12 +1290,11 @@ mod event_tests {
             .host
             .as_ref()
             .unwrap()
-            .act(fetch["plugin"].as_str().unwrap(), fetch["action"].clone())
-            .unwrap()
+            .fetch(fetch["plugin"].as_str().unwrap(), fetch["query"].clone())
             .unwrap();
         screen
             .handle(json!({"op":"host_update","update":{"PluginFetched":{
-                "plugin":fetch["plugin"],"key":fetch["key"],"reply":reply
+                "plugin":fetch["plugin"],"key":fetch["key"],"reply":{"Ok":reply}
             }}}))
             .unwrap();
         screen
@@ -1331,7 +1330,7 @@ mod event_tests {
             .unwrap();
         let first = session.handle(json!({"op":"take_events"})).unwrap();
         let original = &first[0]["PluginFetch"];
-        assert_eq!(original["action"]["act"], "settings_view");
+        assert_eq!(original["query"]["view"], "settings");
 
         let route = session
             .runner
@@ -1362,11 +1361,11 @@ mod event_tests {
         let changed = session.handle(json!({"op":"events"})).unwrap();
         assert_eq!(changed[0], "RefreshRepos");
         let fetch = &changed[1]["PluginFetch"];
-        assert_eq!(fetch["action"]["act"], "settings_view");
-        assert_eq!(fetch["action"]["plugin"], original["action"]["plugin"]);
+        assert_eq!(fetch["query"]["view"], "settings");
+        assert_eq!(fetch["query"]["plugin"], original["query"]["plugin"]);
         assert_ne!(fetch["key"], original["key"]);
         assert!(
-            fetch["action"]["fields"]
+            fetch["query"]["fields"]
                 .as_str()
                 .unwrap()
                 .contains("/agent-0199b283-f06a-722b-8c75-476700ee1001/")

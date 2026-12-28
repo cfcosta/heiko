@@ -548,15 +548,7 @@ impl RuneShellState {
                     self, plugin, key,
                 ) =>
             {
-                let decoded = if let Some(err) =
-                    reply.get("error").and_then(serde_json::Value::as_str)
-                {
-                    Err(err.to_owned())
-                } else if let Some(tree) = reply.get("tree") {
-                    Ok(Arc::new(heiko_ui_plugin::tree::Node::read(tree)))
-                } else {
-                    Ok(Arc::new(heiko_ui_plugin::tree::Node::read(reply)))
-                };
+                let decoded = reply.clone().map(Arc::from);
                 if let Ok(mut cache) = self.fetched_trees.lock() {
                     cache.insert((plugin.clone(), key.clone()), Some(decoded));
                 }
@@ -1946,13 +1938,9 @@ impl RuneShellState {
 }
 
 fn plugin_fetch_event(
-    (plugin, key, action): (String, String, serde_json::Value),
+    (plugin, key, query): (String, String, serde_json::Value),
 ) -> WorkspaceEvent {
-    WorkspaceEvent::PluginFetch {
-        plugin,
-        key,
-        action,
-    }
+    WorkspaceEvent::PluginFetch { plugin, key, query }
 }
 
 /// Merges another replica's edit into a live field without echoing it:

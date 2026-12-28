@@ -16,11 +16,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#seen, 1)
 			local fetch = seen[1].PluginFetch
 			t.equal(fetch.plugin, "heiko-luau-plugins")
-			t.equal(fetch.action.act, "settings_view")
-			t.equal(fetch.action.plugin, plugin)
+			t.equal(fetch.query.view, "settings")
+			t.equal(fetch.query.plugin, plugin)
 			app:host_update({ PluginFetched = {
 				plugin = fetch.plugin, key = fetch.key,
-				reply = { tree = { piece = "text", text = "matched settings result" } },
+				reply = { Ok = { tree = "plan", root = { piece = "text", text = "matched settings result" } } },
 			} })
 			app:assert_text("matched settings result")
 		end)
@@ -42,7 +42,7 @@ t.screen_property("fetch observations model render, drain, errors and cache acro
 			if draw(t.gen.booleans()) then app:phone() else app:desktop() end
 		elseif op == "wrong key" or op == "success" or op == "error" then
 			local key = if op == "wrong key" then fetch.key .. "$unrelated" else fetch.key
-			local reply = if op == "error" then { error = "read failed" } else { tree = { piece = "text", text = "settings rendered" } }
+			local reply = if op == "error" then { Err = "read failed" } else { Ok = { tree = "plan", root = { piece = "text", text = "settings rendered" } } }
 			app:host_update({ PluginFetched = { plugin = fetch.plugin, key = key, reply = reply } })
 			if result == "Drawing…" then
 				if op == "success" then result = "settings rendered" end

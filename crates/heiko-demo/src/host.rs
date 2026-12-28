@@ -324,15 +324,28 @@ impl DemoHost {
         Ok(self.github.entry(app))
     }
 
+    pub fn fetch(
+        &self,
+        plugin: &str,
+        query: Value,
+    ) -> anyhow::Result<heiko_ui_plugin::tree::Node> {
+        if let Some(page) = luau_page(plugin, &query) {
+            return Ok(page);
+        }
+        self.runtime.block_on(hosted::fetch(
+            &self.hosted,
+            plugin,
+            query,
+            &self.cx,
+        ))
+    }
+
     /// Carries out what `plugin`'s UI asked, as a host would.
     pub fn act(
         &self,
         plugin: &str,
         action: Value,
     ) -> anyhow::Result<Option<Value>> {
-        if let Some(page) = luau_page(plugin, &action) {
-            return Ok(Some(page));
-        }
         self.runtime.block_on(hosted::act(
             &self.hosted,
             plugin,
@@ -450,15 +463,18 @@ fn luau_built_ins(
     (info, PluginValue::typed(overview))
 }
 
-fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
-    use heiko_luau_plugins::{Act, names, ui};
+fn luau_page(
+    plugin: &str,
+    query: &Value,
+) -> Option<heiko_ui_plugin::tree::Node> {
+    use heiko_luau_plugins::{Fetch, names, ui};
     if plugin != heiko_luau_plugins::NAME {
         return None;
     }
-    let act: Act = serde_json::from_value(action.clone()).ok()?;
+    let query: Fetch = serde_json::from_value(query.clone()).ok()?;
     let memory = || crate::luau_fixture(names::MEMORY, "demo");
-    let tree = match act {
-        Act::Page {
+    let tree = match query {
+        Fetch::Page {
             plugin: luau,
             page,
             scope,
@@ -485,7 +501,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                 None => ui::embed_app(tree, &luau),
             }
         }
-        Act::Page {
+        Fetch::Page {
             plugin: luau,
             scope: heiko_ui_plugin::Scope::Owner(owner),
             ..
@@ -498,7 +514,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             }
             ui::embed_project(tree, &luau, repo)
         }
-        Act::Page {
+        Fetch::Page {
             plugin: luau,
             scope:
                 heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
@@ -507,7 +523,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             let page = crate::luau_fixture(&luau, "page");
             ui::embed_project(&page["page"], &luau, "personal")
         }
-        Act::SettingsView {
+        Fetch::Settings {
             plugin: luau,
             settings,
             fields,
@@ -520,7 +536,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
         }
         _ => return None,
     };
-    Some(serde_json::json!({ "tree": tree.value() }))
+    Some(tree)
 }
 
 #[cfg(all(test, feature = "test-harness"))]

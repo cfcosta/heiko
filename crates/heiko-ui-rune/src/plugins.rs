@@ -636,15 +636,6 @@ pub fn apply_plugin_request(
                 ((), ws.plugin_setup_step_done(plugin, &steps))
             });
         }
-        Request::Fetch { key, action } => {
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::PluginFetch {
-                    plugin: plugin.to_owned(),
-                    key,
-                    action,
-                });
-        }
         Request::Copy(text) => {
             if !text.is_empty() {
                 state.pending_clipboard.push(text);

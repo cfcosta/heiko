@@ -113,6 +113,13 @@ pub trait ErasedPlugin: Send + Sync {
         project: crate::OwnerId,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue>;
+    fn fetch<'a>(
+        &'a self,
+        host: &'a HostState,
+        query: Value,
+        cx: &'a UnscopedHostCx,
+    ) -> HostFuture<'a, anyhow::Result<Node>>;
+
     fn act<'a>(
         &'a self,
         host: &'a HostState,
@@ -423,6 +430,18 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                     .project_data(self.host_of(host), project, &cx)
                     .await,
             )
+        })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        host: &'a HostState,
+        query: Value,
+        cx: &'a UnscopedHostCx,
+    ) -> HostFuture<'a, anyhow::Result<Node>> {
+        Box::pin(async move {
+            let cx = self.scope_host(cx);
+            self.half.fetch(self.host_of(host), query, &cx).await
         })
     }
 

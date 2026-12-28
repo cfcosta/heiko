@@ -524,7 +524,7 @@ async fn every_ui_piece_reads_as_a_tree() {
         .await;
     assert_eq!(drawn.error, None);
     let page = &drawn.value["page"];
-    let node = heiko_ui_plugin::tree::Node::read(page);
+    let node = heiko_ui_plugin::tree::Node::piece(page);
     let Some((heiko_ui_client::plan::Node::Stack { children, .. }, _, _)) =
         node.plan_parts()
     else {
@@ -862,7 +862,7 @@ async fn a_step_is_the_trees_step() {
     assert_eq!(drawn["subject"], "README.md");
     assert_eq!(drawn["receipt"], "7 lines");
     assert_eq!(drawn["state"], "done");
-    let lowered = heiko_ui_plugin::tree::Node::read(&drawn);
+    let lowered = heiko_ui_plugin::tree::Node::piece(&drawn);
     assert!(lowered.plan_parts().is_some());
     let refused = step("tool = \"ls\", state = \"late\"").await.unwrap_err();
     assert!(refused.contains("not late"), "{refused}");

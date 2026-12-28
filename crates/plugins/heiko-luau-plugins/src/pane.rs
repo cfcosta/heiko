@@ -211,7 +211,7 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
 
 /// A bound piece of a settings page as a [`Node`].
 pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
-    Node::read(&bound_json(piece, current, fields))
+    Node::piece(&bound_json(piece, current, fields))
 }
 
 /// The form drawn from `declaration`'s schema: each setting with its
@@ -285,18 +285,17 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .unwrap_or_default();
     let fields = format!("luau-settings/{entry}/{suffix}/");
     let body = if declaration.hooks.settings_view {
+        let fetch = json!(crate::Fetch::Settings {
+            plugin: entry.clone(),
+            settings: current.clone(),
+            fields: fields.clone()
+        });
         Node::Fetched {
-            key: format!("settings-view/{fields}/{current}"),
-            fetch: json!(Act::SettingsView {
-                plugin: entry.clone(),
-                settings: current.clone(),
-                fields: fields.clone(),
-            }),
+            key: heiko_ui_plugin::client_surface::canonical_digest(&fetch),
+            fetch,
         }
     } else {
-        Node::read(
-            &settings_view(Ok(form(&declaration)), &current, &fields)["tree"],
-        )
+        settings_view(Ok(form(&declaration)), &current, &fields)
     };
     let rejected = view
         .ui_value(&format!("{REJECTED}{entry}"))
@@ -321,23 +320,22 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     (Node::card(children), Some(saver))
 }
 
-/// The answer to an [`Act::SettingsView`]: the plugin's settings page
+/// The answer to an [`crate::Fetch::Settings`]: the plugin's settings page
 /// `page`, its bound pieces as the pane's of `current` with their inputs'
 /// ids starting with `fields`, or why it failed; as a fetched tree.
 pub fn settings_view(
     page: Result<Value, String>,
     current: &Value,
     fields: &str,
-) -> Value {
-    let tree = match page {
-        Ok(tree) => Node::read(&bind_settings_json(&tree, current, fields)),
+) -> Node {
+    match page {
+        Ok(tree) => Node::piece(&bind_settings_json(&tree, current, fields)),
         Err(error) => Node::toned(
             format!("Its settings page failed: {error}"),
             Tone::Bad,
             false,
         ),
-    };
-    json!({ "tree": tree.value() })
+    }
 }
 
 /// The action of a secret's input, with its name after it.
@@ -422,12 +420,11 @@ mod tests {
             { "piece": "field", "key": "name", "kind": "text" },
         ] });
         let current = json!({ "loud": true, "name": "Ada" });
-        let answer = settings_view(Ok(page), &current, "fields/");
-        let parsed = Node::read(&answer["tree"]);
+        let parsed = settings_view(Ok(page), &current, "fields/");
         let Some((PlanNode::Stack { children, .. }, bindings, _)) =
             parsed.plan_parts()
         else {
-            panic!("not a stack: {answer}");
+            panic!("not a stack: {parsed:?}");
         };
         assert!(matches!(
             &children[0],
@@ -455,12 +452,12 @@ mod tests {
             PlanNode::Input { field, placeholder: Some(text), .. }
                 if field == "fields/name" && text == "Ada"
         ));
-        let failed = settings_view(Err("it threw".into()), &current, "fields/");
-        let parsed_err = Node::read(&failed["tree"]);
+        let parsed_err =
+            settings_view(Err("it threw".into()), &current, "fields/");
         let Some((PlanNode::Styled { content, .. }, _, _)) =
             parsed_err.plan_parts()
         else {
-            panic!("not styled text: {failed}");
+            panic!("not styled text: {parsed_err:?}");
         };
         assert!(matches!(
             content.as_ref(),

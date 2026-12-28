@@ -96,8 +96,8 @@ t.screen("client_search opens the owner page without sending route fields as par
 	t.equal(#events, 1)
 	local fetch = assert(events[1].PluginFetch)
 	t.equal(fetch.plugin, "heiko-luau-plugins")
-	t.equal(fetch.action, {
-		act = "page", decide = false, drafts = {}, page = "notes", plugin = "heiko-memory",
+	t.equal(fetch.query, {
+		view = "page", decide = false, drafts = {}, page = "notes", plugin = "heiko-memory",
 		scope = { owner = "personal" }, params = {},
 	})
 end)

@@ -376,13 +376,6 @@ pub enum Request {
         drafts: Vec<String>,
         status: String,
     },
-    /// Asks the plugin's host half to carry out `action`, whose answer
-    /// is the picture `key` the interface keeps
-    /// ([`crate::tree::Node::Image`]).
-    Fetch {
-        key: String,
-        action: Value,
-    },
 }
 
 /// Where a [`Handle`]'s requests go: the interface, which carries out
@@ -421,12 +414,6 @@ impl Handle {
 
     pub fn request(&self, request: Request) {
         (self.sink)(self.plugin, request);
-    }
-
-    /// Asks the plugin's host half for the picture or tree `key` with
-    /// `action`; the answer goes to what the interface keeps of them.
-    pub fn fetch(&self, key: String, action: Value) {
-        self.request(Request::Fetch { key, action });
     }
 
     /// Sets `key` of the plugin's UI state to `value`, or forgets it.

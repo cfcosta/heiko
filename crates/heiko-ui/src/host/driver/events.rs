@@ -406,21 +406,14 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::PluginFetch {
-            plugin,
-            key,
-            action,
-        } => {
+        WorkspaceEvent::PluginFetch { plugin, key, query } => {
             let job_plugin = plugin.clone();
             ctx.spawn_result(
-                async move |host| host.plugin_act(&job_plugin, action).await,
+                async move |host| host.plugin_fetch(&job_plugin, query).await,
                 move |res| HostUpdate::PluginFetched {
                     plugin,
                     key,
-                    reply: match res {
-                        Ok(reply) => reply.unwrap_or_default(),
-                        Err(error) => serde_json::json!({ "error": error }),
-                    },
+                    reply: res.map(Box::new),
                 },
             );
         }

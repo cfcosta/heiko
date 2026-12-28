@@ -17,7 +17,7 @@ use super::{
     PAGE,
     embed::{LUAU_APP, PAGE_PARAM, PROJECT_PARAM, embed_as},
 };
-use crate::Act;
+use crate::Fetch;
 
 /// Package-specific fields. Routing and editor state come from the host.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -73,7 +73,7 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         }
         None => (Scope::App, app.map(|app| &app.value)),
     };
-    let fetch = json!(Act::Page {
+    let fetch = json!(Fetch::Page {
         plugin: entry.to_owned(),
         page: page.clone(),
         scope,

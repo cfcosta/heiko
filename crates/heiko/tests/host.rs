@@ -1207,7 +1207,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         if let Some(id) = note_id {
             params.insert("note".to_owned(), id.to_owned());
         }
-        let act = heiko_luau_plugins::Act::Page {
+        let query = heiko_luau_plugins::Fetch::Page {
             plugin: heiko_luau_plugins::names::MEMORY.into(),
             page: "notes".into(),
             scope: project.into(),
@@ -1215,13 +1215,13 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             decide: false,
             drafts: Default::default(),
         };
-        host.block_on(host.plugin_act(
+        host.block_on(host.plugin_fetch(
             heiko_luau_plugins::NAME,
-            serde_json::to_value(act).unwrap(),
+            serde_json::to_value(query).unwrap(),
         ))
-        .unwrap()
-        .expect("a page answers")["tree"]
-            .to_string()
+        .expect("a page answers")
+        .value()
+        .to_string()
     };
     assert_eq!(kept(&host), 0);
     assert!(
@@ -1687,6 +1687,47 @@ fn memory_saves_after_each_run_on_luna_by_default() {
 }
 
 /// Create an identity without opening a conversation or a checkout.
+#[test]
+fn a_view_fetch_cannot_create_an_agent() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = reopen(root.path(), ScriptedModel::new());
+    let (host, mut channels) = host.drive(events);
+    channels.events_tx.send(WorkspaceEvent::PluginFetch {
+        plugin: heiko_agents::NAME.into(),
+        key: "agent-card".into(),
+        query: serde_json::json!({
+            "act":"create","name":"unsolicited","purpose":"Should never run"
+        }),
+    });
+    let reply = host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let HostOut::Update(HostUpdate::PluginFetched {
+                    key,
+                    reply,
+                    ..
+                }) = channels.updates_rx.recv().await.unwrap().0
+                    && key == "agent-card"
+                {
+                    break reply;
+                }
+            }
+        })
+        .await
+        .expect("fetch reply")
+    });
+    assert_eq!(
+        host.block_on(host.catalog()).owners().count(),
+        1,
+        "{reply:?}"
+    );
+    assert!(reply.is_err());
+    register(&host, "unsolicited");
+    assert_eq!(host.block_on(host.catalog()).owners().count(), 2);
+}
+
 fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
     let created=host.block_on(host.plugin_act(heiko_agents::NAME,serde_json::json!({
         "act":"create","name":name,"purpose":"Follow the release checklist"

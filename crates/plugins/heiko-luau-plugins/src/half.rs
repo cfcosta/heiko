@@ -521,6 +521,36 @@ impl HostHalf for LuauPluginsHost {
         host.project_data(project).await
     }
 
+    async fn fetch(
+        &self,
+        host: &Self::Host,
+        query: Value,
+        cx: &ScopedHostCx,
+    ) -> anyhow::Result<heiko_ui_plugin::tree::Node> {
+        host.bind_services(&cx.services);
+        Ok(match serde_json::from_value(query)? {
+            crate::Fetch::Page {
+                plugin,
+                page,
+                scope,
+                params,
+                decide,
+                drafts,
+            } => {
+                host.page(&plugin, &page, scope, &params, decide, &drafts)
+                    .await
+            }
+            crate::Fetch::Settings {
+                plugin,
+                settings,
+                fields,
+            } => {
+                let page = host.settings_page(&plugin, settings.clone()).await;
+                crate::pane::settings_view(page.page, &settings, &fields)
+            }
+        })
+    }
+
     async fn act(
         &self,
         host: &Self::Host,
@@ -548,19 +578,6 @@ impl HostHalf for LuauPluginsHost {
             }
             Act::RevertBuiltIn { plugin } => {
                 host.revert_built_in(&plugin).await?;
-            }
-            Act::Page {
-                plugin,
-                page,
-                scope,
-                params,
-                decide,
-                drafts,
-            } => {
-                return Ok(Some(
-                    host.page(&plugin, &page, scope, &params, decide, &drafts)
-                        .await,
-                ));
             }
             Act::PageAction {
                 plugin,
@@ -601,16 +618,6 @@ impl HostHalf for LuauPluginsHost {
                 name,
                 value,
             } => host.set_secret(&plugin, &name, &value).await?,
-            Act::SettingsView {
-                plugin,
-                settings,
-                fields,
-            } => {
-                let page = host.settings_page(&plugin, settings.clone()).await;
-                let tree =
-                    crate::pane::settings_view(page.page, &settings, &fields);
-                return Ok(Some(tree));
-            }
             Act::Action {
                 plugin,
                 action,

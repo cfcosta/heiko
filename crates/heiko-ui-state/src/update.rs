@@ -267,8 +267,8 @@ pub enum HostUpdate {
         plugin: String,
         #[n(1)]
         key: String,
-        #[cbor(n(2), with = "heiko_cbor_json")]
-        reply: serde_json::Value,
+        #[n(2)]
+        reply: Result<Box<heiko_ui_plugin::tree::Node>, String>,
     },
     /// A model wrote a run's title.
     #[n(40)]
@@ -651,7 +651,7 @@ mod tests {
             9 => HostUpdate::PluginFetched {
                 plugin,
                 key: "picture".into(),
-                reply: body,
+                reply: Ok(Box::new(heiko_ui_plugin::tree::Node::text(secret))),
             },
             10 => HostUpdate::Ui(event),
             11 => {

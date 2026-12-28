@@ -369,18 +369,12 @@ impl RichDemoBridge {
         let mut changed = false;
         for event in events {
             match event {
-                WorkspaceEvent::PluginFetch {
-                    plugin,
-                    key,
-                    action,
-                } => {
-                    let reply = match self.host.act(&plugin, action) {
-                        Ok(Some(value)) => value,
-                        Ok(None) => serde_json::Value::Null,
-                        Err(error) => {
-                            serde_json::json!({ "error": error.to_string() })
-                        }
-                    };
+                WorkspaceEvent::PluginFetch { plugin, key, query } => {
+                    let reply = self
+                        .host
+                        .fetch(&plugin, query)
+                        .map(Box::new)
+                        .map_err(|e| e.to_string());
                     state.apply_host_update(
                         &HostUpdate::PluginFetched { plugin, key, reply },
                         now_nanos,

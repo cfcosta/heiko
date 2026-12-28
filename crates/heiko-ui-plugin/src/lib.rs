@@ -703,6 +703,18 @@ pub trait HostHalf: Send + Sync + 'static {
     ) {
     }
 
+    /// Draws a view. Rendering never falls back to command dispatch.
+    fn fetch(
+        &self,
+        _host: &Self::Host,
+        _query: Value,
+        _cx: &ScopedHostCx,
+    ) -> impl Future<Output = anyhow::Result<tree::Node>> + Send {
+        std::future::ready(Err(anyhow::anyhow!(
+            "This plugin has no views to fetch"
+        )))
+    }
+
     /// Carries out what the plugin's UI asked; a reply goes back to its
     /// [`UiPlugin::reply`].
     fn act(

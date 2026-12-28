@@ -1236,6 +1236,29 @@ impl Overview {
 
 pub use heiko_ui_plugin::Scope;
 
+/// The only queries that can draw a remote view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "view", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Fetch {
+    Settings {
+        plugin: String,
+        settings: Value,
+        fields: String,
+    },
+    Page {
+        plugin: String,
+        page: String,
+        scope: Scope,
+        params: ui::PageParams,
+        /// Whether a decider key is saved, as the interface sees it.
+        #[serde(default)]
+        decide: bool,
+        /// What the inputs its `drafts` names hold, by id.
+        #[serde(default)]
+        drafts: BTreeMap<String, String>,
+    },
+}
+
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
@@ -1252,36 +1275,12 @@ pub enum Act {
     /// Removes a forked override of built-in `plugin` from the plugins
     /// repository, restoring the shipped built-in (ADR 0066).
     RevertBuiltIn { plugin: String },
-    /// Draws `plugin`'s settings page (`settings.view`) of `settings`,
-    /// its inputs' ids starting with `fields`; the answer is a fetched
-    /// tree ([`pane::settings_view`]).
-    SettingsView {
-        plugin: String,
-        settings: Value,
-        fields: String,
-    },
     /// Keeps `value` as `plugin`'s secret `name`, which only its HTTP
     /// requests reach.
     SetSecret {
         plugin: String,
         name: String,
         value: String,
-    },
-    /// Draws `plugin`'s page `page` of `params`: of the project whose
-    /// id `project` is among them, or of the app without one (ADR 0050,
-    /// gap L);
-    /// the answer is a fetched tree.
-    Page {
-        plugin: String,
-        page: String,
-        scope: Scope,
-        params: ui::PageParams,
-        /// Whether a decider key is saved, as the interface sees it.
-        #[serde(default)]
-        decide: bool,
-        /// What the inputs its `drafts` names hold, by id.
-        #[serde(default)]
-        drafts: BTreeMap<String, String>,
     },
     /// A page runs outside a session. The required scope selects exactly
     /// one data store and never grants authority to act as its owner.

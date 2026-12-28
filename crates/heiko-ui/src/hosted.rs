@@ -150,15 +150,32 @@ pub async fn project_data(
 
 /// Carries out what `plugin`'s UI asked; its answer, if any, goes back
 /// to the UI.
+fn lookup<'a>(
+    hosted: &'a [Hosted],
+    plugin: &str,
+) -> anyhow::Result<&'a Hosted> {
+    hosted
+        .iter()
+        .find(|hosted| hosted.plugin.name() == plugin)
+        .ok_or_else(|| anyhow::anyhow!("No plugin {plugin} here"))
+}
+
+pub async fn fetch(
+    hosted: &[Hosted],
+    plugin: &str,
+    query: Value,
+    cx: &UnscopedHostCx,
+) -> anyhow::Result<heiko_ui_plugin::tree::Node> {
+    let hosted = lookup(hosted, plugin)?;
+    hosted.plugin.fetch(&hosted.state, query, cx).await
+}
+
 pub async fn act(
     hosted: &[Hosted],
     plugin: &str,
     action: Value,
     cx: &UnscopedHostCx,
 ) -> anyhow::Result<Option<Value>> {
-    let hosted = hosted
-        .iter()
-        .find(|hosted| hosted.plugin.name() == plugin)
-        .ok_or_else(|| anyhow::anyhow!("No plugin {plugin} here"))?;
+    let hosted = lookup(hosted, plugin)?;
     hosted.plugin.act(&hosted.state, action, cx).await
 }

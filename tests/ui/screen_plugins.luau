@@ -322,14 +322,14 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	t.equal(#events, 1)
 	local fetch = events[1].PluginFetch
 	t.equal(fetch.plugin, "heiko-luau-plugins")
-	t.equal(fetch.action.act, "page")
-	t.equal(fetch.action.plugin, "heiko-memory")
-	t.equal(fetch.action.scope, { owner = "personal" })
-	t.equal(fetch.action.params.project, nil)
+	t.equal(fetch.query.view, "page")
+	t.equal(fetch.query.plugin, "heiko-memory")
+	t.equal(fetch.query.scope, { owner = "personal" })
+	t.equal(fetch.query.params.project, nil)
 	t.equal(app:take_events(), events)
 	app:host_update({ PluginFetched = {
 		plugin = fetch.plugin, key = fetch.key,
-		reply = { tree = { piece = "text", text = "Fetched memory content loaded" } },
+		reply = { Ok = { tree = "plan", root = { piece = "text", text = "Fetched memory content loaded" } } },
 	} })
 	app:assert_text("Fetched memory content loaded")
 	app:assert_layout_clean()
@@ -337,8 +337,8 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 
 	app:open("memory-you")
 	local global = app:take_events()[1].PluginFetch
-	t.equal(global.action.scope, "app")
-	t.equal(global.action.params, fetch.action.params)
+	t.equal(global.query.scope, "app")
+	t.equal(global.query.params, fetch.query.params)
 	t.equal(global.key ~= fetch.key, true, "the page cache is scoped to the owner")
 end)
 

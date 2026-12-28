@@ -352,6 +352,14 @@ impl Host {
 
     /// Carries out what `plugin`'s UI asked; its answer, if any, goes
     /// back to the UI.
+    pub async fn plugin_fetch(
+        &self,
+        plugin: &str,
+        query: Value,
+    ) -> anyhow::Result<heiko_ui_plugin::tree::Node> {
+        hosted::fetch(&self.hosted, plugin, query, &self.host_cx()).await
+    }
+
     pub async fn plugin_act(
         &self,
         plugin: &str,

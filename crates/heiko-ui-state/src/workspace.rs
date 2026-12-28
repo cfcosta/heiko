@@ -323,7 +323,7 @@ define_workspace_events! {
         14 => PluginFetch {
             0 => plugin: String,
             1 => key: String,
-            2 [with = "heiko_cbor_json"] => action: serde_json::Value,
+            2 [with = "heiko_cbor_json"] => query: serde_json::Value,
         },
         15 => PluginSettings {
             0 => plugin: String,

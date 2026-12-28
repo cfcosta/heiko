@@ -941,7 +941,7 @@ return heiko.plugin({
             false,
             &Default::default(),
         ));
-        assert_eq!(page["tree"]["root"]["text"], format, "{page}");
+        assert_eq!(page.value()["root"]["text"], format, "{page:?}");
     }
     save(agent.into(), "revised");
     assert_eq!(

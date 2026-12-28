@@ -702,17 +702,11 @@ impl Node {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// Decodes a serialized [`Node`] or lowers a raw JSON piece into a [`Node`].
-    pub fn read(value: &Value) -> Self {
-        if value.get("tree").is_some()
-            && let Ok(node) = serde_json::from_value::<Self>(value.clone())
-        {
-            return node;
-        }
+    /// Lowers a raw widget without interpreting it as a host plan.
+    pub fn piece(value: &Value) -> Self {
         Self::lower(value, &LowerOptions::default())
     }
 
-    /// Lowers a raw JSON piece (as emitted by Luau `heiko.ui`) with options.
     pub fn lower(value: &Value, opts: &LowerOptions<'_>) -> Self {
         let mut lowerer = PieceLowerer::new(opts);
         let root = lowerer.lower(value, 0);
