@@ -21,7 +21,13 @@ use anyhow::Context;
 use heiko_ui_plugin::{Waking, agents::AgentId, host::RequestId};
 use serde::{Deserialize, Serialize};
 
-use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
+use crate::{
+    Last,
+    Notice,
+    ScheduleCadence,
+    Scheduled,
+    event::{Batch, Event},
+};
 
 /// One agent's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -334,26 +340,14 @@ impl Store {
     }
 }
 
-/// A turn has at least one event. Keeping the first event separate also
-/// makes an empty delivery unrepresentable on disk.
+/// Keep a retry tied to the same delivery even if the chat or timezone changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Offer {
     pub request: RequestId,
     pub run: String,
     pub offset: i32,
-    first: Event,
-    rest: Vec<Event>,
-}
-
-impl Offer {
-    fn events(&self) -> impl Iterator<Item = &Event> {
-        std::iter::once(&self.first).chain(&self.rest)
-    }
-
-    pub fn into_events(self) -> Vec<Event> {
-        std::iter::once(self.first).chain(self.rest).collect()
-    }
+    pub batch: Batch,
 }
 
 pub(crate) enum Ready {
@@ -369,7 +363,7 @@ impl Kept {
         if self
             .waiting
             .iter()
-            .chain(self.offered.iter().flat_map(|o| o.events()))
+            .chain(self.offered.iter().flat_map(|o| o.batch.events()))
             .any(duplicate)
         {
             return;
@@ -380,7 +374,10 @@ impl Kept {
 
     pub(crate) fn queued(&self) -> usize {
         self.waiting.len()
-            + self.offered.as_ref().map_or(0, |o| 1 + o.rest.len())
+            + self
+                .offered
+                .as_ref()
+                .map_or(0, |o| o.batch.events().count())
     }
 
     pub(crate) fn ready(&self, now: i64, window: u64) -> Option<Ready> {
@@ -403,13 +400,11 @@ impl Kept {
         if self.paused() {
             return None;
         }
-        let mut events = std::mem::take(&mut self.waiting).into_iter();
         let offer = Box::new(Offer {
             request: RequestId::fresh(),
             run,
             offset,
-            first: events.next()?,
-            rest: events.collect(),
+            batch: Batch::gather(std::mem::take(&mut self.waiting))?,
         });
         self.offered = Some(offer.clone());
         Some(offer)
@@ -418,28 +413,21 @@ impl Kept {
     /// A single tick consumes the offer. Arrivals and pauses can race
     /// with that tick, but neither may replace the offer.
     pub(crate) fn finish_delivery(&mut self, outcome: Waking, now: i64) {
+        let Some(offer) = self.offered.take() else {
+            return;
+        };
         match outcome {
             Waking::Started => {
-                let Some(offer) = self.offered.take() else {
-                    return;
-                };
                 self.last = Some(Last {
                     at: now,
-                    line: crate::event::Batch {
-                        events: offer.into_events(),
-                    }
-                    .heard(),
-                });
+                    line: offer.batch.heard(),
+                })
             }
-            Waking::Gone => {
-                let Some(offer) = self.offered.take() else {
-                    return;
-                };
-                let mut returned = offer.into_events();
-                returned.append(&mut self.waiting);
-                self.waiting = returned;
+            Waking::Gone => offer.batch.return_to(&mut self.waiting),
+            Waking::Busy => {
+                self.offered = Some(offer);
+                return;
             }
-            Waking::Busy => return,
         }
         self.record(Delivery::Open);
     }

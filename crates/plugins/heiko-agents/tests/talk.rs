@@ -468,7 +468,7 @@ fn the_longest_chain_survives_mixed_batches(tc: hegel::TestCase) {
         data: json!({"hops":100}),
     });
     let owner = heiko_agents::AgentId::allocate();
-    let actor = Batch { events }.actor(owner);
+    let actor = Batch::gather(events).unwrap().actor(owner);
     let next = messages.into_iter().max().unwrap_or_default() + 1;
     assert_eq!(actor.forward().ok(), Hop::try_from(next).ok());
 }

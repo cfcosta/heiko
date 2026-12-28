@@ -51,7 +51,7 @@ use crate::{
     poll::{self, Polled},
     registry::{Read, Registry},
     roster::Roster,
-    state::{Delivery, Kept, Ready, Store},
+    state::{Delivery, Kept, Offer, Ready, Store},
 };
 
 pub(crate) mod scheduled;
@@ -587,16 +587,11 @@ impl Agents {
     /// large for it kept as an artifact `chat`, the chat it talks in, may
     /// read, and named in its place ([`crate::artifacts`]). One that
     /// cannot be kept stays, and the message cuts it.
-    async fn keep_large(
-        &self,
-        agent: AgentId,
-        chat: &str,
-        mut events: Vec<Event>,
-    ) -> Vec<Event> {
+    async fn keep_large(&self, agent: AgentId, chat: &str, batch: &mut Batch) {
         let chat = chat.to_owned();
         let dir = heiko_agent::tool::RunId(chat.as_str().into())
             .artifact_dir(&self.0.data);
-        for event in &mut events {
+        for event in batch.events_mut() {
             if !crate::artifacts::too_large(&event.data) {
                 continue;
             }
@@ -617,7 +612,6 @@ impl Agents {
                 }
             }
         }
-        events
     }
 
     /// The UI and a timer can ask to open the agent at the same time.
@@ -716,11 +710,13 @@ impl Agents {
                 offer
             }
         };
-        let request = offer.request;
-        let run = offer.run.clone();
-        let offset = offer.offset;
-        let events = self.keep_large(agent, &run, offer.into_events()).await;
-        let batch = Batch { events };
+        let Offer {
+            request,
+            run,
+            offset,
+            mut batch,
+        } = *offer;
+        self.keep_large(agent, &run, &mut batch).await;
         if self.0.store.read(agent, Kept::paused).await? {
             return Ok(false);
         }

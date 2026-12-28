@@ -47,9 +47,7 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             .min_value(-14 * 3600)
             .max_value(14 * 3600),
     );
-    let batch = Batch {
-        events: events.clone(),
-    };
+    let batch = Batch::gather(events.clone()).unwrap();
     let message = Message::parse(&batch.message(offset))
         .expect("an event message reads back");
     assert_eq!(message.events.len(), events.len());
@@ -81,34 +79,37 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
 }
 
 #[test]
+fn an_empty_delivery_cannot_be_built_or_restored() {
+    assert!(Batch::gather(Vec::new()).is_none());
+    assert!(serde_json::from_value::<Batch>(json!({"rest":[]})).is_err());
+}
+
+#[test]
 fn an_event_message_reads_as_the_decision_shows() {
-    let batch = Batch {
-        events: vec![
-            Event {
-                trigger: "evening".into(),
-                kind: Kind::Schedule,
-                id: "evening:64800".into(),
-                at: 64_800,
-                data: json!({ "due": 64_800 }),
-            },
-            Event {
-                trigger: "triage".into(),
-                kind: Kind::Command,
-                id: "cmd:1".into(),
-                at: 64_830,
-                data: json!({ "args": "412" }),
-            },
-        ],
-    };
+    let batch = Batch::gather(vec![
+        Event {
+            trigger: "evening".into(),
+            kind: Kind::Schedule,
+            id: "evening:64800".into(),
+            at: 64_800,
+            data: json!({ "due": 64_800 }),
+        },
+        Event {
+            trigger: "triage".into(),
+            kind: Kind::Command,
+            id: "cmd:1".into(),
+            at: 64_830,
+            data: json!({ "args": "412" }),
+        },
+    ])
+    .unwrap();
     assert_eq!(
         batch.message(3600),
         "[events · 2 · 19:00:00–19:00:30]\n\
          - evening · schedule · evening:64800 · 19:00:00\n  {\"due\":64800}\n\
          - triage · command · cmd:1 · 19:00:30\n  {\"args\":\"412\"}"
     );
-    let one = Batch {
-        events: batch.events[..1].to_vec(),
-    };
+    let one = Batch::gather(batch.events().take(1).cloned().collect()).unwrap();
     assert!(one.message(0).starts_with("[events · 1 · 18:00:00]\n"));
 }
 
@@ -151,15 +152,14 @@ fn data_past_the_inline_limit_is_cut_at_a_character_and_says_its_size(
     }
     let json = format!("\"{text}\"");
     assert_eq!(json.len(), json_bytes);
-    let batch = Batch {
-        events: vec![Event {
-            trigger: "feed".into(),
-            kind: Kind::Poll,
-            id: "feed:1".into(),
-            at: 0,
-            data: json!(text),
-        }],
-    };
+    let batch = Batch::gather(vec![Event {
+        trigger: "feed".into(),
+        kind: Kind::Poll,
+        id: "feed:1".into(),
+        at: 0,
+        data: json!(text),
+    }])
+    .unwrap();
     let message = Message::parse(&batch.message(0)).unwrap();
     let expected = if json_bytes <= INLINE_DATA {
         tc.event("whole");

@@ -74,18 +74,44 @@ pub struct Event {
 
 /// The events one turn hears, in the order they came.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Batch {
-    pub events: Vec<Event>,
+    first: Event,
+    rest: Vec<Event>,
 }
 
 impl Batch {
+    pub fn gather(events: Vec<Event>) -> Option<Self> {
+        let mut events = events.into_iter();
+        Some(Self {
+            first: events.next()?,
+            rest: events.collect(),
+        })
+    }
+
+    pub fn events(&self) -> impl Iterator<Item = &Event> {
+        std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn events_mut(&mut self) -> impl Iterator<Item = &mut Event> {
+        std::iter::once(&mut self.first).chain(&mut self.rest)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn return_to(self, waiting: &mut Vec<Event>) {
+        *waiting = std::iter::once(self.first)
+            .chain(self.rest)
+            .chain(std::mem::take(waiting))
+            .collect();
+    }
+
     /// Every message contributes its depth even when a timer fires in
     /// the same window. Artifact references and clipped text cannot
     /// change which peer messages the agent heard.
     pub fn actor(&self, id: AgentId) -> Actor {
         let via = self
-            .events
-            .iter()
+            .events()
             .filter_map(|event| match event.kind {
                 Kind::Message(hop) => Some(hop),
                 _ => None,
@@ -96,17 +122,12 @@ impl Batch {
 
     #[cfg(feature = "host")]
     pub(crate) fn heard(&self) -> String {
-        let mut names: Vec<_> = self
-            .events
-            .iter()
-            .map(|event| event.trigger.as_str())
-            .collect();
+        let mut names: Vec<_> =
+            self.events().map(|event| event.trigger.as_str()).collect();
         names.dedup();
-        match self.events.as_slice() {
-            [event] => format!("heard {}", event.trigger),
-            events => {
-                format!("heard {} events: {}", events.len(), names.join(", "))
-            }
+        match self.rest.len() {
+            0 => format!("heard {}", self.first.trigger),
+            n => format!("heard {} events: {}", 1 + n, names.join(", ")),
         }
     }
 
@@ -114,17 +135,20 @@ impl Batch {
     /// from UTC: the host's local time.
     pub fn message(&self, utc_offset: i32) -> String {
         let at = |seconds: i64| clock(seconds, utc_offset);
-        let from = self.events.iter().map(|event| event.at).min();
-        let to = self.events.iter().map(|event| event.at).max();
-        let span = match (from, to) {
-            (Some(from), Some(to)) if at(from) != at(to) => {
-                format!("{}–{}", at(from), at(to))
-            }
-            (Some(from), _) => at(from),
-            _ => String::new(),
+        let (first, last) = self
+            .rest
+            .iter()
+            .fold((self.first.at, self.first.at), |(min, max), event| {
+                (min.min(event.at), max.max(event.at))
+            });
+        let (from, to) = (at(first), at(last));
+        let span = if from == to {
+            from
+        } else {
+            format!("{from}–{to}")
         };
-        let mut text = format!("[events · {} · {span}]", self.events.len());
-        for event in &self.events {
+        let mut text = format!("[events · {} · {span}]", 1 + self.rest.len());
+        for event in self.events() {
             text.push_str(&format!(
                 "\n- {} · {} · {} · {}\n  {}",
                 field(&event.trigger),
