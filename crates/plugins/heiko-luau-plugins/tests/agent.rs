@@ -183,8 +183,11 @@ return heiko.plugin { before_tool = function(call, model, env) error("no luck") 
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "d" })))
         .turn(|t| t.text("done"));
     let store = memory_store();
-    let plugins =
-        LuauPlugins::new(vec![active("broken", broken)], &run_of("m"), None);
+    let plugins = LuauPlugins::new(
+        vec![active("broken", broken)],
+        &run_of("m"),
+        Default::default(),
+    );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(outcome.text, "done");
@@ -222,8 +225,11 @@ return heiko.plugin {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "d" })))
         .turn(|t| t.text("done"));
     let store = memory_store();
-    let plugins =
-        LuauPlugins::new(vec![active("broken", broken)], &run_of("m"), None);
+    let plugins = LuauPlugins::new(
+        vec![active("broken", broken)],
+        &run_of("m"),
+        Default::default(),
+    );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     let stored = records(&store, &outcome.run);
@@ -258,8 +264,11 @@ return heiko.plugin { tools = {
         .turn(|t| t.tool_call("take", take("d")))
         .turn(|t| t.text("done"));
     let store = memory_store();
-    let plugins =
-        LuauPlugins::new(vec![active("picky", picky)], &run_of("m"), None);
+    let plugins = LuauPlugins::new(
+        vec![active("picky", picky)],
+        &run_of("m"),
+        Default::default(),
+    );
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(outcome.text, "done");
@@ -458,7 +467,7 @@ fn a_plugin_that_becomes_active_mid_run_works_at_once() {
     let plugins = block_on_io(LuauPlugins::live(
         std::sync::Arc::new(versions.clone()),
         &run_of("m"),
-        None,
+        Default::default(),
     ));
     let agent = Agent::new(llm.clone())
         .tool(Swap {
@@ -495,7 +504,7 @@ fn a_new_version_takes_over_with_its_state() {
     let plugins = block_on_io(LuauPlugins::live(
         std::sync::Arc::new(versions.clone()),
         &run_of("m"),
-        None,
+        Default::default(),
     ));
     let agent = Agent::new(llm)
         .tool(Swap {
@@ -702,14 +711,14 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
         .tool(Click {
             registry: registry.clone(),
         })
-        .plugin(
-            LuauPlugins::new(
-                block_on_io(registry.active()),
-                &run_of("m"),
-                None,
-            )
-            .with_dispatch(registry_dispatch(&registry, None)),
-        );
+        .plugin(LuauPlugins::new(
+            block_on_io(registry.active()),
+            &run_of("m"),
+            heiko_luau_plugins::agent::Bindings {
+                dispatch: Some(registry_dispatch(&registry, None)),
+                ..Default::default()
+            },
+        ));
     let (_, events) = run_with_events(&agent, "mark, click, mark", &store);
     let marks: Vec<String> = results(&events)
         .into_iter()
@@ -788,7 +797,10 @@ fn a_run_hook_calls_the_model_and_decide_it_uses() {
         // The first plugin that picks an effort is the last asked.
         vec![active("plain", PLAIN), active("thinker", THINKER)],
         &run_of("m"),
-        Some(std::sync::Arc::new(decide.clone())),
+        heiko_luau_plugins::agent::Bindings {
+            decide: Some(std::sync::Arc::new(decide.clone())),
+            ..Default::default()
+        },
     );
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let outcome = block_on_io(agent.run("think", &store)).unwrap();
@@ -882,7 +894,7 @@ fn a_run_hook_reads_the_conversation_it_uses() {
     let plugins = LuauPlugins::new(
         vec![active("blind", BLIND), active("reader", READER)],
         &run_of("m"),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("look around", &store)).unwrap();
@@ -1145,9 +1157,14 @@ fn a_stopped_run_still_ends_for_its_plugins() {
     let store = memory_store();
     let stores =
         std::sync::Arc::new(heiko_luau_plugins::store::Stores::memory());
-    let plugins =
-        LuauPlugins::new(vec![active("on-end", ON_END)], &run_of("m"), None)
-            .with_stores(stores.clone());
+    let plugins = LuauPlugins::new(
+        vec![active("on-end", ON_END)],
+        &run_of("m"),
+        heiko_luau_plugins::agent::Bindings {
+            stores: Some(stores.clone()),
+            ..Default::default()
+        },
+    );
     let agent = Agent::new(llm).plugin(plugins);
     block_on_io(async {
         let run = agent.start("go", &store);
@@ -1204,7 +1221,7 @@ fn each_plugin_continues_as_often_as_it_declares() {
     let plugins = LuauPlugins::new(
         vec![active("insists", INSISTS), active("nags", NAGS)],
         &run_of("m"),
-        None,
+        Default::default(),
     );
     // As heiko's host runs it: the plugins keep their own counts.
     let agent = Agent::new(llm.clone())
@@ -1586,7 +1603,10 @@ fn a_hook_under_way_when_its_run_stopped_goes_on_when_it_resumes() {
         LuauPlugins::new(
             vec![active("noter", NOTER)],
             &run_of("m"),
-            Some(std::sync::Arc::new(decide.clone())),
+            heiko_luau_plugins::agent::Bindings {
+                decide: Some(std::sync::Arc::new(decide.clone())),
+                ..Default::default()
+            },
         )
     };
     let agent = Agent::new(llm.clone()).plugin(plugins());
@@ -1683,7 +1703,10 @@ fn a_run_keeps_a_journal_only_while_a_hook_awaits() {
     let plugins = LuauPlugins::new(
         vec![active("checker", CHECKER), active("still", STILL)],
         &run_of("m"),
-        Some(std::sync::Arc::new(decide)),
+        heiko_luau_plugins::agent::Bindings {
+            decide: Some(std::sync::Arc::new(decide)),
+            ..Default::default()
+        },
     );
     let agent = Agent::new(llm).plugin(plugins);
     let outcome = block_on_io(agent.run("check", &store)).unwrap();
@@ -1742,7 +1765,10 @@ return heiko.plugin { uses = { decide = true },
     let plugins = LuauPlugins::new(
         vec![active("local", local_only), active("mixed", mixed)],
         &run_of("m"),
-        Some(std::sync::Arc::new(decide)),
+        heiko_luau_plugins::agent::Bindings {
+            decide: Some(std::sync::Arc::new(decide)),
+            ..Default::default()
+        },
     );
     let agent = Agent::new(llm).plugin(plugins);
     let outcome = block_on_io(agent.run("check", &store)).unwrap();
@@ -1802,7 +1828,7 @@ return heiko.plugin {
     let plugins = LuauPlugins::new(
         vec![active("empty", empty_view), active("stable", stable_view)],
         &run_of("m"),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
@@ -1847,8 +1873,11 @@ return heiko.plugin { uses = { tools = { "exec_command" } },
         .turn(|t| t.tool_call("run_it", json!({ "cmd": "ls" })))
         .turn(|t| t.text("done"));
     let store = memory_store();
-    let plugins =
-        LuauPlugins::new(vec![active("relay", relay)], &run_of("m"), None);
+    let plugins = LuauPlugins::new(
+        vec![active("relay", relay)],
+        &run_of("m"),
+        Default::default(),
+    );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(async {
         tokio::time::timeout(
@@ -1951,7 +1980,7 @@ return heiko.plugin {
             active("unused", unused),
         ],
         &run_of(&model_id),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm.clone())
         .model(&model_id)
@@ -2038,7 +2067,7 @@ return heiko.plugin {
     let plugins = LuauPlugins::new(
         vec![active("pruner", &pruner), active("broken", broken)],
         &run_of(&model_id),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm.clone())
         .model(&model_id)
@@ -2211,7 +2240,8 @@ return heiko.plugin {{
             .turn(|t| t.text("ok"))
     };
     let store = memory_store();
-    let plugins = LuauPlugins::new(plugins_vec, &run_of(&model_id), None);
+    let plugins =
+        LuauPlugins::new(plugins_vec, &run_of(&model_id), Default::default());
     let agent = Agent::new(llm.clone())
         .model(&model_id)
         .tool(ExecCommand)
@@ -2353,7 +2383,7 @@ return heiko.plugin {
     let plugins = LuauPlugins::new(
         vec![active("rewriter", rewriter), active("observer", observer)],
         &run_of("m"),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm.clone())
         .tool(StrictTypedTool { seen: seen.clone() })

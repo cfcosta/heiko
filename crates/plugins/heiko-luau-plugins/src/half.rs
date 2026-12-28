@@ -174,53 +174,30 @@ impl HostHalf for LuauPluginsHost {
             settings: settings.clone(),
             agent: run.owner.actor().is_some(),
         };
+        let mut folders = host.folders(checkout);
+        folders.workspace = workspace;
+        folders.skills = run
+            .services
+            .get::<heiko_ui_plugin::SkillsDir>()
+            .map(|dir| dir.0.clone());
+        if let Some(home) = run.services.get::<heiko_ui_plugin::HomeDir>() {
+            folders.home = Some(home.0.clone());
+        }
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),
             run,
-            decide,
+            crate::agent::Bindings {
+                decide,
+                folders,
+                stores: Some(host.stores()),
+                searches: Some(host.searches()),
+                dispatch: Some(crate::agent::Dispatch {
+                    registry: host.clone(),
+                    chats: host.chats(),
+                }),
+            },
         )
         .await;
-        // Their HTTP requests name secrets kept for each in heiko's
-        // configuration directory.
-        let luau = luau
-            .with_stores(host.stores())
-            .with_searches(host.searches())
-            .with_issue_link(
-                run.services.get::<heiko_ui_plugin::IssueLink>().cloned(),
-            );
-        // What their tools read, relative to the run's workspace, and
-        // the blobs they keep (`uses.files`).
-        let luau = luau
-            .with_files(workspace, host.blobs())
-            .with_skills(
-                run.services
-                    .get::<heiko_ui_plugin::SkillsDir>()
-                    .map(|dir| dir.0.clone()),
-            )
-            .with_home(
-                run.services
-                    .get::<heiko_ui_plugin::HomeDir>()
-                    .map(|dir| dir.0.clone())
-                    .or_else(|| host.home()),
-            );
-        // What their tools ask the person, carried out once allowed.
-        let luau = luau.with_dispatch(crate::agent::Dispatch {
-            registry: host.clone(),
-            chats: host.chats(),
-        });
-        let luau = match run.services.get::<heiko_ui_plugin::ConfigDir>() {
-            Some(config) => luau.with_config(config.0.clone()),
-            None => luau,
-        };
-        // What they write of the run's home repository is in heiko's
-        // directory for it (`uses.files`' `repository`, ADR 0050, gap L),
-        // and `data` comes from the host (`ScopedHostCx::dir`).
-        let luau = luau
-            .with_folders(
-                checkout.map(|repo| repo.dir.clone()),
-                host.data_dir(),
-            )
-            .with_files_changed(host.files_changed());
         // `turn_end` is told the commit the turn left.
         if let Some(hooks) = run.services.get::<heiko_ui_plugin::TurnHooks>() {
             let heard = luau.clone();

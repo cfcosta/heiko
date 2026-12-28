@@ -207,12 +207,16 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     std::fs::write(&theirs, "theirs").unwrap();
     let probe = block_on_io(registry.plugin("probe")).unwrap();
     let files = registry
-        .files_for(&probe.loaded.declaration, Some(&unknown.to_string()))
+        .files_for(&probe.loaded.declaration, Some(unknown))
         .unwrap();
     let own = registry
         .files_for(
             &probe.loaded.declaration,
-            Some("agent-0199b283-f06a-722b-8c75-476700ee1001"),
+            Some(
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+            ),
         )
         .unwrap();
     let path = json!({ "path": theirs.display().to_string() });
@@ -638,11 +642,18 @@ fn a_run_sees_its_owner_and_optional_checkout() {
             checkout: Some(checkout.clone()),
             ..heiko_ui_plugin::RunCtx::new(owner, "m")
         },
-        None,
-    )
-    .with_stores(stores.clone())
-    .with_files(None, home.path().join("blobs"))
-    .with_folders(Some(checkout.dir.clone()), None);
+        heiko_luau_plugins::agent::Bindings {
+            stores: Some(stores.clone()),
+            folders: heiko_luau_plugins::files::Folders {
+                workspace: None,
+                blobs_root: Some(home.path().join("blobs")),
+                repository: Some(checkout.dir.clone()),
+                data: None,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("where", json!({})))
         .turn(|t| t.text("done"));

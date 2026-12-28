@@ -332,22 +332,27 @@ impl Looped {
         let plugins = LuauPlugins::new(
             active,
             &self.run,
-            self.decide.as_ref().map(|decide| {
-                Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>
-            }),
-        )
-        .with_stores(self.stores.clone())
-        .with_searches(self.searches.clone())
-        .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))
-        .with_skills(
-            self.spec
-                .skills
-                .is_object()
-                .then(|| self.dir.join("skills")),
-        )
-        .with_folders(
-            Some(self.dir.join("repository")),
-            Some(self.dir.join("data")),
+            crate::agent::Bindings {
+                decide: self.decide.as_ref().map(|decide| {
+                    Arc::new(decide.fake.clone())
+                        as Arc<dyn heiko_decide::Decider>
+                }),
+                stores: Some(self.stores.clone()),
+                searches: Some(self.searches.clone()),
+                folders: crate::files::Folders {
+                    workspace: Some(self.dir.join("work")),
+                    blobs_root: Some(self.dir.join("blobs")),
+                    skills: self
+                        .spec
+                        .skills
+                        .is_object()
+                        .then(|| self.dir.join("skills")),
+                    repository: Some(self.dir.join("repository")),
+                    data: Some(self.dir.join("data")),
+                    ..Default::default()
+                },
+                dispatch: None,
+            },
         );
         // The turns' commits, told before the plugins hear a turn end, as
         // the run's workspace tells them.

@@ -73,21 +73,10 @@ impl Inner {
         &self,
         active: &Active,
     ) -> Option<Arc<crate::files::Files>> {
-        if active.loaded.declaration.uses.files.is_empty() {
-            return None;
-        }
         crate::files::Files::for_declaration(
             &active.loaded.declaration,
-            crate::files::FilesContext {
-                workspace: self.workspace.clone(),
-                blobs_root: self.blobs.as_deref(),
-                project: Some(&self.chat.owner.id().to_string()),
-                skills: self.skills.clone(),
-                home: self.home.clone(),
-                data: self.data.clone(),
-                repository: self.repository.clone(),
-                changed: self.files_changed.clone(),
-            },
+            &self.bindings.folders,
+            Some(self.chat.owner.id()),
         )
         .map(Arc::new)
     }
@@ -146,18 +135,18 @@ impl Inner {
         RunReach {
             plugin_name: declaration.name.clone(),
             plugin: ctx.clone(),
-            decide: self.decide.clone(),
+            decide: self.bindings.decide.clone(),
             named: declaration.uses.model.clone(),
             run_model: self.chat.model.clone(),
             transcript,
             conversation: conversation.filter(|_| declaration.uses.infer),
-            dispatch: self.dispatch.clone(),
+            dispatch: self.bindings.dispatch.clone(),
             place: self.chat.place(),
         }
     }
 
     fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {
-        let mut info = self.chat.info(run, self.decide.is_some());
+        let mut info = self.chat.info(run, self.bindings.decide.is_some());
         info["turn"] = json!(turn);
         info["live"] = json!(true);
         let name = &active.loaded.declaration.name;
@@ -189,7 +178,7 @@ impl Inner {
             return None;
         }
         let project = self.chat.owner.id().to_string();
-        let stores = self.stores.as_ref()?;
+        let stores = self.bindings.stores.as_ref()?;
         match stores.of(&declaration.name, &project).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
@@ -208,7 +197,7 @@ impl Inner {
         if !declaration.uses.store {
             return None;
         }
-        let stores = self.stores.as_ref()?;
+        let stores = self.bindings.stores.as_ref()?;
         match stores.of(&declaration.name, crate::store::APP).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
@@ -225,7 +214,7 @@ impl Inner {
             return None;
         }
         let project = self.chat.owner.id().to_string();
-        let searches = self.searches.as_ref()?;
+        let searches = self.bindings.searches.as_ref()?;
         match searches.of(&declaration.name, &project) {
             Ok(index) => Some(crate::runtime::SearchRef(index)),
             Err(error) => {
@@ -247,7 +236,7 @@ impl Inner {
         if !declaration.uses.search {
             return None;
         }
-        let searches = self.searches.as_ref()?;
+        let searches = self.bindings.searches.as_ref()?;
         match searches.of(&declaration.name, crate::store::APP) {
             Ok(index) => Some(crate::runtime::SearchRef(index)),
             Err(error) => {
@@ -328,6 +317,7 @@ impl Inner {
             }
         };
         let models = self
+            .bindings
             .dispatch
             .as_ref()
             .map_or_else(crate::runtime::plan_models, |dispatch| {
@@ -391,7 +381,7 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
-        let slot = match &self.dispatch {
+        let slot = match &self.bindings.dispatch {
             Some(dispatch) => {
                 Some(dispatch.registry.slot(&ctx.run, &name).await)
             }
@@ -588,12 +578,14 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Mailbox {
         if active.loaded.declaration.hooks.view {
-            let run_base = self.chat.info(&ctx.run, self.decide.is_some());
+            let run_base =
+                self.chat.info(&ctx.run, self.bindings.decide.is_some());
             let project = self.chat.label();
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
             let registry = self
+                .bindings
                 .dispatch
                 .as_ref()
                 .map(|dispatch| dispatch.registry.clone());

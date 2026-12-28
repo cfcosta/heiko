@@ -1472,12 +1472,14 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
             f.agents.identity("greet").unwrap().into(),
             "test",
         ),
-        None,
-    )
-    .with_dispatch(Dispatch {
-        registry,
-        chats: None,
-    });
+        heiko_luau_plugins::agent::Bindings {
+            dispatch: Some(Dispatch {
+                registry,
+                chats: None,
+            }),
+            ..Default::default()
+        },
+    );
     let tool_name = name.to_owned();
     let model = ScriptedModel::new()
         .turn(move |t| t.tool_call(&tool_name, args))

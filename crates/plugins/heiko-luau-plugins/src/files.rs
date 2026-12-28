@@ -57,10 +57,10 @@ pub struct Files {
 
 /// Shared host inputs for constructing a plugin's [`Files`] capability from
 /// its declaration.
-pub(crate) struct FilesContext<'a> {
+#[derive(Default)]
+pub struct Folders {
     pub workspace: Option<PathBuf>,
-    pub blobs_root: Option<&'a Path>,
-    pub project: Option<&'a str>,
+    pub blobs_root: Option<PathBuf>,
     pub skills: Option<PathBuf>,
     pub home: Option<PathBuf>,
     pub data: Option<PathBuf>,
@@ -73,27 +73,35 @@ impl Files {
     /// repository, blob, and folder paths, or `None` if `uses.files` is empty.
     pub(crate) fn for_declaration(
         declaration: &crate::Declaration,
-        ctx: FilesContext<'_>,
+        folders: &Folders,
+        owner: Option<heiko_ui_plugin::OwnerId>,
     ) -> Option<Self> {
         if declaration.uses.files.is_empty() {
             return None;
         }
-        let blobs = ctx
-            .blobs_root
-            .zip(ctx.project)
-            .map(|(root, project)| blobs_dir(root, &declaration.name, project));
-        let mut files =
-            Self::new(&declaration.uses.files, ctx.workspace, blobs)
-                .writing(&declaration.uses.writes)
-                .with_package(crate::runtime::package_dir(&declaration.name))
-                .with_skills(ctx.skills)
-                .with_home(ctx.home)
-                .with_repository(ctx.repository);
-        if let Some(data) = ctx.data {
-            files = files.with_data(data);
+        let blobs =
+            folders
+                .blobs_root
+                .as_deref()
+                .zip(owner)
+                .map(|(root, owner)| {
+                    blobs_dir(root, &declaration.name, &owner.to_string())
+                });
+        let mut files = Self::new(
+            &declaration.uses.files,
+            folders.workspace.clone(),
+            blobs,
+        )
+        .writing(&declaration.uses.writes)
+        .with_package(crate::runtime::package_dir(&declaration.name))
+        .with_skills(folders.skills.clone())
+        .with_home(folders.home.clone())
+        .with_repository(folders.repository.clone());
+        if let Some(data) = &folders.data {
+            files = files.with_data(data.clone());
         }
-        if let Some(changed) = ctx.changed {
-            files = files.with_changed(changed);
+        if let Some(changed) = &folders.changed {
+            files = files.with_changed(changed.clone());
         }
         Some(files)
     }

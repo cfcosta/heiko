@@ -91,34 +91,11 @@ struct Inner {
     active: Arc<Mutex<Arc<Vec<Active>>>>,
     chat: crate::place::Chat,
     issue_link: Option<heiko_ui_plugin::IssueLink>,
-    decide: Option<Arc<dyn Decider>>,
-    /// heiko's configuration directory, where each plugin's secrets are.
     config: Option<std::path::PathBuf>,
-    /// Each plugin's store in each project (`uses.store`).
-    stores: Option<Arc<crate::store::Stores>>,
-    /// Each plugin's full-text search index in each project (`uses.search`).
-    searches: Option<Arc<crate::search::SearchIndexes>>,
-    /// The run's workspace, which `ctx.files` reads relative paths in,
-    /// and where each plugin's blobs are kept (`uses.files`).
-    workspace: Option<std::path::PathBuf>,
-    blobs: Option<std::path::PathBuf>,
-    /// The person's skills folder, as the host has it (`uses.files`'
-    /// `skills`).
-    skills: Option<std::path::PathBuf>,
-    /// Override for the person's home folder (`~/` paths in `uses.files`).
-    home: Option<std::path::PathBuf>,
-    /// heiko's directory for the run's home repository, and heiko's data folder
-    /// when it is not the app's (`uses.files`' `repository` and `data`,
-    /// ADR 0050, gap L).
-    repository: Option<std::path::PathBuf>,
-    data: Option<std::path::PathBuf>,
-    /// Notified when a run's plugin mutates files under `uses.writes`.
-    files_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    bindings: Bindings,
     /// The commit the turn ending left, as the run's workspace told it,
     /// for `turn_end` (ADR 0050, gap L).
     commit: Mutex<Option<heiko_ui_plugin::TurnCommit>>,
-    /// What carries out what a tool asked once the person allows it.
-    dispatch: Option<Dispatch>,
     /// The state of each run going on, by run.
     runs: Mutex<HashMap<RunId, Arc<Mutex<RunState>>>>,
 }
@@ -180,103 +157,25 @@ pub struct Dispatch {
     pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
 }
 
+/// Capabilities supplied once, before a session can be cloned or used.
+/// A standalone plugin may have just a decider or an isolated store.
+#[derive(Default)]
+pub struct Bindings {
+    pub decide: Option<Arc<dyn Decider>>,
+    pub stores: Option<Arc<crate::store::Stores>>,
+    pub searches: Option<Arc<crate::search::SearchIndexes>>,
+    pub folders: crate::files::Folders,
+    pub dispatch: Option<Dispatch>,
+}
+
 impl LuauPlugins {
     /// Bind a fixed set of plugins to one host session.
     pub fn new(
         active: Vec<Active>,
         run: &heiko_ui_plugin::RunCtx,
-        decide: Option<Arc<dyn Decider>>,
+        bindings: Bindings,
     ) -> Self {
-        Self::bind(Arc::new(Fixed(active.clone())), active, run, decide)
-    }
-
-    pub(crate) fn with_issue_link(
-        mut self,
-        link: Option<heiko_ui_plugin::IssueLink>,
-    ) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("configured before sharing")
-            .issue_link = link;
-        self
-    }
-
-    /// The plugins, each with its store in the run's project.
-    pub fn with_stores(mut self, stores: Arc<crate::store::Stores>) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the stores are given before the plugins are shared")
-            .stores = Some(stores);
-        self
-    }
-
-    /// The plugins, each with its full-text search index in the run's project.
-    pub fn with_searches(
-        mut self,
-        searches: Arc<crate::search::SearchIndexes>,
-    ) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect(
-                "the search indexes are given before the plugins are shared",
-            )
-            .searches = Some(searches);
-        self
-    }
-
-    /// The plugins, `ctx.files` reading relative paths in the run's
-    /// `workspace` and keeping blobs under `blobs`.
-    pub fn with_files(
-        mut self,
-        workspace: Option<std::path::PathBuf>,
-        blobs: std::path::PathBuf,
-    ) -> Self {
-        let inner = Arc::get_mut(&mut self.0)
-            .expect("the files are given before the plugins are shared");
-        inner.workspace = workspace;
-        inner.blobs = Some(blobs);
-        self
-    }
-
-    /// The person's skills folder, as the host has it, for the plugins
-    /// whose `uses.files` names `skills`.
-    pub fn with_skills(mut self, dir: Option<std::path::PathBuf>) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the skills folder is given before the plugins are shared")
-            .skills = dir;
-        self
-    }
-
-    /// Override for the person's home folder (`~/` paths in `uses.files`).
-    pub fn with_home(mut self, dir: Option<std::path::PathBuf>) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the home folder is given before the plugins are shared")
-            .home = dir;
-        self
-    }
-
-    /// The plugins, `uses.files`' `repository` being heiko's directory for
-    /// the run's home repository, `repository`, and its `data` heiko's data
-    /// folder at `data` when given, else the app's (ADR 0050, gap L).
-    pub fn with_folders(
-        mut self,
-        repository: Option<std::path::PathBuf>,
-        data: Option<std::path::PathBuf>,
-    ) -> Self {
-        let inner = Arc::get_mut(&mut self.0)
-            .expect("the folders are given before the plugins are shared");
-        inner.repository = repository;
-        inner.data = data;
-        self
-    }
-
-    /// Calls `changed` when any plugin in this run mutates files under
-    /// `uses.writes`.
-    pub fn with_files_changed(
-        mut self,
-        changed: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("files_changed is given before the plugins are shared")
-            .files_changed = Some(changed);
-        self
+        Self::bind(Arc::new(Fixed(active.clone())), active, run, bindings)
     }
 
     /// Hears the commit the turn ending left, which `turn_end` is given
@@ -286,59 +185,37 @@ impl LuauPlugins {
         *self.0.commit.lock().expect("not poisoned") = Some(commit.clone());
     }
 
-    /// The plugins, their tools asking the person through `dispatch`
-    /// (`heiko.allow`).
-    pub fn with_dispatch(mut self, dispatch: Dispatch) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the dispatch is given before the plugins are shared")
-            .dispatch = Some(dispatch);
-        self
-    }
-
-    /// The plugins, their HTTP requests naming secrets kept in heiko's
-    /// configuration directory `config`.
-    pub fn with_config(mut self, config: std::path::PathBuf) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the directory is given before the plugins are shared")
-            .config = Some(config);
-        self
-    }
-
     /// The plugins `versions` has active, as they change: taken now, and
     /// again before each model request.
     pub async fn live(
         versions: Arc<dyn Versions>,
         run: &heiko_ui_plugin::RunCtx,
-        decide: Option<Arc<dyn Decider>>,
+        bindings: Bindings,
     ) -> Self {
         let active = versions.now().await;
-        Self::bind(versions, active, run, decide)
+        Self::bind(versions, active, run, bindings)
     }
 
     fn bind(
         versions: Arc<dyn Versions>,
         active: Vec<Active>,
         run: &heiko_ui_plugin::RunCtx,
-        decide: Option<Arc<dyn Decider>>,
+        bindings: Bindings,
     ) -> Self {
         Self(Arc::new(Inner {
             active: Arc::new(Mutex::new(Arc::new(active))),
             versions,
             chat: run.into(),
-            issue_link: None,
-            decide,
-            config: None,
-            stores: None,
-            searches: None,
-            workspace: None,
-            blobs: None,
-            skills: None,
-            home: None,
-            repository: None,
-            data: None,
-            files_changed: None,
+            issue_link: run
+                .services
+                .get::<heiko_ui_plugin::IssueLink>()
+                .cloned(),
+            config: run
+                .services
+                .get::<heiko_ui_plugin::ConfigDir>()
+                .map(|dir| dir.0.clone()),
+            bindings,
             commit: Default::default(),
-            dispatch: None,
             runs: Mutex::default(),
         }))
     }

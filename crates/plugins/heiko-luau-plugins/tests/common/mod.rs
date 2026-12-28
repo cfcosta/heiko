@@ -134,7 +134,11 @@ pub fn memory_store() -> Store {
 
 /// Bind one plugin to a personal session.
 pub fn main_plugin(name: &str, source: &str) -> LuauPlugins {
-    LuauPlugins::new(vec![active_plugin(name, source)], &run_of("m"), None)
+    LuauPlugins::new(
+        vec![active_plugin(name, source)],
+        &run_of("m"),
+        Default::default(),
+    )
 }
 
 /// Run `agent` on `prompt` against `store`, collecting all `RunEvent`s alongside the `Outcome`.

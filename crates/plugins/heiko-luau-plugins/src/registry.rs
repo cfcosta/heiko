@@ -358,10 +358,6 @@ impl Registry {
         self.configure(|s| s.data = Some(data))
     }
 
-    pub(crate) fn data_dir(&self) -> Option<PathBuf> {
-        self.0.data.clone()
-    }
-
     pub fn knows_project(&self, project: &heiko_ui_plugin::ProjectCtx) {
         self.0
             .projects
@@ -394,37 +390,32 @@ impl Registry {
         )
     }
 
-    /// A page or a job has no checkout, even if it names a store.
+    /// Resolve roots from the grant, never from a workspace's display label.
+    pub(crate) fn folders(
+        &self,
+        checkout: Option<&heiko_ui_plugin::RepoCtx>,
+    ) -> crate::files::Folders {
+        crate::files::Folders {
+            workspace: None,
+            blobs_root: Some(self.0.blobs.clone()),
+            skills: self.0.skills.clone(),
+            home: self.0.home.clone(),
+            data: self.0.data.clone(),
+            repository: checkout.map(|repo| repo.dir.clone()),
+            changed: Some(self.files_changed()),
+        }
+    }
+
+    /// A page or job has no checkout, even if it names a store.
     pub fn files_for(
         &self,
         declaration: &crate::Declaration,
-        project: Option<&str>,
+        owner: Option<OwnerId>,
     ) -> Option<crate::files::Files> {
-        self.files_at(declaration, project, None)
-    }
-
-    fn files_at(
-        &self,
-        declaration: &crate::Declaration,
-        project: Option<&str>,
-        checkout: Option<&heiko_ui_plugin::RepoCtx>,
-    ) -> Option<crate::files::Files> {
-        if declaration.uses.files.is_empty() {
-            return None;
-        }
-        let repository = checkout.map(|repo| repo.dir.clone());
         crate::files::Files::for_declaration(
             declaration,
-            crate::files::FilesContext {
-                workspace: None,
-                blobs_root: Some(&self.0.blobs),
-                project,
-                skills: self.0.skills.clone(),
-                home: self.0.home.clone(),
-                data: self.0.data.clone(),
-                repository,
-                changed: Some(self.files_changed()),
-            },
+            &self.folders(None),
+            owner,
         )
     }
 
@@ -440,34 +431,6 @@ impl Registry {
                 shared.state.write().expect("not poisoned").app = None;
             }
         })
-    }
-
-    /// `reach`, with `ctx.files` too when `declaration`'s `uses.files`
-    /// names folders, in the project with the id `project` when the hook
-    /// is in one.
-    pub fn with_files(
-        &self,
-        declaration: &crate::Declaration,
-        project: Option<&str>,
-        reach: Arc<dyn crate::runtime::Reach>,
-    ) -> Arc<dyn crate::runtime::Reach> {
-        self.with_files_at(declaration, project, None, reach)
-    }
-
-    fn with_files_at(
-        &self,
-        declaration: &crate::Declaration,
-        project: Option<&str>,
-        checkout: Option<&heiko_ui_plugin::RepoCtx>,
-        reach: Arc<dyn crate::runtime::Reach>,
-    ) -> Arc<dyn crate::runtime::Reach> {
-        match self.files_at(declaration, project, checkout) {
-            Some(files) => Arc::new(crate::runtime::WithFiles {
-                reach,
-                files: Arc::new(files),
-            }),
-            None => reach,
-        }
     }
 
     /// The host's chats, when it has them.
@@ -725,12 +688,17 @@ impl Registry {
             forms,
             interface,
         );
-        self.with_files_at(
+        match crate::files::Files::for_declaration(
             &active.loaded.declaration,
-            project.map(String::from).as_deref(),
-            checkout,
-            base,
-        )
+            &self.folders(checkout),
+            project,
+        ) {
+            Some(files) => Arc::new(crate::runtime::WithFiles {
+                reach: base,
+                files: Arc::new(files),
+            }),
+            None => base,
+        }
     }
 
     /// The registry, calling hooks asked from outside the host's runtime

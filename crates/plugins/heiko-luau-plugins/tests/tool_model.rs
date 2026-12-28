@@ -220,7 +220,7 @@ fn holds(turns: &[Vec<Call>]) {
     let plugins = LuauPlugins::new(
         vec![active("alpha", &plugin("a")), active("beta", &plugin("b"))],
         &super::common::run_of("m"),
-        None,
+        Default::default(),
     );
     let agent = Agent::new(llm.clone()).tool(Echo).plugin(plugins);
     let outcome = block_on_io(async {

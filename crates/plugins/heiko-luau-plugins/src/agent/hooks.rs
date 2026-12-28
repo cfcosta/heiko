@@ -400,7 +400,7 @@ impl Plugin for LuauPlugins {
                 + heiko_agent::output::estimate_tokens(
                     plan.instructions.as_deref().unwrap_or_default(),
                 );
-            let efforts = self.0.dispatch.as_ref().map_or_else(
+            let efforts = self.0.bindings.dispatch.as_ref().map_or_else(
                 || heiko_ai::model::efforts(plan.model()),
                 |dispatch| dispatch.registry.efforts_for(plan.model()),
             );

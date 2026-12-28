@@ -190,10 +190,15 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
         .turn(|t| t.tool_call("hand_off", json!({ "issue": "td-1" })))
         .turn(|t| t.text("asked"));
     let store = memory_store();
-    let plugins =
-        LuauPlugins::new(block_on_io(registry.active()), &run_of("m"), None)
-            .with_stores(registry.stores())
-            .with_dispatch(registry_dispatch(&registry, Some(chats.clone())));
+    let plugins = LuauPlugins::new(
+        block_on_io(registry.active()),
+        &run_of("m"),
+        heiko_luau_plugins::agent::Bindings {
+            stores: Some(registry.stores()),
+            dispatch: Some(registry_dispatch(&registry, Some(chats.clone()))),
+            ..Default::default()
+        },
+    );
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let allows = registry.allows();
     let (result, step, run, answered) = block_on_io(async {
