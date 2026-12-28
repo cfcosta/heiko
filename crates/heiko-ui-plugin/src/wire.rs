@@ -142,12 +142,6 @@ pub enum View {
         #[n(3)]
         run: Option<RunId>,
     },
-    /// The commands every plugin lists where the composer is.
-    #[n(4)]
-    Commands {
-        #[n(0)]
-        project: Option<String>,
-    },
     /// The title of `plugin`'s page `page`, with its parameters.
     #[n(5)]
     Title {
@@ -168,7 +162,7 @@ impl View {
             | Self::Settings { plugin, .. }
             | Self::Popover { plugin, .. }
             | Self::Title { plugin, .. } => Some(plugin),
-            Self::Point { .. } | Self::Commands { .. } => None,
+            Self::Point { .. } => None,
         }
     }
 }
@@ -398,12 +392,6 @@ pub enum Built {
     Tree {
         #[n(0)]
         tree: crate::tree::Node,
-    },
-    /// Each plugin's commands where the composer is, by plugin.
-    #[n(3)]
-    Commands {
-        #[n(0)]
-        commands: Vec<(String, crate::registry::CommandInfo)>,
     },
     /// A page's title.
     #[n(4)]

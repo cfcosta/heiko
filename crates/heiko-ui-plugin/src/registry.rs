@@ -56,40 +56,6 @@ pub struct PageInfo {
     pub name: &'static str,
 }
 
-/// What the composer lists commands from: the plugin's data and, when
-/// the composer is in a project, that project's id and the plugin's
-/// data for it.
-#[derive(Debug, Clone, Copy)]
-pub struct CommandsAt<'a> {
-    pub data: &'a PluginValue,
-    pub project: Option<(&'a str, &'a PluginValue)>,
-}
-
-/// A slash command, by name.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct CommandInfo {
-    #[n(0)]
-    pub name: String,
-    #[n(1)]
-    pub hint: String,
-    #[n(2)]
-    pub args: String,
-    #[n(3)]
-    pub icon: heiko_ui_data::assets::Icon,
-    /// Whether it has a popover while it is written.
-    #[n(4)]
-    pub popover: bool,
-}
-
 /// A host half's state, made once per host by [`ErasedPlugin::host`].
 pub type HostState = Box<dyn Any + Send + Sync>;
 
@@ -202,17 +168,9 @@ pub trait ErasedPlugin: Send + Sync {
     fn page_title(&self, page: &str, env: Env<'_>) -> Option<String>;
     /// The page's tree, and whether the interface frames it.
     fn draw_page(&self, page: &str, env: Env<'_>) -> Option<(Node, bool)>;
-    /// Its commands: the manifest's, then those it lists from `at`.
-    fn commands(&self, at: CommandsAt<'_>) -> Vec<CommandInfo>;
-    /// Runs the command `name` in the project `project`; false when the
-    /// plugin has none.
-    fn run_command(
-        &self,
-        name: &str,
-        args: &str,
-        project: Option<&str>,
-        env: Env<'_>,
-    ) -> bool;
+    /// Static commands take precedence over dynamic names in the composer.
+    fn commands(&self, data: &PluginValue) -> Vec<crate::ListedCommand>;
+    fn run_command(&self, name: &str, args: &str, env: Env<'_>) -> bool;
     /// The popover of command `name` while it is written.
     fn command_popover(
         &self,
@@ -630,42 +588,27 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Some(self.with_view(env, |view| page.draw(view)))
     }
 
-    fn commands(&self, at: CommandsAt<'_>) -> Vec<CommandInfo> {
-        let own = self.manifest.commands.iter().map(|command| CommandInfo {
-            name: command.name.to_owned(),
-            hint: command.hint.to_owned(),
-            args: command.args.to_owned(),
-            icon: command.icon,
-            popover: command.has_popover(),
-        });
-        let listed = self.manifest.listed.as_ref().map(|listed| {
-            let project =
-                at.project.map(|(_, value)| value.get::<P::ProjectData>());
-            (listed.list)(at.data.get::<P::Data>(), project)
-        });
-        let mut commands: Vec<CommandInfo> = own.collect();
-        for command in listed.into_iter().flatten() {
-            if commands.iter().any(|known| known.name == command.name) {
-                continue;
-            }
-            commands.push(CommandInfo {
-                name: command.name,
-                hint: command.hint,
-                args: command.args,
-                icon: command.icon,
-                popover: command.popover,
-            });
-        }
-        commands
+    fn commands(&self, data: &PluginValue) -> Vec<crate::ListedCommand> {
+        let own =
+            self.manifest
+                .commands
+                .iter()
+                .map(|command| crate::ListedCommand {
+                    name: command.name.to_owned(),
+                    hint: command.hint.to_owned(),
+                    args: command.args.to_owned(),
+                    icon: command.icon,
+                    popover: command.has_popover(),
+                });
+        let listed = self
+            .manifest
+            .listed
+            .iter()
+            .flat_map(|listed| (listed.list)(data.get::<P::Data>()));
+        own.chain(listed).collect()
     }
 
-    fn run_command(
-        &self,
-        name: &str,
-        args: &str,
-        project: Option<&str>,
-        env: Env<'_>,
-    ) -> bool {
+    fn run_command(&self, name: &str, args: &str, env: Env<'_>) -> bool {
         if let Some(command) =
             self.manifest.commands.iter().find(|c| c.name == name)
         {
@@ -675,7 +618,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         let Some(listed) = &self.manifest.listed else {
             return false;
         };
-        self.with_view(env, |view| (listed.run)(name, args, project, view));
+        self.with_view(env, |view| (listed.run)(name, args, view));
         true
     }
 

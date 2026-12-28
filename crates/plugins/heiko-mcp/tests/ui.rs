@@ -812,24 +812,14 @@ fn prompts_are_commands_that_fill_the_composer() {
     let plugin = registry.get(NAME).unwrap();
     let global = heiko_ui_plugin::PluginValue::typed(servers());
     let empty = heiko_ui_plugin::PluginValue::typed(Servers::default());
-    let commands = plugin.commands(heiko_ui_plugin::CommandsAt {
-        data: &global,
-        project: None,
-    });
+    let commands = plugin.commands(&global);
     let prompt = commands
         .iter()
         .find(|command| command.name == "mcp__git__commit_message")
         .expect("the prompt's command");
     assert_eq!(prompt.args, "changes=… [style=…]");
     assert_eq!(prompt.hint, "Writes a commit message.");
-    assert!(
-        plugin
-            .commands(heiko_ui_plugin::CommandsAt {
-                data: &empty,
-                project: None,
-            })
-            .is_empty()
-    );
+    assert!(plugin.commands(&empty).is_empty());
 
     let (ui, asked) = window_ui();
     let handle = {
@@ -840,18 +830,8 @@ fn prompts_are_commands_that_fill_the_composer() {
         )
     };
     with_view_handle(handle, |view| {
-        ui::run_prompt(
-            "mcp__git__commit_message",
-            "style=short",
-            Some("r"),
-            view,
-        );
-        ui::run_prompt(
-            "mcp__git__commit_message",
-            "changes=\"a fix\"",
-            Some("r"),
-            view,
-        );
+        ui::run_prompt("mcp__git__commit_message", "style=short", view);
+        ui::run_prompt("mcp__git__commit_message", "changes=\"a fix\"", view);
     });
     let asked_now: Vec<Request> = asked.borrow_mut().drain(..).collect();
     assert!(matches!(

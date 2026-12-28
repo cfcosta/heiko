@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_plugin::{CommandsAt, PluginValue};
+use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::plugins::registry;
 
 use super::{RuneShellState, SLASH_COMMANDS};
@@ -52,8 +52,6 @@ impl RuneShellState {
             choices.iter().map(|item| item.name.clone()).collect();
         self.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let owner =
-                catalog.projects.iter().find(|entry| entry.id == ws.project);
             for plugin in registry().plugins() {
                 let id = plugin.name();
                 if plugin_scope_denied(self, ws, id)
@@ -68,11 +66,7 @@ impl RuneShellState {
                 // Each plugin decodes its own data type into a cached value.
                 let empty = PluginValue::default();
                 let data = catalog.plugin_data.get(id).unwrap_or(&empty);
-                let key = ws.project.to_string();
-                let project = owner.and_then(|owner| {
-                    Some((key.as_str(), owner.plugins.get(id)?))
-                });
-                for info in plugin.commands(CommandsAt { data, project }) {
+                for info in plugin.commands(data) {
                     let name =
                         format!("/{}", info.name.trim_start_matches('/'));
                     if name == "/" || !seen.insert(name.clone()) {
@@ -170,19 +164,17 @@ impl RuneShellState {
         let Some(registered) = registry().get(plugin) else {
             return false;
         };
-        let (project, run) = self.with_workspace(|ws| {
-            let run = ws
-                .composer_target_run()
+        let run = self.with_workspace(|ws| {
+            ws.composer_target_run()
                 .and_then(|id| ws.synced.runs.iter().find(|r| r.id == id))
-                .cloned();
-            (ws.project, run)
+                .cloned()
         });
         let (handled, requests) = plugins::with_plugin(
             self,
             registered.as_ref(),
             run.as_ref(),
             &BTreeMap::new(),
-            |p, env| p.run_command(name, args, Some(&project.to_string()), env),
+            |p, env| p.run_command(name, args, env),
         );
         if handled {
             self.clear_composer_draft_in_workspace();

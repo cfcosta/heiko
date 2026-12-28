@@ -124,17 +124,10 @@ impl<P: UiPlugin> Page<P> {
 }
 
 type Run<P> = Box<dyn for<'a> Fn(&str, &mut ViewCx<'a, P>) + Send + Sync>;
-type List<P> = Box<
-    dyn Fn(
-            &<P as UiPlugin>::Data,
-            Option<&<P as UiPlugin>::ProjectData>,
-        ) -> Vec<ListedCommand>
-        + Send
-        + Sync,
->;
-type RunListed<P> = Box<
-    dyn for<'a> Fn(&str, &str, Option<&str>, &mut ViewCx<'a, P>) + Send + Sync,
->;
+type List<P> =
+    Box<dyn Fn(&<P as UiPlugin>::Data) -> Vec<ListedCommand> + Send + Sync>;
+type RunListed<P> =
+    Box<dyn for<'a> Fn(&str, &str, &mut ViewCx<'a, P>) + Send + Sync>;
 type ListedPopover<P> = Box<
     dyn for<'a> Fn(&str, &str, &mut ViewCx<'a, P>) -> Option<Node>
         + Send
@@ -454,21 +447,12 @@ impl<P: UiPlugin> Manifest<P> {
         self
     }
 
-    /// Commands that come and go with what the plugin knows. `list` gives
-    /// them from its data and, when the composer is in a project, its
-    /// data for that project; `run` runs one, given its name, what
-    /// follows it, trimmed, and that project's id. A command of the
-    /// manifest's own wins over a listed one of the same name.
+    /// Dynamic commands from the plugin's data. The composer resolves
+    /// static names first and runs the chosen name with its arguments.
     pub fn listed_commands(
         mut self,
-        list: impl Fn(&P::Data, Option<&P::ProjectData>) -> Vec<ListedCommand>
-        + Send
-        + Sync
-        + 'static,
-        run: impl for<'a> Fn(&str, &str, Option<&str>, &mut ViewCx<'a, P>)
-        + Send
-        + Sync
-        + 'static,
+        list: impl Fn(&P::Data) -> Vec<ListedCommand> + Send + Sync + 'static,
+        run: impl for<'a> Fn(&str, &str, &mut ViewCx<'a, P>) + Send + Sync + 'static,
     ) -> Self {
         self.listed = Some(Listed {
             list: Box::new(list),

@@ -348,23 +348,17 @@ impl UiPlugin for McpUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .listed_commands(commands, run_prompt)
+            .listed_commands(Servers::commands, run_prompt)
             .client_surface(client_surface::McpEditorSurface)
             .client_surface(client_surface::McpContributionsSurface)
     }
 }
-/// Expose commands from Heiko's configured servers.
-pub fn commands(data: &Servers, _: Option<&()>) -> Vec<ListedCommand> {
-    data.commands()
-}
-
 /// `/mcp__<server>__<prompt> key=value ...`: checks the arguments here,
 /// then asks the host for the prompt, whose messages fill the composer.
 /// A mistake says what is wrong and leaves the command to fix.
 pub fn run_prompt(
     command: &str,
     arguments: &str,
-    _owner: Option<&str>,
     view: &mut ViewCx<'_, McpUi>,
 ) {
     let servers = view.data;

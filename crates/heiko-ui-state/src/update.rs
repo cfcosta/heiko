@@ -616,7 +616,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 23;
+    const KINDS: u8 = 22;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -792,7 +792,7 @@ mod tests {
                     .insert(plugin, value());
                 HostUpdate::catalog(catalog)
             }
-            21 => {
+            _ => {
                 let mut catalog = Catalog::default();
                 let mut project = crate::catalog::Project::new(
                     heiko_ui_plugin::OwnerId::Personal,
@@ -802,26 +802,6 @@ mod tests {
                 catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
-            _ => HostUpdate::Views {
-                answers: vec![(
-                    ViewKey {
-                        view: View::Commands { project: None },
-                        layout: Layout::default(),
-                    },
-                    Built::Commands {
-                        commands: vec![(
-                            plugin,
-                            heiko_ui_plugin::registry::CommandInfo {
-                                name: secret.into(),
-                                hint: secret.into(),
-                                args: String::new(),
-                                icon: heiko_ui_data::assets::Icon::Plug,
-                                popover: false,
-                            },
-                        )],
-                    },
-                )],
-            },
         }
     }
 

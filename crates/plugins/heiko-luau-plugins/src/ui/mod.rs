@@ -349,7 +349,7 @@ impl UiPlugin for LuauPluginsUi {
                 .args("<what it should do>")
                 .icon(Icon::Plug),
             )
-            .listed_commands(|overview, _| commands(overview), run_command)
+            .listed_commands(commands, run_command)
             .listed_popover(command_popover)
             .status(State::status)
             // What each plugin's `view` draws at the run's places.

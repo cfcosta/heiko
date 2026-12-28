@@ -141,7 +141,7 @@ impl UiPlugin for AgentsUi {
                 .args("<what it should do>")
                 .icon(Icon::Agent),
             )
-            .listed_commands(|overview, _| commands(overview), fire)
+            .listed_commands(commands, fire)
             .contribute(points::STATUS, |at: &AtRun, view| {
                 let agent = agent_of_run(&at.run, view)?;
                 Some(PluginStatus {
@@ -332,12 +332,7 @@ pub fn commands(overview: &Overview) -> Vec<ListedCommand> {
 
 /// `/command args`: the event goes to the agent whose command it is,
 /// and nothing starts where it was typed.
-fn fire(
-    command: &str,
-    args: &str,
-    _repo: Option<&str>,
-    view: &mut ViewCx<'_, AgentsUi>,
-) {
+fn fire(command: &str, args: &str, view: &mut ViewCx<'_, AgentsUi>) {
     let Some(agent) = view
         .data
         .agents

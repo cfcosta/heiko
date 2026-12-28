@@ -137,9 +137,6 @@ pub(crate) fn strip_built_in_place(key: &ViewKey, built: &mut Built) {
     if let Built::Outs { outs } = built {
         outs.retain(|out| kept(&out.plugin));
     }
-    if let Built::Commands { commands } = built {
-        commands.retain(|(plugin, _)| kept(plugin));
-    }
 }
 
 /// Strips computer-only plugin contributions from one `(key, built)` pair,

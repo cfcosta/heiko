@@ -175,7 +175,6 @@ pub(super) fn drafts(
 pub(super) fn run_command(
     command: &str,
     args: &str,
-    _project: Option<&str>,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) {
     let Some((plugin, drafts)) = command_of(view.data, command)
