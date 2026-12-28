@@ -6,7 +6,7 @@
 //! happens; with one, the person is asked, once per repository, then
 //! `direnv export json` loads it in the background. A command waits in
 //! [`Launcher::launch`] until the workspace settles, then starts through
-//! `direnv exec` when it loaded ([`crate::launch::launch_for`]).
+//! `direnv exec` when it loaded.
 //!
 //! Each change of a workspace reaches the runs working in it as a
 //! [`Record`], stored with the run and pushed to the interface at once
@@ -19,7 +19,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -40,7 +40,7 @@ use crate::{
     ProjectData,
     Record,
     Settings,
-    launch::{Direnv, Status, launch_for},
+    launch::{Direnv, Status},
 };
 
 /// The file direnv loads.
@@ -60,48 +60,94 @@ struct Inner {
     /// None when direnv is not installed: the plugin is off.
     direnv: Option<Direnv>,
     cx: ScopedHostCx,
-    /// What the person decided, by repository.
-    allowed: Mutex<BTreeMap<String, bool>>,
-    /// Only the change checkout prefix for each repository can be allowed.
-    roots: Mutex<BTreeMap<String, PathBuf>>,
+    /// Serialize settings changes and writes to the shared direnv.toml.
+    grants: tokio::sync::Mutex<Grants>,
     workspaces: Mutex<HashMap<PathBuf, Workspace>>,
     /// Records to store with runs, in order, on a thread of their own.
     records: tokio::sync::mpsc::UnboundedSender<(RunId, Record)>,
 }
 
-/// A workspace heiko looked at.
-struct Workspace {
-    repo: String,
-    status: watch::Sender<Status>,
-    /// The runs working in it, which hear of its changes.
-    runs: Vec<RunId>,
-    /// Taken anew ([`next_generation`]) by each load and each change of
-    /// where it stands: a load whose number is not the latest has
-    /// nothing to say. Numbers are never reused, so a load of a
-    /// workspace forgotten and looked at again is never taken for the
-    /// new one's.
-    generation: u64,
-    /// A load was asked for while one ran: it runs again once that one
-    /// ends, as the files may have changed.
-    again: bool,
+struct Grants {
+    allowed: BTreeMap<String, bool>,
+    roots: BTreeMap<String, PathBuf>,
 }
 
-/// A generation no workspace of this process had.
-fn next_generation() -> u64 {
-    static GENERATIONS: AtomicU64 = AtomicU64::new(0);
-    GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1
+struct Workspace {
+    repo: String,
+    phase: watch::Sender<Phase>,
+    runs: Vec<RunId>,
+}
+
+enum Phase {
+    Absent,
+    Asking(String),
+    Off,
+    Loading {
+        job: Job,
+        since: u64,
+        again: AtomicBool,
+    },
+    Finished(Outcome),
+}
+
+enum Outcome {
+    Ready,
+    Denied,
+    Failed { status: String, output: String },
+}
+
+/// Forgetting the workspace or revoking its grant drops its only job.
+struct Job(tokio::task::JoinHandle<()>);
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl Phase {
+    fn status(&self) -> Status {
+        match self {
+            Self::Absent => Status::Absent,
+            Self::Off => Status::Off,
+            Self::Asking(_) => Status::Asking,
+            Self::Loading { .. } => Status::Loading,
+            Self::Finished(Outcome::Ready) => Status::Ready,
+            Self::Finished(Outcome::Denied) => Status::Denied,
+            Self::Finished(Outcome::Failed { status, output }) => {
+                Status::Failed {
+                    status: status.clone(),
+                    output: output.clone(),
+                }
+            }
+        }
+    }
+
+    fn record(&self, repo: &str) -> Option<Record> {
+        Some(match self {
+            Self::Absent => return None,
+            Self::Asking(envrc) => Record::Asked {
+                repo: repo.to_owned(),
+                envrc: envrc.clone(),
+            },
+            Self::Loading { since, .. } => Record::Loading { since: *since },
+            Self::Off => Record::Off,
+            Self::Finished(Outcome::Ready) => Record::Loaded,
+            Self::Finished(Outcome::Denied) => Record::Denied,
+            Self::Finished(Outcome::Failed { status, output }) => {
+                Record::Failed {
+                    status: status.clone(),
+                    output: output.clone(),
+                }
+            }
+        })
+    }
 }
 
 /// Trailing-slash directory prefix for `direnv.toml`'s `[whitelist] prefix`
 /// so allowing `<workspace>/app/` never matches a sibling
 /// `<workspace>/app-admin/.envrc` in `direnv`'s string-prefix check.
 fn dir_prefix(path: &Path) -> PathBuf {
-    let text = path.display().to_string();
-    if text.ends_with('/') {
-        PathBuf::from(text)
-    } else {
-        PathBuf::from(format!("{text}/"))
-    }
+    path.join("")
 }
 
 impl PluginHost for Host {
@@ -118,11 +164,13 @@ impl Host {
     /// Drops cached direnv state for a closed workspace directory so
     /// `workspaces` does not grow without bound.
     pub fn forget_workspace(&self, dir: &Path) {
-        self.0
-            .workspaces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(dir);
+        if let Some(workspace) =
+            self.0.workspaces.lock().expect("not poisoned").remove(dir)
+        {
+            // Receivers may outlive the sender. Drop the job now and wake
+            // waiting commands without giving them a stale prefix.
+            workspace.phase.send_replace(Phase::Absent);
+        }
     }
 
     /// A host running `direnv` (none: the plugin is off), for tests and
@@ -147,20 +195,21 @@ impl Host {
         let inner = Inner {
             direnv,
             cx: cx.clone(),
-            allowed: Mutex::new(settings.repos),
-            roots: Mutex::new(
-                cx.repos
+            grants: tokio::sync::Mutex::new(Grants {
+                allowed: settings.repos,
+                roots: cx
+                    .repos
                     .iter()
                     .map(|repo| {
                         (repo.name.clone(), dir_prefix(&repo.workspaces))
                     })
                     .collect(),
-            ),
+            }),
             workspaces: Mutex::default(),
             records,
         };
         let host = Self(Arc::new(inner));
-        host.0.write_config().await;
+        host.0.write_config(&*host.0.grants.lock().await).await;
         host
     }
 
@@ -182,9 +231,10 @@ impl Host {
 
     /// What commands in `repo` start through; none without direnv.
     pub async fn launcher(&self, repo: &RepoCtx) -> Option<Arc<dyn Launcher>> {
-        self.0.direnv.as_ref()?;
+        let direnv = self.0.direnv.clone()?;
         self.0.know(repo).await;
         Some(Arc::new(RepoEnvironment {
+            direnv,
             host: self.clone(),
             repo: repo.name.clone(),
         }))
@@ -227,146 +277,126 @@ impl Host {
             .expect("not poisoned")
             .get(dir)
             .map_or(Status::Unknown, |workspace| {
-                workspace.status.borrow().clone()
+                workspace.phase.borrow().status()
             })
     }
 
-    /// The person decided whether `repo`'s `.envrc` loads: kept, heiko's
-    /// configuration written again, and its workspaces load or stop.
+    /// The saved setting controls every checkout of this repository.
     pub async fn decide(&self, repo: &str, load: bool) -> anyhow::Result<()> {
-        let repos = {
-            let mut allowed = self.0.allowed.lock().expect("not poisoned");
-            allowed.insert(repo.to_owned(), load);
-            allowed.clone()
-        };
+        let mut grants = self.0.grants.lock().await;
+        anyhow::ensure!(
+            grants.roots.contains_key(repo),
+            "unknown repository {repo}"
+        );
+        let mut repos = grants.allowed.clone();
+        repos.insert(repo.to_owned(), load);
         self.0.cx.save_settings(&Settings { repos }).await?;
-        self.0.write_config().await;
-        let dirs: Vec<(PathBuf, bool)> = self
-            .0
-            .workspaces
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|(_, workspace)| workspace.repo == repo)
-            .map(|(dir, workspace)| {
-                (dir.clone(), *workspace.status.borrow() == Status::Absent)
-            })
-            .collect();
+        grants.allowed.insert(repo.to_owned(), load);
+
+        let dirs = {
+            let mut workspaces =
+                self.0.workspaces.lock().expect("not poisoned");
+            workspaces
+                .iter_mut()
+                .filter(|(_, workspace)| workspace.repo == repo)
+                .map(|(dir, workspace)| {
+                    let absent =
+                        matches!(*workspace.phase.borrow(), Phase::Absent);
+                    if !load && !absent {
+                        self.0.set(workspace, Phase::Off);
+                    }
+                    (dir.clone(), absent)
+                })
+                .collect::<Vec<_>>()
+        };
+        self.0.write_config(&grants).await;
+        let Some(direnv) = &self.0.direnv else {
+            return Ok(());
+        };
         for (dir, absent) in dirs {
-            // One that had no `.envrc` when first looked at may have one
-            // now.
-            if absent
-                && !tokio::fs::metadata(dir.join(ENVRC))
-                    .await
-                    .is_ok_and(|meta| meta.is_file())
-            {
+            // A new .envrc may have appeared since the initial inspection.
+            if absent && !has_envrc(&dir).await {
                 continue;
             }
-            if load {
-                self.0.load(&self.0, &dir);
-            } else {
-                self.0.set(&dir, Status::Off);
+            let mut workspaces =
+                self.0.workspaces.lock().expect("not poisoned");
+            if let Some(workspace) = workspaces.get_mut(&dir) {
+                if load {
+                    self.0.start(workspace, direnv, &dir);
+                } else if absent {
+                    self.0.set(workspace, Phase::Off);
+                }
             }
         }
         Ok(())
     }
 
-    /// Loads the environment of the workspace `run` works in again.
+    /// Retry a previously authorized load. An answer is a separate action.
     pub fn reload(&self, run: &str) -> anyhow::Result<()> {
-        let dir = self
-            .0
-            .workspaces
-            .lock()
-            .expect("not poisoned")
-            .iter()
+        let Some(direnv) = &self.0.direnv else {
+            anyhow::bail!("direnv is not installed")
+        };
+        let mut workspaces = self.0.workspaces.lock().expect("not poisoned");
+        let (dir, workspace) = workspaces
+            .iter_mut()
             .find(|(_, workspace)| {
                 workspace.runs.iter().any(|id| &*id.0 == run)
             })
-            .map(|(dir, _)| dir.clone())
             .ok_or_else(|| {
                 anyhow::anyhow!("heiko has not loaded this run's environment")
             })?;
-        self.0.load(&self.0, &dir);
+        anyhow::ensure!(
+            matches!(
+                *workspace.phase.borrow(),
+                Phase::Loading { .. } | Phase::Finished(_)
+            ),
+            "this run has no authorized environment to reload"
+        );
+        self.0.start(workspace, direnv, dir);
         Ok(())
     }
 
-    /// `run` works in `dir` of `repo`: it hears of the workspace's
-    /// changes from now on, and of where it stands now, unless it
-    /// loaded already or has nothing to load.
-    /// The run `run` of `repo` works in `dir`, from its first turn: it
-    /// hears where the workspace's environment stands as it changes.
     pub async fn attend(&self, run: RunId, repo: &str, dir: &Path) {
-        let known = {
-            let mut workspaces =
-                self.0.workspaces.lock().expect("not poisoned");
-            let workspace = self.0.entry(&mut workspaces, repo, dir);
-            if !workspace.runs.contains(&run) {
-                workspace.runs.push(run.clone());
-            }
-            *workspace.status.borrow() != Status::Unknown
-        };
-        // Looked at the first time, the run heard as it changed.
-        let status =
-            self.0.look_async(&self.0, repo, dir).await.borrow().clone();
-        if known
-            && !matches!(
-                status,
-                Status::Ready | Status::Absent | Status::Unknown
-            )
-            && let Some(record) = record_of_async(&status, repo, dir).await
-        {
-            let _ = self.0.records.send((run, record));
-        }
+        self.0.inspect(repo, dir, Some(run)).await;
     }
 }
 
+async fn has_envrc(dir: &Path) -> bool {
+    tokio::fs::metadata(dir.join(ENVRC))
+        .await
+        .is_ok_and(|meta| meta.is_file())
+}
+
 impl Inner {
-    /// Knows `repo`'s workspace directories, writing heiko's configuration
-    /// again when they changed.
     async fn know(&self, repo: &RepoCtx) {
         self.know_all(std::slice::from_ref(repo)).await;
     }
 
-    /// Knows every repository in `repos`, rewriting heiko's configuration
-    /// once when any repository's workspace roots are new or changed.
     async fn know_all(&self, repos: &[RepoCtx]) {
-        let changed = {
-            let mut roots = self.roots.lock().expect("not poisoned");
-            let mut any = false;
-            for repo in repos {
-                let next = dir_prefix(&repo.workspaces);
-                if roots
-                    .insert(repo.name.clone(), next.clone())
-                    .is_none_or(|before| before != next)
-                {
-                    any = true;
-                }
+        let mut grants = self.grants.lock().await;
+        let mut changed = false;
+        for repo in repos {
+            let next = dir_prefix(&repo.workspaces);
+            if grants.roots.get(&repo.name) != Some(&next) {
+                grants.roots.insert(repo.name.clone(), next);
+                changed = true;
             }
-            any
-        };
+        }
         if changed {
-            self.write_config().await;
+            self.write_config(&grants).await;
         }
     }
 
-    fn allowed_roots(&self) -> Vec<PathBuf> {
-        let allowed = self.allowed.lock().expect("not poisoned");
-        self.roots
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|(name, _)| allowed.get(*name) == Some(&true))
-            .map(|(_, path)| path.clone())
-            .collect()
-    }
-
-    /// Writes heiko's direnv configuration, allowing the repositories the
-    /// person allowed.
-    async fn write_config(&self) {
+    async fn write_config(&self, grants: &Grants) {
         let Some(direnv) = &self.direnv else {
             return;
         };
-        let roots = self.allowed_roots();
+        let roots = grants
+            .roots
+            .iter()
+            .filter(|(name, _)| grants.allowed.get(*name) == Some(&true))
+            .map(|(_, path)| path.clone())
+            .collect::<Vec<_>>();
         if let Err(error) = crate::config::write(
             &direnv.config,
             direnv.user_config.as_deref(),
@@ -380,235 +410,120 @@ impl Inner {
         }
     }
 
-    fn entry<'a>(
-        &self,
-        workspaces: &'a mut HashMap<PathBuf, Workspace>,
+    async fn inspect(
+        self: &Arc<Self>,
         repo: &str,
         dir: &Path,
-    ) -> &'a mut Workspace {
-        workspaces
-            .entry(dir.to_owned())
-            .or_insert_with(|| Workspace {
-                repo: repo.to_owned(),
-                status: watch::Sender::new(Status::Unknown),
-                runs: Vec::new(),
-                generation: next_generation(),
-                again: false,
-            })
-    }
-
-    /// Where `dir` stands, looking at it the first time: nothing to
-    /// load, the person to ask, or its load started.
-    async fn look_async(
-        &self,
-        me: &Arc<Self>,
-        repo: &str,
-        dir: &Path,
-    ) -> watch::Receiver<Status> {
-        let status = {
+        run: Option<RunId>,
+    ) -> watch::Receiver<Phase> {
+        let grants = self.grants.lock().await;
+        let watch = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
-            let workspace = self.entry(&mut workspaces, repo, dir);
-            workspace.status.borrow().clone()
-        };
-        // Looked at again when it had nothing to load and has an
-        // `.envrc` now.
-        let first = match status {
-            Status::Unknown => true,
-            Status::Absent => tokio::fs::metadata(dir.join(ENVRC))
-                .await
-                .is_ok_and(|meta| meta.is_file()),
-            _ => false,
-        };
-        if first {
-            let has_envrc = self.direnv.is_some()
-                && tokio::fs::metadata(dir.join(ENVRC))
-                    .await
-                    .is_ok_and(|meta| meta.is_file());
-            if !has_envrc {
-                self.set(dir, Status::Absent);
-            } else {
-                let decision = self
-                    .allowed
-                    .lock()
-                    .expect("not poisoned")
-                    .get(repo)
-                    .copied();
-                match decision {
-                    None => self.set_asking(dir).await,
-                    Some(false) => self.set(dir, Status::Off),
-                    Some(true) => self.load(me, dir),
+            let workspace =
+                workspaces
+                    .entry(dir.to_owned())
+                    .or_insert_with(|| Workspace {
+                        repo: repo.to_owned(),
+                        phase: watch::Sender::new(Phase::Absent),
+                        runs: Vec::new(),
+                    });
+            let current = workspace.phase.borrow();
+            if let Some(run) = run
+                && !workspace.runs.contains(&run)
+            {
+                if !matches!(*current, Phase::Finished(Outcome::Ready))
+                    && let Some(record) = current.record(repo)
+                {
+                    let _ = self.records.send((run.clone(), record));
                 }
+                workspace.runs.push(run);
+            }
+            let watch = workspace.phase.subscribe();
+            if !matches!(*current, Phase::Absent) {
+                return watch;
+            }
+            watch
+        };
+        let Some(direnv) = &self.direnv else {
+            return watch;
+        };
+        if !has_envrc(dir).await {
+            return watch;
+        }
+        let phase = match grants.allowed.get(repo) {
+            None => {
+                let text = tokio::fs::read_to_string(dir.join(ENVRC))
+                    .await
+                    .unwrap_or_default();
+                Some(Phase::Asking(truncate_envrc(text)))
+            }
+            Some(false) => Some(Phase::Off),
+            Some(true) => None,
+        };
+        let workspaces = self.workspaces.lock().expect("not poisoned");
+        if let Some(workspace) = workspaces.get(dir) {
+            match phase {
+                Some(phase) => self.set(workspace, phase),
+                None => self.start(workspace, direnv, dir),
             }
         }
-        self.watch(dir)
+        watch
     }
 
-    async fn set_asking(&self, dir: &Path) {
-        let envrc = envrc_text_async(dir).await;
-        let (repo, runs) = {
-            let mut workspaces = self.workspaces.lock().expect("not poisoned");
-            let Some(workspace) = workspaces.get_mut(dir) else {
-                return;
-            };
-            workspace.generation = next_generation();
-            workspace.again = false;
-            workspace.status.send_replace(Status::Asking);
-            (workspace.repo.clone(), workspace.runs.clone())
-        };
-        let record = Record::Asked { repo, envrc };
-        for run in runs {
-            let _ = self.records.send((run, record.clone()));
-        }
-    }
-
-    /// `dir`'s status as it changes; a workspace forgotten meanwhile
-    /// stays unknown.
-    fn watch(&self, dir: &Path) -> watch::Receiver<Status> {
-        self.workspaces
-            .lock()
-            .expect("not poisoned")
-            .get(dir)
-            .map_or_else(
-                || watch::channel(Status::Unknown).1,
-                |workspace| workspace.status.subscribe(),
-            )
-    }
-
-    /// Changes where `dir` stands, telling the runs in it.
-    fn set(&self, dir: &Path, status: Status) {
-        let (repo, runs) = {
-            let mut workspaces = self.workspaces.lock().expect("not poisoned");
-            let Some(workspace) = workspaces.get_mut(dir) else {
-                return;
-            };
-            // What a load still going would say is out of date now.
-            workspace.generation = next_generation();
-            workspace.again = false;
-            workspace.status.send_replace(status.clone());
-            (workspace.repo.clone(), workspace.runs.clone())
-        };
-        if let Some(record) = record_of(&status, &repo, dir) {
-            for run in runs {
-                let _ = self.records.send((run, record.clone()));
+    fn set(&self, workspace: &Workspace, phase: Phase) {
+        if let Some(record) = phase.record(&workspace.repo) {
+            for run in &workspace.runs {
+                let _ = self.records.send((run.clone(), record.clone()));
             }
         }
+        workspace.phase.send_replace(phase);
     }
 
-    /// Loads `dir`'s environment in the background; asked while it
-    /// loads, it loads again once that load ends.
-    fn load(&self, me: &Arc<Self>, dir: &Path) {
-        if self.direnv.is_none() {
+    fn start(
+        self: &Arc<Self>,
+        workspace: &Workspace,
+        direnv: &Direnv,
+        dir: &Path,
+    ) {
+        if let Phase::Loading { again, .. } = &*workspace.phase.borrow() {
+            again.store(true, Ordering::Relaxed);
             return;
         }
-        let (generation, repo, runs) = {
-            let mut workspaces = self.workspaces.lock().expect("not poisoned");
-            let Some(workspace) = workspaces.get_mut(dir) else {
-                return;
-            };
-            if *workspace.status.borrow() == Status::Loading {
-                workspace.again = true;
-                return;
-            }
-            workspace.generation = next_generation();
-            workspace.again = false;
-            workspace.status.send_replace(Status::Loading);
-            (
-                workspace.generation,
-                workspace.repo.clone(),
-                workspace.runs.clone(),
-            )
-        };
-        if let Some(record) = record_of(&Status::Loading, &repo, dir) {
-            for run in runs {
-                let _ = self.records.send((run, record.clone()));
-            }
-        }
-        self.spawn_load(me, dir, generation);
-    }
-
-    /// Runs one load of `dir`, which is loading: its result stands,
-    /// unless where `dir` stands changed meanwhile (the person said no,
-    /// say), or another load was asked for, which runs now instead.
-    fn spawn_load(&self, me: &Arc<Self>, dir: &Path, generation: u64) {
-        let Some(direnv) = self.direnv.clone() else {
-            return;
-        };
-        let (me, dir) = (me.clone(), dir.to_owned());
-        self.cx.runtime.spawn(async move {
-            let status = load(&direnv, &dir).await;
-            let next = {
-                let mut workspaces =
-                    me.workspaces.lock().expect("not poisoned");
-                let Some(workspace) = workspaces.get_mut(&dir) else {
+        let (host, direnv, dir) =
+            (Arc::downgrade(self), direnv.clone(), dir.to_owned());
+        let job = self.cx.runtime.spawn(async move {
+            loop {
+                let outcome = load(&direnv, &dir).await;
+                let Some(host) = host.upgrade() else { return };
+                let workspaces = host.workspaces.lock().expect("not poisoned");
+                let Some(workspace) = workspaces.get(&dir) else {
                     return;
                 };
-                if workspace.generation != generation {
-                    return;
-                }
-                if std::mem::take(&mut workspace.again) {
-                    None
-                } else {
-                    workspace.generation = next_generation();
-                    workspace.status.send_replace(status.clone());
-                    Some((workspace.repo.clone(), workspace.runs.clone()))
-                }
-            };
-            match next {
-                None => me.spawn_load(&me, &dir, generation),
-                Some((repo, runs)) => {
-                    if let Some(record) = record_of(&status, &repo, &dir) {
-                        for run in runs {
-                            let _ = me.records.send((run, record.clone()));
-                        }
+                {
+                    let phase = workspace.phase.borrow();
+                    let Phase::Loading { job, again, .. } = &*phase else {
+                        return;
+                    };
+                    if job.0.id() != tokio::task::id() {
+                        return;
+                    }
+                    if again.swap(false, Ordering::Relaxed) {
+                        continue;
                     }
                 }
+                host.set(workspace, Phase::Finished(outcome));
+                return;
             }
         });
+        self.set(
+            workspace,
+            Phase::Loading {
+                job: Job(job),
+                since: now_ms(),
+                again: AtomicBool::new(false),
+            },
+        );
     }
-}
-
-/// What the runs in `dir` hear of `status`; nothing for the states no
-/// one sees.
-fn record_of(status: &Status, repo: &str, dir: &Path) -> Option<Record> {
-    Some(match status {
-        Status::Unknown | Status::Absent => return None,
-        Status::Asking => Record::Asked {
-            repo: repo.to_owned(),
-            envrc: truncate_envrc(
-                std::fs::read_to_string(dir.join(ENVRC)).unwrap_or_default(),
-            ),
-        },
-        Status::Loading => Record::Loading { since: now_ms() },
-        Status::Ready => Record::Loaded,
-        Status::Failed { status, output } => Record::Failed {
-            status: status.clone(),
-            output: output.clone(),
-        },
-        Status::Denied => Record::Denied,
-        Status::Off => Record::Off,
-    })
-}
-
-async fn record_of_async(
-    status: &Status,
-    repo: &str,
-    dir: &Path,
-) -> Option<Record> {
-    if matches!(status, Status::Asking) {
-        return Some(Record::Asked {
-            repo: repo.to_owned(),
-            envrc: envrc_text_async(dir).await,
-        });
-    }
-    record_of(status, repo, dir)
-}
-
-/// The `.envrc` in `dir`, as much as the question shows.
-async fn envrc_text_async(dir: &Path) -> String {
-    let text = tokio::fs::read_to_string(dir.join(ENVRC))
-        .await
-        .unwrap_or_default();
-    truncate_envrc(text)
 }
 
 fn truncate_envrc(text: String) -> String {
@@ -627,7 +542,7 @@ fn now_ms() -> u64 {
 
 /// Loads `dir`'s environment with `direnv export json`: ready, failed
 /// with what direnv said, or denied when the person ran `direnv deny`.
-pub async fn load(direnv: &Direnv, dir: &Path) -> Status {
+async fn load(direnv: &Direnv, dir: &Path) -> Outcome {
     let command = |args: &[&str]| {
         let mut command = tokio::process::Command::new(&direnv.program);
         command
@@ -644,9 +559,9 @@ pub async fn load(direnv: &Direnv, dir: &Path) -> Status {
     {
         // direnv's own answer: 0 allowed, 1 not allowed, 2 denied.
         match status["state"]["foundRC"]["allowed"].as_u64() {
-            Some(2) => return Status::Denied,
+            Some(2) => return Outcome::Denied,
             Some(1) => {
-                return Status::Failed {
+                return Outcome::Failed {
                     status: "direnv did not allow it".into(),
                     output: format!(
                         "{} is not in heiko's whitelist ({})",
@@ -663,15 +578,15 @@ pub async fn load(direnv: &Direnv, dir: &Path) -> Status {
         .output()
         .await
     {
-        Ok(out) if out.status.success() => Status::Ready,
-        Ok(out) => Status::Failed {
+        Ok(out) if out.status.success() => Outcome::Ready,
+        Ok(out) => Outcome::Failed {
             status: match out.status.code() {
                 Some(code) => format!("direnv exited {code}"),
                 None => "direnv was killed".into(),
             },
             output: tail(&plain(&String::from_utf8_lossy(&out.stderr))),
         },
-        Err(error) => Status::Failed {
+        Err(error) => Outcome::Failed {
             status: "direnv did not start".into(),
             output: error.to_string(),
         },
@@ -709,6 +624,7 @@ fn tail(text: &str) -> String {
 /// A repository's launcher: commands in its workspaces start through
 /// `direnv exec` once allowed and loaded.
 struct RepoEnvironment {
+    direnv: Direnv,
     host: Host,
     repo: String,
 }
@@ -716,26 +632,21 @@ struct RepoEnvironment {
 #[async_trait]
 impl Launcher for RepoEnvironment {
     async fn launch(&self, dir: &Path) -> Launch {
-        let inner = &self.host.0;
-        let has_envrc = inner.direnv.is_some()
-            && tokio::fs::metadata(dir.join(ENVRC))
-                .await
-                .is_ok_and(|meta| meta.is_file());
-        if !has_envrc {
+        if !has_envrc(dir).await {
             return Launch::default();
         }
-        let mut watch = inner.look_async(inner, &self.repo, dir).await;
-        let status = match watch.wait_for(|status| !status.waits()).await {
-            Ok(status) => status.clone(),
-            Err(_) => return Launch::default(),
-        };
-        let allowed = inner
-            .allowed
-            .lock()
-            .expect("not poisoned")
-            .get(&self.repo)
-            .copied();
-        launch_for(inner.direnv.as_ref(), allowed, &status, dir)
+        let mut watch = self.host.0.inspect(&self.repo, dir, None).await;
+        match watch
+            .wait_for(|phase| {
+                !matches!(phase, Phase::Asking(_) | Phase::Loading { .. })
+            })
+            .await
+        {
+            Ok(phase) if matches!(*phase, Phase::Finished(Outcome::Ready)) => {
+                self.direnv.launch(dir)
+            }
+            _ => Launch::default(),
+        }
     }
 }
 

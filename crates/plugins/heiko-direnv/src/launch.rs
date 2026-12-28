@@ -1,7 +1,4 @@
-//! How a command starts in a workspace: through `direnv exec` once its
-//! environment loaded and the person allowed it, else as it is
-//! ([`launch_for`], pure); and the direnv heiko runs, with the variables
-//! every call of it gets ([`Direnv`]).
+//! The direnv program, process environment and launcher.
 
 use std::{
     ffi::OsString,
@@ -98,36 +95,19 @@ pub enum Status {
     Off,
 }
 
-impl Status {
-    /// Whether a command waits on it: until the person answers, or it
-    /// loads.
-    pub fn waits(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Asking | Self::Loading)
-    }
-}
-
-/// How a command in `workspace` starts: through `direnv exec` when there
-/// is a direnv, the person allowed the repository's `.envrc` (`allowed`)
-/// and the workspace's environment loaded; as it is otherwise.
-pub fn launch_for(
-    direnv: Option<&Direnv>,
-    allowed: Option<bool>,
-    status: &Status,
-    workspace: &Path,
-) -> Launch {
-    match (direnv, allowed, status) {
-        (Some(direnv), Some(true), Status::Ready) => Launch {
+impl Direnv {
+    /// Only a successfully loaded environment supplies a command prefix.
+    pub(crate) fn launch(&self, workspace: &Path) -> Launch {
+        Launch {
             prefix: vec![
-                direnv.program.clone().into_os_string(),
+                self.program.clone().into_os_string(),
                 "exec".into(),
                 workspace.as_os_str().to_owned(),
             ],
-            env: direnv.env(workspace),
-        },
-        _ => Launch::default(),
+            env: self.env(workspace),
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,60 +119,6 @@ mod tests {
             user_config: None,
             layouts: "/heiko/layouts".into(),
             env: Vec::new(),
-        }
-    }
-
-    /// Every case of direnv × the person's answer × the workspace's
-    /// status: only an installed direnv, an allowed repository and a
-    /// loaded workspace start commands through `direnv exec`.
-    #[test]
-    fn commands_go_through_direnv_only_when_allowed_and_loaded() {
-        let failed = Status::Failed {
-            status: "direnv exited 1".into(),
-            output: String::new(),
-        };
-        let statuses = [
-            Status::Unknown,
-            Status::Absent,
-            Status::Asking,
-            Status::Loading,
-            Status::Ready,
-            failed,
-            Status::Denied,
-            Status::Off,
-        ];
-        let workspace = Path::new("/heiko/repo/runs/fix");
-        let installed = direnv();
-        let through = Launch {
-            prefix: vec![
-                "/bin/direnv".into(),
-                "exec".into(),
-                "/heiko/repo/runs/fix".into(),
-            ],
-            env: vec![
-                ("DIRENV_CONFIG".into(), "/heiko/config".into()),
-                ("DIRENV_LOG_FORMAT".into(), "".into()),
-                (
-                    "direnv_layout_dir".into(),
-                    installed.layout(workspace).into_os_string(),
-                ),
-            ],
-        };
-        for direnv in [None, Some(&installed)] {
-            for allowed in [None, Some(false), Some(true)] {
-                for status in &statuses {
-                    let expected = match (direnv.is_some(), allowed, status) {
-                        (true, Some(true), Status::Ready) => through.clone(),
-                        _ => Launch::default(),
-                    };
-                    assert_eq!(
-                        launch_for(direnv, allowed, status, workspace),
-                        expected,
-                        "{:?} {allowed:?} {status:?}",
-                        direnv.map(|d| &d.program)
-                    );
-                }
-            }
         }
     }
 

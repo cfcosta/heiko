@@ -136,6 +136,42 @@ impl Fixture {
 const PROBE: &str = "export HEIKO_PROBE=1\n";
 
 #[test]
+fn failed_settings_write_does_not_grant_permission() {
+    let mut fixture = Fixture::new();
+    fixture.saved = SavedSettings::new(
+        |_, _| None,
+        |_, _, _| Box::pin(async { anyhow::bail!("cannot save settings") }),
+    );
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    assert!(fixture.runtime.block_on(host.decide("repo", true)).is_err());
+    let dir = fixture.workspace("run", Some(PROBE));
+    let run = heiko_agent::tool::RunId("run".into());
+    fixture.runtime.block_on(host.attend(run, "repo", &dir));
+    assert_eq!(host.status(&dir), Status::Asking);
+}
+
+#[test]
+fn reload_requires_explicit_permission() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let dir = fixture.workspace("run", Some(PROBE));
+    let run = heiko_agent::tool::RunId("run".into());
+    fixture.runtime.block_on(host.attend(run, "repo", &dir));
+    assert!(host.reload("run").is_err());
+    assert_eq!(host.status(&dir), Status::Asking);
+    fixture
+        .runtime
+        .block_on(host.decide("repo", false))
+        .unwrap();
+    assert!(host.reload("run").is_err());
+    assert_eq!(host.status(&dir), Status::Off);
+    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    wait_for(&host, &dir, &Status::Ready);
+    host.reload("run").unwrap();
+    wait_for(&host, &dir, &Status::Ready);
+}
+
+#[test]
 fn a_checkout_alone_cannot_start_an_environment() {
     use heiko_ui_plugin::{HostHalf, WorkspaceDir};
     let fixture = Fixture::new();
@@ -302,6 +338,47 @@ fn a_command_waits_while_the_environment_loads() {
     let launch = fixture.runtime.block_on(waiting).unwrap();
     assert_eq!(host.status(&dir), Status::Ready);
     assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
+}
+
+#[test]
+fn a_revoked_or_closed_workspace_releases_waiting_commands() {
+    for close in [false, true] {
+        let fixture = Fixture::new();
+        let gate = fixture.dir.path().join("blocked");
+        let host = fixture.host(Some(
+            fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
+        ));
+        fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+        let launcher = fixture
+            .runtime
+            .block_on(host.launcher(&fixture.repo))
+            .unwrap();
+        let dir = fixture.workspace("waiting", Some(PROBE));
+        let path = dir.clone();
+        let waiting = fixture
+            .runtime
+            .spawn(async move { launcher.launch(&path).await });
+        wait_for(&host, &dir, &Status::Loading);
+        if close {
+            host.forget_workspace(&dir);
+        } else {
+            fixture
+                .runtime
+                .block_on(host.decide("repo", false))
+                .unwrap();
+        }
+        let launch = fixture.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(2), waiting)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(launch, Launch::default());
+        assert_eq!(
+            host.status(&dir),
+            if close { Status::Unknown } else { Status::Off }
+        );
+    }
 }
 
 /// A load asked for while one runs (the person allowed the repository
