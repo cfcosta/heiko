@@ -78,24 +78,20 @@ t.screen("client_run_header updates title and review state, activates review, an
 	assert_title_once(app, "Initial alpha run", "selected title stays unchanged")
 	t.equal(has_text(app, "Changed unrelated run", 244), false, "unrelated title does not leak into header")
 
-	-- Deliver Titled update and new PullRequest review state for the selected run.
 	app:host_update({ Titled = { run = "run-a", title = "Titled header update" } })
+	app:host_update({ Revision = { run = "run-a", revision = "abc" } })
 	app:host_update({
-		PullRequest = {
+		Review = {
 			run = "run-a",
-			pr = {
-				repo = "owner/proj-a",
-				repo_name = "proj-a",
-				head = "feat/header",
-				base = "main",
-				mergeable = true,
-				summary = "1 file changed",
-				title = "Titled header update",
-				body = "Summary",
-				commits = json.decode("[]"),
-				draft = true,
-				keep_pushing = false,
-				state = "Draft",
+			review = {
+				Local = {
+					id = "10b0208e-391f-42ec-88c8-cbbfab214a03",
+					label = "alpha",
+					bookmark = "ship/run-a",
+					revision = "abc",
+					title = "Titled header update",
+					body = "Summary",
+				},
 			},
 		},
 	})

@@ -415,26 +415,11 @@ define_workspace_events! {
             0 => name: heiko_ui_plugin::forge::RepositoryName,
             1 => request: crate::setup::RequestId,
         },
-        /// Write a pull request draft from the run.
-        37 => PreparePullRequest {
-            0 => run: RunId,
-        },
-        /// Push the run's branch(es) and open the pull request set (or ship
-        /// local bookmarks).
-        39 => CreatePullRequest {
-            0 => run: RunId,
-            1 => title: String,
-            2 => body: String,
-            3 => draft: bool,
-            4 => keep_pushing: bool,
-            5 => reviewers: Vec<String>,
-            #[serde(default, skip_serializing_if = "Vec::is_empty")]
-            6 => sibling_edits: Vec<crate::pull_request::PrDraftEdit>,
-        },
-        /// Merge all open pull requests in `run`'s PR set on the forge (ADR 0077).
-        40 => MergePullRequest {
-            0 => run: RunId,
-        },
+        /// Review the committed change in this checkout.
+        37 => PrepareReview {0 => run:RunId},
+        /// Publish or reconcile the specific proposal the user approved.
+        39 => Publish {0 => run:RunId, 1 => request: crate::pull_request::Publish},
+        40 => MergePullRequest {0 => run:RunId,1 => target:crate::pull_request::MergeTarget},
         /// Manually sync the live model catalogs across all signed-in providers,
         /// replacing cached catalogs on success and keeping the last cache offline.
         56 => RefreshModels,

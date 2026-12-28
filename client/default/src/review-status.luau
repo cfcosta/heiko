@@ -1,19 +1,16 @@
 --!strict
 
 local heiko = require("@heiko")
-local review_draft = require("./review-draft")
-local review_merge = require("./review-merge")
-local review_open = require("./review-open")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
 local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad" | "info"
-	if stage_key == "ready" or stage_key == "merged" then
+	if stage_key == "ready" or stage_key == "merged" or stage_key == "bookmarked" then
 		return "good"
 	elseif stage_key == "failed" or stage_key == "closed" then
 		return "bad"
-	elseif stage_key == "outdated" then
+	elseif stage_key == "outdated" or stage_key == "follow_up" then
 		return "warn"
 	elseif stage_key == "writing" or stage_key == "opening" or stage_key == "merging" then
 		return "info"
@@ -21,30 +18,24 @@ local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad
 	return "neutral"
 end
 
-local function stage_heading(stage_key: string, title: string?): string
-	if stage_key == "working" or stage_key == "review" then
-		return "Review changes"
-	elseif stage_key == "writing" or stage_key == "draft" or stage_key == "outdated" or stage_key == "opening" then
-		return "Open a pull request"
-	elseif stage_key == "ready" or stage_key == "merging" then
-		return "Merge pull request"
-	elseif stage_key == "merged" then
+local function stage_heading(view: any): string
+	local key = view.stage_key
+	if key == "bookmarked" then
+		return "Saved locally"
+	elseif key == "follow_up" then
+		return "Review remaining changes"
+	elseif key == "merged" then
 		return "Pull request merged"
-	elseif stage_key == "closed" then
+	elseif key == "closed" then
 		return "Pull request closed"
-	elseif type(title) == "string" and #title > 0 then
-		return title
+	elseif view.change and not view.change.base then
+		return "Local bookmark"
+	elseif key == "ready" or key == "merging" then
+		return "Merge pull request"
+	elseif key == "draft" or key == "outdated" or key == "opening" or key == "publishing" then
+		return "Open a pull request"
 	end
-	return "Pull request"
-end
-
-local function find_selected_repo(view: any): any
-	for _, repo in view.repos do
-		if repo.selected then
-			return repo
-		end
-	end
-	return view.repos[1]
+	return "Review changes"
 end
 
 local function render_steps(view: any, compact: boolean): heiko.Piece
@@ -69,7 +60,7 @@ local function render_steps(view: any, compact: boolean): heiko.Piece
 	return ui.style(ui.row(items), { spacing = "normal", align = "center" })
 end
 
-local function render_validation(item: any, compact: boolean): heiko.Piece
+local function render_validation(item: any): heiko.Piece
 	local freshness = item.freshness
 	local freshness_label: string = if freshness.kind == "current"
 		then "current"
@@ -91,7 +82,7 @@ local function render_validation(item: any, compact: boolean): heiko.Piece
 		ui.stack({
 			ui.style(
 				ui.row({
-					kit.caption(item.repo .. " · " .. item.kind),
+					kit.caption(item.kind),
 					kit.caption(item.outcome, outcome_tone),
 				}),
 				{ justify = "between", align = "center", spacing = "small" }
@@ -108,7 +99,7 @@ end
 local function render(
 	view_arg: any,
 	window: any,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local state = window.state
@@ -116,16 +107,16 @@ local function render(
 	local viewport_width = if state and state.viewport then state.viewport.width else window.viewport.width
 	local compact = viewport_width < 720
 	local available = math.max(200, viewport_width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
-	local selected_repo = find_selected_repo(view)
+	local change = view.change
 
 	local nav_buttons: { heiko.Piece } = {}
-	if selected_repo and selected_repo.link then
+	if view.has_link then
 		table.insert(
 			nav_buttons,
 			ui.style(
 				ui.button(
-					selected_repo.link.label,
-					{ kind = "review_open_link", repo = selected_repo.repo },
+					"Open on GitHub",
+					{ kind = "review_open_link", run = view.run },
 					"review-open-link"
 				),
 				{ variant = "ghost" }
@@ -184,22 +175,17 @@ local function render(
 		)
 
 	local main_items: { heiko.Piece } = {
-		kit.title(stage_heading(view.stage_key, view.title)),
+		kit.title(stage_heading(view)),
 	}
 
-	-- The stage shows with or without a repository: before anything is
-	-- written there are no branch pills, only "Ready for review".
-	local stage_items: { heiko.Piece } = {}
-	if selected_repo then
-		table.insert(stage_items, ui.badge(selected_repo.head_branch, false))
-		table.insert(stage_items, kit.caption("into"))
-		table.insert(stage_items, ui.badge(selected_repo.base_branch, false))
+	table.insert(main_items, kit.caption(view.stage, stage_tone(view.stage_key)))
+	if change then
+		local branch = if change.base then change.branch .. " → " .. change.base else change.branch
+		table.insert(main_items, kit.caption(change.name .. " · " .. branch, "info"))
 	end
-	table.insert(
-		stage_items,
-		kit.caption(view.stage, stage_tone(view.stage_key))
-	)
-	table.insert(main_items, ui.style(ui.row(stage_items), { spacing = "small", align = "center" }))
+	if view.review_label then
+		table.insert(main_items, kit.caption(view.review_label))
+	end
 
 	if type(view.error) == "string" and #view.error > 0 then
 		table.insert(main_items, ui.style(ui.text(view.error), { tone = "bad" }))
@@ -213,37 +199,17 @@ local function render(
 		table.insert(main_items, kit.stack(blocker_items, "none"))
 	end
 
-	if #view.repos > 1 then
-		local repo_buttons: { heiko.Piece } = {}
-		for _, repo in view.repos do
-			local label = string.format("%s · %s", repo.name, repo.state_label)
-			table.insert(
-				repo_buttons,
-				ui.style(
-					ui.button(
-						label,
-						{
-							kind = "review_select_repo",
-							repo = repo.repo,
-							revision = repo.revision,
-						},
-						"review-repo-" .. repo.repo
-					),
-					{ selected = repo.selected, variant = "tab" }
-				)
-			)
-		end
-		local per_row = if compact then 1 else math.clamp(math.floor(available / 220), 2, 4)
-		for _, line in chunk_rows(repo_buttons, per_row) do
-			table.insert(main_items, line)
+	if change then
+		if view.editable then
+			table.insert(main_items, children["pr-title"])
+			table.insert(main_items, children["pr-body"])
+		else
+			table.insert(main_items, ui.style(ui.text(change.title), { text = "heading" }))
+			if #change.body > 0 then
+				table.insert(main_items, ui.prose(change.body))
+			end
 		end
 	end
-
-	local review_draft_state = if state then state.review_draft else nil
-	if review_draft_state ~= nil then
-		table.insert(main_items, review_draft.render(review_draft_state, nav, children, window))
-	end
-
 
 	local rail_items: { heiko.Piece } = {}
 
@@ -272,7 +238,7 @@ local function render(
 			kit.caption("Validation"),
 		}
 		for _, item in view.validations do
-			table.insert(val_items, render_validation(item, compact))
+			table.insert(val_items, render_validation(item))
 		end
 		table.insert(rail_items, kit.stack(val_items, "small"))
 	end
@@ -282,20 +248,19 @@ local function render(
 	-- they close the right rail.
 	local action_items: { heiko.Piece } = {}
 
-	local review_open_state = if state then state.review_open else nil
-	if review_open_state ~= nil then
-		local open = review_open.render(review_open_state, window, nav)
-		if open then
-			table.insert(action_items, open)
-		end
-	end
-
-	local review_merge_state = if state then state.review_merge else nil
-	if review_merge_state ~= nil then
-		local merge = review_merge.render(review_merge_state, window, nav)
-		if merge then
-			table.insert(action_items, merge)
-		end
+	for _, action in view.actions do
+		local secondary = action.key == "review-draft-write" and #view.actions > 1
+		table.insert(
+			action_items,
+			ui.style(
+				ui.button(
+					action.label,
+					{ kind = "review_submit", run = view.run, version = action.version },
+					action.key
+				),
+				{ variant = if secondary then "secondary" else "primary" }
+			)
+		)
 	end
 
 	if compact then

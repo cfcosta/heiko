@@ -2,7 +2,7 @@
 //! `retry-after` run from the design mockups, as the run events a real
 //! run would stream, plus the plugin updates no event carries yet.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use heiko_agent::{
     event::{RunEvent, StopReason},
@@ -13,13 +13,16 @@ use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
     pairing::{Computer, PairStep, Pairing, PairingUpdate, Progress},
     pull_request::{
+        ChangeReview,
         Checks,
+        DraftId,
+        Local,
+        Opened,
         PrCommit,
         PrState,
+        Proposal,
         PullRequest,
-        RepoPullRequest,
         Review,
-        Revisions,
     },
     setup::{ImportOutcome, Setup, SetupStep, SetupUpdate},
     update::HostUpdate,
@@ -535,22 +538,16 @@ fn pr_commit(title: &str, added: u32, removed: u32) -> PrCommit {
     }
 }
 
-fn revisions(rev: &str) -> Revisions {
-    Revisions {
-        revision: Some(rev.into()),
-        tests_on: Some(rev.into()),
-        ..Revisions::default()
-    }
-}
-
-pub fn pull_request() -> PullRequest {
-    PullRequest {
-        repo: "cfcosta/heiko-agent".into(),
-        repo_name: "heiko-agent".into(),
-        head: "heiko/retry-after-3f2a91".into(),
+fn retry_proposal() -> Proposal {
+    Proposal {
+        id: DraftId::fresh(),
+        repo: "cfcosta/heiko-agent".parse().unwrap(),
+        label: "heiko-agent".into(),
+        branch: "heiko/retry-after-3f2a91".into(),
         base: "main".into(),
-        mergeable: true,
-        summary: "4 files across 2 repositories".into(),
+        onto: "d0702ad".into(),
+        revision: AGENT_HEAD.into(),
+        summary: "Handle retry delays in the HTTP client".into(),
         tests: Some("14 tests passed, 4 new".into()),
         title: "Honor retry-after on 429 and 503".into(),
         body: "The retry loop ignored `retry-after`. It now overrides the \
@@ -568,107 +565,82 @@ pub fn pull_request() -> PullRequest {
             ),
             pr_commit("test(heiko-ai): cover the retry-after header", 64, 0),
         ],
-        siblings: vec![RepoPullRequest {
-            repo: "cfcosta/heiko-plugins".into(),
-            repo_name: "heiko-plugins".into(),
-            head: "heiko/retry-after-3f2a91".into(),
-            base: "main".into(),
-            mergeable: true,
-            summary: "1 file across 2 turns".into(),
-            tests: None,
-            title: "Document retry-after hook semantics".into(),
-            body: "Updates the built-in HTTP and retry plugin guide for \
-                   Retry-After overrides."
-                .into(),
-            commits: vec![pr_commit(
-                "docs(plugins): document retry-after backoff override",
-                18,
-                3,
-            )],
-            draft: true,
-            push_error: None,
-            state: PrState::Draft,
-            revisions: revisions(PLUGINS_HEAD),
-        }],
         draft: true,
         keep_pushing: true,
-        state: PrState::Draft,
-        revisions: revisions(AGENT_HEAD),
-        ..PullRequest::default()
     }
+}
+
+pub fn pull_request() -> ChangeReview {
+    ChangeReview::Draft(retry_proposal())
+}
+
+pub fn local_review() -> ChangeReview {
+    ChangeReview::Local(Local {
+        id: DraftId::fresh(),
+        label: "notes".into(),
+        bookmark: "ship/retry-after".into(),
+        revision: AGENT_HEAD.into(),
+        title: "Honor retry-after on 429 and 503".into(),
+        body: "Keep the retry change locally.".into(),
+    })
 }
 
 pub const AGENT_HEAD: &str = "3f2a91c0d4e18b7a6c55e0f3b2d19a8c7e6f5041";
 pub const AGENT_NEXT: &str = "9e1d47b2a0c3f6e58d7b4a1c2e9f0d3b6a5c8e71";
-pub const PLUGINS_HEAD: &str = "c41b8e2d9f7a0365b1e4d8c2a7f9e0b3d6c5a412";
 pub const AGENT_PUSHED: &str = "5b7c1d9e3f2a4b6c8d0e1f2a3b4c5d6e7f8a9b0c";
 pub const AGENT_REPUSHED: &str = "a8d3e6f1b4c7d0e2f5a8b1c4d7e0f3a6b9c2d5e8";
-pub const PLUGINS_PUSHED: &str = "e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9";
-
-pub fn run_heads(agent: &str) -> BTreeMap<String, String> {
-    [
-        ("heiko-agent".to_owned(), agent.to_owned()),
-        ("heiko-plugins".to_owned(), PLUGINS_HEAD.to_owned()),
-    ]
-    .into()
-}
-
-fn opened_state(number: u64, repo: &str) -> PrState {
-    PrState::Opened {
-        number,
-        url: format!("https://github.com/cfcosta/{repo}/pull/{number}"),
-        checks: Checks::Passed,
-        review: Review::Approved,
-        mergeable: true,
-    }
-}
-
-pub fn opened() -> PrState {
-    opened_state(142, "heiko-agent")
-}
-
-pub fn opened_pull_request() -> PullRequest {
-    let mut pr = pull_request();
-    pr.draft = false;
-    pr.state = opened();
-    if let Some(s) = pr.siblings.first_mut() {
-        s.state = opened_state(38, "heiko-plugins");
-        s.draft = false;
-        s.revisions.pushed = Some(PLUGINS_PUSHED.into());
-        s.revisions.checks_on = Some(PLUGINS_PUSHED.into());
-    }
-    pr.revisions.pushed = Some(AGENT_PUSHED.into());
-    pr.revisions.checks_on = Some(AGENT_PUSHED.into());
-    pr
-}
-
-pub fn repushed_pull_request() -> PullRequest {
-    let mut pr = opened_pull_request();
-    pr.revisions.revision = Some(AGENT_NEXT.into());
-    pr.revisions.pushed = Some(AGENT_REPUSHED.into());
-    pr
-}
-
-pub fn mutants_pull_request() -> PullRequest {
+fn open_review(mut proposal: Proposal, number: u64) -> PullRequest {
+    proposal.draft = false;
     PullRequest {
-        repo: "cfcosta/heiko-agent".into(),
-        repo_name: "heiko-agent".into(),
-        head: "heiko/is-b3e9".into(),
-        base: "main".into(),
-        mergeable: true,
-        summary: "4 files over 20 turns".into(),
-        tests: Some("64 tests passed, 9 new".into()),
-        title: "Add tests for every surviving mutant in heiko-ai".into(),
-        body: "Covers surviving boundary mutants in retry and backoff.".into(),
-        commits: vec![pr_commit(
-            "test(heiko-ai): kill surviving retry mutants",
-            142,
-            6,
-        )],
-        keep_pushing: true,
-        state: opened_state(143, "heiko-agent"),
-        ..PullRequest::default()
+        pull: Opened {
+            number: number.try_into().unwrap(),
+            url: format!("https://github.com/{}/pull/{number}", proposal.repo),
+        },
+        proposal,
+        revision: AGENT_HEAD.into(),
+        pushed: AGENT_PUSHED.into(),
+        head: AGENT_PUSHED.into(),
+        state: PrState::Open {
+            draft: false,
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+            checks_on: Some(AGENT_PUSHED.into()),
+            push_error: None,
+        },
     }
+}
+
+pub fn opened_pull_request() -> ChangeReview {
+    ChangeReview::Pull(open_review(retry_proposal(), 142))
+}
+
+pub fn repushed_pull_request() -> ChangeReview {
+    let mut pr = open_review(retry_proposal(), 142);
+    pr.revision = AGENT_NEXT.into();
+    pr.head = AGENT_REPUSHED.into();
+    pr.pushed = pr.head.clone();
+    ChangeReview::Pull(pr)
+}
+
+pub fn mutants_pull_request() -> ChangeReview {
+    ChangeReview::Pull(open_review(
+        Proposal {
+            branch: "heiko/is-b3e9".into(),
+            summary: "4 files over 20 turns".into(),
+            tests: Some("64 tests passed, 9 new".into()),
+            title: "Add tests for every surviving mutant in heiko-ai".into(),
+            body: "Covers surviving boundary mutants in retry and backoff."
+                .into(),
+            commits: vec![pr_commit(
+                "test(heiko-ai): kill surviving retry mutants",
+                142,
+                6,
+            )],
+            ..retry_proposal()
+        },
+        143,
+    ))
 }
 
 pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
@@ -679,9 +651,9 @@ pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
     let catalog = host.catalog(ws.synced.catalog.clone());
     ws.apply(&HostUpdate::catalog(catalog), 0);
     ws.apply(
-        &HostUpdate::PullRequest {
+        &HostUpdate::Review {
             run: RunId(Arc::from("mutants-triage")),
-            pr: Box::new(mutants_pull_request()),
+            review: Box::new(mutants_pull_request()),
         },
         0,
     );

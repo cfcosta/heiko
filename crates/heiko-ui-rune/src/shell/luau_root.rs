@@ -256,7 +256,6 @@ pub(super) fn prepare(
 #[derive(Default)]
 struct SliceMounts {
     native: NativeMounts,
-    review_draft: native_slots::review_draft::DraftMounts,
     agents_notices: native_slots::agents::NoticeAnswerMounts,
     transcript_text: native_slots::transcript_text::SlotMounts,
     transcript_tools: native_slots::transcript_tools::Mounts,
@@ -275,10 +274,6 @@ impl SliceMounts {
         input: &Input,
         mounts: &mut BTreeMap<String, MountId>,
     ) {
-        mounts.extend(
-            self.review_draft
-                .mounts_from_state(input.ui_state.get("review_draft")),
-        );
         mounts.extend(
             self.agents_notices
                 .mounts_from_state(input.ui_state.get("agents_notices")),
@@ -302,21 +297,13 @@ impl SliceMounts {
         child_frame: &ContentFrame<'_>,
         installation: u64,
     ) -> Option<El> {
-        self.review_draft
+        self.agents_notices
             .draw_mount(
                 mount,
-                input.and_then(|i| i.ui_state.get("review_draft")),
+                input.and_then(|i| i.ui_state.get("agents_notices")),
                 state,
                 frame.theme,
             )
-            .or_else(|| {
-                self.agents_notices.draw_mount(
-                    mount,
-                    input.and_then(|i| i.ui_state.get("agents_notices")),
-                    state,
-                    frame.theme,
-                )
-            })
             .or_else(|| {
                 let slot = self.transcript_text.slot_name(mount)?;
                 input?.transcript_text_slot.as_ref()?.draw_slot(
@@ -542,6 +529,16 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
 ];
 
 const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
+    (
+        "review_status",
+        "editable",
+        native_slots::review_draft::TITLE,
+    ),
+    (
+        "review_status",
+        "editable",
+        native_slots::review_draft::BODY,
+    ),
     (
         "issue_triage",
         "has_reason_slot",
@@ -1442,6 +1439,10 @@ impl Live {
             };
         }
         match slot {
+            native_slots::review_draft::TITLE
+            | native_slots::review_draft::BODY => {
+                native_slots::review_draft::draw(slot, state, frame.theme)
+            }
             native_slots::widgets::SIDEBAR_BRAND_SLOT => {
                 Some(super::sidebar_brand(frame.titlebar_inset, frame.theme))
             }

@@ -1,23 +1,43 @@
-//! Pull requests and local bookmarks shipped from a run (ADR 0023, ADR
-//! 0077): the multi-repository draft the host composes from the run's
-//! commits across touched repositories, and live CI / review / merge
-//! standing once opened on the forge.
+//! One change belongs to one session. Draft identity authorizes the
+//! reviewed proposal. A merge also names the exact remote head.
 
-use serde::{Deserialize, Serialize};
-
-const fn default_true() -> bool {
-    true
-}
+use std::num::NonZeroU64;
 
 pub use heiko_ui_plugin::{
-    forge::{Checks, ReviewDecision as Review},
+    forge::{Checks, Opened, RepositoryName, ReviewDecision as Review},
     pr_draft::PrCommit,
 };
+use serde::{Deserialize, Serialize};
+
+use crate::view::Ending;
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct DraftId(
+    #[cbor(n(0), with = "heiko_crdt::canonical::cbor::uuid")] uuid::Uuid,
+);
+
+impl DraftId {
+    pub fn fresh() -> Self {
+        Self(uuid::Uuid::new_v4())
+    }
+}
 
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     Eq,
     Serialize,
@@ -25,87 +45,25 @@ pub use heiko_ui_plugin::{
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub enum PrState {
-    /// The user is still editing it.
-    #[default]
+#[serde(deny_unknown_fields)]
+pub struct Local {
     #[n(0)]
-    Draft,
+    pub id: DraftId,
     #[n(1)]
-    Creating,
+    pub label: String,
     #[n(2)]
-    Opened {
-        #[n(0)]
-        number: u64,
-        #[n(1)]
-        url: String,
-        #[n(2)]
-        checks: Checks,
-        #[n(3)]
-        #[serde(default)]
-        review: Review,
-        #[n(4)]
-        #[serde(default = "default_true")]
-        mergeable: bool,
-    },
+    pub bookmark: String,
     #[n(3)]
-    Merging {
-        #[n(0)]
-        number: u64,
-        #[n(1)]
-        url: String,
-    },
+    pub revision: String,
     #[n(4)]
-    Merged {
-        #[n(0)]
-        number: u64,
-        #[n(1)]
-        url: String,
-    },
+    pub title: String,
     #[n(5)]
-    Closed {
-        #[n(0)]
-        number: u64,
-        #[n(1)]
-        url: String,
-    },
-    #[n(6)]
-    Failed(#[n(0)] String),
+    pub body: String,
 }
 
-impl PrState {
-    pub fn is_open_or_done(&self) -> bool {
-        matches!(
-            self,
-            Self::Opened { .. }
-                | Self::Merging { .. }
-                | Self::Merged { .. }
-                | Self::Closed { .. }
-        )
-    }
-
-    pub fn is_live(&self) -> bool {
-        matches!(self, Self::Opened { .. } | Self::Merging { .. })
-    }
-
-    pub fn number_and_url(&self) -> Option<(u64, &str)> {
-        match self {
-            Self::Opened { number, url, .. }
-            | Self::Merging { number, url }
-            | Self::Merged { number, url }
-            | Self::Closed { number, url } => Some((*number, url.as_str())),
-            Self::Draft | Self::Creating | Self::Failed(_) => None,
-        }
-    }
-}
-
-/// The revisions one repository's entry in a pull request set is bound to
-/// (ADR 0082): what it carries, where its branch is, and what its tests and
-/// checks ran on. Validation reads as current only while the revision it
-/// ran on is still the one it vouches for.
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     Eq,
     Serialize,
@@ -113,81 +71,41 @@ impl PrState {
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct Revisions {
-    /// The run's commit this entry carries, in hex: the run's head when the
-    /// draft was written, then the last of the run's commits pushed.
+#[serde(deny_unknown_fields)]
+pub struct Proposal {
     #[n(0)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revision: Option<String>,
-    /// The branch's head on the forge, once pushed.
+    pub id: DraftId,
     #[n(1)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pushed: Option<String>,
-    /// The run's commit the tests in the description passed on.
+    pub label: String,
     #[n(2)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests_on: Option<String>,
-    /// The branch head the forge last reported checks for.
+    pub repo: RepositoryName,
     #[n(3)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks_on: Option<String>,
-}
-
-/// An additional repository's pull request in a multi-repo run (ADR 0077).
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RepoPullRequest {
-    /// `owner/name`.
-    #[n(0)]
-    pub repo: String,
-    /// Short repository name in the project (`heiko-plugins`).
-    #[n(1)]
-    #[serde(default)]
-    pub repo_name: String,
-    #[n(2)]
-    pub head: String,
-    #[n(3)]
+    pub branch: String,
+    #[n(4)]
     pub base: String,
-    #[n(4)]
-    pub mergeable: bool,
     #[n(5)]
-    pub summary: String,
+    pub onto: String,
     #[n(6)]
-    pub tests: Option<String>,
+    pub revision: String,
     #[n(7)]
     pub title: String,
     #[n(8)]
     pub body: String,
     #[n(9)]
-    pub commits: Vec<PrCommit>,
+    pub summary: String,
     #[n(10)]
-    #[serde(default)]
-    pub draft: bool,
+    pub tests: Option<String>,
     #[n(11)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_error: Option<String>,
+    pub commits: Vec<PrCommit>,
     #[n(12)]
-    pub state: PrState,
+    pub draft: bool,
     #[n(13)]
-    #[serde(default)]
-    pub revisions: Revisions,
+    pub keep_pushing: bool,
 }
 
-/// A local bookmark (`ship/<issue-or-slug>`) kept for a touched repository
-/// that has no GitHub remote (ADR 0077).
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     Eq,
     Serialize,
@@ -195,43 +113,23 @@ pub struct RepoPullRequest {
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct LocalBookmark {
+pub enum ChangeReview {
     #[n(0)]
-    pub repo: String,
+    Local(#[n(0)] Local),
     #[n(1)]
-    pub bookmark: String,
-    /// Last commit SHA this run wrote to `bookmark`, used for CAS updates.
+    Bookmarked(#[n(0)] Local),
     #[n(2)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-}
-
-/// Per-repository title/description overrides sent when shipping a
-/// multi-repo pull request set.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct PrDraftEdit {
-    #[n(0)]
-    pub repo: String,
-    #[n(1)]
-    pub title: String,
-    #[n(2)]
-    pub body: String,
+    Draft(#[n(0)] Proposal),
+    /// A retry may reconcile this exact submission, never edit it.
+    #[n(3)]
+    Publishing(#[n(0)] Proposal),
+    #[n(4)]
+    Pull(#[n(0)] PullRequest),
 }
 
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     Eq,
     Serialize,
@@ -240,382 +138,227 @@ pub struct PrDraftEdit {
     minicbor::Decode,
 )]
 pub struct PullRequest {
-    /// `owner/name` (empty when shipping local-only bookmarks with 0 forge PRs).
     #[n(0)]
-    pub repo: String,
-    /// Short repository name in the project (`heiko-agent`).
+    pub proposal: Proposal,
     #[n(1)]
-    #[serde(default)]
-    pub repo_name: String,
-    /// The branch heiko pushes.
+    pub pull: Opened,
+    /// The most recent local commit carried by this pull.
+    #[n(2)]
+    pub revision: String,
+    /// The object we actually pushed, after replay and signing.
+    #[n(3)]
+    pub pushed: String,
+    /// The branch can advance on the forge independently.
+    #[n(4)]
+    pub head: String,
+    #[n(5)]
+    pub state: PrState,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub enum PrState {
+    #[n(0)]
+    Open {
+        #[n(0)]
+        draft: bool,
+        #[n(1)]
+        checks: Checks,
+        #[n(2)]
+        review: Review,
+        #[n(3)]
+        mergeable: bool,
+        #[n(4)]
+        checks_on: Option<String>,
+        #[n(5)]
+        push_error: Option<String>,
+    },
+    #[n(1)]
+    Closed,
+    #[n(2)]
+    Merged,
+    /// The forge merged a previous version while local work remained.
+    #[n(3)]
+    FollowUp,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub enum Publish {
+    #[n(0)]
+    Bookmark(#[n(0)] DraftId),
+    #[n(1)]
+    Open(#[n(0)] Submission),
+    #[n(2)]
+    Reconcile(#[n(0)] DraftId),
+}
+
+/// Only editable fields can come back from the client.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Submission {
+    #[n(0)]
+    pub id: DraftId,
+    #[n(1)]
+    pub title: String,
+    #[n(2)]
+    pub body: String,
+    #[n(3)]
+    pub draft: bool,
+    #[n(4)]
+    pub keep_pushing: bool,
+    #[n(5)]
+    pub reviewers: Vec<String>,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct MergeTarget {
+    #[n(0)]
+    pub id: DraftId,
+    #[n(1)]
+    pub number: NonZeroU64,
     #[n(2)]
     pub head: String,
-    #[n(3)]
-    pub base: String,
-    /// Whether the head merges into the base cleanly.
-    #[n(4)]
-    pub mergeable: bool,
-    /// What the run it comes from did: `3 files over 6 turns`.
-    #[n(5)]
-    pub summary: String,
-    /// The tests the run passed, in words: `14 tests passed, 4 new`.
-    #[n(6)]
-    pub tests: Option<String>,
-    #[n(7)]
-    pub title: String,
-    /// The description, written from the run.
-    #[n(8)]
-    pub body: String,
-    #[n(9)]
-    pub commits: Vec<PrCommit>,
-    #[n(10)]
-    pub draft: bool,
-    /// Push the run's later turns to the same branch.
-    #[n(11)]
-    pub keep_pushing: bool,
-    /// Last follow-up push error on the primary repository, if any.
-    #[n(12)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_error: Option<String>,
-    #[n(13)]
-    pub state: PrState,
-    /// What the primary repository's entry is bound to (ADR 0082).
-    #[n(14)]
-    #[serde(default)]
-    pub revisions: Revisions,
-    /// Additional GitHub repositories touched by this run (ADR 0077).
-    #[n(15)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub siblings: Vec<RepoPullRequest>,
-    /// Local-only repositories touched by this run (`ship/<slug>`).
-    #[n(16)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub local_bookmarks: Vec<LocalBookmark>,
+}
+
+impl ChangeReview {
+    pub fn id(&self) -> DraftId {
+        match self {
+            Self::Local(local) | Self::Bookmarked(local) => local.id,
+            Self::Draft(p) | Self::Publishing(p) => p.id,
+            Self::Pull(p) => p.proposal.id,
+        }
+    }
+    pub fn ending(&self) -> Option<Ending> {
+        match self {
+            Self::Bookmarked(_) => Some(Ending::Bookmarked),
+            Self::Pull(p) if p.state == PrState::Merged => Some(Ending::Merged),
+            _ => None,
+        }
+    }
+
+    pub fn pull(&self) -> Option<&PullRequest> {
+        match self {
+            Self::Pull(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn proposal(&self) -> Option<&Proposal> {
+        match self {
+            Self::Draft(p) | Self::Publishing(p) => Some(p),
+            Self::Pull(p) => Some(&p.proposal),
+            Self::Local(_) | Self::Bookmarked(_) => None,
+        }
+    }
+
+    pub fn revision(&self) -> &str {
+        match self {
+            Self::Local(local) | Self::Bookmarked(local) => &local.revision,
+            Self::Draft(p) | Self::Publishing(p) => &p.revision,
+            Self::Pull(p) => &p.revision,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Local(local) | Self::Bookmarked(local) => &local.label,
+            Self::Draft(p) | Self::Publishing(p) => &p.label,
+            Self::Pull(p) => &p.proposal.label,
+        }
+    }
+
+    pub fn publish(&self) -> Option<Publish> {
+        match self {
+            Self::Local(local) => Some(Publish::Bookmark(local.id)),
+            Self::Draft(p) => Some(Publish::Open(Submission {
+                id: p.id,
+                title: p.title.clone(),
+                body: p.body.clone(),
+                draft: p.draft,
+                keep_pushing: p.keep_pushing,
+                reviewers: Vec::new(),
+            })),
+            Self::Publishing(p) => Some(Publish::Reconcile(p.id)),
+            Self::Bookmarked(_) | Self::Pull(_) => None,
+        }
+    }
 }
 
 impl PullRequest {
-    /// Whether the pull request set has been opened on the forge (or shipped).
-    pub fn is_open(&self) -> bool {
-        self.state.is_open_or_done()
-            || self.siblings.iter().any(|s| s.state.is_open_or_done())
-    }
-
-    /// Whether at least one pull request in the set is currently open/merging.
-    pub fn has_live_prs(&self) -> bool {
-        (!self.repo.is_empty() && self.state.is_live())
-            || self.siblings.iter().any(|s| s.state.is_live())
-    }
-
-    /// Total number of forge pull requests in this set.
-    pub fn total_prs(&self) -> usize {
-        usize::from(!self.repo.is_empty()) + self.siblings.len()
-    }
-
-    /// Iterates `(repo, repo_name, head, base, title, state)` across all
-    /// forge pull requests in this set.
-    pub fn all_states(
-        &self,
-    ) -> impl Iterator<Item = (&str, &str, &str, &str, &str, &PrState)> {
-        let primary = (!self.repo.is_empty()).then_some((
-            self.repo.as_str(),
-            if self.repo_name.is_empty() {
-                self.repo.as_str()
-            } else {
-                self.repo_name.as_str()
-            },
-            self.head.as_str(),
-            self.base.as_str(),
-            self.title.as_str(),
-            &self.state,
-        ));
-        let rest = self.siblings.iter().map(|s| {
-            (
-                s.repo.as_str(),
-                if s.repo_name.is_empty() {
-                    s.repo.as_str()
-                } else {
-                    s.repo_name.as_str()
-                },
-                s.head.as_str(),
-                s.base.as_str(),
-                s.title.as_str(),
-                &s.state,
-            )
-        });
-        primary.into_iter().chain(rest)
-    }
-
-    /// Whether every pull request in the set has merged.
-    pub fn all_merged(&self) -> bool {
-        let mut count = 0;
-        for (_, _, _, _, _, state) in self.all_states() {
-            count += 1;
-            if !matches!(state, PrState::Merged { .. }) {
-                return false;
-            }
+    pub fn target(&self) -> MergeTarget {
+        MergeTarget {
+            id: self.proposal.id,
+            number: self.pull.number,
+            head: self.head.clone(),
         }
-        count > 0
     }
 
-    /// Iterates `(repo, draft, push_error, state)` across all forge pull
-    /// requests in this set.
-    fn all_repo_meta(
-        &self,
-    ) -> impl Iterator<Item = (&str, bool, Option<&str>, &PrState)> {
-        let primary = (!self.repo.is_empty()).then_some((
-            self.repo.as_str(),
-            self.draft,
-            self.push_error.as_deref(),
-            &self.state,
-        ));
-        let rest = self.siblings.iter().map(|s| {
-            (s.repo.as_str(), s.draft, s.push_error.as_deref(), &s.state)
-        });
-        primary.into_iter().chain(rest)
+    pub fn ready_to_merge(&self) -> bool {
+        matches!(&self.state,PrState::Open{
+            draft:false, checks:Checks::Passed|Checks::None, review:Review::Approved|Review::None|Review::Pending,mergeable:true,
+            checks_on:Some(on),push_error:None,
+        } if !on.is_empty() && on==&self.head)
     }
 
-    /// Whether any open pull request has failing CI, requested changes,
-    /// merge conflicts, or an unresolved follow-up push error.
     pub fn needs_attention(&self) -> Option<String> {
-        for (repo, _, push_error, state) in self.all_repo_meta() {
-            if !matches!(state, PrState::Merged { .. })
-                && let Some(err) = push_error
-                && !err.is_empty()
-            {
-                if let Some((number, _)) = state.number_and_url() {
-                    return Some(format!(
-                        "{repo}#{number}: push failed: {err}"
-                    ));
-                }
-                return Some(format!("{repo}: push failed: {err}"));
-            }
-            if let PrState::Opened {
-                number,
-                checks,
-                review,
-                mergeable,
-                ..
-            } = state
-            {
-                if *checks == Checks::Failed {
-                    return Some(format!("{repo}#{number}: checks failed"));
-                }
-                if *review == Review::ChangesRequested {
-                    return Some(format!("{repo}#{number}: changes requested"));
-                }
-                if !mergeable {
-                    return Some(format!("{repo}#{number}: merge conflict"));
-                }
-            }
+        let PrState::Open {
+            checks,
+            review,
+            mergeable,
+            push_error,
+            ..
+        } = &self.state
+        else {
+            return None;
+        };
+        let at = format!("{}#{}", self.proposal.repo, self.pull.number);
+        if let Some(err) = push_error {
+            return Some(format!("{at}: push failed: {err}"));
+        }
+        if *checks == Checks::Failed {
+            return Some(format!("{at}: checks failed"));
+        }
+        if *review == Review::ChangesRequested {
+            return Some(format!("{at}: changes requested"));
+        }
+        if !mergeable && *checks != Checks::Running {
+            return Some(format!("{at}: cannot merge yet"));
         }
         None
-    }
-
-    /// Whether all non-merged pull requests in the set are non-draft,
-    /// conflict-free, have no unresolved push errors, and have passing (or
-    /// no) checks with no requested changes or pending Running checks.
-    pub fn ready_to_merge(&self) -> bool {
-        if !self.has_live_prs() {
-            return false;
-        }
-        if self.repo.is_empty() && self.draft {
-            return false;
-        }
-        let mut any_open = false;
-        for (_, draft, push_error, state) in self.all_repo_meta() {
-            match state {
-                PrState::Merged { .. } => {}
-                PrState::Opened {
-                    checks: Checks::Passed | Checks::None,
-                    review: Review::Approved | Review::None | Review::Pending,
-                    mergeable: true,
-                    ..
-                } => {
-                    if draft || push_error.is_some_and(|err| !err.is_empty()) {
-                        return false;
-                    }
-                    any_open = true;
-                }
-                _ => return false,
-            }
-        }
-        any_open
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn draw_checks(tc: &hegel::TestCase) -> Checks {
-        use hegel::generators as gs;
-        match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
-            0 => Checks::Running,
-            1 => Checks::Passed,
-            2 => Checks::Failed,
-            _ => Checks::None,
-        }
-    }
-
-    fn draw_review(tc: &hegel::TestCase) -> Review {
-        use hegel::generators as gs;
-        match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
-            0 => Review::None,
-            1 => Review::Pending,
-            2 => Review::Approved,
-            _ => Review::ChangesRequested,
-        }
-    }
-
-    fn draw_state(tc: &hegel::TestCase, number: u64) -> PrState {
-        use hegel::generators as gs;
-        let url = format!("https://github.com/acme/r/pull/{number}");
-        match tc.draw(gs::integers::<u8>().min_value(0).max_value(6)) {
-            0 => PrState::Draft,
-            1 => PrState::Creating,
-            2 => PrState::Opened {
-                number,
-                url,
-                checks: draw_checks(tc),
-                review: draw_review(tc),
-                mergeable: tc.draw(gs::booleans()),
-            },
-            3 => PrState::Merging { number, url },
-            4 => PrState::Merged { number, url },
-            5 => PrState::Closed { number, url },
-            _ => PrState::Failed("boom".into()),
-        }
-    }
-
-    #[hegel::test(test_cases = 200)]
-    fn pull_request_state_aggregation_laws(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let has_primary = tc.draw(gs::booleans());
-        let draft = tc.draw(gs::booleans());
-        let primary_push_err =
-            tc.draw(gs::booleans()).then(|| "lease rejected".to_owned());
-        let primary_state = draw_state(&tc, 10);
-        let sibling_count =
-            tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
-        let siblings: Vec<RepoPullRequest> = (0..sibling_count)
-            .map(|i| RepoPullRequest {
-                repo: format!("acme/sib-{i}"),
-                repo_name: format!("sib-{i}"),
-                head: "heiko/feat".into(),
-                base: "main".into(),
-                mergeable: true,
-                title: format!("Sib {i}"),
-                draft: tc.draw(gs::booleans()),
-                push_error: tc
-                    .draw(gs::booleans())
-                    .then(|| format!("push failed on sib-{i}")),
-                state: draw_state(&tc, 20 + i as u64),
-                ..RepoPullRequest::default()
-            })
-            .collect();
-        let local_count =
-            tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
-        let local_bookmarks: Vec<LocalBookmark> = (0..local_count)
-            .map(|i| LocalBookmark {
-                repo: format!("local-{i}"),
-                bookmark: "ship/feat".into(),
-                target: None,
-            })
-            .collect();
-        let pr = PullRequest {
-            repo: if has_primary {
-                "acme/primary".into()
-            } else {
-                String::new()
-            },
-            repo_name: if has_primary {
-                "primary".into()
-            } else {
-                String::new()
-            },
-            head: "heiko/feat".into(),
-            base: "main".into(),
-            mergeable: true,
-            title: "Primary".into(),
-            draft,
-            push_error: primary_push_err,
-            state: primary_state,
-            siblings,
-            local_bookmarks,
-            ..PullRequest::default()
-        };
-
-        let states: Vec<&PrState> =
-            pr.all_states().map(|(_, _, _, _, _, s)| s).collect();
-        assert_eq!(pr.total_prs(), states.len());
-
-        // Mutual exclusion: needs_attention and ready_to_merge never coexist.
-        let attention = pr.needs_attention();
-        let ready = pr.ready_to_merge();
-        assert!(
-            !(attention.is_some() && ready),
-            "needs_attention ({attention:?}) and ready_to_merge cannot both hold"
-        );
-
-        let any_unmerged_draft = pr
-            .all_repo_meta()
-            .any(|(_, d, _, s)| d && !matches!(s, PrState::Merged { .. }));
-        if any_unmerged_draft || (!has_primary && draft) {
-            assert!(!ready, "draft PR sets are never ready_to_merge");
-        }
-
-        if pr.all_merged() {
-            assert!(pr.total_prs() > 0);
-            assert!(!pr.has_live_prs());
-            assert!(!ready);
-            assert_eq!(attention, None);
-        }
-
-        // Single-bad-PR dominance oracle (includes per-repo push errors).
-        let any_bad = pr.all_repo_meta().any(|(_, _, push_err, s)| {
-            let has_push_err = !matches!(s, PrState::Merged { .. })
-                && push_err.is_some_and(|e| !e.is_empty());
-            has_push_err
-                || matches!(
-                    s,
-                    PrState::Opened {
-                        checks: Checks::Failed,
-                        ..
-                    } | PrState::Opened {
-                        review: Review::ChangesRequested,
-                        ..
-                    } | PrState::Opened {
-                        mergeable: false,
-                        ..
-                    }
-                )
-        });
-        assert_eq!(attention.is_some(), any_bad);
-        if any_bad {
-            assert!(!ready);
-        }
-
-        // Exact ready_to_merge oracle.
-        let any_opened =
-            states.iter().any(|s| matches!(s, PrState::Opened { .. }));
-        let all_clear = pr.all_repo_meta().all(|(_, d, push_err, s)| match s {
-            PrState::Merged { .. } => true,
-            PrState::Opened {
-                checks: Checks::Passed | Checks::None,
-                review: Review::Approved | Review::None | Review::Pending,
-                mergeable: true,
-                ..
-            } => !d && push_err.is_none_or(str::is_empty),
-            _ => false,
-        });
-        assert_eq!(ready, !(draft && !has_primary) && any_opened && all_clear);
-
-        // Local-only sets with zero forge PRs never report forge states.
-        if !has_primary && pr.siblings.is_empty() {
-            assert!(!pr.has_live_prs());
-            assert!(!pr.all_merged());
-            assert!(!ready);
-            assert_eq!(attention, None);
-        }
     }
 }

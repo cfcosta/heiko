@@ -157,7 +157,7 @@ t.screen(
 			id = "run-merged",
 			title = "Merged change",
 			project = "personal",
-			ending = { Merged = { prs = 1 } },
+			ending = "Merged",
 			inbox_status = "waiting",
 			prompt = "Finished work",
 		})

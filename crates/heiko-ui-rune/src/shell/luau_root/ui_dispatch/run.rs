@@ -53,7 +53,7 @@ pub(super) fn apply(
                     return None;
                 };
                 let run = ws.selected_client_run().run()?;
-                let pr = ws.synced.pull_requests.get(&run.id);
+                let pr = ws.synced.reviews.get(&run.id);
                 crate::shell::luau_root::ui_state::review::offers_review(
                     run, pr,
                 )

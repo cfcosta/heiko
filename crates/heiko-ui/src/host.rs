@@ -52,7 +52,6 @@ use crate::{
     accounts::Credentials,
     catalog::{Catalog, PluginInfo, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
-    pull_request::PrState,
     setup::SetupUpdate,
     update::{HostUpdate, Input, Resumption},
     view::{Ending, HEIKO_MESSAGE_RECORD, Picture, RunView, Stored},
@@ -195,11 +194,11 @@ pub struct Host {
     keep_push_dirty: Arc<Mutex<HashSet<RunId>>>,
     /// Wakes the background coalescing keep-pushing worker in [`Host::drive`].
     keep_push_wanted: Arc<tokio::sync::Notify>,
-    /// Broadcasts live [`crate::pull_request::PullRequest`] state transitions
+    /// Broadcasts live [`crate::pull_request::ChangeReview`] state transitions
     /// (partial merge, push errors, keep-pushing updates) to attached loops.
-    pr_update_tx: tokio::sync::broadcast::Sender<(
+    review_tx: tokio::sync::broadcast::Sender<(
         RunId,
-        crate::pull_request::PullRequest,
+        crate::pull_request::ChangeReview,
     )>,
     /// Fast PR poll interval while checks are `Checks::Running` (issue #17).
     pr_poll_fast: std::time::Duration,
@@ -498,7 +497,7 @@ impl Host {
         let catalog_state =
             Arc::new(Mutex::new(repos::CatalogState::new(list)));
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
-        let (pr_update_tx, _) = tokio::sync::broadcast::channel(128);
+        let (review_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
             base: agent,
@@ -532,7 +531,7 @@ impl Host {
             crdt_saving: Saving::default(),
             keep_push_dirty: Arc::default(),
             keep_push_wanted: Arc::default(),
-            pr_update_tx,
+            review_tx,
             pr_poll_fast: std::time::Duration::from_secs(15),
             pr_poll_idle: std::time::Duration::from_secs(60),
             catalog_wanted: Arc::default(),

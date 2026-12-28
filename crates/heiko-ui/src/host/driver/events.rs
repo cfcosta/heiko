@@ -162,6 +162,31 @@ impl<'a> EventCtx<'a> {
     /// Runs `job`, maps `Result<T, String>` into a single [`HostUpdate`] via
     /// `build_update`, and sends it to `out` (eliminating duplicate success/error
     /// cloning and constructors).
+    fn review_job<F>(
+        &self,
+        run: RunId,
+        job: impl FnOnce(Arc<Host>, RunId) -> F + Send + 'static,
+    ) where
+        F: Future<Output = anyhow::Result<crate::pull_request::ChangeReview>>
+            + Send
+            + 'static,
+    {
+        let job_run = run.clone();
+        let failed = run.clone();
+        let host = self.host.clone();
+        self.spawn_job(
+            move |host| job(host, job_run),
+            move |review, _| {
+                if review.pull().is_some() && review.ending().is_none() {
+                    ensure_pr_watcher(&host, run);
+                }
+            },
+            move |error, out| {
+                send_update(out, HostUpdate::ShipFailed { run: failed, error })
+            },
+        );
+    }
+
     fn spawn_result<T, F>(
         &self,
         job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
@@ -339,131 +364,23 @@ pub(super) fn handle_workspace_event(
                 host.resume_cut_off(&run).await
             }),
         WorkspaceEvent::Cancel { run } => ctx.host.cancel(&run),
-
-        // Pull request shipping
-        WorkspaceEvent::PreparePullRequest { run } => {
-            let (job_run, failed_run) = (run.clone(), run.clone());
-            ctx.spawn_job(
-                async move |host| host.prepare_pull_request(&job_run).await,
-                move |draft, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PullRequest {
-                            run,
-                            pr: Box::new(draft),
-                        },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PullRequestState {
-                            run: failed_run,
-                            state: PrState::Failed(error.clone()),
-                        },
-                    );
-                    send_alert(out, "Could not write the pull request", error);
-                },
-            );
-        }
-        WorkspaceEvent::CreatePullRequest {
-            run,
-            title,
-            body,
-            draft,
-            keep_pushing,
-            reviewers,
-            ..
-        } => {
-            let Some(prepared) = ctx.host.draft(&run) else {
-                // Answered, so a waiting screen is released (issue #113).
-                ctx.send(HostUpdate::ShipFailed {
-                    run,
-                    error: "No pull request is prepared for this run."
-                        .to_owned(),
-                });
-                return;
-            };
-            // Every screen shows the opening at once (issue #113).
-            ctx.send(HostUpdate::PullRequestState {
-                run: run.clone(),
-                state: PrState::Creating,
-            });
-            let (job_run, failed_run) = (run.clone(), run.clone());
-            let watcher_host = ctx.host.clone();
-            ctx.spawn_job(
-                async move |host| {
-                    host.ship_pull_requests(
-                        &job_run,
-                        &prepared,
-                        &title,
-                        &body,
-                        draft,
-                        keep_pushing,
-                        &reviewers,
-                    )
-                    .await
-                },
-                move |shipped, out| {
-                    let watch = !shipped.repo.is_empty();
-                    let local_count = shipped.local_bookmarks.len();
-                    send_update(
-                        out,
-                        HostUpdate::PullRequest {
-                            run: run.clone(),
-                            pr: Box::new(shipped),
-                        },
-                    );
-                    if watch {
-                        ensure_pr_watcher(&watcher_host, run, out.clone());
-                    } else if local_count > 0 {
-                        send_update(
-                            out,
-                            HostUpdate::PullRequestMerged {
-                                run,
-                                prs: local_count,
-                            },
-                        );
-                    }
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PullRequestState {
-                            run: failed_run,
-                            state: PrState::Failed(error),
-                        },
-                    );
-                },
-            );
-        }
-        WorkspaceEvent::MergePullRequest { run } => {
-            let (job_run, failed_run) = (run.clone(), run.clone());
-            ctx.spawn_job(
-                async move |host| {
-                    host.merge_pull_requests(
-                        &job_run,
-                        heiko_ui_plugin::forge::MergeMethod::Squash,
-                    )
-                    .await
-                },
-                move |prs, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PullRequestMerged { run, prs },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::ShipFailed {
-                            run: failed_run,
-                            error: error.clone(),
-                        },
-                    );
-                    send_alert(out, "Could not merge the pull requests", error);
-                },
-            );
+        WorkspaceEvent::PrepareReview { run } => ctx
+            .review_job(run, async move |host, run| {
+                host.prepare_review(&run).await
+            }),
+        WorkspaceEvent::Publish { run, request } => ctx
+            .review_job(run, async move |host, run| {
+                host.publish(&run, request).await
+            }),
+        WorkspaceEvent::MergePullRequest { run, target } => {
+            ctx.review_job(run, async move |host, run| {
+                host.merge_pull_request(
+                    &run,
+                    &target,
+                    heiko_ui_plugin::forge::MergeMethod::Squash,
+                )
+                .await
+            })
         }
 
         // Plugins, settings, UI state & Class A CRDT

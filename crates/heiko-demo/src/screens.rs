@@ -219,6 +219,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("pr", |ws, _| open_pr(ws, pull_request())),
     ("pr-opened", |ws, _| open_pr(ws, opened_pull_request())),
     // Review & ship (ADR 0082)
+    ("ship-local", |ws, _| {
+        ship_at(ws, Some(local_review()), AGENT_HEAD)
+    }),
     ("ship-review", |ws, _| ship_at(ws, None, AGENT_HEAD)),
     ("ship-draft", |ws, _| {
         ship_at(ws, Some(pull_request()), AGENT_HEAD)
@@ -440,17 +443,8 @@ fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     nav(ws, Route::Run(run));
 }
 
-fn open_pr(ws: &mut HeadlessWorkspace, pr: PullRequest) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    let _ = ws.apply(
-        &HostUpdate::PullRequest {
-            run: run.clone(),
-            pr: Box::new(pr),
-        },
-        0,
-    );
-    nav(ws, Route::PullRequest(run));
+fn open_pr(ws: &mut HeadlessWorkspace, pr: ChangeReview) {
+    ship_at(ws, Some(pr), AGENT_HEAD)
 }
 
 /// Claude Code's panel as it is with `path` saved as its binary and
@@ -569,24 +563,24 @@ fn apply_tool_call(
     );
 }
 
-fn ship_at(ws: &mut HeadlessWorkspace, pr: Option<PullRequest>, agent: &str) {
+fn ship_at(ws: &mut HeadlessWorkspace, pr: Option<ChangeReview>, agent: &str) {
     ensure_retry_after(ws);
     let run = run_id();
     if let Some(view) = ws.synced.runs.iter_mut().find(|v| v.id == run) {
         view.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
     }
     let _ = ws.apply(
-        &HostUpdate::RunHeads {
+        &HostUpdate::Revision {
             run: run.clone(),
-            heads: run_heads(agent),
+            revision: Some(agent.to_owned()),
         },
         0,
     );
     if let Some(pr) = pr {
         let _ = ws.apply(
-            &HostUpdate::PullRequest {
+            &HostUpdate::Review {
                 run: run.clone(),
-                pr: Box::new(pr),
+                review: Box::new(pr),
             },
             0,
         );

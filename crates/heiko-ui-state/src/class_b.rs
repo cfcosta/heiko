@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     catalog::Catalog,
     class_a::ClassAState,
-    pull_request::PullRequest,
+    pull_request::ChangeReview,
     update::HostUpdate,
     view::{Item, RunView},
     workspace::Synced,
@@ -122,7 +122,7 @@ fn encode_run_item_leaf(item: &Item) -> Vec<u8> {
 
 const KEY_CATALOG: &[u8] = b"catalog";
 const KEY_RUN_ORDER: &[u8] = b"run_order";
-const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
+const KEY_REVIEWS: &[u8] = b"reviews";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
 
@@ -218,9 +218,9 @@ impl ClassBMerkle {
         let run_order: Vec<&RunId> =
             phone_synced.runs.iter().map(|r| &r.id).collect();
         insert_cbor(&mut catalog, KEY_RUN_ORDER, &run_order);
-        let pull_requests: BTreeMap<&RunId, &PullRequest> =
-            phone_synced.pull_requests.iter().collect();
-        insert_cbor(&mut catalog, KEY_PULL_REQUESTS, &pull_requests);
+        let reviews: BTreeMap<&RunId, &ChangeReview> =
+            phone_synced.reviews.iter().collect();
+        insert_cbor(&mut catalog, KEY_REVIEWS, &reviews);
         insert_cbor(&mut catalog, KEY_QUERY_RESULT, &phone_synced.query_result);
         insert_cbor(&mut catalog, KEY_UI_STATE, &phone_synced.ui_state);
 
@@ -251,8 +251,8 @@ impl ClassBMerkle {
         let catalog: Catalog = decode_or_default(&self.catalog, KEY_CATALOG)?;
         let run_order: Vec<RunId> =
             decode_or_default(&self.catalog, KEY_RUN_ORDER)?;
-        let pull_requests: BTreeMap<RunId, PullRequest> =
-            decode_or_default(&self.catalog, KEY_PULL_REQUESTS)?;
+        let reviews: BTreeMap<RunId, ChangeReview> =
+            decode_or_default(&self.catalog, KEY_REVIEWS)?;
         let query_result: Option<Result<heiko_store::Table, String>> =
             decode_or_default(&self.catalog, KEY_QUERY_RESULT)?;
         let ui_state: UiState = decode_or_default(&self.catalog, KEY_UI_STATE)?;
@@ -331,7 +331,7 @@ impl ClassBMerkle {
         Ok(Synced {
             runs,
             catalog,
-            pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
+            reviews: reviews.into_iter().collect::<HashMap<_, _>>(),
             query_result,
             ui_state,
             crdt,
@@ -537,7 +537,7 @@ struct RetainedGeneration {
 struct CachedCatalogFields {
     raw_catalog: Catalog,
     run_order: Vec<RunId>,
-    pull_requests: BTreeMap<RunId, PullRequest>,
+    reviews: BTreeMap<RunId, ChangeReview>,
     query_result: Option<Result<heiko_store::Table, String>>,
     raw_ui_state: UiState,
 }
@@ -606,8 +606,8 @@ impl ClassBMerkleIndex {
         // 1. Incremental `catalog` domain update.
         let run_order: Vec<RunId> =
             synced.runs.iter().map(|r| r.id.clone()).collect();
-        let pull_requests: BTreeMap<RunId, PullRequest> = synced
-            .pull_requests
+        let reviews: BTreeMap<RunId, ChangeReview> = synced
+            .reviews
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
@@ -627,14 +627,10 @@ impl ClassBMerkleIndex {
                 prev.run_order = run_order;
                 changed = true;
             }
-            if prev.pull_requests != pull_requests {
-                insert_cbor(
-                    &mut self.catalog,
-                    KEY_PULL_REQUESTS,
-                    &pull_requests,
-                );
+            if prev.reviews != reviews {
+                insert_cbor(&mut self.catalog, KEY_REVIEWS, &reviews);
                 self.metrics.catalog_fields_encoded += 1;
-                prev.pull_requests = pull_requests;
+                prev.reviews = reviews;
                 changed = true;
             }
             if prev.query_result != synced.query_result {
@@ -660,7 +656,7 @@ impl ClassBMerkleIndex {
             stripped_catalog.strip_for_phones();
             insert_cbor(&mut self.catalog, KEY_CATALOG, &stripped_catalog);
             insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
-            insert_cbor(&mut self.catalog, KEY_PULL_REQUESTS, &pull_requests);
+            insert_cbor(&mut self.catalog, KEY_REVIEWS, &reviews);
             insert_cbor(
                 &mut self.catalog,
                 KEY_QUERY_RESULT,
@@ -673,7 +669,7 @@ impl ClassBMerkleIndex {
             self.cached_catalog = Some(CachedCatalogFields {
                 raw_catalog: synced.catalog.clone(),
                 run_order,
-                pull_requests,
+                reviews,
                 query_result: synced.query_result.clone(),
                 raw_ui_state: synced.ui_state.clone(),
             });

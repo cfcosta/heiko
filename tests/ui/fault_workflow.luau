@@ -3,15 +3,16 @@ local t = require("heiko").test
 local ui = require("ui")
 local g = t.gen
 local stages = {
-	{ "ship-review", "Write", "PreparePullRequest", "Write again" },
-	{ "ship-draft", "Open pull request", "CreatePullRequest", "Retry open" },
-	{ "ship-ready", "Merge", "MergePullRequest", "Retry merge" },
+	{ "ship-review", "Prepare review", "PrepareReview" },
+	{ "ship-local", "Save bookmark", "Publish" },
+	{ "ship-draft", "Open pull request", "Publish" },
+	{ "ship-ready", "Merge pull request", "MergePullRequest" },
 }
 
 -- The id of the stage's action button. The label alone is not enough:
 -- the step header also shows the word "Merge".
 local function button(m)
-	local label = m.failure ~= nil and m.stage[4] or m.stage[2]
+	local label = m.stage[2]
 	return assert(ui.find_button(m.app, label), "missing button " .. label).id
 end
 

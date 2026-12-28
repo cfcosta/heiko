@@ -2,7 +2,7 @@
 //! or a merged review with no remaining local work closes the session.
 
 use heiko_ui_plugin::{
-    forge::{OpenPull, Opened, PullState, PullStatus, RepositoryName},
+    forge::{OpenPull, Opened, PullState, PullStatus},
     points::IssuePr,
     vcs::{After, PreparedPush, PublishedStack},
 };
@@ -10,13 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     pull_request::{
+        ChangeReview,
         Checks,
-        LocalBookmark,
-        PrCommit,
+        Local,
+        MergeTarget,
         PrState,
+        Proposal,
         PullRequest,
         Review,
-        Revisions,
     },
     view::Ending,
 };
@@ -38,32 +39,6 @@ pub(super) enum Publication {
     Updating { previous: Tracked, next: Published },
     Merging(Tracked),
     Merged(Tracked),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Local {
-    pub label: String,
-    pub bookmark: String,
-    pub revision: String,
-    pub title: String,
-    pub body: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Proposal {
-    pub label: String,
-    pub repo: RepositoryName,
-    pub branch: String,
-    pub base: String,
-    pub onto: String,
-    pub revision: String,
-    pub title: String,
-    pub body: String,
-    pub summary: String,
-    pub tests: Option<String>,
-    pub commits: Vec<PrCommit>,
-    pub draft: bool,
-    pub keep_pushing: bool,
 }
 
 /// The exact original stack and the object prepared for the remote.
@@ -208,29 +183,37 @@ impl Tracked {
         }
     }
 
-    fn view(&self) -> PullRequest {
-        let mut view = self.proposal.view();
+    pub fn target(&self) -> MergeTarget {
+        MergeTarget {
+            id: self.proposal.id,
+            number: self.pull.number,
+            head: self.head().to_owned(),
+        }
+    }
+
+    fn view(&self, complete: bool) -> PullRequest {
         let (checks, review, mergeable) = self.verdict();
-        let number = self.number();
-        let url = self.pull.url.clone();
-        view.revisions.revision = Some(self.published.source.tip.clone());
-        view.revisions.pushed = Some(self.head().to_owned());
-        view.revisions.checks_on = self.checks_on();
-        view.push_error = self.push_error.clone();
-        view.draft = self.state() == PullState::Draft;
-        view.mergeable = mergeable;
-        view.state = match self.state() {
-            PullState::Merged => PrState::Merged { number, url },
-            PullState::Closed => PrState::Closed { number, url },
-            PullState::Open | PullState::Draft => PrState::Opened {
-                number,
-                url,
+        let state = match self.state() {
+            PullState::Merged if complete => PrState::Merged,
+            PullState::Merged => PrState::FollowUp,
+            PullState::Closed => PrState::Closed,
+            PullState::Open | PullState::Draft => PrState::Open {
+                draft: self.state() == PullState::Draft,
                 checks,
                 review,
                 mergeable,
+                checks_on: self.checks_on(),
+                push_error: self.push_error.clone(),
             },
         };
-        view
+        PullRequest {
+            proposal: self.proposal.clone(),
+            pull: self.pull.clone(),
+            state,
+            revision: self.published.source.tip.clone(),
+            pushed: self.published.push.commit.clone(),
+            head: self.head().to_owned(),
+        }
     }
 
     pub fn issue(&self) -> IssuePr {
@@ -252,64 +235,6 @@ impl Tracked {
     }
 }
 
-impl Proposal {
-    fn view(&self) -> PullRequest {
-        PullRequest {
-            repo: self.repo.to_string(),
-            repo_name: self.label.clone(),
-            head: self.branch.clone(),
-            base: self.base.clone(),
-            mergeable: true,
-            title: self.title.clone(),
-            body: self.body.clone(),
-            summary: self.summary.clone(),
-            tests: self.tests.clone(),
-            commits: self.commits.clone(),
-            draft: self.draft,
-            keep_pushing: self.keep_pushing,
-            state: PrState::Draft,
-            revisions: Revisions {
-                revision: Some(self.revision.clone()),
-                tests_on: Some(self.revision.clone()),
-                ..Revisions::default()
-            },
-            ..PullRequest::default()
-        }
-    }
-}
-
-impl Local {
-    fn view(&self, recorded: bool) -> PullRequest {
-        PullRequest {
-            repo_name: self.label.clone(),
-            head: self.bookmark.clone(),
-            base: "local".into(),
-            mergeable: true,
-            title: self.title.clone(),
-            body: self.body.clone(),
-            summary: "Local bookmark".into(),
-            state: if recorded {
-                PrState::Merged {
-                    number: 0,
-                    url: String::new(),
-                }
-            } else {
-                PrState::Draft
-            },
-            revisions: Revisions {
-                revision: Some(self.revision.clone()),
-                ..Revisions::default()
-            },
-            local_bookmarks: vec![LocalBookmark {
-                repo: self.label.clone(),
-                bookmark: self.bookmark.clone(),
-                target: recorded.then(|| self.revision.clone()),
-            }],
-            ..PullRequest::default()
-        }
-    }
-}
-
 impl Publication {
     pub fn decode(id: &str, raw: &str) -> anyhow::Result<Self> {
         serde_json::from_str(raw).map_err(|error| {
@@ -318,8 +243,11 @@ impl Publication {
     }
 
     pub fn ending(&self) -> Option<Ending> {
-        matches!(self, Self::Merged(_) | Self::Bookmarked(_))
-            .then_some(Ending::Merged { prs: 1 })
+        match self {
+            Self::Bookmarked(_) => Some(Ending::Bookmarked),
+            Self::Merged(_) => Some(Ending::Merged),
+            _ => None,
+        }
     }
 
     pub fn tracked(&self) -> Option<&Tracked> {
@@ -331,28 +259,18 @@ impl Publication {
         }
     }
 
-    pub fn draft(&self) -> Option<PullRequest> {
+    pub fn view(&self) -> ChangeReview {
         match self {
-            Self::Local(_)
-            | Self::Prepared(_)
-            | Self::Pushing(_)
-            | Self::Opening(_) => Some(self.view()),
-            _ => None,
-        }
-    }
-
-    pub fn view(&self) -> PullRequest {
-        match self {
-            Self::Local(local) => local.view(false),
-            Self::Bookmarked(local) => local.view(true),
-            Self::Prepared(p) => p.view(),
-            Self::Pushing(submission) | Self::Opening(submission) => {
-                submission.proposal.view()
+            Self::Local(local) => ChangeReview::Local(local.clone()),
+            Self::Bookmarked(local) => ChangeReview::Bookmarked(local.clone()),
+            Self::Prepared(p) => ChangeReview::Draft(p.clone()),
+            Self::Pushing(job) | Self::Opening(job) => {
+                ChangeReview::Publishing(job.proposal.clone())
             }
-            Self::Tracked(pr)
-            | Self::Updating { previous: pr, .. }
-            | Self::Merging(pr)
-            | Self::Merged(pr) => pr.view(),
+            Self::Tracked(p)
+            | Self::Updating { previous: p, .. }
+            | Self::Merging(p) => ChangeReview::Pull(p.view(false)),
+            Self::Merged(p) => ChangeReview::Pull(p.view(true)),
         }
     }
 }

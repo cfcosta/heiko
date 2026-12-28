@@ -1,265 +1,141 @@
--- Ported Review & ship screen rendered from the revision-aware ReviewShip view (#356).
-local heiko = require("heiko")
-local t = heiko.test
+-- Review one change on either device. Only a current, admitted action
+-- can emit a mutation. In particular no prefix substitutes for a full ID.
+local t = require("heiko").test
 local ui = require("ui")
-local find_button, click_button, has_text, require_client_root =
-	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
-
-local function assert_no_ship_mutations(events)
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" then
-			t.equal(ev.PreparePullRequest, nil, "reading must not emit PreparePullRequest")
-			t.equal(ev.CreatePullRequest, nil, "reading must not emit CreatePullRequest")
-			t.equal(ev.MergePullRequest, nil, "reading must not emit MergePullRequest")
-		end
-	end
-end
+local run = "retry-after"
+local head = "3f2a91c0d4e18b7a6c55e0f3b2d19a8c7e6f5041"
 
 for _, mode in ipairs({ "desktop", "phone" }) do
-	t.screen(
-		"client_review_status " .. mode .. " drives review, draft, outdated, stale, and ready fixtures",
-		function(app)
-			app[mode](app)
-			local min_x = mode == "desktop" and 244 or nil
-
-			app:open("client-inbox")
-			app:open("ship-review")
-			require_client_root(app)
-			app:assert_text("Ready for review")
-			assert(find_button(app, "Write", min_x) ~= nil, "Write button visible")
+	t.screen("review follows the checkout on " .. mode, function(app)
+		app[mode](app)
+		for _, entry in ipairs({
+			{ "ship-review", "Ready for review", "Prepare review" },
+			{ "ship-local", "Local bookmark", "Save bookmark" },
+			{ "ship-draft", "Draft", "Open pull request" },
+			{ "ship-outdated", "Draft out of date", "Rewrite draft" },
+			{ "ship-stale", "In review", "Open on GitHub" },
+			{ "ship-ready", "Ready to merge", "Merge pull request" },
+		}) do
+			app:open(entry[1])
+			ui.assert_default_root(app)
+			app:assert_text(entry[2])
+			local button = assert(ui.find_button(app, entry[3]), entry[3])
+			app:assert_hittable(button.id)
+			t.equal(ui.find_button(app, "Open pull request") ~= nil, entry[1] == "ship-draft")
+			t.equal(ui.find_button(app, "Merge pull request") ~= nil, entry[1] == "ship-ready")
 			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			app:open("ship-draft")
-			require_client_root(app)
-			app:assert_text("Draft")
-			app:assert_text("Honor retry-after on 429 and 503")
-			assert(find_button(app, "Open pull request", min_x) ~= nil, "Open pull request button visible")
-			assert(find_button(app, "Write again", min_x) ~= nil, "Write again button visible")
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			-- Multi-repo switch stays read-only and updates visible commits.
-			local plugins_btn = find_button(app, "heiko-plugins · Draft", min_x)
-			assert(plugins_btn ~= nil, "expected multi-repo selector button for heiko-plugins")
-			app:click(plugins_btn.id)
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			app:open("ship-outdated")
-			require_client_root(app)
-			app:assert_text("Draft out of date")
-			assert(find_button(app, "Write again", min_x) ~= nil, "Write again button visible on outdated draft")
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			-- Stale green checks after repush must NOT show Ready to merge or ship-merge.
-			app:open("ship-stale")
-			require_client_root(app)
-			app:assert_text("In review")
-			t.equal(has_text(app, "Ready to merge", min_x), false, "stale checks must not show Ready to merge")
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			-- Ready to merge exposes safe external link and client Merge control.
-			app:open("ship-ready")
-			require_client_root(app)
-			app:assert_text("Ready to merge")
-			assert(find_button(app, "Merge", min_x) ~= nil, "Merge button visible")
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			app:take_open_urls()
-			click_button(app, "Open on GitHub", min_x)
-			local plugin_urls = app:take_open_urls()
-			t.equal(#plugin_urls, 1, "Open on GitHub queues one safe external URL for selected sibling repo")
-			t.equal(
-				plugin_urls[1],
-				"https://github.com/cfcosta/heiko-plugins/pull/38",
-				"exact safe sibling PR URL queued"
-			)
-
-			-- Switch back to heiko-agent and verify its safe external link too.
-			local agent_btn = find_button(app, "heiko-agent · Open #142", min_x)
-			assert(agent_btn ~= nil, "expected multi-repo selector button for heiko-agent")
-			app:click(agent_btn.id)
-			app:assert_layout_clean()
-			assert_no_ship_mutations(app:take_events())
-
-			click_button(app, "Open on GitHub", min_x)
-			local urls = app:take_open_urls()
-			t.equal(#urls, 1, "Open on GitHub queues one safe external URL for primary repo")
-			t.equal(urls[1], "https://github.com/cfcosta/heiko-agent/pull/142", "exact safe PR URL queued")
-
-			click_button(app, "Back to run", min_x)
-			t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run navigates to run route")
-			assert_no_ship_mutations(app:take_events())
+			t.equal(#app:take_events(), 0)
 		end
-	)
-end
+	end)
 
-t.screen("client_review_status drives working, failed, merged, overlong branch, and adapter mutations", function(app)
-	app:desktop()
-	app:open("client-inbox")
-	app:open("ship-draft")
-	require_client_root(app)
-	app:take_events()
-
-	-- Overlong branch name renders cleanly without overflow.
-	local long_branch = "heiko/" .. string.rep("overlong-branch-segment-", 10)
-	app:host_update({
-		RunHeads = {
-			run = "retry-after",
-			heads = {
-				["heiko-agent"] = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			},
-		},
-	})
-	app:host_update({
-		PullRequest = {
-			run = "retry-after",
-			pr = {
-				repo = "cfcosta/heiko-agent",
-				repo_name = "heiko-agent",
-				head = long_branch,
-				base = "main",
-				mergeable = true,
-				summary = "3 files over 6 turns",
-				tests = "14 tests passed",
-				title = "Honor retry-after on 429 and 503",
-				body = "Respect retry-after headers.",
-				commits = {
-					{ title = "feat(heiko-ai): honor retry-after", added = 42, removed = 8 },
-				},
-				draft = false,
-				keep_pushing = true,
-				state = "Draft",
-				revisions = {
-					revision = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-					tests_on = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				},
-			},
-		},
-	})
-	app:assert_layout_clean()
-	assert_no_ship_mutations(app:take_events())
-
-	-- Adapter mutation control emits CreatePullRequest on explicit click.
-	click_button(app, "Open pull request", 244)
-	local open_events = app:take_events()
-	local created = nil
-	for _, ev in ipairs(open_events) do
-		if type(ev) == "table" and ev.CreatePullRequest ~= nil then
-			created = ev.CreatePullRequest
-		end
-	end
-	t.equal(created ~= nil, true, "ship-open emits CreatePullRequest")
-	t.equal(created.run, "retry-after", "CreatePullRequest targets retry-after")
-
-	-- Failed stage shows error banner and Write again control.
-	app:host_update({
-		ShipFailed = {
-			run = "retry-after",
-			error = "GitHub token expired",
-		},
-	})
-	app:host_update({
-		PullRequestState = {
-			run = "retry-after",
-			state = { Failed = "GitHub token expired" },
-		},
-	})
-	app:assert_text("Failed")
-	app:assert_text("GitHub token expired")
-	assert(find_button(app, "Write again", 244) ~= nil, "Write again button visible on Failed")
-	app:assert_layout_clean()
-
-	-- Merged stage clears mutation controls.
-	app:host_update({
-		PullRequestMerged = {
-			run = "retry-after",
-			prs = 1,
-		},
-	})
-	app:host_update({
-		PullRequestState = {
-			run = "retry-after",
-			state = {
-				Merged = {
-					number = 142,
-					url = "https://github.com/cfcosta/heiko-agent/pull/142",
-				},
-			},
-		},
-	})
-	app:assert_text("Merged")
-	app:assert_layout_clean()
-	assert_no_ship_mutations(app:take_events())
-end)
-
-t.screen("client_review_status rejects stale green checks on shortened-revision prefix collision", function(app)
-	app:desktop()
-	app:open("client-inbox")
-	app:open("ship-ready")
-	require_client_root(app)
-	app:take_events()
-
-	-- Advance head and pushed to a different full SHA that shares the same 8-char prefix `3f2a91c0`.
-	app:host_update({
-		RunHeads = {
-			run = "retry-after",
-			heads = {
-				["heiko-agent"] = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			},
-		},
-	})
-	app:host_update({
-		PullRequest = {
-			run = "retry-after",
-			pr = {
-				repo = "cfcosta/heiko-agent",
-				repo_name = "heiko-agent",
-				head = "heiko/retry-after-3f2a91",
-				base = "main",
-				mergeable = true,
-				summary = "3 files over 6 turns",
-				tests = "14 tests passed",
-				title = "Honor retry-after on 429 and 503",
-				body = "Respect retry-after headers.",
-				commits = {
-					{ title = "feat(heiko-ai): honor retry-after", added = 42, removed = 8 },
-				},
-				draft = false,
-				keep_pushing = true,
-				state = {
-					Opened = {
-						number = 142,
-						url = "https://github.com/cfcosta/heiko-agent/pull/142",
-						checks = "Passed",
-						review = "approved",
-						mergeable = true,
+	t.screen("save one local bookmark on " .. mode, function(app)
+		app[mode](app)
+		app:open("ship-local")
+		app:take_events()
+		ui.click_button(app, "Save bookmark")
+		local events = ui.events(app, "Publish")
+		t.equal(#events, 1)
+		local id = assert(events[1].request.Bookmark)
+		t.equal(events[1].run, run)
+		t.equal(ui.find_button(app, "Save bookmark"), nil)
+		app:host_update({
+			Review = {
+				run = run,
+				review = {
+					Bookmarked = {
+						id = id,
+						title = "Saved change",
+						body = "Local only",
+						label = "notes",
+						bookmark = "ship/retry-after",
+						revision = head,
 					},
 				},
-				revisions = {
-					revision = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-					pushed = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-					tests_on = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-					checks_on = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				},
 			},
-		},
-	})
+		})
+		app:assert_text("Bookmark saved")
+		t.equal(ui.find_button(app, "Open on GitHub"), nil)
+		t.equal(ui.find_button(app, "Merge pull request"), nil)
+		t.equal(ui.find_button(app, "Save bookmark"), nil)
+		app:assert_layout_clean()
+		ui.click_button(app, "Back to run")
+		app:assert_route('Run(RunId("retry-after"))')
+	end)
+end
 
-	app:assert_text("In review")
-	t.equal(has_text(app, "Ready to merge", 244), false, "collision on 8-char prefix must not show Ready to merge")
-	app:assert_text("stale, now 3f2a91c0")
-	app:assert_layout_clean()
-	assert_no_ship_mutations(app:take_events())
-end)
-
-t.screen("client_review_status opens directly on bundled client root", function(app)
+t.screen("a stale title cannot recreate a saved submission", function(app)
 	app:desktop()
 	app:open("ship-draft")
-	require_client_root(app)
-	app:assert_layout_clean()
+	app:click("pr-title")
+	app:type(" edited")
+	app:click("pr-body")
+	app:type(" Evidence")
+	app:phone()
+	app:take_events()
+	ui.click_button(app, "Open pull request")
+	local sent = ui.events(app, "Publish")
+	t.equal(#sent, 1)
+	local submitted = sent[1].request.Open
+	assert(string.find(submitted.title, "edited", 1, true))
+	assert(string.find(submitted.body, "Evidence", 1, true))
+	t.equal(ui.find_button(app, "Open pull request"), nil)
+	local saved = {
+		id = submitted.id, label = "api", repo = "org/api",
+		branch = "change", base = "main", onto = "base", revision = head,
+		title = submitted.title, body = submitted.body,
+		summary = "Summary", commits = array({}),
+		draft = submitted.draft, keep_pushing = submitted.keep_pushing,
+	}
+	app:host_update({ Review = { run = run, review = { Publishing = saved } } })
+	t.equal(ui.find_button(app, "Resume submission"), nil)
+	app:host_update({ ShipFailed = { run = run, error = "Connection lost" } })
+	app:assert_text("Connection lost")
+	t.equal(ui.find_button(app, "Rewrite draft"), nil)
+	t.equal(ui.find_button(app, "Open pull request"), nil)
+	ui.click_button(app, "Resume submission")
+	t.equal(ui.events(app, "Publish"), { {run = run, request = {Reconcile = submitted.id}} })
+end)
+
+t.screen("merge names the full head checked by the forge", function(app)
+	app:desktop()
+	app:open("ship-ready")
+	app:take_events()
+	ui.click_button(app, "Merge pull request")
+	local events = ui.events(app, "MergePullRequest")
+	t.equal(#events, 1)
+	local target = events[1].target
+	t.equal(target.number, 142)
+	t.equal(target.head, "5b7c1d9e3f2a4b6c8d0e1f2a3b4c5d6e7f8a9b0c")
+	local pull = {
+		proposal = {
+			id = target.id, label = "api", repo = "org/api",
+			branch = "change", base = "main", onto = "base", revision = head,
+			title = "Change", body = "", summary = "", commits = array({}),
+			draft = false, keep_pushing = true,
+		},
+		pull = { number = 142, url = "javascript:bad" },
+		revision = head, pushed = target.head,
+		head = string.sub(target.head, 1, 8) .. string.rep("a", 32),
+		state = { Open = {
+			draft = false, checks = "passed", review = "approved", mergeable = true, checks_on = target.head,
+		} },
+	}
+	local update = { Review = { run = run, review = { Pull = pull } } }
+	app:host_update({ ShipFailed = {run = run, error = "changed head"} })
+	app:host_update(update)
+	t.equal(ui.find_button(app, "Open on GitHub"), nil)
+	t.equal(ui.find_button(app, "Merge pull request"), nil)
+	pull.state.Open.checks_on = pull.head
+	app:host_update(update)
+	assert(ui.find_button(app, "Merge pull request"))
+	app:host_update({ Revision = {run = run, revision = "new local revision"} })
+	t.equal(ui.find_button(app, "Merge pull request"), nil)
+	app:host_update({ Revision = {run = run, revision = head} })
+	ui.click_button(app, "Merge pull request")
+	t.equal(ui.events(app, "MergePullRequest")[1].target.head, pull.head)
+	pull.state = "FollowUp"
+	app:host_update(update)
+	t.equal(ui.find_button(app, "Merge pull request"), nil)
+	ui.click_button(app, "Prepare follow-up")
+	t.equal(ui.events(app, "PrepareReview"), {{run = run}})
 end)

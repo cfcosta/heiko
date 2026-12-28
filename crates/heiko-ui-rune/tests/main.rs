@@ -261,7 +261,7 @@ fn merged_sessions_refuse_submit_without_clearing_draft() {
         let run_id = AgentRunId("run-ended-prop".into());
         let mut run = RunView::new(run_id, "Ended", "coder", "gpt-5.4");
         run.status = ViewRunStatus::Finished(StopReason::Stop);
-        run.ending = Some(Ending::Merged { prs: 1 });
+        run.ending = Some(Ending::Merged);
 
         let mut state = make_run_state(DESKTOP.0, run);
         state.set_composer_text(draft.clone());

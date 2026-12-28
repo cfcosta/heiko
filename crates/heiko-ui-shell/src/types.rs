@@ -16,10 +16,7 @@ use heiko_ui_state::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    machines::ComposerPopover,
-    text_buffer::{EditBuffer, TextBuffer},
-};
+use crate::machines::ComposerPopover;
 
 /// Returns the active default agent name from the catalog, falling back to `"coder"`.
 pub fn default_agent(catalog: &Catalog) -> &str {
@@ -333,27 +330,3 @@ pub type FetchedTreeCache = Arc<
         >,
     >,
 >;
-
-/// In-flight shipping request sent to the host for one run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShipPending {
-    Writing,
-    Opening,
-    Merging,
-}
-
-/// Minimal per-run client-side shipping state: in-flight request, last error,
-/// and unsent draft title/body edits before opening.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ShipRequest {
-    pub pending: Option<ShipPending>,
-    pub error: Option<String>,
-    pub edits: Vec<heiko_ui_state::pull_request::PrDraftEdit>,
-}
-
-/// One pull request's title and description fields (issue #104).
-#[derive(Debug, Clone, Default)]
-pub struct PrInput<E: EditBuffer = TextBuffer> {
-    pub title: E,
-    pub body: E,
-}

@@ -1000,9 +1000,9 @@ fn build_rich_demo_state(
     state.apply_host_update(&HostUpdate::Run(Box::new(main_run)), now);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(full_catalog)), now);
     state.apply_host_update(
-        &HostUpdate::PullRequest {
+        &HostUpdate::Review {
             run: AgentRunId(Arc::from("mutants-triage")),
-            pr: Box::new(heiko_demo::mutants_pull_request()),
+            review: Box::new(heiko_demo::mutants_pull_request()),
         },
         now,
     );

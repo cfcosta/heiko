@@ -160,26 +160,25 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert_eq!(issue_before.github_issues.len(), 1);
     assert_eq!(issue_before.github_issues[0].number, 19);
 
-    let draft = host.block_on(host.prepare_pull_request(&run.id)).unwrap();
-    assert_eq!(draft.repo, "cfcosta/api");
-    assert_eq!(draft.total_prs(), 1);
+    use heiko_ui_state::pull_request::Publish;
+    let api = host.block_on(host.prepare_review(&run.id)).unwrap();
+    let draft = api.proposal().unwrap();
+    assert_eq!(draft.repo.as_str(), "cfcosta/api");
     assert!(
         draft.body.contains("Closes cfcosta/api#19"),
-        "body missing Closes line: {}",
+        "{}",
         draft.body
     );
+    let Some(Publish::Open(mut edits)) = api.publish() else {
+        panic!("expected draft")
+    };
+    edits.draft = false;
+    edits.keep_pushing = true;
+    edits.reviewers = vec!["reviewer1".into()];
     let shipped = host
-        .block_on(host.ship_pull_requests(
-            &run.id,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &["reviewer1".into()],
-        ))
+        .block_on(host.publish(&run.id, Publish::Open(edits)))
         .unwrap();
-    assert!(shipped.is_open());
+    assert!(shipped.pull().is_some());
     let web = host
         .block_on(host.start(
             "Ship login",
@@ -188,20 +187,17 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         ))
         .unwrap();
     finish_run(&host, &mut events, &web.id);
-    let web_draft = host.block_on(host.prepare_pull_request(&web.id)).unwrap();
-    assert_eq!(web_draft.repo, "cfcosta/web");
-    let _ = host
-        .block_on(host.ship_pull_requests(
-            &web.id,
-            &web_draft,
-            &web_draft.title,
-            &web_draft.body,
-            false,
-            false,
-            &[],
-        ))
+    let web_review = host.block_on(host.prepare_review(&web.id)).unwrap();
+    let web_draft = web_review.proposal().unwrap();
+    assert_eq!(web_draft.repo.as_str(), "cfcosta/web");
+    let Some(Publish::Open(mut edits)) = web_review.publish() else {
+        panic!("expected draft")
+    };
+    edits.draft = false;
+    edits.keep_pushing = false;
+    host.block_on(host.publish(&web.id, Publish::Open(edits)))
         .unwrap();
-    let web_head = bare_branch(&web_bare, &web_draft.head);
+    let web_head = bare_branch(&web_bare, &web_draft.branch);
     assert!(bare_has(&web_bare, &web_head, "login.ts"));
     assert!(!bare_has(&web_bare, &web_head, "auth.rs"));
     let pulls = forge.pulls();
@@ -219,25 +215,30 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert_eq!(host.block_on(host.ending_of(&run.id)).unwrap(), None);
     go_on(&host, &mut events, &run.id, "add token refresh");
     assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
-    let api_pr_head = bare_branch(&api_bare, &draft.head);
+    let api_pr_head = bare_branch(&api_bare, &draft.branch);
     assert!(bare_has(&api_bare, &api_pr_head, "refresh.rs"));
 
     assert!(bare_has(&api_bare, &api_pr_head, "auth.rs"));
     assert!(!bare_has(&api_bare, &api_pr_head, "login.ts"));
     assert_eq!(api_checkout.blocking().trunk().unwrap(), api_main_0);
     assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);
-    let merged_count = host
-        .block_on(host.merge_pull_requests(&run.id, MergeMethod::Squash))
+    let target = host.review(&run.id).unwrap().pull().unwrap().target();
+    let merged = host
+        .block_on(host.merge_pull_request(
+            &run.id,
+            &target,
+            MergeMethod::Squash,
+        ))
         .unwrap();
-    assert_eq!(merged_count, 1);
+    assert_eq!(merged.ending(), Some(Ending::Merged));
     assert_eq!(
         host.block_on(host.ending_of(&run.id)).unwrap(),
-        Some(Ending::Merged { prs: 1 })
+        Some(Ending::Merged)
     );
     assert_eq!(listed(&host, &api_repo.name).open_prs, 0);
     assert_eq!(listed(&host, &web_repo.name).open_prs, 1);
     assert_eq!(host.block_on(host.ending_of(&web.id)).unwrap(), None);
-    assert_eq!(bare_branch(&web_bare, &web_draft.head), web_head);
+    assert_eq!(bare_branch(&web_bare, &web_draft.branch), web_head);
     assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);
     assert_eq!(
         api_checkout.blocking().trunk().unwrap(),

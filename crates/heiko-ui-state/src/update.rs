@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{Catalog, Repo},
-    pull_request::{PrState, PullRequest},
+    pull_request::ChangeReview,
     setup::SetupUpdate,
     view::RunView,
 };
@@ -107,31 +107,16 @@ pub enum HostUpdate {
     Stopped(#[n(0)] heiko_ui_plugin::provider::Stopped),
     #[n(8)]
     QueryResult(#[n(0)] Result<heiko_store::Table, String>),
+    /// The full review, including the outcome of a completed change.
     #[n(9)]
-    PullRequest {
+    Review {
         #[n(0)]
         run: RunId,
         #[n(1)]
-        pr: Box<PullRequest>,
-    },
-    #[n(10)]
-    PullRequestState {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        state: PrState,
-    },
-    /// Every pull request in `run`'s set merged (or local bookmarks
-    /// shipped), ending the run cleanly (ADR 0077).
-    #[n(11)]
-    PullRequestMerged {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        prs: usize,
+        review: Box<ChangeReview>,
     },
     /// Shipping `run` failed after it was asked for, leaving its pull
-    /// request set as it was (ADR 0082): a merge the forge refused.
+    /// request as it was (ADR 0082).
     #[n(12)]
     ShipFailed {
         #[n(0)]
@@ -139,14 +124,13 @@ pub enum HostUpdate {
         #[n(1)]
         error: String,
     },
-    /// `run`'s newest commit in each repository it works in, by the
-    /// repository's name, after it committed (ADR 0082).
+    /// The session's current local revision.
     #[n(13)]
-    RunHeads {
+    Revision {
         #[n(0)]
         run: RunId,
         #[n(1)]
-        heads: std::collections::BTreeMap<String, String>,
+        revision: Option<String>,
     },
     /// The work a call left running ended. A live session can receive
     /// a steering message about the result.
@@ -418,11 +402,9 @@ impl HostUpdate {
             Self::Alert { .. } => "alert",
             Self::Stopped(..) => "stopped",
             Self::QueryResult(..) => "query result",
-            Self::PullRequest { .. } => "pull request",
-            Self::PullRequestState { .. } => "pull request state",
-            Self::PullRequestMerged { .. } => "pull request merged",
+            Self::Review { .. } => "review",
             Self::ShipFailed { .. } => "ship failed",
-            Self::RunHeads { .. } => "run heads",
+            Self::Revision { .. } => "revision",
             Self::CallEnded { .. } => "call ended",
             Self::Steered { .. } => "steered",
             Self::SayFinished { .. } => "message delivery finished",

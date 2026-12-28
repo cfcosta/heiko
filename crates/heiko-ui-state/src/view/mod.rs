@@ -134,15 +134,10 @@ pub struct RunView {
     #[n(23)]
     #[serde(default)]
     pub ending: Option<Ending>,
-    /// The run's newest commit in each repository it works in, by the
-    /// repository's name, in hex, as the host last said (ADR 0082): what a
-    /// pull request's validation is checked against.
+    /// Current local head for checking what the review carries.
     #[n(28)]
-    #[serde(
-        default,
-        skip_serializing_if = "std::collections::BTreeMap::is_empty"
-    )]
-    pub heads: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// What heiko steered the run with to tell it of a call's later end,
     /// until the run reads it: the steer it reads with these words draws
     /// nothing, as the call's row says the end ([`Self::call_ended`]).

@@ -891,10 +891,9 @@ impl Host {
             });
         }
 
-        // Forward live PullRequest broadcasts (partial merges, push errors,
-        // keep-pushing updates) to attached UI loops (issues #3, #28, #33).
+        // Forward durable review snapshots from publication and polling.
         {
-            let mut pr_rx = host.pr_update_tx.subscribe();
+            let mut pr_rx = host.review_tx.subscribe();
             let out = out_tx.clone();
             let closed = closed.clone();
             host.runtime.spawn(async move {
@@ -903,11 +902,11 @@ impl Host {
                         biased;
                         () = closed.cancelled() => return,
                         msg = pr_rx.recv() => match msg {
-                            Ok((run, pr)) => {
+                            Ok((run,review))=>{
                                 if out
-                                    .send(HostOut::Update(HostUpdate::PullRequest {
+                                    .send(HostOut::Update(HostUpdate::Review {
                                         run,
-                                        pr: Box::new(pr),
+                                        review:Box::new(review),
                                     }))
                                     .is_err()
                                 {
@@ -948,12 +947,12 @@ impl Host {
                     for run in targets {
                         // The run committed: say where it is now, so its
                         // validation is read against it (ADR 0082).
-                        if let Ok(heads) = host.run_heads(&run).await {
+                        if let Ok(revision) = host.revision(&run).await {
                             send_update(
                                 &out,
-                                HostUpdate::RunHeads {
+                                HostUpdate::Revision {
                                     run: run.clone(),
-                                    heads,
+                                    revision,
                                 },
                             );
                         }
@@ -962,7 +961,7 @@ impl Host {
                         }
                         match host.push_later_commits(&run).await {
                             Ok(true) => {
-                                ensure_pr_watcher(&host, run, out.clone());
+                                ensure_pr_watcher(&host, run);
                             }
                             Ok(false) => {}
                             Err(error) => {
@@ -981,7 +980,7 @@ impl Host {
         {
             let history = host.spawn(async move |host| {
                 let runs = host.history().await?;
-                let shipped = host.restore_shipped_pull_requests().await?;
+                let shipped = host.restore_reviews().await?;
                 anyhow::Ok((runs, shipped))
             });
             let out = out_tx.clone();
@@ -990,34 +989,30 @@ impl Host {
                 match history.await {
                     Ok(Ok((runs, shipped))) => {
                         send_update(&out, HostUpdate::History(runs));
-                        for (run, pr) in shipped {
-                            let should_watch =
-                                !pr.all_merged() && pr.total_prs() > 0;
-                            if should_watch
-                                && let Ok(heads) =
-                                    host_watch.run_heads(&run).await
+                        for (run, review) in shipped {
+                            let should_watch = review.pull().is_some()
+                                && review.ending().is_none();
+                            if review.ending().is_none()
+                                && let Ok(revision) =
+                                    host_watch.revision(&run).await
                             {
                                 send_update(
                                     &out,
-                                    HostUpdate::RunHeads {
+                                    HostUpdate::Revision {
                                         run: run.clone(),
-                                        heads,
+                                        revision,
                                     },
                                 );
                             }
                             send_update(
                                 &out,
-                                HostUpdate::PullRequest {
+                                HostUpdate::Review {
                                     run: run.clone(),
-                                    pr: Box::new(pr),
+                                    review: Box::new(review),
                                 },
                             );
                             if should_watch {
-                                ensure_pr_watcher(
-                                    &host_watch,
-                                    run,
-                                    out.clone(),
-                                );
+                                ensure_pr_watcher(&host_watch, run);
                             }
                         }
                     }

@@ -39,7 +39,6 @@ local function make_live_run(id, direnv_record)
 			model = "gpt-6-luna",
 			status = "Running",
 			plugin_states = plugin_states,
-			heads = {},
 		}),
 	}
 end

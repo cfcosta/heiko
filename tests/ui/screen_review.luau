@@ -3,11 +3,11 @@ local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
 
-t.screen("review and ship draft shows commits and emits CreatePullRequest and Back to run", function(app)
+t.screen("review and ship draft shows commits and emits Publish and Back to run", function(app)
 	app:desktop()
 	app:open("ship-draft")
 	app:assert_text("Honor retry-after on 429 and 503")
-	app:assert_text("heiko-agent (heiko/retry-after-3f2a91 -> main)")
+	app:assert_text("heiko-agent · heiko/retry-after-3f2a91 → main")
 	app:assert_text("feat(heiko-ai): honor retry-after on 429 and 503")
 	app:assert_text("Draft")
 	t.equal(ui.find_button(app, "Open pull request") ~= nil, true, "Open pull request button is visible")
@@ -19,13 +19,13 @@ t.screen("review and ship draft shows commits and emits CreatePullRequest and Ba
 	local events = app:take_events()
 	local created = nil
 	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.CreatePullRequest ~= nil then
-			created = ev.CreatePullRequest
+		if type(ev) == "table" and ev.Publish ~= nil then
+			created = ev.Publish
 		end
 	end
-	t.equal(created ~= nil, true, "clicking Open pull request emits CreatePullRequest")
-	t.equal(created.run, "retry-after", "CreatePullRequest targets the active run")
-	t.equal(created.title, "Honor retry-after on 429 and 503", "CreatePullRequest carries PR title")
+	t.equal(created ~= nil, true, "clicking Open pull request emits Publish")
+	t.equal(created.run, "retry-after", "Publish targets the active run")
+	t.equal(created.request.Open.title, "Honor retry-after on 429 and 503", "Publish carries PR title")
 
 	ui.click_button(app, "Back to run")
 	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")

@@ -113,7 +113,7 @@ mod tests {
             let display = RunDisplay::of(&run);
             assert_eq!(display.word(), word);
             assert_eq!(display.summary(1), expected);
-            run.ending = Some(Ending::Merged { prs: 1 });
+            run.ending = Some(Ending::Merged);
             assert_eq!(RunDisplay::of(&run).summary(1), "Merged.");
             run.ending = None;
         }

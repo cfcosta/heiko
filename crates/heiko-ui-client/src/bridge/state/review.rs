@@ -1,5 +1,4 @@
-//! Typed bridge state structs for `review_status`, `review_draft`,
-//! `review_open`, `review_merge`, and `compare_forks`.
+//! One review projection for the current session, shared by phone and desktop.
 
 use serde::Serialize;
 
@@ -7,10 +6,7 @@ use serde::Serialize;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ValidationFreshness {
     Current,
-    Stale {
-        now_revision: String,
-        now_short: String,
-    },
+    Stale { now_short: String },
     Unknown,
 }
 
@@ -22,20 +18,10 @@ pub struct ReviewChromeBadge {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReviewValidationRow {
-    pub repo: String,
     pub kind: &'static str,
     pub outcome: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub on_revision: Option<String>,
     pub on_short: String,
     pub freshness: ValidationFreshness,
-    pub vouches: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewLink {
-    pub label: &'static str,
-    pub target: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -46,104 +32,40 @@ pub struct ReviewCommitRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewRepoRow {
-    pub repo: String,
+pub struct ChangeCard {
     pub name: String,
-    pub head_branch: String,
-    pub base_branch: String,
-    pub state_label: String,
-    pub selected: bool,
+    pub branch: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pushed: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link: Option<ReviewLink>,
+    pub base: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewAction {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub version: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReviewStatusState {
     pub run: String,
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
     pub stage: &'static str,
     pub stage_key: &'static str,
     pub step: usize,
-    pub steps: [&'static str; 4],
+    pub steps: &'static [&'static str],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_label: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub blockers: Vec<String>,
-    pub behind: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_repo: Option<String>,
-    pub repos: Vec<ReviewRepoRow>,
+    pub change: Option<ChangeCard>,
+    pub editable: bool,
+    pub has_link: bool,
     pub validations: Vec<ReviewValidationRow>,
     pub commits: Vec<ReviewCommitRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ReviewWriteState {
-    Writing,
-    Failed { message: String },
-    Ready,
-    Unavailable,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewDraftRepoRow {
-    pub repo: String,
-    pub name: String,
-    pub head_branch: String,
-    pub base_branch: String,
-    pub editable: bool,
-    pub title_slot: String,
-    pub body_slot: String,
-    pub title: String,
-    pub body: String,
-    pub state_label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewDraftState {
-    pub run: String,
-    pub write_state: ReviewWriteState,
-    pub can_write: bool,
-    pub write_label: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub repos: Vec<ReviewDraftRepoRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewOpenState {
-    pub run: String,
-    pub proposal_version: String,
-    pub state: &'static str,
-    pub can_open: bool,
-    pub can_retry: bool,
-    pub label: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewMergeState {
-    pub run: String,
-    pub revisions_digest: String,
-    pub state: &'static str,
-    pub can_merge: bool,
-    pub can_retry: bool,
-    pub label: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
+    pub actions: Vec<ReviewAction>,
 }

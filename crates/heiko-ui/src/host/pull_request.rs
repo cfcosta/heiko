@@ -9,17 +9,19 @@ use heiko_ui_plugin::{
 };
 
 use super::{
-    publication::{
-        Local,
-        Proposal,
-        Publication,
-        Published,
-        Submission,
-        Tracked,
-    },
+    publication::{Publication, Published, Submission, Tracked},
     *,
 };
-use crate::pull_request::{Checks, PullRequest};
+use crate::pull_request::{
+    ChangeReview,
+    Checks,
+    DraftId,
+    Local,
+    MergeTarget,
+    PrState,
+    Proposal,
+    Publish,
+};
 
 fn is_push_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains("The requested URL returned error: 403")
@@ -131,16 +133,12 @@ impl Host {
     }
 
     /// The head of this change, when it has one.
-    pub async fn run_heads(
+    pub async fn revision(
         &self,
         run: &RunId,
-    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+    ) -> anyhow::Result<Option<String>> {
         let slot = self.checkout_for(run).await?;
-        let head = self.repository(&slot).await?.run_head(run).await?;
-        Ok(head
-            .into_iter()
-            .map(|head| (slot.name.clone(), head))
-            .collect())
+        self.repository(&slot).await?.run_head(run).await
     }
 
     fn publication(&self, run: &RunId) -> Option<Arc<Publication>> {
@@ -164,7 +162,7 @@ impl Host {
         run: &RunId,
         state: Publication,
         stage: Option<Stage>,
-    ) -> anyhow::Result<PullRequest> {
+    ) -> anyhow::Result<ChangeReview> {
         let view = state.view();
         let finished = state.ending().is_some();
         let issue = match &state {
@@ -172,7 +170,7 @@ impl Host {
             _ => state.tracked().map(Tracked::issue),
         };
         self.checkpoint(run, state).await?;
-        let _ = self.pr_update_tx.send((run.clone(), view.clone()));
+        let _ = self.review_tx.send((run.clone(), view.clone()));
         if finished {
             let local = self.run_table().entry(run).session.take();
             if let Some(local) = local {
@@ -182,7 +180,7 @@ impl Host {
         if let Some(stage) = stage {
             self.notify_pr_stage(
                 run,
-                vec![view.repo_name.clone()],
+                vec![view.label().to_owned()],
                 issue.into_iter().collect(),
                 stage,
             )
@@ -192,9 +190,9 @@ impl Host {
     }
 
     /// A startup scan may overlap a new write. Never replace a newer snapshot.
-    pub async fn restore_shipped_pull_requests(
+    pub async fn restore_reviews(
         &self,
-    ) -> anyhow::Result<Vec<(RunId, PullRequest)>> {
+    ) -> anyhow::Result<Vec<(RunId, ChangeReview)>> {
         let latest = self
             .store
             .publications()
@@ -231,8 +229,8 @@ impl Host {
         self.repository(&slot).await
     }
 
-    pub fn draft(&self, run: &RunId) -> Option<PullRequest> {
-        self.publication(run)?.draft()
+    pub fn review(&self, run: &RunId) -> Option<ChangeReview> {
+        self.publication(run).map(|state| state.view())
     }
 
     pub fn keeps_pushing(&self, run: &RunId) -> bool {
@@ -257,10 +255,10 @@ impl Host {
             .count() as u32
     }
 
-    pub async fn prepare_pull_request(
+    pub async fn prepare_review(
         &self,
         run: &RunId,
-    ) -> anyhow::Result<PullRequest> {
+    ) -> anyhow::Result<ChangeReview> {
         let lock = self.shipping_lock(run);
         let _guard = lock.lock().await;
         let _claim = self.claim_open(run).await?;
@@ -358,6 +356,7 @@ impl Host {
                 .await?;
 
             Publication::Prepared(Proposal {
+                id: DraftId::fresh(),
                 label: slot.name,
                 repo: remote.clone(),
                 branch,
@@ -378,6 +377,7 @@ impl Host {
                     anyhow::anyhow!("{} has no shippable commits", slot.name)
                 })?;
             Publication::Local(Local {
+                id: DraftId::fresh(),
                 label: slot.name,
                 revision,
                 bookmark: local_bookmark(run),
@@ -385,47 +385,41 @@ impl Host {
                 body: answer,
             })
         };
-        let view = proposal.view();
-        self.checkpoint(run, proposal).await?;
-        Ok(view)
+        self.report(run, proposal, None).await
     }
 
     /// Retry the saved submission exactly. Only a fresh proposal can take edits.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn ship_pull_requests(
+    pub async fn publish(
         &self,
         run: &RunId,
-        draft: &PullRequest,
-        title: &str,
-        body: &str,
-        as_draft: bool,
-        keep_pushing: bool,
-        reviewers: &[String],
-    ) -> anyhow::Result<PullRequest> {
+        request: Publish,
+    ) -> anyhow::Result<ChangeReview> {
         let lock = self.shipping_lock(run);
         let _guard = lock.lock().await;
         let claim = self.claim_open(run).await?;
         let current = self.publication(run).ok_or_else(|| {
             anyhow::anyhow!("No review was prepared for {run}")
         })?;
-        let plan = match current.as_ref() {
-            Publication::Pushing(job) => {
+        let (plan, edits) = match (current.as_ref(), request) {
+            (Publication::Pushing(job), Publish::Reconcile(id))
+                if id == job.proposal.id =>
+            {
                 return self.push_submission(&claim, job.clone()).await;
             }
-            Publication::Opening(job) => {
+            (Publication::Opening(job), Publish::Reconcile(id))
+                if id == job.proposal.id =>
+            {
                 return self.open_submission(&claim, job.clone(), true).await;
             }
-            Publication::Local(local) => {
+            (Publication::Local(local), Publish::Bookmark(id))
+                if local.id == id =>
+            {
                 let slot = self.checkout_for(run).await?;
                 anyhow::ensure!(
                     slot.source.forge().is_none(),
                     "The checkout is no longer local"
                 );
                 let vcs = self.repository(&slot).await?;
-                anyhow::ensure!(
-                    draft.revisions.revision.as_ref() == Some(&local.revision),
-                    "The session changed. Prepare the bookmark again."
-                );
                 vcs.record_bookmark(run, &local.revision).await?;
                 return self
                     .report(
@@ -435,8 +429,12 @@ impl Host {
                     )
                     .await;
             }
-            Publication::Prepared(plan) => plan,
-            _ => anyhow::bail!("The change has already been published"),
+            (Publication::Prepared(plan), Publish::Open(edits))
+                if edits.id == plan.id =>
+            {
+                (plan, edits)
+            }
+            _ => anyhow::bail!("The reviewed draft is no longer current."),
         };
         let vcs = self.source_for(run, &plan.repo).await?;
         anyhow::ensure!(
@@ -447,17 +445,16 @@ impl Host {
         let (base, replayed) =
             replay(vcs.as_ref(), forge.as_ref(), &plan.repo, run).await?;
         anyhow::ensure!(
-            draft.revisions.revision.as_ref() == Some(&plan.revision)
-                && replayed.source.tip == plan.revision
+            replayed.source.tip == plan.revision
                 && plan.base == base
                 && replayed.onto == plan.onto,
             "The change or base changed since review. Prepare the pull request again."
         );
         let proposal = Proposal {
-            title: title.to_owned(),
-            body: body.to_owned(),
-            draft: as_draft,
-            keep_pushing,
+            title: edits.title,
+            body: edits.body,
+            draft: edits.draft,
+            keep_pushing: edits.keep_pushing,
             ..plan.clone()
         };
         let target =
@@ -465,9 +462,9 @@ impl Host {
         let job = Submission {
             target,
             proposal,
-            reviewers: reviewers.to_vec(),
+            reviewers: edits.reviewers,
         };
-        self.checkpoint(run, Publication::Pushing(job.clone()))
+        self.report(run, Publication::Pushing(job.clone()), None)
             .await?;
         self.push_submission(&claim, job).await
     }
@@ -476,7 +473,7 @@ impl Host {
         &self,
         claim: &Claim,
         job: Submission,
-    ) -> anyhow::Result<PullRequest> {
+    ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
         let vcs = self.source_for(run, &job.proposal.repo).await?;
         let forge = self.forge().ok_or_else(no_forge)?;
@@ -497,7 +494,7 @@ impl Host {
         claim: &Claim,
         job: Submission,
         recover: bool,
-    ) -> anyhow::Result<PullRequest> {
+    ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
         let forge = self.forge().ok_or_else(no_forge)?;
         let request = job.request();
@@ -522,10 +519,7 @@ impl Host {
             job.opened(opened)
         };
         if tracked.state() == PullState::Merged {
-            return self
-                .finish_review(claim, tracked)
-                .await
-                .map(|(view, _)| view);
+            return self.finish_review(claim, tracked).await;
         }
         self.report(run, Publication::Tracked(tracked), Some(Stage::Shipped))
             .await
@@ -633,15 +627,15 @@ impl Host {
             .await
     }
 
-    pub async fn refresh_pull_requests(
+    pub async fn refresh_review(
         &self,
         run: &RunId,
-    ) -> anyhow::Result<(Option<PullRequest>, Option<usize>)> {
+    ) -> anyhow::Result<Option<ChangeReview>> {
         let Some(snapshot) = self.publication(run) else {
-            return Ok((None, None));
+            return Ok(None);
         };
         let Some(pull) = snapshot.tracked() else {
-            return Ok((None, None));
+            return Ok(None);
         };
         let observed = self.status(pull).await;
         let lock = self.shipping_lock(run);
@@ -651,7 +645,7 @@ impl Host {
             .as_ref()
             .is_some_and(|state| Arc::ptr_eq(state, &snapshot))
         {
-            return Ok((current.map(|state| state.view()), None));
+            return Ok(current.map(|state| state.view()));
         }
         let status = observed?;
         let mut pull = pull.clone();
@@ -674,10 +668,9 @@ impl Host {
         pull.observe(status);
         if pull.state() == PullState::Merged {
             let Some(claim) = self.try_claim(run) else {
-                return Ok((Some(snapshot.view()), None));
+                return Ok(Some(snapshot.view()));
             };
-            let (view, closed) = self.finish_review(&claim, pull).await?;
-            return Ok((Some(view), closed));
+            return self.finish_review(&claim, pull).await.map(Some);
         }
         let state = match pending {
             Some(next) => Publication::Updating {
@@ -689,19 +682,19 @@ impl Host {
         let view = state.view();
         if view == snapshot.view() {
             self.checkpoint(run, state).await?;
-            return Ok((Some(view), None));
+            return Ok(Some(view));
         }
-        Ok((
-            Some(self.report(run, state, Some(Stage::Updated)).await?),
-            None,
-        ))
+        self.report(run, state, Some(Stage::Updated))
+            .await
+            .map(Some)
     }
 
-    pub async fn merge_pull_requests(
+    pub async fn merge_pull_request(
         &self,
         run: &RunId,
+        target: &MergeTarget,
         method: MergeMethod,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<ChangeReview> {
         let lock = self.shipping_lock(run);
         let _guard = lock.lock().await;
         let claim = self.claim_open(run).await?;
@@ -711,6 +704,10 @@ impl Host {
         else {
             anyhow::bail!("No pull request is ready to merge for {run}");
         };
+        anyhow::ensure!(
+            &pull.target() == target,
+            "The reviewed pull request or head changed. Refresh before merging."
+        );
         anyhow::ensure!(
             pull.state() == PullState::Open,
             "The pull request is closed or still a draft"
@@ -724,7 +721,7 @@ impl Host {
         let status = self.status(&pull).await?;
         if status.state == PullState::Merged {
             pull.observe(status);
-            return self.confirm_merge(&claim, pull).await;
+            return self.finish_review(&claim, pull).await;
         }
         anyhow::ensure!(
             status.head_sha == pull.head(),
@@ -732,7 +729,7 @@ impl Host {
         );
         pull.observe(status);
         let ready = Publication::Tracked(pull.clone());
-        if !ready.view().ready_to_merge() {
+        if !ready.view().pull().is_some_and(|p| p.ready_to_merge()) {
             self.report(run, ready, Some(Stage::Updated)).await?;
             anyhow::bail!("Pull request is not ready to merge");
         }
@@ -759,27 +756,14 @@ impl Host {
                 "The forge has not confirmed the merge. Refresh before retrying."
             );
         }
-        self.confirm_merge(&claim, pull).await
-    }
-
-    async fn confirm_merge(
-        &self,
-        claim: &Claim,
-        pull: Tracked,
-    ) -> anyhow::Result<usize> {
-        let (_, closed) = self.finish_review(claim, pull).await?;
-        closed.ok_or_else(|| {
-            anyhow::anyhow!(
-                "The pull request merged but local work still remains"
-            )
-        })
+        self.finish_review(&claim, pull).await
     }
 
     async fn finish_review(
         &self,
         claim: &Claim,
         pull: Tracked,
-    ) -> anyhow::Result<(PullRequest, Option<usize>)> {
+    ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
         let slot = self.checkout_for(run).await?;
         let vcs = self.repository(&slot).await?;
@@ -797,15 +781,11 @@ impl Host {
                 slot.name
             );
         }
-        Ok((view, complete.then_some(1)))
+        Ok(view)
     }
 }
 
-pub(super) fn ensure_pr_watcher(
-    host: &Arc<Host>,
-    run: RunId,
-    out: super::driver::OutTx,
-) {
+pub(super) fn ensure_pr_watcher(host: &Arc<Host>, run: RunId) {
     let wake = {
         let mut rt = host.run_table();
         let entry = rt.entry(&run);
@@ -826,7 +806,7 @@ pub(super) fn ensure_pr_watcher(
     };
     let watch_host = host.clone();
     host.runtime.spawn(async move {
-        watch_checks(watch_host, run, out, wake).await;
+        watch_checks(watch_host, run, wake).await;
     });
 }
 
@@ -851,7 +831,6 @@ impl Drop for WatchGuard {
 pub(super) async fn watch_checks(
     host: Arc<Host>,
     run: RunId,
-    out: super::driver::OutTx,
     wake: Arc<tokio::sync::Notify>,
 ) {
     let _guard = WatchGuard {
@@ -864,49 +843,24 @@ pub(super) async fn watch_checks(
         if host.detach_token.is_cancelled() {
             return;
         }
-        let delay = match host.refresh_pull_requests(&run).await {
-            Ok((maybe_pr, merged)) => {
+        let delay = match host.refresh_review(&run).await {
+            Ok(Some(ChangeReview::Pull(pull))) => {
                 consecutive_errors = 0;
-                if let Some(pr) = &maybe_pr
-                    && out
-                        .send(super::driver::HostOut::Update(
-                            HostUpdate::PullRequest {
-                                run: run.clone(),
-                                pr: Box::new(pr.clone()),
-                            },
-                        ))
-                        .is_err()
-                {
-                    return;
-                }
-                if let Some(prs) = merged {
-                    let _ = out.send(super::driver::HostOut::Update(
-                        HostUpdate::PullRequestMerged { run, prs },
-                    ));
-                    return;
-                }
-                let Some(pr) = maybe_pr else {
-                    return;
+                let checks_running = match pull.state {
+                    PrState::Merged | PrState::FollowUp => return,
+                    PrState::Open {
+                        checks: Checks::Running,
+                        ..
+                    } => true,
+                    _ => false,
                 };
-                if pr.all_merged() {
-                    return;
-                }
-                let checks_running =
-                    pr.all_states().any(|(_, _, _, _, _, state)| {
-                        matches!(
-                            state,
-                            PrState::Opened {
-                                checks: Checks::Running,
-                                ..
-                            }
-                        )
-                    });
                 if checks_running {
                     host.pr_poll_fast
                 } else {
                     host.pr_poll_idle
                 }
             }
+            Ok(_) => return,
             Err(_) => {
                 consecutive_errors = consecutive_errors.saturating_add(1);
                 let factor = 1u32 << consecutive_errors.min(4);

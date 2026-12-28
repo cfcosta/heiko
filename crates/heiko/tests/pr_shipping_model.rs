@@ -25,7 +25,14 @@ use heiko_ui_plugin::forge::{
 };
 use heiko_ui_state::{
     models::ModelChoice,
-    pull_request::{Checks, PrState, PullRequest, Review},
+    pull_request::{
+        ChangeReview,
+        Checks,
+        PrState,
+        Publish,
+        PullRequest,
+        Review,
+    },
     view::Ending,
 };
 
@@ -203,28 +210,25 @@ impl PrShippingMachine {
         self.host.as_ref().unwrap()
     }
 
-    fn prepare(&self, run: &RunId) -> PullRequest {
+    fn prepare(&self, run: &RunId) -> ChangeReview {
         self.host()
-            .block_on(self.host().prepare_pull_request(run))
+            .block_on(self.host().prepare_review(run))
             .unwrap()
     }
 
     fn try_ship(
         &self,
         run: &RunId,
-        draft: &PullRequest,
+        draft: &ChangeReview,
         as_draft: bool,
         keep_pushing: bool,
-    ) -> anyhow::Result<PullRequest> {
-        self.host().block_on(self.host().ship_pull_requests(
-            run,
-            draft,
-            &draft.title,
-            &draft.body,
-            as_draft,
-            keep_pushing,
-            &[],
-        ))
+    ) -> anyhow::Result<ChangeReview> {
+        let mut request = draft.publish().unwrap();
+        if let Publish::Open(edits) = &mut request {
+            edits.draft = as_draft;
+            edits.keep_pushing = keep_pushing;
+        }
+        self.host().block_on(self.host().publish(run, request))
     }
 
     fn prepare_and_ship(
@@ -234,27 +238,36 @@ impl PrShippingMachine {
         keep_pushing: bool,
     ) -> PullRequest {
         let draft = self.prepare(run);
-        self.try_ship(run, &draft, as_draft, keep_pushing).unwrap()
-    }
-
-    fn refresh(&self, run: &RunId) -> (Option<PullRequest>, Option<usize>) {
-        self.host()
-            .block_on(self.host().refresh_pull_requests(run))
+        self.try_ship(run, &draft, as_draft, keep_pushing)
             .unwrap()
+            .pull()
+            .unwrap()
+            .clone()
     }
 
-    fn try_merge(&self, run: &RunId) -> anyhow::Result<usize> {
+    fn refresh(&self, run: &RunId) -> PullRequest {
         self.host()
-            .block_on(self.host().merge_pull_requests(run, MergeMethod::Squash))
+            .block_on(self.host().refresh_review(run))
+            .unwrap()
+            .unwrap()
+            .pull()
+            .unwrap()
+            .clone()
+    }
+    fn try_merge(&self, run: &RunId) -> anyhow::Result<ChangeReview> {
+        let target = self.host().review(run).unwrap().pull().unwrap().target();
+        self.host().block_on(self.host().merge_pull_request(
+            run,
+            &target,
+            MergeMethod::Squash,
+        ))
     }
 
-    fn restart_and_restore(&mut self) -> Vec<(RunId, PullRequest)> {
+    fn restart_and_restore(&mut self) -> Vec<(RunId, ChangeReview)> {
         self.host.take();
         let (reopened, events) =
             open_host(self.llm.clone(), self.forge.clone(), self.data.path());
-        let restored = reopened
-            .block_on(reopened.restore_shipped_pull_requests())
-            .unwrap();
+        let restored = reopened.block_on(reopened.restore_reviews()).unwrap();
         self.host = Some(reopened);
         self.events = events;
         restored
@@ -298,7 +311,7 @@ impl ReviewModel {
         let pr = change.prepare_and_ship(&change.run, false, true);
         let review = Self {
             change,
-            branch: pr.head,
+            branch: pr.proposal.branch,
             expected: BTreeSet::from(["first.txt".to_owned()]),
         };
         review.check();
@@ -341,7 +354,7 @@ impl ReviewModel {
         assert_eq!(restored.len(), 1);
         let (run, pr) = &restored[0];
         assert_eq!(run, &self.change.run);
-        assert_eq!(pr.head, self.branch);
+        assert_eq!(pr.proposal().unwrap().branch, self.branch);
         self.check();
     }
 
@@ -376,7 +389,7 @@ fn single_change_review_model(tc: TestCase) {
 }
 
 /// Pinned from `single_change_review_model`: when an external
-/// commit is pushed to an open PR branch and `refresh_pull_requests` picks
+/// commit is pushed to an open PR branch and `refresh_review` picks
 /// up its new head SHA, a subsequent `push_later_commits` fetches the
 /// remote PR branch before replaying instead of failing with a missing
 /// commit error.
@@ -389,7 +402,7 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
     // 1. Commit in `api` and ship its PR.
     commit_file(&mut m, "first.txt", "v1\n");
     let shipped = m.prepare_and_ship(&run, false, true);
-    let branch = shipped.head.clone();
+    let branch = shipped.proposal.branch.clone();
 
     // 2. Push an external commit to the remote PR branch and refresh status.
     let _ = push_external_commit(
@@ -464,8 +477,18 @@ fn lost_creation_reply_recovers_the_original_pr_after_restart() {
     assert_eq!(m.forge.pulls().len(), 1);
     let restored = m.restart_and_restore();
     let (_, pending) = restored.into_iter().find(|(id, _)| id == &run).unwrap();
+    assert!(
+        matches!(pending.publish(),Some(Publish::Reconcile(id)) if id==draft.id())
+    );
+    // A delayed form submission must not overwrite a saved request.
+    let before = m.forge.asked();
+    assert!(m.try_ship(&run, &draft, true, false).is_err());
+    assert_eq!(m.forge.asked(), before);
     let recovered = m.try_ship(&run, &pending, false, true).unwrap();
-    assert_eq!(recovered.head, draft.head);
+    assert_eq!(
+        recovered.proposal().unwrap().branch,
+        draft.proposal().unwrap().branch
+    );
     m.check_open();
     assert_eq!(
         m.forge
@@ -475,9 +498,9 @@ fn lost_creation_reply_recovers_the_original_pr_after_restart() {
             .count(),
         1
     );
-    let (number, _) = recovered.state.number_and_url().unwrap();
+    let number = recovered.pull().unwrap().pull.number;
     let restored = m.restart_and_restore();
-    assert_eq!(restored[0].1.state.number_and_url().unwrap().0, number);
+    assert_eq!(restored[0].1.pull().unwrap().pull.number, number);
 }
 
 #[test]
@@ -490,14 +513,17 @@ fn a_moved_branch_cannot_be_claimed_after_a_lost_reply() {
     assert!(m.try_ship(&run, &draft, false, false).is_err());
     let changed = push_external_commit(
         &m.upstream,
-        &draft.head,
+        &draft.proposal().unwrap().branch,
         "review.txt",
         "unreviewed\n",
     );
-    m.restart_and_restore();
-    let error = m.try_ship(&run, &draft, false, false).unwrap_err();
+    let (_, pending) = m.restart_and_restore().pop().unwrap();
+    let error = m.try_ship(&run, &pending, false, false).unwrap_err();
     assert!(error.to_string().contains("moved"), "{error:#}");
-    assert_eq!(bare_branch(&m.upstream, &draft.head), changed);
+    assert_eq!(
+        bare_branch(&m.upstream, &draft.proposal().unwrap().branch),
+        changed
+    );
     assert_eq!(m.forge.pulls().len(), 1);
     assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
 }
@@ -511,18 +537,19 @@ fn issue_01_resume_after_push_and_failed_creation_across_restart() {
     m.forge.fail_next_open_pull("cfcosta/api", "transient 502");
     assert!(m.try_ship(&run, &draft, false, true).is_err());
     assert!(m.forge.pulls().is_empty());
-    let pushed = bare_branch(&m.upstream, &draft.head);
+    let pushed = bare_branch(&m.upstream, &draft.proposal().unwrap().branch);
     assert!(bare_has(&m.upstream, &pushed, "first.txt"));
     let restored = m.restart_and_restore();
     assert!(restored.iter().any(|(id, _)| id == &run));
-    let shipped = m.try_ship(&run, &draft, false, true).unwrap();
-    assert_eq!(shipped.head, draft.head);
-    assert_eq!(shipped.head, format!("heiko/{}", run.storage_key()));
-    assert_eq!(bare_branch(&m.upstream, &shipped.head), pushed);
+    let shipped = m.try_ship(&run, &restored[0].1, false, true).unwrap();
+    let branch = &shipped.proposal().unwrap().branch;
+    assert_eq!(branch, &draft.proposal().unwrap().branch);
+    assert_eq!(branch, &format!("heiko/{}", run.storage_key()));
+    assert_eq!(bare_branch(&m.upstream, branch), pushed);
     m.check_open();
 }
 
-/// Issue #2: `refresh_pull_requests` persists head-only and draft-only changes
+/// Issue #2: `refresh_review` persists head-only and draft-only changes
 /// to RunTable and SQLite even when checks/review/mergeability are unchanged.
 #[test]
 fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
@@ -531,35 +558,55 @@ fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, true, true);
-    let branch = shipped.head.clone();
-    let number = shipped.state.number_and_url().unwrap().0;
+    let branch = shipped.proposal.branch.clone();
+    let number = shipped.pull.number.get();
 
     // First refresh settles checks Running -> Passed while still draft.
-    let (pr1, _) = m.refresh(&run);
-    assert!(pr1.unwrap().draft);
+    assert!(matches!(
+        m.refresh(&run).state,
+        PrState::Open { draft: true, .. }
+    ));
 
     // 1. Draft-only change (Draft -> Open, checks/review/mergeable unchanged).
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Open);
-    let (pr2, _) = m.refresh(&run);
-    assert!(!pr2.unwrap().draft);
+    assert!(matches!(
+        m.refresh(&run).state,
+        PrState::Open { draft: false, .. }
+    ));
 
     // 2. Head-only change (external commit on PR branch, checks/review unchanged).
-    let _new_sha =
+    let new_sha =
         push_external_commit(&m.upstream, &branch, "ext.txt", "ext\n");
-    let _ = m.refresh(&run);
+    let latest = m.refresh(&run);
+    assert_eq!(latest.head, new_sha);
+    assert_ne!(latest.target(), shipped.target());
+    let before = m.forge.asked();
+    let stale = m
+        .host()
+        .block_on(m.host().merge_pull_request(
+            &run,
+            &shipped.target(),
+            MergeMethod::Squash,
+        ))
+        .unwrap_err();
+    assert!(stale.to_string().contains("head changed"), "{stale:#}");
+    assert_eq!(m.forge.asked(), before);
 
     // 3. Restart host and verify BOTH draft=false AND the new head SHA persisted:
-    //    `merge_pull_requests` must succeed against FakeForge's expected-SHA guard!
+    //    `merge_pull_request` must succeed against FakeForge's expected-SHA guard!
     let restored = m.restart_and_restore();
     let restored_pr = restored
         .iter()
         .find(|(id, _)| id == &run)
         .map(|(_, pr)| pr.clone())
         .expect("restored PR");
-    assert!(!restored_pr.draft, "draft=false must survive restart");
+    assert!(matches!(
+        restored_pr.pull().unwrap().state,
+        PrState::Open { draft: false, .. }
+    ));
 
-    assert_eq!(m.try_merge(&run).unwrap(), 1);
+    assert_eq!(m.try_merge(&run).unwrap().ending(), Some(Ending::Merged));
 }
 
 #[test]
@@ -567,7 +614,7 @@ fn issue_03_failed_push_is_visible_after_restart_and_retries_on_review_head() {
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, "a1.txt", "a1\n");
     let run = m.run.clone();
-    let branch = m.prepare_and_ship(&run, false, true).head;
+    let branch = m.prepare_and_ship(&run, false, true).proposal.branch;
     commit_file(&mut m, "a2.txt", "a2\n");
     let review =
         push_external_commit(&m.upstream, &branch, "review.txt", "review\n");
@@ -579,7 +626,14 @@ fn issue_03_failed_push_is_visible_after_restart_and_retries_on_review_head() {
     assert_eq!(bare_branch(&m.upstream, &branch), review);
     let restored = m.restart_and_restore();
     let (_, pr) = restored.iter().find(|(id, _)| id == &run).unwrap();
-    assert!(pr.push_error.is_some());
+    let pr = pr.pull().unwrap();
+    assert!(matches!(
+        pr.state,
+        PrState::Open {
+            push_error: Some(_),
+            ..
+        }
+    ));
     assert!(pr.needs_attention().is_some());
     let _ = m.refresh(&run);
     assert!(
@@ -594,7 +648,7 @@ fn issue_03_failed_push_is_visible_after_restart_and_retries_on_review_head() {
     m.check_open();
 }
 
-/// Issue #4: Unshipped local commits refuse `merge_pull_requests` before any
+/// Issue #4: Unshipped local commits refuse `merge_pull_request` before any
 /// forge call, and an externally observed merge skips destructive cleanup so
 /// unshipped work survives restart.
 #[test]
@@ -605,7 +659,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, false);
-    let number = shipped.state.number_and_url().unwrap().0;
+    let number = shipped.pull.number.get();
 
     // Commit unshipped local work in `api`.
     commit_file(&mut m, "unpublished.txt", "important\n");
@@ -625,12 +679,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     // 2. Externally merge the PR on GitHub, then refresh.
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Merged);
-    let (view, finalized) = m.refresh(&run);
-    assert!(view.unwrap().all_merged());
-    assert_eq!(
-        finalized, None,
-        "external merge with unshipped work must not finalize run"
-    );
+    assert_eq!(m.refresh(&run).state, PrState::FollowUp);
     assert_eq!(
         m.host().block_on(m.host().ending_of(&run)).unwrap(),
         None,
@@ -651,7 +700,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     let _ = m.restart_and_restore();
     assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
     let follow_up = m.prepare(&run);
-    assert_eq!(follow_up.total_prs(), 1);
+    assert!(matches!(follow_up, ChangeReview::Draft(_)));
 }
 
 #[test]
@@ -660,17 +709,16 @@ fn a_status_outage_cannot_reopen_a_closed_pull_or_authorize_a_merge() {
     commit_file(&mut m, "change.txt", "review\n");
     let run = m.run.clone();
     let shipped = m.prepare_and_ship(&run, false, false);
-    let number = shipped.state.number_and_url().unwrap().0;
+    let number = shipped.pull.number.get();
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Closed);
-    let (closed, _) = m.refresh(&run);
-    assert!(matches!(closed.unwrap().state, PrState::Closed { .. }));
+    assert_eq!(m.refresh(&run).state, PrState::Closed);
     m.forge
         .fail_next_pull_status("cfcosta/api", "transient 503");
     let before = m.forge.asked().len();
     let error = m
         .host()
-        .block_on(m.host().refresh_pull_requests(&run))
+        .block_on(m.host().refresh_review(&run))
         .unwrap_err();
     assert!(error.to_string().contains("transient 503"));
     assert_eq!(
@@ -679,16 +727,13 @@ fn a_status_outage_cannot_reopen_a_closed_pull_or_authorize_a_merge() {
         "a checks reply cannot establish PR status"
     );
     let restored = m.restart_and_restore();
-    assert!(matches!(restored[0].1.state, PrState::Closed { .. }));
+    assert_eq!(restored[0].1.pull().unwrap().state, PrState::Closed);
     let before = m.forge.asked().len();
     assert!(m.try_merge(&run).is_err());
     assert_eq!(m.forge.asked().len(), before);
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Open);
-    assert!(matches!(
-        m.refresh(&run).0.unwrap().state,
-        PrState::Opened { .. }
-    ));
+    assert!(matches!(m.refresh(&run).state, PrState::Open { .. }));
 }
 
 #[test]
@@ -702,7 +747,11 @@ fn merge_reserves_the_session_until_the_forge_replies() {
     let task = host.spawn({
         let host = Arc::clone(&host);
         let run = run.clone();
-        async move |_| host.merge_pull_requests(&run, MergeMethod::Squash).await
+        async move |_| {
+            let target = host.review(&run).unwrap().pull().unwrap().target();
+            host.merge_pull_request(&run, &target, MergeMethod::Squash)
+                .await
+        }
     });
     host.block_on(entered.notified());
     let resume =
@@ -726,7 +775,8 @@ fn publication_releases_the_session_and_preserves_local_files_and_head() {
     drop(checkout);
     let scratch = dir.join("scratch.txt");
     std::fs::write(&scratch, "after review").unwrap();
-    m.try_ship(&run, &draft, false, false).unwrap();
+    let completed = m.try_ship(&run, &draft, false, false).unwrap();
+    assert_eq!(completed.ending(), Some(Ending::Bookmarked));
     assert!(m.host().block_on(m.host().workspace(&run)).is_none());
     m.restart_and_restore();
     assert!(!m.host().block_on(m.host().wakeable(&run)).unwrap());
@@ -751,9 +801,15 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     commit_file(&mut m, "r1.txt", "run1\n");
     let run1 = m.run.clone();
     let draft1 = m.prepare(&run1);
-    assert_eq!(draft1.local_bookmarks.len(), 1);
-    let bm1 = draft1.local_bookmarks[0].bookmark.clone();
-    let _ = m.try_ship(&run1, &draft1, false, false).unwrap();
+    let ChangeReview::Local(local) = &draft1 else {
+        panic!("expected a bookmark")
+    };
+    let bm1 = local.bookmark.clone();
+    let saved = m.try_ship(&run1, &draft1, false, false).unwrap();
+    assert!(matches!(&saved, ChangeReview::Bookmarked(_)));
+    assert_eq!(saved.ending(), Some(Ending::Bookmarked));
+    assert_eq!(m.restart_and_restore(), vec![(run1.clone(), saved)]);
+    assert!(!m.host().block_on(m.host().wakeable(&run1)).unwrap());
     let sha1 = bare_branch(&m.upstream, &bm1);
 
     // A second session can have exactly the same prompt.
@@ -788,7 +844,10 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     );
 
     let draft2 = m.prepare(&run2.id);
-    let bm2 = draft2.local_bookmarks[0].bookmark.clone();
+    let ChangeReview::Local(local) = &draft2 else {
+        panic!("expected a bookmark")
+    };
+    let bm2 = local.bookmark.clone();
     assert_ne!(bm1, bm2);
     assert_eq!(bm2, format!("ship/{}", run2.id.storage_key()));
     let _ = m.try_ship(&run2.id, &draft2, false, false).unwrap();
@@ -801,7 +860,7 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     assert_ne!(sha1, sha2);
 }
 
-/// Issue #6: `prepare_pull_request` and `ship_pull_requests` both propagate
+/// Issue #6: `prepare_review` and `publish` both propagate
 /// upstream fetch failures visibly instead of silently using cached trunk.
 #[test]
 fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
@@ -816,7 +875,7 @@ fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
     let moved = m.upstream.with_extension("git.offline");
     std::fs::rename(&m.upstream, &moved).unwrap();
 
-    // 1. `ship_pull_requests` Phase 1 must fail visibly before pushing.
+    // 1. `publish` Phase 1 must fail visibly before pushing.
     assert!(
         m.try_ship(&run, &draft, false, true).is_err(),
         "ship must fail visibly when fetch fails"
@@ -826,8 +885,8 @@ fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
         "no PR may open when upstream fetch fails"
     );
 
-    // 2. `prepare_pull_request` must also fail visibly.
-    let prep_err = m.host().block_on(m.host().prepare_pull_request(&run));
+    // 2. `prepare_review` must also fail visibly.
+    let prep_err = m.host().block_on(m.host().prepare_review(&run));
     assert!(
         prep_err.is_err(),
         "prepare must fail visibly when fetch fails"
@@ -847,21 +906,17 @@ fn issue_17_pr_watcher_survives_idle_transient_error_reopen_and_restart() {
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, true);
-    let number = shipped.state.number_and_url().unwrap().0;
+    let number = shipped.pull.number.get();
 
-    // 1. Verify Closed -> Open reopen is observed by `refresh_pull_requests`.
+    // 1. Verify Closed -> Open reopen is observed by `refresh_review`.
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Closed);
-    let (closed_view, _) = m.refresh(&run);
-    assert!(matches!(closed_view.unwrap().state, PrState::Closed { .. }));
+    assert_eq!(m.refresh(&run).state, PrState::Closed);
 
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Open);
-    let (reopened_view, _) = m.refresh(&run);
-    assert!(matches!(
-        reopened_view.unwrap().state,
-        PrState::Opened { .. }
-    ));
+    let reopened_view = m.refresh(&run);
+    assert!(matches!(reopened_view.state, PrState::Open { .. }));
 
     // 2. Restart host with fast poll cadence and drive() it: watcher must start
     //    automatically for the restored non-merged PR, survive a transient
@@ -892,14 +947,15 @@ fn issue_17_pr_watcher_survives_idle_transient_error_reopen_and_restart() {
     while Instant::now() < deadline {
         if let Ok((
             heiko_ui::host::HostOut::Update(
-                heiko_ui_state::update::HostUpdate::PullRequest { run: r, pr },
+                heiko_ui_state::update::HostUpdate::Review { run: r, review },
             ),
             _,
         )) = channels.updates_rx.try_recv()
             && r == run
+            && let Some(pr) = review.pull()
             && matches!(
                 pr.state,
-                PrState::Opened {
+                PrState::Open {
                     checks: Checks::Passed,
                     review: Review::Approved,
                     ..
@@ -980,11 +1036,11 @@ fn issue_28_rejected_merge_can_resume_after_restart() {
     assert!(m.try_merge(&run).is_err());
     m.restart_and_restore();
     m.check_open();
-    assert_eq!(m.try_merge(&run).unwrap(), 1);
+    assert_eq!(m.try_merge(&run).unwrap().ending(), Some(Ending::Merged));
     let host = m.host();
     assert_eq!(
         host.block_on(host.ending_of(&run)).unwrap(),
-        Some(Ending::Merged { prs: 1 })
+        Some(Ending::Merged)
     );
     assert_eq!(
         host.block_on(host.catalog()).repo("api").unwrap().open_prs,
@@ -1002,11 +1058,14 @@ fn issue_29_draft_blocks_merge_before_any_forge_call() {
     commit_file(&mut m, "a.txt", "a\n");
     let run = m.run.clone();
     let shipped = m.prepare_and_ship(&run, false, true);
-    let number = shipped.state.number_and_url().unwrap().0;
+    let number = shipped.pull.number.get();
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Draft);
-    let pr = m.refresh(&run).0.unwrap();
-    assert!(pr.draft && !pr.ready_to_merge());
+    let pr = m.refresh(&run);
+    assert!(
+        matches!(pr.state, PrState::Open { draft: true, .. })
+            && !pr.ready_to_merge()
+    );
     let before = m.forge.asked().len();
     assert!(m.try_merge(&run).is_err());
     assert_eq!(m.forge.asked().len(), before);
@@ -1021,7 +1080,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     let run = m.run.clone();
 
     let shipped = m.prepare_and_ship(&run, false, true);
-    let branch = shipped.head.clone();
+    let branch = shipped.proposal.branch.clone();
 
     // Drive the host so the coalesced keep-pushing worker is active.
     let (host, mut channels) = m.host.take().unwrap().drive(m.events);
@@ -1092,12 +1151,20 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     while Instant::now() < deadline {
         if let Ok((
             heiko_ui::host::HostOut::Update(
-                heiko_ui_state::update::HostUpdate::PullRequest { run: r, pr },
+                heiko_ui_state::update::HostUpdate::Review { run: r, review },
             ),
             _,
         )) = channels.updates_rx.try_recv()
             && r == run
-            && pr.push_error.is_some()
+            && review.pull().is_some_and(|pr| {
+                matches!(
+                    pr.state,
+                    PrState::Open {
+                        push_error: Some(_),
+                        ..
+                    }
+                )
+            })
         {
             saw_push_error = true;
             break;
@@ -1120,7 +1187,7 @@ fn issue_37_stale_draft_rejected_when_the_head_changes() {
 
     // Prepare draft when only `api` has a1.txt.
     let draft = m.prepare(&run);
-    assert_eq!(draft.total_prs(), 1);
+    assert!(matches!(draft, ChangeReview::Draft(_)));
 
     // 1. Add a commit to the existing target (`api`) while draft is open.
     commit_file(&mut m, "a2.txt", "v2\n");
@@ -1136,8 +1203,8 @@ fn issue_37_stale_draft_rejected_when_the_head_changes() {
 }
 
 /// Issue #48: When a GitHub-backed repository has no base branch on the remote
-/// (unborn/empty repo or deleted base branch), both `prepare_pull_request` and
-/// `ship_pull_requests` refuse with an actionable error BEFORE pushing any
+/// (unborn/empty repo or deleted base branch), both `prepare_review` and
+/// `publish` refuse with an actionable error BEFORE pushing any
 /// branch.
 #[test]
 fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
@@ -1170,10 +1237,8 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
     queue_repo_commit(&llm, "init.txt", "hi\n", "feat: initial file".into());
     resume_and_finish(&host, &mut events, &run.id, "add file");
 
-    // 1. `prepare_pull_request` must refuse with an actionable error.
-    let err = host
-        .block_on(host.prepare_pull_request(&run.id))
-        .unwrap_err();
+    // 1. `prepare_review` must refuse with an actionable error.
+    let err = host.block_on(host.prepare_review(&run.id)).unwrap_err();
     let msg = format!("{err:#}");
     assert!(
         msg.contains("base branch") || msg.contains("does not exist"),
@@ -1187,8 +1252,8 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
     );
 }
 
-/// Issue #50: A stale `refresh_pull_requests` response held across a
-/// successful `push_later_commits` (or `merge_pull_requests`) must be
+/// Issue #50: A stale `refresh_review` response held across a
+/// successful `push_later_commits` (or `merge_pull_request`) must be
 /// discarded without moving the stored head SHA backwards or reopening Merged.
 #[test]
 fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged()
@@ -1204,13 +1269,12 @@ fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged
     let host = Arc::new(m.host.take().unwrap());
     let (entered, release) = m.forge.hold_next_pull_status();
 
-    // Start `refresh_pull_requests` in the background; it reads the OLD SHA
+    // Start `refresh_review` in the background; it reads the OLD SHA
     // and then pauses at `release`.
     let host_refresh = host.clone();
     let run_refresh = run.clone();
-    let refresh_task = host.spawn(async move |_| {
-        host_refresh.refresh_pull_requests(&run_refresh).await
-    });
+    let refresh_task = host
+        .spawn(async move |_| host_refresh.refresh_review(&run_refresh).await);
 
     // Wait until `pull_status` has read the stale SHA.
     host.block_on(entered.notified());
@@ -1228,13 +1292,14 @@ fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged
     // Now merge! If the stale refresh overwrote the stored head SHA with the
     // old SHA, FakeForge's expected-SHA guard would reject with "Head branch
     // was modified"!
+    let target = host.review(&run).unwrap().pull().unwrap().target();
     let merged = host
-        .block_on(host.merge_pull_requests(&run, MergeMethod::Squash))
+        .block_on(host.merge_pull_request(&run, &target, MergeMethod::Squash))
         .unwrap();
-    assert_eq!(merged, 1, "merge must succeed with the newer pushed SHA");
+    assert_eq!(merged.ending(), Some(Ending::Merged));
     assert_eq!(
         host.block_on(host.ending_of(&run)).unwrap(),
-        Some(Ending::Merged { prs: 1 })
+        Some(Ending::Merged)
     );
 }
 
@@ -1252,7 +1317,7 @@ fn restart_confirms_a_lost_merge_without_sending_it_again() {
             .contains("offline during confirmation")
     );
     m.restart_and_restore();
-    assert_eq!(m.try_merge(&run).unwrap(), 1);
+    assert_eq!(m.try_merge(&run).unwrap().ending(), Some(Ending::Merged));
     assert_eq!(
         m.forge
             .asked()
@@ -1278,7 +1343,10 @@ fn a_changed_base_invalidates_the_review_even_when_the_local_head_is_stable() {
     assert!(
         git(
             &m.upstream,
-            &["for-each-ref", &format!("refs/heads/{}", draft.head)]
+            &[
+                "for-each-ref",
+                &format!("refs/heads/{}", draft.proposal().unwrap().branch)
+            ]
         )
         .is_empty()
     );
@@ -1286,7 +1354,7 @@ fn a_changed_base_invalidates_the_review_even_when_the_local_head_is_stable() {
     m.try_ship(&run, &fresh, false, true).unwrap();
     assert!(bare_has(
         &m.upstream,
-        &bare_branch(&m.upstream, &fresh.head),
+        &bare_branch(&m.upstream, &fresh.proposal().unwrap().branch),
         "upstream.txt"
     ));
 }
@@ -1297,9 +1365,15 @@ fn a_follow_up_push_never_inherits_validation_of_the_old_head() {
     commit_file(&mut m, "one.txt", "v1\n");
     let run = m.run.clone();
     let original = m.prepare_and_ship(&run, false, true);
-    assert_eq!(original.revisions.checks_on, None);
-    let checked = m.refresh(&run).0.unwrap().revisions;
-    assert_eq!(checked.checks_on, checked.pushed);
+    assert!(matches!(
+        original.state,
+        PrState::Open {
+            checks_on: None,
+            ..
+        }
+    ));
+    let checked = m.refresh(&run);
+    assert!(checked.ready_to_merge());
     commit_file(&mut m, "two.txt", "v2\n");
     assert!(
         m.host()
@@ -1307,13 +1381,15 @@ fn a_follow_up_push_never_inherits_validation_of_the_old_head() {
             .unwrap()
     );
     let (_, pending) = m.restart_and_restore().pop().unwrap();
-    assert_ne!(pending.revisions.pushed, checked.pushed);
-    assert_eq!(pending.revisions.checks_on, checked.pushed);
-    assert_ne!(pending.revisions.revision, checked.revision);
-    assert_eq!(pending.revisions.tests_on, checked.tests_on);
+    let pending = pending.pull().unwrap();
+    assert_ne!(pending.pushed, checked.pushed);
+    assert!(
+        matches!(&pending.state,PrState::Open{checks_on:Some(old),..} if old==&checked.pushed)
+    );
+    assert_ne!(pending.revision, checked.revision);
+    assert_eq!(pending.proposal.revision, checked.proposal.revision);
     assert!(!pending.ready_to_merge());
-    let checked = m.refresh(&run).0.unwrap().revisions;
-    assert_eq!(checked.checks_on, checked.pushed);
+    assert!(m.refresh(&run).ready_to_merge());
 }
 
 #[test]
@@ -1322,14 +1398,14 @@ fn failing_checks_after_the_last_poll_block_merge() {
     commit_file(&mut m, "one.txt", "v1\n");
     let run = m.run.clone();
     let pr = m.prepare_and_ship(&run, false, false);
-    let number = pr.state.number_and_url().unwrap().0;
-    assert!(m.refresh(&run).0.unwrap().ready_to_merge());
+    let number = pr.pull.number.get();
+    assert!(m.refresh(&run).ready_to_merge());
     m.forge
         .set_pull_checks("cfcosta/api", number, ForgeChecks::Failed);
     assert!(m.try_merge(&run).is_err());
     assert!(!m.forge.asked().iter().any(|q| q.starts_with("merge_pull ")));
     let (_, failed) = m.restart_and_restore().pop().unwrap();
-    assert!(!failed.ready_to_merge());
+    assert!(!failed.pull().unwrap().ready_to_merge());
     m.check_open();
 }
 
@@ -1339,7 +1415,10 @@ fn a_bookmark_written_before_interruption_cannot_move_to_a_new_revision() {
     commit_file(&mut m, "one.txt", "one\n");
     let run = m.run.clone();
     let draft = m.prepare(&run);
-    let original = draft.revisions.revision.as_deref().unwrap();
+    let ChangeReview::Local(local) = &draft else {
+        panic!("expected a bookmark")
+    };
+    let original = &local.revision;
     m.checkout()
         .blocking()
         .record_bookmark(&run, original)
@@ -1348,10 +1427,10 @@ fn a_bookmark_written_before_interruption_cannot_move_to_a_new_revision() {
     commit_file(&mut m, "two.txt", "two\n");
     assert!(m.try_ship(&run, &draft, false, false).is_err());
     let changed = m.prepare(&run);
-    assert_ne!(draft.revisions.revision, changed.revisions.revision);
+    assert_ne!(draft.revision(), changed.revision());
     let error = m.try_ship(&run, &changed, false, false).unwrap_err();
     assert!(error.to_string().contains("already exists"), "{error:#}");
-    assert_eq!(bare_branch(&m.upstream, &draft.head), original);
+    assert_eq!(bare_branch(&m.upstream, &local.bookmark), *original);
     assert!(m.host().block_on(m.host().wakeable(&run)).unwrap());
 }
 
@@ -1362,16 +1441,37 @@ fn a_git_branch_created_after_review_is_never_overwritten() {
     let run = m.run.clone();
     let draft = m.prepare(&run);
     let checkout = m.checkout();
-    git(&m.upstream, &["branch", &draft.head, "HEAD"]);
-    let user_commit = bare_branch(&m.upstream, &draft.head);
-    assert_ne!(draft.revisions.revision.as_ref(), Some(&user_commit));
-    let result = checkout
-        .blocking()
-        .record_bookmark(&run, draft.revisions.revision.as_ref().unwrap());
-    assert_eq!(bare_branch(&m.upstream, &draft.head), user_commit);
+    let ChangeReview::Local(local) = &draft else {
+        panic!("expected a bookmark")
+    };
+    git(&m.upstream, &["branch", &local.bookmark, "HEAD"]);
+    let user_commit = bare_branch(&m.upstream, &local.bookmark);
+    assert_ne!(local.revision, user_commit);
+    let result = checkout.blocking().record_bookmark(&run, &local.revision);
+    assert_eq!(bare_branch(&m.upstream, &local.bookmark), user_commit);
     let error = result.unwrap_err();
     assert!(error.to_string().contains("already exists"), "{error:#}");
     assert!(m.try_ship(&run, &draft, false, false).is_err());
-    assert_eq!(bare_branch(&m.upstream, &draft.head), user_commit);
+    assert_eq!(bare_branch(&m.upstream, &local.bookmark), user_commit);
     assert!(m.host().block_on(m.host().wakeable(&run)).unwrap());
+}
+
+#[test]
+fn a_replacement_draft_invalidates_the_original_even_on_the_same_revision() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "one.txt", "review this\n");
+    let run = m.run.clone();
+    let first = m.prepare(&run);
+    let second = m.prepare(&run);
+    assert_ne!(first.id(), second.id());
+    assert_eq!(first.revision(), second.revision());
+    let before = m.forge.asked();
+    let error = m.try_ship(&run, &first, false, false).unwrap_err();
+    assert!(error.to_string().contains("no longer current"), "{error:#}");
+    assert_eq!(m.forge.asked(), before);
+    assert!(m.forge.pulls().is_empty());
+    assert_eq!(
+        m.try_ship(&run, &second, false, true).unwrap().id(),
+        second.id()
+    );
 }

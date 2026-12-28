@@ -119,13 +119,20 @@ impl PhoneEvent {
             Self::CloseRun { run, .. } => on("Close the run", run),
             Self::Cancel { run } => on("Stop the run", run),
             Self::ResumeCutOff { run } => on("Resume the run", run),
-            Self::MergePullRequest { run } => {
-                on("Merge the pull requests", run)
+            Self::MergePullRequest { run, target } => {
+                on(&format!("Merge pull request #{}", target.number), run)
             }
-            Self::CreatePullRequest { run, title, .. } => (
-                format!("Open pull request {}", quoted(title)),
-                Some(run.clone()),
-            ),
+            Self::Publish { run, request } => {
+                use crate::pull_request::Publish;
+                match request {
+                    Publish::Bookmark(_) => on("Save a bookmark", run),
+                    Publish::Open(draft) => (
+                        format!("Open pull request {}", quoted(&draft.title)),
+                        Some(run.clone()),
+                    ),
+                    Publish::Reconcile(_) => on("Resume publication", run),
+                }
+            }
             Self::PluginAct { plugin, .. }
             | Self::PluginCall { plugin, .. } => {
                 (format!("Action of {plugin}"), None)

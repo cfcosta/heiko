@@ -988,6 +988,62 @@ mod tests {
         }
     }
 
+    fn review(
+        run: &RunId,
+        step: u64,
+        state: crate::pull_request::PrState,
+    ) -> HostUpdate {
+        use crate::pull_request::{
+            ChangeReview,
+            DraftId,
+            Opened,
+            Proposal,
+            PullRequest,
+        };
+        let head = format!("commit-{step}");
+        HostUpdate::Review {
+            run: run.clone(),
+            review: Box::new(ChangeReview::Pull(PullRequest {
+                proposal: Proposal {
+                    id: DraftId::fresh(),
+                    label: "api".into(),
+                    repo: "cfcosta/api".parse().unwrap(),
+                    branch: "feat/x".into(),
+                    base: "main".into(),
+                    onto: "base".into(),
+                    revision: head.clone(),
+                    title: format!("PR {step}"),
+                    body: String::new(),
+                    summary: String::new(),
+                    tests: None,
+                    commits: Vec::new(),
+                    draft: false,
+                    keep_pushing: false,
+                },
+                revision: head.clone(),
+                pushed: head.clone(),
+                head,
+                pull: Opened {
+                    number: 10.try_into().unwrap(),
+                    url: "https://example.test/pr/10".into(),
+                },
+                state,
+            })),
+        }
+    }
+
+    fn approved(step: u64) -> crate::pull_request::PrState {
+        use crate::pull_request::{Checks, PrState, Review};
+        PrState::Open {
+            draft: false,
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+            checks_on: Some(format!("commit-{step}")),
+            push_error: None,
+        }
+    }
+
     #[hegel::test(test_cases = 50)]
     fn headless_and_workspace_stay_identical_across_all_updates_and_events(
         tc: TestCase,
@@ -998,13 +1054,7 @@ mod tests {
             catalog::{Project, Repo},
             class_a::ClassAState,
             models::{Effort, ModelChoice},
-            pull_request::{
-                Checks,
-                PrState,
-                PullRequest,
-                RepoPullRequest,
-                Review,
-            },
+            pull_request::PrState,
             view::{Picture, RunUpdate},
         };
 
@@ -1230,53 +1280,15 @@ mod tests {
                         },
                     );
                 }
-                // 7: PullRequest + PullRequestState + PullRequestMerged.
                 7 => {
-                    let pr = PullRequest {
-                        repo: "cfcosta/api".into(),
-                        repo_name: "api".into(),
-                        head: "feat/x".into(),
-                        base: "main".into(),
-                        mergeable: true,
-                        title: format!("PR {step}"),
-                        state: PrState::Opened {
-                            number: 10,
-                            url: "https://example.test/pr/10".into(),
-                            checks: Checks::Passed,
-                            review: Review::Approved,
-                            mergeable: true,
-                        },
-                        siblings: vec![RepoPullRequest {
-                            repo: "cfcosta/web".into(),
-                            repo_name: "web".into(),
-                            head: "feat/x".into(),
-                            base: "main".into(),
-                            mergeable: true,
-                            state: PrState::Opened {
-                                number: 11,
-                                url: "https://example.test/pr/11".into(),
-                                checks: Checks::Passed,
-                                review: Review::Approved,
-                                mergeable: true,
-                            },
-                            ..RepoPullRequest::default()
-                        }],
-                        ..PullRequest::default()
-                    };
                     h.apply_update(
-                        "pr set",
-                        HostUpdate::PullRequest {
-                            run: main_id.clone(),
-                            pr: Box::new(pr),
-                        },
+                        "open review",
+                        review(&main_id, step as u64, approved(step as u64)),
                     );
                     if tc.draw(gs::booleans()) {
                         h.apply_update(
-                            "pr merged",
-                            HostUpdate::PullRequestMerged {
-                                run: main_id.clone(),
-                                prs: 2,
-                            },
+                            "merged",
+                            review(&main_id, step as u64, PrState::Merged),
                         );
                     }
                 }
@@ -1511,7 +1523,7 @@ mod tests {
         use heiko_ui_state::{
             class_a::ClassAState,
             models::{Effort, ModelChoice},
-            pull_request::{Checks, PrState, PullRequest, Review},
+            pull_request::PrState,
             view::{Ending, RunStatus},
         };
 
@@ -1569,37 +1581,10 @@ mod tests {
         );
         assert!(h.is_closed(&r1));
 
-        // PullRequestMerged marks Ending::Merged without adding r2 to `closed`.
-        h.apply_update(
-            "pr opened",
-            HostUpdate::PullRequest {
-                run: r2.clone(),
-                pr: Box::new(PullRequest {
-                    repo: "cfcosta/api".into(),
-                    repo_name: "api".into(),
-                    head: "feat/r2".into(),
-                    base: "main".into(),
-                    mergeable: true,
-                    state: PrState::Opened {
-                        number: 77,
-                        url: "https://example.test/pr/77".into(),
-                        checks: Checks::Passed,
-                        review: Review::Approved,
-                        mergeable: true,
-                    },
-                    ..PullRequest::default()
-                }),
-            },
-        );
-        h.apply_update(
-            "pr merged",
-            HostUpdate::PullRequestMerged {
-                run: r2.clone(),
-                prs: 1,
-            },
-        );
+        h.apply_update("open review", review(&r2, 77, approved(77)));
+        h.apply_update("merged", review(&r2, 77, PrState::Merged));
         assert!(!h.is_closed(&r2));
-        assert_eq!(h.run(&r2).ending, Some(Ending::Merged { prs: 1 }));
+        assert_eq!(h.run(&r2).ending, Some(Ending::Merged));
     }
 
     #[test]

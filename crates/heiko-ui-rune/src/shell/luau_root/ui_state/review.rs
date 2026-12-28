@@ -1,42 +1,37 @@
-//! Direct `window.state` projections for Review & ship.
-
-use std::collections::BTreeMap;
+//! Derive both the visible actions and their admitted workspace events from
+//! one review. The client can echo a version, never supply a branch or SHA.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::review::{
+    ChangeCard,
+    ReviewAction,
     ReviewChromeBadge,
     ReviewCommitRow,
-    ReviewDraftRepoRow,
-    ReviewDraftState,
-    ReviewLink,
-    ReviewMergeState,
-    ReviewOpenState,
-    ReviewRepoRow,
     ReviewStatusState,
     ReviewValidationRow,
-    ReviewWriteState,
     ValidationFreshness,
 };
 use heiko_ui_state::{
-    pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
+    pull_request::{
+        ChangeReview,
+        Checks,
+        DraftId,
+        MergeTarget,
+        PrState,
+        Publish,
+        Review,
+    },
     route::Route,
-    view::{Ending, RunView},
-    workspace::headless::HeadlessWorkspace,
+    view::RunView,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::insert_view;
 use crate::{
     shell::luau_root::{canonical_digest as digest, display_capped as display},
-    state::{RuneShellState, ShipPending, ShipRequest},
+    state::{RuneShellState, ShipRequest},
 };
-
-pub(in crate::shell::luau_root) const MAX_REPOS: usize = 32;
-const MAX_COMMITS: usize = 64;
-const MAX_VALIDATIONS: usize = 64;
-const MAX_BLOCKERS: usize = 32;
-const STEPS: [&str; 4] = ["Review", "Open", "Checks", "Merge"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -52,6 +47,9 @@ enum Stage {
     Merged,
     Closed,
     Failed,
+    Bookmarked,
+    FollowUp,
+    Publishing,
 }
 
 impl Stage {
@@ -66,456 +64,19 @@ impl Stage {
             Self::InReview => ("In review", "in_review", 2),
             Self::Ready => ("Ready to merge", "ready", 3),
             Self::Merging => ("Merging", "merging", 3),
-            Self::Merged => ("Merged", "merged", STEPS.len()),
+            Self::Merged => ("Merged", "merged", 4),
             Self::Closed => ("Closed", "closed", 2),
+            Self::Bookmarked => ("Bookmark saved", "bookmarked", 2),
+            Self::Publishing => ("Submission saved", "publishing", 1),
+            Self::FollowUp => ("Merged with local changes", "follow_up", 0),
             Self::Failed => ("Failed", "failed", 0),
         }
     }
 }
 
-struct ReviewSummary {
-    stage: Stage,
-    validations: Vec<ReviewValidationRow>,
-    blockers: Vec<String>,
-    behind: Vec<String>,
-    error: Option<String>,
-    can_write: bool,
-    can_open: bool,
-    can_merge: bool,
-}
-
 fn short(revision: &str) -> &str {
     revision.get(..8).unwrap_or(revision)
 }
-
-fn repo_display_name<'a>(repo: &'a str, repo_name: &'a str) -> &'a str {
-    if repo_name.is_empty() {
-        repo
-    } else {
-        repo_name
-    }
-}
-
-fn run_and_pr<'a>(
-    workspace: &'a HeadlessWorkspace,
-    run_id: &RunId,
-) -> (Option<&'a RunView>, Option<&'a PullRequest>) {
-    (
-        workspace.synced.runs.iter().find(|r| &r.id == run_id),
-        workspace.synced.pull_requests.get(run_id),
-    )
-}
-
-fn freshness_json(
-    on: Option<&str>,
-    now: Option<&str>,
-) -> (ValidationFreshness, bool) {
-    match (on, now) {
-        (Some(on), Some(now)) if on == now => {
-            (ValidationFreshness::Current, true)
-        }
-        (Some(_), Some(now)) => (
-            ValidationFreshness::Stale {
-                now_revision: now.to_owned(),
-                now_short: short(now).to_owned(),
-            },
-            false,
-        ),
-        _ => (ValidationFreshness::Unknown, false),
-    }
-}
-
-fn push_validation(
-    validations: &mut Vec<ReviewValidationRow>,
-    name: &str,
-    kind: &'static str,
-    outcome: &str,
-    on: Option<&str>,
-    freshness: ValidationFreshness,
-    vouches: bool,
-) {
-    if validations.len() < MAX_VALIDATIONS {
-        validations.push(ReviewValidationRow {
-            repo: display(name, 120),
-            kind,
-            outcome: outcome.to_owned(),
-            on_revision: on.map(str::to_owned),
-            on_short: on.map_or("-", short).to_owned(),
-            freshness,
-            vouches,
-        });
-    }
-}
-
-fn pr_repo_entries(pr: &PullRequest) -> impl Iterator<Item = PrRepoEntry<'_>> {
-    std::iter::once(PrRepoEntry {
-        repo: pr.repo.as_str(),
-        name: repo_display_name(&pr.repo, &pr.repo_name),
-        head: pr.head.as_str(),
-        base: pr.base.as_str(),
-        title: pr.title.as_str(),
-        body: pr.body.as_str(),
-        draft: pr.draft,
-        tests: pr.tests.as_deref(),
-        state: &pr.state,
-        revisions: &pr.revisions,
-        commits: &pr.commits,
-    })
-    .chain(pr.siblings.iter().map(|s| PrRepoEntry {
-        repo: s.repo.as_str(),
-        name: repo_display_name(&s.repo, &s.repo_name),
-        head: s.head.as_str(),
-        base: s.base.as_str(),
-        title: s.title.as_str(),
-        body: s.body.as_str(),
-        draft: s.draft,
-        tests: s.tests.as_deref(),
-        state: &s.state,
-        revisions: &s.revisions,
-        commits: &s.commits,
-    }))
-}
-
-fn summarize_review(
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    req: Option<&ShipRequest>,
-) -> ReviewSummary {
-    let live = run.is_some_and(|r| r.status.is_live());
-    let pending = req.and_then(|r| r.pending);
-    let error = req.and_then(|r| r.error.clone());
-
-    let mut validations = Vec::new();
-    let mut behind = Vec::new();
-    let mut checks_blockers = Vec::new();
-    let mut all_checks_vouch = true;
-
-    if let Some(pr) = pr {
-        for entry in pr_repo_entries(pr) {
-            let (name, repo, draft, tests, state, revisions) = (
-                entry.name,
-                entry.repo,
-                entry.draft,
-                entry.tests,
-                entry.state,
-                entry.revisions,
-            );
-            let settled = matches!(
-                state,
-                PrState::Merged { .. } | PrState::Closed { .. }
-            );
-            let head_rev = head_revision_for(run, repo, name);
-            let head_str = head_rev.as_deref();
-
-            if let Some(tests) = tests.filter(|t| !t.is_empty()) {
-                let on = revisions.tests_on.as_deref();
-                let (freshness, is_current) = freshness_json(on, head_str);
-                push_validation(
-                    &mut validations,
-                    name,
-                    "Tests",
-                    &display(tests, 160),
-                    on,
-                    freshness,
-                    is_current,
-                );
-            }
-
-            if let PrState::Opened { checks, number, .. } = state {
-                let on = revisions.checks_on.as_deref();
-                let pushed = revisions.pushed.as_deref();
-                let (freshness, is_current) = freshness_json(on, pushed);
-                let vouches = is_current
-                    && matches!(checks, Checks::Passed | Checks::None);
-                all_checks_vouch &= vouches;
-
-                let at = format!("{name}#{number}");
-                match (on, pushed) {
-                    (Some(on), Some(pushed)) if on != pushed => {
-                        checks_blockers.push(format!(
-                            "{at}: checks ran on {}, the branch is at {}",
-                            short(on),
-                            short(pushed),
-                        ));
-                    }
-                    (Some(_), Some(_)) if *checks == Checks::Running => {
-                        checks_blockers.push(format!("{at}: checks running"));
-                    }
-                    (Some(_), Some(_)) => {}
-                    (_, Some(pushed)) => {
-                        checks_blockers.push(format!(
-                            "{at}: no checks reported for {} yet",
-                            short(pushed),
-                        ));
-                    }
-                    (_, None) => {
-                        checks_blockers
-                            .push(format!("{at}: no checks reported yet"));
-                    }
-                }
-                if draft {
-                    checks_blockers
-                        .push(format!("{at}: still a draft on the forge"));
-                }
-                push_validation(
-                    &mut validations,
-                    name,
-                    "Checks",
-                    checks.as_issue_str(),
-                    on,
-                    freshness,
-                    vouches,
-                );
-            }
-
-            if !settled
-                && let (Some(carried), Some(now)) =
-                    (revisions.revision.as_deref(), head_str)
-                && carried != now
-            {
-                behind.push(name.to_owned());
-            }
-        }
-    }
-
-    let merged = run
-        .is_some_and(|r| matches!(r.ending, Some(Ending::Merged { .. })))
-        || pr.is_some_and(|p| {
-            p.all_merged()
-                || (p.total_prs() == 0
-                    && matches!(p.state, PrState::Merged { .. }))
-        });
-
-    let stage = if merged {
-        Stage::Merged
-    } else if let Some(pending) = pending {
-        match pending {
-            ShipPending::Writing => Stage::Writing,
-            ShipPending::Opening => Stage::Opening,
-            ShipPending::Merging => Stage::Merging,
-        }
-    } else {
-        match pr {
-            None if live => Stage::Working,
-            None if error.is_some() => Stage::Failed,
-            None => Stage::Review,
-            Some(pr) if !pr.is_open() => match &pr.state {
-                PrState::Creating => Stage::Opening,
-                PrState::Failed(_) => Stage::Failed,
-                _ if !behind.is_empty() => Stage::Outdated,
-                _ => Stage::Draft,
-            },
-            Some(pr) => {
-                let merging = matches!(pr.state, PrState::Merging { .. })
-                    || pr
-                        .siblings
-                        .iter()
-                        .any(|s| matches!(s.state, PrState::Merging { .. }));
-                if merging {
-                    Stage::Merging
-                } else if !pr.has_live_prs() {
-                    Stage::Closed
-                } else if pr.ready_to_merge()
-                    && !live
-                    && behind.is_empty()
-                    && checks_blockers.is_empty()
-                    && all_checks_vouch
-                {
-                    Stage::Ready
-                } else {
-                    Stage::InReview
-                }
-            }
-        }
-    };
-
-    let mut blockers = Vec::new();
-    if matches!(
-        stage,
-        Stage::Draft | Stage::Outdated | Stage::InReview | Stage::Review
-    ) && live
-    {
-        blockers.push("The run is still working".to_owned());
-    }
-    if stage == Stage::Outdated {
-        blockers.push(format!(
-            "The run changed in {} after the draft was written",
-            behind.join(", ")
-        ));
-    }
-    if stage == Stage::InReview {
-        for repo in &behind {
-            blockers.push(format!(
-                "{repo} has commits the pull request does not carry"
-            ));
-        }
-        if let Some(attention) = pr.and_then(PullRequest::needs_attention) {
-            blockers.push(attention);
-        }
-        for blocker in checks_blockers {
-            if !blockers.contains(&blocker) {
-                blockers.push(blocker);
-            }
-        }
-    }
-
-    let can_write = matches!(
-        stage,
-        Stage::Review | Stage::Failed | Stage::Outdated | Stage::Draft
-    ) && !live;
-    ReviewSummary {
-        stage,
-        validations,
-        blockers,
-        behind,
-        error,
-        can_write,
-        can_open: stage == Stage::Draft && !live,
-        can_merge: stage == Stage::Ready,
-    }
-}
-
-/// Keep published reviews reachable. Only a stopped checkout can start a review.
-pub(in crate::shell::luau_root) fn offers_review(
-    run: &RunView,
-    pr: Option<&PullRequest>,
-) -> bool {
-    pr.is_some()
-        || (run.checkout.is_some()
-            && !run.status.is_live()
-            && run.ending.is_none())
-}
-
-/// Compact `{ stage, unpushed }` summary for `run_chrome.review`.
-pub(in crate::shell::luau_root) fn review_chrome(
-    run: &RunView,
-    pr: Option<&PullRequest>,
-    req: Option<&ShipRequest>,
-) -> Option<ReviewChromeBadge> {
-    offers_review(run, pr).then(|| {
-        let summary = summarize_review(Some(run), pr, req);
-        let unpushed: u32 = pr
-            .map(|pr| {
-                if !pr.is_open() {
-                    pr.commits.len()
-                        + pr.siblings
-                            .iter()
-                            .map(|s| s.commits.len())
-                            .sum::<usize>()
-                } else {
-                    summary.behind.len()
-                }
-            })
-            .unwrap_or(0)
-            .try_into()
-            .unwrap_or(u32::MAX);
-        ReviewChromeBadge {
-            stage: summary.stage.meta().0,
-            unpushed,
-        }
-    })
-}
-
-/// `repo`'s title and description as drafted in `pr`.
-pub(crate) fn drafted_text<'a>(
-    pr: &'a PullRequest,
-    repo: &str,
-) -> Option<(&'a str, &'a str)> {
-    if pr.repo == repo {
-        return Some((pr.title.as_str(), pr.body.as_str()));
-    }
-    pr.siblings
-        .iter()
-        .find(|sib| sib.repo == repo)
-        .map(|sib| (sib.title.as_str(), sib.body.as_str()))
-}
-
-/// `repo`'s pull request title and description in `run`: the user's edit, else
-/// the drafted text.
-pub(crate) fn pull_request_text(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run: &RunId,
-    repo: &str,
-) -> Option<(String, String)> {
-    let pr = workspace.synced.pull_requests.get(run)?;
-    if let Some(edit) = ship_requests
-        .get(run)
-        .and_then(|req| req.edits.iter().find(|e| e.repo == repo))
-    {
-        return Some((edit.title.clone(), edit.body.clone()));
-    }
-    drafted_text(pr, repo).map(|(t, b)| (t.to_owned(), b.to_owned()))
-}
-
-pub(crate) fn can_edit_pull_request(
-    workspace: &HeadlessWorkspace,
-    run_id: &RunId,
-    req: Option<&ShipRequest>,
-) -> bool {
-    let (run, pr) = run_and_pr(workspace, run_id);
-    summarize_review(run, pr, req).can_open
-}
-
-pub(in crate::shell::luau_root) fn can_write_review(
-    workspace: &HeadlessWorkspace,
-    run_id: &RunId,
-    req: Option<&ShipRequest>,
-) -> bool {
-    let (run, pr) = run_and_pr(workspace, run_id);
-    let pending_write =
-        matches!(req.and_then(|r| r.pending), Some(ShipPending::Writing));
-    let summary = summarize_review(run, pr, req);
-    summary.can_write && summary.stage != Stage::Writing && !pending_write
-}
-
-/// Inserts `review_status`, `review_draft`, `review_open`, `review_merge`,
-/// into `window.state` when their routes are active.
-pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
-    let review_bundle = state.with_workspace(|workspace| {
-        let Route::PullRequest(run_id) = workspace.route() else {
-            return None;
-        };
-        let run_id = run_id.clone();
-        let (run, pr) = run_and_pr(workspace, &run_id);
-        let req = state.ship_requests.get(&run_id);
-        let summary = summarize_review(run, pr, req);
-        let selected_repo = state
-            .review_selected_repo
-            .as_ref()
-            .filter(|(id, _)| *id == run_id)
-            .map(|(_, repo)| repo.as_str());
-
-        Some((
-            build_review_status(&run_id, run, pr, &summary, selected_repo),
-            build_review_draft(
-                workspace,
-                &state.ship_requests,
-                &run_id,
-                pr,
-                req,
-                &summary,
-            ),
-            build_review_open(
-                workspace,
-                &state.ship_requests,
-                &run_id,
-                run,
-                pr,
-                &summary,
-            ),
-            build_review_merge(&run_id, run, pr, &summary),
-        ))
-    });
-
-    if let Some((status, draft, open, merge)) = review_bundle {
-        insert_view(map, "review_status", status);
-        insert_view(map, "review_draft", draft);
-        insert_view(map, "review_open", open);
-        insert_view(map, "review_merge", merge);
-    }
-}
-
 /// Returns true only for safe `http://` or `https://` external URLs with a
 /// non-empty host and no whitespace or control characters.
 pub(in crate::shell::luau_root) fn is_safe_external_url(url: &str) -> bool {
@@ -534,75 +95,6 @@ pub(in crate::shell::luau_root) fn is_safe_external_url(url: &str) -> bool {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     !host.is_empty() && !host.starts_with('.')
 }
-
-pub(in crate::shell::luau_root) struct PrRepoEntry<'a> {
-    pub repo: &'a str,
-    pub name: &'a str,
-    pub head: &'a str,
-    pub base: &'a str,
-    pub title: &'a str,
-    pub body: &'a str,
-    draft: bool,
-    tests: Option<&'a str>,
-    pub state: &'a PrState,
-    pub revisions: &'a Revisions,
-    pub commits: &'a [PrCommit],
-}
-
-pub(in crate::shell::luau_root) fn collect_pr_repos(
-    pr: &PullRequest,
-    max_repos: usize,
-) -> Vec<PrRepoEntry<'_>> {
-    let skip_primary = usize::from(pr.repo.is_empty());
-    pr_repo_entries(pr)
-        .skip(skip_primary)
-        .take(max_repos)
-        .collect()
-}
-
-fn resolved_pr_text(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run_id: &RunId,
-    entry: &PrRepoEntry<'_>,
-) -> (String, String) {
-    pull_request_text(workspace, ship_requests, run_id, entry.repo)
-        .unwrap_or_else(|| (entry.title.to_owned(), entry.body.to_owned()))
-}
-
-fn pr_count_outcome(verb: &str, count: usize) -> String {
-    let count = count.max(1);
-    if count > 1 {
-        format!("{verb} {count} pull requests")
-    } else {
-        format!("{verb} pull request")
-    }
-}
-
-fn head_revision_for(
-    run: Option<&RunView>,
-    repo: &str,
-    name: &str,
-) -> Option<String> {
-    run.and_then(|r| r.heads.get(name).or_else(|| r.heads.get(repo)).cloned())
-}
-
-fn format_ship_error(error: Option<&str>) -> Option<String> {
-    error.filter(|e| !e.is_empty()).map(|e| display(e, 320))
-}
-
-fn pr_state_label(state: &PrState) -> String {
-    match state {
-        PrState::Draft => "Draft".to_owned(),
-        PrState::Creating => "Opening...".to_owned(),
-        PrState::Opened { number, .. } => format!("Open #{number}"),
-        PrState::Merging { number, .. } => format!("Merging #{number}"),
-        PrState::Merged { number, .. } => format!("Merged #{number}"),
-        PrState::Closed { number, .. } => format!("Closed #{number}"),
-        PrState::Failed(msg) => format!("Failed: {}", display(msg, 120)),
-    }
-}
-
 fn review_label(review: Review) -> &'static str {
     match review {
         Review::None => "Review: none",
@@ -612,444 +104,428 @@ fn review_label(review: Review) -> &'static str {
     }
 }
 
-fn build_review_status(
-    run_id: &RunId,
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    summary: &ReviewSummary,
-    requested_repo: Option<&str>,
-) -> ReviewStatusState {
-    let title_raw = pr
-        .map(|p| p.title.as_str())
-        .filter(|t| !t.is_empty())
-        .or_else(|| run.map(|r| r.title.as_str()))
-        .filter(|t| !t.is_empty())
-        .unwrap_or("Run");
-    let pr_summary = pr
-        .map(|p| p.summary.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| display(s, 320));
+pub(in crate::shell::luau_root) fn offers_review(
+    run: &RunView,
+    review: Option<&ChangeReview>,
+) -> bool {
+    review.is_some()
+        || (run.checkout.is_some()
+            && !run.status.is_live()
+            && run.ending.is_none())
+}
 
-    let raw_repos = pr
-        .map(|p| collect_pr_repos(p, MAX_REPOS))
-        .unwrap_or_default();
-    let chosen_repo = requested_repo
-        .filter(|wanted| raw_repos.iter().any(|entry| entry.repo == *wanted))
-        .map(str::to_owned)
-        .or_else(|| raw_repos.first().map(|entry| entry.repo.to_owned()));
+pub(in crate::shell::luau_root) fn review_chrome(
+    run: &RunView,
+    review: Option<&ChangeReview>,
+    request: Option<&ShipRequest>,
+) -> Option<ReviewChromeBadge> {
+    offers_review(run, review).then(|| {
+        let stage = stage(run, review, request);
+        let unpushed = match review {
+            Some(ChangeReview::Draft(p) | ChangeReview::Publishing(p)) => {
+                p.commits.len().try_into().unwrap_or(u32::MAX)
+            }
+            Some(ChangeReview::Pull(p)) => u32::from(
+                run.revision.as_deref().is_some_and(|rev| rev != p.revision),
+            ),
+            _ => 0,
+        };
+        ReviewChromeBadge {
+            stage: stage.meta().0,
+            unpushed,
+        }
+    })
+}
 
-    let mut repos = Vec::with_capacity(raw_repos.len());
-    let mut commits = Vec::new();
-    let mut active_review = None;
+fn stage(
+    run: &RunView,
+    review: Option<&ChangeReview>,
+    request: Option<&ShipRequest>,
+) -> Stage {
+    match request {
+        Some(ShipRequest::Writing) => return Stage::Writing,
+        Some(ShipRequest::Opening) => return Stage::Opening,
+        Some(ShipRequest::Merging) => return Stage::Merging,
+        Some(ShipRequest::Failed(_)) | None => {}
+    }
+    let current =
+        review.is_some_and(|r| run.revision.as_deref() == Some(r.revision()));
+    match review {
+        None if run.status.is_live() => Stage::Working,
+        None if request.is_some() => Stage::Failed,
+        None => Stage::Review,
+        Some(ChangeReview::Local(_) | ChangeReview::Draft(_)) => {
+            if current {
+                Stage::Draft
+            } else {
+                Stage::Outdated
+            }
+        }
+        Some(ChangeReview::Publishing(_)) => Stage::Publishing,
+        Some(ChangeReview::Bookmarked(_)) => Stage::Bookmarked,
+        Some(ChangeReview::Pull(p)) => match p.state {
+            PrState::Closed => Stage::Closed,
+            PrState::Merged => Stage::Merged,
+            PrState::FollowUp => Stage::FollowUp,
+            PrState::Open { .. }
+                if current && !run.status.is_live() && p.ready_to_merge() =>
+            {
+                Stage::Ready
+            }
+            PrState::Open { .. } => Stage::InReview,
+        },
+    }
+}
 
-    for entry in &raw_repos {
-        let selected = chosen_repo.as_deref() == Some(entry.repo);
-        let link = entry.state.number_and_url().and_then(|(_, url)| {
-            is_safe_external_url(url).then(|| ReviewLink {
-                label: "Open on GitHub",
-                target: url.to_owned(),
-            })
+struct Screen<'a> {
+    run: &'a RunView,
+    review: Option<&'a ChangeReview>,
+    error: Option<&'a str>,
+    stage: Stage,
+}
+
+#[derive(serde::Serialize)]
+enum Action {
+    Prepare,
+    Publish(Publish),
+    Merge(MergeTarget),
+}
+
+impl Action {
+    fn describe(&self, screen: &Screen<'_>) -> ReviewAction {
+        let (key, label) = match self {
+            Self::Prepare => (
+                "review-draft-write",
+                match screen.stage {
+                    Stage::FollowUp => "Prepare follow-up",
+                    Stage::Draft | Stage::Outdated => "Rewrite draft",
+                    _ => "Prepare review",
+                },
+            ),
+            Self::Publish(Publish::Open(_)) => {
+                ("ship-open", "Open pull request")
+            }
+            Self::Publish(Publish::Reconcile(_)) => {
+                ("ship-retry", "Resume submission")
+            }
+            Self::Publish(Publish::Bookmark(_)) => {
+                ("ship-bookmark", "Save bookmark")
+            }
+            Self::Merge(_) => ("ship-merge", "Merge pull request"),
+        };
+        let version = digest((
+            &screen.run.id.0,
+            &screen.run.revision,
+            screen.review.map(ChangeReview::id),
+            self,
+        ));
+        ReviewAction {
+            key,
+            label,
+            version,
+        }
+    }
+
+    fn event(self, run: RunId) -> (ShipRequest, WorkspaceEvent) {
+        match self {
+            Self::Prepare => {
+                (ShipRequest::Writing, WorkspaceEvent::PrepareReview { run })
+            }
+            Self::Publish(request) => (
+                ShipRequest::Opening,
+                WorkspaceEvent::Publish { run, request },
+            ),
+            Self::Merge(target) => (
+                ShipRequest::Merging,
+                WorkspaceEvent::MergePullRequest { run, target },
+            ),
+        }
+    }
+}
+
+impl<'a> Screen<'a> {
+    fn current(
+        ws: &'a HeadlessWorkspace,
+        state: &'a RuneShellState,
+    ) -> Option<Self> {
+        let Route::PullRequest(id) = ws.route() else {
+            return None;
+        };
+        let run = ws.synced.runs.iter().find(|r| &r.id == id)?;
+        let review = ws.synced.reviews.get(id);
+        let request = state.ship_requests.get(id);
+        let error = match request {
+            Some(ShipRequest::Failed(e)) => Some(e.as_str()),
+            _ => None,
+        };
+        Some(Self {
+            run,
+            review,
+            error,
+            stage: stage(run, review, request),
+        })
+    }
+
+    fn editable(&self) -> bool {
+        self.stage == Stage::Draft
+            && !self.run.status.is_live()
+            && matches!(self.review, Some(ChangeReview::Draft(_)))
+    }
+
+    fn link(&self) -> Option<&str> {
+        let url = self.review?.pull()?.pull.url.as_str();
+        is_safe_external_url(url).then_some(url)
+    }
+
+    fn actions(&self, state: &RuneShellState) -> Vec<Action> {
+        if self.run.status.is_live()
+            || self.run.checkout.is_none()
+            || self.run.ending.is_some()
+        {
+            return Vec::new();
+        }
+        let mut actions = Vec::new();
+        if matches!(
+            self.stage,
+            Stage::Review
+                | Stage::Failed
+                | Stage::Outdated
+                | Stage::Draft
+                | Stage::FollowUp
+        ) {
+            actions.push(Action::Prepare);
+        }
+        match self.stage {
+            Stage::Draft | Stage::Publishing => {
+                if let Some(mut request) =
+                    self.review.and_then(ChangeReview::publish)
+                {
+                    if let Publish::Open(submission) = &mut request {
+                        if let Some(input) = state
+                            .pr_inputs
+                            .get(&(self.run.id.clone(), submission.id))
+                        {
+                            submission.title.clone_from(&input.title.text);
+                            submission.body.clone_from(&input.body.text);
+                        }
+                        if submission.title.trim().is_empty() {
+                            return actions;
+                        }
+                    }
+                    actions.push(Action::Publish(request));
+                }
+            }
+            Stage::Ready => {
+                if let Some(pull) = self.review.and_then(ChangeReview::pull) {
+                    actions.push(Action::Merge(pull.target()));
+                }
+            }
+            _ => {}
+        }
+        actions
+    }
+
+    fn status(&self, state: &RuneShellState) -> ReviewStatusState {
+        let (stage, stage_key, step) = self.stage.meta();
+        let local = matches!(
+            self.review,
+            Some(ChangeReview::Local(_) | ChangeReview::Bookmarked(_))
+        );
+        let change = self.review.map(|r| {
+            let (branch, base, title, body) = match r {
+                ChangeReview::Local(l) | ChangeReview::Bookmarked(l) => {
+                    (&l.bookmark, None, &l.title, &l.body)
+                }
+                ChangeReview::Draft(p)
+                | ChangeReview::Publishing(p)
+                | ChangeReview::Pull(
+                    heiko_ui_state::pull_request::PullRequest {
+                        proposal: p,
+                        ..
+                    },
+                ) => {
+                    (&p.branch, Some(display(&p.base, 120)), &p.title, &p.body)
+                }
+            };
+            let edit = state.pr_inputs.get(&(self.run.id.clone(), r.id()));
+            ChangeCard {
+                name: display(r.label(), 120),
+                branch: display(branch, 120),
+                base,
+                title: edit.map_or(title, |input| &input.title.text).clone(),
+                body: edit.map_or(body, |input| &input.body.text).clone(),
+            }
         });
-        let head_revision = head_revision_for(run, entry.repo, entry.name);
-        if selected {
-            commits = entry
+        let mut blockers = Vec::new();
+        if self.run.status.is_live() {
+            blockers.push("The session is still working".to_owned());
+        }
+        match self.stage{
+            Stage::Outdated=>blockers.push("Prepare a new review for the current revision.".into()),
+            Stage::FollowUp=>blockers.push("The pull request merged before all local changes were pushed.".into()),
+            Stage::Publishing=>blockers.push("Resume the saved submission to check whether it reached the forge.".into()),
+            Stage::Draft if change.as_ref().is_some_and(|c|!local && c.title.trim().is_empty())=>blockers.push("Enter a title to open this pull request.".into()),
+            _=>{}
+        }
+        let mut validations = Vec::new();
+        let mut commits = Vec::new();
+        if let Some(p) = self.review.and_then(ChangeReview::proposal) {
+            commits = p
                 .commits
                 .iter()
-                .take(MAX_COMMITS)
+                .take(64)
                 .map(|c| ReviewCommitRow {
-                    title: display(&c.title, 200),
+                    title: display(&c.title, 160),
                     added: c.added,
                     removed: c.removed,
                 })
                 .collect();
-            if let PrState::Opened { review, .. } = entry.state {
-                active_review = Some(review_label(*review));
+            if let Some(tests) = p.tests.as_deref().filter(|t| !t.is_empty()) {
+                validations.push(validation(
+                    "Tests",
+                    tests,
+                    Some(&p.revision),
+                    self.run.revision.as_deref(),
+                ));
             }
         }
-        repos.push(ReviewRepoRow {
-            repo: entry.repo.to_owned(),
-            name: display(entry.name, 120),
-            head_branch: display(entry.head, 120),
-            base_branch: display(entry.base, 120),
-            state_label: pr_state_label(entry.state),
-            selected,
-            revision: entry.revisions.revision.clone(),
-            pushed: entry.revisions.pushed.clone(),
-            head_revision,
-            link,
-        });
-    }
-
-    if active_review.is_none()
-        && let Some(pr) = pr
-        && let PrState::Opened { review, .. } = &pr.state
-    {
-        active_review = Some(review_label(*review));
-    }
-
-    let (stage_label, stage_key, step) = summary.stage.meta();
-    let blockers = summary
-        .blockers
-        .iter()
-        .take(MAX_BLOCKERS)
-        .map(|b| display(b, 320))
-        .collect();
-    let behind = summary
-        .behind
-        .iter()
-        .take(MAX_REPOS)
-        .map(|r| display(r, 120))
-        .collect();
-
-    ReviewStatusState {
-        run: run_id.0.to_string(),
-        title: display(title_raw, 200),
-        summary: pr_summary,
-        stage: stage_label,
-        stage_key,
-        step,
-        steps: STEPS,
-        review_label: active_review,
-        error: format_ship_error(summary.error.as_deref()),
-        blockers,
-        behind,
-        selected_repo: chosen_repo,
-        repos,
-        validations: summary.validations.clone(),
-        commits,
-    }
-}
-
-fn build_review_draft(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run_id: &RunId,
-    pr: Option<&PullRequest>,
-    req: Option<&ShipRequest>,
-    summary: &ReviewSummary,
-) -> ReviewDraftState {
-    let run_str = run_id.0.as_ref();
-    let pending_write =
-        matches!(req.and_then(|r| r.pending), Some(ShipPending::Writing));
-    let error = format_ship_error(summary.error.as_deref());
-
-    let write_state = if summary.stage == Stage::Writing || pending_write {
-        ReviewWriteState::Writing
-    } else if summary.stage == Stage::Failed {
-        ReviewWriteState::Failed {
-            message: error
-                .as_deref()
-                .unwrap_or("Pull request write failed.")
-                .to_owned(),
-        }
-    } else if summary.can_write {
-        ReviewWriteState::Ready
-    } else {
-        ReviewWriteState::Unavailable
-    };
-
-    let write_label = match summary.stage {
-        Stage::Draft | Stage::Outdated | Stage::Failed => "Write again",
-        _ => "Write",
-    };
-
-    let repos = pr
-        .map(|p| collect_pr_repos(p, MAX_REPOS))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| {
-            let (title, body) =
-                resolved_pr_text(workspace, ship_requests, run_id, &entry);
-            ReviewDraftRepoRow {
-                repo: entry.repo.to_owned(),
-                name: display(entry.name, 120),
-                head_branch: display(entry.head, 120),
-                base_branch: display(entry.base, 120),
-                editable: summary.can_open,
-                title_slot: format!("native/pr-title/{run_str}/{}", entry.repo),
-                body_slot: format!("native/pr-body/{run_str}/{}", entry.repo),
-                title,
-                body,
-                state_label: pr_state_label(entry.state),
+        let mut review_label_text = None;
+        if let Some(p) = self.review.and_then(ChangeReview::pull)
+            && let PrState::Open {
+                checks,
+                review,
+                draft,
+                checks_on,
+                ..
+            } = &p.state
+        {
+            review_label_text = Some(review_label(*review));
+            let on = checks_on.as_deref();
+            validations.push(validation(
+                "Checks",
+                checks.as_issue_str(),
+                on,
+                Some(&p.head),
+            ));
+            if self.run.revision.as_deref() != Some(&p.revision) {
+                blockers.push("The pull request does not carry the current local revision.".to_owned());
             }
-        })
-        .collect();
-
-    ReviewDraftState {
-        run: run_str.to_owned(),
-        write_state,
-        can_write: summary.can_write,
-        write_label,
-        error,
-        repos,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(in crate::shell::luau_root) struct OpenRepoSnapshot {
-    pub repo: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head_revision: Option<String>,
-    pub base: String,
-    pub title: String,
-    pub body: String,
-}
-
-impl OpenRepoSnapshot {
-    fn is_openable(&self) -> bool {
-        !self.repo.is_empty()
-            && !self.base.is_empty()
-            && self.head_revision.as_deref().is_some_and(|r| !r.is_empty())
-    }
-}
-
-pub(in crate::shell::luau_root) fn evaluate_review_open(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run_id: &RunId,
-) -> (Vec<OpenRepoSnapshot>, bool, String) {
-    let (run, pr) = run_and_pr(workspace, run_id);
-    let summary = summarize_review(run, pr, ship_requests.get(run_id));
-    evaluate_review_open_with(
-        workspace,
-        ship_requests,
-        run_id,
-        run,
-        pr,
-        &summary,
-    )
-}
-
-fn evaluate_review_open_with(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run_id: &RunId,
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    summary: &ReviewSummary,
-) -> (Vec<OpenRepoSnapshot>, bool, String) {
-    let (repos, all_current) = pr
-        .map(|p| {
-            let mut all_current = p.total_prs() <= MAX_REPOS;
-            let mut entries = Vec::new();
-            for entry in collect_pr_repos(p, MAX_REPOS) {
-                let head_revision =
-                    head_revision_for(run, entry.repo, entry.name);
-                let head_matches_draft = match (
-                    head_revision.as_deref(),
-                    entry.revisions.revision.as_deref(),
-                ) {
-                    (Some(head), Some(draft_rev)) => {
-                        !head.is_empty() && head == draft_rev
-                    }
-                    _ => false,
-                };
-                let (title, body) =
-                    resolved_pr_text(workspace, ship_requests, run_id, &entry);
-                let snapshot = OpenRepoSnapshot {
-                    repo: entry.repo.to_owned(),
-                    head_revision,
-                    base: entry.base.to_owned(),
-                    title,
-                    body,
-                };
-                all_current &= head_matches_draft && snapshot.is_openable();
-                entries.push(snapshot);
+            if let Some(attention) = p.needs_attention() {
+                blockers.push(display(&attention, 320));
             }
-            entries.sort();
-            let ready = !entries.is_empty() && all_current;
-            (entries, ready)
-        })
-        .unwrap_or_else(|| (Vec::new(), false));
-
-    let host_allows_open =
-        summary.can_open && summary.behind.is_empty() && all_current;
-    let proposal_version = digest((
-        run_id.0.as_ref(),
-        pr.map(|p| (p.draft, p.keep_pushing)),
-        &repos,
-    ));
-    (repos, host_allows_open, proposal_version)
-}
-
-fn build_review_open(
-    workspace: &HeadlessWorkspace,
-    ship_requests: &BTreeMap<RunId, ShipRequest>,
-    run_id: &RunId,
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    summary: &ReviewSummary,
-) -> ReviewOpenState {
-    let (repos, host_allows_open, proposal_version) = evaluate_review_open_with(
-        workspace,
-        ship_requests,
-        run_id,
-        run,
-        pr,
-        summary,
-    );
-    let pr_open = pr.is_some_and(PullRequest::is_open);
-    let run_error = format_ship_error(summary.error.as_deref()).or_else(|| {
-        match pr.map(|p| &p.state) {
-            Some(PrState::Failed(msg)) if !msg.is_empty() => {
-                Some(display(msg, 320))
+            if *draft {
+                blockers.push("Still a draft on the forge".into());
             }
-            _ => None,
+            if on != Some(p.head.as_str()) {
+                blockers
+                    .push(format!("Waiting for checks on {}", short(&p.head)));
+            } else if *checks == Checks::Running {
+                blockers.push("Checks running".into());
+            }
         }
-    });
-
-    let (state, can_open, can_retry, label, error, outcome) = if matches!(
-        summary.stage,
-        Stage::Merging | Stage::Merged | Stage::Closed
-    ) {
-        ("unavailable", false, false, "Open pull request", None, None)
-    } else if pr_open {
-        (
-            "opened",
-            false,
-            false,
-            "Opened",
-            None,
-            Some(pr_count_outcome("Opened", repos.len())),
-        )
-    } else if summary.stage == Stage::Opening {
-        ("opening", false, false, "Opening...", None, None)
-    } else if pr.is_some() && run_error.is_some() {
-        if host_allows_open {
-            ("failed", true, true, "Retry open", run_error, None)
-        } else {
-            ("failed", false, false, "Open pull request", run_error, None)
-        }
-    } else if host_allows_open {
-        ("ready", true, false, "Open pull request", None, None)
-    } else {
-        ("unavailable", false, false, "Open pull request", None, None)
-    };
-
-    ReviewOpenState {
-        run: run_id.0.to_string(),
-        proposal_version,
-        state,
-        can_open,
-        can_retry,
-        label,
-        error,
-        outcome,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(in crate::shell::luau_root) struct MergeRepoRevision {
-    pub repo: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pr_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pushed_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checks_on: Option<String>,
-}
-
-impl MergeRepoRevision {
-    fn is_validated_current(&self) -> bool {
-        let (Some(head), Some(pr), Some(pushed), Some(checks)) = (
-            self.head_revision.as_deref(),
-            self.pr_revision.as_deref(),
-            self.pushed_revision.as_deref(),
-            self.checks_on.as_deref(),
-        ) else {
-            return false;
-        };
-        !head.is_empty() && !pushed.is_empty() && head == pr && checks == pushed
-    }
-}
-
-pub(in crate::shell::luau_root) fn evaluate_review_merge(
-    workspace: &HeadlessWorkspace,
-    req: Option<&ShipRequest>,
-    run_id: &RunId,
-) -> (Vec<MergeRepoRevision>, bool, String) {
-    let (run, pr) = run_and_pr(workspace, run_id);
-    let summary = summarize_review(run, pr, req);
-    evaluate_review_merge_with(run_id, run, pr, &summary)
-}
-
-fn evaluate_review_merge_with(
-    run_id: &RunId,
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    summary: &ReviewSummary,
-) -> (Vec<MergeRepoRevision>, bool, String) {
-    let mut revisions: Vec<MergeRepoRevision> = pr
-        .map(|p| {
-            collect_pr_repos(p, MAX_REPOS)
-                .into_iter()
-                .map(|entry| MergeRepoRevision {
-                    repo: entry.repo.to_owned(),
-                    head_revision: head_revision_for(
-                        run, entry.repo, entry.name,
-                    ),
-                    pr_revision: entry.revisions.revision.clone(),
-                    pushed_revision: entry.revisions.pushed.clone(),
-                    checks_on: entry.revisions.checks_on.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    revisions.sort();
-    let all_validated = !revisions.is_empty()
-        && revisions
-            .iter()
-            .all(MergeRepoRevision::is_validated_current);
-    let host_allows_merge = summary.can_merge && all_validated;
-    let revisions_digest = digest((run_id.0.as_ref(), &revisions));
-    (revisions, host_allows_merge, revisions_digest)
-}
-
-fn build_review_merge(
-    run_id: &RunId,
-    run: Option<&RunView>,
-    pr: Option<&PullRequest>,
-    summary: &ReviewSummary,
-) -> ReviewMergeState {
-    let (revisions, host_allows_merge, revisions_digest) =
-        evaluate_review_merge_with(run_id, run, pr, summary);
-    let pr_open = pr.is_some_and(PullRequest::is_open);
-    let run_error = format_ship_error(summary.error.as_deref());
-
-    let (state, can_merge, can_retry, label, error, outcome) =
-        if summary.stage == Stage::Merged {
-            (
-                "merged",
-                false,
-                false,
-                "Merged",
-                None,
-                Some(pr_count_outcome("Merged", revisions.len())),
-            )
-        } else if summary.stage == Stage::Merging {
-            ("merging", false, false, "Merging...", None, None)
-        } else if pr_open && run_error.is_some() {
-            if host_allows_merge {
-                ("failed", true, true, "Retry merge", run_error, None)
+        ReviewStatusState {
+            run: self.run.id.0.to_string(),
+            title: display(&self.run.title, 200),
+            stage,
+            stage_key,
+            step,
+            steps: if local {
+                &["Review", "Bookmark"]
             } else {
-                ("failed", false, false, "Merge", run_error, None)
-            }
-        } else if host_allows_merge {
-            ("ready", true, false, "Merge", None, None)
-        } else {
-            ("unavailable", false, false, "Merge", None, None)
-        };
+                &["Review", "Open", "Checks", "Merge"]
+            },
+            review_label: review_label_text,
+            error: self.error.map(|e| display(e, 640)),
+            blockers,
+            change,
+            editable: self.editable(),
+            has_link: self.link().is_some(),
+            validations,
+            commits,
+            actions: self
+                .actions(state)
+                .iter()
+                .map(|a| a.describe(self))
+                .collect(),
+        }
+    }
+}
 
-    ReviewMergeState {
-        run: run_id.0.to_string(),
-        revisions_digest,
-        state,
-        can_merge,
-        can_retry,
-        label,
-        error,
-        outcome,
+fn validation(
+    kind: &'static str,
+    outcome: &str,
+    on: Option<&str>,
+    now: Option<&str>,
+) -> ReviewValidationRow {
+    let freshness = match (on, now) {
+        (Some(on), Some(now)) if on == now => ValidationFreshness::Current,
+        (Some(_), Some(now)) => ValidationFreshness::Stale {
+            now_short: short(now).to_owned(),
+        },
+        _ => ValidationFreshness::Unknown,
+    };
+    ReviewValidationRow {
+        kind,
+        outcome: display(outcome, 160),
+        on_short: on.map_or("-", short).to_owned(),
+        freshness,
+    }
+}
+
+pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
+    if let Some(view) = state
+        .with_workspace(|ws| Some(Screen::current(ws, state)?.status(state)))
+    {
+        insert_view(map, "review_status", view);
+    }
+}
+
+pub(in crate::shell::luau_root) fn editable(
+    state: &RuneShellState,
+) -> Option<((RunId, DraftId), String, String)> {
+    state.with_workspace(|ws| {
+        let screen = Screen::current(ws, state)?;
+        if !screen.editable() {
+            return None;
+        }
+        let p = screen.review?.proposal()?;
+        Some((
+            (screen.run.id.clone(), p.id),
+            p.title.clone(),
+            p.body.clone(),
+        ))
+    })
+}
+
+pub(in crate::shell::luau_root) fn link(
+    state: &RuneShellState,
+    run: &str,
+) -> Option<String> {
+    state.with_workspace(|ws| {
+        let screen = Screen::current(ws, state)?;
+        (screen.run.id.0.as_ref() == run).then_some(screen.link()?.to_owned())
+    })
+}
+
+pub(in crate::shell::luau_root) fn submit(
+    state: &mut RuneShellState,
+    run: &str,
+    version: &str,
+) {
+    let choice = state.with_workspace(|ws| {
+        let screen = Screen::current(ws, state)?;
+        if screen.run.id.0.as_ref() != run {
+            return None;
+        }
+        let action = screen
+            .actions(state)
+            .into_iter()
+            .find(|a| a.describe(&screen).version == version)?;
+        Some((screen.run.id.clone(), action))
+    });
+    if let Some((id, action)) = choice {
+        let (request, event) = action.event(id.clone());
+        state.ship_requests.insert(id, request);
+        state.pending_workspace_events.push(event);
     }
 }

@@ -101,26 +101,11 @@ pub enum ShellCommand {
 
 /// Review & ship commands.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReviewCommand {
-    ReviewSelectRepo {
-        repo: String,
-    },
-    ReviewOpenLink {
-        repo: String,
-    },
+    ReviewOpenLink { run: String },
     ReviewBackToRun,
-    ReviewDraftWrite {
-        run: String,
-    },
-    ReviewOpen {
-        run: String,
-        proposal_version: String,
-    },
-    ReviewMerge {
-        run: String,
-        revisions_digest: String,
-    },
+    ReviewSubmit { run: String, version: String },
 }
 
 /// Models, OAuth provider accounts, decide settings, and agent keys commands.

@@ -52,7 +52,6 @@ local function make_live_run(id, project)
 			title = "MCP tool run",
 			model = "gpt-6-luna",
 			status = "Running",
-			heads = {},
 		}),
 	}
 end

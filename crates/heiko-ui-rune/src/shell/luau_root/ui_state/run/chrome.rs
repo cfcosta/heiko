@@ -169,7 +169,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
         let can_cancel = run.status.is_live();
         let cancelling =
             can_cancel && state.cancelling_runs.contains(run.id.0.as_ref());
-        let pr = workspace.synced.pull_requests.get(&run.id);
+        let pr = workspace.synced.reviews.get(&run.id);
         let review = crate::shell::luau_root::ui_state::review::review_chrome(
             run,
             pr,

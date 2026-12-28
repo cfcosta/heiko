@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     catalog::{Catalog, Repo},
     class_a::ClassAState,
-    pull_request::{PrState, PullRequest},
+    pull_request::ChangeReview,
     update::HostUpdate,
-    view::{Ending, Item, RunStatus, RunView},
+    view::{Item, RunStatus, RunView},
 };
 
 /// Role of a replica applying [`HostUpdate`]s and [`RunEvent`]s.
@@ -57,7 +57,7 @@ pub struct Synced {
     #[n(1)]
     pub catalog: Catalog,
     #[n(7)]
-    pub pull_requests: HashMap<RunId, PullRequest>,
+    pub reviews: HashMap<RunId, ChangeReview>,
     #[n(9)]
     pub query_result: Option<Result<heiko_store::Table, String>>,
     #[n(10)]
@@ -111,14 +111,14 @@ impl Synced {
         self.runs = runs;
         let live: HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();
-        self.pull_requests.retain(|id, _| live.contains(id));
+        self.reviews.retain(|id, _| live.contains(id));
     }
 
     fn restore(&mut self, hlc: &mut HlcClock, now: u64, synced: Synced) {
         let Synced {
             runs,
             catalog,
-            pull_requests,
+            reviews,
             query_result,
             ui_state,
             crdt,
@@ -129,7 +129,7 @@ impl Synced {
         self.crdt.join(crdt);
         crate::plugins::know(&catalog.plugins);
         self.catalog = catalog;
-        self.pull_requests = pull_requests;
+        self.reviews = reviews;
         self.query_result = query_result;
         self.ui_state = ui_state;
         self.project_class_a();
@@ -174,35 +174,14 @@ impl Synced {
         }
     }
 
-    fn set_pull_request(&mut self, run: &RunId, pr: PullRequest) {
-        self.pull_requests.insert(run.clone(), pr);
-    }
-
-    fn set_pull_request_state(&mut self, run: &RunId, state: PrState) -> bool {
-        if let Some(pr) = self.pull_requests.get_mut(run) {
-            pr.state = state;
-            true
-        } else {
-            false
+    fn set_review(&mut self, run: &RunId, review: ChangeReview) {
+        if let Some(ending) = review.ending()
+            && let Some(view) =
+                self.runs.iter_mut().find(|view| &view.id == run)
+        {
+            view.ending = Some(ending);
         }
-    }
-
-    fn set_pull_request_merged(&mut self, run: &RunId, prs: usize) {
-        if let Some(pr) = self.pull_requests.get_mut(run) {
-            if let Some((number, url)) = pr.state.number_and_url() {
-                let url = url.to_owned();
-                pr.state = PrState::Merged { number, url };
-            }
-            for sibling in &mut pr.siblings {
-                if let Some((number, url)) = sibling.state.number_and_url() {
-                    let url = url.to_owned();
-                    sibling.state = PrState::Merged { number, url };
-                }
-            }
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.ending = Some(Ending::Merged { prs });
-        }
+        self.reviews.insert(run.clone(), review);
     }
 
     fn set_query_result(&mut self, result: Result<heiko_store::Table, String>) {
@@ -245,21 +224,15 @@ impl Synced {
             HostUpdate::QueryResult(result) => {
                 self.set_query_result(result.clone());
             }
-            HostUpdate::PullRequest { run, pr } => {
-                self.set_pull_request(run, (**pr).clone());
+            HostUpdate::Review { run, review } => {
+                self.set_review(run, (**review).clone())
             }
-            HostUpdate::PullRequestState { run, state } => {
-                self.set_pull_request_state(run, state.clone());
-            }
-            HostUpdate::RunHeads { run, heads } => {
+            HostUpdate::Revision { run, revision } => {
                 if let Some(view) =
                     self.runs.iter_mut().find(|view| &view.id == run)
                 {
-                    view.heads = heads.clone();
+                    view.revision = revision.clone();
                 }
-            }
-            HostUpdate::PullRequestMerged { run, prs } => {
-                self.set_pull_request_merged(run, *prs);
             }
             HostUpdate::Resumed(resume) => {
                 out.runs_shape_changed = self.resumed(resume)

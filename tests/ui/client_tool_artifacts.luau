@@ -113,7 +113,6 @@ local function make_run(id, include_text)
 			plugin_states = {
 				["heiko-tools"] = { grants = make_grants(id, include_text) },
 			},
-			heads = {},
 		}),
 	}
 end

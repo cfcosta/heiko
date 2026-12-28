@@ -28,14 +28,13 @@ pub use heiko_ui_shell::{
 };
 pub(crate) use heiko_ui_shell::{
     ComposerSave,
-    ShipPending,
-    ShipRequest,
     WaitingInboxRun,
     default_agent,
     inbox_plugin_resolution_id,
 };
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
+    pull_request::{ChangeReview, DraftId},
     route::Route,
     run_display::RunDisplay,
     update::HostUpdate,
@@ -45,7 +44,18 @@ use rune::TextEdit;
 
 use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 
-pub(crate) type PrInput = heiko_ui_shell::PrInput<crate::text_buffer::RuneEdit>;
+#[derive(Clone)]
+pub(crate) struct PrInput {
+    pub title: TextEdit,
+    pub body: TextEdit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShipRequest {
+    Writing,
+    Opening,
+    Merging,
+    Failed(String),
+}
 
 #[derive(Default)]
 struct ShellObservation(Option<Vec<ShellEvent>>);
@@ -124,9 +134,8 @@ pub struct RuneShellState {
     pub(crate) inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
-    /// Selected repository on the Review & ship screen (`(run_id, repo)`).
-    pub(crate) review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
-    /// Per-run in-flight ship requests, last ship errors, and unsent draft edits.
+    /// A pending review action or the failure the user can retry.
+
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
     /// In-flight or undelivered steering messages keyed by run ID.
@@ -164,11 +173,9 @@ pub struct RuneShellState {
     /// `(plugin, key)` so remote CRDT merges update already-mounted fields
     /// while secret inputs remain strictly local.
     pub(crate) synced_plugin_inputs: HashMap<String, (String, String)>,
-    /// The pull request title and description fields, by run and
-    /// repository (issue #104): their text is the workspace's
-    /// [`HeadlessWorkspace::pull_request_text`], kept here for the
-    /// cursor.
-    pub(crate) pr_inputs: HashMap<(heiko_agent::tool::RunId, String), PrInput>,
+    /// Editing state belongs to a specific draft, even on the same commit.
+    pub(crate) pr_inputs: HashMap<(heiko_agent::tool::RunId, DraftId), PrInput>,
+
     /// Last composer draft key projected from `HeadlessWorkspace`, used to
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
@@ -258,7 +265,6 @@ impl RuneShellState {
             transcript_jump_to_latest: false,
             inspector_selected: None,
             expanded_cards: HashSet::new(),
-            review_selected_repo: None,
             ship_requests: std::collections::BTreeMap::new(),
             pending_steers: HashMap::new(),
             next_steer_id: 1,
@@ -782,46 +788,8 @@ impl RuneShellState {
         );
         self.repo_filter
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
-        self.ship_requests.retain(|run, flow| {
-            if let Some(pr) = ws.synced.pull_requests.get(run) {
-                if pr.is_open() {
-                    flow.edits.clear();
-                    if matches!(
-                        flow.pending,
-                        Some(ShipPending::Writing | ShipPending::Opening)
-                    ) {
-                        flow.pending = None;
-                        flow.error = None;
-                    }
-                }
-                if pr.all_merged()
-                    && matches!(flow.pending, Some(ShipPending::Merging))
-                {
-                    flow.pending = None;
-                    flow.error = None;
-                }
-            }
-            *flow != ShipRequest::default()
-        });
-        self.pr_inputs.retain(|(run, repo), input| {
-            let Some((title, body)) =
-                crate::shell::luau_root::ui_state::review::pull_request_text(
-                    &ws,
-                    &self.ship_requests,
-                    run,
-                    repo,
-                )
-            else {
-                return false;
-            };
-            if input.title.text != title {
-                input.title = TextEdit::new(title).into();
-            }
-            if input.body.text != body {
-                input.body = TextEdit::new(body).into();
-            }
-            true
-        });
+        self.pr_inputs.retain(|(run,id),_|matches!(ws.synced.reviews.get(run),Some(ChangeReview::Draft(p)) if p.id==*id));
+
         self.pair_address
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
         for (field_key, (plugin, key)) in &self.synced_plugin_inputs {
@@ -2083,176 +2051,40 @@ impl RuneShellState {
         self.emit_workspace_event(|ws| ws.clear_composer_draft(now_nanos));
     }
 
-    /// The title and description fields of `repo`'s pull request in
-    /// `run`, seeded from the workspace (issue #104).
-    pub(crate) fn pr_input(
-        &mut self,
-        run: &heiko_agent::tool::RunId,
-        repo: &str,
-    ) -> &mut PrInput {
-        let key = (run.clone(), repo.to_owned());
-        if !self.pr_inputs.contains_key(&key) {
-            let (title, body) =
-                self.pull_request_text(run, repo).unwrap_or_default();
-            self.pr_inputs.insert(
-                key.clone(),
-                PrInput {
-                    title: TextEdit::new(title).into(),
-                    body: TextEdit::new(body).into(),
-                },
-            );
-        }
-        self.pr_inputs.get_mut(&key).expect("inserted above")
-    }
-
-    /// Clears transient per-run client-side ship requests and unsent edits.
+    /// Resets transient state when switching demo scenarios.
     pub fn clear_ship_requests(&mut self) {
         self.ship_requests.clear();
-    }
-
-    /// `repo`'s pull request title and description in `run`, as opening will
-    /// send them: the person's edit, else the drafted text.
-    pub fn pull_request_text(
-        &self,
-        run: &heiko_agent::tool::RunId,
-        repo: &str,
-    ) -> Option<(String, String)> {
-        self.with_workspace(|ws| {
-            crate::shell::luau_root::ui_state::review::pull_request_text(
-                ws,
-                &self.ship_requests,
-                run,
-                repo,
-            )
-        })
-    }
-
-    /// Writes `repo`'s pull request fields in `run` into client ship edits,
-    /// which is what opening sends (issue #104).
-    pub(crate) fn sync_pr_input(
-        &mut self,
-        run: &heiko_agent::tool::RunId,
-        repo: &str,
-    ) {
-        let input = self.pr_input(run, repo);
-        let (title, body) = (input.title.text.clone(), input.body.text.clone());
-        let drafted = self.with_workspace(|ws| {
-            let req = self.ship_requests.get(run);
-            if !crate::shell::luau_root::ui_state::review::can_edit_pull_request(
-                ws, run, req,
-            ) {
-                return None;
-            }
-            let pr = ws.synced.pull_requests.get(run)?;
-            crate::shell::luau_root::ui_state::review::drafted_text(pr, repo)
-                .map(|(t, b)| (t.to_owned(), b.to_owned()))
-        });
-        let Some((d_title, d_body)) = drafted else {
-            return;
-        };
-        let changed = title != d_title || body != d_body;
-        let entry = self.ship_requests.entry(run.clone()).or_default();
-        entry.edits.retain(|e| e.repo != repo);
-        if changed {
-            entry.edits.push(heiko_ui_state::pull_request::PrDraftEdit {
-                repo: repo.to_owned(),
-                title,
-                body,
-            });
-        }
-        if *entry == ShipRequest::default() {
-            self.ship_requests.remove(run);
-        }
+        self.pr_inputs.clear();
     }
 
     fn observe_ship_update(&mut self, update: &HostUpdate) {
         use heiko_ui_state::pull_request::PrState;
-        let (run, answers, error, clear_edits): (
-            &heiko_agent::tool::RunId,
-            &[ShipPending],
-            Option<String>,
-            bool,
-        ) = match update {
-            HostUpdate::Snapshot(_) => {
-                self.ship_requests.clear();
-                return;
+        match update {
+            HostUpdate::Snapshot(_) => self.ship_requests.clear(),
+            HostUpdate::ShipFailed { run, error } => {
+                self.ship_requests
+                    .insert(run.clone(), ShipRequest::Failed(error.clone()));
             }
-            HostUpdate::PullRequest { run, pr } => {
-                let failed = match &pr.state {
-                    PrState::Failed(msg) if !pr.is_open() => Some(msg.clone()),
-                    _ => None,
+            HostUpdate::Review { run, review } => {
+                let finished = match self.ship_requests.get(run) {
+                    Some(ShipRequest::Writing) => true,
+                    Some(ShipRequest::Opening) => matches!(
+                        review.as_ref(),
+                        ChangeReview::Pull(_) | ChangeReview::Bookmarked(_)
+                    ),
+                    Some(ShipRequest::Merging) => {
+                        review.pull().is_some_and(|p| {
+                            !matches!(p.state, PrState::Open { .. })
+                        })
+                    }
+                    Some(ShipRequest::Failed(_)) => review.ending().is_some(),
+                    None => false,
                 };
-                let answers: &[ShipPending] =
-                    if pr.is_open() || failed.is_some() {
-                        &[ShipPending::Writing, ShipPending::Opening]
-                    } else {
-                        &[ShipPending::Writing]
-                    };
-                (run, answers, failed, pr.is_open())
+                if finished {
+                    self.ship_requests.remove(run);
+                }
             }
-            HostUpdate::PullRequestState { run, state } => {
-                let failed = match state {
-                    PrState::Failed(msg) => Some(msg.clone()),
-                    _ => None,
-                };
-                (
-                    run,
-                    &[ShipPending::Writing, ShipPending::Opening],
-                    failed,
-                    state.is_open_or_done(),
-                )
-            }
-            HostUpdate::PullRequestMerged { run, .. } => (
-                run,
-                &[
-                    ShipPending::Writing,
-                    ShipPending::Opening,
-                    ShipPending::Merging,
-                ],
-                None,
-                false,
-            ),
-            HostUpdate::ShipFailed { run, error } => (
-                run,
-                &[
-                    ShipPending::Writing,
-                    ShipPending::Opening,
-                    ShipPending::Merging,
-                ],
-                Some(error.clone()),
-                false,
-            ),
-            _ => return,
-        };
-        let Some(flow) = self.ship_requests.get_mut(run) else {
-            if let Some(error) = error {
-                self.ship_requests.insert(
-                    run.clone(),
-                    ShipRequest {
-                        pending: None,
-                        error: Some(error),
-                        edits: Vec::new(),
-                    },
-                );
-            }
-            return;
-        };
-        if clear_edits {
-            flow.edits.clear();
-        }
-        match flow.pending {
-            Some(pending) if answers.contains(&pending) => {
-                flow.pending = None;
-                flow.error = error;
-            }
-            Some(_) => {}
-            None if error.is_some() => {
-                flow.error = error;
-            }
-            None => {}
-        }
-        if *flow == ShipRequest::default() {
-            self.ship_requests.remove(run);
+            _ => {}
         }
     }
 

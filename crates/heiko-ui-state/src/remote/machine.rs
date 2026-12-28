@@ -199,10 +199,8 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Launched { .. }
         | HostUpdate::Catalog(_)
         | HostUpdate::QueryResult(_)
-        | HostUpdate::PullRequest { .. }
-        | HostUpdate::PullRequestState { .. }
-        | HostUpdate::PullRequestMerged { .. }
-        | HostUpdate::RunHeads { .. }
+        | HostUpdate::Review { .. }
+        | HostUpdate::Revision { .. }
         | HostUpdate::CallEnded { .. }
         | HostUpdate::Steered { .. }
         | HostUpdate::Resumed(_)

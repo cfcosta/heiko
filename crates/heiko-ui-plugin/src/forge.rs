@@ -143,10 +143,21 @@ pub struct OpenPull {
 }
 
 /// A pull request the forge opened.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Opened {
+    #[n(0)]
     pub number: std::num::NonZeroU64,
     #[serde(deserialize_with = "required_text")]
+    #[n(1)]
     pub url: String,
 }
 

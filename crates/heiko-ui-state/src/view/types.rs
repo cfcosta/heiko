@@ -42,18 +42,19 @@ mod cbor_cow_str {
     minicbor::Decode,
 )]
 pub enum Ending {
-    /// Its pull requests merged (or local bookmarks shipped) cleanly (ADR 0077).
+    #[n(0)]
+    Bookmarked,
     #[n(1)]
-    Merged {
-        #[n(0)]
-        prs: usize,
-    },
+    Merged,
 }
 
 impl Ending {
     pub fn headline(&self) -> &'static str {
         match self {
-            Self::Merged { .. } => "Merged. This run takes no more messages.",
+            Self::Merged => "Merged. This run takes no more messages.",
+            Self::Bookmarked => {
+                "Bookmark saved. This run takes no more messages."
+            }
         }
     }
 }

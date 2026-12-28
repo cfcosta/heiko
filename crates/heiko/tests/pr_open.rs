@@ -17,14 +17,10 @@ use crate::launch::{driven, updates};
 fn opening_a_run_with_no_prepared_draft_is_answered_as_failed() {
     let (host, mut channels, _project) = driven(0);
     let run = RunId("no-such-run".into());
-    channels.events_tx.send(WorkspaceEvent::CreatePullRequest {
+    use heiko_ui_state::pull_request::{DraftId, Publish};
+    channels.events_tx.send(WorkspaceEvent::Publish {
         run: run.clone(),
-        title: "t".into(),
-        body: String::new(),
-        draft: true,
-        keep_pushing: true,
-        reviewers: Vec::new(),
-        sibling_edits: Vec::new(),
+        request: Publish::Bookmark(DraftId::fresh()),
     });
     let seen = updates(&host, &mut channels, Duration::from_secs(2));
     assert!(
