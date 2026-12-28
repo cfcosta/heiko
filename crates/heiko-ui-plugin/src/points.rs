@@ -17,21 +17,10 @@ pub struct AtApp;
 
 impl PointCx for AtApp {}
 
-/// A project (ADR 0075): the scope of a plugin's data and pages.
-#[derive(Debug, Clone)]
-pub struct AtProject {
-    pub project: OwnerId,
-}
-
-impl AtProject {
-    pub fn new(project: OwnerId) -> Self {
-        Self { project }
-    }
-}
-
-impl PointCx for AtProject {
+/// All owner-scoped points use the same identity as the local tracker.
+impl PointCx for OwnerId {
     fn key(&self) -> String {
-        self.project.to_string()
+        self.to_string()
     }
 }
 
@@ -115,7 +104,7 @@ pub enum LinkState {
 }
 
 /// A run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtRun {
     pub run: RunInfo,
 }
@@ -907,15 +896,11 @@ pub const SIDEBAR: Point<AtApp, NavEntry> = Point::new("heiko.sidebar");
 /// Entries of the sidebar's Everywhere, after History: Phones.
 pub const EVERYWHERE: Point<AtApp, NavEntry> =
     Point::new("heiko.sidebar.everywhere");
-/// Entries under each repository in the sidebar and the phone's Runs
-/// list.
-pub const SIDEBAR_PROJECT: Point<AtProject, NavEntry> =
-    Point::new("heiko.sidebar.project");
-/// What waits on the person in a project, beyond what its runs wait
-/// for (ADR 0075): every contribution is an item of the project's
-/// inbox, in the plugins' order.
-pub const INBOX: Point<AtProject, InboxItem> =
-    Point::new("heiko.project.inbox");
+/// Navigation entries for the selected owner.
+pub const SIDEBAR_OWNER: Point<OwnerId, NavEntry> =
+    Point::new("heiko.sidebar.owner");
+/// Open questions and notices from this owner's plugins.
+pub const INBOX: Point<OwnerId, InboxItem> = Point::new("heiko.owner.inbox");
 /// A section of the Models screen.
 pub const MODELS: Point<AtApp> = Point::new("heiko.models.section");
 /// Hits search offers besides the navigation's entries.
@@ -935,16 +920,11 @@ pub const COMPOSER_BAND: Point<AtRun> = Point::new("heiko.run.composer.band");
 /// first contribution takes what is sent; the composer stays.
 pub const COMPOSER_ANSWER: Point<AtRun, ComposerAnswer> =
     Point::new("heiko.run.composer.answer");
-/// What the composer of a new run in a repository says while it is
-/// empty, and the prompt Tab puts in it: a suggestion of the next run
-/// (ADR 0063). The first contribution is shown; with none, the composer
-/// keeps its own.
-pub const COMPOSER_HINT: Point<AtProject, ComposerHint> =
-    Point::new("heiko.project.composer.hint");
-/// The project's issues (ADR 0075), from the plugin that keeps them: the
-/// first contribution is the project's.
-pub const ISSUES: Point<AtProject, IssueBook> =
-    Point::new("heiko.project.issues");
+/// The first suggestion fills the empty composer on Tab.
+pub const COMPOSER_HINT: Point<OwnerId, ComposerHint> =
+    Point::new("heiko.owner.composer.hint");
+/// The selected owner's local tracker.
+pub const ISSUES: Point<OwnerId, IssueBook> = Point::new("heiko.owner.issues");
 /// A step of first-run setup, before Repositories or between them and
 /// Ready as its [`SetupView::at`] says, in the registry's order: the
 /// step bar counts it. A contribution that gives
@@ -974,7 +954,7 @@ pub const ALL: [&str; 24] = [
     USER_MESSAGE.name,
     SIDEBAR.name,
     EVERYWHERE.name,
-    SIDEBAR_PROJECT.name,
+    SIDEBAR_OWNER.name,
     INBOX.name,
     MODELS.name,
     SEARCH.name,

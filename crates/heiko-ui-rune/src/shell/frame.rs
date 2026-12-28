@@ -147,7 +147,7 @@ pub(super) fn render(
 }
 
 fn bind_window_input(state: &RuneShellState, root: El) -> El {
-    let root = crate::composer::bind_window_paste(state, root);
+    let root = super::luau_root::bind_window_paste(state, root);
     if super::shortcuts::has_overlay(state) {
         root.on_escape(|state: &mut RuneShellState, _| {
             state.apply(ShellAction::DismissTopOverlay);
@@ -401,7 +401,7 @@ mod body_tests {
         setup::SetupStep,
         update::HostUpdate,
         view::RunView,
-        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+        workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
     };
     use rune::{Ime, Key, KeyEvent, Mods};
     use serde_json::{Value, json};
@@ -520,7 +520,7 @@ return ui.root {{
     }
 
     #[test]
-    fn client_legacy_body_preserves_plugin_subtree_and_modal_owner() {
+    fn client_layout_preserves_plugin_subtree_and_modal_owner() {
         heiko_ui_state::plugins::install_if_unset(|| {
             heiko_ui_plugin::Registry::new().with(BodyPlugin)
         });
@@ -567,7 +567,7 @@ return ui.root {{
             .unwrap();
         let pending = runner.state_mut().take_workspace_events();
         assert!(
-            matches!(pending.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            matches!(pending.as_slice(), [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == "body-fixture" && action == &json!({"action": "confirm", "args": {"item": "a"}, "origin": {"source": "fixture"}}))
         );
     }
@@ -589,7 +589,7 @@ return ui.root {{
     id = "root",
     render = function(_, nav, _, children)
         local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
-        local composer = children["native/run-footer"] or children["native/new-run-composer"] or ui.stack({{}})
+        local composer = children.composer or ui.stack({{}})
         return ui.stack({order})
     end,
 }}
@@ -606,7 +606,7 @@ return ui.root {{
     }
 
     #[test]
-    fn client_legacy_body_keeps_editor_and_ime_active_across_layout_changes() {
+    fn client_layout_keeps_editor_and_ime_active_across_layout_changes() {
         let mut workspace =
             HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
         workspace.apply(

@@ -260,16 +260,14 @@ pub fn read_records<R: DeserializeOwned>(plugin: &str, bodies: &[Value])
 A plugin's records are one `#[serde(tag = "kind")]` enum, which its
 agent half publishes and its UI fold reads.
 
-`AskObserver::admit(attempt, cancel)` receives a 1-based attempt number
-and returns a `Box<dyn AskPermit>` or a rejection string. Rejection becomes
-`AskError::Admission` without opening a session or sending a request.
-`AskPermit::report(&mut self, usage, end)` runs once for an admitted attempt;
-`AskAttemptEnd` is `Finished`, `Cancelled`, `BrokeGrammar`, `NoTerminal`,
-or `OpenFailed`. `Finished` includes terminal provider errors that may be
-retried. A permit's `Drop` releases its slot even if the future is dropped
-before `report`. Usage is charged to the run when the provider supplies it,
-including on retryable errors. A partial stream may have no usage to report;
-its report then carries default `Usage`, without a fabricated charge.
+`AskObserver::admit(attempt, cancel)` receives a one-based attempt number.
+The returned permit may borrow the observer. Rejection becomes
+`AskError::Admission` before opening a session or sending a request.
+`AskPermit::report(self: Box<Self>, report: AskReport)` consumes the permit.
+`Finished(Usage)` includes retryable terminal provider errors.
+`BrokeGrammar(Option<Usage>)` can carry a partial charge. `Cancelled`,
+`NoTerminal` and `OpenFailed` carry no usage. A dropped permit releases
+its slot even when the future ends before reporting.
 
 `Settings::max_output_tokens: Option<u32>` adds an optional field to the
 generic Responses request builder; `None` omits it. The current OpenAI
@@ -750,7 +748,7 @@ heiko-luau-plugins the plugins repository.
   whose agent opened its issue mid-run shows as that issue's on the
   computer and on phones (`HostRecord::of` reads it back, so a stored
   run names the same issue after a restart).
-  `WorkspaceEvent::NewRun` carries `issue` (none starts it on none), and so
+  `HostCommand::NewRun` carries `issue` (none starts it on none), and so
   does `Conversations::start(repo, text, issue)`. When a run lands, the
   host calls `HostHalf::run_landed(host, project, landed, cx)` on every
   plugin with `RunLanded { run, repos }`, the repositories it landed in

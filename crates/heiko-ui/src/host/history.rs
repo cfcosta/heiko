@@ -199,6 +199,7 @@ async fn personal(store: &Store, run: &str) {
     store
         .append(
             heiko_store::Append::Open {
+                request: heiko_store::RequestId::fresh(),
                 run,
                 origin: &origin,
             },
@@ -211,107 +212,99 @@ async fn personal(store: &Store, run: &str) {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-#[tokio::test]
-async fn only_sessions_with_an_origin_appear_in_history() {
-    let store = heiko_store_sqlite::memory().await.unwrap();
-    create(&store, "empty", &[]).await;
-    create(
-        &store,
-        "unspecified",
-        &[Entry::Message(heiko_store::Message::User(
-            heiko_store::UserMessage::new(
-                heiko_ai::message::UserContent::Text("private".to_owned()),
-                1,
-            ),
-        ))],
-    )
-    .await;
-    personal(&store, "unopened").await;
-    // Even a full page of more recent failed starts must not evict a session.
-    for i in 0..HISTORY {
-        create(&store, &format!("z-{i}"), &[]).await;
-    }
-    let views = history(&store).await.unwrap();
-    assert_eq!(views.len(), 1);
-    assert_eq!(&*views[0].id.0, "unopened");
+#[test]
+fn only_sessions_with_an_origin_appear_in_history() {
+    heiko_testing::block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        create(&store, "empty", &[]).await;
+        create(
+            &store,
+            "unspecified",
+            &[Entry::Message(heiko_store::Message::User(
+                heiko_store::UserMessage::new(
+                    heiko_ai::message::UserContent::Text("private".to_owned()),
+                    1,
+                ),
+            ))],
+        )
+        .await;
+        personal(&store, "unopened").await;
+        // Even a full page of more recent failed starts must not evict a session.
+        for i in 0..HISTORY {
+            create(&store, &format!("z-{i}"), &[]).await;
+        }
+        let views = history(&store).await.unwrap();
+        assert_eq!(views.len(), 1);
+        assert_eq!(&*views[0].id.0, "unopened");
+    });
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-#[tokio::test]
-async fn host_records_cannot_change_the_owner() {
-    let store = heiko_store_sqlite::memory().await.unwrap();
-    personal(&store, "corrupt").await;
-    let forged = Entry::Plugin {
-        plugin: HOST_RECORD.to_owned(),
-        body: r#"{"kind":"session","owner":"personal"}"#.into(),
-    };
-    store
-        .append_turn("corrupt", &[forged], TurnUsage::default())
-        .await
-        .unwrap();
-    let error = history(&store).await.unwrap_err();
-    assert!(error.to_string().contains("corrupt"));
-}
-
-#[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-#[tokio::test]
-async fn history_preserves_which_limit_stopped_a_session() {
-    use heiko_agent::event::LimitKind;
-
-    let store = heiko_store_sqlite::memory().await.unwrap();
-    for kind in LimitKind::ALL {
-        let id = kind.name();
-        personal(&store, id).await;
+#[test]
+fn host_records_cannot_change_the_owner() {
+    heiko_testing::block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        personal(&store, "corrupt").await;
+        let forged = Entry::Plugin {
+            plugin: HOST_RECORD.to_owned(),
+            body: r#"{"kind":"session","owner":"personal"}"#.into(),
+        };
         store
-            .finish_run(
-                id,
-                "m",
-                &Completion::Limit {
-                    kind,
-                    text: "partial".into(),
-                },
-            )
+            .append_turn("corrupt", &[forged], TurnUsage::default())
             .await
             .unwrap();
-        let record = store.run(id).await.unwrap().unwrap();
-        let view = stored_view(&store, &record).await.unwrap();
-        assert_eq!(
-            view.status,
-            crate::view::RunStatus::Finished(StopReason::Limit(kind))
-        );
-    }
+        let error = history(&store).await.unwrap_err();
+        assert!(error.to_string().contains("corrupt"));
+    });
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-#[tokio::test]
-async fn an_unknown_publication_cannot_reopen_a_session() {
-    let store = heiko_store_sqlite::memory().await.unwrap();
-    personal(&store, "damaged").await;
-    store
-        .set_publication("damaged", r#"{"phase":"unknown"}"#)
-        .await
-        .unwrap();
-    assert!(
-        history(&store)
+#[test]
+fn history_preserves_which_limit_stopped_a_session() {
+    heiko_testing::block_on_io(async {
+        use heiko_agent::event::LimitKind;
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        for kind in LimitKind::ALL {
+            let id = kind.name();
+            personal(&store, id).await;
+            store
+                .finish_run(
+                    id,
+                    "m",
+                    &Completion::Limit {
+                        kind,
+                        text: "partial".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let record = store.run(id).await.unwrap().unwrap();
+            let view = stored_view(&store, &record).await.unwrap();
+            assert_eq!(
+                view.status,
+                crate::view::RunStatus::Finished(StopReason::Limit(kind))
+            );
+        }
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn an_unknown_publication_cannot_reopen_a_session() {
+    heiko_testing::block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        personal(&store, "damaged").await;
+        store
+            .set_publication("damaged", r#"{"phase":"unknown"}"#)
             .await
-            .unwrap_err()
-            .to_string()
-            .contains("invalid publication for damaged")
-    );
+            .unwrap();
+        assert!(
+            history(&store)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("invalid publication for damaged")
+        );
+    });
 }

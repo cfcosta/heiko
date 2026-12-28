@@ -125,7 +125,6 @@ pub trait AgentTool: Send + Sync + 'static {
     fn execution_mode(&self) -> ExecutionMode { ExecutionMode::Parallel }
     fn exposure(&self) -> Exposure { Exposure::Direct }      // Direct, Nested or ModelOnly
     fn output_schema(&self) -> Option<&Value> { None }       // the shape of `structured`
-    fn prepare_arguments(&self, raw: Value) -> Value { raw }
     async fn call(&self, args: Value, ctx: ToolCtx) -> Result<ToolOutput, ToolError>;
 }
 

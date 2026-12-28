@@ -123,9 +123,7 @@ t.screen(
 						output = {
 							{ kind = "text", text = "printed-output-marker" },
 						},
-						store = {
-							changes = { summary = { inline = "done" } },
-						},
+						store = { saved = 2, deleted = 1 },
 					},
 				},
 				is_error = false,
@@ -134,7 +132,7 @@ t.screen(
 
 		t.equal(has_text_substr(app, "1.2 s", 244), true, "stored elapsed label shown")
 		t.equal(has_text_substr(app, "1 of 2 failed", 244), true, "stored error summary matches live")
-		t.equal(has_text_substr(app, "stored summary", 244), true, "store summary shown")
+		t.equal(has_text_substr(app, "2 saved · 1 deleted", 244), true, "committed write counts shown")
 
 		-- Toggle script and printed output; script displays inert marker without execution.
 		click_button(app, "Show the script", 244)

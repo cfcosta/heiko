@@ -60,7 +60,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
                     },
                 };
                 NewRunLaunchRow {
-                    request: launch.request.clone(),
+                    request: launch.request,
                     project: launch.ask.project.to_string(),
                     headline: capped(&launch.headline(), 200),
                     model: capped(&launch.ask.model.model, 120),
@@ -86,12 +86,11 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
     });
 
     let project_id = project.to_string();
-    let at = heiko_ui_plugin::points::AtProject::new(project);
     let ready_issues: Vec<NewRunReadyIssueRow> =
         crate::plugins::contributions_by(
             state,
             heiko_ui_plugin::points::ISSUES,
-            &at,
+            &project,
         )
         .into_iter()
         .next()
@@ -126,14 +125,13 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         project: project_id,
         revision,
         headline: NEW_RUN_HEADLINE,
-        has_composer_slot: true,
         launches,
         ready_issues,
         recent_runs,
     })
 }
 
-fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
+fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
     state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
@@ -162,8 +160,8 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             .as_ref()
             .filter(|alert| *run.id.0 == *alert.run)
             .map(|alert| RunAlertView {
-                title: alert.title.clone(),
-                message: alert.message.clone(),
+                title: &alert.title,
+                message: &alert.message,
             });
         let pending: Vec<PendingSteerRow> = state
             .pending_steers_for(run.id.0.as_ref())

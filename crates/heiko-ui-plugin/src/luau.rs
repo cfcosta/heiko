@@ -15,6 +15,61 @@ use tokio_util::sync::CancellationToken;
 
 use crate::registry::HostFuture;
 
+/// Only the host's local key editor can invoke this service.
+pub trait KeyWriter: Send + Sync {
+    fn save(
+        &self,
+        key: crate::credentials::PluginKey,
+        value: crate::credentials::KeyValue,
+    ) -> HostFuture<'_, anyhow::Result<()>>;
+}
+
+/// What the plugins page asks the host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Act {
+    /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
+    SetEnabled { plugin: String, enabled: bool },
+    /// Changes the host's preference among already approved title policies.
+    SetTitlePolicy {
+        choice: crate::title::TitlePolicyChoice,
+    },
+    /// Copies the shipped built-in `plugin` into the plugins repository so the
+    /// person can customize and override it (ADR 0066).
+    ForkBuiltIn { plugin: String },
+    /// Removes a forked override of built-in `plugin` from the plugins
+    /// repository, restoring the shipped built-in (ADR 0066).
+    RevertBuiltIn { plugin: String },
+    /// A page runs outside a session. The required scope selects exactly
+    /// one data store and never grants authority to act as its owner.
+    PageAction {
+        plugin: String,
+        scope: crate::Scope,
+        action: String,
+        args: Value,
+    },
+    /// The person's answer to what the call `call` of `run` asked them
+    /// to allow (`heiko.allow`): from whichever device answers first.
+    Answer(Approval),
+    /// Resolve the session, settings and state on the host. Standalone
+    /// commands have no session and retain no model.
+    Action {
+        plugin: String,
+        action: String,
+        args: Value,
+        run: Option<heiko_agent::tool::RunId>,
+    },
+}
+
+/// A reply belongs to the exact call that rendered the two choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    pub run: heiko_agent::tool::RunId,
+    pub call: String,
+    pub allowed: bool,
+}
+
 /// The file that says what a package is (ADR 0051).
 pub const MANIFEST: &str = "heiko.toml";
 

@@ -11,7 +11,7 @@ use heiko_ui_client::{
     bridge::search::{self, Binding, View},
 };
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-use heiko_ui_plugin::points::{self, AtApp, AtProject};
+use heiko_ui_plugin::points::{self, AtApp};
 use heiko_ui_state::route::{IssuesView, Route};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 
@@ -262,18 +262,6 @@ pub(super) fn dialog(
         .child(content)
 }
 
-fn desktop_phones_route(is_phone: bool) -> Option<Route> {
-    if is_phone {
-        return None;
-    }
-    heiko_ui_state::plugins::registry().get("heiko-phones")?;
-    Some(Route::Plugin {
-        plugin: "heiko-phones".to_owned(),
-        page: "phones".to_owned(),
-        params: Default::default(),
-    })
-}
-
 struct Entry {
     label: String,
     meta: String,
@@ -296,14 +284,8 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     };
 
-    // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
-    let phones_target = desktop_phones_route(layout.is_phone())
-        .map(SearchTarget::Route)
-        .unwrap_or_else(|| {
-            SearchTarget::Route(Route::Pair(
-                heiko_ui_state::pairing::PairStep::Welcome,
-            ))
-        });
+    let phones_target =
+        SearchTarget::Route(super::phones_route(layout.is_phone()));
     let mut routes: Vec<(&str, SearchTarget)> = vec![
         ("Inbox", SearchTarget::Route(Route::inbox())),
         ("New run", SearchTarget::Route(Route::NewRun)),
@@ -314,7 +296,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Repositories", SearchTarget::Route(Route::Repositories)),
         ("Phones", phones_target),
     ];
-    let selected_project = s.active_owner();
+    let selected_owner = s.active_owner();
     routes.insert(
         2,
         (
@@ -333,18 +315,18 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
-    // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
-    let at = AtProject {
-        project: selected_project,
-    };
-    for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at) {
+    // Plugin pages for the selected owner.
+
+    for (plugin, entry) in
+        contributions_by(s, points::SIDEBAR_OWNER, &selected_owner)
+    {
         if entry.label.eq_ignore_ascii_case("Issues") {
             continue;
         }
         if matches(&entry.label) || matches(plugin) {
             push_result(
                 entry.label.clone(),
-                "project",
+                "workspace",
                 SearchTarget::Route(link_to_route(s, plugin, entry.to)),
             );
         }
@@ -364,11 +346,10 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     });
 
-    // 4. Project issues (match by title or id).
-    let at = AtProject {
-        project: selected_project,
-    };
-    for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
+    // Local issues for the same owner.
+
+    for (_plugin, book) in contributions_by(s, points::ISSUES, &selected_owner)
+    {
         for issue in &book.issues {
             if matches(&issue.title) || matches(&issue.id) {
                 push_result(
@@ -391,14 +372,14 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
-    // 6. Projects & repositories (shown when filtering so default list stays focused).
+    // 6. Workspaces and repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
-            for (id, proj) in ws.synced.catalog.owners() {
-                if matches(&proj.name) || matches(&id.to_string()) {
+            for (id, owner) in ws.synced.catalog.owners() {
+                if matches(&owner.name) || matches(&id.to_string()) {
                     push_result(
-                        proj.name.clone(),
-                        "project",
+                        owner.name.clone(),
+                        "workspace",
                         SearchTarget::Owner(id),
                     );
                 }

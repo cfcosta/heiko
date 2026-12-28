@@ -38,7 +38,7 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 	seed_waiting(app, "run-a", "Alpha question", "What next?")
 	seed_waiting(app, "run-b", "Beta question", "Other?")
 	click_button(app, "Alpha question", 244)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-a") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-a" }) }')
 
 	-- 1. Preview mode: single composer-input, Unicode text, separate Send mount.
 	t.equal(count_composer_inputs(app), 1, "preview mounts exactly one composer-input")

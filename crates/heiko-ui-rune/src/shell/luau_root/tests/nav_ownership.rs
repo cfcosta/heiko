@@ -170,7 +170,8 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
     serde_json::to_value(
-        super::super::ui_state::capture(state, size, false).snapshot,
+        super::super::ui_state::capture(state, size, false, Default::default())
+            .snapshot,
     )
     .expect("ui_state")
 }
@@ -239,7 +240,7 @@ fn inbox_with_notices() -> RuneShellState {
         Manifest,
         Registry,
         UiPlugin,
-        points::{AtProject, INBOX},
+        points::INBOX,
     };
     use serde_json::json;
     struct Notices(&'static str);
@@ -264,7 +265,7 @@ fn inbox_with_notices() -> RuneShellState {
         }
         fn manifest(&self) -> Manifest<Self> {
             let by = self.0;
-            Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
+            Manifest::new().contribute_many(INBOX, move |_, _| {
                 READS.fetch_add(1, Ordering::Relaxed);
                 let mut notices =
                     vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":format!("Yes {by}"),"action":"accept"}]})];
@@ -311,7 +312,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     );
     assert_eq!(state.attention_count(), 3);
     state.apply(crate::state::ShellAction::SelectInboxItem(
-        crate::state::inbox_plugin_resolution_id("a", "duplicate"),
+        heiko_ui_client::route::InboxSelection::notice("a", "duplicate"),
     ));
     let data = sent(&state, (1280., 820.));
     assert_eq!(data["inbox_list"]["waiting"], 3);
@@ -319,7 +320,9 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     let answer_id = |state: &mut RuneShellState| {
         state.navigate_workspace(Route::Inbox {
             done: false,
-            item: Some(crate::state::inbox_plugin_resolution_id("b", "local")),
+            item: Some(heiko_ui_client::route::InboxSelection::notice(
+                "b", "local",
+            )),
         });
         sent(state, (1280., 820.))["inbox_preview"]["answers"][0]["id"]
             .as_str()
@@ -330,8 +333,12 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     for (width, height) in [(1280., 820.), (390., 840.)] {
         state.window_size = (width, height);
         READS.store(0, Ordering::Relaxed);
-        let input =
-            super::super::Input::capture(&state, (width, height), false);
+        let input = super::super::Input::capture(
+            &state,
+            (width, height),
+            false,
+            Default::default(),
+        );
         assert!(input.inbox_preview_slot.is_some());
         assert_eq!(
             READS.load(Ordering::Relaxed),
@@ -371,7 +378,9 @@ fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
     let [x, y, w, h] = button_by_label(&runner, "Yes b").unwrap().rect;
     runner.state_mut().navigate_workspace(Route::Inbox {
         done: false,
-        item: Some(crate::state::inbox_plugin_resolution_id("a", "local")),
+        item: Some(heiko_ui_client::route::InboxSelection::notice(
+            "a", "local",
+        )),
     });
     runner.state_mut().take_workspace_events();
     // Deliver the pointer before redraw. A key lookup would render first.
@@ -382,11 +391,13 @@ fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
             .take_workspace_events()
             .into_iter()
             .filter_map(|e| match e {
-                heiko_ui_state::workspace::WorkspaceEvent::PluginAct {
-                    plugin,
-                    action,
-                    ..
-                } => Some((plugin, action)),
+                heiko_ui_state::workspace::WorkspaceEvent::Command(
+                    heiko_ui_state::workspace::HostCommand::PluginAct {
+                        plugin,
+                        action,
+                        ..
+                    },
+                ) => Some((plugin, action)),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -438,7 +449,9 @@ fn inbox_links_open_the_contributor_page_without_answering() {
     assert!(!runner.state_mut().take_workspace_events().iter().any(
         |e| matches!(
             e,
-            heiko_ui_state::workspace::WorkspaceEvent::PluginAct { .. }
+            heiko_ui_state::workspace::WorkspaceEvent::Command(
+                heiko_ui_state::workspace::HostCommand::PluginAct { .. }
+            )
         )
     ));
     assert!(
@@ -446,7 +459,10 @@ fn inbox_links_open_the_contributor_page_without_answering() {
             .state()
             .done_inbox_entries_with(&[])
             .iter()
-            .all(|entry| entry.id != "inbox-plugin/a/proposal")
+            .all(|entry| entry.id
+                != heiko_ui_client::route::InboxSelection::notice(
+                    "a", "proposal"
+                ))
     );
 }
 
@@ -502,6 +518,52 @@ mod plugin_manager {
 
     fn page(state: &RuneShellState) -> Value {
         sent(state, (1280., 800.))["plugin_details"].take()
+    }
+
+    #[test]
+    fn built_in_changes_require_the_selected_package_and_current_source() {
+        use heiko_ui_state::{HostCommand, workspace::WorkspaceEvent};
+        for overridden in [false, true] {
+            let name = "heiko-titles";
+            let mut state = workspace(1280.);
+            manager(
+                &mut state,
+                vec![Entry {
+                    name: name.to_owned(),
+                    version: "1".into(),
+                    description: String::new(),
+                    tests: vec![],
+                    state: EntryState::Active {
+                        declaration: Box::new(Declaration::named(name)),
+                        app: None,
+                        origin: PluginOrigin::BuiltIn {
+                            setup: None,
+                            overridden,
+                        },
+                    },
+                }],
+            );
+            let id = page(&state)["packages"][0]["id"].take();
+            let (allowed, wrong) = if overridden {
+                ("revert_built_in", "fork_built_in")
+            } else {
+                ("fork_built_in", "revert_built_in")
+            };
+            let change = |action: &str, package: &Value| json!({"kind":format!("plugin_details_{action}"),"id":package});
+            apply(&mut state, change(allowed, &id));
+            assert!(state.take_workspace_events().is_empty());
+            apply(
+                &mut state,
+                json!({"kind":"plugin_details_open_package","id":id}),
+            );
+            state.take_workspace_events();
+            apply(&mut state, change(wrong, &id));
+            apply(&mut state, change(allowed, &json!("unknown")));
+            apply(&mut state, change(allowed, &id));
+            assert!(matches!(state.take_workspace_events().as_slice(),
+                [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
+                if plugin == MANAGER && action == &json!({"act":allowed,"plugin":name})));
+        }
     }
 
     #[test]
@@ -563,7 +625,7 @@ mod plugin_manager {
                     tests: vec![],
                     state: EntryState::Active {
                         declaration: Box::new(declaration),
-                        origin: PluginOrigin::User,
+                        origin: PluginOrigin::User {},
                         app: None,
                     },
                 }

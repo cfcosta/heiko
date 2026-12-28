@@ -46,7 +46,7 @@ impl HostEventsTx {
 
     /// Enqueues `event` for the host event loop together with a phone
     /// [`Commit`] handle that is confirmed only once the change is durable.
-    pub fn send_with_commit(
+    pub(crate) fn send_with_commit(
         &self,
         event: WorkspaceEvent,
         commit: Option<Commit>,
@@ -139,31 +139,6 @@ fn spawn_host_job<T, F>(
         }
         drop(counted);
     });
-}
-
-/// What a launch that could not start tells interfaces (issue #101):
-/// the alert, and the launch's own failure, which frees its request to
-/// be sent again.
-fn launch_failed(
-    host: &Arc<Host>,
-    request: Option<String>,
-) -> impl FnOnce(String, &OutTx) + Send + 'static {
-    let host = Arc::downgrade(host);
-    move |error, out| {
-        if let Some(request) = request {
-            if let Some(host) = host.upgrade() {
-                host.release_request(&request);
-            }
-            send_update(
-                out,
-                HostUpdate::LaunchFailed {
-                    request,
-                    error: error.clone(),
-                },
-            );
-        }
-        send_alert(out, "Could not start the run", error);
-    }
 }
 
 fn alert_handler(
@@ -749,33 +724,52 @@ fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
     }
 }
 
-fn start_on_host<F>(
-    host: &Arc<Host>,
-    prompt: &str,
-    request: Option<String>,
-    start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-    failed: impl FnOnce(String, &OutTx) + Send + 'static,
-    out: &OutTx,
-    commit: Option<Commit>,
-) where
-    F: Future<Output = anyhow::Result<RunView>> + Send + 'static,
-{
-    let (titler, prompt) = (host.clone(), prompt.to_owned());
-    spawn_host_job(
-        host,
-        out,
-        start,
-        move |view, out| {
-            if let Some(commit) = commit {
-                commit.confirm();
+/// Concurrent copies share a write. Once it finishes, the store owns
+/// the receipt and the host can forget every waiting connection.
+#[derive(Default)]
+pub(super) struct Launching(
+    Mutex<std::collections::HashMap<heiko_ui_state::RequestId, Waiting>>,
+);
+
+struct Waiting {
+    origin: SessionOrigin,
+    commits: Vec<Commit>,
+}
+
+impl Launching {
+    fn begin(
+        &self,
+        request: heiko_ui_state::RequestId,
+        origin: &SessionOrigin,
+        commit: Option<Commit>,
+    ) -> bool {
+        use std::collections::hash_map::Entry;
+        let mut pending = self.0.lock().expect("not poisoned");
+        match pending.entry(request) {
+            Entry::Vacant(slot) => {
+                slot.insert(Waiting {
+                    origin: origin.clone(),
+                    commits: commit.into_iter().collect(),
+                });
+                true
             }
-            let run = view.id.clone();
-            send_update(out, HostUpdate::started(view, request));
-            flush_unshown(&titler, &run, out);
-            title_in_background(&titler, &run, &prompt, out);
-        },
-        failed,
-    );
+            Entry::Occupied(mut slot) => {
+                if &slot.get().origin == origin {
+                    slot.get_mut().commits.extend(commit);
+                }
+                false
+            }
+        }
+    }
+
+    fn finish(&self, request: heiko_ui_state::RequestId) -> Vec<Commit> {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .remove(&request)
+            .expect("one result per launch")
+            .commits
+    }
 }
 
 impl Host {
@@ -1081,6 +1075,7 @@ mod tests {
     use std::path::Path;
 
     use heiko_ui_plugin::Push;
+    use heiko_ui_state::HostCommand;
     use serde_json::json;
 
     use super::*;
@@ -1123,6 +1118,59 @@ mod tests {
         })
     }
 
+    #[test]
+    fn copies_of_a_launch_share_acceptance_and_its_durable_run() {
+        let (_dir, host) = test_host();
+        let (out, mut rx) = out_channel(&host);
+        let request = heiko_ui_state::RequestId::fresh();
+        let event = WorkspaceEvent::Command(HostCommand::NewRun {
+            request,
+            project: OwnerId::Personal,
+            checkout: None,
+            prompt: "start a chat".into(),
+            images: Vec::new(),
+            issue: None,
+            model: ModelChoice::default(),
+        });
+        let deliver = || {
+            let (commit, rx) = commit_oneshot();
+            handle_workspace_event(&host, event.clone(), &out, Some(commit));
+            rx
+        };
+        // Nothing can run on the current-thread runtime before block_on.
+        let mut first = deliver();
+        let mut next = deliver();
+        for ack in [&mut first, &mut next] {
+            assert_eq!(
+                ack.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+        }
+        let HostOut::Update(HostUpdate::Launched { view, .. }) =
+            recv_out(&host, &mut rx)
+        else {
+            panic!("expected an accepted launch")
+        };
+        assert!(first.try_recv().unwrap());
+        assert!(next.try_recv().unwrap());
+        let record = block_on(&host, host.store.launched(request))
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.id, view.id.0.as_ref());
+        assert!(host.launching.0.lock().unwrap().is_empty());
+        let again = deliver();
+        let ack = block_on(&host, async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), again)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        assert!(ack);
+        assert_eq!(block_on(&host, host.history()).unwrap().len(), 1);
+        host.cancel_all();
+        host.detach();
+    }
+
     fn commit_oneshot() -> (Commit, tokio::sync::oneshot::Receiver<bool>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let commit = Commit::new(move |ok| {
@@ -1141,7 +1189,11 @@ mod tests {
 
     fn phone_ui_edit(ts: u64, value: &str) -> WorkspaceEvent {
         let phone_replica = heiko_crdt::dot::ReplicaId::random();
-        let stamp = heiko_crdt::dot::Hlc::new(ts, 0, phone_replica);
+        let stamp = heiko_crdt::dot::Hlc::new(
+            heiko_crdt::WallNanos::from_nanos(ts),
+            0,
+            phone_replica,
+        );
         let mut delta = heiko_ui_state::class_a::ClassAState::new();
         delta.set_ui(
             "todo",
@@ -1150,17 +1202,16 @@ mod tests {
             phone_replica,
             stamp,
         );
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event: heiko_ui_plugin::UiEvent {
                 plugin: "todo".into(),
                 key: "filter".into(),
                 value: Some(json!(value)),
             },
-            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
-                stamp,
-                Some(delta),
+            class_a: Some(heiko_ui_state::workspace::ClassAEdit::new(
+                stamp, delta,
             )),
-        }
+        })
     }
 
     fn read_persisted_ui(path: &Path) -> Option<serde_json::Value> {
@@ -1177,10 +1228,10 @@ mod tests {
 
         use crate::setup::ImportOutcome;
         let request = RequestId::fresh();
-        let event = WorkspaceEvent::CloneRepo {
+        let event = WorkspaceEvent::Command(HostCommand::CloneRepo {
             name: "team/library".parse().unwrap(),
             request,
-        };
+        });
         let (out, mut rx) = out_channel(&host);
         let (commit, delivered) = commit_oneshot();
         handle_workspace_event(&host, event.clone(), &out, Some(commit));
@@ -1231,9 +1282,9 @@ mod tests {
         };
         handle_workspace_event(
             &host,
-            WorkspaceEvent::Repository {
+            WorkspaceEvent::Command(HostCommand::Repository {
                 scope: stale.clone(),
-            },
+            }),
             &out,
             None,
         );
@@ -1258,9 +1309,9 @@ mod tests {
         std::fs::create_dir(dir.path().join("repositories.json")).unwrap();
         handle_workspace_event(
             &host,
-            WorkspaceEvent::Repository {
+            WorkspaceEvent::Command(HostCommand::Repository {
                 scope: scope.clone(),
-            },
+            }),
             &out,
             None,
         );
@@ -1282,7 +1333,7 @@ mod tests {
         let (commit, resolution) = commit_oneshot();
         handle_workspace_event(
             &host,
-            WorkspaceEvent::SetDefaultModel {
+            WorkspaceEvent::Command(HostCommand::SetDefaultModel {
                 agent: "coder".into(),
                 choice: heiko_ui_state::models::ModelChoice::new(
                     "retired-model",
@@ -1290,7 +1341,7 @@ mod tests {
                 ),
                 catalog_provider: Some("disconnected-provider".into()),
                 class_a: None,
-            },
+            }),
             &out,
             Some(commit),
         );
@@ -1441,14 +1492,14 @@ mod tests {
         let (out, mut rx) = out_channel(&host);
         let run = RunId("missing-run".into());
         let sent = heiko_ui_state::RequestId::fresh();
-        let event = WorkspaceEvent::Say {
+        let event = WorkspaceEvent::Command(HostCommand::Say {
             run: run.clone(),
             text: "same text".into(),
             request: sent,
             model: ModelChoice::default(),
             images: Vec::new(),
             class_a: None,
-        };
+        });
         handle_workspace_event(&host, event.clone(), &out, None);
         handle_workspace_event(&host, event, &out, None);
         let update = block_on(&host, async {
@@ -1489,12 +1540,12 @@ mod tests {
         let (out, mut rx) = out_channel(&host);
         handle_workspace_event(
             &host,
-            WorkspaceEvent::PluginAct {
+            WorkspaceEvent::Command(HostCommand::PluginAct {
                 plugin: "missing-issues-plugin".into(),
                 action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
                 setup_scope: None,
                 request: Some(expected),
-            },
+            }),
             &out,
             None,
         );

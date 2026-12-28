@@ -14,18 +14,18 @@ as separate tested commits.
 
 ### Core crates (~7.5k lines)
 
-| Crate / module                                                   | Est. lines | Difficulty (1–5) | Key dependencies                            |
-| ---------------------------------------------------------------- | ---------: | :--------------: | ------------------------------------------- |
-| `heiko-ai`: types, events, accumulator                           |       0.8k |        2         | `serde_json` (`preserve_order`), `indexmap` |
-| `heiko-ai`: Responses conversion + event processor               |       1.0k |        3         | `serde`, `jiter`                            |
-| `heiko-ai`: WebSocket pool, lanes, continuation                  |       0.9k |        4         | `tokio-tungstenite` (rustls)                |
-| `heiko-ai`: retry, cost, auth, model table                       |       0.4k |        2         | `tokio-util`                                |
-| `heiko-agent`: loop, `Agent`, `Run`, steering, cancel            |       1.3k |        3         | `tokio`, `futures`                          |
-| `heiko-agent`: tool trait, coercion + validation, strict schemas |       0.7k |        3         | `jsonschema`, `schemars`                    |
-| `heiko-agent`: typed results, sub-agents, limits, forks, hooks   |       0.9k |        3         | none                                        |
-| `heiko-agent`: compaction                                        |       0.5k |        2         | none                                        |
-| `heiko-store`: runs, messages, forks                             |       0.6k |        2         | `sqlx` (`sqlite`, `macros`, `migrate`)      |
-| `heiko-testing`: scripted model, generators, run replay          |       0.4k |        1         | `hegeltest`                                 |
+| Crate / module                                                 | Est. lines | Difficulty (1–5) | Key dependencies                            |
+| -------------------------------------------------------------- | ---------: | :--------------: | ------------------------------------------- |
+| `heiko-ai`: types, events, accumulator                         |       0.8k |        2         | `serde_json` (`preserve_order`), `indexmap` |
+| `heiko-ai`: Responses conversion + event processor             |       1.0k |        3         | `serde`, `jiter`                            |
+| `heiko-ai`: WebSocket pool, lanes, continuation                |       0.9k |        4         | `tokio-tungstenite` (rustls)                |
+| `heiko-ai`: retry, cost, auth, model table                     |       0.4k |        2         | `tokio-util`                                |
+| `heiko-agent`: loop, `Agent`, `Run`, steering, cancel          |       1.3k |        3         | `tokio`, `futures`                          |
+| `heiko-agent`: tool trait, argument decoding, strict schemas   |       0.7k |        3         | `jsonschema`, `schemars`                    |
+| `heiko-agent`: typed results, sub-agents, limits, forks, hooks |       0.9k |        3         | none                                        |
+| `heiko-agent`: compaction                                      |       0.5k |        2         | none                                        |
+| `heiko-store`: runs, messages, forks                           |       0.6k |        2         | `sqlx` (`sqlite`, `macros`, `migrate`)      |
+| `heiko-testing`: scripted model, generators, run replay        |       0.4k |        1         | `hegeltest`                                 |
 
 ### Optional crate (~2k lines)
 
@@ -135,10 +135,7 @@ The hardest part is the WebSocket layer. It has to:
 - [x] `Agent` builder and `Run` handle (see [`reference/api.md`](reference/api.md)).
 - [x] The loop, with the ordering from [`reference/agent-loop.md`](reference/agent-loop.md).
 - [x] `AgentTool` and `TypedTool` traits. Schemas come from `schemars`.
-- [x] Argument coercion before validation, matching typebox
-      `Value.Convert`:
-  - [x] a string number becomes a number;
-  - [x] `null` on an optional field is treated as absent.
+- [x] Parse tool arguments without implicit type conversions.
 - [x] Strict-schema rewriting for OpenAI, ported from pi's
       `constrained-sampling.ts`.
 - [x] `RunHook`:
@@ -157,23 +154,19 @@ The hardest part is the WebSocket layer. It has to:
       `RunHook`.
 - [x] Retries of retryable model errors inside the loop (agent-loop.md,
       "Retries"): every failed response carries its `retry::Class`.
-- [x] Tuple arguments are coerced item by item, in both spellings
-      (`prefixItems` and the positional `items` array); pi has the gap.
 
 ### M3: SQLite store (weeks 3–4)
 
-- [x] Migrations `0001_runs.sql` (see [`reference/storage.md`](reference/storage.md)).
+- [x] Shared `schema.sql` (see [`reference/storage.md`](reference/storage.md)).
 - [x] Writer pool with one connection and `BEGIN IMMEDIATE`, plus a
       read-only reader pool. WAL mode and `synchronous = NORMAL`.
 - [x] Atomic per-turn append: the turn's messages and the run totals
       commit together.
-- [x] Fork transcript as one `WITH RECURSIVE` query.
-- [x] Compaction records. Loading a run trims everything before the
-      latest compaction record.
+- [x] Transcript replay applies typed context edits in order.
 - [x] Offline metadata in `.sqlx/` is committed.
-- [x] CI runs `cargo sqlx prepare --check`.
+- [x] Signoff checks the metadata with `python3 scripts/prepare-sqlx.py --check`.
 - [x] Metric: time spent waiting for the writer connection
-      (`Store::writer_stats`).
+      (`SqliteStore::writer_stats`).
 - [x] The `heiko-store` properties from the testing inventory, including
       the store model test and the combined loop-and-store test (a
       cancel or a failed write leaves no partial turn).

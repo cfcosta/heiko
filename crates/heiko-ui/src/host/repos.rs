@@ -265,6 +265,7 @@ impl Host {
         self.store
             .append(
                 heiko_store::Append::Open {
+                    request: heiko_store::RequestId::fresh(),
                     run: &id,
                     origin: &record,
                 },

@@ -5,10 +5,7 @@
 //! mirroring ([`Mirrored`]), and frontend effects directly on
 //! [`HeadlessWorkspace`] and Tokio channels.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::sync::{Arc, Mutex};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{ReplicaId, WallNanos};
@@ -27,6 +24,7 @@ use crate::{
     mirror::{
         HEARTBEAT_INTERVAL,
         Mirror,
+        MirrorEffect,
         MirrorReactor,
         MirrorTarget,
         Mirrored,
@@ -34,14 +32,6 @@ use crate::{
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
-
-pub(crate) fn wall_nanos_at(time: SystemTime) -> WallNanos {
-    heiko_ui_state::class_a::wall_nanos_at(time)
-}
-
-fn now_wall() -> WallNanos {
-    wall_nanos_at(SystemTime::now())
-}
 
 /// Handle returned by [`Host::attach_headless`], owning the live [`Host`],
 /// its replicated [`HeadlessWorkspace`], and the channel for sending
@@ -158,7 +148,7 @@ pub fn drive_host_channels(
         Arc::new(Mutex::new(HeadlessWorkspace::new(ReplicaId::random())));
     {
         let mut ws = workspace.lock().expect("headless workspace lock");
-        hydrate_workspace(&mut ws, &host, now_wall().as_nanos());
+        hydrate_workspace(&mut ws, &host, WallNanos::now().as_nanos());
     }
 
     let publisher = mirrored.attach_headless(
@@ -225,7 +215,7 @@ pub fn drive_host_channels(
                     effects.on_state_changed(&host_bg, &ws_bg);
                 }
                 HostOut::Update(update) => {
-                    let now = now_wall().as_nanos();
+                    let now = WallNanos::now().as_nanos();
                     let events = publisher.apply(
                         &mut ws_bg.lock().expect("headless workspace lock"),
                         &update,
@@ -445,72 +435,73 @@ impl Mirrored {
                         None => break,
                     },
                 };
-                let (next_sink, step) = {
+                let effect = {
                     let mut ws =
                         workspace.lock().expect("headless workspace lock");
                     let mut reactor_guard =
                         reactor.lock().expect("mirror reactor");
                     let mut target = WorkspaceMirrorTarget {
                         ws: &mut ws,
-                        now: now_wall(),
+                        now: WallNanos::now(),
                     };
                     reactor_guard.handle_ask(ask, &mut target)
                 };
-                if let Some(next) = next_sink {
-                    let on = next.is_some();
-                    *sink.lock().expect("mirror sink") = next;
-                    if !on {
-                        if let Some(tok) =
-                            heartbeat_cancel.lock().expect("heartbeat").take()
-                        {
-                            tok.cancel();
-                        }
-                    } else {
-                        let tok = closed.child_token();
-                        if let Some(prev) = heartbeat_cancel
-                            .lock()
-                            .expect("heartbeat")
-                            .replace(tok.clone())
-                        {
-                            prev.cancel();
-                        }
-                        let ws_hb = Arc::clone(&workspace);
-                        let reactor_hb = Arc::clone(&reactor);
-                        let send_hb = send.clone();
-                        rt.spawn(async move {
-                            let mut interval =
-                                tokio::time::interval(HEARTBEAT_INTERVAL);
-                            interval.tick().await;
-                            loop {
-                                tokio::select! {
-                                    biased;
-                                    () = tok.cancelled() => break,
-                                    _ = interval.tick() => {}
-                                }
-                                let feeds = {
-                                    let ws = ws_hb
-                                        .lock()
-                                        .expect("headless workspace lock");
-                                    let mut reactor_guard = reactor_hb
-                                        .lock()
-                                        .expect("mirror reactor");
-                                    reactor_guard.heartbeat_feeds(&ws.synced)
-                                };
-                                for feed in feeds {
-                                    send_hb(feed);
-                                }
-                            }
-                        });
+                match effect {
+                    MirrorEffect::Idle => {}
+                    MirrorEffect::Snapshot(reply, bytes) => reply(bytes),
+                    MirrorEffect::Phone(step, commit) => {
+                        step.deliver(commit, &events_tx, &send)
                     }
-                }
-                if let Some((reply, bytes)) = step.snapshot {
-                    reply(bytes);
-                }
-                for (event, commit) in step.events {
-                    events_tx.send_with_commit(event, commit);
-                }
-                for feed in step.feeds {
-                    send(feed);
+                    MirrorEffect::Sink(next) => {
+                        let on = next.is_some();
+                        *sink.lock().expect("mirror sink") = next;
+                        if !on {
+                            if let Some(tok) = heartbeat_cancel
+                                .lock()
+                                .expect("heartbeat")
+                                .take()
+                            {
+                                tok.cancel();
+                            }
+                        } else {
+                            let tok = closed.child_token();
+                            if let Some(prev) = heartbeat_cancel
+                                .lock()
+                                .expect("heartbeat")
+                                .replace(tok.clone())
+                            {
+                                prev.cancel();
+                            }
+                            let ws_hb = Arc::clone(&workspace);
+                            let reactor_hb = Arc::clone(&reactor);
+                            let send_hb = send.clone();
+                            rt.spawn(async move {
+                                let mut interval =
+                                    tokio::time::interval(HEARTBEAT_INTERVAL);
+                                interval.tick().await;
+                                loop {
+                                    tokio::select! {
+                                        biased;
+                                        () = tok.cancelled() => break,
+                                        _ = interval.tick() => {}
+                                    }
+                                    let feeds = {
+                                        let ws = ws_hb
+                                            .lock()
+                                            .expect("headless workspace lock");
+                                        let mut reactor_guard = reactor_hb
+                                            .lock()
+                                            .expect("mirror reactor");
+                                        reactor_guard
+                                            .heartbeat_feeds(&ws.synced)
+                                    };
+                                    for feed in feeds {
+                                        send_hb(feed);
+                                    }
+                                }
+                            });
+                        }
+                    }
                 }
             }
         });
@@ -539,7 +530,7 @@ mod tests {
     use heiko_ui_state::{
         update::HostUpdate,
         view::RunView,
-        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+        workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
     };
 
     /// #85: the desktop window answers phones from its own replica and
@@ -603,35 +594,28 @@ mod tests {
     }
 
     #[test]
-    fn desktop_host_and_headless_paths_share_nanosecond_hlc_unit() {
+    fn closing_a_session_keeps_the_full_nanosecond_stamp() {
         let instant = UNIX_EPOCH + Duration::new(1_760_000_000, 123_456_789);
         let expected_ns = 1_760_000_000_123_456_789u64;
 
-        let desktop = super::wall_nanos_at(instant);
-        let host = super::super::crdt::crdt_wall_nanos_at(instant);
-        let headless = crate::serve::serve_wall_nanos_at(instant);
-        let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
-
+        let desktop = heiko_crdt::WallNanos::from_system_time(instant);
         assert_eq!(desktop.as_nanos(), expected_ns);
-        assert_eq!(desktop, host);
-        assert_eq!(desktop, headless);
-        assert_eq!(desktop, shared);
 
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
         let id = RunId("chat".into());
         let view = RunView::new(id.clone(), "Chat", "agent", "m");
         ws.apply(&HostUpdate::Run(Box::new(view)), desktop.as_nanos());
         let close_stamp = match ws.close_run(&id, desktop.as_nanos()) {
-            WorkspaceEvent::CloseRun {
+            WorkspaceEvent::Command(HostCommand::CloseRun {
                 run,
                 class_a: Some(stamp),
-            } if run == id => stamp.stamp,
+            }) if run == id => stamp.stamp,
             other => panic!("expected stamped CloseRun, got {other:?}"),
         };
 
         let mut host_clock = HlcClock::new(ReplicaId::from_bytes([2; 16]));
-        let host_stamp = host_clock.tick_wall(host);
-        assert_eq!(close_stamp.wall_nanos(), host_stamp.wall_nanos());
-        assert_eq!(close_stamp.wall_nanos().as_nanos(), expected_ns);
+        let host_stamp = host_clock.tick(desktop);
+        assert_eq!(close_stamp.wall, host_stamp.wall);
+        assert_eq!(close_stamp.wall.as_nanos(), expected_ns);
     }
 }

@@ -8,7 +8,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::RunStatus,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 
 use crate::common::{
@@ -122,7 +122,7 @@ fn stop_cancels_and_close_closes_on_every_device() {
     assert!(
         events.iter().any(|event| matches!(
             event,
-            WorkspaceEvent::Cancel { run } if run.0.as_ref() == "working"
+            WorkspaceEvent::Command(HostCommand::Cancel { run }) if run.0.as_ref() == "working"
         )),
         "{events:?}"
     );
@@ -143,7 +143,7 @@ fn stop_cancels_and_close_closes_on_every_device() {
     assert!(
         events.iter().any(|event| matches!(
             event,
-            WorkspaceEvent::CloseRun { run, class_a: Some(_) }
+            WorkspaceEvent::Command(HostCommand::CloseRun { run, class_a: Some(_) })
                 if run.0.as_ref() == "idle"
         )),
         "{events:?}"

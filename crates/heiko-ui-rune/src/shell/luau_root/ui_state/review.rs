@@ -23,7 +23,7 @@ use heiko_ui_state::{
     },
     route::Route,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use serde_json::{Map, Value};
 
@@ -76,24 +76,6 @@ impl Stage {
 
 fn short(revision: &str) -> &str {
     revision.get(..8).unwrap_or(revision)
-}
-/// Returns true only for safe `http://` or `https://` external URLs with a
-/// non-empty host and no whitespace or control characters.
-pub(in crate::shell::luau_root) fn is_safe_external_url(url: &str) -> bool {
-    let Some(rest) = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    if rest.is_empty()
-        || url.len() > 2048
-        || url.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return false;
-    }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !host.is_empty() && !host.starts_with('.')
 }
 fn review_label(review: Review) -> &'static str {
     match review {
@@ -228,16 +210,20 @@ impl Action {
 
     fn event(self, run: RunId) -> (ShipRequest, WorkspaceEvent) {
         match self {
-            Self::Prepare => {
-                (ShipRequest::Writing, WorkspaceEvent::PrepareReview { run })
-            }
+            Self::Prepare => (
+                ShipRequest::Writing,
+                WorkspaceEvent::Command(HostCommand::PrepareReview { run }),
+            ),
             Self::Publish(request) => (
                 ShipRequest::Opening,
-                WorkspaceEvent::Publish { run, request },
+                WorkspaceEvent::Command(HostCommand::Publish { run, request }),
             ),
             Self::Merge(target) => (
                 ShipRequest::Merging,
-                WorkspaceEvent::MergePullRequest { run, target },
+                WorkspaceEvent::Command(HostCommand::MergePullRequest {
+                    run,
+                    target,
+                }),
             ),
         }
     }
@@ -273,8 +259,11 @@ impl<'a> Screen<'a> {
     }
 
     fn link(&self) -> Option<&str> {
-        let url = self.review?.pull()?.pull.url.as_str();
-        is_safe_external_url(url).then_some(url)
+        use heiko_ui_tree_rune::prose::LinkTarget;
+        match LinkTarget::parse(self.review?.pull()?.pull.url.as_str())? {
+            LinkTarget::Web(href) => Some(href),
+            LinkTarget::Mail(_) => None,
+        }
     }
 
     fn actions(&self, state: &RuneShellState) -> Vec<Action> {

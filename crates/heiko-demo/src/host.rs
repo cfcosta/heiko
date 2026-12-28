@@ -56,8 +56,7 @@ pub struct DemoHost {
     /// heiko-github, and what it keeps of the app with its sign-in as the
     /// demo has it now.
     github: crate::github::GitHub,
-    github_now:
-        Mutex<(crate::github::State, heiko_luau_plugins::registry::DrawnApp)>,
+    github_now: Mutex<heiko_luau_plugins::registry::DrawnApp>,
     // Dropped last: the plugins' files, and the runtime their work runs on.
     runtime: Runtime,
     _dir: tempfile::TempDir,
@@ -154,7 +153,7 @@ impl DemoHost {
             pinned: Mutex::default(),
             skills_app,
             github,
-            github_now: Mutex::new((signed_in, github_app)),
+            github_now: Mutex::new(github_app),
             runtime,
             _dir: dir,
         })
@@ -245,11 +244,11 @@ impl DemoHost {
                 candidates: slots.candidates(slot),
             })
             .collect();
-        let github = &self.github_now.lock().expect("not poisoned").1;
+        let github = self.github_now.lock().expect("not poisoned").clone();
         let (info, data) = luau_built_ins(
             &self.built_in,
             &self.skills_app,
-            self.github.entry(github.clone()),
+            self.github.entry(github),
         );
         let mut overrides = vec![(info, data)];
         overrides.extend(
@@ -309,18 +308,13 @@ impl DemoHost {
         catalog
     }
 
-    /// How heiko-github's sign-in stands in the demo now.
-    pub fn github(&self) -> crate::github::State {
-        self.github_now.lock().expect("not poisoned").0
-    }
-
     /// Has heiko-github's sign-in stand as `state` from now on.
     pub fn set_github(
         &self,
         state: crate::github::State,
     ) -> anyhow::Result<heiko_luau_plugins::Entry> {
         let app = self.runtime.block_on(self.github.app_view(state))?;
-        *self.github_now.lock().expect("not poisoned") = (state, app.clone());
+        *self.github_now.lock().expect("not poisoned") = app.clone();
         Ok(self.github.entry(app))
     }
 

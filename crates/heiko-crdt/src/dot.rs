@@ -522,11 +522,6 @@ fn subtract_intervals(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
 /// Wall-clock physical time in **nanoseconds since UNIX epoch** supplied to
 /// [`HlcClock`].
 ///
-/// Using a dedicated type at HLC/CRDT boundaries prevents mixing milliseconds
-/// and nanoseconds across desktop, host, headless, and phone replicas while
-/// preserving existing CBOR wire and persisted `Hlc` values (nanoseconds stored
-/// in the wire-compatible `Hlc::millis` field).
-///
 /// Nanosecond precision fits in `u64` until the year 2554 and saturates at
 /// `u64::MAX` rather than truncating.
 #[derive(
@@ -579,11 +574,6 @@ impl WallNanos {
 ///
 /// Field ordering matches total order: larger physical wall time wins; ties
 /// break by logical counter, then deterministically by `ReplicaId`.
-///
-/// Note on wire compatibility: the physical field is named `millis` to preserve
-/// the existing CBOR wire and persisted `crdt.cbor`/`replica.cbor` schema,
-/// while all Heiko replicas populate it in **nanoseconds since UNIX epoch**
-/// ([`WallNanos`]).
 #[derive(
     Debug,
     Clone,
@@ -600,7 +590,7 @@ impl WallNanos {
 )]
 pub struct Hlc {
     #[n(0)]
-    pub millis: u64,
+    pub wall: WallNanos,
     #[n(1)]
     pub logical: u32,
     #[n(2)]
@@ -608,30 +598,30 @@ pub struct Hlc {
 }
 
 impl Hlc {
-    pub const fn new(millis: u64, logical: u32, replica: ReplicaId) -> Self {
-        Self {
-            millis,
-            logical,
-            replica,
-        }
-    }
-
-    /// Constructs an [`Hlc`] from a typed [`WallNanos`] physical reading.
-    pub const fn from_wall(
+    pub const fn new(
         wall: WallNanos,
         logical: u32,
         replica: ReplicaId,
     ) -> Self {
         Self {
-            millis: wall.as_nanos(),
+            wall,
             logical,
             replica,
         }
     }
 
-    /// Returns the physical component as typed [`WallNanos`].
-    pub const fn wall_nanos(self) -> WallNanos {
-        WallNanos::from_nanos(self.millis)
+    /// Prefer a later physical reading. Otherwise advance logical time,
+    /// carrying into the next nanosecond and saturating at the last pair.
+    pub(crate) fn after(self, wall: WallNanos, replica: ReplicaId) -> Self {
+        if wall > self.wall {
+            Self::new(wall, 0, replica)
+        } else if let Some(logical) = self.logical.checked_add(1) {
+            Self::new(self.wall, logical, replica)
+        } else if let Some(next) = self.wall.0.checked_add(1) {
+            Self::new(WallNanos(next), 0, replica)
+        } else {
+            Self::new(WallNanos::MAX, u32::MAX, replica)
+        }
     }
 }
 
@@ -660,7 +650,7 @@ pub struct HlcClock {
 impl HlcClock {
     pub const fn new(replica: ReplicaId) -> Self {
         Self {
-            last: Hlc::new(0, 0, replica),
+            last: Hlc::new(WallNanos::ZERO, 0, replica),
         }
     }
 
@@ -684,78 +674,21 @@ impl HlcClock {
     /// again with other payloads, which every peer then drops. Taking a
     /// fresh id at each load means no dot it mints was ever minted before.
     pub fn with_fresh_replica(self) -> Self {
-        Self {
-            last: Hlc::new(
-                self.last.millis,
-                self.last.logical,
-                ReplicaId::random(),
-            ),
-        }
+        Self::from_last(Hlc {
+            replica: ReplicaId::random(),
+            ..self.last
+        })
     }
 
-    /// Generates a fresh local stamp strictly greater than `self.last()`
-    /// using a typed [`WallNanos`] reading (saturating at
-    /// `(u64::MAX, u32::MAX)` rather than wrapping backwards).
-    pub fn tick_wall(&mut self, wall: WallNanos) -> Hlc {
-        let wall_nanos = wall.as_nanos();
-        let replica = self.last.replica;
-        let next = if wall_nanos > self.last.millis {
-            Hlc::new(wall_nanos, 0, replica)
-        } else {
-            increment_hlc(self.last.millis, self.last.logical, replica)
-        };
-        self.last = next;
-        next
+    /// Generates a local stamp.
+    pub fn tick(&mut self, wall: WallNanos) -> Hlc {
+        self.receive(self.last, wall)
     }
 
-    /// Generates a fresh local stamp strictly greater than `self.last()`
-    /// (`wall_nanos` is nanoseconds since UNIX epoch; prefer [`Self::tick_wall`]
-    /// at typed boundaries).
-    pub fn tick(&mut self, wall_nanos: u64) -> Hlc {
-        self.tick_wall(WallNanos::from_nanos(wall_nanos))
-    }
-
-    /// Advances the local clock past both `self.last()` and `remote` using a
-    /// typed [`WallNanos`] reading (saturating at `(u64::MAX, u32::MAX)`
-    /// rather than wrapping backwards).
-    pub fn receive_wall(&mut self, remote: Hlc, wall: WallNanos) -> Hlc {
-        let wall_nanos = wall.as_nanos();
-        let replica = self.last.replica;
-        let max_physical = wall_nanos.max(self.last.millis).max(remote.millis);
-        let next = if max_physical > self.last.millis
-            && max_physical > remote.millis
-        {
-            Hlc::new(max_physical, 0, replica)
-        } else {
-            let max_logical = match (
-                max_physical == self.last.millis,
-                max_physical == remote.millis,
-            ) {
-                (true, true) => self.last.logical.max(remote.logical),
-                (true, false) => self.last.logical,
-                (false, true) => remote.logical,
-                (false, false) => 0,
-            };
-            increment_hlc(max_physical, max_logical, replica)
-        };
-        self.last = next;
-        next
-    }
-
-    /// Advances the local clock past both `self.last()` and `remote`
-    /// (`wall_nanos` is nanoseconds since UNIX epoch; prefer
-    /// [`Self::receive_wall`] at typed boundaries).
-    pub fn receive(&mut self, remote: Hlc, wall_nanos: u64) -> Hlc {
-        self.receive_wall(remote, WallNanos::from_nanos(wall_nanos))
-    }
-}
-
-fn increment_hlc(physical: u64, logical: u32, replica: ReplicaId) -> Hlc {
-    if let Some(next_logical) = logical.checked_add(1) {
-        Hlc::new(physical, next_logical, replica)
-    } else if let Some(next_physical) = physical.checked_add(1) {
-        Hlc::new(next_physical, 0, replica)
-    } else {
-        Hlc::new(u64::MAX, u32::MAX, replica)
+    /// Advance past the later stamp. Replica identity breaks ties in
+    /// storage, but the new stamp always belongs to this clock.
+    pub fn receive(&mut self, remote: Hlc, wall: WallNanos) -> Hlc {
+        self.last = self.last.max(remote).after(wall, self.replica());
+        self.last
     }
 }

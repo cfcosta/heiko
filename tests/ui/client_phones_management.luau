@@ -108,12 +108,8 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 		app:open("client-inbox")
 		app:open("phones")
 		app:host_update(make_phones_catalog({
-			allowed = false,
+			state = "off",
 			addresses = addresses,
-			listening = nil,
-			code = nil,
-			paired = { dev_a, dev_b },
-			error = nil,
 		}))
 		app:take_events()
 		ui.assert_default_root(app)
@@ -130,12 +126,10 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 
 		-- Host enables phones with fresh pairing code -> exactly 1 QR surface.
 		app:host_update(make_phones_catalog({
-			allowed = true,
+			state = "listening",
 			addresses = addresses,
-			listening = "100.84.12.7:7443",
 			code = sample_code(FRESH_EXPIRES_MS),
 			paired = { dev_a, dev_b },
-			error = nil,
 		}))
 		app:assert_layout_clean()
 		t.equal(count_id(app, "phones-pairing-qr"), 1, "trusted display renders 1 QR surface")
@@ -157,12 +151,10 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 
 		-- Reorder duplicate-named devices and revoke dev-b specifically.
 		app:host_update(make_phones_catalog({
-			allowed = true,
+			state = "listening",
 			addresses = addresses,
-			listening = "100.84.12.7:7443",
 			code = sample_code(FRESH_EXPIRES_MS),
 			paired = { dev_b, dev_a },
-			error = nil,
 		}))
 		app:assert_layout_clean()
 		local revoke_b = assert(
@@ -179,7 +171,7 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 	end
 end)
 
-t.screen("client_phones_management_rejects_stale_revoke_hides_expired_and_blocks_phone_reach", function(app)
+t.screen("client_phones_management_hides_expired_codes_and_blocks_phone_reach", function(app)
 	local dev_a = {
 		id = "dev-a",
 		name = "Pixel 9",
@@ -195,12 +187,10 @@ t.screen("client_phones_management_rejects_stale_revoke_hides_expired_and_blocks
 		app:open("client-inbox")
 		app:open("phones")
 		app:host_update(make_phones_catalog({
-			allowed = true,
+			state = "listening",
 			addresses = addresses,
-			listening = "100.84.12.7:7443",
 			code = sample_code(FRESH_EXPIRES_MS),
 			paired = { dev_a },
-			error = nil,
 		}))
 		t.equal(count_id(app, "phones-pairing-qr"), 0, "phone never renders pairing QR")
 		assert_no_pairing_material(app)
@@ -212,12 +202,10 @@ t.screen("client_phones_management_rejects_stale_revoke_hides_expired_and_blocks
 	app:open("client-inbox")
 	app:open("phones")
 	app:host_update(make_phones_catalog({
-		allowed = true,
+		state = "listening",
 		addresses = addresses,
-		listening = "100.84.12.7:7443",
 		code = sample_code(EXPIRED_MS),
 		paired = { dev_a },
-		error = nil,
 	}))
 	app:take_events()
 	ui.assert_default_root(app)

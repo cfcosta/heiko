@@ -18,7 +18,10 @@ heiko-plugin test tests/ui --watch
 
 Run a journey against the embedded Luau root or the native recovery
 interface. The default is the embedded client. Use the same seed and
-case count when comparing behavior.
+case count when comparing behavior. `app:root()` verifies the requested
+renderer is on screen and returns its identity. For a packaged screen,
+a fallback to native recovery fails this check even if the controls
+still respond.
 
 ```sh
 for root in packaged native; do

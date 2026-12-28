@@ -17,7 +17,7 @@ use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use heiko_vcs::{CheckoutRepo, Identity, VcsHost, ui::VcsUi};
 use serde_json::{Value, json};
@@ -87,7 +87,11 @@ fn click(host: &Host, label: &str, expected: Value) -> Value {
         });
     app.click(button.key.as_deref().unwrap()).unwrap();
     let events = app.state_mut().take_workspace_events();
-    let [WorkspaceEvent::PluginAct { plugin, action, .. }] = events.as_slice()
+    let [
+        WorkspaceEvent::Command(HostCommand::PluginAct {
+            plugin, action, ..
+        }),
+    ] = events.as_slice()
     else {
         panic!("unexpected events from the Plugins directory: {events:?}");
     };

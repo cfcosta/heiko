@@ -1001,19 +1001,19 @@ struct Asking<'a> {
     session: SideSession<'a>,
     input: &'a [Message],
     observer: Option<&'a dyn AskObserver>,
-    permit: Option<Box<dyn AskPermit>>,
+    permit: Option<Box<dyn AskPermit + 'a>>,
     cancel: &'a CancellationToken,
     now: &'a (dyn Fn() -> Timestamp + Sync),
     charge: &'a (dyn Fn(&Usage) + Sync),
 }
 
 impl Asking<'_> {
-    fn report(&mut self, usage: Option<&Usage>, end: AskAttemptEnd) {
-        if let Some(usage) = usage {
+    fn report(&mut self, report: AskReport) {
+        if let Some(usage) = report.usage() {
             (self.charge)(usage);
         }
-        if let Some(mut permit) = self.permit.take() {
-            permit.report(usage.unwrap_or(&Usage::default()), end);
+        if let Some(permit) = self.permit.take() {
+            permit.report(report);
         }
     }
 
@@ -1054,27 +1054,26 @@ impl Asking<'_> {
         }
         let cancel = self.cancel;
         let reply = respond::drive(&mut self, budget, cancel).await?;
-        let (usage, end, error) = match reply.end {
+        let (report, error) = match reply.end {
             End::Response | End::ContextOverflow => {
                 let message =
                     reply.answer.finish().expect("validated terminal");
-                self.report(Some(&message.usage), AskAttemptEnd::Finished);
+                self.report(AskReport::Finished(message.usage.clone()));
                 return Ok(message);
             }
             End::Cancelled | End::Deadline => {
-                (None, AskAttemptEnd::Cancelled, AskError::Cancelled)
+                (AskReport::Cancelled, AskError::Cancelled)
             }
             End::Invalid { reported, .. } => (
-                reported,
-                AskAttemptEnd::BrokeGrammar,
+                AskReport::BrokeGrammar(reported.map(|value| *value)),
                 AskError::BrokeGrammar,
             ),
             End::MissingTerminal => {
-                (None, AskAttemptEnd::NoTerminal, AskError::NoTerminal)
+                (AskReport::NoTerminal, AskError::NoTerminal)
             }
             End::Cut => unreachable!("side requests have no steering"),
         };
-        self.report(usage.as_deref(), end);
+        self.report(report);
         Err(error)
     }
 }
@@ -1094,11 +1093,11 @@ impl respond::Caller for Asking<'_> {
         };
         // A grant or an open can complete in the poll that cancels us.
         if cancel.is_cancelled() {
-            self.report(None, AskAttemptEnd::Cancelled);
+            self.report(AskReport::Cancelled);
             return Err(AskError::Cancelled);
         }
         if let Err(error) = prepared {
-            self.report(None, AskAttemptEnd::OpenFailed);
+            self.report(AskReport::OpenFailed);
             return Err(error);
         }
         let session = match &mut self.session {
@@ -1115,20 +1114,43 @@ impl respond::Caller for Asking<'_> {
         _delay: std::time::Duration,
         previous: &AssistantMessage,
     ) {
-        self.report(Some(&previous.usage), AskAttemptEnd::Finished);
+        self.report(AskReport::Finished(previous.usage.clone()));
     }
 }
 
-/// How one admitted side request ended. `Finished` also covers provider
-/// error responses that have a terminal event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AskAttemptEnd {
-    Finished,
+/// Only a terminal response includes final SDK usage. A malformed
+/// response can still carry a partial charge.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "outcome",
+    content = "reported_usage",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum AskReport {
+    Finished(Usage),
+    BrokeGrammar(Option<Usage>),
     Cancelled,
-    /// A malformed terminal can still carry a provider charge.
-    BrokeGrammar,
     NoTerminal,
     OpenFailed,
+}
+
+impl AskReport {
+    pub fn usage(&self) -> Option<&Usage> {
+        match self {
+            Self::Finished(usage) | Self::BrokeGrammar(Some(usage)) => {
+                Some(usage)
+            }
+            Self::BrokeGrammar(None)
+            | Self::Cancelled
+            | Self::NoTerminal
+            | Self::OpenFailed => None,
+        }
+    }
+
+    pub fn is_final(&self) -> bool {
+        matches!(self, Self::Finished(_))
+    }
 }
 
 /// Admits each provider attempt of an observed side request.
@@ -1138,13 +1160,13 @@ pub trait AskObserver: Send + Sync {
         &self,
         attempt: u32,
         cancel: &CancellationToken,
-    ) -> Result<Box<dyn AskPermit>, String>;
+    ) -> Result<Box<dyn AskPermit + '_>, String>;
 }
 
 /// Reports one admitted attempt. Implement `Drop` to release its slot,
 /// including when the ask future is abandoned before reporting.
 pub trait AskPermit: Send {
-    fn report(&mut self, usage: &Usage, end: AskAttemptEnd);
+    fn report(self: Box<Self>, report: AskReport);
 }
 
 /// Why [`PluginCtx::ask`] got no response at all.

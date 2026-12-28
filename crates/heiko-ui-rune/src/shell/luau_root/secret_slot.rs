@@ -14,7 +14,7 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::{
     client_surface::OperationId,
-    credentials::{Edit, Target},
+    credentials::{Edit, KeyValue, PluginKey, Target},
 };
 use heiko_ui_state::WorkspaceEvent;
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
@@ -75,6 +75,37 @@ pub(super) fn submit(state: &mut RuneShellState, change: Edit) {
 
 /// Overwrites and removes a single secret input buffer from both
 /// `plugin_inputs` and `synced_plugin_inputs`.
+pub(crate) fn plugin_keys_available(state: &RuneShellState) -> bool {
+    super::plugin_helpers::is_desktop_local(state, true)
+}
+
+pub(crate) fn submit_plugin(
+    state: &mut RuneShellState,
+    key: PluginKey,
+    field: &str,
+) {
+    let raw = take_and_wipe_input(state, field);
+    if !plugin_keys_available(state) || raw.trim().is_empty() {
+        return;
+    }
+    let target = Target::Plugin(key.clone());
+    if progress(state, &target) == Progress::Pending {
+        return;
+    }
+    match KeyValue::parse(&raw) {
+        Ok(value) => submit(state, Edit::Plugin { key, value }),
+        Err(error) => {
+            state.key_saves.insert(
+                target,
+                crate::state::submission::Save {
+                    draft: (),
+                    status: Status::Failed(error.to_string()),
+                },
+            );
+        }
+    }
+}
+
 pub(super) fn wipe_input(state: &mut RuneShellState, field_key: &str) {
     if let Some(edit) = state.plugin_inputs.get_mut(field_key) {
         edit.clear();

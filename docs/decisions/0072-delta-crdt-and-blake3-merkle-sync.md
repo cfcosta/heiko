@@ -85,7 +85,7 @@ State-based CRDTs_, ICDE 2019):
   (`BTreeMap<ReplicaId, u64>`) plus a sparse out-of-order dot cloud
   (`BTreeSet<Dot>`) compacted eagerly as gaps close. Steady-state size
   is $O(\text{devices})$.
-- **`Hlc { millis: u64, logical: u32, replica: ReplicaId }`:** Used only
+- **`Hlc { wall: WallNanos, logical: u32, replica: ReplicaId }`:** Used only
   to order human-intent ties ("later edit wins"), never for message
   sequencing or deduplication.
 - **Tombstone-Free Causal Dot Stores (`Causal<S> = (S, DotContext)`):**

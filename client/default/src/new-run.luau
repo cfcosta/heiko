@@ -133,15 +133,12 @@ local function render(
 	table.insert(top_parts, kit.body("New run"))
 	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
 
-	local body_items: { heiko.Piece } = {
-		kit.display_title(view.headline, compact),
-	}
-
-	if view.has_composer_slot then
-		local composer = children["composer"] or children["native/new-run-composer"]
-		if composer ~= nil then
-			table.insert(body_items, composer)
-		end
+	local body_items: { heiko.Piece } = {}
+	if children.composer then
+		table.insert(body_items, kit.display_title(view.headline, compact))
+		table.insert(body_items, children.composer)
+	else
+		table.insert(body_items, kit.caption("Waiting for the workspace…"))
 	end
 
 	if #view.launches > 0 then
@@ -152,7 +149,7 @@ local function render(
 		table.insert(body_items, kit.stack(launch_items, "small"))
 	end
 
-	local ready_issues = if type(view.ready_issues) == "table" then view.ready_issues else {}
+	local ready_issues = view.ready_issues
 	if #ready_issues > 0 then
 		local issue_rows: { heiko.Piece } = {}
 		for index, issue in ready_issues do

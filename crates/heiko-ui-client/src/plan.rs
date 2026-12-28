@@ -29,6 +29,15 @@ pub use style::{
 #[serde(transparent)]
 pub struct NodeKey(pub String);
 
+/// The renderer may share ordinary drafts. Secret edits stay local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Editor {
+    Line,
+    Multiline,
+    Secret,
+}
+
 /// A reference within a frame. The native action registry owns the live handle.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
@@ -112,8 +121,7 @@ pub enum Node {
         key: NodeKey,
         label: String,
         field: String,
-        #[serde(default, skip_serializing_if = "is_false")]
-        secret: bool,
+        editor: Editor,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placeholder: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -394,7 +402,7 @@ pub struct Plan {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ControlIndex {
     bindings: Vec<Control>,
-    inputs: BTreeMap<NodeKey, (String, bool)>,
+    inputs: BTreeMap<NodeKey, (String, Editor)>,
 }
 
 /// The native registry receives only enabled controls. A disabled
@@ -440,11 +448,11 @@ impl Plan {
         &self.index.bindings
     }
 
-    pub fn input(&self, key: &NodeKey) -> Option<(&str, bool)> {
+    pub fn input(&self, key: &NodeKey) -> Option<(&str, Editor)> {
         self.index
             .inputs
             .get(key)
-            .map(|(name, secret)| (name.as_str(), *secret))
+            .map(|(name, editor)| (name.as_str(), *editor))
     }
 }
 
@@ -548,13 +556,13 @@ impl Budget {
                 placeholder,
                 key,
                 submit,
-                secret,
+                editor,
             } => {
-                if let Some((other, protected)) = self
+                if let Some((other, existing)) = self
                     .index
                     .inputs
-                    .insert(key.clone(), (field.clone(), *secret))
-                    && (&other != field || protected != *secret)
+                    .insert(key.clone(), (field.clone(), *editor))
+                    && (&other != field || existing != *editor)
                 {
                     return Err(error(
                         path,
@@ -863,10 +871,6 @@ impl Budget {
     }
 }
 
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
 fn error(path: &str, message: &str) -> ContractError {
     ContractError {
         path: path.to_owned(),
@@ -942,11 +946,11 @@ mod tests {
 
     #[test]
     fn controls_share_the_validated_input_identity() {
-        let field = |secret| Node::Input {
+        let field = |editor| Node::Input {
             key: NodeKey("answer".into()),
             label: "Answer".into(),
             field: "answer".into(),
-            secret,
+            editor,
             placeholder: None,
             submit: Some(BindingRef(8)),
         };
@@ -957,12 +961,14 @@ mod tests {
             },
             content: Box::new(button("b", 3)),
         };
-        let plan =
-            Plan::new(stack(vec![disabled, field(true)]), Limits::default())
-                .unwrap();
+        let plan = Plan::new(
+            stack(vec![disabled, field(Editor::Secret)]),
+            Limits::default(),
+        )
+        .unwrap();
         assert_eq!(
             plan.input(&NodeKey("answer".into())),
-            Some(("answer", true))
+            Some(("answer", Editor::Secret))
         );
         assert!(matches!(
             plan.controls(),
@@ -975,8 +981,10 @@ mod tests {
                 }
             ]
         ));
-        let alias =
-            stack(vec![stack(vec![field(true)]), stack(vec![field(false)])]);
+        let alias = stack(vec![
+            stack(vec![field(Editor::Secret)]),
+            stack(vec![field(Editor::Line)]),
+        ]);
         assert!(
             Plan::new(alias, Limits::default())
                 .unwrap_err()

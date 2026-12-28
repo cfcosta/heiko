@@ -10,10 +10,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::{
-    sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
-    time::SystemTime,
-};
+use std::sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc};
 
 #[cfg(test)]
 use heiko_agent::tool::RunId as AgentRunId;
@@ -27,6 +24,7 @@ use heiko_ui_rune::{
     view,
 };
 use heiko_ui_state::{
+    class_a::now_nanos,
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
     remote::{
@@ -635,18 +633,6 @@ pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
         .on_quit(shutdown_phone_bridge))
 }
 
-/// Converts an injected [`SystemTime`] to the nanosecond HLC wall-clock unit
-/// shared by phone, desktop, host, and headless replicas.
-pub fn phone_wall_nanos_at(
-    time: SystemTime,
-) -> heiko_ui_state::class_a::WallNanos {
-    heiko_ui_state::class_a::wall_nanos_at(time)
-}
-
-fn now_nanos() -> u64 {
-    phone_wall_nanos_at(SystemTime::now()).as_nanos()
-}
-
 #[cfg(test)]
 fn with_phone_runner<T>(
     shell: &mut RuneShellState,
@@ -665,9 +651,10 @@ fn with_phone_runner<T>(
 mod tests {
     use std::sync::Arc;
 
+    use heiko_crdt::WallNanos;
     use heiko_ui_kit_rune::assets::register_fonts;
     use heiko_ui_rune::RuneScreenRunner;
-    use heiko_ui_state::{catalog::Catalog, update::HostUpdate};
+    use heiko_ui_state::{HostCommand, catalog::Catalog, update::HostUpdate};
     use rune::{Env, Runtime};
 
     use super::*;
@@ -709,7 +696,7 @@ mod tests {
                 phone.shell.apply(ShellAction::SubmitPrompt);
                 assert!(phone.shell.observed_events().is_empty());
                 assert!(phone.shell.peek_workspace_events().iter().any(|event| matches!(event,
-                    WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == prompt
+                    WorkspaceEvent::Command(HostCommand::Say { run, text, .. }) if run.0.as_ref() == id && text == prompt
                 )));
             }
             let polled = phone.poll();
@@ -770,14 +757,16 @@ mod tests {
                 .filter(|event| {
                     matches!(
                         event,
-                        WorkspaceEvent::Say { .. }
-                            | WorkspaceEvent::NewRun { .. }
+                        WorkspaceEvent::Command(HostCommand::Say { .. })
+                            | WorkspaceEvent::Command(
+                                HostCommand::NewRun { .. }
+                            )
                     )
                 })
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                    [WorkspaceEvent::Say { run, text, model,  .. }]
+                    [WorkspaceEvent::Command(HostCommand::Say { run, text, model,  .. })]
                         if run.0.as_ref() == "a" && text == prompt && model.model == "before"
                 ),
                 "{observed:?}"
@@ -799,9 +788,9 @@ mod tests {
         phone.shell.apply(ShellAction::SubmitPrompt);
         let pending = phone.shell.peek_workspace_events();
         assert!(pending.iter().any(
-            |event| matches!(event, WorkspaceEvent::Say {
+            |event| matches!(event, WorkspaceEvent::Command(HostCommand::Say {
             run, text,  ..
-        } if run.0.as_ref() == "run-1" && text == "retain the original write")
+        }) if run.0.as_ref() == "run-1" && text == "retain the original write")
         ));
         assert!(!phone.forward_events(|_, _| panic!("no phone transport")));
         assert_eq!(phone.shell.peek_workspace_events(), pending);
@@ -875,10 +864,15 @@ mod tests {
         });
         let replies: Vec<_> = sent
             .iter()
-            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .filter(|event| {
+                matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Say { .. })
+                )
+            })
             .collect();
         assert!(
-            matches!(replies.as_slice(), [WorkspaceEvent::Say { run, text,  .. }]
+            matches!(replies.as_slice(), [WorkspaceEvent::Command(HostCommand::Say { run, text,  .. })]
             if run.0.as_ref() == "bridge-run" && text == "Continue live")
         );
         phone.poll_to(|_, event| {
@@ -1069,7 +1063,8 @@ mod tests {
         assert!(!phone.shell.take_workspace_events().iter().any(
             |event| matches!(
                 event,
-                WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+                WorkspaceEvent::Command(HostCommand::Say { .. })
+                    | WorkspaceEvent::Command(HostCommand::NewRun { .. })
             )
         ));
         assert!(phone.shell.phone_client_root_ready());
@@ -1087,8 +1082,10 @@ mod tests {
             assert!(!shell.take_workspace_events().iter().any(
                 |event| matches!(
                     event,
-                    WorkspaceEvent::NewRun { .. }
-                        | WorkspaceEvent::PluginAct { .. }
+                    WorkspaceEvent::Command(HostCommand::NewRun { .. })
+                        | WorkspaceEvent::Command(
+                            HostCommand::PluginAct { .. }
+                        )
                 )
             ));
             matches!(shell.route(), Route::Plugin { page, .. } if page == "new-agent")
@@ -1565,7 +1562,7 @@ mod tests {
                                 deleted,
                             });
                         }
-                        PhoneUp::Event(_) | PhoneUp::Name(_) => {}
+                        PhoneUp::Command(_) | PhoneUp::Name(_) => {}
                     }
                 }
             }
@@ -1591,7 +1588,7 @@ mod tests {
 
         let id_b = test_replica_id(22);
         let mut hlc_b = HlcClock::new(id_b);
-        let stamp_b = hlc_b.tick(90_000);
+        let stamp_b = hlc_b.tick(WallNanos::from_nanos(90_000));
         let mut synced = Synced::default();
         synced
             .runs
@@ -1641,7 +1638,7 @@ mod tests {
             PhoneRuneState::connect(make_platform()).expect("connect 1");
         let host_replica = test_replica_id(42);
         let mut host_hlc = HlcClock::new(host_replica);
-        let stamp = host_hlc.tick(123_456);
+        let stamp = host_hlc.tick(WallNanos::from_nanos(123_456));
         let mut synced = Synced::default();
         synced
             .runs
@@ -1677,8 +1674,8 @@ mod tests {
         );
         assert_eq!(on_disk.synced.catalog.person, "Saved account");
         assert!(
-            (on_disk.hlc.last().millis, on_disk.hlc.last().logical)
-                >= (saved_hlc_time.millis, saved_hlc_time.logical)
+            (on_disk.hlc.last().wall, on_disk.hlc.last().logical)
+                >= (saved_hlc_time.wall, saved_hlc_time.logical)
         );
 
         // Session 2: reopen completely offline and assert saved content + monotonic
@@ -1697,8 +1694,8 @@ mod tests {
             );
             assert_eq!(ws.synced.catalog.person, "Saved account");
             assert!(
-                (ws.hlc().last().millis, ws.hlc().last().logical)
-                    >= (saved_hlc_time.millis, saved_hlc_time.logical)
+                (ws.hlc().last().wall, ws.hlc().last().logical)
+                    >= (saved_hlc_time.wall, saved_hlc_time.logical)
             );
         });
         assert_eq!(reopened.shell.composer_text(), "Persisted offline draft");
@@ -1725,7 +1722,7 @@ mod tests {
         )));
         let id_a = test_replica_id(1);
         let mut hlc_a = HlcClock::new(id_a);
-        let stamp_a = hlc_a.tick(999_000_000);
+        let stamp_a = hlc_a.tick(WallNanos::from_nanos(999_000_000));
         let mut synced_a = Synced::default();
         synced_a
             .runs
@@ -1787,7 +1784,7 @@ mod tests {
             assert_eq!(ws.synced.ui_state.get("plugin-a", "mode"), None);
             assert_ne!(ws.synced.catalog.person, "Host A");
             assert_ne!(ws.replica(), replica_before_reset);
-            assert_eq!(ws.hlc().last().millis, 0);
+            assert_eq!(ws.hlc().last().wall, WallNanos::ZERO);
         });
         assert_eq!(phone.shell.attention_count(), 0);
         assert_eq!(phone.shell.composer_text(), "");
@@ -1801,7 +1798,7 @@ mod tests {
         )));
         let id_b = test_replica_id(2);
         let mut hlc_b = HlcClock::new(id_b);
-        let stamp_b = hlc_b.tick(100);
+        let stamp_b = hlc_b.tick(WallNanos::from_nanos(100));
         let mut synced_b = Synced::default();
         synced_b
             .runs
@@ -1889,7 +1886,7 @@ mod tests {
             PhoneRuneState::connect(make_platform()).expect("connect 1");
         let id_a = test_replica_id(7);
         let mut hlc_a = HlcClock::new(id_a);
-        let stamp = hlc_a.tick(50_000);
+        let stamp = hlc_a.tick(WallNanos::from_nanos(50_000));
         let mut synced = Synced::default();
         synced
             .runs
@@ -1973,7 +1970,7 @@ mod tests {
 
         // Inject drift across ALL 4 domains without sending live updates or reconnecting:
         // 1. Class A: host sets draft + plugin UI; phone ALSO makes a local Class A edit.
-        let s1 = host_hlc.tick(10_000);
+        let s1 = host_hlc.tick(WallNanos::from_nanos(10_000));
         host_synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
             "draft.new.personal",
@@ -1984,8 +1981,8 @@ mod tests {
         host_synced.crdt.project_ui(&mut host_synced.ui_state);
         phone.shell.update_workspace(|ws| {
             let phone_id = ws.replica();
-            let phone_stamp =
-                heiko_crdt::dot::HlcClock::new(phone_id).tick(12_000);
+            let phone_stamp = heiko_crdt::dot::HlcClock::new(phone_id)
+                .tick(WallNanos::from_nanos(12_000));
             ws.synced.crdt.set_ui(
                 "phone-plugin",
                 "pin",
@@ -2126,7 +2123,7 @@ mod tests {
                 // 1: Mutate active host's Class A draft & plugin UI (optionally dropped).
                 1 => {
                     let host = &mut hosts[active_host];
-                    let stamp = host.hlc.tick(clock_ns);
+                    let stamp = host.hlc.tick(WallNanos::from_nanos(clock_ns));
                     let draft = format!("draft-{}-{step_idx}", host.tag);
                     host.synced.crdt.set_ui(
                         COMPOSER_DRAFT_PLUGIN,
@@ -2194,8 +2191,8 @@ mod tests {
                     reopened.shell.with_workspace(|ws| {
                         assert_eq!(ws.replica(), expected_replica_id);
                         assert!(
-                            (ws.hlc().last().millis, ws.hlc().last().logical)
-                                >= (before_hlc.millis, before_hlc.logical)
+                            (ws.hlc().last().wall, ws.hlc().last().logical)
+                                >= (before_hlc.wall, before_hlc.logical)
                         );
                         let after_root = ws.root_digest();
                         assert_eq!(
@@ -2218,7 +2215,7 @@ mod tests {
                         assert!(
                             !ws.synced.catalog.person.starts_with(prev_tag)
                         );
-                        assert_eq!(ws.hlc().last().millis, 0);
+                        assert_eq!(ws.hlc().last().wall, WallNanos::ZERO);
                     });
                     let next = &hosts[active_host];
                     phone.apply_remote_out(RemoteOut::Host(
@@ -2248,7 +2245,8 @@ mod tests {
                     let local_key = format!("local-{step_idx}");
                     phone.shell.update_workspace(|ws| {
                         let rid = ws.replica();
-                        let stamp = HlcClock::new(rid).tick(clock_ns + 50);
+                        let stamp = HlcClock::new(rid)
+                            .tick(WallNanos::from_nanos(clock_ns + 50));
                         ws.synced.crdt.set_ui(
                             "phone-local",
                             local_key.clone(),

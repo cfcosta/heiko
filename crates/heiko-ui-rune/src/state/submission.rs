@@ -146,6 +146,10 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
         self.entries.get(key)
     }
 
+    pub fn iter(&self) -> std::collections::hash_map::Iter<'_, K, Save<T>> {
+        self.entries.iter()
+    }
+
     pub fn get_mut(&mut self, key: &K) -> Option<&mut Save<T>> {
         self.entries.get_mut(key)
     }

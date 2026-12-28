@@ -32,7 +32,6 @@ use crate::{
     description::NAME as TOOL_NAME,
     live::{DecideUpdate, InferUpdate},
     printed::size as human_size,
-    store::Writes,
 };
 
 const UI_NAMESPACE: &str = "heiko-codemode-card";
@@ -113,7 +112,7 @@ struct CodemodeCallCard {
     script_text: Option<String>,
     printed_lines: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    store_summary: Option<String>,
+    store: Option<crate::store::Receipt>,
     has_script: bool,
     has_printed: bool,
 }
@@ -260,8 +259,6 @@ struct CodemodeDetails {
     wall_ms: Option<u64>,
     #[serde(default, deserialize_with = "lossy_opt")]
     output: Option<Vec<PrintedItem>>,
-    #[serde(default, deserialize_with = "lossy_opt")]
-    store: Option<Writes>,
 }
 
 enum RowParse {
@@ -553,25 +550,6 @@ fn extract_printed_lines(details: &CodemodeDetails) -> Vec<String> {
     lines
 }
 
-fn extract_store_summary(writes: Option<&Writes>) -> Option<String> {
-    let writes = writes?;
-    let mut parts = Vec::new();
-    let (mut stored, mut deleted) = (Vec::new(), Vec::new());
-    for (key, change) in &writes.changes {
-        if change.is_some() {
-            stored.push(key.as_str())
-        } else {
-            deleted.push(key.as_str())
-        }
-    }
-    if !stored.is_empty() {
-        parts.push(format!("stored {}", stored.join(", ")));
-    }
-    if !deleted.is_empty() {
-        parts.push(format!("deleted {}", deleted.join(", ")));
-    }
-    (!parts.is_empty()).then(|| display(&parts.join(" · "), MAX_LABEL_BYTES))
-}
 
 fn project_card(
     host: &dyn ClientSurfaceHost,
@@ -704,12 +682,13 @@ fn project_card(
         printed_open,
         script_text: (code_open && has_script)
             .then(|| display_multiline_capped(raw_script, MAX_SCRIPT_BYTES)),
+        store: details
+            .and_then(|d| serde_json::from_value(d.get("store")?.clone()).ok()),
         printed_lines: if printed_open {
             all_printed
         } else {
             Vec::new()
         },
-        store_summary: extract_store_summary(parsed_details.store.as_ref()),
         has_script,
         has_printed,
     }

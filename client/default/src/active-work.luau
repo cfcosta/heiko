@@ -98,12 +98,10 @@ local function render_lane_header(lane: heiko.ActiveWorkLane): heiko.Piece
 end
 
 local function render(
-	view: heiko.ActiveWork,
+	active: heiko.ActiveWork,
 	window: heiko.Window,
 	_nav: heiko.Navigation
 ): heiko.Piece
-	local state = (window :: any).state
-	local active: heiko.ActiveWork = (state and state.active_work) or view
 	local compact = window.viewport.width < 720
 	local header = kit.heading(active.title)
 

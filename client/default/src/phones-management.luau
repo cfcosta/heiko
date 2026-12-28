@@ -24,21 +24,7 @@ export type PhonesManagementView = {
 	error: string?,
 	addresses: { PhoneAddress },
 	paired: { PairedPhone },
-	has_pairing_slot: boolean,
 }
-
-type PhonesWindowState = {
-	phones_management: PhonesManagementView?,
-}
-
-type WindowWithState = {
-	state: PhonesWindowState?,
-}
-
-local function resolve_phones(window: heiko.Window, fallback: PhonesManagementView): PhonesManagementView
-	local state = ((window :: unknown) :: WindowWithState).state
-	return if state ~= nil and state.phones_management ~= nil then state.phones_management else fallback
-end
 
 local function render_allow(view: PhonesManagementView): heiko.Piece
 	local toggle = kit.choice(
@@ -78,7 +64,8 @@ local function render_addresses(view: PhonesManagementView, compact: boolean): h
 	local listening = kit.non_empty(view.listening)
 	local status_piece: heiko.Piece = if listening
 		then ui.style(ui.text(listening), { text = "mono", mark = "done" })
-		else kit.caption("Not listening", "neutral")
+		elseif view.error then kit.caption("Not listening", "neutral")
+		else kit.caption("Starting listener…", "neutral")
 
 	local rows: { heiko.Piece } = {
 		ui.style(
@@ -95,7 +82,7 @@ local function render_addresses(view: PhonesManagementView, compact: boolean): h
 			else ui.style(
 				ui.button(
 					addr.label,
-					kit.dispatch({ kind = "phones_listen_on", id = addr.id }),
+					kit.dispatch({ kind = "phones_choose", id = addr.id }),
 					"phones-listen-" .. addr.id
 				),
 				{ variant = "ghost", mark = "idle" }
@@ -141,7 +128,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		local revoke_btn = ui.style(
 			ui.button(
 				"Revoke",
-				kit.dispatch({ kind = "phones_revoke", id = device.id, paired_at = device.paired_at }),
+				kit.dispatch({ kind = "phones_choose", id = device.id }),
 				"phones-revoke-" .. device.id
 			),
 			{ variant = "ghost" }
@@ -170,12 +157,11 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 end
 
 local function render(
-	view: PhonesManagementView,
+	data: PhonesManagementView,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local data = resolve_phones(window, view)
 	local compact = window.viewport.width < 960
 	local header = kit.between({ kit.heading("Phones") })
 
@@ -183,10 +169,12 @@ local function render(
 	if data.allowed then
 		table.insert(main_sections, render_addresses(data, compact))
 	end
-	table.insert(main_sections, render_paired(data, compact))
+	if data.listening then
+		table.insert(main_sections, render_paired(data, compact))
+	end
 
 	local main_col = kit.stack(main_sections, "large")
-	local pairing = if data.has_pairing_slot then children["native/phones-pairing"] else nil
+	local pairing = children["native/phones-pairing"]
 
 	if pairing then
 		if compact then

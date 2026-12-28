@@ -1,9 +1,8 @@
 //! SQLite storage for sessions and their transcripts, through sqlx:
 //! the [`Backend`] behind a desktop's [`Store`].
 //!
-//! See `docs/reference/storage.md`. Every query goes through sqlx's
-//! compile-time-checked macros; the offline metadata in `.sqlx/` lets the
-//! crate build without a database.
+//! The checked queries use `.sqlx/` to build without a database.
+//! See `docs/reference/storage.md` for the on-disk schema.
 
 #[cfg(feature = "plugin")]
 pub mod plugin;
@@ -56,10 +55,7 @@ use sqlx::{
     },
 };
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
-
-/// Opens (creating if needed) the database at `path` and runs the
-/// migrations.
+/// Open or create the session database.
 pub async fn open(path: impl AsRef<Path>) -> Result<Store> {
     Ok(Arc::new(SqliteStore::open(path).await?))
 }
@@ -158,8 +154,7 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Opens (creating if needed) the database at `path` and runs the
-    /// migrations.
+    /// Open or create the session database.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -173,20 +168,12 @@ impl SqliteStore {
             .connect_with(options.clone())
             .await
             .map_err(database)?;
-        MIGRATOR.run(&writer).await.map_err(database)?;
         let reader = SqlitePoolOptions::new()
             .max_connections(8)
             .connect_with(options.read_only(true))
             .await
             .map_err(database)?;
-        Ok(Self {
-            writer,
-            reader,
-            _memory_anchor: None,
-            stats: Arc::default(),
-            clock: Clock::default(),
-            query_only_dirty: Arc::new(AtomicBool::new(false)),
-        })
+        Self::initialize(writer, reader, None).await
     }
 
     /// An in-memory database for tests: one connection serves both roles,
@@ -218,11 +205,28 @@ impl SqliteStore {
             .connect_with(options)
             .await
             .map_err(database)?;
-        MIGRATOR.run(&pool).await.map_err(database)?;
+        Self::initialize(pool.clone(), pool, Some(Arc::new(Mutex::new(anchor))))
+            .await
+    }
+
+    async fn initialize(
+        writer: SqlitePool,
+        reader: SqlitePool,
+        anchor: Option<Arc<Mutex<sqlx::SqliteConnection>>>,
+    ) -> Result<Self> {
+        let mut tx = writer
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database)?;
+        sqlx::raw_sql(include_str!("../schema.sql"))
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        tx.commit().await.map_err(database)?;
         Ok(Self {
-            writer: pool.clone(),
-            reader: pool,
-            _memory_anchor: Some(Arc::new(Mutex::new(anchor))),
+            writer,
+            reader,
+            _memory_anchor: anchor,
             stats: Arc::default(),
             clock: Clock::default(),
             query_only_dirty: Arc::new(AtomicBool::new(false)),
@@ -418,18 +422,23 @@ impl Backend for SqliteStore {
             return Err(StoreError::UnknownRun(run.to_owned()));
         }
 
-        if let heiko_store::Append::Open { origin, .. } = target {
+        if let heiko_store::Append::Open {
+            origin, request, ..
+        } = target
+        {
+            let launch = request.as_bytes();
             let owner = origin.owner.to_string();
             let checkout = origin.checkout.as_ref().map(|id| &id.0);
             // A plugin can write setup records before the first prompt.
             let claim = sqlx::query!(
-                "UPDATE runs SET owner = ?2, checkout = ?3
+                "UPDATE runs SET owner = ?2, checkout = ?3, launch = ?4
                  WHERE id = ?1 AND owner IS NULL AND completion IS NULL
                    AND NOT EXISTS (SELECT 1 FROM messages
                                    WHERE run_id = ?1 AND kind != 'plugin')",
                 run,
                 owner,
                 checkout,
+                launch,
             )
             .execute(&mut *tx)
             .await
@@ -777,6 +786,24 @@ impl Backend for SqliteStore {
         .map_err(database)?;
         row.map(|row| row.into_record(StoreError::CorruptRun))
             .transpose()
+    }
+
+    async fn launched(
+        &self,
+        request: heiko_store::RequestId,
+    ) -> Result<Option<RunRecord>> {
+        let launch = request.as_bytes();
+        let id = sqlx::query_scalar!(
+            r#"SELECT id AS "id!: String" FROM runs WHERE launch = ?1"#,
+            launch
+        )
+        .fetch_optional(&self.reader)
+        .await
+        .map_err(database)?;
+        match id {
+            Some(id) => self.run(&id).await,
+            None => Ok(None),
+        }
     }
 
     async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {

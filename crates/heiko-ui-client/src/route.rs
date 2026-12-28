@@ -155,8 +155,28 @@ record!(PageAddress {
     2 => params: BTreeMap<String, String>,
 });
 
+tagged!(
+    #[derive(Hash)]
+    InboxSelection, "kind" {
+        0 => Run = "run" { 0 => id: String },
+        1 => Notice = "notice" { 0 => provider: String, 1 => id: String },
+    }
+);
+
+impl InboxSelection {
+    pub fn run(id: impl ToString) -> Self {
+        Self::Run { id: id.to_string() }
+    }
+    pub fn notice(provider: &str, id: &str) -> Self {
+        Self::Notice {
+            provider: provider.into(),
+            id: id.into(),
+        }
+    }
+}
+
 tagged!(Route, "route" {
-    0 => Inbox = "inbox" { 0 => done: bool, 1 => item: Option<String> },
+    0 => Inbox = "inbox" { 0 => done: bool, 1 => item: Option<InboxSelection> },
     1 => Run = "run" { 0 => run: String },
     2 => NewRun = "new_run",
     3 => Runs = "runs",
@@ -212,5 +232,6 @@ pub const LUAU_TYPES: &[&str] = &[
     PairStep::LUAU,
     IssuesView::LUAU,
     Tab::LUAU,
+    InboxSelection::LUAU,
     Route::LUAU,
 ];

@@ -24,7 +24,7 @@ use heiko_ui_state::{
     route::Route,
     setup::SetupStep,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::PluginSetupStep},
+    workspace::{HostCommand, WorkspaceEvent, headless::PluginSetupStep},
 };
 use serde_json::{Value, json};
 
@@ -326,14 +326,14 @@ fn queue_plugin_action(
     action: Value,
     request: Option<OperationId>,
 ) {
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
+    state.pending_workspace_events.push(WorkspaceEvent::Command(
+        HostCommand::PluginAct {
             plugin: plugin.to_owned(),
             action,
             setup_scope: None,
             request,
-        });
+        },
+    ));
 }
 
 /// Delivers an asynchronous [`HostUpdate::PluginReply`] to the plugin's
@@ -376,11 +376,11 @@ pub(crate) fn stamp_setup_actions(
         return;
     };
     for event in state.pending_workspace_events.iter_mut().skip(from) {
-        if let WorkspaceEvent::PluginAct {
+        if let WorkspaceEvent::Command(HostCommand::PluginAct {
             setup_scope,
             plugin,
             ..
-        } = event
+        }) = event
             && plugin == provider
         {
             *setup_scope = Some(scope.to_owned());
@@ -490,24 +490,27 @@ pub fn apply_plugin_request(
     plugin: &'static str,
     request: Request,
 ) {
-    let say_event = |run, text, model| WorkspaceEvent::Say {
-        run,
-        text,
-        model,
-        images: Vec::new(),
-        request: heiko_ui_state::RequestId::fresh(),
-        class_a: None,
+    let say_event = |run, text, model| {
+        WorkspaceEvent::Command(HostCommand::Say {
+            run,
+            text,
+            model,
+            images: Vec::new(),
+            request: heiko_ui_state::RequestId::fresh(),
+            class_a: None,
+        })
     };
-    let new_run_event =
-        |prompt, model, project, checkout| WorkspaceEvent::NewRun {
+    let new_run_event = |prompt, model, project, checkout| {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             checkout,
             prompt,
             model,
             project,
             images: Vec::new(),
             issue: None,
-            request: None,
-        };
+            request: heiko_ui_state::RequestId::fresh(),
+        })
+    };
     match request {
         Request::Act(action) => {
             queue_plugin_action(state, plugin, action, None);
@@ -571,12 +574,12 @@ pub fn apply_plugin_request(
             });
         }
         Request::Settings(edit) => {
-            state.pending_workspace_events.push(
-                WorkspaceEvent::PluginSettings {
+            state.pending_workspace_events.push(WorkspaceEvent::Command(
+                HostCommand::PluginSettings {
                     plugin: plugin.to_owned(),
                     edit,
                 },
-            );
+            ));
         }
         Request::Send { run, text } => {
             state.update_workspace(|ws| {
@@ -597,7 +600,7 @@ pub fn apply_plugin_request(
         }
         Request::AuthorPlugin { checkout, text } => {
             state.update_workspace(|ws| {
-                if plugin != "heiko-luau-plugins"
+                if plugin != heiko_ui_plugin::luau::catalog::MANAGER
                     || ws.synced.catalog.plugin_source() != Some(&checkout)
                 {
                     return ((), Vec::new());
@@ -829,7 +832,7 @@ mod tests {
         }
         let events = state.take_workspace_events();
         assert!(
-            matches!(events.as_slice(),[ WorkspaceEvent::Say {run,..},WorkspaceEvent::Cancel{run:stopped} ] if *run==own && *stopped==own),
+            matches!(events.as_slice(),[ WorkspaceEvent::Command(HostCommand::Say {run,..}),WorkspaceEvent::Command(HostCommand::Cancel{run:stopped}) ] if *run==own && *stopped==own),
             "{events:?}"
         );
     }
@@ -974,7 +977,7 @@ mod tests {
         runtime.frame(1.0 / 60.0);
         let events = runtime.state.take_workspace_events();
         assert!(
-            matches!(events.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == DERIVED_OWNER && action == &json!({"action":"run_check","args":{"target":"all"}})),
             "{events:?}"
         );
@@ -1028,7 +1031,7 @@ mod tests {
         apply_plugin_request(&mut state, manager, author(&source));
         let events = state.take_workspace_events();
         assert!(
-            matches!(events.as_slice(), [WorkspaceEvent::NewRun{project, checkout:Some(id),..}]
+            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{project, checkout:Some(id),..})]
             if *project==heiko_ui_plugin::OwnerId::Personal && *id==source.id),
             "{events:?}"
         );
@@ -1087,7 +1090,7 @@ mod tests {
             state.set_composer_text(text);
         }
         let plugin_route = Route::Plugin {
-            plugin: "heiko-luau-plugins".into(),
+            plugin: heiko_ui_plugin::luau::catalog::MANAGER.into(),
             page: "yours".into(),
             params: BTreeMap::new(),
         };
@@ -1105,7 +1108,7 @@ mod tests {
         let root_source = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(_, _, _, children)
-    return children.composer or children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({})
+    return children.composer or ui.stack({})
 end }
 "#;
         let root = heiko_ui_client_luau::root::Root::load(
@@ -1127,15 +1130,15 @@ end }
 
             apply_plugin_request(
                 state,
-                "heiko-luau-plugins",
+                heiko_ui_plugin::luau::catalog::MANAGER,
                 Request::Composer("/plugin ".to_owned()),
             );
-            assert!(
-                state
-                    .take_workspace_events()
-                    .iter()
-                    .all(|event| matches!(event, WorkspaceEvent::Ui { .. }))
-            );
+            assert!(state.take_workspace_events().iter().all(
+                |event| matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Ui { .. })
+                )
+            ));
             runner.invalidate();
             runner.settle();
         };
@@ -1182,23 +1185,25 @@ end }
             .filter(|event| {
                 matches!(
                     event,
-                    WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+                    WorkspaceEvent::Command(HostCommand::Say { .. })
+                        | WorkspaceEvent::Command(HostCommand::NewRun { .. })
                 )
             })
             .collect();
         let prompt = format!("{expected} details");
         match submitted.as_slice() {
-            [WorkspaceEvent::Say { run, text, .. }] if in_chat => {
+            [WorkspaceEvent::Command(HostCommand::Say { run, text, .. })]
+                if in_chat =>
+            {
                 assert_eq!(run.0.as_ref(), "test-chat");
                 assert_eq!(text, &prompt);
             }
             [
-                WorkspaceEvent::NewRun {
+                WorkspaceEvent::Command(HostCommand::NewRun {
                     project: target,
                     prompt: text,
-                    request: Some(_),
                     ..
-                },
+                }),
             ] if !in_chat => {
                 assert_eq!(target.to_string(), project);
                 assert_eq!(text, &prompt);
@@ -1251,12 +1256,12 @@ end }
         let mut state = RuneShellState::new_workspace(1280.0);
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::Copy("ABCD-1234".to_owned()),
         );
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::OpenUrl("https://github.com/login/device".to_owned()),
         );
         apply_plugin_request(
@@ -1292,7 +1297,10 @@ end }
         {
             let mut cache = state.fetched_trees.lock().unwrap();
             cache.insert(
-                ("heiko-luau-plugins".to_owned(), "setup-key".to_owned()),
+                (
+                    heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
+                    "setup-key".to_owned(),
+                ),
                 None,
             );
             cache.insert(
@@ -1303,7 +1311,7 @@ end }
         {
             let mut pending = state.pending_fetches.lock().unwrap();
             pending.push((
-                "heiko-luau-plugins".to_owned(),
+                heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
                 "setup-key".to_owned(),
                 serde_json::json!({}),
             ));
@@ -1316,13 +1324,13 @@ end }
 
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::Refresh,
         );
 
         let cache = state.fetched_trees.lock().unwrap();
         assert!(!cache.contains_key(&(
-            "heiko-luau-plugins".to_owned(),
+            heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
             "setup-key".to_owned(),
         )));
         assert!(cache.contains_key(&(
@@ -1346,7 +1354,7 @@ end }
         use heiko_ui_state::{
             catalog::{Catalog, SlotInfo},
             update::HostUpdate,
-            workspace::{ClassAStamp, headless::HeadlessWorkspace},
+            workspace::{ClassAEdit, headless::HeadlessWorkspace},
         };
 
         const SLOT: Slot<()> = Slot::new("heiko.provider");
@@ -1398,13 +1406,10 @@ end }
         let output =
             choose_plugin_role(&mut workspace, SLOT.name(), &captured, 2);
         assert_eq!(output.is_some(), approved);
-        if let Some(WorkspaceEvent::Ui {
+        if let Some(WorkspaceEvent::Command(HostCommand::Ui {
             event,
-            class_a:
-                Some(ClassAStamp {
-                    delta: Some(delta), ..
-                }),
-        }) = output
+            class_a: Some(ClassAEdit { delta, .. }),
+        })) = output
         {
             assert_eq!(event.plugin, PICKS);
             assert_eq!(event.key, SLOT.name());

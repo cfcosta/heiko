@@ -26,7 +26,7 @@ use heiko_ui_plugin::{
 use serde_json::json;
 
 use super::{
-    actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path},
+    actions::reveal_path,
     commands::{command_of, input_ids},
     state::MAX_LOGS,
     *,
@@ -72,7 +72,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let buttons = |node: &Node| -> Vec<(String, Value)> {
         use heiko_ui_client::plan::Node as PlanNode;
         use heiko_ui_plugin::tree::Act as TreeAct;
-        let Some((root, bindings, _)) = node.plan_parts() else {
+        let Some((root, bindings)) = node.plan_parts() else {
             return Vec::new();
         };
         let mut found = Vec::new();
@@ -338,7 +338,7 @@ fn a_runs_places_hold_what_its_plugins_drew() {
     let Some(banner_node) = drawn(&state, "banner") else {
         panic!("missing banner");
     };
-    let Some((_, bindings, _)) = banner_node.plan_parts() else {
+    let Some((_, bindings)) = banner_node.plan_parts() else {
         panic!("not a plan: {banner_node:?}");
     };
     let actions: Vec<&str> = bindings
@@ -355,7 +355,7 @@ fn a_runs_places_hold_what_its_plugins_drew() {
 
     state.plugins.get_mut("b").unwrap().off = Some("failed".into());
     let single = drawn(&state, "banner").expect("single banner");
-    let (_, single_bindings, _) = single.plan_parts().expect("plan");
+    let (_, single_bindings) = single.plan_parts().expect("plan");
     assert_eq!(single_bindings.len(), 1);
 }
 
@@ -431,14 +431,12 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),
@@ -553,7 +551,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
                     ..crate::AppView::default()
                 })
             }),
-            origin: PluginOrigin::User,
+            origin: PluginOrigin::User {},
         },
         tests: Vec::new(),
     };
@@ -658,14 +656,12 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),
@@ -833,14 +829,12 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),
@@ -1127,7 +1121,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
     };
     let to = |piece: Value| {
         let embedded = embed(&piece, "rules-plugin");
-        let (_, bindings, _) = embedded.plan_parts().expect("plan");
+        let (_, bindings) = embedded.plan_parts().expect("plan");
         bindings
             .values()
             .find_map(|act| match act {
@@ -1149,7 +1143,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
         "rules-plugin",
         OwnerId::Personal.into(),
     );
-    let (_, bindings, _) = bound.plan_parts().unwrap();
+    let (_, bindings) = bound.plan_parts().unwrap();
     assert!(
         matches!(bindings.values().next(),Some(heiko_ui_plugin::tree::Act::Navigate(link))
         if *link == page_link("rules-plugin","rules",OwnerId::Personal.into()))
@@ -1238,7 +1232,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     ] });
     let opens = |node: &Node| -> Vec<heiko_ui_plugin::Link> {
         node.plan_parts()
-            .map(|(_, bindings, _)| {
+            .map(|(_, bindings)| {
                 bindings
                     .values()
                     .filter_map(|act| match act {
@@ -1337,13 +1331,19 @@ fn an_embedded_tree_is_the_plugin_s() {
         { "piece": "input", "id": "more", "placeholder": "More" },
     ] });
     let embedded = embed(&piece, "p");
-    let (_, bindings, inputs) = embedded.plan_parts().expect("plan");
+    let (root, bindings) = embedded.plan_parts().expect("plan");
     assert!(bindings.values().any(|act| matches!(
         act,
         heiko_ui_plugin::tree::Act::Plugin { action, .. }
             if action == "luau/p/add"
     )));
-    assert!(inputs.contains_key("p/more"));
+    use heiko_ui_client::plan::{Editor, Node as PlanNode};
+    let PlanNode::Stack { children, .. } = root else {
+        panic!("a stack")
+    };
+    assert!(
+        matches!(&children[1],PlanNode::Input{field,editor:Editor::Line,..} if field=="p/more")
+    );
 }
 
 /// What an action left folds into the run as its records do: the
@@ -1510,7 +1510,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
         ..Declaration::default()
     };
     decl.uses.network = vec!["api.example.com".into()];
-    decl.uses.secrets = vec!["token".into()];
+    decl.uses.secrets = vec!["token".parse().unwrap()];
     decl.uses.chats = true;
     decl.uses.store = true;
     decl.uses.files = vec!["workspace".into()];
@@ -1530,56 +1530,6 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
             "describe() omitted `{expected}`: {listed}"
         );
     }
-}
-
-/// Pin (ADR 0066): built-in fork/revert and enable/disable controls
-/// render appropriately and dispatch the typed host actions.
-#[test]
-fn built_in_override_and_disable_ui_actions() {
-    use std::{cell::RefCell, rc::Rc};
-
-    use heiko_ui_plugin::Request;
-
-    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let sink = asked.clone();
-    let handle = Handle::new(
-        NAME,
-        Rc::new(move |_, request| sink.borrow_mut().push(request)),
-    );
-    page_action(
-        &handle,
-        SET_ENABLED,
-        &json!({ "plugin": "heiko-titles", "enabled": false }),
-    );
-    page_action(&handle, FORK_BUILT_IN, &json!({ "plugin": "heiko-titles" }));
-    page_action(
-        &handle,
-        REVERT_BUILT_IN,
-        &json!({ "plugin": "heiko-titles" }),
-    );
-    let acts: Vec<Act> = asked
-        .borrow()
-        .iter()
-        .filter_map(|req| match req {
-            Request::Act(val) => serde_json::from_value(val.clone()).ok(),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        acts,
-        [
-            Act::SetEnabled {
-                plugin: "heiko-titles".into(),
-                enabled: false,
-            },
-            Act::ForkBuiltIn {
-                plugin: "heiko-titles".into(),
-            },
-            Act::RevertBuiltIn {
-                plugin: "heiko-titles".into(),
-            },
-        ]
-    );
 }
 
 /// Project time labels, outstanding questions and session status.
@@ -1856,4 +1806,34 @@ fn a_run_action_cannot_supply_a_session_identity_or_model() {
         forged[key] = value;
         assert!(serde_json::from_value::<Act>(forged).is_err(), "{key}");
     }
+}
+
+#[test]
+fn approval_requires_a_complete_decision_before_contacting_the_host() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use heiko_ui_plugin::Request;
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let sink = sent.clone();
+    heiko_ui_plugin::testing::with_view(
+        &LuauPluginsUi,
+        Overview::default(),
+        Handle::new(NAME, Rc::new(move |_, req| sink.borrow_mut().push(req))),
+        |view| {
+            for args in [
+                json!({"run":"r","call":"c"}),
+                json!({"run":"r","call":"c","allowed":"yes"}),
+                json!({"run":"r","call":"c","allowed":true,"plugin":"other"}),
+                json!({"run":"r","call":"c","allowed":false}),
+            ] {
+                LuauPluginsUi.on_action(ANSWER, &args, view);
+            }
+        },
+    );
+    assert_eq!(
+        *sent.borrow(),
+        [Request::Act(
+            json!({"act":"answer","run":"r","call":"c","allowed":false})
+        )]
+    );
 }

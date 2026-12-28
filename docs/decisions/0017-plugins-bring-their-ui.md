@@ -110,7 +110,7 @@ pub trait UiPlugin: 'static {
   become `Repo.plugins[name]`.
 - **`act`** carries out what the plugin's pages ask for: add a rule,
   pause a goal, remove a constitution that cannot be read. The
-  interface sends `WorkspaceEvent::Plugin { plugin, action }`, which
+  interface sends `HostCommand::PluginAct { plugin, action, .. }`, which
   replaces the per-plugin events. `HostCx` is the only part of the
   host a plugin can reach: the store (its records, across runs too),
   the run's directories, the metered decider and the key. A failed action

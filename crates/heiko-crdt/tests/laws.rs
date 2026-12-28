@@ -401,8 +401,9 @@ fn gen_lww_map_history(
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
                 let before = maps[i].inner.clone();
-                let stamp = clocks[i]
-                    .tick(tc.draw(gs::integers::<u64>().max_value(1_000)));
+                let stamp = clocks[i].tick(WallNanos::from_nanos(
+                    tc.draw(gs::integers::<u64>().max_value(1_000)),
+                ));
                 let val = tc
                     .draw(gs::integers::<i32>().min_value(-100).max_value(100));
                 let delta = maps[i].set(key, val, rs[i], stamp);
@@ -445,8 +446,9 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
         match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
                 let dot = states[i].context.next_dot(rs[i]);
-                let stamp = clocks[i]
-                    .tick(tc.draw(gs::integers::<u64>().max_value(1_000)));
+                let stamp = clocks[i].tick(WallNanos::from_nanos(
+                    tc.draw(gs::integers::<u64>().max_value(1_000)),
+                ));
                 let mut fun = DotFun::default();
                 fun.insert(dot, (stamp, s));
                 states[i]
@@ -521,17 +523,18 @@ fn hlc_clock_stays_strictly_monotonic_under_clock_jumps(tc: TestCase) {
         let wall = tc.draw(gs::integers::<u64>().max_value(10_000));
         if tc.draw(gs::booleans()) {
             let before = c0.last();
-            let next = c0.tick(wall);
+            let next = c0.tick(WallNanos::from_nanos(wall));
             assert!(next > before, "tick must strictly advance");
-            assert!(next.millis >= wall);
+            assert!(next.wall.as_nanos() >= wall);
         } else {
-            let remote =
-                c1.tick(tc.draw(gs::integers::<u64>().max_value(10_000)));
+            let remote = c1.tick(WallNanos::from_nanos(
+                tc.draw(gs::integers::<u64>().max_value(10_000)),
+            ));
             let before = c0.last();
-            let next = c0.receive(remote, wall);
+            let next = c0.receive(remote, WallNanos::from_nanos(wall));
             assert!(next > before, "receive must exceed local");
             assert!(next > remote, "receive must exceed remote");
-            assert!(next.millis >= wall);
+            assert!(next.wall.as_nanos() >= wall);
         }
     }
 }
@@ -632,10 +635,14 @@ fn later_hlc_edit_wins_over_offline_edit(tc: TestCase) {
         "draft".into(),
         "early-phone".into(),
         phone_id,
-        pc.tick(t_early),
+        pc.tick(WallNanos::from_nanos(t_early)),
     );
-    let d_host =
-        host.set("draft".into(), "late-host".into(), host_id, hc.tick(t_late));
+    let d_host = host.set(
+        "draft".into(),
+        "late-host".into(),
+        host_id,
+        hc.tick(WallNanos::from_nanos(t_late)),
+    );
 
     host.join_delta(d_phone);
     phone.join_delta(d_host);
@@ -1030,34 +1037,33 @@ fn draft_slot_formal_laws(tc: TestCase) {
 
     // Seed an optional shared initial draft so we test BOTH concurrent
     // same-epoch collaborative edits AND concurrent fresh creations / clears.
-    let mut slots: [DraftSlot; 3] =
-        if tc.draw(gs::booleans()) {
-            let t0 = clocks[0].tick(
-                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
-            );
-            let shared = DraftSlot::new_active(&word(&tc), rs[0], t0);
-            clocks[1].receive(t0, t0.millis);
-            clocks[2].receive(t0, t0.millis);
-            [shared.clone(), shared.clone(), shared]
-        } else {
-            let s0 = DraftSlot::cleared(clocks[0].tick(
-                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
-            ));
-            let s1 = DraftSlot::cleared(clocks[1].tick(
-                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
-            ));
-            let s2 = DraftSlot::cleared(clocks[2].tick(
-                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
-            ));
-            [s0, s1, s2]
-        };
+    let mut slots: [DraftSlot; 3] = if tc.draw(gs::booleans()) {
+        let t0 = clocks[0].tick(WallNanos::from_nanos(
+            tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+        ));
+        let shared = DraftSlot::new_active(&word(&tc), rs[0], t0);
+        clocks[1].receive(t0, t0.wall);
+        clocks[2].receive(t0, t0.wall);
+        [shared.clone(), shared.clone(), shared]
+    } else {
+        let s0 = DraftSlot::cleared(clocks[0].tick(WallNanos::from_nanos(
+            tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+        )));
+        let s1 = DraftSlot::cleared(clocks[1].tick(WallNanos::from_nanos(
+            tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+        )));
+        let s2 = DraftSlot::cleared(clocks[2].tick(WallNanos::from_nanos(
+            tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+        )));
+        [s0, s1, s2]
+    };
 
     let mut deltas = Vec::new();
     let steps = tc.draw(gs::integers::<usize>().max_value(18));
     for _ in 0..steps {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
         let wall = tc.draw(gs::integers::<u64>().min_value(1).max_value(100));
-        let stamp = clocks[i].tick(wall);
+        let stamp = clocks[i].tick(WallNanos::from_nanos(wall));
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
                 let before = slots[i].clone();
@@ -1084,7 +1090,7 @@ fn draft_slot_formal_laws(tc: TestCase) {
                     let other = slots[j].clone();
                     slots[i].join(other);
                     if let Some(max_hlc) = slots[i].max_hlc() {
-                        clocks[i].receive(max_hlc, wall);
+                        clocks[i].receive(max_hlc, WallNanos::from_nanos(wall));
                     }
                 }
             }
@@ -1324,14 +1330,14 @@ fn retain_keys_does_not_fabricate_causal_deletions_on_round_trip(tc: TestCase) {
     for _ in 0..count {
         let k = tc.draw(gs::integers::<u8>().max_value(7));
         let v = tc.draw(gs::integers::<i32>().min_value(-10).max_value(10));
-        let stamp = clock.tick(100);
+        let stamp = clock.tick(WallNanos::from_nanos(100));
         host.set(k, v, r, stamp);
     }
     let snapshot_before = host.clone();
     let mut stripped = host.clone();
     stripped.retain_keys(|k| k % 2 == 0);
     // Phone edits an even key, then syncs back to host.
-    let stamp = clock.tick(200);
+    let stamp = clock.tick(WallNanos::from_nanos(200));
     stripped.set(0, 999, replicas()[1], stamp);
     host.join(stripped);
     // Every odd key that existed on the host before stripping MUST survive!
@@ -1356,13 +1362,13 @@ fn draft_slot_is_linear_extension_respects_cleared_at() {
     let r1 = replicas()[0];
     let r2 = replicas()[1];
     let mut slot = DraftSlot::default();
-    let t1 = Hlc::new(100, 0, r1);
+    let t1 = Hlc::new(WallNanos::from_nanos(100), 0, r1);
     let d1 = slot.edit_to("hello", r1, t1);
     let _ = d1;
-    let t2 = Hlc::new(200, 0, r1);
+    let t2 = Hlc::new(WallNanos::from_nanos(200), 0, r1);
     let mut peer = slot.clone();
     // Host clears at t3 = 300.
-    let t3 = Hlc::new(300, 0, r1);
+    let t3 = Hlc::new(WallNanos::from_nanos(300), 0, r1);
     slot.clear(r1, t3);
     // Peer (unaware of clear) makes a linear edit at t2 = 200.
     let stale_delta = peer.edit_to("hello!", r2, t2).unwrap();
@@ -1384,11 +1390,12 @@ fn draft_slot_is_linear_extension_respects_cleared_at() {
 fn hlc_clock_saturates_monotonically_at_max_bounds() {
     let r1 = replicas()[0];
     let r2 = replicas()[1];
-    let max_hlc = Hlc::new(u64::MAX, u32::MAX, r1);
+    let max_hlc = Hlc::new(WallNanos::MAX, u32::MAX, r1);
     let mut clock = HlcClock::from_last(max_hlc);
-    let t1 = clock.tick(0);
+    let t1 = clock.tick(WallNanos::ZERO);
     assert!(t1 >= max_hlc);
-    let t2 = clock.receive(Hlc::new(u64::MAX, u32::MAX, r2), 0);
+    let t2 =
+        clock.receive(Hlc::new(WallNanos::MAX, u32::MAX, r2), WallNanos::ZERO);
     assert!(t2 >= t1);
 }
 
@@ -1518,19 +1525,21 @@ fn hlc_clock_matches_kulkarni_fig5_and_enforces_happened_before(tc: TestCase) {
         match tc.draw(gs::integers::<u8>().max_value(4)) {
             0 | 1 => {
                 // Local / send event
-                let prev_pair =
-                    (prod[node].last().millis, prod[node].last().logical);
-                let p = prod[node].tick_wall(pt);
+                let prev_pair = (
+                    prod[node].last().wall.as_nanos(),
+                    prod[node].last().logical,
+                );
+                let p = prod[node].tick(pt);
                 let m = model[node].send_or_local(pt.as_nanos());
-                assert_eq!((p.millis, p.logical), m);
-                assert_eq!(p.wall_nanos().as_nanos(), m.0);
+                assert_eq!((p.wall.as_nanos(), p.logical), m);
+                assert_eq!(p.wall.as_nanos(), m.0);
                 // Causal edge: previous local event -> this event.
                 assert!(
-                    (p.millis, p.logical) > prev_pair,
+                    (p.wall.as_nanos(), p.logical) > prev_pair,
                     "happened-before violated on local tick: {prev_pair:?} -> {:?}",
-                    (p.millis, p.logical)
+                    (p.wall.as_nanos(), p.logical)
                 );
-                assert!(p.millis >= pt.as_nanos());
+                assert!(p.wall.as_nanos() >= pt.as_nanos());
                 sent.push((p, m));
             }
             2 | 3 if !sent.is_empty() => {
@@ -1538,33 +1547,40 @@ fn hlc_clock_matches_kulkarni_fig5_and_enforces_happened_before(tc: TestCase) {
                 let idx =
                     tc.draw(gs::integers::<usize>().max_value(sent.len() - 1));
                 let (remote_hlc, remote_pair) = sent[idx];
-                let prev_pair =
-                    (prod[node].last().millis, prod[node].last().logical);
-                let p = prod[node].receive_wall(remote_hlc, pt);
+                let prev_pair = (
+                    prod[node].last().wall.as_nanos(),
+                    prod[node].last().logical,
+                );
+                let p = prod[node].receive(remote_hlc, pt);
                 let m = model[node].receive(remote_pair, pt.as_nanos());
-                assert_eq!((p.millis, p.logical), m);
+                assert_eq!((p.wall.as_nanos(), p.logical), m);
                 // Happened-before on BOTH causal edges:
                 // 1) local previous -> receive
                 // 2) remote send -> receive
                 assert!(
-                    (p.millis, p.logical) > prev_pair,
+                    (p.wall.as_nanos(), p.logical) > prev_pair,
                     "happened-before violated on local->recv edge"
                 );
                 assert!(
-                    (p.millis, p.logical) > remote_pair,
+                    (p.wall.as_nanos(), p.logical) > remote_pair,
                     "happened-before violated on send->recv edge"
                 );
-                assert!(p.millis >= pt.as_nanos());
+                assert!(p.wall.as_nanos() >= pt.as_nanos());
                 sent.push((p, m));
             }
             _ => {
                 // Persist, reload via CBOR, and rotate replica id (`with_fresh_replica`).
-                let before =
-                    (prod[node].last().millis, prod[node].last().logical);
+                let before = (
+                    prod[node].last().wall.as_nanos(),
+                    prod[node].last().logical,
+                );
                 let reloaded: HlcClock = cbor_roundtrip(&prod[node]);
                 prod[node] = reloaded.with_fresh_replica();
                 assert_eq!(
-                    (prod[node].last().millis, prod[node].last().logical),
+                    (
+                        prod[node].last().wall.as_nanos(),
+                        prod[node].last().logical
+                    ),
                     before
                 );
             }
@@ -1581,38 +1597,43 @@ fn hlc_fig5_overflow_carry_saturation_and_concurrent_tie_break() {
     let [r0, r1, _] = replicas();
 
     // 1. Logical overflow at u32::MAX carries cleanly into physical + 1.
-    let near_overflow =
-        Hlc::from_wall(WallNanos::from_nanos(500), u32::MAX, r0);
+    let near_overflow = Hlc::new(WallNanos::from_nanos(500), u32::MAX, r0);
     let mut clock = HlcClock::from_last(near_overflow);
-    let carried = clock.tick_wall(WallNanos::from_nanos(500));
-    assert_eq!((carried.millis, carried.logical), (501, 0));
-    assert!((carried.millis, carried.logical) > (500, u32::MAX));
+    let carried = clock.tick(WallNanos::from_nanos(500));
+    assert_eq!((carried.wall.as_nanos(), carried.logical), (501, 0));
+    assert!((carried.wall.as_nanos(), carried.logical) > (500, u32::MAX));
 
     let mut recv_clock = HlcClock::new(r1);
     let recv_carried =
-        recv_clock.receive_wall(near_overflow, WallNanos::from_nanos(100));
-    assert_eq!((recv_carried.millis, recv_carried.logical), (501, 0));
-    assert!((recv_carried.millis, recv_carried.logical) > (500, u32::MAX));
+        recv_clock.receive(near_overflow, WallNanos::from_nanos(100));
+    assert_eq!(
+        (recv_carried.wall.as_nanos(), recv_carried.logical),
+        (501, 0)
+    );
+    assert!(
+        (recv_carried.wall.as_nanos(), recv_carried.logical) > (500, u32::MAX)
+    );
 
     // 2. Documented saturation at `(u64::MAX, u32::MAX)` never wraps backwards.
-    let at_max = Hlc::from_wall(WallNanos::MAX, u32::MAX, r0);
+    let at_max = Hlc::new(WallNanos::MAX, u32::MAX, r0);
     let mut sat = HlcClock::from_last(at_max);
-    let s1 = sat.tick_wall(WallNanos::ZERO);
-    assert_eq!((s1.millis, s1.logical), (u64::MAX, u32::MAX));
-    let s2 = sat.receive_wall(
-        Hlc::from_wall(WallNanos::MAX, u32::MAX, r1),
-        WallNanos::ZERO,
-    );
-    assert_eq!((s2.millis, s2.logical), (u64::MAX, u32::MAX));
+    let s1 = sat.tick(WallNanos::ZERO);
+    assert_eq!((s1.wall.as_nanos(), s1.logical), (u64::MAX, u32::MAX));
+    let s2 =
+        sat.receive(Hlc::new(WallNanos::MAX, u32::MAX, r1), WallNanos::ZERO);
+    assert_eq!((s2.wall.as_nanos(), s2.logical), (u64::MAX, u32::MAX));
 
     // 3. Concurrent writes at the same physical instant have equal `(l, c)`
     //    (unordered by happened-before), while product tie-breaking orders them
     //    deterministically by `ReplicaId`.
     let mut c0 = HlcClock::new(r0);
     let mut c1 = HlcClock::new(r1);
-    let t0 = c0.tick_wall(WallNanos::from_nanos(1_000_000_000));
-    let t1 = c1.tick_wall(WallNanos::from_nanos(1_000_000_000));
-    assert_eq!((t0.millis, t0.logical), (t1.millis, t1.logical));
+    let t0 = c0.tick(WallNanos::from_nanos(1_000_000_000));
+    let t1 = c1.tick(WallNanos::from_nanos(1_000_000_000));
+    assert_eq!(
+        (t0.wall.as_nanos(), t0.logical),
+        (t1.wall.as_nanos(), t1.logical)
+    );
     assert!(r0 < r1);
     assert!(
         t0 < t1,
@@ -1634,7 +1655,12 @@ fn hlc_fig5_overflow_carry_saturation_and_concurrent_tie_break() {
 fn removal_depends_on_peer_liveness_even_with_identical_contexts() {
     let r = replicas()[0];
     let mut live_peer = CausalLwwMap::<String, bool>::new();
-    live_peer.set("item".into(), true, r, HlcClock::new(r).tick(1));
+    live_peer.set(
+        "item".into(),
+        true,
+        r,
+        HlcClock::new(r).tick(WallNanos::from_nanos(1)),
+    );
 
     let mut removed_sender = live_peer.clone();
     removed_sender.remove(&"item".to_owned());
@@ -1707,9 +1733,24 @@ fn bounded_universe_minimum_delta_is_exact_least_for_dot_stores() {
     // Two dots collide on key "k0" (concurrent values),
     //    third dot belongs to key "k1". Each dot has a fixed immutable payload.
     let entries = [
-        ("k0", universe[0], Hlc::new(10, 0, r0), 100i32),
-        ("k0", universe[1], Hlc::new(20, 0, r0), 200i32),
-        ("k1", universe[2], Hlc::new(15, 0, r1), 300i32),
+        (
+            "k0",
+            universe[0],
+            Hlc::new(WallNanos::from_nanos(10), 0, r0),
+            100i32,
+        ),
+        (
+            "k0",
+            universe[1],
+            Hlc::new(WallNanos::from_nanos(20), 0, r0),
+            200i32,
+        ),
+        (
+            "k1",
+            universe[2],
+            Hlc::new(WallNanos::from_nanos(15), 0, r1),
+            300i32,
+        ),
     ];
     let mut map_states = Vec::with_capacity(27);
     for mask in 0u8..27 {
@@ -1763,7 +1804,7 @@ fn minimum_delta_handles_sparse_contexts_and_concurrent_values(tc: TestCase) {
         if seen.insert(dot) {
             let key = ["k0", "k1", "k2"]
                 [tc.draw(gs::integers::<usize>().max_value(2))];
-            let stamp = Hlc::new(c, 0, r);
+            let stamp = Hlc::new(WallNanos::from_nanos(c), 0, r);
             let val =
                 tc.draw(gs::integers::<i32>().min_value(-50).max_value(50));
             universe.push((key, dot, stamp, val));
@@ -2003,7 +2044,7 @@ fn causal_lww_map_matches_independent_observed_remove_oracle(tc: TestCase) {
             .unwrap_or_default();
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
-                let stamp = clocks[i].tick_wall(WallNanos::from_nanos(
+                let stamp = clocks[i].tick(WallNanos::from_nanos(
                     tc.draw(gs::integers::<u64>().max_value(500)),
                 ));
                 let val = tc
@@ -2060,8 +2101,8 @@ fn causal_lww_map_hlc_and_dot_tie_breaking_is_deterministic() {
     let mut b = CausalLwwMap::<String, &'static str>::new();
 
     // Case 1: equal physical/logical HLC on distinct replicas -> larger ReplicaId wins.
-    let h0 = Hlc::new(100, 0, r0);
-    let h1 = Hlc::new(100, 0, r1);
+    let h0 = Hlc::new(WallNanos::from_nanos(100), 0, r0);
+    let h1 = Hlc::new(WallNanos::from_nanos(100), 0, r1);
     let da = a.set("k".into(), "from-r0", r0, h0);
     let db = b.set("k".into(), "from-r1", r1, h1);
     a.join_delta(db);
@@ -2073,7 +2114,7 @@ fn causal_lww_map_hlc_and_dot_tie_breaking_is_deterministic() {
 
     // Case 2: identical Hlc (e.g., at saturation `(u64::MAX, u32::MAX, r0)`) on
     // two distinct dots -> `DotFun` breaks ties deterministically by highest `Dot`.
-    let sat = Hlc::new(u64::MAX, u32::MAX, r0);
+    let sat = Hlc::new(WallNanos::MAX, u32::MAX, r0);
     let mut m1 = CausalLwwMap::<String, &'static str>::new();
     let mut m2 = CausalLwwMap::<String, &'static str>::new();
     let d1 = Dot::new(r0, 1);
@@ -2106,10 +2147,10 @@ fn observed_remove_oracle_catches_wrong_remove_and_wrong_key_mutations() {
     let [r0, _, _] = replicas();
     let mut map = CausalLwwMap::<String, i32>::new();
     let mut clock = HlcClock::new(r0);
-    let s1 = clock.tick(10);
+    let s1 = clock.tick(WallNanos::from_nanos(10));
     let d_k1 = map.set("k1".into(), 1, r0, s1);
     let dot_k1 = *d_k1.store.0["k1"].0.keys().next().unwrap();
-    let s2 = clock.tick(20);
+    let s2 = clock.tick(WallNanos::from_nanos(20));
     let d_k2 = map.set("k2".into(), 2, r0, s2);
     let dot_k2 = *d_k2.store.0["k2"].0.keys().next().unwrap();
 
@@ -2167,14 +2208,14 @@ fn restart_with_fresh_replica_preserves_same_dot_payload_immutability() {
     let mut clock = HlcClock::new(r_initial);
 
     // Save snapshot at counter 1.
-    let s1 = clock.tick(100);
+    let s1 = clock.tick(WallNanos::from_nanos(100));
     host.set("k".into(), "v1".into(), clock.replica(), s1);
     let saved_map = canonical::encode(&host).unwrap();
     let saved_clock = canonical::encode(&clock).unwrap();
 
     // Before crashing, host mints dot (r_initial, 2) with payload "sent-before-crash"
     // and replicates it to a peer, but crashes before saving to disk.
-    let s2 = clock.tick(200);
+    let s2 = clock.tick(WallNanos::from_nanos(200));
     let sent_before_crash =
         host.set("k".into(), "sent-before-crash".into(), clock.replica(), s2);
     let mut peer = CausalLwwMap::<String, String>::new();
@@ -2188,7 +2229,7 @@ fn restart_with_fresh_replica_preserves_same_dot_payload_immutability() {
         .with_fresh_replica();
     assert_ne!(restarted_clock.replica(), r_initial);
 
-    let s3 = restarted_clock.tick(300);
+    let s3 = restarted_clock.tick(WallNanos::from_nanos(300));
     let after_restart = restarted.set(
         "k".into(),
         "written-after-restart".into(),

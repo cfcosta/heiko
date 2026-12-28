@@ -190,11 +190,14 @@ return { a.ok, a.value, b.ok, b.value.n, c.ok, c.value == json.null }
             traces.iter().filter(|r| r["phase"] == "finished").count(),
             3
         );
+        assert!(!events.seen.lock().unwrap().iter().any(|event|matches!(event,
+           RunEvent::PluginReport {plugin,body,..} if plugin.as_ref()==PLUGIN && body["kind"]=="inference"
+        )), "a private inference was published to the live run");
         for (body, _, _) in &calls {
             let id = body["trace_id"].as_str().expect("opaque trace ID");
             assert!(traces.iter().any(|r| r["phase"] == "finished"
                 && r["trace_id"] == id
-                && r["complete"] == true));
+                && r["result"].get("Ok").is_some()));
             assert!(body.get("task").is_none());
             assert!(body.get("raw_output").is_none());
         }
@@ -360,8 +363,8 @@ return { failures, good.ok, good.value }
                     && r["trace_id"] == calls[0].0["trace_id"]
             })
             .unwrap();
-        assert_eq!(first["raw_output"], "\"wrong\"");
-        assert_eq!(first["selected"], Value::Null);
+        assert_eq!(first["raw_output"]["full"], "\"wrong\"");
+        assert_eq!(first["result"]["Err"], calls[0].0["error"]);
         assert!(!calls[0].0.to_string().contains("wrong"));
         let rows = events
             .seen
@@ -459,7 +462,10 @@ fn attempts_and_failed_usage_are_shared_across_scripts() {
             })
             .unwrap();
         assert_eq!(retry["attempts"].as_array().unwrap().len(), 2);
-        assert_eq!(retry["total_usage"], calls[0].0["usage"]);
+        let attempts: heiko_codemode::inference_trace::Attempts =
+            serde_json::from_value(retry["attempts"].clone()).unwrap();
+        assert!(attempts.complete());
+        assert_eq!(json!(attempts.usage()), calls[0].0["usage"]);
         assert_eq!(calls[1].0["usage"]["input"], 0);
         assert!(calls[1].1);
         assert_eq!(
@@ -577,7 +583,7 @@ return { a.ok, b.ok }
             .map(|(body, _, _)| {
                 let error = body["error"].as_str().unwrap();
                 if error.ends_with(
-                    "has incomplete attempt usage; start a new session",
+                    "has incomplete attempt usage, start a new session",
                 ) {
                     "incomplete attempt usage".to_owned()
                 } else {
@@ -727,10 +733,14 @@ return { first.ok, second.ok }
                     && record["trace_id"] == calls[0].0["trace_id"]
             })
             .unwrap();
-        assert_eq!(failed["complete"], false);
+        assert!(
+            failed["result"]["Err"]
+                .as_str()
+                .unwrap()
+                .contains("incomplete")
+        );
         assert_eq!(failed["attempts"][0]["outcome"], "open_failed");
-        assert_eq!(failed["attempts"][0]["usage_provenance"], "unknown");
-        assert_eq!(failed["attempts"][0]["reported_usage"]["totalTokens"], 0);
+        assert!(failed["attempts"][0].get("reported_usage").is_none());
         let resumed =
             agent.resume(&root.run).run("again", &store).await.unwrap();
         assert!(

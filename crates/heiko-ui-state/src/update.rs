@@ -182,7 +182,7 @@ pub enum HostUpdate {
         pictures: Vec<crate::view::Picture>,
     },
     /// What the host has of a picture an interface asked for
-    /// (`WorkspaceEvent::Picture`): its raw image bytes (encoded as a native
+    /// (`HostCommand::Picture`): its raw image bytes (encoded as a native
     /// CBOR byte string), or why it has none. Phones get it unnumbered, and
     /// not again once back.
     #[n(29)]
@@ -199,7 +199,7 @@ pub enum HostUpdate {
     #[n(52)]
     Launched {
         #[n(0)]
-        request: String,
+        request: crate::RequestId,
         #[n(1)]
         view: Box<RunView>,
     },
@@ -207,7 +207,7 @@ pub enum HostUpdate {
     #[n(31)]
     LaunchFailed {
         #[n(0)]
-        request: String,
+        request: crate::RequestId,
         #[n(1)]
         error: String,
     },
@@ -357,11 +357,10 @@ pub enum HostUpdate {
 
 impl HostUpdate {
     /// Attach correlation only to the message that answers a launch.
-    pub fn started(view: RunView, request: Option<String>) -> Self {
-        let view = Box::new(view);
-        match request {
-            Some(request) => Self::Launched { request, view },
-            None => Self::Run(view),
+    pub fn started(view: RunView, request: crate::RequestId) -> Self {
+        Self::Launched {
+            request,
+            view: Box::new(view),
         }
     }
 
@@ -695,7 +694,7 @@ mod tests {
             16 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
-                HostUpdate::started(view, Some("launch-id".into()))
+                HostUpdate::started(view, crate::RequestId::fresh())
             }
             17 => {
                 let mut catalog = Catalog::default();
@@ -741,10 +740,10 @@ mod tests {
             PluginActionFinished,
         };
 
-        use crate::workspace::PhoneEvent;
+        use crate::workspace::HostCommand;
 
         let request = OperationId::new();
-        let act = PhoneEvent::PluginAct {
+        let act = HostCommand::PluginAct {
             plugin: "tracker".into(),
             action: json!({"edit":1}),
             request: Some(request),
@@ -755,15 +754,22 @@ mod tests {
             request,
             error: None,
         });
-        assert_eq!(decode::<PhoneEvent>(&encode(&act).unwrap()).unwrap(), act);
+        let mut payload = encode(&act).unwrap();
+        assert_eq!(decode::<HostCommand>(&payload).unwrap(), act);
+        // A nil UUID has the correct byte width but cannot identify an operation.
+        let id = encode(&request).unwrap();
+        let start = payload
+            .windows(id.len())
+            .position(|part| part == id)
+            .unwrap();
+        let end = start + id.len();
+        payload[end - 16..end].fill(0);
+        assert!(decode::<HostCommand>(&payload).is_err());
         assert_eq!(
             decode::<HostUpdate>(&encode(&reply).unwrap()).unwrap(),
             reply
         );
         for invalid in ["", "edit#1", "00000000-0000-0000-0000-000000000000"] {
-            let mut event = serde_json::to_value(&act).unwrap();
-            event["PluginAct"]["request"] = json!(invalid);
-            assert!(serde_json::from_value::<PhoneEvent>(event).is_err());
             let mut receipt = serde_json::to_value(&reply).unwrap();
             receipt["PluginActionFinished"]["request"] = json!(invalid);
             assert!(serde_json::from_value::<HostUpdate>(receipt).is_err());

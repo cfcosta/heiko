@@ -40,10 +40,11 @@ pub struct ViewportState {
     pub compact: bool,
 }
 
-/// Host capabilities advertised to Luau UI modules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CapabilitiesState {
-    pub direct_dispatch: bool,
+/// The shell sends one immutable snapshot and its layout to the client.
+#[derive(Serialize)]
+pub struct Window<'a> {
+    pub viewport: ViewportState,
+    pub state: std::borrow::Cow<'a, UiStateSnapshot>,
 }
 
 /// Typed root state snapshot exposed to Luau as `window.state`.
@@ -52,8 +53,6 @@ pub struct UiStateSnapshot {
     pub route: crate::route::Route,
     pub owner: OwnerSummary,
     pub owners: Vec<OwnerSummary>,
-    pub viewport: ViewportState,
-    pub capabilities: CapabilitiesState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_plugins: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

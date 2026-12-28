@@ -7,7 +7,7 @@ use heiko_ui_rune::{
     ShellEvent,
     ShellLayout,
 };
-use heiko_ui_state::workspace::WorkspaceEvent;
+use heiko_ui_state::workspace::{HostCommand, WorkspaceEvent};
 
 use crate::common::{click_label, install_default_root};
 
@@ -162,10 +162,13 @@ fn assert_delivery(
         .take_workspace_events()
         .into_iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::Say {
-                run, text, images, ..
-            } if images.is_empty() => Some((run.0.to_string(), text)),
-            WorkspaceEvent::Ui { .. } => None,
+            WorkspaceEvent::Command(HostCommand::Say {
+                run,
+                text,
+                images,
+                ..
+            }) if images.is_empty() => Some((run.0.to_string(), text)),
+            WorkspaceEvent::Command(HostCommand::Ui { .. }) => None,
             event => panic!("unexpected sample dispatch: {event:?}"),
         })
         .collect::<Vec<_>>();

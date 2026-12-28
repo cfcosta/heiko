@@ -105,13 +105,13 @@ pub struct PhoneListState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InboxListRow {
     pub id: String,
-    pub revision: String,
+    pub item: crate::route::InboxSelection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub title: String,
     pub caption: String,
     pub selected: bool,
-    pub selectable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<&'static str>,
+    pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<String>,
 }
@@ -119,15 +119,10 @@ pub struct InboxListRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InboxListState {
     pub revision: String,
-    pub controls_revision: String,
     pub waiting: usize,
     pub done: usize,
     pub showing_done: bool,
     pub loaded: bool,
-    pub preview: bool,
-    pub has_plugin_rows: bool,
-    pub count: usize,
-    pub start: usize,
     pub rows: Vec<InboxListRow>,
 }
 
@@ -140,12 +135,10 @@ pub struct InboxPreviewAnswer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InboxPreviewState {
-    pub revision: String,
     pub title: String,
     pub caption: String,
-    pub can_open_run: bool,
-    pub has_reply: bool,
-    pub can_send: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub answers: Vec<InboxPreviewAnswer>,
 }
 

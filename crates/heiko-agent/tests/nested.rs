@@ -696,12 +696,14 @@ fn ending_the_caller_ends_its_nested_calls() {
     block_on(async {
         let store = memory_store().await;
         let recorder = Recorder::default();
-        let echo = Echo::new("echo");
+        let echo = Echo::new("echo").mode(ExecutionMode::Sequential);
         let log = echo.log.clone();
         let caller = Caller::default();
         let kept = caller.kept.clone();
+        let slow =
+            json!({"name": "echo", "args": {"text": "slow", "ms": 60000}});
         let agent = Agent::new(script(json!({
-            "calls": [{"name": "echo", "args": {"text": "slow", "ms": 60000}}],
+            "calls": [slow, slow, slow],
             "detach": true
         })))
         .tool(caller)
@@ -713,12 +715,19 @@ fn ending_the_caller_ends_its_nested_calls() {
         assert_eq!(ran.len(), 1);
         assert!(ran[0].cancelled);
         assert!(ran[0].end - ran[0].start < Duration::from_secs(1));
-        let nested = format!("{FIRST}/1");
+        // Only the first call ran. The two queued siblings still get
+        // their replies, in order, before the cancelled task returns.
+        let event =
+            |kind, index| (kind, format!("{FIRST}/{index}"), FIRST.to_owned());
         assert_eq!(
             nested_events(&recorder.events()),
-            vec![
-                ("start", nested.clone(), FIRST.to_owned()),
-                ("end", nested, FIRST.to_owned()),
+            [
+                event("start", 1),
+                event("start", 2),
+                event("start", 3),
+                event("end", 2),
+                event("end", 3),
+                event("end", 1),
             ]
         );
         let ctx = kept.lock().unwrap().clone().unwrap();

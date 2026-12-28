@@ -28,9 +28,9 @@ heiko/
 │   ├── heiko-plugins/       # built-in plugin registry helper
 │   ├── heiko-remote/        # pairing, TLS identity, CBOR v4 wire protocol, durable outbox
 │   ├── heiko-scripted/      # scripted model definitions shared by tests and demo
-│   ├── heiko-store/         # runs, messages, fork transcripts: the types and the
+│   ├── heiko-store/         # runs, messages, context edits: the types and the
 │   │                        # Backend a Store is, with no database driver
-│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations, and the
+│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx and the
 │   │                        # `heiko-sqlite` plugin (`heiko.store`, optional `plugin` feature)
 │   ├── heiko-terminal/      # libghostty-vt terminal parser, plain text, styled snapshots;
 │   │                        # no heiko deps

@@ -396,6 +396,11 @@ impl HostHalf for LuauPluginsHost {
             heiko_ui_plugin::services::names::ISSUE_TRACKER,
             host.tracker(),
         );
+        services.offer(
+            heiko_ui_plugin::services::names::PLUGIN_KEYS,
+            std::sync::Arc::new(host.downgrade())
+                as std::sync::Arc<dyn heiko_ui_plugin::luau::KeyWriter>,
+        );
         let weak = host.downgrade();
         services.offer(
             heiko_ui_plugin::services::names::INFER_PLUGINS,
@@ -599,25 +604,17 @@ impl HostHalf for LuauPluginsHost {
                     return Ok(Some(reply));
                 }
             }
-            Act::Answer {
-                run,
-                call,
-                allowed,
-                reason,
-            } => {
-                // From whichever device answers first; a later answer, or
-                // one for a run that ended, finds nothing to take.
-                let _ = host.allows().answer(
-                    &run,
-                    &call,
-                    crate::chats::Answer { allowed, reason },
-                );
+            Act::Answer(reply) => {
+                host.allows().answer(
+                    &reply.run.0,
+                    &reply.call,
+                    crate::chats::Answer {
+                        allowed: reply.allowed,
+                        reason: String::new(),
+                    },
+                )?;
             }
-            Act::SetSecret {
-                plugin,
-                name,
-                value,
-            } => host.set_secret(&plugin, &name, &value).await?,
+
             Act::Action {
                 plugin,
                 action,

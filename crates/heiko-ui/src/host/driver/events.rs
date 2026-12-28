@@ -1,8 +1,12 @@
 //! Domain-grouped [`WorkspaceEvent`] dispatch for [`super::Host::drive`].
 
-use heiko_crdt::dot::Hlc;
 use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
 use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
+
+enum Launch {
+    Recovered,
+    Started { prompt: String },
+}
 
 enum Import {
     Local(std::path::PathBuf),
@@ -11,14 +15,11 @@ enum Import {
 
 use super::*;
 
-type IncomingClassA = Option<(Hlc, Option<ClassAState>)>;
-
 /// Shared request, commit, and job-spawning context for one incoming
 /// [`WorkspaceEvent`].
 struct EventCtx<'a> {
     host: &'a Arc<Host>,
     out: &'a OutTx,
-    incoming: IncomingClassA,
     commit: Option<Commit>,
 }
 
@@ -26,19 +27,23 @@ impl<'a> EventCtx<'a> {
     fn new(
         host: &'a Arc<Host>,
         out: &'a OutTx,
-        incoming: IncomingClassA,
         commit: Option<Commit>,
     ) -> Self {
-        Self {
-            host,
-            out,
-            incoming,
-            commit,
-        }
+        Self { host, out, commit }
     }
 
-    fn try_claim(&mut self, request: Option<&str>) -> bool {
-        if request.is_none_or(|req| self.host.claim_request(req)) {
+    fn model(
+        &mut self,
+        edit: crdt::ModelEdit,
+        incoming: Option<heiko_ui_state::workspace::ClassAEdit>,
+    ) {
+        let delta = self.host.apply_model_crdt(edit, incoming);
+        self.send(HostUpdate::ClassADelta(Box::new(delta)));
+        self.save_settings(true);
+    }
+
+    fn try_claim(&mut self, request: RequestId) -> bool {
+        if self.host.claim_request(request) {
             true
         } else {
             let _ = self.take_commit();
@@ -46,8 +51,79 @@ impl<'a> EventCtx<'a> {
         }
     }
 
+    fn launch(
+        &mut self,
+        request: RequestId,
+        origin: SessionOrigin,
+        mut prompt: Prompt,
+        model: ModelChoice,
+        issue: Option<String>,
+    ) {
+        if !self
+            .host
+            .launching
+            .begin(request, &origin, self.take_commit())
+        {
+            return;
+        }
+        let (started, failed) = (self.host.clone(), self.host.clone());
+        self.spawn_job(
+            async move |host| {
+                if let Some(record) = host.store.launched(request).await? {
+                    anyhow::ensure!(
+                        record.origin.as_ref() == Some(&origin),
+                        "Launch belongs to a different workspace or checkout"
+                    );
+                    let view =
+                        history::stored_view(&host.store, &record).await?;
+                    return Ok((view, Launch::Recovered));
+                }
+                let issue = issue
+                    .map(IssueId::try_from)
+                    .transpose()
+                    .map_err(anyhow::Error::msg)?;
+                prompt.request = Some(request);
+                let started = Launch::Started {
+                    prompt: prompt.text.clone(),
+                };
+                let view = host
+                    .start_scoped(
+                        prompt,
+                        &model,
+                        &origin.owner,
+                        origin.checkout.as_ref(),
+                        issue,
+                    )
+                    .await?;
+                Ok((view, started))
+            },
+            move |(view, launch), out| {
+                let run = view.id.clone();
+                send_update(out, HostUpdate::started(view, request));
+                for commit in started.launching.finish(request) {
+                    commit.confirm();
+                }
+                if let Launch::Started { prompt } = launch {
+                    flush_unshown(&started, &run, out);
+                    title_in_background(&started, &run, &prompt, out);
+                }
+            },
+            move |error, out| {
+                drop(failed.launching.finish(request));
+                send_update(
+                    out,
+                    HostUpdate::LaunchFailed {
+                        request,
+                        error: error.clone(),
+                    },
+                );
+                send_alert(out, "Could not start the run", error);
+            },
+        );
+    }
+
     fn import(&mut self, request: RequestId, source: Import) {
-        if !self.try_claim(Some(&request.to_string())) {
+        if !self.try_claim(request) {
             return;
         }
         let commit = self.take_commit();
@@ -253,11 +329,46 @@ pub(super) fn handle_workspace_event(
     out: &OutTx,
     commit: Option<Commit>,
 ) {
-    let incoming = event.class_a_stamp();
-    let mut ctx = EventCtx::new(handler, out, incoming, commit);
+    let mut ctx = EventCtx::new(handler, out, commit);
     match event {
-        // Repositories, setup & projects
-        WorkspaceEvent::Repository { scope } => {
+        WorkspaceEvent::Command(command) => handle_command(&mut ctx, command),
+        WorkspaceEvent::AddLocalRepo { request, folder } => {
+            ctx.import(request, Import::Local(folder))
+        }
+        WorkspaceEvent::EditKey { change, request } => {
+            let plugin = change.target().plugin();
+            ctx.spawn_result(
+                async move |host| host.edit_key(change).await,
+                move |result| {
+                    HostUpdate::plugin_action_finished(
+                        plugin.to_owned(),
+                        request,
+                        result.err().map(|_| "Could not save this key. Check its current status and try again.".to_owned()),
+                    )
+                },
+            );
+        }
+        WorkspaceEvent::SyncClassA(remote) => {
+            let (changed, joined) = ctx.host.merge_class_a_crdt(*remote);
+            if changed {
+                ctx.send_crdt_and_save(joined, true);
+            }
+        }
+
+        WorkspaceEvent::Pair(_) => {}
+    }
+    ctx.finish();
+}
+
+fn handle_command(
+    ctx: &mut EventCtx<'_>,
+    command: heiko_ui_state::HostCommand,
+) {
+    use heiko_ui_state::HostCommand;
+
+    match command {
+        // Repositories and setup
+        HostCommand::Repository { scope } => {
             repository_in_background(
                 ctx.host,
                 ctx.out,
@@ -265,8 +376,8 @@ pub(super) fn handle_workspace_event(
                 ctx.take_commit(),
             );
         }
-        WorkspaceEvent::RefreshRepos => list_forge_repos(ctx.host, ctx.out),
-        WorkspaceEvent::RefreshModels => {
+        HostCommand::RefreshRepos => list_forge_repos(ctx.host, ctx.out),
+        HostCommand::RefreshModels => {
             let host = ctx.host.clone();
             let out = ctx.out.clone();
             let counted = ctx.host.job();
@@ -288,17 +399,12 @@ pub(super) fn handle_workspace_event(
                 drop(counted);
             });
         }
-        WorkspaceEvent::AddLocalRepo { request, folder } => {
-            ctx.import(request, Import::Local(folder))
-        }
-        WorkspaceEvent::CloneRepo { name, request } => {
+        HostCommand::CloneRepo { name, request } => {
             ctx.import(request, Import::Forge(name))
         }
 
         // Runs and turns
-        // The run is of the project its repository is in now: `project`
-        // says where the person was, and the list says where it is.
-        WorkspaceEvent::NewRun {
+        HostCommand::NewRun {
             checkout,
             prompt,
             model,
@@ -307,70 +413,52 @@ pub(super) fn handle_workspace_event(
             issue,
             request,
         } => {
-            if !ctx.try_claim(request.as_deref()) {
-                return;
-            }
-            let job_prompt = Prompt::new(&prompt).images(images);
-            start_on_host(
-                ctx.host,
-                &prompt,
-                request.clone(),
-                async move |host| {
-                    let issue = issue
-                        .map(IssueId::try_from)
-                        .transpose()
-                        .map_err(anyhow::Error::msg)?;
-                    host.start_scoped(
-                        job_prompt,
-                        &model,
-                        &project,
-                        checkout.as_ref(),
-                        issue,
-                    )
-                    .await
+            ctx.launch(
+                request,
+                SessionOrigin {
+                    owner: project,
+                    checkout,
                 },
-                launch_failed(ctx.host, request),
-                ctx.out,
-                ctx.take_commit(),
+                Prompt::new(prompt).images(images),
+                model,
+                issue,
             );
         }
-        WorkspaceEvent::CloseRun { run, .. } => {
-            let delta =
-                ctx.host.mark_closed_crdt(&run, true, ctx.incoming.clone());
+        HostCommand::CloseRun { run, class_a } => {
+            let delta = ctx.host.mark_closed_crdt(&run, true, class_a);
             ctx.send_crdt_and_save(delta, false);
         }
-        WorkspaceEvent::Say {
+        HostCommand::Say {
             run,
             text,
             request,
             model,
             images,
-            ..
+            class_a,
         } => {
-            if !ctx.try_claim(Some(&request.to_string())) {
+            if !ctx.try_claim(request) {
                 return;
             }
-            let delta =
-                ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone());
+            let delta = ctx.host.mark_closed_crdt(&run, false, class_a);
             ctx.send_crdt_and_save(delta, false);
             let mut prompt = Prompt::new(text).images(images);
             prompt.request = Some(request);
             submit(ctx.host, run, Say::client(prompt, model), ctx.out);
         }
-        WorkspaceEvent::ResumeCutOff { run } => ctx
+        HostCommand::ResumeCutOff { run } => ctx
             .confirm_job("Could not resume the run", async move |host| {
                 host.resume_cut_off(&run).await
             }),
-        WorkspaceEvent::Cancel { run } => ctx.host.cancel(&run),
-        WorkspaceEvent::PrepareReview { run } => ctx
+        HostCommand::Cancel { run } => ctx.host.cancel(&run),
+        HostCommand::PrepareReview { run } => ctx
             .review_job(run, async move |host, run| {
                 host.prepare_review(&run).await
             }),
-        WorkspaceEvent::Publish { run, request } => ctx
+        HostCommand::Publish { run, request } => ctx
             .review_job(run, async move |host, run| {
                 host.publish(&run, request).await
             }),
-        WorkspaceEvent::MergePullRequest { run, target } => {
+        HostCommand::MergePullRequest { run, target } => {
             ctx.review_job(run, async move |host, run| {
                 host.merge_pull_request(
                     &run,
@@ -382,13 +470,13 @@ pub(super) fn handle_workspace_event(
         }
 
         // Plugins, settings, UI state & Class A CRDT
-        WorkspaceEvent::Query { sql } => {
+        HostCommand::Query { sql } => {
             ctx.spawn_result(
                 async move |host| Ok(host.store.query(&sql, 200).await?),
                 HostUpdate::QueryResult,
             );
         }
-        WorkspaceEvent::Picture { run, picture } => {
+        HostCommand::Picture { run, picture } => {
             let job_picture = picture.clone();
             ctx.spawn_result(
                 async move |host| host.picture(&run, &job_picture).await,
@@ -406,7 +494,7 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::PluginFetch { plugin, key, query } => {
+        HostCommand::PluginFetch { plugin, key, query } => {
             let job_plugin = plugin.clone();
             ctx.spawn_result(
                 async move |host| host.plugin_fetch(&job_plugin, query).await,
@@ -417,20 +505,7 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::EditKey { change, request } => {
-            let plugin = change.target().plugin();
-            ctx.spawn_result(
-                async move |host| host.edit_key(change).await,
-                move |result| {
-                    HostUpdate::plugin_action_finished(
-                        plugin.to_owned(),
-                        request,
-                        result.err().map(|_| "Could not save this key. Check its current status and try again.".to_owned()),
-                    )
-                },
-            );
-        }
-        WorkspaceEvent::PluginAct {
+        HostCommand::PluginAct {
             plugin,
             action,
             request,
@@ -482,7 +557,7 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::PluginSettings { plugin, edit } => {
+        HostCommand::PluginSettings { plugin, edit } => {
             let title = format!("Could not save {plugin}'s settings");
             ctx.confirm_job(title, async move |host| {
                 let saved = host.save_plugin_settings(&plugin, edit).await;
@@ -490,7 +565,7 @@ pub(super) fn handle_workspace_event(
                 saved
             });
         }
-        WorkspaceEvent::SetDefaultModel {
+        HostCommand::SetDefaultModel {
             ref choice,
             catalog_provider: Some(ref provider),
             ..
@@ -503,25 +578,34 @@ pub(super) fn handle_workspace_event(
             // if the provider comes back after this selection was rejected.
             ctx.confirm_now();
         }
-        event @ (WorkspaceEvent::SetDefaultModel { .. }
-        | WorkspaceEvent::HideModel { .. }) => {
-            let delta = ctx.host.apply_model_crdt(&event, ctx.incoming.clone());
-            ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
-            ctx.save_settings(true);
+        HostCommand::SetDefaultModel {
+            agent,
+            choice,
+            class_a,
+            ..
+        } => {
+            ctx.model(crdt::ModelEdit::Default { agent, choice }, class_a);
         }
-        WorkspaceEvent::SetAppModel { choice } => {
+        HostCommand::HideModel {
+            id,
+            hidden,
+            class_a,
+        } => {
+            ctx.model(crdt::ModelEdit::Visibility { id, hidden }, class_a);
+        }
+        HostCommand::SetAppModel { choice } => {
             ctx.host.change_settings_now(|settings| {
                 settings.set_app_model(choice);
             });
             ctx.save_settings(false);
         }
-        WorkspaceEvent::SetPluginModel { plugin, choice } => {
+        HostCommand::SetPluginModel { plugin, choice } => {
             ctx.host.change_settings_now(|settings| {
                 settings.set_plugin_model(&plugin, choice);
             });
             ctx.save_settings(false);
         }
-        WorkspaceEvent::Ui { event, .. } => {
+        HostCommand::Ui { event, class_a } => {
             if heiko_ui_state::update::computer_only(&event.plugin) {
                 ctx.host.apply_ui(&event);
                 ctx.spawn_bg_save(
@@ -531,19 +615,9 @@ pub(super) fn handle_workspace_event(
                 );
                 ctx.send(HostUpdate::Ui(event));
             } else {
-                let delta =
-                    ctx.host.apply_ui_crdt(&event, ctx.incoming.clone());
+                let delta = ctx.host.apply_ui_crdt(&event, class_a);
                 ctx.send_crdt_and_save(delta, true);
             }
         }
-        WorkspaceEvent::SyncClassA(remote) => {
-            let (changed, joined) = ctx.host.merge_class_a_crdt(*remote);
-            if changed {
-                ctx.send_crdt_and_save(joined, true);
-            }
-        }
-
-        WorkspaceEvent::Pair(_) => {}
     }
-    ctx.finish();
 }

@@ -14,19 +14,16 @@ use image::{DynamicImage, ImageFormat};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// `structured` is a result `tool`'s declared output schema accepts as
-/// it is: valid, and with nothing for the lenient coercion to change
-/// (`AgentTool::output_schema`).
+/// A structured result satisfies the advertised output schema as emitted.
 pub fn assert_matches_output_schema(tool: &dyn AgentTool, structured: &Value) {
     let schema = ArgumentSchema::new(
         tool.output_schema()
             .expect("the tool declares an output schema"),
     )
     .expect("the output schema compiles");
-    let accepted = schema
-        .validate(structured)
+    schema
+        .check_value(structured)
         .unwrap_or_else(|error| panic!("{error}: {structured}"));
-    assert_eq!(&accepted, structured, "the schema had to coerce it");
 }
 
 /// The text of the first content block in `output`.

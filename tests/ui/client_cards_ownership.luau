@@ -1,8 +1,3 @@
--- Milestone gate (#411): Live contribution adapter audit by provider and owner.
--- Exercises one contribution per category (migrated Luau-owned cards, provider
--- data transformation, external legacy compat package, service-only store
--- declaration), two contributions at one point, and registry-free phone rendering.
--- Portable across both native and packaged roots (--screen-root-matrix native,packaged).
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -10,24 +5,16 @@ local fixtures = require("fixtures")
 
 local empty = json.decode("[]")
 
-local function assert_no_legacy_body_when_luau(app)
-	local root = app:root()
-	if root.kind == "luau" then
-		t.equal(root.owner.package, "heiko-default-root", "packaged root owns audited surfaces")
-		t.equal(root.body_adapter, false, "audited surface must not use legacy-root-body")
-	end
-end
-
 local function publish_audit_catalog(app)
 	app:host_update(fixtures.catalog({
 		plugins = {
-			-- Migrated Luau-owned providers (Tools, VCS, Codemode, MCP)
+
 			{ name = "heiko-tools", description = "Tools", ui = true },
 			{ name = "heiko-vcs", description = "VCS", ui = true },
 			{ name = "heiko-codemode", description = "Codemode", ui = true },
 			{ name = "heiko-mcp", description = "MCP", ui = true },
-			-- External legacy compatibility package
-			{ name = "external-legacy-audit-pkg", description = "External legacy plugin", ui = true },
+
+			{ name = "external-audit-pkg", description = "External plugin", ui = true },
 			-- Service-only store declaration (zero visual callbacks)
 			{ name = "heiko-sqlite", description = "SQLite store", ui = false },
 		},
@@ -125,7 +112,8 @@ local function seed_audit_run(app, run_id)
 	})
 
 	-- 2. Migrated VCS card contribution.
-	local diff_text = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,2 @@\n keep\n+audit-vcs\n"
+	local diff_text =
+		"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,2 @@\n keep\n+audit-vcs\n"
 	app:run_event({
 		ToolStart = {
 			run = run_id,
@@ -195,26 +183,24 @@ t.screen("client_cards_ownership_audits_categories_multi_callback_and_registry_f
 		app:reset()
 		app[mode](app)
 
-		-- 1. Plugins directory shows service-only store declaration alongside
-		-- external legacy package and migrated providers without legacy-root-body.
 		app:open("plugins")
 		publish_audit_catalog(app)
 		app:take_events()
 		app:assert_route("Plugins")
-		assert_no_legacy_body_when_luau(app)
+		app:root()
 		app:assert_layout_clean()
 
-		-- 2. Run view renders migrated Tools, VCS, and Codemode cards cleanly
+		-- The run renders Tools, VCS, and Codemode cards cleanly
 		-- on both desktop and registry-free phone without deduplicating two
 		-- contributions at the same card point.
 		app:open("inbox")
 		publish_audit_catalog(app)
 		app:take_events()
-		assert_no_legacy_body_when_luau(app)
+		app:root()
 		seed_audit_run(app, "run-audit-" .. mode)
 		t.equal(ui.has_text_substr(app, "Malformed codemode call details"), false, "empty calls are a valid array")
 		t.equal(ui.has_text_substr(app, "codemode"), true, "the script has its own card")
-		assert_no_legacy_body_when_luau(app)
+		app:root()
 		app:assert_layout_clean()
 	end
 end)

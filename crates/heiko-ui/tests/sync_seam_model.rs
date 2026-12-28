@@ -72,7 +72,8 @@ use heiko_ui_state::{
     update::HostUpdate,
     view::RunView,
     workspace::{
-        ClassAStamp,
+        ClassAEdit,
+        HostCommand,
         Synced,
         WorkspaceEvent,
         headless::HeadlessWorkspace,
@@ -697,27 +698,20 @@ impl SyncSeamHarness {
                 let step = self.mirror.handle_phone_up(
                     &device.id,
                     phone_up,
-                    None,
                     &mut target,
                 );
                 for feed in step.feeds {
                     self.dispatch_mirror_feed(feed);
                 }
-                if step.events.is_empty() {
-                    // Pure read-only/view request (no host driver durability needed).
-                    if let Some(dot) = dot {
-                        self.commit_dot_now(dot, true, true);
+                match (dot, step.event) {
+                    (Some(dot), Some(event)) => self
+                        .pending_host_ups
+                        .push_back(PendingHostUp { dot, event }),
+                    (Some(dot), None) => self.commit_dot_now(dot, true, true),
+                    (None, Some(event)) => {
+                        self.apply_host_workspace_event(&event)
                     }
-                } else {
-                    for (ws_ev, _) in step.events {
-                        if let Some(dot) = dot {
-                            self.pending_host_ups
-                                .push_back(PendingHostUp { dot, event: ws_ev });
-                        } else {
-                            // Ephemeral SyncClassA/event: apply immediately.
-                            self.apply_host_workspace_event(&ws_ev);
-                        }
-                    }
+                    (None, None) => {}
                 }
             }
             ServerEvent::Left { device } => {
@@ -747,15 +741,12 @@ impl SyncSeamHarness {
             self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
             return;
         }
-        if let WorkspaceEvent::CloseRun {
+        if let WorkspaceEvent::Command(HostCommand::CloseRun {
             class_a: Some(stamp),
             ..
-        } = event
+        }) = event
         {
-            let delta = stamp
-                .delta
-                .clone()
-                .expect("phone close carries its mutation");
+            let delta = stamp.delta.clone();
             self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
         }
     }
@@ -783,7 +774,7 @@ impl SyncSeamHarness {
         let replica = self.phone_machine.outbox().replica();
         let now = self.tick_hlc();
         let stamp = Hlc {
-            millis: now,
+            wall: heiko_crdt::WallNanos::from_nanos(now),
             logical: 0,
             replica,
         };
@@ -796,10 +787,10 @@ impl SyncSeamHarness {
             .phone_ws
             .apply(&HostUpdate::ClassADelta(Box::new(delta.clone())), now);
         let step = self.phone_machine.handle(MachineEvent::Workspace(
-            WorkspaceEvent::CloseRun {
+            WorkspaceEvent::Command(HostCommand::CloseRun {
                 run: run.clone(),
-                class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-            },
+                class_a: Some(ClassAEdit::new(stamp, delta)),
+            }),
         ));
         if let Some(assigned_id) = self
             .phone_machine
@@ -1640,7 +1631,7 @@ fn sync_class_a_converges_both_directions_even_when_host_is_ahead() {
         true,
         host_replica,
         Hlc {
-            millis: now,
+            wall: heiko_crdt::WallNanos::from_nanos(now),
             logical: 0,
             replica: host_replica,
         },

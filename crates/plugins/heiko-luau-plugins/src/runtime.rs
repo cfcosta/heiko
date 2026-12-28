@@ -1212,11 +1212,11 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 match &declaration.forge {
                     None => Some("a `forge` table"),
                     Some(forge)
-                        if [&forge.name, &forge.host, &forge.token]
+                        if [&forge.name, &forge.host]
                             .iter()
                             .any(|field| field.is_empty()) =>
                     {
-                        Some("its `forge` table's `name`, `host` and `token`")
+                        Some("its `forge` table's `name` and `host`")
                     }
                     Some(forge)
                         if !declaration.uses.secrets.contains(&forge.token) =>
@@ -1522,19 +1522,12 @@ pub use runner::{
 mod batch;
 
 impl Executor {
-    fn check_secret(&self, name: &str) -> Result<(), String> {
-        if !self
-            .declaration
-            .uses
-            .secrets
-            .iter()
-            .any(|secret| secret == name)
-        {
-            return Err(format!(
-                "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
-            ));
-        }
-        Ok(())
+    fn declared_secret(
+        &self,
+        name: &str,
+    ) -> Result<&heiko_ui_plugin::agents::SecretName, String> {
+        self.declaration.uses.secrets.iter().find(|secret| secret.as_str()==name)
+        .ok_or_else(||format!("this plugin does not use the secret `{name}`: add it to `uses.secrets`"))
     }
 
     /// Sends the HTTP request `args` names, when it goes to a host the
@@ -1563,7 +1556,7 @@ impl Executor {
         }
         let names = http::secret_names(args);
         for name in &names {
-            self.check_secret(name)?;
+            self.declared_secret(name)?;
         }
         let store = self.secrets.as_ref();
         if !names.is_empty() && store.is_none() {
@@ -1580,7 +1573,7 @@ impl Executor {
                 let from = keep["from"]
                     .as_str()
                     .ok_or("`keep` names the field it is `from`")?;
-                self.check_secret(secret)?;
+                let secret = self.declared_secret(secret)?;
                 Some((store.ok_or("this host keeps no secrets")?, secret, from))
             }
         };
@@ -1601,9 +1594,12 @@ impl Executor {
             if let Some(Value::String(value)) = value.filter(|value| {
                 value.as_str().is_some_and(|text| !text.is_empty())
             }) {
-                store.set(secret, &value).await.map_err(|error| {
-                    format!("cannot keep `{secret}`: {error}")
-                })?;
+                store
+                    .put(secret, &value, heiko_net::secrets::WriteMode::Upsert)
+                    .await
+                    .map_err(|error| {
+                        format!("cannot keep `{secret}`: {error}")
+                    })?;
                 let hidden = format!("[secret {secret}]");
                 fetched.body = fetched.body.replace(&value, &hidden);
                 for header in fetched.headers.values_mut() {
@@ -1758,8 +1754,13 @@ impl Executor {
                 if self.declaration.uses.network.is_empty() {
                     return Err(Self::denied(&call.name, Some(op)));
                 }
-                let name = call.args["name"].as_str().unwrap_or_default();
-                self.check_secret(name)?;
+                let name = self
+                    .declared_secret(
+                        call.args["name"]
+                            .as_str()
+                            .ok_or("a secret needs a name")?,
+                    )?
+                    .as_str();
                 let store = self
                     .secrets
                     .as_ref()

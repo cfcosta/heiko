@@ -13,7 +13,6 @@ function ui.assert_default_root(app, expected_route)
 	t.equal(root.kind, "luau")
 	t.equal(root.owner.package, "heiko-default-root")
 	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
 	if expected_route ~= nil then
 		app:assert_route(expected_route)
 	end

@@ -21,8 +21,8 @@ pub(crate) fn run_id(id: &str) -> RunId {
     RunId(id.into())
 }
 
-pub(crate) fn hlc_stamp(device: u8, millis: u64) -> Hlc {
-    Hlc::new(millis, 0, replica(device))
+pub(crate) fn hlc_stamp(device: u8, nanos: u64) -> Hlc {
+    Hlc::new(heiko_crdt::WallNanos::from_nanos(nanos), 0, replica(device))
 }
 
 pub(crate) fn credentials(

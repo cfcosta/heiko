@@ -523,7 +523,11 @@ impl StoreMachine {
         if let Some(origin) = &origin {
             self.runtime
                 .block_on(self.store.append(
-                    Append::Open { run: &id, origin },
+                    Append::Open {
+                        request: heiko_store::RequestId::fresh(),
+                        run: &id,
+                        origin,
+                    },
                     &[],
                     TurnUsage::default(),
                     &[],
@@ -1184,6 +1188,7 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
             store
                 .append(
                     Append::Open {
+                        request: heiko_store::RequestId::fresh(),
                         run,
                         origin: &origin,
                     },
@@ -1250,7 +1255,9 @@ fn session_ownership_commits_once_with_the_first_input() {
                 heiko_messages::UserContent::Text("start".into()),
                 42,
             )));
+        let request = heiko_store::RequestId::fresh();
         let open = Append::Open {
+            request,
             run,
             origin: &origin,
         };
@@ -1266,6 +1273,7 @@ fn session_ownership_commits_once_with_the_first_input() {
             Err(StoreError::Database(_))
         ));
         assert_eq!(store.run(run).await.unwrap().unwrap(), before);
+        assert_eq!(store.launched(request).await.unwrap(), None);
         assert!(store.transcript(run).await.unwrap().is_empty());
         store
             .append(open, std::slice::from_ref(&prompt), charge, &[])
@@ -1274,13 +1282,43 @@ fn session_ownership_commits_once_with_the_first_input() {
         drop(store);
         let store = heiko_store_sqlite::open(dir.db_path()).await.unwrap();
         let after = store.run(run).await.unwrap().unwrap();
-        assert_eq!(after.origin, Some(origin));
+        assert_eq!(after.origin, Some(origin.clone()));
         assert_eq!(after.input_tokens, 11);
+        assert_eq!(
+            store.launched(request).await.unwrap().as_ref(),
+            Some(&after)
+        );
+        // A racing reservation must lose the entire transaction, including
+        // its usage and first input, without disturbing the original run.
+        let other = "competing";
+        store.create_run(&new_run(other)).await.unwrap();
+        let before = store.run(other).await.unwrap().unwrap();
+        let competing = Append::Open {
+            run: other,
+            origin: &origin,
+            request,
+        };
+        assert!(
+            store
+                .append(competing, std::slice::from_ref(&prompt), charge, &[])
+                .await
+                .is_err()
+        );
+        assert_eq!(store.run(other).await.unwrap().unwrap(), before);
+        assert!(store.transcript(other).await.unwrap().is_empty());
+        assert_eq!(
+            store.launched(request).await.unwrap().as_ref(),
+            Some(&after)
+        );
         let chat = SessionOrigin {
             owner: OwnerId::Personal,
             checkout: None,
         };
-        let retry = Append::Open { run, origin: &chat };
+        let retry = Append::Open {
+            request: heiko_store::RequestId::fresh(),
+            run,
+            origin: &chat,
+        };
         assert!(matches!(
             store.append(retry, &[], charge, &[]).await,
             Err(StoreError::NotReserved(_))
@@ -1291,7 +1329,16 @@ fn session_ownership_commits_once_with_the_first_input() {
         store.append_turn(run, &[prompt], charge).await.unwrap();
         assert!(matches!(
             store
-                .append(Append::Open { run, origin: &chat }, &[], charge, &[])
+                .append(
+                    Append::Open {
+                        request: heiko_store::RequestId::fresh(),
+                        run,
+                        origin: &chat
+                    },
+                    &[],
+                    charge,
+                    &[]
+                )
                 .await,
             Err(StoreError::NotReserved(_))
         ));
@@ -1448,6 +1495,7 @@ fn runs_stamped_at_once_list_by_id() {
             store
                 .append(
                     Append::Open {
+                        request: heiko_store::RequestId::fresh(),
                         run,
                         origin: &origin,
                     },

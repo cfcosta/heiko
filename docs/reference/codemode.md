@@ -234,20 +234,13 @@ array({})          -- an empty table that encodes as [] instead of {}
 - **What pi does:** "Codemode state is maintained as part of the
   session transcript instead of the file system." Values are JSON, at
   most 256 KiB of JSON text each and 1 MiB in all. Keys are strings.
-- **In heiko:** a successful script's writes become one plugin record,
-  `{ "kind": "store", "set": { key: value }, "delete": [key] }`, through
-  `PluginCtx::try_publish` on `ToolCtx::plugin()`, which reports the record
-  and stores it with the run
-  ([0017](../decisions/0017-plugins-bring-their-ui.md)). A failed script
-  writes nothing, and a script that wrote nothing stores no record. If
-  the record cannot be stored, the result is an error that says so; the
-  report has gone out already.
-- **Loading:** each call folds the plugin's records along the run's
-  fork chain (`PluginCtx::records`), oldest first, into the snapshot.
-  Records that do not parse are skipped. A fork sees the values its
-  ancestors wrote before it forked, and not those written after: the
-  same branch rule as pi.
-- `load` returns a copy: changing it does not change the store.
+  When a successful script changes its store, Heiko persists a single
+  `store` record with a `changes` map. Each key maps to a stored value or
+  `null` for deletion. Failed scripts and scripts with no writes leave
+  the store unchanged. A failed write returns a tool error.
+
+The next script reads the session's records in storage order. `load`
+returns a copy. Entries can hold inline JSON or an artifact reference.
 
 ### The decider
 
@@ -333,7 +326,7 @@ Globals:
 - `text(value)`: appends a text item. Non-string values are encoded as JSON.
 - `print(...)`: appends its arguments, joined by tabs, like `text`.
 - `image(item)`: appends an image: a base64 `data:` URL, `{ image_url = ... }`, or an MCP ImageContent block such as `result.content[1]`.
-- `store(key, value)`: keeps a JSON value under a string key for later `codemode` calls in this conversation. `nil` deletes the key. Writes are kept only if the script succeeds.
+- `store(key, value)`: keeps a JSON value under a string key for later `codemode` calls in this conversation. `nil` deletes the key. Writes are kept only if the script succeeds. The card counts saves and deletions once per key using its final operation. Keys and values stay private to the session.
 - `load(key)`: returns a copy of the stored value, or `nil`.
 - `ALL_TOOLS`: `{ name, description }` for every callable tool.
 - `search_tools(query, { limit?, namespace? })`: the callable tools that best match the query (default limit 8), as `ALL_TOOLS` entries.
@@ -380,7 +373,7 @@ inference and free its concurrency slot. See
 [inference budget](codemode-inference-budget.md) and
 [inference request](codemode-inference-request.md) for the exact limits.
 
-These limits apply to `tools.infer`. The decider has its separate legacy concurrency
+These limits apply to `tools.infer`. The decider has its own concurrency
 and run accounting rules below.
 
 ### Signatures in the run's context
@@ -533,16 +526,9 @@ it after the other plugins: a plugin that adds tools in its `start`
   come from `details.calls`, which is all a stored run has, and
   heiko-ui has dropped the live rows: a live card and a stored one draw
   the same thing. Verdicts come from `CallData::nested_marks` in both.
-- **A script's calls count as the model's.** A `vcs_land` a script
-  calls proposes the run's landing, and a `spawn` it calls opens its
-  sub-agent's chat, as the model's would: heiko-ui reads
-  them from the nested calls' events while the script runs, and from
-  `details.calls` once it ended, so a stored run reads the same
-  (`vcs.md`, "vcs_land" and "Sub-agents: spawn").
-- **The store:** the fold applies each published store record to
-  per-run state, as the plugin folds its snapshot. The inspector
-  (`INSPECTOR`) lists the keys and their values; the plugin list says
-  `N scripts · K stored`.
+- **Session storage** stays with the host. Each script reads the session's
+  persisted writes. Its result describes the calls and printed output.
+  The UI never needs a second copy of the store or private inference log.
 
 ## Tests
 

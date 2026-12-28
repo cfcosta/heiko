@@ -5,7 +5,7 @@ use heiko_ui_client::bridge::{
 };
 use heiko_ui_plugin::{
     OwnerId,
-    points::{self, AtProject, IssueBook, IssueHead, MoveAnswer, ProposedMove},
+    points::{self, IssueBook, IssueHead, MoveAnswer, ProposedMove},
 };
 
 use super::canonical_digest;
@@ -15,7 +15,7 @@ pub(crate) fn tracker(
     state: &RuneShellState,
     owner: OwnerId,
 ) -> Option<(&'static str, IssueBook)> {
-    contributions_by(state, points::ISSUES, &AtProject::new(owner))
+    contributions_by(state, points::ISSUES, &owner)
         .into_iter()
         .next()
 }

@@ -23,13 +23,14 @@ local function publish(app, entries, choices)
 	}})
 end
 
-local function entry(name, state, version)
-	local standing = {state = state}
-	if state == "broken" then standing.error = "Fixture error" end
+local function entry(name, kind, version)
+	local state = if kind == "broken"
+		then { kind = "broken", error = "Fixture error", rejected = "no_active_version" }
+		elseif kind == "disabled" then { kind = "disabled", source = if name == "disabled-override" then "override" else "user" }
+		else fixtures.active_package(name)
 	return {
 		name = name, description = name .. " summary", version = version or "1.0.0",
-		standing = standing, tests = json.decode("[]"), keeps_earlier = false,
-		built_in = name == "disabled-override", overrides_built_in = name == "disabled-override",
+		state = state, tests = json.decode("[]"),
 	}
 end
 

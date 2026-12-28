@@ -190,7 +190,7 @@ carries out once or refuses.
 Which edit is later comes from a hybrid logical clock; which op is
 which comes from the op id, never from a clock:
 
-- **A stamp is (wall millis, logical, replica id).** A replica takes
+- **A stamp is (wall nanoseconds, logical, replica id).** A replica takes
   the larger of its wall clock and the last stamp it saw, and bumps the
   logical part on a tie. Every stamp it receives moves it forward. So a
   phone whose clock is set back still orders after what it has seen,
@@ -206,7 +206,7 @@ In `heiko-ui-plugin` (the kernel's shared types), beside `UiState`:
 ```rust
 pub struct ReplicaId(Uuid);
 pub struct OpId { replica: ReplicaId, counter: u64 }
-pub struct Hlc { millis: u64, logical: u32, replica: ReplicaId }
+pub struct Hlc { wall: WallNanos, logical: u32, replica: ReplicaId }
 pub struct VersionVector(BTreeMap<ReplicaId, u64>);
 
 /// The value with the larger stamp wins.

@@ -24,7 +24,7 @@ Compaction is not in this crate; it is a plugin, in `heiko-compaction`.
 | `error`      | `ToolError` and `PluginError`, which convert with `?` from common errors                        |
 | `runner`     | The loop for one run; `Clock` and `system_clock`                                                |
 | `schema`     | `to_strict`: the OpenAI strict-mode rewrite of a JSON Schema                                    |
-| `validation` | `ArgumentSchema`: coerces and validates tool arguments before they run                          |
+| `validation` | `ArgumentSchema` decodes model input and checks tool arguments                                  |
 | `context`    | Token estimates for messages and transcripts, and `is_context_overflow`                         |
 | `output`     | Cuts tool output too large for the model, and `Spill` keeps the whole of it in a file           |
 | `launch`     | `Launch`, `Launcher`: how tools start programs, such as through a direnv environment            |

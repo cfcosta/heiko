@@ -17,14 +17,17 @@ use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_rune::{Route, RuneShellState, ShellAction, ShellLayout};
-use heiko_ui_state::{view::RunView, workspace::WorkspaceEvent};
+use heiko_ui_state::{
+    view::RunView,
+    workspace::{HostCommand, WorkspaceEvent},
+};
 
 #[test]
 fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
     use heiko_ui_state::{
         route::Route,
         update::HostUpdate,
-        workspace::WorkspaceEvent,
+        workspace::{HostCommand, WorkspaceEvent},
     };
 
     let snapshot =
@@ -70,7 +73,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         state.take_workspace_events();
         state.apply_host_update(
             &HostUpdate::LaunchFailed {
-                request: "old-launch".into(),
+                request: heiko_ui_state::RequestId::fresh(),
                 error: "stale refusal".into(),
             },
             2,
@@ -80,12 +83,17 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         let events = state.take_workspace_events();
         let sends = events
             .iter()
-            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .filter(|event| {
+                matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Say { .. })
+                )
+            })
             .collect::<Vec<_>>();
         assert!(
             matches!(
                 sends.as_slice(),
-                [WorkspaceEvent::Say { run, text,  .. }]
+                [WorkspaceEvent::Command(HostCommand::Say { run, text,  .. })]
                     if run == &own && text == "send to the restored run"
             ),
             "{events:?}"
@@ -264,10 +272,11 @@ fn merged_sessions_refuse_submit_without_clearing_draft() {
         state.apply(ShellAction::SubmitPrompt);
         let events = state.take_workspace_events();
         assert!(
-            !events
-                .iter()
-                .any(|ev| matches!(ev, WorkspaceEvent::Say { .. })),
-            "terminal run must never emit WorkspaceEvent::Say"
+            !events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::Command(HostCommand::Say { .. })
+            )),
+            "terminal run must never emit HostCommand::Say"
         );
         assert_eq!(
             state.composer.text, draft,
@@ -286,7 +295,10 @@ fn submit_steering(
         .take_workspace_events()
         .into_iter()
         .find_map(|event| {
-            if let WorkspaceEvent::Say { request, .. } = event {
+            if let WorkspaceEvent::Command(HostCommand::Say {
+                request, ..
+            }) = event
+            {
                 Some(request)
             } else {
                 None

@@ -57,16 +57,18 @@ impl<K: Ord + Clone + Send + 'static> Jobs<K> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn aborting_even_before_the_first_poll_releases_the_claim() {
-        let jobs = Jobs::default();
-        let mut tasks = JoinSet::new();
-        jobs.start(&mut tasks, "a", |_| std::future::pending());
-        jobs.start(&mut tasks, "a", |_| async { panic!("started twice") });
-        jobs.start(&mut tasks, "b", |_| async {});
-        assert_eq!(tasks.len(), 2);
-        tasks.shutdown().await;
-        jobs.start(&mut tasks, "a", |_| async {});
-        tasks.join_next().await.expect("claim released").unwrap();
+    #[test]
+    fn aborting_even_before_the_first_poll_releases_the_claim() {
+        heiko_testing::block_on_io(async {
+            let jobs = Jobs::default();
+            let mut tasks = JoinSet::new();
+            jobs.start(&mut tasks, "a", |_| std::future::pending());
+            jobs.start(&mut tasks, "a", |_| async { panic!("started twice") });
+            jobs.start(&mut tasks, "b", |_| async {});
+            assert_eq!(tasks.len(), 2);
+            tasks.shutdown().await;
+            jobs.start(&mut tasks, "a", |_| async {});
+            tasks.join_next().await.expect("claim released").unwrap();
+        });
     }
 }

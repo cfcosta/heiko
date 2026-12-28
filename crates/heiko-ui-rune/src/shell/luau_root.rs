@@ -21,6 +21,7 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, Key, Tx, col, row, text};
+use ui_state::run::{TRANSCRIPT_LIST_KEY, TranscriptPosition};
 
 use super::{
     ContentFrame,
@@ -48,55 +49,6 @@ pub(crate) mod agent_keys;
 pub(crate) mod issue_editor;
 pub(crate) mod tracker;
 use heiko_ui_plugin::client_surface::canonical_digest;
-
-fn client_run_header(
-    workspace: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-    run: Option<&heiko_ui_state::view::RunView>,
-    fresh: bool,
-) -> Option<heiko_ui_client::common::RunHeaderRead> {
-    use heiko_ui_client::common::{
-        RUN_HEADER_VERSION as VERSION,
-        RunHeader,
-        RunHeaderRead,
-        RunStatus as ClientStatus,
-    };
-    use heiko_ui_state::view::RunStatus;
-
-    workspace.route().run()?;
-    let project = workspace.project;
-    let Some(run) = run.filter(|run| run.title.len() <= 8192) else {
-        return Some(RunHeaderRead::Unavailable);
-    };
-    let status = match run.status {
-        RunStatus::Planning => ClientStatus::Planning,
-        RunStatus::Running => ClientStatus::Running,
-        RunStatus::Finished(_) => ClientStatus::Finished,
-        RunStatus::Interrupted => ClientStatus::Interrupted,
-    };
-    let id = run.id.0.as_ref();
-    let revision = heiko_crdt::canonical::hash_value(&(
-        VERSION.get(),
-        project,
-        id,
-        &run.title,
-        status,
-    ))
-    .expect("run header is serializable");
-    let header = RunHeader {
-        project: project.to_string(),
-        id: id.to_owned(),
-        title: run.title.clone(),
-        status,
-        revision: heiko_ui_client::Revision::new(
-            heiko_crdt::canonical::hex_encode(&revision),
-        ),
-    };
-    Some(if fresh {
-        RunHeaderRead::Ready { header }
-    } else {
-        RunHeaderRead::Stale { header }
-    })
-}
 
 pub(crate) const MAX_LABEL_BYTES: usize = 256;
 
@@ -133,6 +85,24 @@ const NAVIGATION_LISTS: [&str; 6] = [
 fn phone_layout(state: &RuneShellState) -> bool {
     state.phone_preview()
         || crate::ShellLayout::from_width(state.window_size.0).is_phone()
+}
+
+pub(super) fn bind_window_paste(state: &RuneShellState, root: El) -> El {
+    if let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    {
+        let live = live.lock().expect("client root");
+        if live.has_native_slot(crate::composer::SLOT)
+            && let Some(slot) = live
+                .input
+                .as_ref()
+                .and_then(|input| input.composer.as_ref())
+        {
+            return slot.bind_paste(live.installation, root);
+        }
+    }
+    root
 }
 
 pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
@@ -252,7 +222,12 @@ pub(super) fn prepare(
     installation: u64,
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
-    let input = Input::capture(state, state.window_size, false);
+    let input = Input::capture(
+        state,
+        state.window_size,
+        false,
+        TranscriptPosition::Tail,
+    );
     live.refresh(state, input)?;
     Ok(live.into_prepared())
 }
@@ -364,104 +339,29 @@ impl NativeMounts {
 
 #[derive(PartialEq)]
 struct Input {
-    run_header: Option<heiko_ui_client::common::RunHeaderRead>,
-    // 11 unmigrated B8b slices:
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
-    // Core / non-migrated slices:
     search: Option<search::Snapshot>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
+    transcript_position: TranscriptPosition,
     settings_slot: Option<native_slots::settings::Page>,
     setup_provider_slot: Option<native_slots::setup::SetupProviderSlot>,
     models: ui_state::models::Panels,
     issue_editor: Option<issue_editor::Editor>,
+    composer: Option<crate::composer::Slot>,
     answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
-    phones_pairing_slot:
-        Option<native_slots::phones_management::PhonesManagement>,
+    phones_pairing_slot: Option<native_slots::phones_management::PairingSlot>,
     transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
     transcript_tools_slot:
         Option<native_slots::transcript_tools::TranscriptTools>,
     client_surfaces: client_surfaces::CapturedClientSurfaces,
-    viewport: (f32, f32),
+    viewport: heiko_ui_client::bridge::ViewportState,
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
 }
-
-macro_rules! impl_typed_window_props {
-    ($($df:ident),* $(,)?) => {
-        impl serde::Serialize for TypedWindowProps<'_> {
-            fn serialize<S: serde::Serializer>(
-                &self,
-                serializer: S,
-            ) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeMap;
-
-                #[derive(serde::Serialize)]
-                struct ViewportProp {
-                    width: f32,
-                    height: f32,
-                }
-
-                let (width, height) = self.input.viewport;
-                let mut map = serializer.serialize_map(None)?;
-                map.serialize_entry("project_pages", &[(); 0])?;
-                map.serialize_entry("slots", &[(); 0])?;
-                map.serialize_entry(
-                    "viewport",
-                    &ViewportProp { width, height },
-                )?;
-                let state_map = self
-                    .ui_state_override
-                    .as_ref()
-                    .unwrap_or(&self.input.ui_state);
-                map.serialize_entry("state", state_map)?;
-
-                if let Some(search) = self.search_override.as_ref().or_else(
-                    || self.input.search.as_ref().map(|v| &v.view),
-                ) {
-                    map.serialize_entry("search", search)?;
-                }
-                $(
-                    if let Some(entry) = &self.input.$df {
-                        map.serialize_entry(stringify!($df), entry)?;
-                    }
-                )*
-                map.end()
-            }
-        }
-
-        impl heiko_ui_client_luau::root::WindowView for TypedWindowProps<'_> {
-            fn typed_prop(&self, name: &str) -> Option<&dyn std::any::Any> {
-                match name {
-                    "search" => self
-                        .search_override
-                        .as_ref()
-                        .or_else(|| self.input.search.as_ref().map(|v| &v.view))
-                        .map(|v| v as &dyn std::any::Any),
-                    $(
-                        stringify!($df) => self
-                            .input
-                            .$df
-                            .as_ref()
-                            .map(|v| v as &dyn std::any::Any),
-                    )*
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-struct TypedWindowProps<'a> {
-    input: &'a Input,
-    search_override: Option<heiko_ui_client::bridge::search::View>,
-    ui_state_override: Option<heiko_ui_client::bridge::UiStateSnapshot>,
-}
-
-impl_typed_window_props!(run_header,);
 
 const DEDICATED_STATE_KEYS: &[&str] = &[
     "issues_board",
@@ -502,11 +402,6 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
         native_slots::review_draft::BODY,
     ),
     (
-        "new_run",
-        "has_composer_slot",
-        native_slots::widgets::NEW_RUN_COMPOSER_SLOT,
-    ),
-    (
         "pair_flow",
         "has_native_controls",
         native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT,
@@ -539,6 +434,7 @@ impl Input {
         state: &RuneShellState,
         viewport: (f32, f32),
         inspector_drawer_open: bool,
+        transcript_position: TranscriptPosition,
     ) -> Self {
         let viewport = if state.phone_preview() {
             (390.0, 844.0)
@@ -548,28 +444,18 @@ impl Input {
         let layout = crate::ShellLayout::from_width(viewport.0);
         let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
-        let (route, run_header, selected_run_id) =
-            state.with_workspace(|workspace| {
-                let selected_run = workspace.selected_client_run();
-                let run_header = client_run_header(
-                    workspace,
-                    selected_run,
-                    state.remote_connection().unwrap_or(true),
-                );
-                let selected_run_id = selected_run.map(|run| run.id.clone());
-                (workspace.route().clone(), run_header, selected_run_id)
-            });
+        let (route, selected_run_id) = state.with_workspace(|workspace| {
+            (
+                workspace.route().clone(),
+                workspace.selected_client_run().map(|run| run.id.clone()),
+            )
+        });
         let transcript_text_slot =
             native_slots::transcript_text::TranscriptText::capture(state);
         let transcript_tools_slot =
             native_slots::transcript_tools::TranscriptTools::capture(state);
         let plugin_details_settings =
             native_slots::agents::PluginDetailsSettingsSlot::capture(state);
-        let phones_pairing_slot = state.with_workspace(|ws| {
-            native_slots::phones_management::PhonesManagement::capture(
-                state, ws,
-            )
-        });
         let selected_inspector_section = state
             .inspector_selected
             .as_ref()
@@ -589,10 +475,17 @@ impl Input {
             inbox,
             editor: issue_editor,
             answers,
-        } = ui_state::capture(state, viewport, inspector_drawer_open);
+        } = ui_state::capture(
+            state,
+            viewport,
+            inspector_drawer_open,
+            transcript_position,
+        );
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
             .unwrap_or_default();
+        let phones_pairing_slot =
+            native_slots::phones_management::capture(state, &mut ui_state);
         client_surfaces.populate_state(&mut ui_state);
         let search = search::Snapshot::capture(
             state,
@@ -626,14 +519,20 @@ impl Input {
                 state, &route, owner,
             );
         Self {
-            run_header,
             plugin_details_settings,
             search,
             selected_run_id,
+            transcript_position,
             settings_slot,
             setup_provider_slot,
             models,
             issue_editor,
+            composer: crate::composer::Slot::capture(
+                state,
+                inbox_preview_slot
+                    .as_ref()
+                    .and_then(inbox::InboxPreview::waiting_run),
+            ),
             answers,
             inbox_slot,
             inbox_preview_slot,
@@ -642,7 +541,11 @@ impl Input {
             transcript_text_slot,
             transcript_tools_slot,
             client_surfaces,
-            viewport,
+            viewport: heiko_ui_client::bridge::ViewportState {
+                width: viewport.0,
+                height: viewport.1,
+                compact,
+            },
             ui_state,
         }
     }
@@ -676,15 +579,6 @@ impl Input {
         {
             mount(native_slots::widgets::RUN_BANNERS_SLOT);
         }
-        if self.ui_state.contains_key("transcript_page")
-            && self
-                .ui_state
-                .get("run_chrome")
-                .and_then(|s| s.pointer("/control/kind"))
-                .is_some_and(|kind| kind != "ended")
-        {
-            mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
-        }
         for (needed, slot) in [
             (self.settings_slot.is_some(), native_slots::settings::SLOT),
             (
@@ -701,12 +595,7 @@ impl Input {
             ),
             (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
-            (
-                self.inbox_preview_slot
-                    .as_ref()
-                    .is_some_and(|s| s.reply_run().is_some()),
-                native_slots::inbox::REPLY,
-            ),
+            (self.composer.is_some(), crate::composer::SLOT),
             (
                 self.inspector_slot
                     .as_ref()
@@ -714,9 +603,7 @@ impl Input {
                 native_slots::inspector::PANEL_SLOT,
             ),
             (
-                self.phones_pairing_slot
-                    .as_ref()
-                    .is_some_and(|s| s.has_pairing_slot()),
+                self.phones_pairing_slot.is_some(),
                 native_slots::phones_management::PAIRING_SLOT,
             ),
         ] {
@@ -728,11 +615,10 @@ impl Input {
         mounts
     }
 
-    fn window_props(&self) -> TypedWindowProps<'_> {
-        TypedWindowProps {
-            input: self,
-            search_override: None,
-            ui_state_override: None,
+    fn window_props(&self) -> heiko_ui_client::bridge::Window<'_> {
+        heiko_ui_client::bridge::Window {
+            viewport: self.viewport,
+            state: std::borrow::Cow::Borrowed(&self.ui_state),
         }
     }
 
@@ -762,7 +648,6 @@ pub(crate) struct Live {
     input: Option<Input>,
     mounts: SliceMounts,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
-    transcript_scroll: Arc<Mutex<native_slots::widgets::TranscriptScrollState>>,
     history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
     failure: Option<String>,
@@ -809,7 +694,6 @@ impl Live {
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
                 .collect(),
-            transcript_scroll: Default::default(),
             history_selected: None,
             rendered: None,
             failure: None,
@@ -840,36 +724,25 @@ impl Live {
             if super::shortcuts::has_overlay(state) {
                 current.suspend_overlays();
             }
-            let current_run = state.with_workspace(|ws| {
-                ws.route().run().map(|id| id.0.to_string())
+            let switched_run = state.with_workspace(|ws| {
+                ws.route().run()
+                    != current
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.selected_run_id.as_ref())
             });
-            let switched_run = {
-                let mut scroll = current
-                    .transcript_scroll
-                    .lock()
-                    .expect("transcript scroll");
-                let switched = scroll.run != current_run;
-                if switched {
-                    *scroll = native_slots::widgets::TranscriptScrollState {
-                        run: current_run.clone(),
-                        offset: 0.0,
-                        follow_tail: true,
-                        pending_jump_tail: false,
-                    };
-                }
-                switched
-            };
             if switched_run {
-                current.viewports.remove(&NodeKey(
-                    native_slots::widgets::TRANSCRIPT_LIST_KEY.to_owned(),
-                ));
+                current
+                    .viewports
+                    .remove(&NodeKey(TRANSCRIPT_LIST_KEY.to_owned()));
                 current.scoped_mounts.retain(|k, _| {
                     !matches!(k, ScopedMountKey::InspectorPanel(_))
                 });
             }
             let drawer =
                 current.overlays.contains(native_slots::inspector::DRAWER);
-            let input = Input::capture(state, frame.viewport, drawer);
+            let position = current.transcript_position();
+            let input = Input::capture(state, frame.viewport, drawer, position);
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live)
         })
@@ -1057,29 +930,19 @@ impl Live {
             self.search_selected = None;
         }
         if let Some(selected) = &self.search_selected
-            && let Some(search) = &input.search
+            && let Some(view) = &mut props.state.to_mut().search
         {
-            let mut view = search.view.clone();
             view.selected = Some(selected.clone());
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
-            ui_state.search = Some(view.clone());
-            props.search_override = Some(view);
         }
         if input.ui_state.contains_domain("phone_navigation") {
             let drawer_open = self.overlays.contains(PHONE_DRAWER);
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
+            let ui_state = props.state.to_mut();
             if let Some(phone) = ui_state.domain_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
         }
         if let Some((proj, run_id)) = &self.history_selected {
-            let ui_state = props
-                .ui_state_override
-                .get_or_insert_with(|| input.ui_state.clone());
+            let ui_state = props.state.to_mut();
             ui_state::nav::apply_history_selection(
                 ui_state,
                 proj.as_deref(),
@@ -1228,53 +1091,47 @@ impl Live {
         Ok(())
     }
 
+    // Compare the viewport to the count that produced it. Appends must keep
+    // an existing reader in place, and a reader at the end following replies.
+    fn transcript_position(&self) -> TranscriptPosition {
+        let key = NodeKey(TRANSCRIPT_LIST_KEY.to_owned());
+        match (
+            self.viewports.get(&key),
+            ui_state_usize(self.input.as_ref(), "transcript_page", "count"),
+        ) {
+            (Some(view), Some(count)) if view.end_exclusive < count => {
+                TranscriptPosition::Reading { first: view.start }
+            }
+            _ => TranscriptPosition::Tail,
+        }
+    }
     fn wrap_virtual_scroll(
         &self,
         key: &NodeKey,
         list: &VirtualList,
         view: El,
     ) -> El {
-        if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY {
-            let scroll = Arc::clone(&self.transcript_scroll);
-            let (follow_tail, offset, pending_jump) = {
-                let mut guard = scroll.lock().expect("transcript scroll");
-                let jump = guard.pending_jump_tail;
-                guard.pending_jump_tail = false;
-                (guard.follow_tail, guard.offset, jump)
-            };
-            let height = f32::from(list.row_height);
-            let anchor_index = ui_state_usize(
-                self.input.as_ref(),
-                "transcript_page",
-                "anchor_index",
-            );
-            let restore = if follow_tail {
-                None
-            } else if let Some(first) = anchor_index {
-                Some(first as f32 * height + offset.rem_euclid(height))
-            } else if offset > 0.0 {
-                Some(offset)
-            } else {
-                self.viewports.get(key).map(|vp| vp.start as f32 * height)
-            };
+        if key.0 == TRANSCRIPT_LIST_KEY {
+            let position = self
+                .input
+                .as_ref()
+                .map(|input| input.transcript_position)
+                .unwrap_or_default();
+            let follow_tail = position == TranscriptPosition::Tail;
+            let y = match position {
+                TranscriptPosition::Tail => list.count,
+                TranscriptPosition::Reading { first } => first,
+            } as f32
+                * f32::from(list.row_height);
             let scroller = format!("client-list-{}", key.0);
-            let tail_y = list.count as f32 * height;
             return view
                 .scroll(rune::ScrollSpec {
                     stick_bottom: follow_tail,
                 })
                 .on_mount(move |_: &mut RuneShellState, tx| {
-                    if follow_tail && (pending_jump || tail_y > 0.0) {
-                        tx.scroll_to_instant(scroller.clone(), 0.0, tail_y);
-                    } else if let Some(y) = restore
-                        && y > 0.0
-                    {
-                        tx.scroll_to_instant(scroller.clone(), 0.0, y);
+                    if y > 0. {
+                        tx.scroll_to_instant(scroller.clone(), 0., y);
                     }
-                })
-                .on_scroll_offset(move |position| {
-                    scroll.lock().expect("transcript scroll").offset =
-                        position.offset[1];
                 });
         }
         let Some(scroll) = self.navigation_scroll.get(key.0.as_str()).cloned()
@@ -1373,15 +1230,12 @@ impl Live {
             native_slots::widgets::SIDEBAR_BRAND_SLOT => {
                 Some(super::sidebar_brand(frame.titlebar_inset, frame.theme))
             }
-            native_slots::widgets::TRANSCRIPT_FOOTER_SLOT => {
-                crate::composer::workspace_run_footer(
-                    state,
-                    input?.selected_run_id.as_ref()?,
-                    self.installation,
-                    frame.layout,
-                    frame.theme,
-                )
-            }
+            crate::composer::SLOT => Some(input?.composer.as_ref()?.draw(
+                state,
+                frame.layout,
+                frame.theme,
+                self.installation,
+            )),
             ui_state::models::decide_settings::SLOT => {
                 native_slots::models::draw_decide_key_entry(
                     state,
@@ -1416,29 +1270,11 @@ impl Live {
                     frame.theme,
                 ))
             }
-            native_slots::widgets::NEW_RUN_COMPOSER_SLOT => {
-                crate::composer::draw_new_run_composer(
-                    state,
-                    frame.layout,
-                    frame.theme,
-                    self.installation,
-                )
-            }
             native_slots::widgets::RUN_BANNERS_SLOT => {
                 native_slots::widgets::draw_run_banners(
                     state,
                     input?.selected_run_id.as_ref()?,
                     frame.layout,
-                )
-            }
-            native_slots::inbox::REPLY => {
-                let run = input?.inbox_preview_slot.as_ref()?.reply_run()?;
-                crate::composer::draw_inbox_reply(
-                    state,
-                    frame.layout,
-                    frame.theme,
-                    self.installation,
-                    run,
                 )
             }
             native_slots::inbox::PLUGIN_ROWS => Some(
@@ -1549,20 +1385,6 @@ impl Live {
                     {
                         viewport.anchor.clone_from(&previous.anchor);
                         viewport.revision.clone_from(&previous.revision);
-                    }
-                    if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY
-                        && let Some(count) = ui_state_usize(
-                            live.input.as_ref(),
-                            "transcript_page",
-                            "count",
-                        )
-                        && count > 0
-                    {
-                        let mut scroll = live
-                            .transcript_scroll
-                            .lock()
-                            .expect("transcript scroll");
-                        scroll.follow_tail = range.end >= count;
                     }
                     if live.viewports.get(key) == Some(&viewport) {
                         return false;
@@ -2131,14 +1953,9 @@ impl Live {
                         crate::effect::apply_rune_effects(effects, tx);
                     }
                     sync_account_trackers(state);
-                    if state.transcript_jump_to_latest {
-                        let mut scroll = self
-                            .transcript_scroll
-                            .lock()
-                            .expect("transcript scroll");
-                        scroll.follow_tail = true;
-                        scroll.pending_jump_tail = true;
-                        state.transcript_jump_to_latest = false;
+                    if std::mem::take(&mut state.transcript_jump_to_latest) {
+                        self.viewports
+                            .remove(&NodeKey(TRANSCRIPT_LIST_KEY.to_owned()));
                         self.viewport_changed = true;
                     }
                 }
@@ -2293,7 +2110,7 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
         end
     end
     local bar = ui.row(controls)
-    local content = children["native/run-footer"] or ui.stack({{}})
+    local content = children.composer or ui.stack({{}})
     return {layout}
 end }}
 "#
@@ -2406,8 +2223,8 @@ local ui = require("heiko").ui
 local palette = require("search-palette")
 return ui.root { id = "window", render = function(view, nav)
     local opener = ui.stack({ui.button("Open palette", { kind = "phone_nav", action = "search" }, "opener")})
-    if view.search then
-        return ui.window(opener, {}, palette.render(view.search, nav))
+    if view.state.search then
+        return ui.window(opener, {}, palette.render(view.state.search, nav))
     end
     return opener
 end }
@@ -2558,6 +2375,42 @@ end }
     }
 
     #[test]
+    fn unfocused_paste_needs_a_visible_editor_even_on_a_writable_route() {
+        let mut roots = Roots::default();
+        package(&mut roots, "hidden", 1, "ui.stack({ bar })");
+        package(&mut roots, "visible", 1, "ui.with_header(bar, content)");
+        for (name, count) in [("hidden", 0), ("visible", 1)] {
+            let mut runner = RuneScreenRunner::with_root(
+                workspace(1280.),
+                (1280., 900.),
+                &roots,
+                &choice(name),
+            )
+            .unwrap();
+            runner.open(Route::NewRun);
+            assert!(
+                runner
+                    .state()
+                    .with_workspace(|ws| ws.composer_target().is_some())
+            );
+            let image = rune::clipboard::ClipboardImage::from_rgba(
+                1,
+                1,
+                &[2, 3, 4, 255],
+            )
+            .unwrap();
+            runner.paste_content(
+                rune::ClipboardContent::new("").with_image(image),
+            );
+            assert_eq!(
+                runner.state().active_composer_image_count(),
+                count,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn client_activation_lifetime_repeats_native_clicks_on_one_root_mount() {
         for width in [390.0, 1440.0] {
             let mut roots = Roots::default();
@@ -2629,12 +2482,12 @@ end }
 local h = require("heiko")
 return h.ui.root { id = "window", render = function(view)
     assert(view.workspace == nil and view.registry == nil)
-    local read = view.run_header
-    if read == nil then return h.ui.text("No selected run") end
-    if read.state == "unavailable" then return h.ui.text("Run unavailable") end
-    local header = read.header
-    assert(header.items == nil and header.transcript == nil)
-    return h.ui.text(read.state .. ":" .. header.project .. ":" .. header.title)
+    assert(view.run_header == nil and view.project_pages == nil and view.slots == nil)
+    local header = view.state.run_chrome
+    if header == nil then return h.ui.text("No selected run") end
+    assert(header.kind=="ready" and header.items == nil and header.transcript == nil)
+    local connection = if header.control.kind == "offline" then "offline" else "connected"
+    return h.ui.text(connection .. ":" .. view.state.owner.id .. ":" .. header.title)
 end }
 "#
                     .into(),
@@ -2658,12 +2511,12 @@ end }
                     == Some("PRIVATE TRANSCRIPT"))
             );
         };
-        shown(&runner, "ready:personal:Open alpha");
+        shown(&runner, "connected:personal:Open alpha");
         runner.state_mut().use_remote_shell();
         runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
-        shown(&runner, "stale:personal:Open alpha");
+        shown(&runner, "offline:personal:Open alpha");
         assert!(runner.state_mut().take_workspace_events().is_empty());
         runner.state_mut().navigate_workspace(Route::inbox());
         runner.invalidate();
@@ -2802,8 +2655,16 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(&state, Input::capture(&state, (390.0, 844.0), false))
-            .unwrap();
+        old.refresh(
+            &state,
+            Input::capture(
+                &state,
+                (390., 844.),
+                false,
+                TranscriptPosition::Tail,
+            ),
+        )
+        .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
         let key = rendered.frame.bindings.values().next().unwrap();

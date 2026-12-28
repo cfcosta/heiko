@@ -12,7 +12,7 @@ use heiko_ui_state::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::Route,
     update::HostUpdate,
-    workspace::{PhoneEvent, WorkspaceEvent},
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -38,10 +38,10 @@ fn is_causal_write(
 ) -> bool {
     matches!(
         event,
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event,
             class_a: Some(_),
-        } if event.plugin == plugin
+        }) if event.plugin == plugin
             && event.key == key
             && match value {
                 Some(text) => {
@@ -69,10 +69,10 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
     events
         .iter()
         .filter_map(|ev| match ev {
-            WorkspaceEvent::Ui {
+            WorkspaceEvent::Command(HostCommand::Ui {
                 class_a: Some(stamp),
                 ..
-            } => stamp.delta.as_deref().cloned(),
+            }) => Some((*stamp.delta).clone()),
             _ => None,
         })
         .collect()
@@ -290,7 +290,7 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     assert!(
         submit_events
             .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { prompt, .. } if prompt == "Ship it")),
+            .any(|ev| matches!(ev, WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) if prompt == "Ship it")),
         "submit must emit NewRun"
     );
     assert_eq!(desktop.state().composer_text(), "");
@@ -381,9 +381,10 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     runner.state_mut().apply(ShellAction::SubmitPrompt);
     let empty_events = runner.state_mut().take_workspace_events();
     assert!(
-        !empty_events
-            .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { .. })),
+        !empty_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Command(HostCommand::NewRun { .. })
+        )),
         "empty Inbox must never emit NewRun, got {empty_events:?}"
     );
     runner.state_mut().composer.clear();
@@ -433,7 +434,7 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     // Switching Inbox preview to r-ask-2 must NOT carry r-ask-1's text.
     runner.state_mut().navigate_workspace(Route::Inbox {
         done: false,
-        item: Some("inbox-r-ask-2".to_owned()),
+        item: Some(heiko_ui_state::route::InboxSelection::run("r-ask-2")),
     });
     runner.invalidate();
     runner.settle();
@@ -459,15 +460,16 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     assert!(
         send_events.iter().any(|ev| matches!(
             ev,
-            WorkspaceEvent::Say { run, text, .. }
+            WorkspaceEvent::Command(HostCommand::Say { run, text, .. })
                 if run.0.as_ref() == "r-ask-2" && text == "Answer for second"
         )),
         "Inbox preview Send must emit Say for previewed run r-ask-2, got {send_events:?}"
     );
     assert!(
-        !send_events
-            .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::NewRun { .. })),
+        !send_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Command(HostCommand::NewRun { .. })
+        )),
         "Inbox preview Send must never emit NewRun, got {send_events:?}"
     );
     assert!(
@@ -481,10 +483,10 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     );
 }
 
-// ── Issue #57: Scope New Run drafts by project ──
+// ── Issue #57: Scope New Run drafts by owner ──
 
 #[test]
-fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
+fn new_run_drafts_follow_their_owner_across_replicas() {
     let catalog = make_catalog(&[
         ("personal", "Project A"),
         ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Project B"),
@@ -504,33 +506,13 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
         Route::NewRun,
     );
 
-    // Seed a legacy unscoped `draft.new` in CRDT: project-scoped New Run must
-    // NOT copy or display it.
-    let mut legacy_delta = ClassAState::new();
-    let legacy_stamp =
-        heiko_crdt::dot::Hlc::new(50, 0, ReplicaId::from_bytes([99; 16]));
-    let delta = legacy_delta.set_ui(
-        COMPOSER_DRAFT_PLUGIN,
-        "draft.new",
-        Some(serde_json::Value::String("legacy text".into())),
-        ReplicaId::from_bytes([99; 16]),
-        legacy_stamp,
-    );
-    desktop
-        .state_mut()
-        .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 60);
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
         Some("draft.new.personal".to_owned())
     );
-    assert_eq!(
-        desktop.state().composer_text(),
-        "",
-        "legacy draft.new must not leak into proj-a"
-    );
 
-    // Desktop and phone editing New Run in proj-a share `draft.new.personal`.
-    desktop.click("composer-input").expect("focus proj-a");
+    // Desktop and phone editing New Run in personal share `draft.new.personal`.
+    desktop.click("composer-input").expect("focus personal");
     type_str(&mut desktop, "Alpha draft");
     let d_a =
         extract_class_a_deltas(&desktop.state_mut().take_workspace_events());
@@ -541,7 +523,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     }
     assert_eq!(phone.state().composer_text(), "Alpha draft");
 
-    // Switch desktop to proj-b and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
+    // Switch desktop to the agent and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
     desktop.state_mut().select_owner(
         "agent-0199b283-f06a-722b-8c75-476700ee0004"
             .parse()
@@ -558,19 +540,19 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     );
     assert_eq!(desktop.state().composer_text(), "");
 
-    desktop.click("composer-input").expect("focus proj-b");
+    desktop.click("composer-input").expect("focus the agent");
     type_str(&mut desktop, "Beta draft");
     let _ = desktop.state_mut().take_workspace_events();
 
-    // Switching back to proj-a restores Alpha draft.
+    // Switching back to personal restores Alpha draft.
     desktop.state_mut().select_owner(OwnerId::Personal);
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
     assert_eq!(desktop.state().composer_text(), "Alpha draft");
 
-    // Submitting in proj-a clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
-    desktop.click("composer-submit").expect("submit proj-a");
+    // Submitting in personal clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
+    desktop.click("composer-submit").expect("submit personal");
     let _ = desktop.state_mut().take_workspace_events();
     assert_eq!(desktop.state().composer_text(), "");
 
@@ -585,7 +567,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     assert_eq!(
         desktop.state().composer_text(),
         "Beta draft",
-        "clearing proj-a draft must not affect proj-b draft"
+        "clearing personal draft must not affect the agent draft"
     );
 }
 
@@ -596,23 +578,13 @@ fn plugin_test_view(
     _cx: &mut rune::Cx<RuneShellState>,
 ) -> rune::El {
     let node = Node::stack([
-        Node::input(
-            "rule",
-            Some("Add rule".into()),
-            false,
-            Some("add_rule".into()),
-            false,
-            false,
-            false,
-        ),
-        Node::input(
-            "api_key",
+        Node::input("rule", "Add rule", "add_rule", false),
+        Node::secret(
+            heiko_ui_plugin::credentials::PluginKey {
+                package: "heiko-constitution".into(),
+                name: "api_key".parse().unwrap(),
+            },
             Some("Secret key".into()),
-            false,
-            Some("save_key".into()),
-            false,
-            true,
-            false,
         ),
     ]);
     col()
@@ -632,7 +604,8 @@ const EDITOR_OWNER: &str = "shared-editor";
 const SECRET_OWNER: &str = "secret-editor";
 const EDITOR_DRAFT: &str = "entry.draft";
 const EDITOR_KEY: &str = "plugin-input-shared-editor-entry.draft";
-const SECRET_EDITOR_KEY: &str = "plugin-input-secret-editor-entry.draft";
+const SECRET_EDITOR_KEY: &str =
+    "plugin-input-secret-editor-secret/secret-editor/entry.draft";
 
 fn live_field_view(
     state: &RuneShellState,
@@ -644,15 +617,18 @@ fn live_field_view(
     }
     let width = state.window_size.0;
     for (owner, secret) in [(EDITOR_OWNER, false), (SECRET_OWNER, true)] {
-        let node = Node::input(
-            "entry",
-            Some("Entry".into()),
-            false,
-            Some("save_entry".into()),
-            false,
-            secret,
-            false,
-        );
+        let node = if secret {
+            Node::secret(
+                heiko_ui_plugin::credentials::PluginKey {
+                    package: owner.into(),
+                    name: "entry".parse().unwrap(),
+                },
+                Some("Entry".into()),
+            )
+        } else {
+            Node::input("entry", "Entry", "save_entry", false)
+        };
+
         body = body.child(heiko_ui_rune::plugins::plugin_tree(
             state,
             owner,
@@ -681,6 +657,15 @@ fn editor_resize(runtime: &mut Runtime<RuneShellState>, width: f32) {
     runtime.set_viewport((width, 600.0), 1.0);
     runtime.invalidate();
     settle_rt(runtime);
+}
+
+fn assert_commands_omit(events: Vec<WorkspaceEvent>, secret: &str) {
+    for event in events {
+        let WorkspaceEvent::Command(command) = event else {
+            panic!("expected a host command")
+        };
+        assert_secret_absent(&command, secret);
+    }
 }
 
 fn assert_secret_absent(
@@ -779,20 +764,16 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
                 EDITOR_DRAFT,
                 Some(suffix)
             ),);
-            let phone_events: Vec<PhoneEvent> = events
-                .into_iter()
-                .map(|event| {
-                    PhoneEvent::try_from(event)
-                        .expect("phone-encodable workspace event")
-                })
-                .collect();
-            assert_secret_absent(&phone_events, private);
+            assert_commands_omit(events, private);
         }
     }
 
     assert_eq!(
-        rt.state.plugin_inputs
-            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+        rt.state.plugin_inputs[&plugin_input_key(
+            SECRET_OWNER,
+            "secret/secret-editor/entry.draft",
+            true
+        )]
             .text,
         private
     );
@@ -802,7 +783,9 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
             Some(Some(suffix))
         );
         assert_eq!(
-            ws.synced.crdt.draft_value(SECRET_OWNER, EDITOR_DRAFT),
+            ws.synced
+                .crdt
+                .draft_value(SECRET_OWNER, "secret/secret-editor/entry.draft"),
             None
         );
         assert_secret_absent(&ws.synced.crdt, private);
@@ -843,14 +826,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
     settle_rt(&mut rt);
     let events = rt.state.take_workspace_events();
     assert!(has_causal_write(&events, EDITOR_OWNER, EDITOR_DRAFT, None));
-    let phone_events: Vec<PhoneEvent> = events
-        .into_iter()
-        .map(|event| {
-            PhoneEvent::try_from(event)
-                .expect("phone-encodable workspace event")
-        })
-        .collect();
-    assert_secret_absent(&phone_events, private);
+    assert_commands_omit(events, private);
     assert!(
         rt.state.plugin_inputs
             [&plugin_input_key(EDITOR_OWNER, EDITOR_DRAFT, false)]
@@ -858,8 +834,11 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
             .is_empty()
     );
     assert_eq!(
-        rt.state.plugin_inputs
-            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+        rt.state.plugin_inputs[&plugin_input_key(
+            SECRET_OWNER,
+            "secret/secret-editor/entry.draft",
+            true
+        )]
             .text,
         private
     );
@@ -900,7 +879,9 @@ fn live_native_field_multiline_composer_submits_the_exact_ime_commit_after_resiz
     let prompts: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::NewRun { prompt, .. } => Some(prompt.as_str()),
+            WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) => {
+                Some(prompt.as_str())
+            }
             _ => None,
         })
         .collect();
@@ -1014,7 +995,7 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     );
 
     // 3. Secret input remains strictly local and emits NO draft payload.
-    rt_a.try_click("plugin-input-heiko-constitution-api_key.draft")
+    rt_a.try_click("plugin-input-heiko-constitution-secret/heiko-constitution/api_key.draft")
         .expect("focus secret input on A");
     for ch in "sk-secret-123".chars() {
         rt_a.key(key_char(ch));
@@ -1027,8 +1008,11 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     );
     // The secret buffer lives under its own namespace, so the plain key the
     // plugin's ui_state projection and remote drafts use stays empty.
-    let secret_key =
-        plugin_input_key("heiko-constitution", "api_key.draft", true);
+    let secret_key = plugin_input_key(
+        "heiko-constitution",
+        "secret/heiko-constitution/api_key.draft",
+        true,
+    );
     assert_eq!(
         rt_a.state
             .plugin_inputs
@@ -1037,17 +1021,19 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
         Some("sk-secret-123")
     );
     assert!(
-        !rt_a
-            .state
-            .plugin_inputs
-            .contains_key("heiko-constitution:api_key.draft"),
+        !rt_a.state.plugin_inputs.contains_key(
+            "heiko-constitution:secret/heiko-constitution/api_key.draft"
+        ),
         "secret plugin input must not sit under the projected draft key"
     );
     assert_eq!(
         rt_a.state.with_workspace(|ws| {
             ws.synced
                 .crdt
-                .draft_value("heiko-constitution", "api_key.draft")
+                .draft_value(
+                    "heiko-constitution",
+                    "secret/heiko-constitution/api_key.draft",
+                )
                 .flatten()
                 .map(str::to_owned)
         }),
@@ -1060,10 +1046,14 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     let mut forged = ClassAState::new();
     let forged_delta = forged.set_ui(
         "heiko-constitution",
-        "api_key.draft",
+        "secret/heiko-constitution/api_key.draft",
         Some(serde_json::Value::String("forged-remote".into())),
         ReplicaId::from_bytes([99; 16]),
-        heiko_crdt::dot::Hlc::new(999, 0, ReplicaId::from_bytes([99; 16])),
+        heiko_crdt::dot::Hlc::new(
+            heiko_crdt::WallNanos::from_nanos(999),
+            0,
+            ReplicaId::from_bytes([99; 16]),
+        ),
     );
     rt_a.state.apply_host_update(
         &HostUpdate::ClassADelta(Box::new(forged_delta)),
@@ -1183,11 +1173,11 @@ impl LiveDraftSyncModel {
             2 => Route::Run(AgentRunId("r-2".into())),
             3 => Route::Inbox {
                 done: false,
-                item: Some("inbox-r-1".into()),
+                item: Some(heiko_ui_state::route::InboxSelection::run("r-1")),
             },
             _ => Route::Inbox {
                 done: false,
-                item: Some("inbox-r-2".into()),
+                item: Some(heiko_ui_state::route::InboxSelection::run("r-2")),
             },
         };
         let s = self.peer_mut(peer);
@@ -1201,7 +1191,7 @@ impl LiveDraftSyncModel {
     }
 
     #[rule(weight = 2)]
-    fn switch_project(&mut self, tc: hegel::TestCase) {
+    fn switch_owner(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
         let proj = tc.draw(hegel::generators::sampled_from(vec![
             "personal",
@@ -1254,7 +1244,9 @@ impl LiveDraftSyncModel {
                         assert!(
                             !evs.iter().any(|e| matches!(
                                 e,
-                                WorkspaceEvent::NewRun { .. }
+                                WorkspaceEvent::Command(
+                                    HostCommand::NewRun { .. }
+                                )
                             )),
                             "Inbox submit must never emit NewRun"
                         );
@@ -1352,18 +1344,10 @@ impl LiveDraftSyncModel {
             });
             assert!(!secret_in_crdt);
 
-            // 3. NewRun draft key is always project-scoped (never legacy draft.new).
             if peer.route() == Route::NewRun {
-                let key = peer.with_workspace(|ws| ws.composer_draft_key());
-                assert!(
-                    matches!(
-                        key.as_deref(),
-                        Some(
-                            "draft.new.personal"
-                                | "draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004"
-                        )
-                    ),
-                    "project-scoped NewRun must never use legacy draft.new, got {key:?}"
+                assert_eq!(
+                    peer.with_workspace(|ws| ws.composer_draft_key()),
+                    Some(format!("draft.new.{}", peer.active_owner()))
                 );
             }
         }
@@ -1685,7 +1669,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
                 .unwrap(),
         );
         desktop.state_mut().navigate_workspace(Route::NewRun);
-        desktop.set_composer("other project");
+        desktop.set_composer("other owner");
         send_deltas(&mut desktop, &mut phone, 100);
 
         desktop.state_mut().select_owner(OwnerId::Personal);
@@ -1729,7 +1713,84 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
                     .unwrap(),
             );
             runner.state_mut().navigate_workspace(Route::NewRun);
-            assert_eq!(runner.state().composer_text(), "other project");
+            assert_eq!(runner.state().composer_text(), "other owner");
         }
+    }
+}
+
+#[test]
+fn only_the_local_plugin_key_editor_can_submit_a_secret() {
+    use heiko_ui_plugin::{
+        credentials::Edit,
+        luau::catalog::MANAGER,
+        tree::PieceSource,
+    };
+    const FIELD: &str =
+        "plugin-input-heiko-luau-plugins-secret/heiko-github/github.draft";
+    fn view(
+        state: &RuneShellState,
+        _: &mut rune::Cx<RuneShellState>,
+    ) -> rune::El {
+        let node = Node::lower(
+            &serde_json::json!({"piece":"secret","name":"github","submit":"echo","placeholder":"Token"}),
+            Some(&PieceSource {
+                plugin: "heiko-github",
+                action_prefix: "luau-app/",
+                map_link: None,
+                submit_action: None,
+                app_credentials: true,
+            }),
+        );
+        heiko_ui_rune::plugins::plugin_tree(
+            state,
+            MANAGER,
+            "github-setup",
+            &node,
+            Default::default(),
+            600.,
+        )
+    }
+    for phone in [false, true] {
+        let mut state = new_workspace_state(800., 88);
+        state.set_phone_preview(phone);
+        state.take_workspace_events();
+        let mut rt =
+            Runtime::new(state, view, (800., 600.), Env::new(true, 1.));
+        heiko_ui_kit_rune::assets::register_fonts(&mut rt);
+        settle_rt(&mut rt);
+        if phone {
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(FIELD))
+            );
+            continue;
+        }
+        rt.try_click(FIELD).unwrap();
+        let canary = "fake-plugin-key";
+        for ch in canary.chars() {
+            rt.key(key_char(ch));
+            settle_rt(&mut rt);
+        }
+        assert!(field_snapshot(&rt, FIELD).text.is_none());
+        assert!(rt.state.take_workspace_events().is_empty());
+        rt.key(crate::common::key(Key::Enter));
+        settle_rt(&mut rt);
+        let events = rt.state.take_workspace_events();
+        assert!(
+            matches!(events.as_slice(),[WorkspaceEvent::EditKey{change:Edit::Plugin{key,value},..}]
+            if key.package=="heiko-github" && key.name.as_str()=="github" && value.expose()==canary),
+            "{events:?}"
+        );
+        assert!(!serde_json::to_string(&events).unwrap().contains(canary));
+        assert!(!format!("{events:?}").contains(canary));
+        assert!(
+            !rt.state
+                .plugin_inputs
+                .values()
+                .any(|edit| edit.text.contains(canary))
+        );
+        rt.state
+            .with_workspace(|ws| assert_secret_absent(&ws.synced.crdt, canary));
     }
 }

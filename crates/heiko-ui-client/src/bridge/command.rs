@@ -244,8 +244,7 @@ pub enum SetupCommand {
     PairFlowCancel,
     PairFlowDone,
     PhonesSetAllowed { allowed: bool },
-    PhonesListenOn { id: String },
-    PhonesRevoke { id: String, paired_at: String },
+    PhonesChoose { id: String },
     RepoRowToggle { repository: String },
     RepoRowUpdate { repository: String },
     RepoRowRemove { repository: String },
@@ -291,8 +290,12 @@ pub enum NavCommand {
         row: String,
     },
     InboxPreviewBack,
-    InboxPreviewOpenRun,
-    InboxPreviewSend,
+    InboxPreviewOpenRun {
+        run: String,
+    },
+    InboxPreviewSend {
+        run: String,
+    },
     InboxPreviewAnswer {
         id: String,
     },
@@ -321,13 +324,13 @@ pub enum NavCommand {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunCommand {
     NewRunRetryLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunEditLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunDismissLaunch {
-        request: String,
+        request: heiko_identity::RequestId,
     },
     NewRunOpenRecentRun {
         run: String,
@@ -350,9 +353,6 @@ pub enum RunCommand {
         item: String,
     },
     TranscriptJumpToLatest,
-    TranscriptOpenLink {
-        url: String,
-    },
     TranscriptToggleTool {
         call_id: String,
     },

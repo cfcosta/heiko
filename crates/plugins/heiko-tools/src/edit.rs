@@ -27,24 +27,25 @@ use crate::{ABORTED, beneath, lock, path::Root};
 const DESCRIPTION: &str = "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.";
 
 /// One targeted replacement (`{ oldText, newText }`).
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct EditEntry {
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct EditEntry {
     /// Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call.
-    #[serde(rename = "oldText")]
-    pub old_text: String,
+    #[schemars(length(min = 1))]
+    old_text: String,
     /// Replacement text for this targeted edit.
-    #[serde(rename = "newText")]
-    pub new_text: String,
+    new_text: String,
 }
 
 /// Arguments of the `edit` tool.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EditArgs {
+struct EditArgs {
     /// Path to the file to edit (relative or absolute)
-    pub path: String,
+    path: String,
     /// One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.
-    pub edits: Vec<EditEntry>,
+    #[schemars(length(min = 1))]
+    edits: Vec<EditEntry>,
 }
 
 struct EditTool {
@@ -76,10 +77,6 @@ impl TypedTool for EditTool {
         Exposure::ModelOnly
     }
 
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        prepare_edit_arguments(raw)
-    }
-
     /// The file it changes, as its path resolves: calls on one file run
     /// in the order the model made them.
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
@@ -91,12 +88,7 @@ impl TypedTool for EditTool {
         args: EditArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        if args.edits.is_empty() {
-            return Err(ToolError::from(
-                "Edit tool input is invalid. edits must contain at least one replacement.",
-            ));
-        }
-
+        let args = EditBatch::from_args(args)?;
         let resolved = self.root.resolve_checked_async(&args.path).await?;
         let _guard = lock::lock(&resolved).await;
 
@@ -127,7 +119,7 @@ impl TypedTool for EditTool {
         })?;
         let (bom, content) = split_bom(&raw_text);
 
-        let applied = apply_edits_to_content(content, &args.edits, &args.path)?;
+        let applied = args.apply(content)?;
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::from(ABORTED));
         }
@@ -161,90 +153,38 @@ impl TypedTool for EditTool {
     }
 }
 
-/// Normalizes accepted `edit` tool argument representations without ever
-/// discarding an explicitly supplied `edits` field or merging competing forms:
-///
-/// 1. **Canonical**: `{ path, edits: [{ oldText, newText }, ...] }` (no
-///    top-level `oldText`/`newText`).
-/// 2. **Compatibility `edits` forms** (only when top-level `oldText` and
-///    `newText` are absent): a single `{ oldText, newText }` object or a JSON
-///    string decoding to an array or single `{ oldText, newText }` object is
-///    normalized to an `edits` array.
-/// 3. **Legacy-only** (only when `edits` is absent): top-level string
-///    `oldText` + `newText` is normalized to `edits: [{ oldText, newText }]`.
-///
-/// Mixed forms (`edits` alongside top-level `oldText` or `newText`) and
-/// malformed `edits` values are left untouched so schema validation and
-/// `Edit::call` reject them without writing to disk.
-fn prepare_edit_arguments(raw: Value) -> Value {
-    let Value::Object(mut map) = raw else {
-        return raw;
-    };
-
-    let has_edits = map.contains_key("edits");
-    let has_legacy_key =
-        map.contains_key("oldText") || map.contains_key("newText");
-
-    if has_edits && has_legacy_key {
-        return Value::Object(map);
-    }
-
-    if has_edits {
-        if let Some(edits_value) = map.get("edits").cloned() {
-            match edits_value {
-                Value::String(s) => {
-                    if let Ok(parsed) = serde_json::from_str::<Value>(&s) {
-                        if parsed.is_array() {
-                            map.insert("edits".to_owned(), parsed);
-                        } else if is_single_edit_input(&parsed) {
-                            map.insert(
-                                "edits".to_owned(),
-                                Value::Array(vec![parsed]),
-                            );
-                        }
-                    }
-                }
-                other if is_single_edit_input(&other) => {
-                    map.insert("edits".to_owned(), Value::Array(vec![other]));
-                }
-                _ => {}
-            }
-        }
-        return Value::Object(map);
-    }
-
-    let old_text = map
-        .get("oldText")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let new_text = map
-        .get("newText")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if let (Some(old_text), Some(new_text)) = (old_text, new_text) {
-        map.remove("oldText");
-        map.remove("newText");
-        map.insert(
-            "edits".to_owned(),
-            Value::Array(vec![
-                json!({"oldText": old_text, "newText": new_text}),
-            ]),
-        );
-    }
-
-    Value::Object(map)
+/// One canonical batch. Every needle is nonempty and every replacement
+/// uses LF before we resolve a path or take its lock.
+struct EditBatch {
+    path: String,
+    edits: Vec<(String, String)>,
 }
 
-/// A `{ oldText: string, newText: string }` object, as a single edit
-/// mistakenly sent instead of a one-element `edits` array.
-fn is_single_edit_input(value: &Value) -> bool {
-    matches!(
-        value,
-        Value::Object(o)
-            if o.len() == 2
-                && matches!(o.get("oldText"), Some(Value::String(_)))
-                && matches!(o.get("newText"), Some(Value::String(_)))
-    )
+impl EditBatch {
+    fn from_args(EditArgs { path, edits }: EditArgs) -> Result<Self, ToolError> {
+        let total = edits.len();
+        if total == 0 {
+            return Err(ToolError::from(
+                "Edit tool input is invalid. edits must contain at least one replacement.",
+            ));
+        }
+        let mut normalized = Vec::with_capacity(total);
+        for (i, edit) in edits.into_iter().enumerate() {
+            if edit.old_text.is_empty() {
+                return Err(ToolError::from(empty_old_text_error(
+                    &path, i, total,
+                )));
+            }
+            normalized.push((
+                normalize_to_lf(&edit.old_text),
+                normalize_to_lf(&edit.new_text),
+            ));
+        }
+        Ok(Self {
+            path,
+            edits: normalized,
+        })
+    }
 }
 
 fn edit_io_error(path: &str, err: &io::Error) -> String {
@@ -489,11 +429,17 @@ impl FuzzyView {
     }
 }
 
-fn count_occurrences(haystack: &str, needle: &str) -> usize {
-    if needle.is_empty() {
-        return 0;
+/// A unique match carries its byte offset. An ambiguous match carries
+/// its count so the model can provide more context.
+fn unique_match(haystack: &str, needle: &str) -> Result<Option<usize>, usize> {
+    let mut hits = haystack.match_indices(needle);
+    let Some((offset, _)) = hits.next() else {
+        return Ok(None);
+    };
+    if hits.next().is_some() {
+        return Err(2 + hits.count());
     }
-    haystack.matches(needle).count()
+    Ok(Some(offset))
 }
 
 fn empty_old_text_error(path: &str, index: usize, total: usize) -> String {
@@ -582,114 +528,92 @@ struct AppliedEdits {
     new_lf: String,
 }
 
-/// Resolves each edit independently (exact first, then fuzzy) to an
-/// unambiguous byte span of `content`, verifies non-overlap in original byte
-/// coordinates, and splices replacements directly into `content` so every
-/// byte outside the matched spans stays untouched.
-fn apply_edits_to_content(
-    content: &str,
-    edits: &[EditEntry],
-    path: &str,
-) -> Result<AppliedEdits, ToolError> {
-    let normalized_edits: Vec<(String, String)> = edits
-        .iter()
-        .map(|e| (normalize_to_lf(&e.old_text), normalize_to_lf(&e.new_text)))
-        .collect();
-    let total = normalized_edits.len();
+impl EditBatch {
+    /// Resolves each edit independently (exact first, then fuzzy) to an
+    /// unambiguous byte span of `content`, verifies non-overlap in original byte
+    /// coordinates, and splices replacements directly into `content` so every
+    /// byte outside the matched spans stays untouched.
+    fn apply(&self, content: &str) -> Result<AppliedEdits, ToolError> {
+        let path = &self.path;
+        let total = self.edits.len();
+        let default_ending = detect_line_ending(content);
+        let lf = LfView::new(content);
+        let mut fuzzy_view: Option<FuzzyView> = None;
 
-    for (i, (old, _)) in normalized_edits.iter().enumerate() {
-        if old.is_empty() {
-            return Err(ToolError::from(empty_old_text_error(path, i, total)));
+        let mut matched: Vec<MatchedEdit> = Vec::with_capacity(total);
+        for (i, (lf_old, lf_new)) in self.edits.iter().enumerate() {
+            let duplicate =
+                |count| ToolError::from(duplicate_error(path, i, total, count));
+            let (orig_start, orig_end) = if let Some(lf_start) =
+                unique_match(&lf.text, lf_old).map_err(duplicate)?
+            {
+                lf.orig_span(lf_start, lf_start + lf_old.len())
+            } else {
+                let fuzzy_old = normalize_for_fuzzy_match(lf_old);
+                if fuzzy_old.is_empty() {
+                    return Err(ToolError::from(not_found_error(
+                        path, i, total,
+                    )));
+                }
+                let view =
+                    fuzzy_view.get_or_insert_with(|| FuzzyView::new(&lf.text));
+                let f_start = unique_match(&view.text, &fuzzy_old)
+                    .map_err(duplicate)?
+                    .ok_or_else(|| {
+                        ToolError::from(not_found_error(path, i, total))
+                    })?;
+                let (lf_start, lf_end) = view
+                    .map_to_lf_span(f_start, f_start + fuzzy_old.len())
+                    .ok_or_else(|| {
+                        ToolError::from(ambiguous_fuzzy_span_error(
+                            path, i, total,
+                        ))
+                    })?;
+                lf.orig_span(lf_start, lf_end)
+            };
+
+            let matched_slice = &content[orig_start..orig_end];
+            let span_ending = if matched_slice.contains("\r\n") {
+                "\r\n"
+            } else if matched_slice.contains('\n') {
+                "\n"
+            } else {
+                default_ending
+            };
+            let replacement = restore_line_endings(lf_new, span_ending);
+
+            matched.push(MatchedEdit {
+                edit_index: i,
+                orig_start,
+                orig_end,
+                replacement,
+            });
         }
-    }
 
-    let default_ending = detect_line_ending(content);
-    let lf = LfView::new(content);
-    let mut fuzzy_view: Option<FuzzyView> = None;
-
-    let mut matched: Vec<MatchedEdit> = Vec::with_capacity(total);
-    for (i, (lf_old, lf_new)) in normalized_edits.iter().enumerate() {
-        let exact_count = count_occurrences(&lf.text, lf_old);
-        let (orig_start, orig_end) = if exact_count == 1 {
-            let lf_start = lf.text.find(lf_old.as_str()).expect("count == 1");
-            lf.orig_span(lf_start, lf_start + lf_old.len())
-        } else if exact_count > 1 {
-            return Err(ToolError::from(duplicate_error(
-                path,
-                i,
-                total,
-                exact_count,
-            )));
-        } else {
-            let fuzzy_old = normalize_for_fuzzy_match(lf_old);
-            if fuzzy_old.is_empty() {
-                return Err(ToolError::from(not_found_error(path, i, total)));
-            }
-            let view =
-                fuzzy_view.get_or_insert_with(|| FuzzyView::new(&lf.text));
-            let fuzzy_count = count_occurrences(&view.text, &fuzzy_old);
-            if fuzzy_count == 0 {
-                return Err(ToolError::from(not_found_error(path, i, total)));
-            }
-            if fuzzy_count > 1 {
-                return Err(ToolError::from(duplicate_error(
+        matched.sort_by_key(|m| m.orig_start);
+        for pair in matched.windows(2) {
+            let (previous, current) = (&pair[0], &pair[1]);
+            if previous.orig_end > current.orig_start {
+                return Err(ToolError::from(overlap_error(
                     path,
-                    i,
-                    total,
-                    fuzzy_count,
+                    previous.edit_index,
+                    current.edit_index,
                 )));
             }
-            let f_start =
-                view.text.find(fuzzy_old.as_str()).expect("count == 1");
-            let (lf_start, lf_end) = view
-                .map_to_lf_span(f_start, f_start + fuzzy_old.len())
-                .ok_or_else(|| {
-                    ToolError::from(ambiguous_fuzzy_span_error(path, i, total))
-                })?;
-            lf.orig_span(lf_start, lf_end)
-        };
-
-        let matched_slice = &content[orig_start..orig_end];
-        let span_ending = if matched_slice.contains("\r\n") {
-            "\r\n"
-        } else if matched_slice.contains('\n') {
-            "\n"
-        } else {
-            default_ending
-        };
-        let replacement = restore_line_endings(lf_new, span_ending);
-
-        matched.push(MatchedEdit {
-            edit_index: i,
-            orig_start,
-            orig_end,
-            replacement,
-        });
-    }
-
-    matched.sort_by_key(|m| m.orig_start);
-    for pair in matched.windows(2) {
-        let (previous, current) = (&pair[0], &pair[1]);
-        if previous.orig_end > current.orig_start {
-            return Err(ToolError::from(overlap_error(
-                path,
-                previous.edit_index,
-                current.edit_index,
-            )));
         }
-    }
 
-    let new_content = apply_replacements(content, &matched);
-    if content == new_content {
-        return Err(ToolError::from(no_change_error(path, total)));
-    }
+        let new_content = apply_replacements(content, &matched);
+        if content == new_content {
+            return Err(ToolError::from(no_change_error(path, total)));
+        }
 
-    let new_lf = normalize_to_lf(&new_content);
-    Ok(AppliedEdits {
-        new_content,
-        base_lf: lf.text,
-        new_lf,
-    })
+        let new_lf = normalize_to_lf(&new_content);
+        Ok(AppliedEdits {
+            new_content,
+            base_lf: lf.text,
+            new_lf,
+        })
+    }
 }
 
 /// Splices `replacements` (sorted by `orig_start`, non-overlapping) into

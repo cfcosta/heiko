@@ -14,6 +14,7 @@ use std::sync::{
 };
 
 use heiko_luau_plugins::{
+    PackageSource,
     Standing,
     registry::{Registry, Setup},
     runtime::{Files, Loaded, Manifest, load},
@@ -172,7 +173,7 @@ fn versions_activate_or_keep_the_one_before() {
     // It does not load: the version before stays, and the error shows.
     let (v4, trunk) = checkout(home.path(), 4, "return heiko.plugin {", None);
     block_on_io(registry.reload(&v4, &trunk));
-    assert!(matches!(standing(&registry), Standing::Broken { .. }));
+    assert!(matches!(standing(&registry), Standing::Broken));
     assert_eq!(block_on_io(registry.active()).len(), 1);
 }
 
@@ -676,12 +677,24 @@ fn a_plugin_fills_the_forge_slot() {
     assert_eq!(block_on_io(forge.signed_in()), None);
     let error = block_on_io(forge.remote(&me)).unwrap_err().to_string();
     assert!(error.contains("forge-token"), "{error}");
-    block_on_io(registry.set_secret("greet", "forge-token", "t0k3n")).unwrap();
+    block_on_io(registry.set_secret(
+        "greet",
+        &"forge-token".parse().unwrap(),
+        &heiko_ui_plugin::credentials::KeyValue::parse("t0k3n").unwrap(),
+    ))
+    .unwrap();
     assert_eq!(block_on_io(forge.signed_in()).as_deref(), Some("cainã"));
     let remote = block_on_io(forge.remote(&me)).unwrap();
     assert_eq!(remote.token.as_deref(), Some("t0k3n"));
     // A secret it does not name is refused.
-    assert!(block_on_io(registry.set_secret("greet", "github", "x")).is_err());
+    assert!(
+        block_on_io(registry.set_secret(
+            "greet",
+            &"github".parse().unwrap(),
+            &heiko_ui_plugin::credentials::KeyValue::parse("x").unwrap()
+        ))
+        .is_err()
+    );
 
     let repos = block_on_io(forge.repos()).unwrap();
     assert_eq!(repos[0].name, me);
@@ -1090,8 +1103,8 @@ fn a_built_in_override_activates_and_keeps_slot_order() {
         .map(|entry| {
             (
                 entry.name.as_str(),
-                entry.is_built_in(),
-                entry.overrides_built_in(),
+                entry.source() != PackageSource::User,
+                entry.source() == PackageSource::Override,
             )
         })
         .collect();
@@ -1419,6 +1432,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         store
             .append(
                 heiko_store::Append::Open {
+                    request: heiko_store::RequestId::fresh(),
                     run: &id.0,
                     origin: &origin,
                 },
@@ -1662,8 +1676,11 @@ impl OverrideRegistryMachine {
             let entry = &overview.plugins[i];
             let slot = &self.model[i];
             assert_eq!(entry.name, OVERRIDE_NAMES[i]);
-            assert!(entry.is_built_in());
-            assert_eq!(entry.overrides_built_in(), slot.trunk.is_some());
+            assert!(entry.source() != PackageSource::User);
+            assert_eq!(
+                entry.source() == PackageSource::Override,
+                slot.trunk.is_some()
+            );
             assert!(!entry.keeps_earlier());
             if slot.disabled {
                 assert_eq!(entry.standing(), Standing::Disabled);
@@ -1675,10 +1692,7 @@ impl OverrideRegistryMachine {
                             .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
                     }
                     Some(OverrideTrunkKind::Broken) => {
-                        assert!(matches!(
-                            entry.standing(),
-                            Standing::Broken { .. }
-                        ));
+                        assert!(matches!(entry.standing(), Standing::Broken));
                     }
                     Some(OverrideTrunkKind::Failing) => {
                         assert_eq!(entry.standing(), Standing::Failing);

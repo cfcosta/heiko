@@ -38,7 +38,7 @@ use self::tree_sandbox::{SandboxAction, TreeSandboxState, tree_sandbox_view};
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
-    let mut event = match event {
+    match event {
         WorkspaceEvent::Pair(pair) => {
             let request = match pair {
                 PairRequest::Scan => json!("Scan"),
@@ -51,27 +51,13 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
                 PairRequest::Discard(id) => json!({"Discard": id}),
                 PairRequest::Cancel => json!("Cancel"),
             };
-            return Ok(json!({"Pair": request}));
+            Ok(json!({"Pair": request}))
         }
         WorkspaceEvent::SyncClassA(state) => {
-            return Ok(json!({"SyncClassA": {"empty": state.is_empty()}}));
+            Ok(json!({"SyncClassA": {"empty": state.is_empty()}}))
         }
-        event => event.clone(),
-    };
-    // Scalar stamps describe causality. The binary delta may have non-string
-    // map keys. Tests read the actual edit from the containing Ui command.
-    let class_a = match &mut event {
-        WorkspaceEvent::Ui { class_a, .. }
-        | WorkspaceEvent::CloseRun { class_a, .. }
-        | WorkspaceEvent::Say { class_a, .. }
-        | WorkspaceEvent::SetDefaultModel { class_a, .. }
-        | WorkspaceEvent::HideModel { class_a, .. } => class_a.as_mut(),
-        _ => None,
-    };
-    if let Some(class_a) = class_a {
-        class_a.delta = None;
+        event => serde_json::to_value(event),
     }
-    serde_json::to_value(event)
 }
 
 fn project_events(events: &[WorkspaceEvent]) -> Result<Value, String> {
@@ -145,7 +131,7 @@ pub(crate) fn ensure_plugins_installed() {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenRoot {
     #[default]
-    Automatic,
+    Packaged,
     Native,
 }
 
@@ -175,7 +161,7 @@ impl ScreenProfile {
             require_empty_registry()?;
             state.use_remote_shell();
         }
-        if matches!(self.root, ScreenRoot::Automatic) {
+        if matches!(self.root, ScreenRoot::Packaged) {
             heiko_ui_rune::shell::root::activate(state)?;
         }
         Ok(())
@@ -379,24 +365,31 @@ impl RuneSession {
         if self.is_phone() {
             require_empty_registry()?;
         }
-        let elements = self.runner.elements();
-        let contains = |key| {
-            elements
-                .iter()
-                .any(|node| !node.exiting && node.key.as_deref() == Some(key))
+
+        // A client render failure can fall back to native controls. Check
+        // what actually mounted against the requested profile, even if a
+        // test exercises controls that both renderers happen to expose.
+        let mounted = self.runner.elements().iter().any(|node| {
+            !node.exiting && node.key.as_deref() == Some("luau-window-root")
+        });
+        let selected = self.runner.state().selected_root();
+        let owner = match (self.profile.root, selected, mounted) {
+            (ScreenRoot::Packaged, root::Choice::Installed(owner), true)
+                if owner == root::default_identity() =>
+            {
+                Some(owner)
+            }
+            (ScreenRoot::Native, root::Choice::Bundled, false) => None,
+            (expected, selected, mounted) => {
+                return Err(format!(
+                    "requested {expected:?} but selected {selected:?}, Luau mounted = {mounted}"
+                ));
+            }
         };
-        let mounted = contains("luau-window-root");
-        let selected = match self.runner.state().selected_root() {
-            root::Choice::Bundled => None,
-            root::Choice::Installed(owner) => Some(owner),
-        };
-        let owner = selected.as_ref().filter(|_| mounted);
         Ok(json!({
-            "kind": if mounted { "luau" } else { "native" },
-            "owner": owner,
-            "body_adapter": mounted && contains("legacy-root-body"),
-            "platform": match self.profile.platform { ScreenPlatform::Desktop => "desktop", ScreenPlatform::Phone => "phone" },
-            "selected_owner": selected,
+            "kind":if owner.is_some() {"luau"} else {"native"},
+            "owner":owner,
+            "platform": match self.profile.platform { ScreenPlatform::Desktop=>"desktop", ScreenPlatform::Phone=>"phone" },
         }))
     }
 
@@ -602,15 +595,6 @@ impl RuneSession {
         outcome
     }
 
-    fn ensure_packaged_fixture_root(&mut self) -> Result<(), String> {
-        if matches!(self.profile.root, ScreenRoot::Automatic)
-            && self.runner.state().selected_root() == root::Choice::Bundled
-        {
-            heiko_ui_rune::shell::root::activate(self.runner.state_mut())?;
-        }
-        Ok(())
-    }
-
     fn open_screen(&mut self, screen: &str) -> Result<(), String> {
         use heiko_ui_state::{
             pairing::PairStep,
@@ -620,21 +604,15 @@ impl RuneSession {
         self.tree = None;
         let phone = self.is_phone();
         let opened = if let Some(s) = phone_lists::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(&mut self.runner);
             true
         } else if let Some(s) = phone_navigation::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(self.runner.state_mut());
             true
         } else if let Some(s) = sidebar::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(self.runner.state_mut());
             true
         } else if let Some(client) = screen.strip_prefix("client-") {
-            if !matches!(client, "repository-add-revoke" | "settings-bottom") {
-                self.ensure_packaged_fixture_root()?;
-            }
             match client {
                 "repository-add-revoke" => {
                     self.runner
@@ -1208,8 +1186,14 @@ impl RuneSession {
             }
             "__failure_context" => {
                 let mut out = String::new();
-                if let Ok(root) = self.inspect_root() {
-                    let _ = writeln!(out, "Application root {root}");
+                match self.inspect_root() {
+                    Ok(root) => {
+                        let _ = writeln!(out, "Application root {root}");
+                    }
+                    Err(error) => {
+                        let _ =
+                            writeln!(out, "Application root error: {error}");
+                    }
                 }
                 let boxes = self.probed_boxes();
                 let _ = writeln!(
@@ -1276,7 +1260,23 @@ fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
 
 #[cfg(test)]
 mod event_tests {
+    use heiko_ui_state::HostCommand;
+
     use super::*;
+
+    #[test]
+    fn a_packaged_screen_cannot_pass_under_native_recovery() {
+        ensure_plugins_installed();
+        let mut screen = RuneSession::new().unwrap();
+        screen.runner.settle();
+        assert_eq!(screen.inspect_root().unwrap()["kind"], "luau");
+        screen.runner.state_mut().recover_bundled_root();
+        screen.runner.invalidate();
+        screen.runner.settle();
+        assert!(screen.inspect_root().is_err());
+        screen.profile.root = ScreenRoot::Native;
+        assert_eq!(screen.inspect_root().unwrap()["kind"], "native");
+    }
 
     #[test]
     fn a_suggestion_fills_a_draft_without_starting_a_session() {
@@ -1317,7 +1317,8 @@ mod event_tests {
                 .iter()
                 .any(|e| matches!(
                     e,
-                    WorkspaceEvent::NewRun { .. } | WorkspaceEvent::Say { .. }
+                    WorkspaceEvent::Command(HostCommand::NewRun { .. })
+                        | WorkspaceEvent::Command(HostCommand::Say { .. })
                 ))
         );
     }
@@ -1352,7 +1353,7 @@ mod event_tests {
         let state = session.runner.state_mut();
         state
             .pending_workspace_events
-            .push(WorkspaceEvent::RefreshRepos);
+            .push(WorkspaceEvent::Command(HostCommand::RefreshRepos));
         state.navigate_workspace(heiko_ui_state::route::Route::Plugin {
             plugin,
             page,
@@ -1394,11 +1395,11 @@ mod event_tests {
         ]);
         let raw = [
             WorkspaceEvent::Pair(PairRequest::Discard(41)),
-            WorkspaceEvent::CloseRun {
+            WorkspaceEvent::Command(HostCommand::CloseRun {
                 run: heiko_agent::tool::RunId("parent".into()),
                 class_a: None,
-            },
-            WorkspaceEvent::RefreshRepos,
+            }),
+            WorkspaceEvent::Command(HostCommand::RefreshRepos),
         ];
         let ops = ["events", "take_events", "reset"];
         for first in ops {

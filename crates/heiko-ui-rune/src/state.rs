@@ -30,19 +30,15 @@ pub use heiko_ui_shell::{
     ShellLayout,
     SteeringDelivery,
 };
-pub(crate) use heiko_ui_shell::{
-    WaitingInboxRun,
-    default_agent,
-    inbox_plugin_resolution_id,
-};
+pub(crate) use heiko_ui_shell::{WaitingInboxRun, default_agent};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
-    route::Route,
+    route::{InboxSelection, Route},
     run_display::RunDisplay,
     update::HostUpdate,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::TextEdit;
 
@@ -235,7 +231,6 @@ pub struct RuneShellState {
     /// Selected transcript item `(run_id, item_id)` for direct-bridge state.
     pub(crate) transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
     /// Whether the transcript list is following the tail.
-    pub(crate) transcript_follow_tail: bool,
     /// Pending jump-to-latest request from direct Luau dispatch.
     pub(crate) transcript_jump_to_latest: bool,
     /// Selected inspector panel tab `(run_id, section_id)` for direct-bridge state.
@@ -359,7 +354,6 @@ impl RuneShellState {
             selected_speed: Speed::Standard,
             inspector_events_open: false,
             transcript_selected: None,
-            transcript_follow_tail: true,
             transcript_jump_to_latest: false,
             inspector_selected: None,
             expanded_cards: HashSet::new(),
@@ -1025,12 +1019,12 @@ impl RuneShellState {
             }
             (
                 (),
-                vec![WorkspaceEvent::SetDefaultModel {
+                vec![WorkspaceEvent::Command(HostCommand::SetDefaultModel {
                     agent,
                     choice,
                     catalog_provider: catalog_provider.map(str::to_owned),
                     class_a: None,
-                }],
+                })],
             )
         });
     }
@@ -1070,7 +1064,12 @@ impl RuneShellState {
                 .models
                 .settings
                 .set_app_model(choice.clone());
-            ((), vec![WorkspaceEvent::SetAppModel { choice }])
+            (
+                (),
+                vec![WorkspaceEvent::Command(HostCommand::SetAppModel {
+                    choice,
+                })],
+            )
         });
     }
 
@@ -1088,7 +1087,13 @@ impl RuneShellState {
                 .models
                 .settings
                 .set_plugin_model(&plugin, choice.clone());
-            ((), vec![WorkspaceEvent::SetPluginModel { plugin, choice }])
+            (
+                (),
+                vec![WorkspaceEvent::Command(HostCommand::SetPluginModel {
+                    plugin,
+                    choice,
+                })],
+            )
         });
     }
 
@@ -1303,14 +1308,14 @@ impl RuneShellState {
                         );
 
                         self.pending_workspace_events.push(
-                            WorkspaceEvent::Say {
+                            WorkspaceEvent::Command(HostCommand::Say {
                                 run,
                                 text: prompt.clone(),
                                 model: model_choice,
                                 images: wire_images,
                                 request,
                                 class_a: None,
-                            },
+                            }),
                         );
                     }
                 } else {
@@ -1461,8 +1466,9 @@ impl RuneShellState {
         });
         if control == Some(RunControls::Live) {
             self.cancelling_runs.insert(run.0.to_string());
-            self.pending_workspace_events
-                .push(WorkspaceEvent::Cancel { run: run.clone() });
+            self.pending_workspace_events.push(WorkspaceEvent::Command(
+                HostCommand::Cancel { run: run.clone() },
+            ));
         }
     }
 
@@ -1489,7 +1495,6 @@ impl RuneShellState {
                     let display = RunDisplay::of(run);
                     let unread = ws.unread(run);
                     WaitingInboxRun {
-                        id: format!("inbox-{}", run.id.0),
                         run_id: run.id.clone(),
                         title: run.title.clone(),
                         summary: display.summary(unread),
@@ -1500,11 +1505,11 @@ impl RuneShellState {
         })
     }
 
-    /// Project-scoped plugin items waiting in `points::INBOX`.
+    /// Owner-scoped plugin items waiting in `points::INBOX`.
     pub(crate) fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
-        let at = heiko_ui_plugin::points::AtProject::new(self.active_owner());
+        let at = self.active_owner();
         use heiko_ui_plugin::points::{INBOX, ISSUES};
         let mut items = crate::plugins::contributions_by(self, INBOX, &at);
         if let Some((plugin, book)) =
@@ -1565,7 +1570,7 @@ impl RuneShellState {
     ) -> Vec<ResolvedInboxItem> {
         let pending: HashSet<_> = plugin_items
             .iter()
-            .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
+            .map(|(plugin, item)| InboxSelection::notice(plugin, &item.id))
             .collect();
         self.with_workspace(|ws| {
             let answers = self
@@ -1588,7 +1593,7 @@ impl RuneShellState {
                 .map(|run| {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
-                        id: format!("inbox-done-{}", run.id.0),
+                        id: InboxSelection::run(&run.id),
                         run_id: Some(run.id.clone()),
                         title: run.title.clone(),
                         summary: display.summary(0),
@@ -1648,7 +1653,7 @@ impl RuneShellState {
     /// Takes the failed launch `request` back into the composer (issue
     /// #101): its prompt after the composer's newer text, its images
     /// after the attached ones, and its issue when none is picked.
-    pub fn edit_launch(&mut self, request: &str) {
+    pub fn edit_launch(&mut self, request: RequestId) {
         let now = heiko_ui_state::class_a::now_nanos();
         let Some(launch) =
             self.update_workspace(|ws| match ws.edit_launch(request, now) {
@@ -1964,7 +1969,7 @@ impl RuneShellState {
 fn plugin_fetch_event(
     (plugin, key, query): (String, String, serde_json::Value),
 ) -> WorkspaceEvent {
-    WorkspaceEvent::PluginFetch { plugin, key, query }
+    WorkspaceEvent::Command(HostCommand::PluginFetch { plugin, key, query })
 }
 
 /// Merges another replica's edit into a live field without echoing it:
@@ -1987,7 +1992,7 @@ mod resolution_tests {
 
     fn record(state: &mut RuneShellState, text: &str) {
         state.record_resolved_inbox(ResolvedInboxItem {
-            id: inbox_plugin_resolution_id("issues", "is-1"),
+            id: InboxSelection::notice("issues", "is-1"),
             run_id: None,
             title: "A local issue".to_owned(),
             summary: String::new(),
@@ -2000,7 +2005,7 @@ mod resolution_tests {
             .done_inbox_entries_with(&[])
             .into_iter()
             .filter(|entry| {
-                entry.id == inbox_plugin_resolution_id("issues", "is-1")
+                entry.id == InboxSelection::notice("issues", "is-1")
             })
             .map(|item| item.resolution)
             .collect()
@@ -2084,7 +2089,8 @@ mod submission_tests {
         assert!(
             !events.iter().any(|e| matches!(
                 e,
-                WorkspaceEvent::Say { .. } | WorkspaceEvent::Cancel { .. }
+                WorkspaceEvent::Command(HostCommand::Say { .. })
+                    | WorkspaceEvent::Command(HostCommand::Cancel { .. })
             )),
             "{events:?}"
         );

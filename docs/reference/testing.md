@@ -46,19 +46,19 @@ every test must meet. It covers:
 
 ## Tools
 
-| Tool                           | Use                                                                   |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests     |
-| `cargo nextest`                | Test runner, locally and in CI                                        |
-| `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
-| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
-| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation    |
-| `turmoil`                      | Deterministic simulated network and clock for the transport tests     |
-| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                            |
-| `cargo mutants`                | Test strength on the core modules                                     |
-| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                   |
-| `trybuild`                     | Compile-fail tests for the public API                                 |
-| `cargo bench`                  | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
+| Tool                                      | Use                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `hegeltest` (lib name `hegel`)            | Property-based tests: generators, shrinking, stateful model tests     |
+| `cargo nextest`                           | Test runner, locally and in CI                                        |
+| `heiko-testing`                           | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
+| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
+| `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation    |
+| `turmoil`                                 | Deterministic simulated network and clock for the transport tests     |
+| `tempfile`                                | Filesystem fixtures for `heiko-tools-host`                            |
+| `cargo mutants`                           | Test strength on the core modules                                     |
+| `python3 scripts/prepare-sqlx.py --check` | The committed `.sqlx/` metadata matches the queries                   |
+| `trybuild`                                | Compile-fail tests for the public API                                 |
+| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
 
 All of these are in the dev shell, except the crates, which come
 through Cargo. `hegeltest` is declared once in
@@ -476,11 +476,8 @@ also run in the nightly tier and under `cargo mutants`
 | Strict schema rewrite is idempotent                                                                                                                                                                                                   | Algebraic    |
 | A value valid under the original schema, with missing optional fields set to `null`, is valid under the strict schema                                                                                                                 | Metamorphic  |
 | A schema with a string `format` has a strict form exactly when OpenAI's strict mode takes the format, and a strict form holds no other                                                                                                | Invariant    |
-| Coercion leaves a value that already validates unchanged                                                                                                                                                                              | Invariant    |
-| Coercion is idempotent                                                                                                                                                                                                                | Algebraic    |
-| Coercing inside one or two containers (a property, `items`, either tuple spelling, `additionalProperties`, `$ref`) equals coercing the contents alone                                                                                 | Metamorphic  |
-| A scalar coerced under one to three type names comes out as pi's primitive table, written out in the test, says                                                                                                                       | Differential |
-| A number, a boolean or a one-element array gives the same result as its string or scalar form after coercion                                                                                                                          | Metamorphic  |
+| Valid tool inputs arrive unchanged and wrong types are rejected at the field path                                                                                                                                                     | Invariant    |
+| Model-only null placeholders disappear while nullable properties keep explicit nulls                                                                                                                                                  | Example      |
 | `before_tool` plugins: the result equals a left fold over the plugins in which the first `Block` or error wins                                                                                                                        | Model        |
 | **Loop, over generated scripts** (tool calls, tool results that succeed, fail or take time, steering, cancel at any point):                                                                                                           | Model        |
 | · every tool call in the transcript has exactly one result, including after a cancel                                                                                                                                                  |              |
@@ -489,7 +486,6 @@ also run in the nightly tier and under `cargo mutants`
 | · steered messages appear after the tool batch that was running, in the order they were sent                                                                                                                                          |              |
 | · the persisted usage equals the sum of the turns' usage                                                                                                                                                                              |              |
 | · in a parallel batch, tools whose virtual-time intervals could overlap do overlap; with any `Sequential` tool, no two intervals overlap                                                                                              |              |
-| · grouped calls start together, and no two groups overlap; groups start in the order their first calls come                                                                                                                           |              |
 | · a tool call cut off by a `length` stop never runs                                                                                                                                                                                   |              |
 | · a `ToolUpdate` sent after the tool's future resolved produces no event and no panic                                                                                                                                                 |              |
 | **Loop, step by step, against a model** (paused time): responses streamed, ended or failed; tools that end, fail or call tools; steers; cancels; answers sent back; compaction; failed writes; runs started again:                    | Model        |
@@ -838,10 +834,10 @@ Seed the suite with these cases from pi at `2b0a123`:
 
 ## sqlx in tests
 
-- `heiko_store_sqlite::memory()` runs the migrations on `sqlite::memory:`.
+- `heiko_store_sqlite::memory()` applies the current schema to an isolated database.
 - The query macros check against the committed `.sqlx/` metadata, so
   tests need no `DATABASE_URL`.
-- CI runs `cargo sqlx prepare --check`.
+- Local signoff runs `python3 scripts/prepare-sqlx.py --check`.
 
 ## Reflinks on real filesystems
 
@@ -860,8 +856,8 @@ shell, after changing `reflink.rs`.
 silent bug costs the most:
 
 - `heiko-ai`: the delta rule, the lane state and the event processor;
-- `heiko-agent`: the loop, plugins, runs (typed results, forks,
-  sub-agents), coercion and the strict schema rewrite;
+- `heiko-agent`: the loop, plugins, typed results, argument decoding
+  and the strict schema rewrite;
 - `heiko-decide`: answer checking;
 - `heiko-store-sqlite`: the append and transcript queries;
 - `heiko-tools-host`: `edit`, which rewrites files, and truncation.
@@ -951,7 +947,7 @@ commit status for the verified `HEAD` SHA. It runs the following checks.
    clippy loop over the phone plugins, and `cargo check --locked -p heiko-ui-state`
 3. `cargo deny check`
 4. `cargo nextest run --cargo-profile ci-tests --workspace --no-fail-fast --profile ci`
-5. `sqlx database setup` and `cargo sqlx prepare --check -- -p heiko-store-sqlite`
+5. `python3 scripts/prepare-sqlx.py --check`
    against a temporary SQLite file
 
 Common invocations:

@@ -727,6 +727,13 @@ impl Backend for Flaky {
     async fn run(&self, run: &str) -> heiko_store::Result<Option<RunRecord>> {
         self.track(self.inner.run(run)).await
     }
+
+    async fn launched(
+        &self,
+        request: heiko_store::RequestId,
+    ) -> heiko_store::Result<Option<RunRecord>> {
+        self.track(self.inner.launched(request)).await
+    }
     async fn recent_sessions(
         &self,
         limit: u32,

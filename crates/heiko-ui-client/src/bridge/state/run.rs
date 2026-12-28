@@ -17,7 +17,7 @@ pub enum LaunchStatusView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NewRunLaunchRow {
-    pub request: String,
+    pub request: heiko_identity::RequestId,
     pub project: String,
     pub headline: String,
     pub model: String,
@@ -43,16 +43,15 @@ pub struct NewRunState {
     pub project: String,
     pub revision: String,
     pub headline: &'static str,
-    pub has_composer_slot: bool,
     pub launches: Vec<NewRunLaunchRow>,
     pub ready_issues: Vec<NewRunReadyIssueRow>,
     pub recent_runs: Vec<NewRunRecentRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunAlertView {
-    pub title: String,
-    pub message: String,
+pub struct RunAlertView<'a> {
+    pub title: &'a str,
+    pub message: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -66,7 +65,7 @@ pub enum RunControls {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunChromeReady {
+pub struct RunChromeReady<'a> {
     pub run: String,
     pub owner: String,
     pub branch: Option<String>,
@@ -76,14 +75,14 @@ pub struct RunChromeReady {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewChromeBadge>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub alert: Option<RunAlertView>,
+    pub alert: Option<RunAlertView<'a>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RunChromeState {
+pub enum RunChromeState<'a> {
     Unavailable,
-    Ready(Box<RunChromeReady>),
+    Ready(Box<RunChromeReady<'a>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -161,7 +160,6 @@ pub enum TranscriptPageItem {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TranscriptPageRow {
     pub id: String,
-    pub revision: String,
     pub selected: bool,
     pub item: TranscriptPageItem,
 }
@@ -173,16 +171,7 @@ pub struct TranscriptPageState {
     pub count: usize,
     pub start: usize,
     pub follow_tail: bool,
-    pub complete: bool,
-    pub missing_count: usize,
     pub rows: Vec<TranscriptPageRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct TranscriptTextLink {
-    pub id: String,
-    pub url: String,
-    pub permitted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -194,9 +183,7 @@ pub enum TranscriptTextKind {
         mount_slot: Option<String>,
     },
     Assistant {
-        preview: String,
         rich_slot: String,
-        links: Vec<TranscriptTextLink>,
     },
     Notice {
         label: String,

@@ -101,12 +101,10 @@ local function table_head(): heiko.Piece
 end
 
 local function render(
-	page: heiko.History,
+	history_page: heiko.History,
 	window: heiko.Window,
 	_nav: heiko.Navigation
 ): heiko.Piece
-	local state = (window :: any).state
-	local history_page: heiko.History = (state and state.history) or page
 	local compact = window.viewport.width < 720
 	local title_items: { heiko.Piece } = { kit.heading("History") }
 	if history_page.count > 0 then

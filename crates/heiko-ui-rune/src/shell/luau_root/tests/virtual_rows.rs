@@ -55,7 +55,7 @@ return ui.root { id = "window", render = function(window, nav)
                 assert(#data == 1024)
                 local id = row_id(rank)
                 rows[#rows + 1] = { id = id, content = ui.button(id, nav.go({
-                    route = "inbox", done = false, item = id,
+                    route = "inbox", done = false, item = {kind = "run", id = id},
                 }), "open") }
             end
             return { revision = tostring(if late then 3 else revision), rows = rows }
@@ -263,7 +263,7 @@ fn client_virtual_rows_bounds_reads_and_keeps_the_scrolled_semantic_anchor() {
             heiko_ui_client::route::Route::from(state.route())
         });
         assert!(
-            matches!(wire_route, heiko_ui_client::route::Route::Inbox { item: Some(ref item), .. } if *item == format!("entry-{}", size - 1)),
+            matches!(wire_route, heiko_ui_client::route::Route::Inbox { item: Some(ref item), .. } if *item == heiko_ui_client::route::InboxSelection::run(format!("entry-{}", size - 1))),
             "{wire_route:?}"
         );
     }

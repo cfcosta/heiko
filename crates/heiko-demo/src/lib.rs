@@ -370,30 +370,31 @@ pub fn phones() -> heiko_phones::PhonesData {
         .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0))
         + 272_000;
     heiko_phones::PhonesData {
-        allowed: true,
         addresses: [("100.84.12.7", "Tailscale"), ("192.168.1.20", "wlan0")]
             .into_iter()
             .map(|(ip, label)| heiko_phones::LocalAddress {
-                ip: ip.into(),
+                ip: ip.parse().unwrap(),
                 label: label.into(),
             })
             .collect(),
-        listening: Some(computer.address.to_string()),
-        code: Some(heiko_phones::ShownCode {
-            text: code.to_string(),
-            address: code.address.to_string(),
-            secret: code.secret.to_string(),
-            certificate: code.fingerprint.short(),
-            lines: code.fingerprint.lines(),
-            expires,
-        }),
-        paired: vec![heiko_phones::Paired {
-            id: "d1".into(),
-            name: "Pixel 9".into(),
-            paired_at: "2026-09-28T19:12:40Z".into(),
-            last_seen: Some("2026-09-30T08:41:02Z".into()),
-        }],
-        error: None,
+        listener: heiko_phones::Listener::Listening(Box::new(
+            heiko_phones::Serving {
+                code: heiko_phones::ShownCode {
+                    text: code.to_string(),
+                    address: code.address.to_string().parse().unwrap(),
+                    secret: code.secret.to_string(),
+                    certificate: code.fingerprint.short(),
+                    lines: code.fingerprint.lines(),
+                    expires,
+                },
+                paired: vec![heiko_phones::Paired {
+                    id: "d1".into(),
+                    name: "Pixel 9".into(),
+                    paired_at: "2026-09-28T19:12:40Z".into(),
+                    last_seen: Some("2026-09-30T08:41:02Z".into()),
+                }],
+            },
+        )),
     }
 }
 

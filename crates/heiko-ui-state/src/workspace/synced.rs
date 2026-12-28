@@ -124,7 +124,7 @@ impl Synced {
             crdt,
         } = synced;
         if let Some(max) = crdt.max_hlc() {
-            hlc.receive(max, now);
+            hlc.receive(max, heiko_crdt::WallNanos::from_nanos(now));
         }
         self.crdt.join(crdt);
         crate::plugins::know(&catalog.plugins);
@@ -202,6 +202,10 @@ impl Synced {
                 self.add_history(runs.clone());
                 out.runs_shape_changed = true;
             }
+            // A launch can be answered again after reconnect. Its original
+            // view predates every subsequent message on this replica.
+            HostUpdate::Launched { view, .. }
+                if self.runs.iter().any(|r| r.id == view.id) => {}
             HostUpdate::Run(run) | HostUpdate::Launched { view: run, .. } => {
                 self.push_run((**run).clone());
                 out.runs_shape_changed = true;
@@ -286,7 +290,7 @@ impl Synced {
             }
             HostUpdate::ClassADelta(delta) => {
                 if let Some(max) = delta.max_hlc() {
-                    hlc.receive(max, now);
+                    hlc.receive(max, heiko_crdt::WallNanos::from_nanos(now));
                 }
                 out.runs_shape_changed = !delta.closed.is_empty();
                 self.crdt.join((**delta).clone());

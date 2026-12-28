@@ -30,8 +30,7 @@ local function publish(app, source_available, with_manager)
 						name = "todo-helper",
 						description = "Tracks todos",
 						version = "1.0.0",
-						standing = { state = "active" },
-						keeps_earlier = false,
+						state = fixtures.active_package("todo-helper"),
 						tests = {
 							{ file = "tests/todo.luau", name = "adds item", passed = true },
 						},

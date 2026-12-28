@@ -239,39 +239,21 @@ done when the call returns keeps running, and a second tool reads it.
 - **Exposure:** `ModelOnly` (also on `write`): declared directly to the
   model and never callable from `codemode` scripts, so file contents and
   replacements avoid double Luau + JSON string escaping.
-- **Argument repair** (`prepare_arguments`) fixes common model mistakes:
-  - `edits` sent as a JSON string is parsed;
-  - a single object instead of a list is wrapped in a list;
-  - top-level `oldText`/`newText` are moved into `edits`.
-- **Algorithm:**
-  1. Strip the BOM and remember the line ending. Normalize to LF.
-  2. Find each `oldText` by exact search.
-  3. If any edit fails to match, redo **all** edits against a
-     normalized copy of the file: NFKC, trailing whitespace stripped per
-     line, smart quotes and dashes mapped to ASCII, and special spaces
-     mapped to a normal space.
-  4. Every edit must match, and every match must be unique.
-  5. Sort the edits and reject any that overlap.
-  6. Apply the edits in reverse order. In fuzzy mode, only the lines an
-     edit touches take their text from the normalized copy. Untouched
-     lines keep their original bytes.
-  7. If the file did not change, return `Err`. Otherwise restore the line
-     endings and BOM, then write the file.
-  8. Any failure leaves the file unchanged. Edits are all applied, or
-     none are.
-- **Line endings** (as pi does, `normalizeToLF` and
-  `restoreLineEndings`):
-  - the file's line ending is CRLF when its first `\n` ends a CRLF line,
-    and LF otherwise;
-  - `\r\n`, `\n` and a lone `\r` all count as line breaks, so a lone
-    `\r` inside a line splits it in two;
-  - the file is written back with its line ending on every line, so
-    mixed endings become uniform, and a lone `\r` becomes that ending,
-    even on lines no edit touches.
-- **Deliberate difference from pi:** uniqueness is checked in the same
-  space the match was found in. pi checks it in normalized space even for
-  exact matches (`edit-diff.ts:328`). That rejects a match that is unique
-  exactly but has a near-duplicate elsewhere.
+  The input contains a path and a nonempty array of replacements. Each
+  replacement needs a nonempty `oldText` and a `newText`. Extra fields are
+  rejected. Parse the full batch before acquiring the file lock.
+
+1. Strip the UTF-8 BOM and map LF coordinates back to original bytes.
+2. Find each needle independently in the original text. Use the exact
+   match when unique. Only a missing match tries Unicode and whitespace
+   normalization. Reject multiple matches and ambiguous byte spans.
+3. Sort the original byte ranges and reject overlapping replacements.
+4. Splice the replacements in reverse order. New lines take the matched
+   span's line ending or the file's first line ending. Untouched spans
+   keep their bytes, including mixed line endings.
+5. Reject unchanged output. Restore the BOM and write the complete batch.
+   A malformed input or failed match leaves the original file intact.
+
 - **Result details:** a unified diff (`similar`) and the first changed
   line.
 - **Serialization:** each read-modify-write holds a per-path async mutex,

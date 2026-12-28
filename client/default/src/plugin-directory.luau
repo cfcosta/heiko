@@ -231,16 +231,11 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 end
 
 local function render(
-	directory: heiko.PluginDirectory,
+	dir: heiko.PluginDirectory,
 	viewport: heiko.VirtualViewport?,
-	nav: heiko.Navigation,
 	releases: heiko.Piece?,
-	window: heiko.Window?,
-	children: heiko.RootChildren?
+	is_desktop: boolean
 ): heiko.Piece
-	local state = if window ~= nil then (window :: any).state else nil
-	local dir: heiko.PluginDirectory = (state and state.plugin_directory) or directory
-	local is_desktop = if window ~= nil then window.viewport.width >= 720 else not dir.compact
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = dir.count,

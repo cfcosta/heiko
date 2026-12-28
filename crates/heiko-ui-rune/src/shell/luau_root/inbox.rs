@@ -1,11 +1,14 @@
 //! The body, editor and client commands share the same preview target.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::bridge::state::nav::{
-    InboxListRow,
-    InboxListState,
-    InboxPreviewAnswer,
-    InboxPreviewState,
+use heiko_ui_client::{
+    bridge::state::nav::{
+        InboxListRow,
+        InboxListState,
+        InboxPreviewAnswer,
+        InboxPreviewState,
+    },
+    route::InboxSelection,
 };
 use heiko_ui_plugin::{
     OwnerId,
@@ -20,7 +23,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
+    state::{ResolvedInboxItem, WaitingInboxRun},
 };
 
 #[derive(PartialEq)]
@@ -31,10 +34,7 @@ pub(super) struct InboxPreview {
 
 #[derive(PartialEq)]
 pub(super) enum Target {
-    Waiting {
-        entry: WaitingInboxRun,
-        reply: bool,
-    },
+    Waiting(WaitingInboxRun),
     Done(ResolvedInboxItem),
     Plugin {
         provider: &'static str,
@@ -90,7 +90,7 @@ impl InboxPage {
                     started,
                 ))
             })?;
-        let project = scope.owner;
+        let owner = scope.owner;
         let plugins = state.plugin_inbox_items();
         let resolved = state.done_inbox_entries_with(&plugins);
         let wait = state.waiting_inbox_runs();
@@ -105,61 +105,47 @@ impl InboxPage {
             }
             .cloned()
             .map(Target::Done)
-        } else if let Some(id) =
-            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-        {
-            plugins
-                .iter()
-                .find(|(by, i)| inbox_plugin_resolution_id(by, &i.id) == *id)
-                .map(|(provider, item)| Target::Plugin {
-                    provider,
-                    item: Box::new(item.clone()),
-                })
         } else {
-            match item.as_ref() {
-                Some(id) => wait
+            match &item {
+                Some(InboxSelection::Notice { provider, id }) => plugins
                     .iter()
-                    .find(|e| &e.id == id || e.run_id.0.as_ref() == id),
-                None => wait.first(),
+                    .find(|(by, i)| by == provider && &i.id == id)
+                    .map(|(provider, item)| Target::Plugin {
+                        provider,
+                        item: Box::new(item.clone()),
+                    }),
+                Some(InboxSelection::Run { id }) => wait
+                    .iter()
+                    .find(|e| e.run_id.0.as_ref() == id)
+                    .cloned()
+                    .map(Target::Waiting),
+                None => wait.first().cloned().map(Target::Waiting),
             }
-            .cloned()
-            .map(|entry| {
-                let reply = state.with_workspace(|ws| {
-                    ws.composer_target()
-                        .and_then(|t| t.run())
-                        .is_some_and(|r| r.id == entry.run_id)
-                });
-                Target::Waiting { entry, reply }
-            })
         };
         let selected = target.as_ref().and_then(|t| match t {
-            Target::Waiting { entry, .. } => Some(entry.id.as_str()),
-            Target::Done(e) => Some(e.id.as_str()),
+            Target::Waiting(entry) => Some(InboxSelection::run(&entry.run_id)),
+            Target::Done(e) => Some(e.id.clone()),
             Target::Plugin { .. } => None,
         });
-        let controls_revision = digest((&project, done, compact));
-        let mut run_ids = Vec::new();
         let mut rows = Vec::new();
         // A waiting row is a run, and says its state; a resolved one is
         // drawn done, whatever it was.
         let mut push_inbox_row =
-            |item_id: &str,
+            |item: InboxSelection,
              run: Option<&RunId>,
              title: &str,
              caption: &str,
-             status: Option<&'static str>| {
-                let key = digest((&project, done, item_id, run));
+             status: &'static str| {
                 rows.push(InboxListRow {
-                    id: key.clone(),
-                    revision: digest((&controls_revision, &key)),
+                    id: digest((owner, done, &item, run)),
+                    selected: selected.as_ref() == Some(&item),
+                    item,
+                    run: run.map(ToString::to_string),
                     title: display(title, 156),
                     caption: display(caption, 190),
-                    selected: selected == Some(item_id),
-                    selectable: !compact || run.is_some(),
                     status,
                     timestamp: run.and_then(|id| started.get(id)).cloned(),
                 });
-                run_ids.push(key);
             };
         if done {
             for entry in &resolved {
@@ -169,36 +155,36 @@ impl InboxPage {
                     &entry.resolution
                 };
                 push_inbox_row(
-                    &entry.id,
+                    entry.id.clone(),
                     entry.run_id.as_ref(),
                     &entry.title,
                     caption,
-                    None,
+                    "done",
                 );
             }
         } else {
             for entry in &wait {
                 push_inbox_row(
-                    &entry.id,
+                    InboxSelection::run(&entry.run_id),
                     Some(&entry.run_id),
                     &entry.title,
                     &entry.summary,
-                    Some(entry.display.word()),
+                    entry.display.word(),
                 );
             }
         }
 
         let list = InboxListState {
-            revision: digest((&controls_revision, &run_ids)),
-            controls_revision,
+            revision: digest((
+                owner,
+                done,
+                compact,
+                rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+            )),
             waiting: wait.len() + visible_plugins,
             done: resolved.len(),
             showing_done: done,
             loaded,
-            preview: selected.is_some(),
-            has_plugin_rows: !done && visible_plugins > 0,
-            count: run_ids.len(),
-            start: 0,
             rows,
         };
         let notices = (!done && visible_plugins > 0).then(|| PluginRows {
@@ -226,38 +212,25 @@ impl InboxPreview {
 
     pub(super) fn open_run(&self) -> Option<&RunId> {
         match &self.target {
-            Target::Waiting { entry, .. } => Some(&entry.run_id),
+            Target::Waiting(entry) => Some(&entry.run_id),
             Target::Done(entry) => entry.run_id.as_ref(),
             Target::Plugin { item, .. } => item.run.as_ref(),
         }
     }
 
-    pub(super) fn reply_run(&self) -> Option<&RunId> {
+    pub(super) fn waiting_run(&self) -> Option<&RunId> {
         match &self.target {
-            Target::Waiting { entry, reply: true } => Some(&entry.run_id),
+            Target::Waiting(entry) => Some(&entry.run_id),
             _ => None,
         }
     }
 
-    pub(super) fn can_send(&self, state: &RuneShellState) -> bool {
-        self.reply_run().is_some()
-            && (!state.composer_text().trim().is_empty()
-                || state.has_active_composer_images())
-    }
-
-    pub(super) fn view(
-        &self,
-        state: &RuneShellState,
-        compact: bool,
-    ) -> InboxPreviewState {
+    pub(super) fn view(&self) -> InboxPreviewState {
         let owner = self.scope.owner;
-        let (id, title, caption, answers) = match &self.target {
-            Target::Waiting { entry, .. } => {
-                (&entry.id, &entry.title, "", vec![])
-            }
-            Target::Done(entry) => (&entry.id, &entry.title, "", vec![]),
+        let (title, caption, answers) = match &self.target {
+            Target::Waiting(entry) => (&entry.title, "", vec![]),
+            Target::Done(entry) => (&entry.title, "", vec![]),
             Target::Plugin { provider, item } => (
-                &item.id,
                 &item.title,
                 item.prompt.as_str(),
                 choices(owner, provider, item)
@@ -269,21 +242,10 @@ impl InboxPreview {
                     .collect(),
             ),
         };
-        let run = self.open_run();
         InboxPreviewState {
-            revision: digest((
-                owner,
-                matches!(self.target, Target::Done(_)),
-                id,
-                run,
-                &answers,
-                compact,
-            )),
+            run: self.open_run().map(ToString::to_string),
             title: display(title, 156),
             caption: display(caption, 190),
-            can_open_run: run.is_some(),
-            has_reply: self.reply_run().is_some(),
-            can_send: self.can_send(state),
             answers,
         }
     }
@@ -357,7 +319,7 @@ pub(super) fn apply_choice(
         }
     };
     state.record_resolved_inbox(ResolvedInboxItem {
-        id: inbox_plugin_resolution_id(plugin, &item.id),
+        id: InboxSelection::notice(plugin, &item.id),
         run_id: item.run.clone(),
         title: item.title.clone(),
         summary: item.line.clone(),

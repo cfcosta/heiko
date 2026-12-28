@@ -36,14 +36,14 @@ impl DispatchCx<'_> {
             params,
         });
     }
+}
 
-    pub(super) fn emit_plugin_act(
-        &mut self,
-        plugin: impl Into<String>,
-        payload: serde_json::Value,
-    ) {
-        super::plugin_helpers::emit_plugin_act(self.state, plugin, payload);
-    }
+fn manage(state: &mut RuneShellState, action: heiko_ui_plugin::luau::Act) {
+    super::plugin_helpers::emit_plugin_act(
+        state,
+        heiko_ui_plugin::luau::catalog::MANAGER,
+        serde_json::json!(action),
+    );
 }
 
 /// Applies a direct Luau dispatch payload to native shell state, returning

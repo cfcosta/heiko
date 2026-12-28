@@ -295,102 +295,115 @@ fn make_strict_node(schema: &Value) -> Result<Value, NotStrict> {
     Ok(Value::Object(obj))
 }
 
-/// Rewrites a JSON schema into OpenAI's strict form, or explains why it
-/// cannot be.
-///
-/// Ported from pi's `makeStrictJsonSchema`: every object in the result
-/// has `additionalProperties: false` and lists every one of its
-/// properties in `required`; a property that was optional becomes
-/// nullable (`anyOf: [original, {"type": "null"}]`) unless it already
-/// allowed `null`. The root schema must itself have `type: "object"`.
-pub fn to_strict(schema: &Value) -> Result<Value, NotStrict> {
-    if !schema.is_object() {
-        return Err(NotStrict::new("root schema must have type object"));
-    }
-    let strict = make_strict_node(&inline_refs(schema)?)?;
-    if !matches!(strict.get("type"), Some(Value::String(s)) if s == "object") {
-        return Err(NotStrict::new("root schema must have type object"));
-    }
-    Ok(strict)
+/// A provider declaration paired with the original schema needed to
+/// recover omitted properties. Resolve references once for both directions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrictSchema {
+    original: Value,
+    parameters: Value,
 }
 
-/// Reverses [`to_strict`]'s nullable-optional rewrite on a *value*.
-///
-/// A model answering a strict schema sends `null` for a property that
-/// was optional in the original schema, since strict mode has no way to
-/// omit it. This walks `value` alongside `original_schema` (not the
-/// strict one) and drops exactly the properties that are `null`, not in
-/// `original_schema`'s `required`, and whose *original* schema does not
-/// itself accept `null` — so a field that was genuinely nullable in the
-/// original schema keeps its `null`, and only the null strict mode
-/// invented is removed. The result validates against `original_schema`.
-///
-/// Ported from pi's `normalizeOptionalNulls`
-/// (`packages/ai/src/utils/validation.ts:240`), which heiko-agent's
-/// argument-coercion pass (`validation.rs`) also runs before validating
-/// tool-call arguments.
+impl StrictSchema {
+    pub fn new(schema: &Value) -> Result<Self, NotStrict> {
+        if !schema.is_object() {
+            return Err(NotStrict::new("root schema must have type object"));
+        }
+        let original = inline_refs(schema)?;
+        let parameters = make_strict_node(&original)?;
+        if parameters.get("type").and_then(Value::as_str) != Some("object") {
+            return Err(NotStrict::new("root schema must have type object"));
+        }
+        Ok(Self {
+            original,
+            parameters,
+        })
+    }
+
+    pub fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    pub fn decode(&self, value: &Value) -> Value {
+        strip_nulls_for_optional(&self.original, value)
+    }
+}
+
+/// Consume just the declaration when the caller handles decoding.
+pub fn to_strict(schema: &Value) -> Result<Value, NotStrict> {
+    Ok(StrictSchema::new(schema)?.parameters)
+}
+
+/// Reverse the strict declaration's null placeholders. The caller
+/// checks the resulting value against the original schema.
 pub fn strip_nulls_for_optional(
     original_schema: &Value,
     value: &Value,
 ) -> Value {
-    let Some(schema_obj) = original_schema.as_object() else {
-        return value.clone();
-    };
+    let mut result = value.clone();
+    restore_fields(original_schema, &mut result);
+    result
+}
 
-    if let Value::Array(items) = value {
-        let stripped = match schema_obj.get("items") {
-            Some(Value::Array(item_schemas)) => items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| match item_schemas.get(i) {
-                    Some(item_schema) => {
-                        strip_nulls_for_optional(item_schema, item)
-                    }
-                    None => item.clone(),
-                })
-                .collect(),
-            Some(item_schema) => items
-                .iter()
-                .map(|item| strip_nulls_for_optional(item_schema, item))
-                .collect(),
-            None => items.clone(),
-        };
-        return Value::Array(stripped);
+fn restore_fields(schema: &Value, value: &mut Value) {
+    if !matches!(value, Value::Array(_) | Value::Object(_)) {
+        return;
     }
 
-    let Value::Object(value_obj) = value else {
-        return value.clone();
-    };
-    let Some(Value::Object(properties)) = schema_obj.get("properties") else {
-        return value.clone();
-    };
-
-    let required: std::collections::HashSet<&str> = schema_obj
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-
-    let mut result = Map::new();
-    for (key, entry) in value_obj {
-        let Some(property_schema) = properties.get(key) else {
-            result.insert(key.clone(), entry.clone());
-            continue;
-        };
-        let has_ref = property_schema.get("$ref").is_some();
-        let drop = entry.is_null()
-            && !required.contains(key.as_str())
-            && !has_ref
-            && !jsonschema::is_valid(property_schema, &Value::Null);
-        if drop {
-            continue;
+    if let Some(variants) = schema.get("anyOf").and_then(Value::as_array) {
+        // Keep explicit nulls if the value already fits a variant. Never
+        // guess between variants that discard different fields.
+        let mut restored = None;
+        for variant in variants {
+            let Ok(check) = jsonschema::validator_for(variant) else {
+                continue;
+            };
+            if check.is_valid(value) {
+                return;
+            }
+            let candidate = strip_nulls_for_optional(variant, value);
+            if check.is_valid(&candidate) {
+                if restored.as_ref().is_some_and(|prior| prior != &candidate) {
+                    return;
+                }
+                restored = Some(candidate);
+            }
         }
-        result.insert(
-            key.clone(),
-            strip_nulls_for_optional(property_schema, entry),
-        );
+        if let Some(candidate) = restored {
+            *value = candidate;
+        }
     }
-    Value::Object(result)
+
+    match value {
+        Value::Array(items) => {
+            if let Some(item_schema) = schema.get("items") {
+                for item in items {
+                    restore_fields(item_schema, item)
+                }
+            }
+        }
+        Value::Object(fields) => {
+            let Some(properties) =
+                schema.get("properties").and_then(Value::as_object)
+            else {
+                return;
+            };
+            let required = schema.get("required").and_then(Value::as_array);
+            fields.retain(|key, entry| {
+                let Some(property) = properties.get(key) else {
+                    return true;
+                };
+                if entry.is_null() {
+                    return required
+                        .is_some_and(|keys| keys.iter().any(|k| k == key))
+                        || property.get("$ref").is_some()
+                        || jsonschema::is_valid(property, &Value::Null);
+                }
+                restore_fields(property, entry);
+                true
+            });
+        }
+        _ => {}
+    }
 }
 
 /// Keywords whose values are data, not schemas: references inside them

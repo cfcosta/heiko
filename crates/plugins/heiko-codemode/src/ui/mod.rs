@@ -1,5 +1,4 @@
-//! heiko-codemode's UI (ADR 0017, ADR 0089): the `codemode` call card via
-//! [`CodemodeCardSurface`], plus the run store/inference fold state.
+//! Codemode renders its tool cards from the public call and result.
 
 pub mod client_surface;
 mod model;
@@ -7,13 +6,10 @@ mod model;
 pub use client_surface::CodemodeCardSurface;
 use heiko_ui_plugin::{Manifest, UiPlugin};
 pub use model::{
-    State,
-    TraceView,
     calls_key,
     code_key,
     description,
     failure,
-    inference_traces,
     printed_key,
     script,
     wall,
@@ -26,7 +22,7 @@ use crate::PLUGIN;
 pub struct CodemodeUi;
 
 impl UiPlugin for CodemodeUi {
-    type State = State;
+    type State = ();
     type Data = ();
     type ProjectData = ();
     type Settings = ();

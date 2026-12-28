@@ -63,11 +63,10 @@ impl Toolbox {
     }
 
     /// The tools declared to the model, in order.
-    pub(crate) fn declared(&self) -> impl Iterator<Item = &Arc<dyn AgentTool>> {
+    pub(crate) fn declared(&self) -> impl Iterator<Item = &LoopTool> {
         self.tools
             .iter()
-            .map(|tool| &tool.tool)
-            .filter(|tool| tool.exposure().declared())
+            .filter(|tool| tool.tool.exposure().declared())
     }
 
     /// The tool the model calls by `name`: only a declared one.
@@ -167,33 +166,4 @@ impl Toolbox {
             .collect();
         Catalog::new(tools, namespaces, sources)
     }
-}
-
-/// A call ready to run: its index in the batch, its tool, and the call.
-pub(super) type Ready = (usize, LoopTool, ToolCall);
-
-/// A batch's ready calls in the groups they start in, in order: each
-/// group starts once the one before is done. A sequential tool makes
-/// every call a group of its own; otherwise each grouped tool's calls
-/// form a group, and the calls to all other tools another, ordered by
-/// their first calls.
-pub(super) fn schedule(ready: Vec<Ready>) -> VecDeque<Vec<Ready>> {
-    let modes: Vec<ExecutionMode> = ready
-        .iter()
-        .map(|(_, tool, _)| tool.tool.execution_mode())
-        .collect();
-    if modes.contains(&ExecutionMode::Sequential) {
-        return ready.into_iter().map(|call| vec![call]).collect();
-    }
-    // Groups by key: a grouped tool's name, or `None` for the rest.
-    let mut groups: Vec<(Option<String>, Vec<Ready>)> = Vec::new();
-    for (call, mode) in ready.into_iter().zip(modes) {
-        let key = (mode == ExecutionMode::Grouped)
-            .then(|| call.1.tool.name().to_owned());
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, calls)) => calls.push(call),
-            None => groups.push((key, vec![call])),
-        }
-    }
-    groups.into_iter().map(|(_, calls)| calls).collect()
 }

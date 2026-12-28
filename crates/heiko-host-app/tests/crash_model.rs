@@ -290,6 +290,13 @@ impl Backend for FusedStore {
         self.inner.run(run).await
     }
 
+    async fn launched(
+        &self,
+        request: heiko_store::RequestId,
+    ) -> heiko_store::Result<Option<RunRecord>> {
+        self.inner.launched(request).await
+    }
+
     async fn recent_sessions(
         &self,
         limit: u32,

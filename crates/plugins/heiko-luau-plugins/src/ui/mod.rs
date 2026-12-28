@@ -14,16 +14,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{
-        self,
-        AtAnchor,
-        AtApp,
-        AtCard,
-        AtMessage,
-        AtProject,
-        AtRun,
-        AtSetup,
-    },
+    points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtRun, AtSetup},
     step::{Body, Step},
     tree::{Node, Tone},
 };
@@ -41,7 +32,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use actions::{kernel_action, luau_action, page_action, reveal};
+use actions::{kernel_action, luau_action, reveal};
 #[cfg(test)]
 use chrome::setup_step;
 use chrome::{
@@ -57,6 +48,8 @@ pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_page};
+/// The page of the person's own plugins, and, with an entry, of one.
+pub use heiko_ui_plugin::luau::catalog::MANAGER_PAGE as PAGE;
 use pages::page;
 pub use pages::{PageParams, entry_link, page_link};
 use run::{
@@ -70,9 +63,6 @@ use run::{
     user_message,
 };
 pub use state::{PluginState, RewriteEntry, State};
-
-/// The page of the person's own plugins, and, with an entry, of one.
-pub const PAGE: &str = "luau-plugins";
 
 /// The command that writes or changes a plugin.
 const COMMAND: &str = "plugin";
@@ -121,19 +111,15 @@ impl UiPlugin for LuauPluginsUi {
                 .map(|entry| {
                     (
                         entry.declaration().cloned().unwrap_or_default(),
-                        entry.is_built_in(),
+                        entry.source() != crate::PackageSource::User,
                     )
                 })
                 .unwrap_or_default()
         };
         if action == ANSWER {
-            let text = |key: &str| args[key].as_str().unwrap_or_default();
-            view.handle.act(Act::Answer {
-                run: text("run").to_owned(),
-                call: text("call").to_owned(),
-                allowed: args["allowed"].as_bool().unwrap_or(false),
-                reason: text("reason").to_owned(),
-            });
+            if let Ok(reply) = serde_json::from_value(args.clone()) {
+                view.handle.act(Act::Answer(reply));
+            }
             return;
         }
         if let Some((plugin, own)) = action
@@ -164,18 +150,6 @@ impl UiPlugin for LuauPluginsUi {
                 return;
             }
             // `ui.secret`'s Enter: the text to the store, past the plugin.
-            if let Some(name) = own.strip_prefix("heiko.secret/") {
-                if let Some(value) =
-                    args["text"].as_str().filter(|v| !v.is_empty())
-                {
-                    view.handle.act(Act::SetSecret {
-                        plugin: plugin.to_owned(),
-                        name: name.to_owned(),
-                        value: value.to_owned(),
-                    });
-                }
-                return;
-            }
             let (decl, built_in) = plugin_caps(plugin);
             if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
@@ -218,10 +192,7 @@ impl UiPlugin for LuauPluginsUi {
             }
             return;
         }
-        if crate::pane::act(action, args, view) {
-            return;
-        }
-        page_action(&view.handle, action, args);
+        crate::pane::act(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -256,6 +227,7 @@ impl UiPlugin for LuauPluginsUi {
             .provides(&[
                 heiko_ui_plugin::services::names::ISSUE_TRACKER,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
+                heiko_ui_plugin::services::names::PLUGIN_KEYS,
                 heiko_ui_plugin::services::names::CLIENT_SERVICES,
                 heiko_ui_plugin::services::names::INFER_PLUGINS,
             ])
@@ -455,18 +427,18 @@ impl UiPlugin for LuauPluginsUi {
                 nav_entries(view.data).collect()
             })
             // What each plugin puts in the project's inbox (ADR 0075).
-            .contribute_many(points::INBOX, |at: &AtProject, view| {
-                inbox_items(view.data, view.owner_data(at.project), at.project)
+            .contribute_many(points::INBOX, |&owner, view| {
+                inbox_items(view.data, view.owner_data(owner), owner)
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
-            .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
-                composer_hint(view.data, view.owner_data(at.project))
+            .contribute(points::COMPOSER_HINT, |&owner, view| {
+                composer_hint(view.data, view.owner_data(owner))
             })
             // The project's issues, from the plugin that keeps them (ADR
             // 0075).
-            .contribute(points::ISSUES, |at: &AtProject, view| {
-                issue_book(view.data, view.owner_data(at.project), at.project)
+            .contribute(points::ISSUES, |&owner, view| {
+                issue_book(view.data, view.owner_data(owner), owner)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
@@ -477,13 +449,9 @@ impl UiPlugin for LuauPluginsUi {
                 chrome::app_run_status(view.data, at.run.project).collect()
             })
             // Under each project, the plugins' entries for it.
-            .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                project_nav_entries(
-                    view.data,
-                    view.owner_data(at.project),
-                    at.project,
-                )
-                .collect()
+            .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
+                project_nav_entries(view.data, view.owner_data(owner), owner)
+                    .collect()
             })
     }
 }

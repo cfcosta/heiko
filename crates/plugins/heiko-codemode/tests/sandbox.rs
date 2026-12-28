@@ -380,6 +380,7 @@ async fn the_store_loads_copies_and_checks_sizes() {
     )
     .await;
     assert_eq!(texts(&outcome), ["true", r#"{"list":[]}"#, "true"]);
+    assert!(outcome.details().get("store").is_none());
     let writes = outcome.store.unwrap();
     assert_eq!(
         writes.changes["n"],
@@ -535,7 +536,7 @@ async fn a_failed_render_is_an_error() {
     assert!(header.starts_with("Script failed\n"));
     assert_eq!(rendered.details["calls"][0]["name"], json!("echo"));
     assert_eq!(rendered.details["calls"][0]["args"], json!(r#"{"a":1}"#));
-    assert_eq!(rendered.details["store"], json!(null));
+    assert!(rendered.details.get("store").is_none());
 }
 
 #[tokio::test]

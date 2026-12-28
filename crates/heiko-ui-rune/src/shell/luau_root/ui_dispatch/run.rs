@@ -2,15 +2,10 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
-use heiko_ui_data::markdown;
-use heiko_ui_state::{launch::LaunchState, route::Route, view::Item};
+use heiko_ui_state::{RequestId, route::Route};
 
-use super::super::ui_state::run::{
-    DETAILS_SECTION,
-    TRANSCRIPT_LIST_KEY,
-    is_permitted_url,
-};
-use crate::{DesktopAction, RuneShellState, ShellAction, effect::ShellEffect};
+use super::super::ui_state::run::{DETAILS_SECTION, TRANSCRIPT_LIST_KEY};
+use crate::{RuneShellState, ShellAction, effect::ShellEffect};
 
 #[derive(Copy, Clone)]
 enum LaunchOp {
@@ -27,13 +22,13 @@ pub(super) fn apply(
 ) {
     match action {
         RunAction::NewRunRetryLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Retry);
+            apply_new_run_launch(state, request, LaunchOp::Retry);
         }
         RunAction::NewRunEditLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Edit);
+            apply_new_run_launch(state, request, LaunchOp::Edit);
         }
         RunAction::NewRunDismissLaunch { request } => {
-            apply_new_run_launch(state, &request, LaunchOp::Dismiss);
+            apply_new_run_launch(state, request, LaunchOp::Dismiss);
         }
         RunAction::NewRunOpenRecentRun { run } => {
             if !run.is_empty() {
@@ -86,9 +81,7 @@ pub(super) fn apply(
         }
 
         RunAction::TranscriptSelect { item } => {
-            if !item.starts_with("pending:")
-                && let Some(run_id) = active_run_id(state)
-            {
+            if let Some(run_id) = active_run_id(state) {
                 state.transcript_selected = Some((run_id, item));
             }
         }
@@ -100,7 +93,6 @@ pub(super) fn apply(
                 ws.selected_client_run().map(|run| run.items.len())
             });
             if let Some(count) = count {
-                state.transcript_follow_tail = true;
                 state.transcript_jump_to_latest = true;
                 effects.push(ShellEffect::ScrollToInstant {
                     key: format!("client-list-{TRANSCRIPT_LIST_KEY}"),
@@ -109,7 +101,6 @@ pub(super) fn apply(
                 });
             }
         }
-        RunAction::TranscriptOpenLink { url } => apply_open_link(state, &url),
         RunAction::TranscriptToggleTool { call_id } => {
             if let Some(run_id) = active_run_id(state) {
                 state.toggle_card(run_id.0.as_ref(), &call_id);
@@ -146,71 +137,34 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
 
 fn apply_new_run_launch(
     state: &mut RuneShellState,
-    request: &str,
+    request: RequestId,
     op: LaunchOp,
 ) {
-    let eligible = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::NewRun) {
-            return false;
-        }
-        let project = ws.project;
-        ws.launches.get(request).is_some_and(|launch| {
-            launch.ask.project == project
-                && (!matches!(op, LaunchOp::Edit)
-                    || matches!(launch.state, LaunchState::Failed(_)))
-        })
-    });
-    if !eligible {
+    if !state.with_workspace(|ws| {
+        ws.route() == &Route::NewRun
+            && ws
+                .launches
+                .get(request)
+                .is_some_and(|launch| launch.ask.project == ws.project)
+    }) {
         return;
     }
     match op {
         LaunchOp::Retry => {
-            let req = request.to_owned();
-            state.update_workspace(|ws| ((), ws.retry_launch(&req)));
+            state.update_workspace(|ws| ((), ws.retry_launch(request)))
         }
         LaunchOp::Edit => state.edit_launch(request),
-        LaunchOp::Dismiss => {
-            let req = request.to_owned();
-            state.update_workspace(|ws| {
-                ws.dismiss_launch(&req);
-                ((), Vec::new())
-            });
-        }
-    }
-}
-
-fn apply_open_link(state: &mut RuneShellState, url: &str) {
-    if !is_permitted_url(url) {
-        return;
-    }
-    let trimmed = url.trim();
-    let has_link = state.with_workspace(|ws| {
-        let Route::Run(_) = ws.route() else {
-            return false;
-        };
-        let Some(run) = ws.selected_client_run() else {
-            return false;
-        };
-        run.items.iter().any(|item| {
-            let body = match item {
-                Item::Text(b) | Item::Heiko(b) => b.as_str(),
-                Item::Plugin(note) => note.text.as_str(),
-                _ => return false,
-            };
-            super::super::ui_state::run::transcript::blocks_contain_url(
-                &markdown::blocks(body),
-                trimmed,
-            )
-        })
-    });
-    if has_link {
-        state.push_desktop_action(DesktopAction::OpenUrl(trimmed.to_owned()));
+        LaunchOp::Dismiss => state.update_workspace(|ws| {
+            ws.dismiss_launch(request);
+            ((), Vec::new())
+        }),
     }
 }
 
 #[test]
 fn stop_rejects_a_stale_header_an_offline_client_and_a_duplicate() {
     use heiko_ui_state::{
+        HostCommand,
         WorkspaceEvent,
         update::HostUpdate,
         view::{RunStatus, RunView},
@@ -243,6 +197,6 @@ fn stop_rejects_a_stale_header_an_offline_client_and_a_duplicate() {
     state.apply(ShellAction::StopActiveRun);
     click(&mut state, "beta");
     assert!(
-        matches!(state.take_workspace_events().as_slice(),[WorkspaceEvent::Cancel{run}] if run.0.as_ref()=="beta")
+        matches!(state.take_workspace_events().as_slice(),[WorkspaceEvent::Command(HostCommand::Cancel{run})] if run.0.as_ref()=="beta")
     );
 }

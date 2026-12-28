@@ -1,5 +1,6 @@
 //! Native plugin-row and preview slots backing the Inbox list and preview pane.
 
+use heiko_ui_client::route::InboxSelection;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
@@ -36,12 +37,11 @@ use crate::{
         plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
         scoped_plugin,
     },
-    state::{ShellAction, inbox_plugin_resolution_id},
+    state::ShellAction,
 };
 
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 pub(crate) const BODY: &str = "native/inbox-preview-body";
-pub(crate) const REPLY: &str = "native/inbox-preview-reply";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
 
 impl PluginRows {
@@ -87,7 +87,7 @@ impl InboxPreview {
         plugin: Option<&scoped_plugin::Mounted>,
     ) -> Option<El> {
         match &self.target {
-            Target::Waiting { .. } | Target::Done(_) => {
+            Target::Waiting(_) | Target::Done(_) => {
                 Some(self.transcript(state, frame))
             }
             Target::Plugin { provider, item } => {
@@ -145,7 +145,7 @@ fn inbox_plugin_row(
         }
     };
     let resolve = current.clone();
-    let selected = inbox_plugin_resolution_id(plugin, &pitem.id);
+    let selected = InboxSelection::notice(plugin, &pitem.id);
     let label = pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
         .key(format!("inbox-plugin-preview-{plugin}-{}", pitem.id))
         .on_press(move |state: &mut RuneShellState| {

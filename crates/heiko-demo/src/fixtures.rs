@@ -123,7 +123,7 @@ pub struct SessionSeed {
     #[serde(default)]
     status: Status,
     ending: Option<Ending>,
-    request: Option<String>,
+    request: Option<heiko_ui_state::RequestId>,
 }
 
 #[derive(Default, Deserialize)]
@@ -160,6 +160,9 @@ impl From<SessionSeed> for HostUpdate {
             Status::Done => RunStatus::Finished(StopReason::Stop),
             Status::Cancelled => RunStatus::Finished(StopReason::Cancelled),
         };
-        Self::started(view, seed.request)
+        match seed.request {
+            Some(request) => Self::started(view, request),
+            None => Self::Run(Box::new(view)),
+        }
     }
 }

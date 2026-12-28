@@ -5,12 +5,12 @@
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::NavCommand as NavDispatch;
 use heiko_ui_plugin::{
-    points::{self, AtApp, AtProject},
+    luau::Act,
+    points::{self, AtApp},
     title::TitlePolicyChoice,
 };
 use heiko_ui_state::{
     pairing::PairStep,
-    plugins::registry,
     route::{IssuesView, Route, Tab as WorkspaceTab},
 };
 use serde_json::Value;
@@ -25,10 +25,9 @@ use crate::{
         plugin_roles,
     },
     shell::luau_root::{
-        canonical_digest as digest,
-        inbox::InboxPreview,
+        inbox::{InboxPage, InboxPreview},
         phone_layout,
-        ui_state::nav::{MANAGER, address_id, directory_target},
+        ui_state::nav::{address_id, directory_target},
     },
 };
 
@@ -100,17 +99,25 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
         NavDispatch::InboxPreviewBack => state.apply(ShellAction::GoBack),
 
-        NavDispatch::InboxPreviewOpenRun => {
+        NavDispatch::InboxPreviewOpenRun { run } => {
             if let Some(preview) =
                 InboxPreview::capture(state, phone_layout(state))
-                && let Some(run) = preview.open_run()
+                && let Some(target) = preview.open_run()
+                && target.0.as_ref() == run
             {
-                state.apply(ShellAction::Navigate(Route::Run(run.clone())));
+                state.apply(ShellAction::Navigate(Route::Run(target.clone())));
             }
         }
-        NavDispatch::InboxPreviewSend => {
-            if InboxPreview::capture(state, phone_layout(state))
-                .is_some_and(|preview| preview.can_send(state))
+        NavDispatch::InboxPreviewSend { run } => {
+            if let Some(preview) =
+                InboxPreview::capture(state, phone_layout(state))
+                && let Some(target) = preview.waiting_run()
+                && target.0.as_ref() == run
+                && state.with_workspace(|ws| {
+                    ws.composer_target()
+                        .and_then(|target| target.run())
+                        .is_some_and(|row| &row.id == target)
+                })
             {
                 state.apply(ShellAction::SubmitPrompt);
             }
@@ -142,12 +149,12 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 })
             });
             if let Some(name) = name {
-                super::super::plugin_helpers::emit_plugin_act(
+                super::manage(
                     state,
-                    MANAGER,
-                    serde_json::json!({
-                        "act": "set_enabled", "plugin": name, "enabled": enabled,
-                    }),
+                    Act::SetEnabled {
+                        plugin: name,
+                        enabled,
+                    },
                 );
             }
         }
@@ -286,18 +293,9 @@ fn resolve_sidebar_target(
         "nav-history" => return Some(SidebarTarget::Route(Route::History)),
         "nav-models" => return Some(SidebarTarget::Route(Route::Models)),
         "nav-pairing" => {
-            return Some(
-                if !compact && registry().get("heiko-phones").is_some() {
-                    SidebarTarget::Route(Route::plugin_page(
-                        "heiko-phones",
-                        "phones",
-                    ))
-                } else {
-                    SidebarTarget::Route(Route::Pair(
-                        heiko_ui_state::pairing::PairStep::Welcome,
-                    ))
-                },
-            );
+            return Some(SidebarTarget::Route(crate::shell::phones_route(
+                compact,
+            )));
         }
         _ => {}
     }
@@ -329,11 +327,7 @@ fn resolve_sidebar_target(
         "nav-plugin",
         "Issues",
         row_id,
-        contributions_by(
-            state,
-            points::SIDEBAR_PROJECT,
-            &AtProject::new(project),
-        ),
+        contributions_by(state, points::SIDEBAR_OWNER, &project),
     ) {
         return Some(target);
     }
@@ -376,36 +370,18 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
 
 fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     let compact = phone_layout(state);
-    let Some((done, project)) = state.with_workspace(|ws| {
-        let Route::Inbox { done, .. } = ws.route() else {
-            return None;
-        };
-        Some((*done, ws.project.to_string()))
+    let Some(row) = InboxPage::capture(state, compact).and_then(|page| {
+        page.list.rows.into_iter().find(|row| row.id == row_id)
     }) else {
         return;
     };
-    let found = if done {
-        let plugins = state.plugin_inbox_items();
-        state
-            .done_inbox_entries_with(&plugins)
-            .into_iter()
-            .find_map(|entry| {
-                (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
-                    .then_some((entry.id, entry.run_id))
-            })
+    if compact
+        && !preview
+        && let Some(run) = row.run
+    {
+        state.apply(ShellAction::Navigate(Route::run_id(run)));
     } else {
-        state.waiting_inbox_runs().into_iter().find_map(|entry| {
-            (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
-                .then_some((entry.id, Some(entry.run_id)))
-        })
-    };
-    let Some((item_id, run_id)) = found else {
-        return;
-    };
-    if preview || !compact {
-        state.apply(ShellAction::SelectInboxItem(item_id));
-    } else if let Some(run) = run_id {
-        state.apply(ShellAction::Navigate(Route::Run(run)));
+        state.apply(ShellAction::SelectInboxItem(row.item));
     }
 }
 
@@ -430,12 +406,6 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
         Some(choice)
     });
     if let Some(choice) = effect {
-        super::super::plugin_helpers::emit_plugin_act(
-            state,
-            MANAGER,
-            serde_json::json!({
-                "act": "set_title_policy", "choice": choice,
-            }),
-        );
+        super::manage(state, Act::SetTitlePolicy { choice });
     }
 }

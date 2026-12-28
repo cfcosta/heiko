@@ -13,106 +13,28 @@ mod bridge;
 mod half;
 
 #[cfg(feature = "host")]
-pub use bridge::Phones;
-#[cfg(feature = "host")]
 pub use half::PhonesHost;
 use heiko_ui_data::assets::Icon;
+pub use heiko_ui_plugin::phones::{
+    Act,
+    Listener,
+    LocalAddress,
+    NAME,
+    PAGE,
+    Paired,
+    PhonesData,
+    Serving,
+    ShownCode,
+};
 use heiko_ui_plugin::{
     Declaration,
     Link,
     Manifest,
     NavEntry,
     UiPlugin,
-    ViewCx,
     points::{self, AtApp},
     services::names,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-pub const NAME: &str = "heiko-phones";
-/// The Phones page.
-pub const PAGE: &str = "phones";
-/// The page's buttons' action: its `args` are the [`Act`] to carry out.
-pub const ACT: &str = "act";
-/// "Allow phones", as its two segments send it: `{ value }`, on or off.
-pub const ALLOW: &str = "allow";
-
-/// What the Phones page shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PhonesData {
-    /// "Allow phones": off until the person turns it on.
-    pub allowed: bool,
-    /// Where a phone could reach this computer.
-    pub addresses: Vec<LocalAddress>,
-    /// Where heiko listens, once it does: `100.84.12.7:7443`.
-    pub listening: Option<String>,
-    pub code: Option<ShownCode>,
-    pub paired: Vec<Paired>,
-    /// Why heiko could not listen, or what last went wrong.
-    pub error: Option<String>,
-}
-
-/// An address of this computer a phone could reach it at.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LocalAddress {
-    pub ip: String,
-    /// Where it is, in words: `Tailscale`, `wlan0`.
-    pub label: String,
-}
-
-/// A pairing code on screen, until it expires.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShownCode {
-    /// The code as the QR code holds it.
-    pub text: String,
-    /// Where it reaches the computer.
-    pub address: String,
-    pub secret: String,
-    /// The certificate's fingerprint, short.
-    pub certificate: String,
-    /// The whole fingerprint, in lines, for a phone that types the
-    /// address to compare with.
-    pub lines: Vec<String>,
-    /// When it stops working, in milliseconds since 1970.
-    pub expires: i64,
-}
-
-/// A paired phone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Paired {
-    pub id: String,
-    pub name: String,
-    /// When it paired: `2026-09-30T12:03:11Z`.
-    pub paired_at: String,
-    pub last_seen: Option<String>,
-}
-
-/// What the person asked of the Phones page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "act", rename_all = "kebab-case")]
-pub enum Act {
-    Allow {
-        allow: bool,
-    },
-    /// Listen on this IP.
-    ListenOn {
-        ip: String,
-    },
-    /// Listen on this IP and port (used by headless `heiko serve`).
-    Listen {
-        ip: String,
-        port: u16,
-    },
-    /// Return the current [`PhonesData`] snapshot.
-    Status,
-    ShowCode,
-    HideCode,
-    /// Refuse this phone's token and close its connection.
-    Revoke {
-        id: String,
-    },
-}
 
 /// heiko-phones with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -136,7 +58,11 @@ impl UiPlugin for PhonesUi {
         Manifest::<Self>::new().contribute(
             points::EVERYWHERE,
             |_: &AtApp, view| {
-                let paired = view.data.paired.len();
+                let paired = view
+                    .data
+                    .listener
+                    .bound()
+                    .map_or(0, |live| live.paired.len());
                 let entry =
                     NavEntry::new("Phones", Icon::Phone, Link::page(PAGE));
                 // How many are paired, as a count.
@@ -147,27 +73,5 @@ impl UiPlugin for PhonesUi {
                 })
             },
         )
-    }
-
-    fn on_action(
-        &self,
-        action: &str,
-        args: &Value,
-        view: &mut ViewCx<'_, Self>,
-    ) {
-        match action {
-            ACT => {
-                if let Ok(act) = serde_json::from_value::<Act>(args.clone()) {
-                    view.handle.act(act);
-                }
-            }
-            ALLOW => {
-                if let Some(allow) = args.get("value").and_then(Value::as_bool)
-                {
-                    view.handle.act(Act::Allow { allow });
-                }
-            }
-            _ => {}
-        }
     }
 }

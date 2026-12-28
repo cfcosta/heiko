@@ -7,7 +7,12 @@
 
 use heiko_mcp::ui::Act;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
+use heiko_ui_state::{
+    HostCommand,
+    WorkspaceEvent,
+    route::Route,
+    update::HostUpdate,
+};
 use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
 
@@ -28,14 +33,14 @@ fn save(ui: &mut HostScreen, expected: Act, description: &str) {
     let actual: Vec<Act> = outgoing
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::PluginAct { plugin, action, .. }
-                if plugin == PLUGIN =>
-            {
-                Some(
-                    serde_json::from_value(action.clone())
-                        .expect("typed MCP action"),
-                )
-            }
+            WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin,
+                action,
+                ..
+            }) if plugin == PLUGIN => Some(
+                serde_json::from_value(action.clone())
+                    .expect("typed MCP action"),
+            ),
             _ => None,
         })
         .collect();
@@ -183,11 +188,11 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     click_button(&mut ui.screen, "Confirm save");
     let outgoing = ui.screen.state_mut().take_workspace_events();
     let [
-        WorkspaceEvent::PluginAct {
+        WorkspaceEvent::Command(HostCommand::PluginAct {
             plugin,
             request: Some(request),
             ..
-        },
+        }),
     ] = outgoing.as_slice()
     else {
         panic!("expected one tracked settings write");

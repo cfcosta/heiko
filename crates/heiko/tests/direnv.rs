@@ -348,7 +348,7 @@ fn the_repositorys_mcp_servers_start_in_the_environment() {
 
 #[test]
 fn client_direnv_settings_applies_the_selected_repository_id() {
-    use heiko_ui_state::{WorkspaceEvent, route::Route};
+    use heiko_ui_state::{HostCommand, WorkspaceEvent, route::Route};
 
     use crate::common::screen::{HostScreen, click_button};
 
@@ -381,9 +381,11 @@ fn client_direnv_settings_applies_the_selected_repository_id() {
         let actions = events
             .iter()
             .filter_map(|event| match event {
-                WorkspaceEvent::PluginAct { plugin, action, .. }
-                    if plugin == NAME =>
-                {
+                WorkspaceEvent::Command(HostCommand::PluginAct {
+                    plugin,
+                    action,
+                    ..
+                }) if plugin == NAME => {
                     Some(serde_json::from_value::<Act>(action.clone()).unwrap())
                 }
                 _ => None,

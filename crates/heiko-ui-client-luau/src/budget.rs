@@ -40,11 +40,7 @@ impl Cancellation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Load,
-    Init,
-    Migrate,
-    Select,
     View,
-    Update,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

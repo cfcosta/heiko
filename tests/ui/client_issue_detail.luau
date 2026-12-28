@@ -39,15 +39,9 @@ local function make_issues_catalog(projects)
 						name = "heiko-issues",
 						description = "Issues",
 						version = "1.0.0",
-						standing = { state = "active" },
-						keeps_earlier = false,
-						built_in = true,
-						overrides_built_in = false,
+						state = fixtures.active_package("heiko-issues", {source = "built_in", overridden = false}),
 						tests = empty,
-						declaration = {
-							name = "heiko-issues",
-							description = "Issues",
-						},
+
 					},
 				},
 			},

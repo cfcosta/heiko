@@ -112,10 +112,12 @@ impl Server {
             next_transfer_id: 1,
         };
         tokio::spawn(state.run(receiver));
-        tokio::spawn(listen(listener, acceptor, commands.clone()));
+        let listener =
+            tokio::spawn(listen(listener, acceptor, commands.clone()));
         let host_id = devices.lock().host_id();
         let handle = ServerHandle {
             inner: Arc::new(Inner {
+                listener: tokio::sync::Mutex::new(Some(listener)),
                 commands,
                 events,
                 devices,
@@ -136,6 +138,7 @@ pub struct ServerHandle {
 }
 
 struct Inner {
+    listener: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     commands: UnboundedSender<Command>,
     events: UnboundedSender<ServerEvent>,
     devices: Arc<DevicesFile>,
@@ -265,6 +268,17 @@ impl ServerHandle {
     /// Stops listening and closes every connection.
     pub fn stop(&self) {
         self.command(Command::Stop);
+    }
+
+    /// Wait until this listener has released its socket. A new listener
+    /// can bind the same address even while old handles are still alive.
+    pub async fn stop_and_wait(&self) {
+        self.stop();
+        let mut listener = self.inner.listener.lock().await;
+        if let Some(task) = listener.as_mut() {
+            let _ = task.await;
+            *listener = None;
+        }
     }
 
     fn devices(&self) -> std::sync::MutexGuard<'_, Devices> {
@@ -843,6 +857,23 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stopping_a_listener_releases_its_port_before_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ServerConfig {
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            dir: dir.path().to_owned(),
+            host: "test-host".into(),
+            clock: Arc::new(crate::SystemClock),
+        };
+        let (handle, _events) = Server::start(config).await.unwrap();
+        let addr = handle.local_addr();
+        let other = handle.clone();
+        handle.stop_and_wait().await;
+        let _rebound = TcpListener::bind(addr).await.unwrap();
+        other.stop_and_wait().await;
     }
 
     async fn test_state()

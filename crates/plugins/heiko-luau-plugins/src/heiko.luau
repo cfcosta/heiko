@@ -861,13 +861,9 @@ end
 function ui.secret(name: any, opts: SecretOpts?): UiPiece
 	local options: SecretOpts = opts or {}
 	return {
-		piece = "input",
-		id = `secret/{tostring(name)}`,
+		piece = "secret",
+		name = tostring(name),
 		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
-		multiline = false,
-		submit = `heiko.secret/{tostring(name)}`,
-		keep = false,
-		secret = true,
 	}
 end
 

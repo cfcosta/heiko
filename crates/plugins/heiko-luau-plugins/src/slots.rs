@@ -514,7 +514,7 @@ impl LuauForge {
             .await
             .ok()?;
         secrets
-            .get(&fill.token)
+            .get(fill.token.as_str())
             .filter(|token| !token.is_empty())
             .cloned()
     }

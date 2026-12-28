@@ -23,7 +23,8 @@ use heiko_ui_plugin::{OwnerId, RepoId, UiEvent, points::SetupAt};
 
 use super::{
     AppliedUpdate,
-    ClassAStamp,
+    ClassAEdit,
+    HostCommand,
     SetupGoal,
     Synced,
     WorkspaceEvent,
@@ -35,7 +36,7 @@ use crate::{
     launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
-    route::{Route, Tab},
+    route::{InboxSelection, Route, Tab},
     setup::{Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
     view::RunView,
@@ -278,7 +279,7 @@ pub struct HeadlessWorkspace {
     /// started (issue #102).
     pub launches: Launches,
     /// The New Run request that may still take the composer to its reply.
-    composer_launch_to_open: Option<String>,
+    composer_launch_to_open: Option<crate::RequestId>,
     /// Each new draft has an independent, explicit change target.
     new_work: BTreeMap<OwnerId, NewWork>,
 }
@@ -621,20 +622,21 @@ impl HeadlessWorkspace {
 
     /// Resolves the run currently previewed by [`Route::Inbox`], if any.
     ///
-    /// Matches an explicit `item` id (`"inbox-<run_id>"` or `"<run_id>"`)
-    /// against waiting inbox runs. The first waiting run is implicit only
-    /// before an item has been selected.
+    /// An implicit desktop preview follows the first waiting run. A
+    /// notice may link to a session, but cannot acquire its draft.
     pub fn inbox_preview_run(&self) -> Option<&RunView> {
         let Route::Inbox { done: false, item } = &self.route else {
             return None;
         };
-        let target = item
-            .as_deref()
-            .map(|id| id.strip_prefix("inbox-").unwrap_or(id));
-        self.synced.runs.iter().find(|run| {
-            target.is_none_or(|id| run.id.0.as_ref() == id)
-                && self.run_in_inbox(run)
-        })
+        match item {
+            Some(InboxSelection::Notice { .. }) => None,
+            Some(InboxSelection::Run { id }) => {
+                self.synced.runs.iter().find(|run| {
+                    run.id.0.as_ref() == id && self.run_in_inbox(run)
+                })
+            }
+            None => self.synced.runs.iter().find(|run| self.run_in_inbox(run)),
+        }
     }
 
     /// A run route grants access only while that run belongs to this workspace.
@@ -720,14 +722,14 @@ impl HeadlessWorkspace {
                 events.extend(self.reconcile_owner());
             }
             HostUpdate::Launched { request, view } => {
-                if let Some(launch) = self.launches.started(request)
+                if let Some(launch) = self.launches.started(*request)
                     && self.opens_launched(&launch)
                 {
                     events.extend(self.navigate(Route::Run(view.id.clone())));
                 }
             }
             HostUpdate::LaunchFailed { request, error } => {
-                self.launches.failed(request, error.clone());
+                self.launches.failed(*request, error.clone());
             }
             _ => {}
         }
@@ -767,7 +769,9 @@ impl HeadlessWorkspace {
             model,
             source: Source::Composer { issue, images },
         };
-        events.push(self.submit_composer_launch(now, ask));
+        let (request, event) = self.launches.submit(ask);
+        self.composer_launch_to_open = Some(request);
+        events.push(event);
         events
     }
 
@@ -788,11 +792,9 @@ impl HeadlessWorkspace {
         issue: String,
         prompt: String,
         model: crate::models::ModelChoice,
-        now: u64,
     ) -> Vec<WorkspaceEvent> {
         if let Some(launch) = self.issue_launch(&issue) {
-            let request = launch.request.clone();
-            return self.retry_launch(&request);
+            return self.retry_launch(launch.request);
         }
         let ask = LaunchAsk {
             project: self.project,
@@ -801,7 +803,7 @@ impl HeadlessWorkspace {
             model,
             source: Source::Issue(issue),
         };
-        vec![self.launches.submit(self.hlc.replica(), now, ask)]
+        vec![self.launches.submit(ask).1]
     }
 
     fn new_work(&self) -> Option<&NewWork> {
@@ -834,40 +836,31 @@ impl HeadlessWorkspace {
         }
     }
 
-    fn submit_composer_launch(
-        &mut self,
-        now: u64,
-        ask: LaunchAsk,
-    ) -> WorkspaceEvent {
-        let event = self.launches.submit(self.hlc.replica(), now, ask);
-        if let WorkspaceEvent::NewRun { request, .. } = &event {
-            self.composer_launch_to_open.clone_from(request);
-        }
-        event
-    }
-
     /// Keeps a pending run from taking over a composer the user has reused.
     pub fn keep_composing(&mut self) {
         self.composer_launch_to_open = None;
     }
 
     /// Sends the failed launch `request` again, as it was (issue #101).
-    pub fn retry_launch(&mut self, request: &str) -> Vec<WorkspaceEvent> {
-        let Some(event) = self.launches.retry(request) else {
+    pub fn retry_launch(
+        &mut self,
+        request: crate::RequestId,
+    ) -> Vec<WorkspaceEvent> {
+        let can_open = self.route == Route::NewRun
+            && self.fields.composer.text().is_empty()
+            && self.new_work().is_none_or(|work| {
+                work.issue.is_none() && work.checkout.is_none()
+            });
+        let Some(launch) = self.launches.retry(request) else {
             return Vec::new();
         };
-        if self.route == Route::NewRun
-            && self.fields.composer.text().is_empty()
-            && self.new_run_issue().is_none()
-            && self.new_run_checkout().is_none()
-            && self.launches.get(request).is_some_and(|launch| {
-                matches!(launch.ask.source, Source::Composer { .. })
-                    && self.project == launch.ask.project
-            })
+        if can_open
+            && matches!(launch.ask.source, Source::Composer { .. })
+            && self.project == launch.ask.project
         {
-            self.composer_launch_to_open = Some(request.to_owned());
+            self.composer_launch_to_open = Some(request);
         }
-        vec![event]
+        vec![launch.event()]
     }
 
     /// Takes the failed launch `request` back into the composer, at
@@ -877,7 +870,7 @@ impl HeadlessWorkspace {
     /// picked now; its images are the caller's to put back.
     pub fn edit_launch(
         &mut self,
-        request: &str,
+        request: crate::RequestId,
         now: u64,
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
@@ -911,7 +904,10 @@ impl HeadlessWorkspace {
     }
 
     /// Drops the failed launch `request`.
-    pub fn dismiss_launch(&mut self, request: &str) -> Option<Launch> {
+    pub fn dismiss_launch(
+        &mut self,
+        request: crate::RequestId,
+    ) -> Option<Launch> {
         self.launches.take_failed(request)
     }
 
@@ -919,7 +915,7 @@ impl HeadlessWorkspace {
     fn opens_launched(&self, launch: &Launch) -> bool {
         let same_screen = match (&self.route, &launch.ask.source) {
             (Route::NewRun, Source::Composer { .. }) => {
-                self.composer_launch_to_open.as_deref() == Some(&launch.request)
+                self.composer_launch_to_open == Some(launch.request)
                     && self.fields.composer.text().is_empty()
             }
             (Route::Issue { issue }, Source::Issue(id)) => issue == id,
@@ -1128,15 +1124,15 @@ impl HeadlessWorkspace {
     /// Hide a conversation on all devices. The session continues and
     /// remains available in History.
     pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta =
             self.synced
                 .crdt
                 .set_closed(run, true, self.hlc.replica(), stamp);
-        WorkspaceEvent::CloseRun {
+        WorkspaceEvent::Command(HostCommand::CloseRun {
             run: run.clone(),
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        }
+            class_a: Some(ClassAEdit::new(stamp, delta)),
+        })
     }
 
     pub fn select_owner(&mut self, id: OwnerId) -> Vec<WorkspaceEvent> {
@@ -1367,7 +1363,7 @@ impl HeadlessWorkspace {
 
     pub fn retry_repos(&mut self) -> WorkspaceEvent {
         self.setup.update(SetupUpdate::ReposLoading);
-        WorkspaceEvent::RefreshRepos
+        WorkspaceEvent::Command(HostCommand::RefreshRepos)
     }
 
     pub fn clone_selected(
@@ -1536,14 +1532,17 @@ impl HeadlessWorkspace {
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
         self.sync_composer_draft();
-        Some(WorkspaceEvent::Ui {
+        Some(WorkspaceEvent::Command(HostCommand::Ui {
             event: UiEvent {
                 plugin: COMPOSER_DRAFT_PLUGIN.to_owned(),
                 key,
                 value: None,
             },
-            class_a: Some(ClassAStamp::new(self.hlc.tick(now), Some(delta))),
-        })
+            class_a: Some(ClassAEdit::new(
+                self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now)),
+                delta,
+            )),
+        }))
     }
 
     /// Clears the screen's draft and composer field, as before a
@@ -1569,7 +1568,7 @@ impl HeadlessWorkspace {
     }
 
     /// Sets a plugin's UI key `(plugin, key)` to `value` at `now`, through
-    /// the Class A CRDT, and returns the [`WorkspaceEvent::Ui`] carrying
+    /// the Class A CRDT, and returns the [`HostCommand::Ui`] carrying
     /// its delta. Written to the projected UI state alone, a value lost to
     /// an older one the CRDT still held (the computer's echo of an earlier
     /// write), the next time the CRDT was projected.
@@ -1585,7 +1584,7 @@ impl HeadlessWorkspace {
             key: key.into(),
             value,
         };
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta = self.synced.crdt.set_ui(
             event.plugin.clone(),
             event.key.clone(),
@@ -1596,15 +1595,15 @@ impl HeadlessWorkspace {
         self.synced.ui_state.apply(&event);
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
-        WorkspaceEvent::Ui {
+        WorkspaceEvent::Command(HostCommand::Ui {
             event,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        }
+            class_a: Some(ClassAEdit::new(stamp, delta)),
+        })
     }
 
     /// Writes `text` as the collaborative draft `(plugin, key)` at `now`,
     /// an empty string clearing it, and returns the causal Class A
-    /// [`WorkspaceEvent::Ui`] delta; returns `None` when the draft already
+    /// [`HostCommand::Ui`] delta; returns `None` when the draft already
     /// holds `text` so remote merges never echo.
     pub fn set_plugin_draft(
         &mut self,
@@ -1652,7 +1651,7 @@ impl HeadlessWorkspace {
             key: key.clone(),
             value: value.clone(),
         };
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta = self.synced.crdt.set_ui(
             plugin,
             key,
@@ -1662,9 +1661,11 @@ impl HeadlessWorkspace {
         );
         let synced = &mut self.synced;
         synced.crdt.project_ui(&mut synced.ui_state);
-        (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
-            event,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        (!delta.is_empty()).then(|| {
+            WorkspaceEvent::Command(HostCommand::Ui {
+                event,
+                class_a: Some(ClassAEdit::new(stamp, delta)),
+            })
         })
     }
 }
@@ -1830,6 +1831,45 @@ mod inbox_scope_tests {
     }
 
     #[test]
+    fn opaque_run_names_and_plugin_notices_do_not_alias_drafts() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        let ids = ["a", "inbox-a", "inbox-plugin/alpha/request"];
+        for id in ids {
+            ws.apply(
+                &HostUpdate::Run(Box::new(waiting_run(
+                    id,
+                    OwnerId::Personal,
+                    None,
+                ))),
+                2,
+            );
+        }
+        for id in ids {
+            ws.navigate(Route::Inbox {
+                done: false,
+                item: Some(InboxSelection::run(id)),
+            });
+            assert_eq!(ws.inbox_preview_run().unwrap().id, run_id(id));
+            assert_eq!(
+                ws.composer_draft_key(),
+                Some(format!("draft.run.{id}"))
+            );
+        }
+        ws.navigate(Route::Inbox {
+            done: false,
+            item: Some(InboxSelection::notice("alpha", "request")),
+        });
+        assert!(ws.inbox_preview_run().is_none());
+        assert!(ws.composer_target().is_none());
+        assert!(ws.composer_draft_key().is_none());
+        assert_ne!(
+            InboxSelection::notice("a", "b/c"),
+            InboxSelection::notice("a/b", "c")
+        );
+    }
+
+    #[test]
     fn receiving_a_run_before_the_catalog_never_selects_a_peer() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(
@@ -1902,7 +1942,7 @@ mod inbox_scope_tests {
         // target must switch to Docbert and never silently target Heiko.
         ws.navigate(Route::Inbox {
             done: false,
-            item: Some("inbox-heiko-run".into()),
+            item: Some(InboxSelection::run("heiko-run")),
         });
         ws.select_owner(docbert());
         let waiting: Vec<&str> = ws
@@ -1963,13 +2003,11 @@ mod inbox_scope_tests {
                     ws.select_owner(docbert());
                 }
                 2 => {
-                    let target = tc.draw(gs::sampled_from(vec![
-                        "inbox-r-heiko",
-                        "inbox-r-docbert",
-                    ]));
+                    let target =
+                        tc.draw(gs::sampled_from(vec!["r-heiko", "r-docbert"]));
                     ws.navigate(Route::Inbox {
                         done: false,
-                        item: Some(target.to_owned()),
+                        item: Some(InboxSelection::run(target)),
                     });
                 }
                 _ => {
@@ -2020,11 +2058,11 @@ mod plugin_ui_tests {
     const PLUGIN: &str = "heiko-mcp";
 
     /// The computer's echo of an earlier write: `key` set to `value` at
-    /// `millis` by another replica.
-    fn echo(key: &str, value: Option<Value>, millis: u64) -> HostUpdate {
+    /// `nanos` by another replica.
+    fn echo(key: &str, value: Option<Value>, nanos: u64) -> HostUpdate {
         let mut host = ClassAState::new();
         let delta =
-            host.set_ui(PLUGIN, key, value, replica(9), hlc_stamp(9, millis));
+            host.set_ui(PLUGIN, key, value, replica(9), hlc_stamp(9, nanos));
         HostUpdate::ClassADelta(Box::new(delta))
     }
 
@@ -2042,10 +2080,10 @@ mod plugin_ui_tests {
             ws.set_plugin_ui(PLUGIN, "editor", Some(json!({})), 2_000_000_000);
         assert!(matches!(
             opened,
-            WorkspaceEvent::Ui {
+            WorkspaceEvent::Command(HostCommand::Ui {
                 class_a: Some(_),
                 ..
-            }
+            })
         ));
         ws.set_plugin_draft(
             PLUGIN,

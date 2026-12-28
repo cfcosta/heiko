@@ -3,7 +3,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::{RunStatus, RunView},
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::Ime;
 
@@ -34,6 +34,127 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     state.select_owner(heiko_ui_plugin::OwnerId::Personal);
     state.take_workspace_events();
     state
+}
+
+#[test]
+fn a_long_transcript_reads_the_window_i_scroll_to() {
+    const LIST: &str = "client-list-run-transcript";
+    for width in [1280., 390.] {
+        let mut state = seeded_run_state(width, 800., width < 720.);
+        let id = RunId("run-a".into());
+        state.update_workspace(|ws| {
+            let run = ws.synced.runs.iter_mut().find(|r| r.id == id).unwrap();
+            run.items = (0..400)
+                .map(|i| {
+                    heiko_ui_state::view::Item::Text(format!(
+                        "Transcript row {i}"
+                    ))
+                })
+                .collect();
+            ((), vec![])
+        });
+        state.navigate_workspace(Route::Run(id));
+        let mut roots = Roots::default();
+        let root = register_default_root(&mut roots);
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (width, 800.),
+            &roots,
+            &Choice::Installed(root),
+        )
+        .unwrap();
+        runner.settle();
+        let visible = |runner: &RuneScreenRunner, i| {
+            runner.elements().iter().any(|e| {
+                let title = format!("Transcript row {i}");
+                !e.exiting
+                    && e.visible[3] > 0.
+                    && (e.label.as_ref() == Some(&title)
+                        || e.text.as_ref() == Some(&title))
+            })
+        };
+        assert!(visible(&runner, 399), "initial tail at {width}");
+        for first in [143, 0, 222] {
+            runner.scroll_to_y(LIST, first as f32 * 56.);
+            assert!(
+                visible(&runner, first + 1),
+                "missing message {} at {width}",
+                first + 1
+            );
+            assert!(!has_text(&runner, "Loading message…"));
+            assert!(button_by_label(&runner, "Jump to latest").is_some());
+        }
+
+        let append = |runner: &mut RuneScreenRunner| {
+            runner.state_mut().update_workspace(|ws| {
+                let run = ws
+                    .synced
+                    .runs
+                    .iter_mut()
+                    .find(|r| &*r.id.0 == "run-a")
+                    .unwrap();
+                run.items.push(heiko_ui_state::view::Item::Text(format!(
+                    "Transcript row {}",
+                    run.items.len()
+                )));
+                ((), vec![])
+            });
+            runner.invalidate();
+            runner.settle();
+        };
+        append(&mut runner);
+        assert!(
+            visible(&runner, 223),
+            "new reply displaced reader at {width}"
+        );
+        let jump = button_by_label(&runner, "Jump to latest")
+            .unwrap()
+            .key
+            .unwrap();
+        runner.click(&jump).unwrap();
+        runner.settle();
+        assert!(visible(&runner, 400), "jump to last at {width}");
+        append(&mut runner);
+        assert!(
+            visible(&runner, 401),
+            "new reply hidden at the end at {width}"
+        );
+        assert!(button_by_label(&runner, "Jump to latest").is_none());
+    }
+}
+
+#[test]
+fn identical_messages_keep_distinct_ids_across_overlapping_windows() {
+    use super::super::ui_state::run::TranscriptPosition::Reading;
+    let mut state = seeded_run_state(1280., 800., false);
+    let run = RunId("run-a".into());
+    state.update_workspace(|ws| {
+        let active = ws.synced.runs.iter_mut().find(|r| r.id == run).unwrap();
+        active.items = vec![heiko_ui_state::view::Item::Text("Ok".into()); 400];
+        ((), vec![])
+    });
+    state.navigate_workspace(Route::Run(run.clone()));
+    let row = |state: &RuneShellState, first, index: usize| {
+        let snapshot = super::super::ui_state::capture(
+            state,
+            (1280., 800.),
+            false,
+            Reading { first },
+        )
+        .snapshot;
+        let page = snapshot.get("transcript_page").unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        assert!(rows.len() <= 128);
+        let start = page["start"].as_u64().unwrap() as usize;
+        rows[index - start].clone()
+    };
+    let selected = row(&state, 90, 120)["id"].as_str().unwrap().to_owned();
+    state.transcript_selected = Some((run, selected.clone()));
+    let same = row(&state, 115, 120);
+    assert_eq!(same["id"], selected);
+    assert_eq!(same["selected"], true);
+    assert_ne!(row(&state, 115, 119)["id"], selected);
+    assert_eq!(row(&state, 115, 121)["selected"], false);
 }
 
 #[test]
@@ -77,7 +198,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .filter(|ev| {
             matches!(
                 ev,
-                WorkspaceEvent::Say { run, text, .. }
+                WorkspaceEvent::Command(HostCommand::Say { run, text, .. })
                     if run == &RunId("run-b".into())
                         && text == "Steer run B once"
             )
@@ -107,7 +228,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .filter(|ev| {
             matches!(
                 ev,
-                WorkspaceEvent::NewRun { prompt, .. }
+                WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. })
                     if prompt == "Launch from shared composer"
             )
         })
@@ -152,9 +273,10 @@ fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
     runner.click_xy(x + w / 2., y + h / 2.);
     let events = runner.state_mut().take_workspace_events();
     assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, WorkspaceEvent::Say { .. })),
+        !events.iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::Command(HostCommand::Say { .. })
+        )),
         "{events:?}"
     );
     assert_eq!(runner.state().composer_text(), "second");
@@ -162,7 +284,7 @@ fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
     runner.settle();
     runner.click("composer-submit").unwrap();
     assert!(runner.state_mut().take_workspace_events().iter().any(|event|
-        matches!(event, WorkspaceEvent::Say{run,text,..} if run.0.as_ref()=="run-b" && text=="second")
+        matches!(event, WorkspaceEvent::Command(HostCommand::Say{run,text,..}) if run.0.as_ref()=="run-b" && text=="second")
     ));
 }
 
@@ -250,7 +372,9 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
         .take_workspace_events()
         .into_iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::Say { run, images, .. } => Some((run, images)),
+            WorkspaceEvent::Command(HostCommand::Say {
+                run, images, ..
+            }) => Some((run, images)),
             _ => None,
         })
         .collect();
@@ -259,12 +383,69 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
 }
 
 #[test]
+fn a_click_on_one_inbox_preview_cannot_follow_a_new_arrival() {
+    use heiko_ui_client::activation::Effect;
+    use heiko_ui_state::view::Item;
+
+    use super::super::ui_dispatch::apply;
+    let mut runner = run_composer();
+    runner.state_mut().update_workspace(|ws| {
+        let run = ws
+            .synced
+            .runs
+            .iter_mut()
+            .find(|run| run.id.0.as_ref() == "run-a")
+            .unwrap();
+        run.items.push(Item::Text("First".into()));
+        ((), vec![])
+    });
+    runner.open(Route::inbox());
+    let action = |kind: &str| {
+        let live = live_root(&runner);
+        let live = live.lock().unwrap();
+        live.rendered
+            .as_ref()
+            .unwrap()
+            .frame
+            .targets
+            .values()
+            .find_map(|effect| match effect {
+                Effect::Dispatch(value) if value["kind"] == kind => {
+                    Some(value.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {kind}"))
+    };
+    let send = action("inbox_preview_send");
+    let open = action("inbox_preview_open_run");
+    let state = runner.state_mut();
+    state.update_workspace(|ws| {
+        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "run-a");
+        let mut new =
+            RunView::new(RunId("other".into()), "Other", "coder", "model");
+        new.project = ws.project;
+        new.items.push(Item::Text("New arrival".into()));
+        ws.synced.runs.insert(0, new);
+        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "other");
+        ((), vec![])
+    });
+    state.set_composer_text("private draft");
+    state.take_workspace_events();
+    apply(state, send);
+    assert_eq!(state.composer_text(), "private draft");
+    assert!(state.take_workspace_events().is_empty());
+    apply(state, open);
+    assert_eq!(state.route(), Route::inbox());
+}
+
+#[test]
 fn a_done_answer_never_previews_another_owners_transcript() {
     use heiko_ui_state::view::Item;
 
     use crate::state::ResolvedInboxItem;
     let mut runner = run_composer();
-    let id = "inbox-plugin/check/answer";
+    let id = heiko_ui_client::route::InboxSelection::notice("check", "answer");
     let state = runner.state_mut();
     let peer =
         state.with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
@@ -274,16 +455,45 @@ fn a_done_answer_never_previews_another_owners_transcript() {
     run.items.push(Item::User("private-text-from-peer".into()));
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 5);
     state.record_resolved_inbox(ResolvedInboxItem {
-        id: id.into(),
+        id: id.clone(),
         run_id: Some(RunId("private-chat".into())),
         title: "Question".into(),
         summary: String::new(),
         resolution: "Decision here".into(),
     });
-    runner.open(Route::Inbox {
-        done: true,
-        item: Some(id.into()),
-    });
-    assert!(has_text_substr(&runner, "Decision here"));
-    assert!(!has_text_substr(&runner, "private-text-from-peer"));
+    for width in [390., 1280.] {
+        runner.resize(width, 844.);
+        runner.open(Route::Inbox {
+            done: true,
+            item: None,
+        });
+        let key = runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "button"
+                    && (element.label.as_deref() == Some("Question")
+                        || element.text.as_deref() == Some("Question"))
+            })
+            .and_then(|element| element.key)
+            .unwrap_or_else(|| {
+                panic!("resolved notice is unreachable at {width}")
+            });
+        runner.click(&key).unwrap();
+        assert_eq!(
+            runner.state().route(),
+            Route::Inbox {
+                done: true,
+                item: Some(id.clone())
+            }
+        );
+        assert!(has_text_substr(&runner, "Decision here"));
+        assert!(!has_text_substr(&runner, "private-text-from-peer"));
+        assert!(
+            !runner.elements().iter().any(|element| !element.exiting
+                && element.label.as_deref() == Some("Open the run")),
+            "no cross-owner action at {width}"
+        );
+    }
 }

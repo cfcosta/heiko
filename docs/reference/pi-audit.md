@@ -33,7 +33,7 @@ routine. heiko-agent does not track upstream (see [`../plan.md`](../plan.md)).
 | Responses input conversion + stream processor | `packages/ai/src/api/openai-responses-shared.ts`                                                                                    | `heiko-ai::responses`                                                                                |
 | WebSocket continuation / delta rule           | `packages/ai/src/api/openai-codex-responses.ts:1438` (`getCachedWebSocketInputDelta`), plus the cache TTL and max age around `:866` | `heiko-ai::ws`                                                                                       |
 | Strict JSON-schema rewriting                  | `packages/ai/src/api/constrained-sampling.ts`                                                                                       | typed results and strict tool schemas                                                                |
-| Tool-argument coercion + validation           | `packages/ai/src/utils/validation.ts:317`                                                                                           | `heiko-agent` validation                                                                             |
+| Tool-argument schema checks                   | `packages/ai/src/utils/validation.ts:317`                                                                                           | `heiko-agent` validation                                                                             |
 | Partial JSON repair                           | `packages/ai/src/utils/json-parse.ts`                                                                                               | incremental parser in `heiko-ai`                                                                     |
 | Agent loop ordering                           | `packages/agent/src/agent-loop.ts`                                                                                                  | `heiko-agent` loop (see [`agent-loop.md`](agent-loop.md))                                            |
 | Steering queue                                | `packages/agent/src/agent.ts:143`                                                                                                   | `Run::steer`                                                                                         |
@@ -66,7 +66,6 @@ routine. heiko-agent does not track upstream (see [`../plan.md`](../plan.md)).
   - Result messages come in source order.
 - **Listeners and hooks are awaited in order.** They act as
   backpressure.
-- **Coercion runs before validation.**
 - **Encrypted reasoning.** Request `reasoning.encrypted_content` and
   replay it on full resends.
 - **Tool limits and error strings,** as listed in [`tools.md`](tools.md).

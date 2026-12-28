@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Act,
     Declaration,
     LuauSettings,
     settings::{self, FieldKind},
@@ -110,8 +109,6 @@ enum PanePiece<'a> {
         multiline: bool,
         submit: String,
         keep: bool,
-        secret: bool,
-        local: bool,
     },
     Toggle {
         key: String,
@@ -142,7 +139,7 @@ fn to_value<T: Serialize>(value: &T) -> Value {
 /// How the pane's actions save: the key set, checked, then the plugins'
 /// settings in the scope shown.
 #[derive(Clone)]
-pub struct Saver {
+struct Saver {
     handle: Handle,
     entry: String,
     scope: crate::Scope,
@@ -153,12 +150,12 @@ pub struct Saver {
 
 impl Saver {
     /// Carries out `action` when it is one of the pane's: whether it was.
-    pub fn act(&self, action: &str, args: &Value) -> bool {
+    fn act(&self, action: &str, args: &Value) {
         if action == SET {
             if let Ok(set) = serde_json::from_value::<SetArgs>(args.clone()) {
                 self.save(&set.key, set.value);
             }
-            return true;
+            return;
         }
         let text = serde_json::from_value::<TextArgs>(args.clone())
             .ok()
@@ -166,16 +163,14 @@ impl Saver {
             .unwrap_or_default();
         if let Some(key) = action.strip_prefix(TEXT) {
             self.save(key, Value::String(text));
-            return true;
+            return;
         }
         if let Some(key) = action.strip_prefix(NUMBER) {
             match text.trim().parse::<serde_json::Number>() {
                 Ok(number) => self.save(key, Value::Number(number)),
                 Err(_) => self.reject(format!("`{key}` should be a number")),
             }
-            return true;
         }
-        false
     }
 
     /// Saves `key` as `new`, when the schema takes it.
@@ -321,8 +316,6 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
                     multiline: false,
                     submit: format!("{submit}{key}"),
                     keep: true,
-                    secret: false,
-                    local: false,
                 })],
             })
         }
@@ -386,7 +379,7 @@ pub fn form(declaration: &Declaration) -> Value {
 
 /// The pane of the Luau plugin the view is of, as a tree, and how its
 /// actions save, when it has settings to save.
-pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
+fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     let Some(entry) = view.entry().map(str::to_owned) else {
         return (Node::text("Select a plugin to view its settings."), None);
     };
@@ -474,9 +467,6 @@ pub fn settings_view(
     }
 }
 
-/// The action of a secret's input, with its name after it.
-const SET_SECRET: &str = "set-secret/";
-
 /// A field for each secret `declaration` names, which keeps what is typed
 /// as the secret once Enter is pressed: never shown, never in the
 /// interface's state.
@@ -497,14 +487,12 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
                 }
             }
         )));
-        children.push(Node::input(
-            format!("secret/{entry}/{name}"),
+        children.push(Node::secret(
+            heiko_ui_plugin::credentials::PluginKey {
+                package: entry.to_owned(),
+                name: name.clone(),
+            },
             Some("Type a new value, then press Enter".into()),
-            false,
-            Some(format!("{SET_SECRET}{name}")),
-            false,
-            true,
-            false,
         ));
     }
     Some(Node::card(children))
@@ -515,30 +503,11 @@ pub fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     pane(view).0
 }
 
-/// Carries out `action` when it is one of the pane's, as the pane the
-/// view is of saves: whether it was.
-pub fn act(
-    action: &str,
-    args: &Value,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) -> bool {
-    if let (Some(name), Some(plugin)) =
-        (action.strip_prefix(SET_SECRET), view.entry())
-    {
-        if let Some(value) = serde_json::from_value::<TextArgs>(args.clone())
-            .ok()
-            .and_then(|args| args.text)
-            .filter(|v| !v.is_empty())
-        {
-            view.handle.act(Act::SetSecret {
-                plugin: plugin.to_owned(),
-                name: name.to_owned(),
-                value,
-            });
-        }
-        return true;
+/// Saves a change from the settings pane.
+pub fn act(action: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
+    if let (_, Some(saver)) = pane(view) {
+        saver.act(action, args);
     }
-    pane(view).1.is_some_and(|saver| saver.act(action, args))
 }
 
 #[cfg(test)]
@@ -561,7 +530,7 @@ mod tests {
         ] });
         let current = json!({ "loud": true, "name": "Ada" });
         let parsed = settings_view(Ok(page), &current, "fields/");
-        let Some((PlanNode::Stack { children, .. }, bindings, _)) =
+        let Some((PlanNode::Stack { children, .. }, bindings)) =
             parsed.plan_parts()
         else {
             panic!("not a stack: {parsed:?}");
@@ -594,7 +563,7 @@ mod tests {
         ));
         let parsed_err =
             settings_view(Err("it threw".into()), &current, "fields/");
-        let Some((PlanNode::Styled { content, .. }, _, _)) =
+        let Some((PlanNode::Styled { content, .. }, _)) =
             parsed_err.plan_parts()
         else {
             panic!("not styled text: {parsed_err:?}");

@@ -22,7 +22,9 @@ use crate::{
     Entry,
     EntryState,
     Overview,
+    PackageSource,
     PluginOrigin,
+    RejectedBuild,
     agent::Active,
     runtime::{Files, Loaded, load},
 };
@@ -102,6 +104,21 @@ struct Shared {
 /// A weak handle to a [`Registry`] for background tasks that should stop
 /// when the registry is dropped.
 pub(crate) struct WeakRegistry(std::sync::Weak<Shared>);
+
+impl heiko_ui_plugin::luau::KeyWriter for WeakRegistry {
+    fn save(
+        &self,
+        key: heiko_ui_plugin::credentials::PluginKey,
+        value: heiko_ui_plugin::credentials::KeyValue,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("Plugin registry closed"))?
+                .set_secret(&key.package, &key.name, &value)
+                .await
+        })
+    }
+}
 
 impl WeakRegistry {
     pub(crate) fn upgrade(&self) -> Option<Registry> {
@@ -689,20 +706,14 @@ impl Registry {
     pub async fn set_secret(
         &self,
         plugin: &str,
-        name: &str,
-        value: &str,
+        name: &heiko_ui_plugin::agents::SecretName,
+        value: &heiko_ui_plugin::credentials::KeyValue,
     ) -> anyhow::Result<()> {
         let declared = {
             let state = self.0.state.read().expect("not poisoned");
             state.active.iter().any(|active| {
                 active.loaded.declaration.name == plugin
-                    && active
-                        .loaded
-                        .declaration
-                        .uses
-                        .secrets
-                        .iter()
-                        .any(|s| s == name)
+                    && active.loaded.declaration.uses.secrets.contains(name)
             })
         };
         anyhow::ensure!(declared, "{plugin} does not use the secret `{name}`");
@@ -710,7 +721,7 @@ impl Registry {
             .secrets_of(plugin)
             .ok_or_else(|| anyhow::anyhow!("this host keeps no secrets"))?;
         heiko_net::secrets::SecretStore::new(path)
-            .set(name, value)
+            .put(name, value.expose(), heiko_net::secrets::WriteMode::Upsert)
             .await?;
         // What `app` keeps may say who is signed in: read it again.
         {
@@ -1367,7 +1378,7 @@ impl Registry {
             built_in: loaded_built_in,
             ..State::default()
         };
-        let built_in: Vec<&str> = self
+        let built_in: std::collections::BTreeSet<&str> = self
             .0
             .setup
             .built_in
@@ -1390,8 +1401,11 @@ impl Registry {
                     description,
                     version,
                     state: EntryState::Disabled {
-                        built_in: is_built_in,
-                        overrides_built_in: is_built_in,
+                        source: if is_built_in {
+                            PackageSource::Override
+                        } else {
+                            PackageSource::User
+                        },
                     },
                     tests: Vec::new(),
                 });
@@ -1405,6 +1419,13 @@ impl Registry {
             } else {
                 before.get(&name).cloned()
             };
+            let rejected = if is_built_in {
+                RejectedBuild::BuiltInOverride
+            } else if earlier.is_some() {
+                RejectedBuild::PreviousActive
+            } else {
+                RejectedBuild::NoActiveVersion
+            };
             let loaded = match Files::from_paths(&paths, crate::runtime::PLUGIN)
             {
                 Ok(files) => load(&name, files).await,
@@ -1417,12 +1438,7 @@ impl Registry {
                         name: name.clone(),
                         description: String::new(),
                         version: String::new(),
-                        state: EntryState::Broken {
-                            error,
-                            keeps_earlier: earlier.is_some(),
-                            built_in: is_built_in,
-                            overrides_built_in: is_built_in,
-                        },
+                        state: EntryState::Broken { error, rejected },
                         tests: Vec::new(),
                     });
                     state.active.extend(earlier);
@@ -1442,15 +1458,13 @@ impl Registry {
                             overridden: true,
                         }
                     } else {
-                        PluginOrigin::User
+                        PluginOrigin::User {}
                     },
                 }
             } else {
                 EntryState::Failing {
                     declaration: Box::new(declaration.clone()),
-                    keeps_earlier: earlier.is_some(),
-                    built_in: is_built_in,
-                    overrides_built_in: is_built_in,
+                    rejected,
                 }
             };
             state.overview.plugins.push(Entry {
@@ -1941,10 +1955,12 @@ fn merge_built_in(state: &mut State) {
     let mut trunk_overrides: BTreeMap<String, Entry> = BTreeMap::new();
     let mut user_entries: Vec<Entry> = Vec::new();
     for entry in std::mem::take(&mut state.overview.plugins) {
-        if entry.overrides_built_in() {
-            trunk_overrides.insert(entry.name.clone(), entry);
-        } else if !entry.is_built_in() {
-            user_entries.push(entry);
+        match entry.source() {
+            PackageSource::Override => {
+                trunk_overrides.insert(entry.name.clone(), entry);
+            }
+            PackageSource::User => user_entries.push(entry),
+            PackageSource::BuiltIn => {}
         }
     }
     let mut existing_active: BTreeMap<String, Active> =

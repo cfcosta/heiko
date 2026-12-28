@@ -104,11 +104,6 @@ pub enum ExecutionMode {
     Parallel,
     /// Makes the whole batch run one call at a time.
     Sequential,
-    /// Runs alongside the batch's other calls to the same tool, and
-    /// apart from every other call. The batch runs in groups, one after
-    /// another, in the order their first calls come: each grouped
-    /// tool's calls, and the calls to all other tools.
-    Grouped,
 }
 
 /// Identifies a run.
@@ -480,10 +475,6 @@ pub trait AgentTool: Send + Sync + 'static {
     fn output_schema(&self) -> Option<&Value> {
         None
     }
-    /// Repairs raw arguments before validation, for common model mistakes.
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        raw
-    }
     /// The file a call with `args` changes, when it changes one. Calls
     /// that change the same file run one after another, in the order
     /// they were made, while other calls run beside them, as pi's
@@ -521,10 +512,6 @@ pub trait TypedTool: Send + Sync + 'static {
     }
 
     /// Repairs raw arguments before validation, for common model mistakes.
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        raw
-    }
-
     /// The file a call with `args` changes, when it changes one.
     fn mutates(&self, _args: &Value) -> Option<std::path::PathBuf> {
         None
@@ -605,10 +592,6 @@ impl<T: TypedTool> AgentTool for TypedAdapter<T> {
         self.output_schema.as_ref()
     }
 
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        self.tool.prepare_arguments(raw)
-    }
-
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
         self.tool.mutates(args)
     }
@@ -664,10 +647,6 @@ impl AgentTool for WithExposure {
 
     fn output_schema(&self) -> Option<&Value> {
         self.tool.output_schema()
-    }
-
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        self.tool.prepare_arguments(raw)
     }
 
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {

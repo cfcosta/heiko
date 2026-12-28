@@ -19,13 +19,13 @@ use heiko_crdt::{
 use heiko_ui_plugin::app::{App, Commit, ExecutedLookup, Reply, Sink, Up};
 use heiko_ui_state::{
     class_a::ClassAState,
-    class_b::{ClassBMerkle, ClassBMerkleIndex, ClassBMerkleMetrics},
+    class_b::{ClassBMerkle, ClassBMerkleIndex},
 };
 use tokio::sync::mpsc;
 
 pub use crate::host::attach::app;
 use crate::{
-    phones::{PhoneEvent, PhoneUp},
+    phones::PhoneUp,
     update::{HostUpdate, computer_only},
     workspace::{Synced, WorkspaceEvent},
 };
@@ -41,29 +41,10 @@ pub(crate) enum Ask {
     Mirrored(Option<Sink>),
     ExecutedLookup(Option<ExecutedLookup>),
     Snapshot(Reply),
-    Event {
+    Phone {
         device: String,
-        event: WorkspaceEvent,
-        commit: Option<Commit>,
-    },
-    MerkleProbe {
-        device: String,
-        generation: u64,
-        domain: heiko_crdt::sync::Domain,
-        target_root: Hash,
-        prefixes: Vec<heiko_crdt::merkle::NibblePrefix>,
-    },
-    MerkleFetch {
-        device: String,
-        generation: u64,
-        domain: heiko_crdt::sync::Domain,
-        target_root: Hash,
-        keys: Vec<Vec<u8>>,
-    },
-    SyncClassA {
-        device: String,
-        state: Box<heiko_ui_state::class_a::ClassAState>,
-        commit: Option<Commit>,
+        up: PhoneUp,
+        commit: Commit,
     },
     Seen(String),
     Left(String),
@@ -103,50 +84,11 @@ impl App for Mirror {
     fn up(&self, device: &str, body: Vec<u8>, commit: Commit) -> Up {
         let device = device.to_owned();
         match from_phone(body) {
-            Some(PhoneUp::Event(event)) => self.ask(Ask::Event {
-                device,
-                event: event.into(),
-                commit: Some(commit),
-            }),
-            Some(PhoneUp::MerkleProbe {
-                generation,
-                domain,
-                target_root,
-                prefixes,
-            }) => {
-                self.ask(Ask::MerkleProbe {
-                    device,
-                    generation,
-                    domain,
-                    target_root,
-                    prefixes,
-                });
-                commit.confirm();
-            }
-            Some(PhoneUp::MerkleFetch {
-                generation,
-                domain,
-                target_root,
-                keys,
-            }) => {
-                self.ask(Ask::MerkleFetch {
-                    device,
-                    generation,
-                    domain,
-                    target_root,
-                    keys,
-                });
-                commit.confirm();
-            }
-            Some(PhoneUp::SyncClassA(state)) => self.ask(Ask::SyncClassA {
-                device,
-                state,
-                commit: Some(commit),
-            }),
             Some(PhoneUp::Name(name)) => {
                 self.ask(Ask::Seen(device));
                 return Up::Renamed { name, commit };
             }
+            Some(up) => self.ask(Ask::Phone { device, up, commit }),
             None => commit.confirm(),
         }
         Up::Taken
@@ -167,17 +109,36 @@ pub trait MirrorTarget {
     fn apply_class_a(&mut self, state: Box<ClassAState>);
 }
 
-/// Pure side effects emitted by [`MirrorReactor`].
+/// Compute the reply under the workspace lock. Call the sink, snapshot
+/// callback and durability handlers only after releasing it.
+pub(crate) enum MirrorEffect {
+    Idle,
+    Sink(Option<Sink>),
+    Snapshot(Reply, Vec<Vec<u8>>),
+    Phone(MirrorStep, Commit),
+}
+
+/// A single inbound message has at most one durable host command.
+/// Reconciliation can also produce an immediate reply to the same phone.
 #[derive(Default)]
 pub struct MirrorStep {
-    /// Encoded feeds to deliver to phones via the active mirror sink.
     pub feeds: Vec<heiko_ui_plugin::app::Feed>,
-    /// Snapshot reply callback and encoded snapshot payloads, if an
-    /// [`Ask::Snapshot`] was handled.
-    pub snapshot: Option<(Reply, Vec<Vec<u8>>)>,
-    /// Workspace events (with optional durability [`Commit`] handles) to
-    /// forward to the host driver.
-    pub events: Vec<(WorkspaceEvent, Option<Commit>)>,
+    pub event: Option<WorkspaceEvent>,
+}
+
+impl MirrorStep {
+    pub(crate) fn deliver(
+        self,
+        commit: Commit,
+        events: &crate::host::HostEventsTx,
+        send: impl FnMut(heiko_ui_plugin::app::Feed),
+    ) {
+        match self.event {
+            Some(event) => events.send_with_commit(event, Some(commit)),
+            None => commit.confirm(),
+        }
+        self.feeds.into_iter().for_each(send);
+    }
 }
 
 /// Pure, toolkit-free, Tokio-free reactor unifying phone mirroring across
@@ -210,18 +171,6 @@ impl MirrorReactor {
         Self::default()
     }
 
-    pub fn merkle_metrics(&self) -> &ClassBMerkleMetrics {
-        self.merkle_index.metrics()
-    }
-
-    pub fn reset_merkle_metrics(&mut self) {
-        self.merkle_index.reset_metrics();
-    }
-
-    pub fn is_mirrored(&self) -> bool {
-        self.mirrored
-    }
-
     /// Turning mirroring off forgets connected phones and their acknowledgements.
     pub fn set_mirrored(&mut self, mirrored: bool) {
         self.mirrored = mirrored;
@@ -236,16 +185,6 @@ impl MirrorReactor {
     /// frontier (canonical CBOR `DotContext`).
     pub fn set_executed_lookup(&mut self, lookup: Option<ExecutedLookup>) {
         self.executed_lookup = lookup;
-    }
-
-    /// Waits for and applies one request from the attached app carrier.
-    pub async fn dispatch_next(
-        &mut self,
-        mirror: &mut Mirrored,
-        target: &mut impl MirrorTarget,
-    ) -> Option<(Option<Option<Sink>>, MirrorStep)> {
-        let ask = mirror.asked.recv().await?;
-        Some(self.handle_ask(ask, target))
     }
 
     /// Encodes a phone-safe snapshot of `synced`.
@@ -432,14 +371,13 @@ impl MirrorReactor {
         &mut self,
         device: &str,
         up: PhoneUp,
-        commit: Option<Commit>,
         target: &mut impl MirrorTarget,
     ) -> MirrorStep {
         let mut step = MirrorStep::default();
         match up {
-            PhoneUp::Event(event) => {
+            PhoneUp::Command(event) => {
                 self.see(device);
-                step.events.push((event.into(), commit));
+                step.event = Some(WorkspaceEvent::Command(event));
             }
             PhoneUp::MerkleProbe {
                 generation,
@@ -456,9 +394,6 @@ impl MirrorReactor {
                     target.synced(),
                     &mut step,
                 );
-                if let Some(commit) = commit {
-                    commit.confirm();
-                }
             }
             PhoneUp::MerkleFetch {
                 generation,
@@ -475,100 +410,45 @@ impl MirrorReactor {
                     target.synced(),
                     &mut step,
                 );
-                if let Some(commit) = commit {
-                    commit.confirm();
-                }
             }
             PhoneUp::SyncClassA(state) => {
-                self.push_sync_class_a(
-                    device, state, commit, target, &mut step,
-                );
+                self.push_sync_class_a(device, state, target, &mut step);
             }
             PhoneUp::Name(_) => {
                 self.see(device);
-                if let Some(commit) = commit {
-                    commit.confirm();
-                }
             }
         }
         step
     }
 
     /// Unified `Ask` dispatch shared by desktop (`host::attach`) and headless
-    /// (`serve`). Returns `(Some(next_sink), step)` on `Ask::Mirrored(next)`.
     pub(crate) fn handle_ask(
         &mut self,
         ask: Ask,
         target: &mut impl MirrorTarget,
-    ) -> (Option<Option<Sink>>, MirrorStep) {
-        let mut step = MirrorStep::default();
+    ) -> MirrorEffect {
         match ask {
             Ask::Mirrored(next) => {
                 self.set_mirrored(next.is_some());
-                return (Some(next), step);
+                return MirrorEffect::Sink(next);
             }
-            Ask::ExecutedLookup(lookup) => {
-                self.set_executed_lookup(lookup);
-            }
+            Ask::ExecutedLookup(lookup) => self.set_executed_lookup(lookup),
             Ask::Snapshot(reply) => {
-                let bytes = self.snapshot(target.synced());
-                step.snapshot = Some((reply, bytes));
+                return MirrorEffect::Snapshot(
+                    reply,
+                    self.snapshot(target.synced()),
+                );
             }
             Ask::Seen(device) => self.see(&device),
-            Ask::Event {
-                device,
-                event,
-                commit,
-            } => {
-                self.see(&device);
-                step.events.push((event, commit));
-            }
-            Ask::MerkleProbe {
-                device,
-                generation,
-                domain,
-                target_root,
-                prefixes,
-            } => {
-                self.push_merkle_probe_reply(
-                    &device,
-                    generation,
-                    domain,
-                    target_root,
-                    &prefixes,
-                    target.synced(),
-                    &mut step,
-                );
-            }
-            Ask::MerkleFetch {
-                device,
-                generation,
-                domain,
-                target_root,
-                keys,
-            } => {
-                self.push_merkle_fetch_reply(
-                    &device,
-                    generation,
-                    domain,
-                    target_root,
-                    &keys,
-                    target.synced(),
-                    &mut step,
-                );
-            }
-            Ask::SyncClassA {
-                device,
-                state,
-                commit,
-            } => {
-                self.push_sync_class_a(
-                    &device, state, commit, target, &mut step,
+            Ask::Phone { device, up, commit } => {
+                return MirrorEffect::Phone(
+                    self.handle_phone_up(&device, up, target),
+                    commit,
                 );
             }
             Ask::Left(device) => self.leave(&device),
         }
-        (None, step)
+        MirrorEffect::Idle
     }
 
     fn push_fresh_heartbeat(
@@ -698,13 +578,11 @@ impl MirrorReactor {
         &mut self,
         device: &str,
         state: Box<ClassAState>,
-        commit: Option<Commit>,
         target: &mut impl MirrorTarget,
         step: &mut MirrorStep,
     ) {
         self.see(device);
-        step.events
-            .push((WorkspaceEvent::SyncClassA(state.clone()), commit));
+        step.event = Some(WorkspaceEvent::SyncClassA(state.clone()));
         target.apply_class_a(state);
         if let Some(body) = to_phones_owned(HostUpdate::ClassADelta(Box::new(
             target.synced().crdt.clone(),
@@ -765,24 +643,25 @@ pub fn snapshot(synced: &Synced) -> Vec<Vec<u8>> {
 /// plugin only the computer may reach gets through: no request to it,
 /// and none of its entries in a phone's Class A state.
 pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
-    let blocked =
-        |event: &PhoneEvent| event.plugin().is_some_and(computer_only);
-    match canonical::decode::<PhoneUp>(&body) {
-        Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
-        Ok(PhoneUp::SyncClassA(mut state)) => {
-            state.strip_for_phones(computer_only);
-            Some(PhoneUp::SyncClassA(state))
+    let mut up = canonical::decode::<PhoneUp>(&body)
+        .inspect_err(|error| {
+            eprintln!("heiko-ui: unreadable phone message: {error}")
+        })
+        .ok()?;
+    let state = match &mut up {
+        PhoneUp::Command(command) => {
+            if command.plugin().is_some_and(computer_only) {
+                return None;
+            }
+            command.edit_mut().map(|edit| &mut edit.delta)
         }
-        Ok(PhoneUp::Event(PhoneEvent::SyncClassA(mut state))) => {
-            state.strip_for_phones(computer_only);
-            Some(PhoneUp::Event(PhoneEvent::SyncClassA(state)))
-        }
-        Ok(up) => Some(up),
-        Err(error) => {
-            eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");
-            None
-        }
+        PhoneUp::SyncClassA(state) => Some(state),
+        _ => None,
+    };
+    if let Some(state) = state {
+        state.strip_for_phones(computer_only);
     }
+    Some(up)
 }
 
 #[cfg(test)]

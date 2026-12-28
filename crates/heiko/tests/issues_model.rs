@@ -517,9 +517,13 @@ impl Hosts {
             heard + usize::from(known.issue.is_some())
         );
         if known.issue.is_none() && opens.is_some() {
-            let opened = book().issues.get(&known.id).cloned();
-            assert!(opened.is_some(), "its agent opened its issue");
-            self.chats[at].issue = opened;
+            self.chats[at].issue = Some(
+                book()
+                    .issues
+                    .get(&known.id)
+                    .expect("its agent opened its issue")
+                    .clone(),
+            );
         }
     }
 
@@ -761,8 +765,13 @@ fn only_explicit_assignments_notify_the_tracker() {
 #[test]
 fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     use heiko_ui::host::HostOut;
-    use heiko_ui_plugin::points::{AtProject, ISSUES};
-    use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
+    use heiko_ui_plugin::points::ISSUES;
+    use heiko_ui_state::{
+        HostCommand,
+        WorkspaceEvent,
+        route::Route,
+        update::HostUpdate,
+    };
     use serde_json::json;
 
     use crate::common::{
@@ -781,7 +790,7 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
         heiko_ui_rune::plugins::contributions_by(
             screen.state(),
             ISSUES,
-            &AtProject { project },
+            &project,
         )
         .into_iter()
         .flat_map(|(_, book)| book.issues)
@@ -815,12 +824,12 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     click_button(&mut ui.screen, "Save for later");
     let mut outgoing = ui.screen.state_mut().take_workspace_events();
     let [
-        WorkspaceEvent::PluginAct {
+        WorkspaceEvent::Command(HostCommand::PluginAct {
             plugin,
             action,
             request: Some(request),
             ..
-        },
+        }),
     ] = outgoing.as_mut_slice()
     else {
         panic!("expected one tracked issue save");

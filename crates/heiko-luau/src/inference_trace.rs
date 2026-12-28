@@ -1,231 +1,149 @@
-//! Private inference provenance and durable budget reconstruction.
+//! Private inference records and budget recovery for one session.
+use std::collections::{BTreeMap, btree_map::Entry};
 
-use std::collections::BTreeMap;
-
-use heiko_agent::tool::RunId;
-use heiko_ai_types::message::Usage;
+use heiko_agent::plugin::AskReport;
+use heiko_ai_types::{ReasoningEffort, message::Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
-/// The maximum stored UTF-8 bytes of provider text per inference.
 pub const MAX_RAW_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case")]
+#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Record {
     Started {
-        trace_id: String,
-        owner: RunId,
+        trace_id: Uuid,
         task: String,
         context: Value,
         schema: Option<Value>,
         model: String,
-        effort: Option<String>,
+        effort: Option<ReasoningEffort>,
     },
-    /// Persisted before the provider can start this numbered attempt.
     Attempt {
-        trace_id: String,
-        owner: RunId,
-        number: u32,
+        trace_id: Uuid,
+        number: usize,
     },
     Finished {
-        trace_id: String,
-        owner: RunId,
-        /// Every reserved attempt has a final SDK report. A terminal trace
-        /// record can still exist when this is false.
-        complete: bool,
-        selected: Option<Value>,
-        raw_output: Option<String>,
-        raw_output_truncated: bool,
-        error: Option<String>,
-        attempts: Vec<Attempt>,
-        total_usage: Usage,
+        trace_id: Uuid,
+        result: Result<Value, String>,
+        raw_output: Option<RawOutput>,
+        attempts: Attempts,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Attempt {
-    pub number: u32,
-    pub outcome: AttemptOutcome,
-    /// The SDK value. Zero can mean the transport supplied its default.
-    pub reported_usage: Usage,
-    pub usage_provenance: UsageProvenance,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AttemptOutcome {
-    Finished,
-    Cancelled,
-    BrokeGrammar,
-    NoTerminal,
-    OpenFailed,
-    /// The permit ended without a terminal SDK report.
-    Interrupted,
+pub enum RawOutput {
+    Full(String),
+    Prefix(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageProvenance {
-    /// A nonzero value reached the SDK observer.
-    SdkReported,
-    /// The SDK supplied zero; the provider may not have reported usage.
-    SdkZeroOrDefault,
-    /// Legacy label for an open failure. It does not establish whether the
-    /// provider accepted the request or incurred usage.
-    NoProviderResponse,
-    /// Final usage is unknown; reported_usage can still contain a partial value.
-    Unknown,
-}
-
-impl Record {
-    pub fn trace_id(&self) -> &str {
-        match self {
-            Self::Started { trace_id, .. }
-            | Self::Attempt { trace_id, .. }
-            | Self::Finished { trace_id, .. } => trace_id,
-        }
-    }
-
-    pub fn owner(&self) -> &RunId {
-        match self {
-            Self::Started { owner, .. }
-            | Self::Attempt { owner, .. }
-            | Self::Finished { owner, .. } => owner,
+impl RawOutput {
+    pub fn capture(raw: &str) -> Self {
+        if raw.len() <= MAX_RAW_OUTPUT_BYTES {
+            Self::Full(raw.to_owned())
+        } else {
+            Self::Prefix(
+                raw[..raw.floor_char_boundary(MAX_RAW_OUTPUT_BYTES)].to_owned(),
+            )
         }
     }
 }
 
-/// Keep a UTF-8 prefix and state whether bytes were removed.
-pub fn bounded_raw_output(raw: &str) -> (String, bool) {
-    if raw.len() <= MAX_RAW_OUTPUT_BYTES {
-        return (raw.to_owned(), false);
+/// In reservation order. A missing report means cancellation cut off an
+/// admission or dropped a permit before the provider could finish.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Attempts(pub Vec<Option<AskReport>>);
+
+impl Attempts {
+    pub fn usage(&self) -> Usage {
+        let mut total = Usage::default();
+        for usage in self.0.iter().flatten().filter_map(AskReport::usage) {
+            total += usage;
+        }
+        total
     }
-    let end = raw.floor_char_boundary(MAX_RAW_OUTPUT_BYTES);
-    (raw[..end].to_owned(), true)
+
+    pub fn complete(&self) -> bool {
+        self.0
+            .iter()
+            .all(|report| report.as_ref().is_some_and(AskReport::is_final))
+    }
 }
 
-/// The counters to restore for precisely one owner, ignoring inherited traces.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct RestoredBudget {
     pub calls: usize,
     pub usage: Usage,
     pub incomplete_attempt: bool,
 }
 
-#[derive(Default)]
-struct TraceState {
-    started: bool,
-    reservations: Vec<u32>,
-    finished: Option<(bool, Vec<Attempt>, Usage)>,
+enum Trace {
+    Open { reserved: usize },
+    Closed,
 }
 
-/// Verify the ledger before it can authorize another provider attempt.
-pub fn restore_budget(
-    records: &[Value],
-    owner: &RunId,
-) -> Result<RestoredBudget, String> {
-    let mut traces: BTreeMap<String, TraceState> = BTreeMap::new();
-    for value in records {
-        if value.get("kind").and_then(Value::as_str) != Some("inference") {
+/// Storage selects the session and plugin before handing us records.
+/// Different recursive calls may interleave, but each call reserves in
+/// order, consumes each slot once and closes at most once.
+pub fn restore_budget(records: &[Value]) -> Result<RestoredBudget, String> {
+    let mut traces = BTreeMap::new();
+    let mut budget = RestoredBudget::default();
+    for value in records.iter().filter(|v| v["kind"] == "inference") {
+        let record: crate::store::Record =
+            serde_json::from_value(value.clone()).map_err(|error| {
+                format!("invalid inference record: {error}")
+            })?;
+        let crate::store::Record::Inference(record) = record else {
             continue;
-        }
-        let Some(record_owner) = value.get("owner").and_then(Value::as_str)
-        else {
-            return Err("inference record has invalid owner".into());
         };
-        if record_owner != owner.0.as_ref() {
-            continue;
-        }
-        let record: Record = serde_json::from_value(value.clone())
-            .map_err(|error| format!("invalid inference record: {error}"))?;
-        let state = traces.entry(record.trace_id().to_owned()).or_default();
         match record {
-            Record::Started { .. } => {
-                if state.started
-                    || !state.reservations.is_empty()
-                    || state.finished.is_some()
-                {
+            Record::Started { trace_id, .. } => {
+                let Entry::Vacant(start) = traces.entry(trace_id) else {
                     return Err("duplicate inference start".into());
-                }
-                state.started = true;
+                };
+                start.insert(Trace::Open { reserved: 0 });
             }
-            Record::Attempt { number, .. } => {
-                if !state.started
-                    || state.finished.is_some()
-                    || number != state.reservations.len() as u32 + 1
-                {
+            Record::Attempt { trace_id, number } => {
+                let Some(Trace::Open { reserved }) = traces.get_mut(&trace_id)
+                else {
+                    return Err("attempt outside open inference".into());
+                };
+                if number != *reserved + 1 {
                     return Err("invalid inference attempt reservation".into());
                 }
-                state.reservations.push(number);
+                *reserved = number;
+                budget.calls += 1;
             }
             Record::Finished {
-                complete,
-                attempts,
-                total_usage,
-                ..
+                trace_id, attempts, ..
             } => {
-                if !state.started || state.finished.is_some() {
-                    return Err("invalid inference terminal record".into());
+                let Some(Trace::Open { reserved }) =
+                    traces.insert(trace_id, Trace::Closed)
+                else {
+                    return Err("completion outside open inference".into());
+                };
+                // A cancellation can interrupt the last reservation write.
+                // Only an unreported final slot can lack a stored reservation.
+                match attempts.0.get(reserved..) {
+                    Some([]) => {}
+                    Some([None]) => budget.calls += 1,
+                    _ => {
+                        return Err(
+                            "inference attempts do not match reservations"
+                                .into(),
+                        );
+                    }
                 }
-                state.finished = Some((complete, attempts, total_usage));
+                budget.usage += &attempts.usage();
+                budget.incomplete_attempt |= !attempts.complete();
             }
         }
     }
-    let mut restored = RestoredBudget::default();
-    for state in traces.values() {
-        if !state.started {
-            return Err("inference attempt without start".into());
-        }
-        restored.calls += state.reservations.len();
-        if let Some((complete, attempts, total)) = &state.finished {
-            let listed: Vec<u32> = attempts.iter().map(|a| a.number).collect();
-            if listed != state.reservations {
-                // Only an attempt whose reservation was cut off as it was
-                // stored (a cancel then) is listed without one: interrupted,
-                // with nothing reported. It counts, and leaves the budget
-                // incomplete. A reservation the end leaves out is never
-                // dropped.
-                let cut_off = attempts.iter().all(|attempt| {
-                    state.reservations.contains(&attempt.number)
-                        || (attempt.outcome == AttemptOutcome::Interrupted
-                            && attempt.reported_usage == Usage::default())
-                });
-                let all_listed =
-                    state.reservations.iter().all(|n| listed.contains(n));
-                if !cut_off || !all_listed {
-                    return Err(
-                        "inference attempts do not match reservations".into()
-                    );
-                }
-                restored.calls += listed.len() - state.reservations.len();
-                restored.incomplete_attempt = true;
-            }
-            let mut summed = Usage::default();
-            for attempt in attempts {
-                summed += &attempt.reported_usage;
-            }
-            if summed != *total {
-                return Err(
-                    "inference total usage does not match attempts".into()
-                );
-            }
-            restored.usage += total;
-            if !complete
-                || attempts.iter().any(|attempt| {
-                    attempt.outcome != AttemptOutcome::Finished
-                        || !matches!(
-                            attempt.usage_provenance,
-                            UsageProvenance::SdkReported
-                                | UsageProvenance::SdkZeroOrDefault
-                        )
-                })
-            {
-                restored.incomplete_attempt = true;
-            }
-        } else if !state.reservations.is_empty() {
-            restored.incomplete_attempt = true;
-        }
-    }
-    Ok(restored)
+    budget.incomplete_attempt |= traces
+        .values()
+        .any(|t| matches!(t, Trace::Open { reserved: 1.. }));
+    Ok(budget)
 }

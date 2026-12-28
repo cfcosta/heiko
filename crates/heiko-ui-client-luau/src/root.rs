@@ -30,27 +30,6 @@ use serde_json::Value as Data;
 
 use crate::{Cancellation, Failure, Program, contributions::Collection};
 
-/// Typed window props passed from Rust to the Luau root renderer without
-/// round-tripping through a `serde_json::Value` DOM.
-pub trait WindowView: serde::Serialize {
-    /// Returns a reference to the typed view struct for prop `name`, if
-    /// present (e.g. `"issues_board"` -> `&issues_board::View`).
-    fn typed_prop(&self, _name: &str) -> Option<&dyn std::any::Any> {
-        None
-    }
-
-    /// Fallback JSON lookup used only by `serde_json::Value` test fixtures.
-    fn json_prop(&self, _name: &str) -> Option<&Data> {
-        None
-    }
-}
-
-impl WindowView for Data {
-    fn json_prop(&self, name: &str) -> Option<&Data> {
-        self.get(name).filter(|value| !value.is_null())
-    }
-}
-
 /// A declarative shortcut names a current control. Native code resolves the
 /// chord and the live handle before it can dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -174,22 +153,27 @@ impl Root {
         )
     }
 
-    pub fn render<V: WindowView>(&self, view: &V) -> Result<Frame, Failure> {
-        self.render_with_children(view, &BTreeMap::new())
-    }
-
-    /// Positions already authenticated instances, retaining native ownership.
-    pub fn render_with_children<V: WindowView>(
+    pub fn render(
         &self,
-        view: &V,
-        children: &BTreeMap<String, MountId>,
+        view: &impl serde::Serialize,
     ) -> Result<Frame, Failure> {
-        self.render_window(view, children, &BTreeMap::new())
+        self.frame(view, None, &BTreeMap::new(), &BTreeMap::new())
     }
 
-    pub fn render_window<V: WindowView>(
+    /// Search actions are bound to the exact snapshot shown by this frame.
+    pub fn render_window(
         &self,
-        view: &V,
+        window: &heiko_ui_client::bridge::Window<'_>,
+        children: &BTreeMap<String, MountId>,
+        viewports: &BTreeMap<NodeKey, VirtualViewport>,
+    ) -> Result<Frame, Failure> {
+        self.frame(window, window.state.search.as_ref(), children, viewports)
+    }
+
+    fn frame(
+        &self,
+        view: &impl serde::Serialize,
+        search_view: Option<&search::View>,
         children: &BTreeMap<String, MountId>,
         viewports: &BTreeMap<NodeKey, VirtualViewport>,
     ) -> Result<Frame, Failure> {
@@ -214,11 +198,9 @@ impl Root {
             }
             slots.set_readonly(true);
             let frame = Arc::new(());
-            let search_view: Option<search::View> =
-                parse_view_prop(view, "search")?;
             let value = render.call((
                 snapshot_window_props(lua, view, viewports)?,
-                navigation(lua, &frame, search_view.clone())?,
+                navigation(lua, &frame, search_view.cloned())?,
                 sealed,
                 slots,
             ))?;
@@ -292,9 +274,6 @@ impl Root {
                             let key = scoped_key(scope, key);
                             let label: String = node.raw_get("label")?;
                             let field: String = node.raw_get("field")?;
-                            let secret: bool = node
-                                .raw_get::<Option<bool>>("secret")?
-                                .unwrap_or(false);
                             let placeholder: Option<String> =
                                 node.raw_get("placeholder")?;
                             let submit = match submit_value {
@@ -340,7 +319,7 @@ impl Root {
                                     key,
                                     label,
                                     field,
-                                    secret,
+                                    editor:heiko_ui_client::plan::Editor::Line,
                                     placeholder,
                                     submit,
                                 })
@@ -467,7 +446,7 @@ impl Root {
                 }
             }
             let mut search = search_definition.map(|definition| {
-                let view = search_view.as_ref().ok_or_else(|| {
+                let view = search_view.ok_or_else(|| {
                     Error::runtime("search must be open to render its palette")
                 })?;
                 for name in definition.clone().pairs::<String, Value>() {
@@ -700,7 +679,7 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
-fn snapshot_window_props<V: WindowView>(
+fn snapshot_window_props<V: serde::Serialize>(
     lua: &Lua,
     view: &V,
     viewports: &BTreeMap<NodeKey, VirtualViewport>,
@@ -721,19 +700,6 @@ fn snapshot_window_props<V: WindowView>(
     }
     freeze(&value)?;
     Ok(value)
-}
-
-fn parse_view_prop<T: serde::de::DeserializeOwned + Clone + 'static>(
-    view: &impl WindowView,
-    key: &str,
-) -> mlua::Result<Option<T>> {
-    if let Some(typed) = view.typed_prop(key) {
-        return Ok(typed.downcast_ref::<T>().cloned());
-    }
-    view.json_prop(key)
-        .map(T::deserialize)
-        .transpose()
-        .map_err(Error::external)
 }
 
 fn nav_effect(
@@ -1270,7 +1236,7 @@ end }
             },
         );
         let frame = root
-            .render_window(&view, &BTreeMap::new(), &viewports)
+            .frame(&view, None, &BTreeMap::new(), &viewports)
             .unwrap();
         assert!(
             matches!(frame.plan.root(), Node::Text { text, .. } if text == "true"),
@@ -1285,7 +1251,7 @@ end }
     }
 
     #[test]
-    fn button_accepts_direct_dispatch_tables_alongside_legacy_bindings() {
+    fn buttons_accept_dispatch_tables_and_navigation_bindings() {
         let script = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)

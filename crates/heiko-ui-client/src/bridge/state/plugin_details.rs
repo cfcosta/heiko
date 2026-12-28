@@ -1,8 +1,26 @@
 //! Typed bridge state structs for `window.state.plugin_details`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::models::PluginModelSelector;
+
+/// A shipped package can be forked. Only its local override can be reverted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageSource {
+    User,
+    BuiltIn,
+    Override,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    Active,
+    Failing,
+    Broken,
+    Disabled,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginPackageSummary {
@@ -11,11 +29,9 @@ pub struct PluginPackageSummary {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    pub standing: &'static str,
-    pub standing_label: &'static str,
+    pub standing: Standing,
     pub keeps_earlier: bool,
-    pub overrides_built_in: bool,
-    pub built_in: bool,
+    pub source: PackageSource,
     pub passed_tests: usize,
     pub failed_tests: usize,
     pub total_tests: usize,

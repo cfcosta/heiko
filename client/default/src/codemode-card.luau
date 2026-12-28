@@ -232,11 +232,11 @@ local function render_card(
 		end
 
 		local footer_left: { heiko.Piece } = {}
+		if card.store then
+			table.insert(footer_left, kit.caption(string.format("%d saved · %d deleted", card.store.saved, card.store.deleted)))
+		end
 		if card.elapsed_label ~= nil and card.elapsed_label ~= "" then
 			table.insert(footer_left, kit.caption(card.elapsed_label))
-		end
-		if card.store_summary ~= nil and card.store_summary ~= "" then
-			table.insert(footer_left, kit.caption(card.store_summary))
 		end
 
 		local footer_right: { heiko.Piece } = {}

@@ -441,14 +441,11 @@ impl Agent {
     ) -> Settings {
         let tools = tools
             .declared()
-            .map(|tool| {
-                let (parameters, strict) = match to_strict(tool.parameters()) {
-                    Ok(strict) => (strict, true),
-                    Err(_) => (tool.parameters().clone(), false),
-                };
+            .map(|entry| {
+                let (parameters, strict) = entry.schema.parameters();
                 ToolDefinition {
-                    name: tool.name().to_owned(),
-                    description: tool.description().to_owned(),
+                    name: entry.tool.name().to_owned(),
+                    description: entry.tool.description().to_owned(),
                     parameters,
                     strict,
                 }
@@ -832,7 +829,12 @@ async fn run_task(
                 RunRecord::running(store.clone(), id.clone(), &agent.0.model),
                 0,
                 format,
-                session.origin.map_or(Writes::Turn, Writes::Open),
+                session.origin.map_or(Writes::Turn, |origin| Writes::Open {
+                    origin,
+                    request: input
+                        .request
+                        .unwrap_or_else(crate::event::RequestId::fresh),
+                }),
             )
         }
         Launch::Resume(_) => {

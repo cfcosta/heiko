@@ -333,7 +333,6 @@ t.screen("client_sidebar keeps exact run IDs and opens global MCP settings", fun
 	app:click(contributed[1])
 	t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {} }')
 	t.equal(app:root().owner.package, "heiko-default-root")
-	t.equal(app:root().body_adapter, false)
 	app:open("client-sidebar-back")
 	t.equal(app:route(), latest)
 	t.equal(#app:take_events(), 0)
@@ -430,7 +429,6 @@ t.screen("client_phone_lists restores the last run and exact scroll position aft
 	app:open("client-phone-lists-runs")
 	local root = app:root()
 	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.body_adapter, false)
 	app:take_events()
 	t.equal(list_row(app, "Other project only"), nil)
 	app:open("client-phone-lists-last-run")
@@ -451,7 +449,6 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 	app:resize(390, 844)
 	app:open("client-phone-lists-more")
 	t.equal(app:root().owner.package, "heiko-default-root")
-	t.equal(app:root().body_adapter, false)
 	app:take_events()
 	for _, case in {{"Repositories", "Repositories"}, {"Plugins", "Plugins"}, {"History", "History"}, {"Models and accounts", "Models"}} do
 		press_phone_nav(app, case[1])

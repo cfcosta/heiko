@@ -7,10 +7,12 @@ use heiko_ui_plugin::{
     ENTRY,
     SCOPE,
     Scope,
-    luau::catalog::{Entry, MANAGER},
+    luau::{
+        Act,
+        catalog::{Entry, MANAGER, PackageSource},
+    },
 };
 use heiko_ui_state::route::Route;
-use serde_json::json;
 
 use super::DispatchCx;
 use crate::{
@@ -89,27 +91,27 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
             if let Some(name) =
                 selected(cx.state, &id, |e| e.enabled() != enabled)
             {
-                cx.emit_plugin_act(MANAGER, json!({"act":"set_enabled","plugin":name,"enabled":enabled}));
+                super::manage(
+                    cx.state,
+                    Act::SetEnabled {
+                        plugin: name,
+                        enabled,
+                    },
+                );
             }
         }
         C::PluginDetailsForkBuiltIn { id } => {
             if let Some(name) = selected(cx.state, &id, |e| {
-                e.is_built_in() && !e.overrides_built_in()
+                e.source() == PackageSource::BuiltIn
             }) {
-                cx.emit_plugin_act(
-                    MANAGER,
-                    json!({"act":"fork_built_in","plugin":name}),
-                );
+                super::manage(cx.state, Act::ForkBuiltIn { plugin: name });
             }
         }
         C::PluginDetailsRevertBuiltIn { id } => {
-            if let Some(name) =
-                selected(cx.state, &id, Entry::overrides_built_in)
-            {
-                cx.emit_plugin_act(
-                    MANAGER,
-                    json!({"act":"revert_built_in","plugin":name}),
-                );
+            if let Some(name) = selected(cx.state, &id, |entry| {
+                entry.source() == PackageSource::Override
+            }) {
+                super::manage(cx.state, Act::RevertBuiltIn { plugin: name });
             }
         }
         C::PluginDetailsSelectScope { id } => {

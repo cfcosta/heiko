@@ -6,6 +6,13 @@ local kit = require("./ui-kit")
 
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
+local labels = {
+	active = "active",
+	disabled = "disabled",
+	failing = "tests failing",
+	broken = "does not load",
+}
+
 local function standing_tone(standing: heiko.PluginStandingKind): heiko.Tone
 	if standing == "active" then
 		return "good"
@@ -102,8 +109,8 @@ local function package_row(pkg: heiko.PluginPackageSummary, compact: boolean): h
 		ui.button("Open", { kind = "plugin_details_open_package", id = pkg.id }, "open-" .. pkg.id),
 		{ variant = "ghost", accessible_name = accessible }
 	)
-	local status_parts: { string } = { pkg.standing_label }
-	if pkg.overrides_built_in then
+	local status_parts: { string } = { labels[pkg.standing] }
+	if pkg.source == "override" then
 		table.insert(status_parts, "forked built-in")
 	end
 	local status_text = table.concat(status_parts, " · ")
@@ -356,7 +363,7 @@ local function render_detail(
 			{ variant = "secondary" }
 		),
 	}
-	if pkg.built_in and not pkg.overrides_built_in then
+	if pkg.source == "built_in" then
 		table.insert(
 			controls,
 			ui.style(
@@ -364,7 +371,7 @@ local function render_detail(
 				{ variant = "secondary" }
 			)
 		)
-	elseif pkg.overrides_built_in then
+	elseif pkg.source == "override" then
 		table.insert(
 			controls,
 			ui.style(
@@ -389,7 +396,7 @@ local function render_detail(
 			{ justify = "between", align = "center", spacing = "normal" }
 		)
 
-	local summary_text = if pkg.description ~= "" then pkg.description else pkg.standing_label
+	local summary_text = if pkg.description ~= "" then pkg.description else labels[pkg.standing]
 	local summary_tone: kit.Tone = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
 
 	local settings_slot = children[SETTINGS_SLOT]
@@ -403,7 +410,7 @@ local function render_detail(
 		kit.caption(summary_text, summary_tone),
 	}
 	if pkg.description ~= "" then
-		table.insert(header_lines, kit.caption(pkg.standing_label, standing_tone(pkg.standing)))
+		table.insert(header_lines, kit.caption(labels[pkg.standing], standing_tone(pkg.standing)))
 	end
 
 	local settings_action = tab_action(window, nav, "settings")

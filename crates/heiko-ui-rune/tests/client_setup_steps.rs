@@ -21,7 +21,7 @@ use heiko_ui_state::{
     route::Route,
     setup::SetupStep,
     update::HostUpdate,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::Key;
 use serde_json::{Value, json};
@@ -29,7 +29,8 @@ use serde_json::{Value, json};
 const FIRST: &str = "setup-first";
 const SECOND: &str = "setup-second";
 const STEP: &str = "sign-in";
-const INPUT: &str = "plugin-input-setup-first-callback.draft";
+const INPUT: &str =
+    "plugin-input-setup-first-secret/setup-first/callback.draft";
 
 struct Provider(&'static str);
 
@@ -59,14 +60,12 @@ impl UiPlugin for Provider {
                     heading: format!("Provider {}", view.plugin.0),
                     detail: String::new(),
                     body: Node::stack([
-                        Node::input(
-                            "callback",
+                        Node::secret(
+                            heiko_ui_plugin::credentials::PluginKey {
+                                package: view.plugin.0.to_owned(),
+                                name: "callback".parse().unwrap(),
+                            },
                             Some("Paste code".into()),
-                            false,
-                            Some("complete".into()),
-                            false,
-                            true,
-                            false,
                         ),
                         Node::button(
                             "Connect",
@@ -152,12 +151,12 @@ fn connect(runner: &mut RuneScreenRunner, expected: &str) -> String {
     click(runner, "Connect");
     let events = runner.state_mut().take_workspace_events();
     let [
-        WorkspaceEvent::PluginAct {
+        WorkspaceEvent::Command(HostCommand::PluginAct {
             plugin,
             action,
             setup_scope: Some(scope),
             request: None,
-        },
+        }),
     ] = events.as_slice()
     else {
         panic!("expected scoped native setup action");

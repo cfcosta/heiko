@@ -208,7 +208,7 @@ fn parse_timeout(raw: &str) -> Result<Duration, String> {
 
 fn parse_screen_root(raw: &str) -> Result<ScreenRoot, String> {
     match raw {
-        "packaged" => Ok(ScreenRoot::Automatic),
+        "packaged" => Ok(ScreenRoot::Packaged),
         "native" => Ok(ScreenRoot::Native),
         _ => Err("takes native or packaged".to_owned()),
     }

@@ -15,7 +15,7 @@ use heiko_agents::{
 };
 use heiko_ui_plugin::{
     Handle,
-    points::{AtProject, InboxItem, InboxMark},
+    points::{InboxItem, InboxMark},
     tree::{Node, State},
 };
 
@@ -96,7 +96,7 @@ fn inbox_of(
         &AgentsUi,
         overview,
         Handle::new(NAME, Rc::new(|_, _| {})),
-        |view| ui::inbox(&AtProject::new(project), view),
+        |view| ui::inbox(&project, view),
     )
 }
 

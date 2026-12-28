@@ -320,7 +320,12 @@ fn images_go_to_the_model_and_come_back_by_reference() {
 #[test]
 fn a_steered_message_goes_with_its_images() {
     use heiko_ui::host::HostOut;
-    use heiko_ui_state::{RequestId, WorkspaceEvent, update::HostUpdate};
+    use heiko_ui_state::{
+        HostCommand,
+        RequestId,
+        WorkspaceEvent,
+        update::HostUpdate,
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("Looking.").delay(Duration::from_millis(300)))
         .turn(|t| t.text("Seen."));
@@ -332,14 +337,16 @@ fn a_steered_message_goes_with_its_images() {
     let shot = png(7);
     let request = RequestId::fresh();
     let (host, mut channels) = host.drive(events);
-    channels.events_tx.send(WorkspaceEvent::Say {
-        run: view.id.clone(),
-        text: "this one".into(),
-        images: vec![shot.clone()],
-        request,
-        model: ModelChoice::default(),
-        class_a: None,
-    });
+    channels
+        .events_tx
+        .send(WorkspaceEvent::Command(HostCommand::Say {
+            run: view.id.clone(),
+            text: "this one".into(),
+            images: vec![shot.clone()],
+            request,
+            model: ModelChoice::default(),
+            class_a: None,
+        }));
     let pictures = host.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut queued = false;
@@ -1690,17 +1697,19 @@ fn memory_saves_after_each_run_on_luna_by_default() {
 #[test]
 fn a_view_fetch_cannot_create_an_agent() {
     use heiko_ui::host::HostOut;
-    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
+    use heiko_ui_state::{HostCommand, WorkspaceEvent, update::HostUpdate};
     let root = tempfile::tempdir().unwrap();
     let (host, events) = reopen(root.path(), ScriptedModel::new());
     let (host, mut channels) = host.drive(events);
-    channels.events_tx.send(WorkspaceEvent::PluginFetch {
-        plugin: heiko_agents::NAME.into(),
-        key: "agent-card".into(),
-        query: serde_json::json!({
-            "act":"create","name":"unsolicited","purpose":"Should never run"
-        }),
-    });
+    channels.events_tx.send(WorkspaceEvent::Command(
+        HostCommand::PluginFetch {
+            plugin: heiko_agents::NAME.into(),
+            key: "agent-card".into(),
+            query: serde_json::json!({
+                "act":"create","name":"unsolicited","purpose":"Should never run"
+            }),
+        },
+    ));
     let reply = host.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -1736,15 +1745,13 @@ fn edit_local_key(
 ) -> Option<String> {
     use heiko_ui::host::HostOut;
     use heiko_ui_plugin::client_surface::OperationId;
-    use heiko_ui_state::{PhoneEvent, WorkspaceEvent, update::HostUpdate};
+    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
     let request = OperationId::new();
     let plugin = change.target().plugin();
     let event = WorkspaceEvent::EditKey { change, request };
     let metadata = serde_json::to_value(&event).unwrap();
     assert!(!metadata.to_string().contains(canary));
     assert!(!format!("{event:?}").contains(canary));
-    assert!(serde_json::from_value::<WorkspaceEvent>(metadata).is_err());
-    assert!(PhoneEvent::try_from(event.clone()).is_err());
     channels.events_tx.send(event);
     host.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -1763,6 +1770,41 @@ fn edit_local_key(
         .await
         .expect("key receipt")
     })
+}
+
+#[test]
+fn plugin_keys_require_a_local_edit_and_an_active_declaration() {
+    use heiko_luau_plugins::{NAME, names::GITHUB};
+    use heiko_ui_plugin::credentials::{Edit, KeyValue, PluginKey};
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = reopen(root.path(), ScriptedModel::new());
+    let (host, mut channels) = host.drive(events);
+    let canary = "secret-typed-in-the-github-form";
+    let path = heiko_luau_plugins::runtime::secrets_of(
+        &root.path().join("config"),
+        GITHUB,
+    );
+    let mut save = |name: &str| {
+        edit_local_key(
+            &host,
+            &mut channels,
+            Edit::Plugin {
+                key: PluginKey {
+                    package: GITHUB.into(),
+                    name: name.parse().unwrap(),
+                },
+                value: KeyValue::parse(canary).unwrap(),
+            },
+            canary,
+        )
+    };
+    assert!(save("undeclared").is_some());
+    assert!(!path.exists());
+    assert_eq!(save("github"), None);
+    let forged = serde_json::json!({"act":"set_secret","plugin":GITHUB,"name":"github","value":"remote"});
+    assert!(host.block_on(host.plugin_act(NAME, forged)).is_err());
+    let store = heiko_tools::secrets::SecretStore::new(path);
+    assert_eq!(host.block_on(store.read()).unwrap()["github"], canary);
 }
 
 #[test]
@@ -2563,7 +2605,7 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 fn assert_sequential_say_burst(messages: &[String], hide: bool) {
     use heiko_ai::message::Message;
     use heiko_ui::host::HostOut;
-    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
+    use heiko_ui_state::{HostCommand, WorkspaceEvent, update::HostUpdate};
 
     let mut llm = ScriptedModel::new().turn(|t| t.text("seed reply"));
     for (idx, _) in messages.iter().enumerate() {
@@ -2593,21 +2635,25 @@ fn assert_sequential_say_burst(messages: &[String], hide: bool) {
 
     // Blast all queued messages back-to-back into the host driver loop.
     for text in messages {
-        channels.events_tx.send(WorkspaceEvent::Say {
-            run: seed.id.clone(),
-            text: text.clone(),
-            model: ModelChoice::default(),
-            images: Vec::new(),
-            request: heiko_ui_state::RequestId::fresh(),
-            class_a: None,
-        });
+        channels
+            .events_tx
+            .send(WorkspaceEvent::Command(HostCommand::Say {
+                run: seed.id.clone(),
+                text: text.clone(),
+                model: ModelChoice::default(),
+                images: Vec::new(),
+                request: heiko_ui_state::RequestId::fresh(),
+                class_a: None,
+            }));
     }
 
     if hide {
-        channels.events_tx.send(WorkspaceEvent::CloseRun {
-            run: seed.id.clone(),
-            class_a: None,
-        });
+        channels.events_tx.send(WorkspaceEvent::Command(
+            HostCommand::CloseRun {
+                run: seed.id.clone(),
+                class_a: None,
+            },
+        ));
     }
     let mut completed_turns = 0usize;
     let mut accepted = Vec::new();
@@ -3219,6 +3265,74 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
         "new"
     );
     assert_eq!(outputs(owner)[0]["state"], "saved");
+}
+
+#[test]
+fn a_phone_can_override_models_only_for_shared_plugins() {
+    use heiko_ui_state::{
+        HostCommand,
+        models::PluginModelChoice,
+        phones::PhoneUp,
+    };
+
+    heiko_host_app::install();
+    for (plugin, allowed) in
+        [(heiko_phones::NAME, false), (heiko_direnv::NAME, true)]
+    {
+        let up = PhoneUp::Command(HostCommand::SetPluginModel {
+            plugin: plugin.into(),
+            choice: PluginModelChoice::Off,
+        });
+        let sent = heiko_crdt::canonical::encode(&up).unwrap();
+        assert_eq!(heiko_ui::mirror::from_phone(sent), allowed.then_some(up));
+    }
+}
+
+#[test]
+fn phone_edits_cannot_import_desktop_settings_in_their_deltas() {
+    use heiko_crdt::{HlcClock, ReplicaId, WallNanos, canonical};
+    use heiko_ui_state::{
+        HostCommand,
+        class_a::ClassAState,
+        phones::PhoneUp,
+        update::computer_only,
+        workspace::ClassAEdit,
+    };
+    heiko_host_app::install();
+    let private = heiko_phones::NAME;
+    assert!(computer_only(private));
+    let replica = ReplicaId::random();
+    let mut clock = HlcClock::new(replica);
+    let mut state = ClassAState::new();
+    for key in ["visible", "title.draft"] {
+        state.set_ui(
+            private,
+            key,
+            Some(serde_json::json!("private")),
+            replica,
+            clock.tick(WallNanos::ZERO),
+        );
+    }
+    let run = heiko_agent::tool::RunId("shared".into());
+    let stamp = clock.tick(WallNanos::ZERO);
+    let expected = state.set_closed(&run, true, replica, stamp);
+    let event = PhoneUp::Command(HostCommand::CloseRun {
+        run,
+        class_a: Some(ClassAEdit::new(stamp, state.clone())),
+    });
+    let wire = |up| {
+        heiko_ui::mirror::from_phone(canonical::encode(&up).unwrap()).unwrap()
+    };
+    let sync = wire(PhoneUp::SyncClassA(Box::new(state)));
+    assert_eq!(sync, PhoneUp::SyncClassA(Box::new(expected.clone())));
+    let PhoneUp::Command(HostCommand::CloseRun {
+        class_a: Some(edit),
+        ..
+    }) = wire(event)
+    else {
+        panic!("a shared close must still be delivered");
+    };
+    assert_eq!(*edit.delta, expected);
 }
 
 #[test]

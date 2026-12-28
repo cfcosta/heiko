@@ -2,6 +2,7 @@
 //! bar and on the phone's tab bar.
 
 use heiko_agent::tool::RunId;
+pub use heiko_ui_client::route::InboxSelection;
 use heiko_ui_client::{
     ContractError,
     ContributionId,
@@ -17,15 +18,14 @@ pub const PROJECT_PARAM: &str = "project";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
-    /// The open project's inbox (ADR 0075): what waits on the person,
-    /// or what they answered. Where the app opens.
+    /// The active owner's waiting or resolved items.
     Inbox {
         /// The Done tab, not Waiting.
         done: bool,
         /// The row that is selected, by its item's id. None is the
         /// first on a desktop, and the list alone on a phone, where an
         /// item opens to its answer.
-        item: Option<String>,
+        item: Option<InboxSelection>,
     },
     Run(RunId),
     /// A new run's composer.
@@ -269,8 +269,8 @@ impl Route {
             return None;
         };
         let get = |key| params.get(key).map(String::as_str);
-        if plugin != "heiko-luau-plugins"
-            || page != "luau-plugins"
+        if plugin != heiko_ui_plugin::luau::catalog::MANAGER
+            || page != heiko_ui_plugin::luau::catalog::MANAGER_PAGE
             || get("entry") != Some("heiko-issues")
             || get("page") != Some("board")
             || get("view").is_some_and(|view| view != "graph")
@@ -468,8 +468,15 @@ impl Route {
         };
         Ok(match route {
             client::Route::Inbox { done, item } => {
-                if let Some(value) = &item {
-                    id(value, "item")?;
+                match &item {
+                    Some(InboxSelection::Run { id: run }) => {
+                        id(run, "item.id")?
+                    }
+                    Some(InboxSelection::Notice { provider, id: item }) => {
+                        id(provider, "item.provider")?;
+                        id(item, "item.id")?;
+                    }
+                    None => {}
                 }
                 Self::Inbox { done, item }
             }
@@ -575,7 +582,11 @@ mod tests {
         let suffix = tc.draw(gs::integers::<u64>());
         let identifier = format!("réunion-中-{suffix}");
         let run = RunId(identifier.clone().into());
-        let item = tc.draw(gs::booleans()).then(|| identifier.clone());
+        let item = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => None,
+            1 => Some(InboxSelection::run(&identifier)),
+            _ => Some(InboxSelection::notice("owner/inbox", &identifier)),
+        };
         let column = tc.draw(gs::booleans()).then(|| "未完了".to_owned());
         let mut routes = vec![
             Route::Inbox {
@@ -649,6 +660,7 @@ mod tests {
     fn client_route_roundtrip_rejects_invalid_routes_and_unknown_setup_steps() {
         for wire in [
             r#"{"route":"unknown"}"#,
+            r#"{"route":"inbox","done":false,"item":"inbox-a"}"#,
             r#"{"route":"run","run":12345}"#,
             r#"{"route":"pair","step":"unknown"}"#,
             r#"{"route":"issues","view":{"kind":"unknown"},"filters":[]}"#,
@@ -658,7 +670,18 @@ mod tests {
             );
         }
         for (wire, path) in [
-            (r#"{"route":"inbox","done":true,"item":"  "}"#, "item"),
+            (
+                r#"{"route":"inbox","done":true,"item":{"kind":"run","id":"  "}}"#,
+                "item.id",
+            ),
+            (
+                r#"{"route":"inbox","done":true,"item":{"kind":"notice","provider":"","id":"a"}}"#,
+                "item.provider",
+            ),
+            (
+                r#"{"route":"inbox","done":false,"item":{"kind":"notice","provider":"p","id":""}}"#,
+                "item.id",
+            ),
             (
                 r#"{"route":"setup","step":{"kind":"plugin","package":"forge","step":"unknown"}}"#,
                 "step.step",

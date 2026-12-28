@@ -94,13 +94,6 @@ macro_rules! delegate_agent_tool {
                 self.$field.output_schema()
             }
 
-            fn prepare_arguments(
-                &self,
-                raw: serde_json::Value,
-            ) -> serde_json::Value {
-                self.$field.prepare_arguments(raw)
-            }
-
             fn mutates(
                 &self,
                 args: &serde_json::Value,

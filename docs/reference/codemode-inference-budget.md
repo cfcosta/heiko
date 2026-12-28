@@ -1,6 +1,6 @@
 # Codemode inference budget
 
-`heiko_codemode_host::inference_budget` provides a host-side budget for
+`heiko_codemode::inference_budget` provides a host-side budget for
 inference attempts. Create one `Arc<Budget>` at the start of an agent run and
 share it across every script and retry in that run. The budget does not itself
 call a provider or charge `PluginCtx`.
@@ -8,22 +8,20 @@ call a provider or charge `PluginCtx`.
 The plugin restores a stored run's call count and reported usage from its
 terminal inference traces. A reserved attempt without a final SDK report
 blocks further same-run admissions, even when partial usage was reported or
-opening the provider failed. A fork has a fresh
-allowance; inherited parent traces do not spend it. The monotonic deadline is
-new for each activation, while call and reported-usage allowances persist.
+opening the provider failed. The monotonic deadline starts again on activation.
+The session keeps its remaining call, token and cost allowances.
 
 ```rust
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     inference_budget::{Budget, Limits},
 };
 
-let budget = Budget::new(Limits::default())?;
+let budget = Budget::new(Limits::default());
 let cancel = CancellationToken::new();
-let mut permit = budget.admit(&cancel).await?;
+let permit = budget.admit(&cancel).await?;
 // Perform one inference attempt while holding the permit.
 permit.report(&usage);
-drop(permit);
 let snapshot = budget.snapshot();
 ```
 

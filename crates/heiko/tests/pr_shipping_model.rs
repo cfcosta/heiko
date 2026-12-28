@@ -1480,7 +1480,10 @@ fn a_replacement_draft_invalidates_the_original_even_on_the_same_revision() {
 #[test]
 fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
     use heiko_ui::host::HostOut;
-    use heiko_ui_state::{update::HostUpdate, workspace::WorkspaceEvent};
+    use heiko_ui_state::{
+        update::HostUpdate,
+        workspace::{HostCommand, WorkspaceEvent},
+    };
     let mut m = PrShippingMachine::fixture(Destination::Local);
     commit_file(&mut m, "prior.txt", "existing change\n");
     assert!(m.restart_and_restore().is_empty());
@@ -1496,9 +1499,9 @@ fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
                 };
                 match update {
                     HostUpdate::History(_) => {
-                        channels.events_tx.send(WorkspaceEvent::PrepareReview {
-                            run: run.clone(),
-                        })
+                        channels.events_tx.send(WorkspaceEvent::Command(
+                            HostCommand::PrepareReview { run: run.clone() },
+                        ))
                     }
                     HostUpdate::Review { run: id, review } if id == run => {
                         let ChangeReview::Local(local) = *review else {
@@ -1530,7 +1533,7 @@ fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
 #[test]
 fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
 {
-    use heiko_ui_plugin::points::{AtProject, ISSUES};
+    use heiko_ui_plugin::points::ISSUES;
     use heiko_ui_state::update::HostUpdate;
     let mut m = PrShippingMachine::fixture(Destination::Local);
     let run = m.run.clone();
@@ -1563,9 +1566,7 @@ fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
         heiko_ui_rune::plugins::contributions_by(
             &state,
             ISSUES,
-            &AtProject {
-                project: heiko_ui_plugin::OwnerId::Personal,
-            },
+            &heiko_ui_plugin::OwnerId::Personal,
         )
         .into_iter()
         .flat_map(|(_, book)| book.moves)

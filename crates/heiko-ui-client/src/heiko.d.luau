@@ -28,7 +28,6 @@ export type Style = {
 }
 
 export type InputOptions = {
-	secret: boolean?,
 	placeholder: string?,
 	submit: Action?,
 }
@@ -123,9 +122,7 @@ export type DirenvContributions = {
 export type Window = {
 	viewport: { width: number, height: number, compact: boolean? },
 	virtual_lists: { [string]: VirtualViewport },
-	state: { [string]: any }?,
-	settings: { [string]: any }?,
-	[string]: any,
+	state: { [string]: any },
 }
 
 export type StatusLine = {
@@ -208,10 +205,8 @@ export type PluginPackageSummary = {
 	description: string,
 	version: string?,
 	standing: PluginStandingKind,
-	standing_label: string,
 	keeps_earlier: boolean,
-	overrides_built_in: boolean,
-	built_in: boolean,
+	source: "built_in" | "override" | "user",
 	passed_tests: number,
 	failed_tests: number,
 	total_tests: number,

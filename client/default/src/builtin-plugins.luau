@@ -32,7 +32,7 @@ local after_work: { Match } = {}
 
 local function state_route(routes: { Match }, id: string, title: string, plugin: string?, key: string, placement: string?, draw: Draw)
 	local function selected(window: heiko.Window): boolean
-		local state: any = (window :: any).state
+		local state: any = window.state
 		local view = state and state[key]
 		return view ~= nil and (placement == nil or view.placement == placement)
 	end
@@ -43,7 +43,7 @@ local function state_route(routes: { Match }, id: string, title: string, plugin:
 		plugin = plugin,
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
 			if selected(window) then
-				local state: any = (window :: any).state
+				local state: any = window.state
 				return draw(state[key], window, ctx, state)
 			end
 			return nil
@@ -62,7 +62,7 @@ local function state_route(routes: { Match }, id: string, title: string, plugin:
 end
 
 --- Registers `id` in `slot`, which draws the view `key` of the window's
---- state, or else of the window, with `draw` when it is for `placement`.
+--- state with `draw` when it is for `placement`.
 local function placed_slot(
 	slot: string,
 	id: string,
@@ -77,8 +77,8 @@ local function placed_slot(
 		order = order,
 		plugin = plugin,
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local view: any = (state and state[key]) or (window :: any)[key]
+			local state: any = window.state
+			local view: any = state[key]
 			if view and view.placement == placement then
 				return draw(view, window, ctx, state)
 			end
@@ -108,10 +108,8 @@ local function register_routes()
 		return require("./plugin-directory").render(
 			view,
 			window.virtual_lists["plugin-directory"],
-			ctx.navigation,
 			ctx.children["native/client-releases"],
-			window,
-			ctx.children
+			window.viewport.width >= 720
 		)
 	end)
 
@@ -222,7 +220,7 @@ local function register_inspector_slots()
 		order = 10,
 		plugin = "heiko-agents",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
+			local state: any = window.state
 			if state == nil or state.agent_panel == nil then
 				return nil
 			end
@@ -251,8 +249,8 @@ local function register_inspector_slots()
 		order = 20,
 		plugin = "heiko-tools",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local artifacts_view: any = (state and state.tool_artifacts) or window.tool_artifacts
+			local state: any = window.state
+			local artifacts_view: any = state.tool_artifacts
 			if artifacts_view ~= nil and (#artifacts_view.artifacts > 0 or artifacts_view.grant_error ~= nil) then
 				return require("./tool-artifacts").render_inspector(artifacts_view, ctx.navigation, ctx.children)
 			end
@@ -267,7 +265,7 @@ local function register_sidebar_slots()
 		order = 10,
 		plugin = "heiko-mcp",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
+			local state: any = window.state
 			if state == nil or state.mcp_contributions == nil or state.mcp_contributions.sidebar == nil then
 				return nil
 			end

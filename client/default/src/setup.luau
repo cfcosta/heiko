@@ -23,11 +23,10 @@ local function welcome_step(num: string, title: string, desc: string): heiko.Pie
 	)
 end
 
-local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = (window :: any).state
-	local setup_view: any = if state and state.setup then state.setup else view
-	local setup_ready: any = if state and state.setup_ready then state.setup_ready else window.setup_ready
-	local setup_repos: any = if state and state.setup_repos then state.setup_repos else window.setup_repos
+local function render(window: heiko.Window, setup_view: heiko.SetupView, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state: any = window.state
+	local setup_ready: any = state.setup_ready
+	local setup_repos: any = state.setup_repos
 	local compact = window.viewport.width < 720
 
 	local active_stage_name: string? = nil

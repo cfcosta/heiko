@@ -10,12 +10,13 @@ use heiko_ui_plugin::{OwnerId, RepoId};
 
 use super::{Launch, LaunchState};
 use crate::{
+    RequestId,
     catalog::{Catalog, OwnerCatalog, Repo},
     models::ModelChoice,
     route::Route,
     update::HostUpdate,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
 fn owners() -> [OwnerId; 2] {
@@ -49,15 +50,18 @@ fn interface(byte: u8) -> HeadlessWorkspace {
 fn started_run(
     id: &str,
     project: OwnerId,
-    request: Option<&str>,
+    request: Option<&RequestId>,
 ) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.project = project;
     run.checkout = Some(RepoId(format!("org/{project}")));
-    HostUpdate::started(run, request.map(str::to_owned))
+    match request {
+        Some(request) => HostUpdate::started(run, *request),
+        None => HostUpdate::Run(Box::new(run)),
+    }
 }
 
-fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
+fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> RequestId {
     let events = ws.launch_new_run(
         prompt.to_owned(),
         Vec::new(),
@@ -67,10 +71,9 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
     events
         .iter()
         .find_map(|event| match event {
-            WorkspaceEvent::NewRun {
-                request: Some(request),
-                ..
-            } => Some(request.clone()),
+            WorkspaceEvent::Command(HostCommand::NewRun {
+                request, ..
+            }) => Some(*request),
             _ => None,
         })
         .expect("a launch sends its request")
@@ -80,25 +83,25 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
 #[derive(Default)]
 struct Asked {
     /// Request → project, until answered.
-    pending: BTreeMap<String, OwnerId>,
-    opens: Option<String>,
+    pending: BTreeMap<RequestId, OwnerId>,
+    opens: Option<RequestId>,
     /// The requests the host could not start, not sent again since.
-    failed: HashSet<String>,
+    failed: HashSet<RequestId>,
     /// Project → the issue its New run starts on (issue #103).
     issues: BTreeMap<OwnerId, String>,
     /// Request → the issue it was launched on.
-    launched_on: BTreeMap<String, Option<String>>,
+    launched_on: BTreeMap<RequestId, Option<String>>,
 }
 
 struct LaunchModel {
     interfaces: [HeadlessWorkspace; 2],
     asked: [Asked; 2],
     /// Requests the host claimed (in flight or started).
-    claimed: HashSet<String>,
+    claimed: HashSet<RequestId>,
     /// Sent requests the host has not answered, in send order.
-    inflight: Vec<(usize, String, OwnerId)>,
+    inflight: Vec<(usize, RequestId, OwnerId)>,
     /// Every request any interface issued.
-    issued: HashSet<String>,
+    issued: HashSet<RequestId>,
     runs: usize,
     clock: u64,
 }
@@ -163,8 +166,8 @@ impl LaunchModel {
         }
         let project = ws.project;
         let request = launch(ws, "do the work", now);
-        assert!(self.issued.insert(request.clone()), "request reused");
-        let launch = ws.launches.get(&request).expect("kept until answered");
+        assert!(self.issued.insert(request), "request reused");
+        let launch = ws.launches.get(request).expect("kept until answered");
         assert_eq!(launch.ask.project, project);
         assert_eq!(launch.ask.prompt, "do the work");
         let issue = self.asked[n].issues.remove(&project);
@@ -174,10 +177,10 @@ impl LaunchModel {
             "only this project's pick goes"
         );
         assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
-        self.asked[n].opens = Some(request.clone());
-        self.asked[n].launched_on.insert(request.clone(), issue);
-        self.asked[n].pending.insert(request.clone(), project);
-        if self.claimed.insert(request.clone()) {
+        self.asked[n].opens = Some(request);
+        self.asked[n].launched_on.insert(request, issue);
+        self.asked[n].pending.insert(request, project);
+        if self.claimed.insert(request) {
             self.inflight.push((n, request, project));
         }
     }
@@ -195,10 +198,8 @@ impl LaunchModel {
         else {
             return;
         };
-        let WorkspaceEvent::NewRun {
-            request: Some(request),
-            ..
-        } = launch.event()
+        let WorkspaceEvent::Command(HostCommand::NewRun { request, .. }) =
+            launch.event()
         else {
             panic!("a launch's event is a NewRun with its request");
         };
@@ -237,7 +238,7 @@ impl LaunchModel {
         self.claimed.remove(&request);
         let now = self.tick();
         let update = HostUpdate::LaunchFailed {
-            request: request.clone(),
+            request,
             error: "Could not start the run".into(),
         };
         for (n, ws) in self.interfaces.iter_mut().enumerate() {
@@ -260,7 +261,7 @@ impl LaunchModel {
                 .collect();
             assert_eq!(others, after, "other launches stay as they were");
             if n == owner {
-                let failed = ws.launches.get(&request).expect("kept to retry");
+                let failed = ws.launches.get(request).expect("kept to retry");
                 assert_eq!(
                     failed.state,
                     LaunchState::Failed("Could not start the run".into())
@@ -269,7 +270,7 @@ impl LaunchModel {
                     failed.ask.prompt, "do the work",
                     "the prompt is kept"
                 );
-                self.asked[n].failed.insert(request.clone());
+                self.asked[n].failed.insert(request);
             }
         }
     }
@@ -287,25 +288,25 @@ impl LaunchModel {
             && ws.fields.composer.text().is_empty()
             && !self.asked[n].issues.contains_key(project)
         {
-            self.asked[n].opens = Some(request.clone());
+            self.asked[n].opens = Some(request);
         }
-        let events = ws.retry_launch(&request);
+        let events = ws.retry_launch(request);
         let [
-            WorkspaceEvent::NewRun {
-                request: Some(sent),
+            WorkspaceEvent::Command(HostCommand::NewRun {
+                request: sent,
                 prompt,
                 ..
-            },
+            }),
         ] = events.as_slice()
         else {
             panic!("a retry sends its NewRun once: {events:?}");
         };
         assert_eq!(sent, &request, "a retry is the same launch");
         assert_eq!(prompt, "do the work");
-        assert!(self.interfaces[n].retry_launch(&request).is_empty());
+        assert!(self.interfaces[n].retry_launch(request).is_empty());
         self.asked[n].failed.remove(&request);
         let project = self.asked[n].pending[&request];
-        assert!(self.claimed.insert(request.clone()));
+        assert!(self.claimed.insert(request));
         self.inflight.push((n, request, project));
     }
 
@@ -323,7 +324,7 @@ impl LaunchModel {
         drop(ws.select_owner(project));
         drop(ws.navigate(Route::NewRun));
         drop(ws.edit_composer(now, |field| field.set_text(newer)));
-        let (launch, _) = ws.edit_launch(&request, now + 1).expect("edits");
+        let (launch, _) = ws.edit_launch(request, now + 1).expect("edits");
         assert_eq!(launch.request, request);
         let on = self.asked[n].launched_on.remove(&request).flatten();
         let picked = self.asked[n].issues.get(&project).cloned().or(on);
@@ -337,7 +338,7 @@ impl LaunchModel {
             format!("{newer}\n\ndo the work")
         };
         assert_eq!(ws.fields.composer.text(), want, "newer text is kept");
-        assert!(ws.launches.get(&request).is_none(), "taken back once");
+        assert!(ws.launches.get(request).is_none(), "taken back once");
         self.asked[n].failed.remove(&request);
         self.asked[n].pending.remove(&request);
     }
@@ -406,17 +407,11 @@ impl LaunchModel {
     #[invariant]
     fn launches_match_what_is_unanswered(&self, _tc: TestCase) {
         for (ws, asked) in self.interfaces.iter().zip(&self.asked) {
-            let kept: Vec<&str> = ws
-                .launches
-                .all()
-                .iter()
-                .map(|l| l.request.as_str())
-                .collect();
-            let pending: Vec<&str> =
-                asked.pending.keys().map(String::as_str).collect();
-            let mut kept_sorted = kept.clone();
-            kept_sorted.sort_unstable();
-            assert_eq!(kept_sorted, pending);
+            let mut kept: Vec<_> =
+                ws.launches.all().iter().map(|l| l.request).collect();
+            let pending: Vec<_> = asked.pending.keys().copied().collect();
+            kept.sort_unstable();
+            assert_eq!(kept, pending);
             let project = ws.project;
             assert_eq!(
                 ws.new_run_issue(),
@@ -445,37 +440,36 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     let mut ws = interface(1);
     let issue = Route::issue("is-14cd");
     ws.navigate(issue.clone());
-    let start = |ws: &mut HeadlessWorkspace, now| {
+    let start = |ws: &mut HeadlessWorkspace| {
         ws.launch_issue(
             "is-14cd".into(),
             "Work on this".into(),
             ModelChoice::default(),
-            now,
         )
     };
 
-    let events = start(&mut ws, 10);
+    let events = start(&mut ws);
     let [
-        WorkspaceEvent::NewRun {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             project,
             issue: Some(id),
-            request: Some(request),
+            request,
             ..
-        },
+        }),
     ] = events.as_slice()
     else {
         panic!("expected one correlated launch: {events:?}")
     };
     assert_eq!(*project, OwnerId::Personal);
     assert_eq!(id, "is-14cd");
-    assert!(start(&mut ws, 11).is_empty());
+    assert!(start(&mut ws).is_empty());
     ws.apply(&started_run("other", OwnerId::Personal, None), 12);
     assert_eq!(ws.route(), &issue);
-    assert!(start(&mut ws, 13).is_empty());
+    assert!(start(&mut ws).is_empty());
 
     ws.apply(
         &HostUpdate::LaunchFailed {
-            request: request.clone(),
+            request: *request,
             error: "offline".into(),
         },
         14,
@@ -484,8 +478,8 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
         ws.issue_launch(id).unwrap().state,
         LaunchState::Failed(_)
     ));
-    assert_eq!(start(&mut ws, 15), events);
-    assert!(start(&mut ws, 16).is_empty());
+    assert_eq!(start(&mut ws), events);
+    assert!(start(&mut ws).is_empty());
 
     ws.select_owner(owners()[1]);
     ws.navigate(issue.clone());
@@ -500,12 +494,12 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
 
     ws.select_owner(OwnerId::Personal);
     ws.navigate(issue);
-    let later = start(&mut ws, 18);
+    let later = start(&mut ws);
     let [
-        WorkspaceEvent::NewRun {
-            request: Some(later_request),
+        WorkspaceEvent::Command(HostCommand::NewRun {
+            request: later_request,
             ..
-        },
+        }),
     ] = later.as_slice()
     else {
         panic!("expected a new launch: {later:?}")
@@ -525,33 +519,53 @@ fn checkout_is_part_of_a_launch_and_never_chosen_from_the_current_catalog() {
     let a = RepoId("org/alpha".into());
     let b = RepoId("org/beta".into());
     let first = launch(&mut ws, "chat", 2);
-    assert_eq!(ws.launches.get(&first).unwrap().ask.checkout, None);
+    assert_eq!(ws.launches.get(first).unwrap().ask.checkout, None);
 
     ws.select_new_run_checkout(Some(b.clone()));
     let request = launch(&mut ws, "make a change", 3);
     assert_eq!(ws.new_run_checkout(), None);
     let failure = HostUpdate::LaunchFailed {
-        request: request.clone(),
+        request,
         error: "offline".into(),
     };
     ws.apply(&failure, 4);
     ws.select_new_run_checkout(Some(a.clone()));
-    let sent = ws.retry_launch(&request);
+    let sent = ws.retry_launch(request);
     assert!(
-        matches!(sent.as_slice(), [WorkspaceEvent::NewRun { checkout: Some(id), .. }] if *id == b)
+        matches!(sent.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun { checkout: Some(id), .. })] if *id == b)
     );
     ws.apply(&failure, 5);
-    ws.edit_launch(&request, 6).unwrap();
+    ws.edit_launch(request, 6).unwrap();
     assert_eq!(ws.new_run_checkout(), Some(&a));
 
     let request = launch(&mut ws, "again", 7);
     ws.apply(
         &HostUpdate::LaunchFailed {
-            request: request.clone(),
+            request,
             error: "stale checkout".into(),
         },
         8,
     );
-    ws.edit_launch(&request, 9).unwrap();
+    ws.edit_launch(request, 9).unwrap();
     assert_eq!(ws.new_run_checkout(), Some(&a));
+}
+
+#[test]
+fn delayed_launch_receipt_keeps_newer_transcript_and_current_screen() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    let request = launch(&mut ws, "start here", 10);
+    let reply = started_run("one", OwnerId::Personal, Some(&request));
+    ws.apply(&reply, 11);
+    let run = &mut ws.synced.runs[0];
+    run.push_user("second message after acceptance");
+    let items = run.items.clone();
+    ws.navigate(Route::NewRun);
+    ws.apply(&reply, 12);
+    assert_eq!(ws.route(), &Route::NewRun);
+    assert_eq!(ws.synced.runs.len(), 1);
+    assert_eq!(
+        ws.synced.runs[0].items, items,
+        "a repeated launch receipt must preserve later input"
+    );
 }

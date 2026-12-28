@@ -222,7 +222,7 @@ impl ArtifactBridge {
             artifact: artifact.clone(),
             source: source.to_owned(),
         });
-        self.plugin.try_publish(&record).await.map_err(|error| {
+        self.plugin.record(&record).await.map_err(|error| {
             format!("could not record artifact grant: {error}")
         })?;
 

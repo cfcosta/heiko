@@ -1,62 +1,37 @@
 //! Headless server mode (`heiko serve`): drives [`Host::drive`] and
 //! [`Mirrored`] on pure Tokio without any UI or display server.
 
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{HlcClock, ReplicaId};
-use heiko_ui_plugin::app::{Feed, Sink};
+use heiko_ui_plugin::{
+    app::{Feed, Sink},
+    phones::{Act, NAME, Serving, ShownCode},
+};
 #[cfg(test)]
 use heiko_ui_state::class_a::ClassAState;
-use heiko_ui_state::{update::HostUpdate, workspace::Synced};
-use serde::Deserialize;
-
-const DEFAULT_PHONES_PLUGIN: &str = "phones";
-
-#[derive(Debug, Default, Deserialize)]
-struct PhonesStatus {
-    listening: Option<String>,
-    code: Option<ShownCode>,
-    #[serde(default)]
-    paired: Vec<serde_json::Value>,
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ShownCode {
-    text: String,
-    address: String,
-    secret: String,
-    certificate: String,
-}
+use heiko_ui_state::{
+    class_a::now_nanos,
+    update::HostUpdate,
+    workspace::Synced,
+};
 
 #[cfg(test)]
-use crate::mirror::{Ask, MirrorTarget};
+use crate::mirror::{Ask, MirrorEffect, MirrorTarget};
 use crate::{
     host::{Host, HostChannels},
     mirror::MirrorReactor,
 };
 
 /// Configuration for running `heiko serve`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ServeConfig {
-    /// Plugin name carrying the remote server (supplied by the app binary).
-    pub phones_plugin: String,
     /// Optional explicit `(ip, port)` listener address override.
-    pub listen: Option<(String, u16)>,
+    pub listen: Option<SocketAddr>,
     /// Open and display a pairing QR code on startup even if phones are
     /// already paired.
     pub pair: bool,
-}
-
-impl Default for ServeConfig {
-    fn default() -> Self {
-        Self {
-            phones_plugin: DEFAULT_PHONES_PLUGIN.to_owned(),
-            listen: None,
-            pair: false,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -169,30 +144,15 @@ impl HeadlessState {
             hlc: &mut self.hlc,
             now,
         };
-        let (next_sink, step) = self.reactor.handle_ask(ask, &mut target);
-        if let Some(next) = next_sink {
-            self.sink = next;
-        }
-        if let Some((reply, bytes)) = step.snapshot {
-            reply(bytes);
-        }
-        for (event, commit) in step.events {
-            events_tx.send_with_commit(event, commit);
-        }
-        for feed in step.feeds {
-            self.send_feed(feed);
+        match self.reactor.handle_ask(ask, &mut target) {
+            MirrorEffect::Idle => {}
+            MirrorEffect::Sink(next) => self.sink = next,
+            MirrorEffect::Snapshot(reply, bytes) => reply(bytes),
+            MirrorEffect::Phone(step, commit) => {
+                step.deliver(commit, events_tx, |feed| self.send_feed(feed))
+            }
         }
     }
-}
-
-pub(crate) fn serve_wall_nanos_at(
-    time: std::time::SystemTime,
-) -> heiko_crdt::dot::WallNanos {
-    heiko_ui_state::class_a::wall_nanos_at(time)
-}
-
-fn now_nanos() -> u64 {
-    serve_wall_nanos_at(std::time::SystemTime::now()).as_nanos()
 }
 
 struct ServeEffects;
@@ -264,46 +224,14 @@ fn print_pairing_code(code: &ShownCode) {
     println!();
 }
 
-async fn phones_status(
-    host: &Host,
-    plugin: &str,
-) -> anyhow::Result<PhonesStatus> {
-    let reply = host
-        .plugin_act(plugin, serde_json::json!({ "act": "status" }))
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("{plugin} did not return status"))?;
-    Ok(serde_json::from_value(reply)?)
-}
-
-/// Default TCP port for `heiko serve` (`heiko_remote::Address::DEFAULT_PORT`).
-pub const DEFAULT_PORT: u16 = heiko_remote::Address::DEFAULT_PORT;
-
 /// Parses a `--listen` value (`<ip>` or `<ip>:<port>` or `[<ipv6>]:<port>`).
-pub fn parse_listen(raw: &str) -> Result<(String, u16), String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("listen address cannot be empty".into());
-    }
-    if let Ok(sock) = trimmed.parse::<std::net::SocketAddr>() {
-        if sock.port() == 0 {
-            return Err(format!(
-                "invalid --listen '{raw}': port must be 1..=65535"
-            ));
-        }
-        return Ok((sock.ip().to_string(), sock.port()));
-    }
-    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
-        return Ok((ip.to_string(), DEFAULT_PORT));
-    }
-    if let Some(inner) =
-        trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && let Ok(ip) = inner.parse::<std::net::Ipv6Addr>()
-    {
-        return Ok((ip.to_string(), DEFAULT_PORT));
-    }
-    Err(format!(
-        "invalid --listen '{raw}': expected <ip> or <ip>:<port>"
-    ))
+pub fn parse_listen(raw: &str) -> Result<SocketAddr, String> {
+    let address =
+        heiko_remote::Address::typed(raw).map_err(|error| error.to_string())?;
+    let ip = address.host.parse().map_err(|_| {
+        format!("invalid --listen '{raw}': expected <ip> or <ip>:<port>")
+    })?;
+    Ok(SocketAddr::new(ip, address.port))
 }
 
 /// Reads the paired devices currently persisted under `config_dir/phones`.
@@ -350,61 +278,42 @@ async fn serve_driven(
     channels: HostChannels,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let plugin = config.phones_plugin;
     let closed = channels.closed.clone();
     let mirror_task = run_headless_mirror(host.clone(), channels);
-
-    if let Some((ip, port)) = config.listen {
-        host.plugin_act(
-            &plugin,
-            serde_json::json!({ "act": "listen", "ip": ip, "port": port }),
-        )
-        .await?;
-    }
-    host.plugin_act(
-        &plugin,
-        serde_json::json!({ "act": "allow", "allow": true }),
-    )
-    .await?;
-
-    // Wait briefly for the TLS WebSocket listener to bind.
-    let mut status = phones_status(&host, &plugin).await?;
-    for _ in 0..40 {
-        if status.listening.is_some() || status.error.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        status = phones_status(&host, &plugin).await?;
-    }
-
-    if let Some(error) = &status.error {
-        anyhow::bail!("could not start listener: {error}");
-    }
-    if let Some(addr) = &status.listening {
-        println!("heiko serve listening on {addr}");
-    } else {
-        println!("heiko serve started (listener initializing)");
-    }
-    println!("Paired devices: {}", status.paired.len());
-
-    if config.pair || status.paired.is_empty() {
-        host.plugin_act(&plugin, serde_json::json!({ "act": "show-code" }))
-            .await?;
-        let with_code = phones_status(&host, &plugin).await?;
-        if let Some(code) = &with_code.code {
-            print_pairing_code(code);
-        }
-    }
-
-    println!("Press Ctrl-C to stop.");
-    shutdown_signal().await;
-    println!("\nShutting down heiko serve...");
+    let result = serve_until_shutdown(&host, config).await;
     closed.cancel();
     let _ = mirror_task.await;
     if let Err(error) = host.save_crdt().await {
         eprintln!("heiko serve: could not flush CRDT state: {error:#}");
     }
     host.detach();
+    result
+}
+
+async fn serve_until_shutdown(
+    host: &Host,
+    config: ServeConfig,
+) -> anyhow::Result<()> {
+    let reply = host
+        .plugin_act(
+            NAME,
+            serde_json::to_value(Act::Serve {
+                listen: config.listen,
+            })?,
+        )
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Phone listener did not report a bound address")
+        })?;
+    let bound: Serving = serde_json::from_value(reply)?;
+    println!("heiko serve listening on {}", bound.code.address);
+    println!("Paired devices: {}", bound.paired.len());
+    if config.pair || bound.paired.is_empty() {
+        print_pairing_code(&bound.code);
+    }
+    println!("Press Ctrl-C to stop.");
+    shutdown_signal().await;
+    println!("\nShutting down heiko serve...");
     Ok(())
 }
 
@@ -443,27 +352,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_mirror_answers_probes_but_cannot_confirm_a_disconnected_hosts_writes()
+    {
+        use heiko_crdt::{canonical, sync::Domain};
+        use heiko_ui_plugin::app::{App, Commit, Up};
+        use heiko_ui_state::{HostCommand, phones::PhoneUp};
+
+        let (app, mut mirror) = crate::mirror::Mirror::new();
+        let mut host = HeadlessState::empty(ReplicaId::random());
+        let offline = crate::host::HostEventsTx::disconnected();
+        let mut deliver = |up: PhoneUp| {
+            let (send, result) = std::sync::mpsc::channel();
+            let commit =
+                Commit::new(move |accepted| send.send(accepted).unwrap());
+            assert!(matches!(
+                app.up("phone", canonical::encode(&up).unwrap(), commit),
+                Up::Taken
+            ));
+            assert!(result.try_recv().is_err());
+            host.handle_ask(mirror.asked.try_recv().unwrap(), &offline);
+            result.try_recv().unwrap()
+        };
+
+        assert!(deliver(PhoneUp::MerkleProbe {
+            generation: 1,
+            domain: Domain::Catalog,
+            target_root: [0; 32],
+            prefixes: vec![],
+        }));
+        assert!(!deliver(PhoneUp::Command(HostCommand::CloseRun {
+            run: RunId("run".into()),
+            class_a: None
+        })));
+        assert!(!deliver(PhoneUp::SyncClassA(Box::default())));
+    }
+
+    #[test]
     fn parse_listen_handles_ip_only_and_ip_with_port() {
         assert_eq!(
             parse_listen("0.0.0.0").unwrap(),
-            ("0.0.0.0".to_owned(), DEFAULT_PORT)
+            SocketAddr::new(
+                "0.0.0.0".parse().unwrap(),
+                heiko_remote::Address::DEFAULT_PORT
+            )
         );
         assert_eq!(
             parse_listen("127.0.0.1:9443").unwrap(),
-            ("127.0.0.1".to_owned(), 9443)
+            SocketAddr::new("127.0.0.1".parse().unwrap(), 9443)
         );
         assert_eq!(
             parse_listen("[::1]:8443").unwrap(),
-            ("::1".to_owned(), 8443)
+            SocketAddr::new("::1".parse().unwrap(), 8443)
         );
         assert_eq!(
             parse_listen("[::1]").unwrap(),
-            ("::1".to_owned(), DEFAULT_PORT)
+            SocketAddr::new(
+                "::1".parse().unwrap(),
+                heiko_remote::Address::DEFAULT_PORT
+            )
         );
         assert!(parse_listen("").is_err());
         assert!(parse_listen("127.0.0.1:0").is_err());
         assert!(parse_listen("not an ip:8080").is_err());
         assert!(parse_listen(":::8080").is_err());
+        assert!(parse_listen("example.net:8443").is_err());
     }
 
     #[hegel::test(test_cases = 100)]
@@ -478,11 +430,11 @@ mod tests {
         let port = tc.draw(gs::integers::<u16>().min_value(1));
         assert_eq!(
             parse_listen(&format!("{ip}:{port}")).unwrap(),
-            (ip.to_string(), port)
+            SocketAddr::new(ip.into(), port)
         );
         assert_eq!(
             parse_listen(&ip.to_string()).unwrap(),
-            (ip.to_string(), DEFAULT_PORT)
+            SocketAddr::new(ip.into(), heiko_remote::Address::DEFAULT_PORT)
         );
         assert!(parse_listen(&format!("{ip}:0")).is_err());
         let bad = tc.draw(
@@ -652,12 +604,15 @@ mod tests {
                     );
                     feeds.lock().unwrap().clear();
                     headless.handle_ask(
-                        Ask::MerkleProbe {
+                        Ask::Phone {
                             device: device.to_owned(),
-                            generation: gen_id,
-                            domain,
-                            target_root,
-                            prefixes: probes,
+                            up: heiko_ui_state::phones::PhoneUp::MerkleProbe {
+                                generation: gen_id,
+                                domain,
+                                target_root,
+                                prefixes: probes,
+                            },
+                            commit: heiko_ui_plugin::app::Commit::noop(),
                         },
                         &events_tx,
                     );
@@ -690,13 +645,16 @@ mod tests {
                     if !fetch_keys.is_empty() {
                         feeds.lock().unwrap().clear();
                         headless.handle_ask(
-                            Ask::MerkleFetch {
-                                device: device.to_owned(),
+                        Ask::Phone {
+                           device: device.to_owned(),
+                           up: heiko_ui_state::phones::PhoneUp::MerkleFetch {
                                 generation: gen_id,
                                 domain,
                                 target_root,
                                 keys: fetch_keys,
                             },
+                           commit: heiko_ui_plugin::app::Commit::noop(),
+                        },
                             &events_tx,
                         );
                         let emitted =
@@ -1276,7 +1234,9 @@ mod tests {
                 // 12: ClassADelta setting closed / model defaults.
                 12 => {
                     let mut delta = ClassAState::new();
-                    let stamp = remote_hlc.tick(50_000 + step as u64);
+                    let stamp = remote_hlc.tick(
+                        heiko_crdt::WallNanos::from_nanos(50_000 + step as u64),
+                    );
                     if tc.draw(gs::booleans()) {
                         delta.set_closed(
                             &main_id,
@@ -1481,7 +1441,8 @@ mod tests {
         // CRDT-closed run stays closed on Steered and a background turn.
         let mut delta = ClassAState::new();
         let mut remote_clock = HlcClock::new(ReplicaId::from_bytes([5; 16]));
-        let stamp = remote_clock.tick(99_000);
+        let stamp =
+            remote_clock.tick(heiko_crdt::WallNanos::from_nanos(99_000));
         delta.set_closed(&r1, true, ReplicaId::from_bytes([5; 16]), stamp);
         h.apply_update(
             "crdt close r1",

@@ -445,42 +445,46 @@ impl Kept {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn failed_stream_flush_can_be_retried_without_another_frame() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().to_owned());
-        let reader = AgentId::allocate();
-        let path = dir.path().join(format!("{reader}.json"));
-        store
-            .frame(reader, |state| state.event_seq = 54)
-            .await
-            .unwrap();
-        std::fs::create_dir(&path).unwrap();
-        assert!(store.flush().await.is_err());
-        std::fs::remove_dir(&path).unwrap();
-        store.flush().await.unwrap();
-        let fresh = Store::at(dir.path().to_owned());
-        assert_eq!(fresh.read(reader, |s| s.event_seq).await.unwrap(), 54);
+    #[test]
+    fn failed_stream_flush_can_be_retried_without_another_frame() {
+        heiko_testing::block_on_io(async {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().to_owned());
+            let reader = AgentId::allocate();
+            let path = dir.path().join(format!("{reader}.json"));
+            store
+                .frame(reader, |state| state.event_seq = 54)
+                .await
+                .unwrap();
+            std::fs::create_dir(&path).unwrap();
+            assert!(store.flush().await.is_err());
+            std::fs::remove_dir(&path).unwrap();
+            store.flush().await.unwrap();
+            let fresh = Store::at(dir.path().to_owned());
+            assert_eq!(fresh.read(reader, |s| s.event_seq).await.unwrap(), 54);
+        });
     }
 
-    #[tokio::test]
-    async fn one_agent_cannot_hold_another_agents_inbox_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().to_owned());
-        let second = AgentId::allocate();
-        let _first = store
-            .open(AgentId::allocate())
+    #[test]
+    fn one_agent_cannot_hold_another_agents_inbox_lock() {
+        heiko_testing::block_on_io(async {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().to_owned());
+            let second = AgentId::allocate();
+            let _first = store
+                .open(AgentId::allocate())
+                .await
+                .unwrap()
+                .lock_owned()
+                .await;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                store.update(second, |s| s.delivery = Delivery::Paused),
+            )
             .await
-            .unwrap()
-            .lock_owned()
-            .await;
-        tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            store.update(second, |s| s.delivery = Delivery::Paused),
-        )
-        .await
-        .expect("waiting for an unrelated agent")
-        .unwrap();
-        assert!(store.read(second, Kept::paused).await.unwrap());
+            .expect("waiting for an unrelated agent")
+            .unwrap();
+            assert!(store.read(second, Kept::paused).await.unwrap());
+        });
     }
 }

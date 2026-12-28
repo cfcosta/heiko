@@ -225,78 +225,84 @@ mod tests {
         AgentName::try_from(name.to_owned()).unwrap()
     }
 
-    #[tokio::test]
-    async fn one_identity_keeps_its_settings_and_grants_through_rename_and_restart()
-     {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("user/roster.json");
-        let roster = Roster::open(path.clone()).await.unwrap();
-        let create = || {
-            roster.create(
-                name("triage"),
-                Purpose::try_from("Sort issues".to_owned()).unwrap(),
-                ["origin".into()].into(),
-                Settings::default(),
-            )
-        };
-        let (a, b) = tokio::join!(create(), create());
-        assert_ne!(a.is_ok(), b.is_ok());
-        let id = a.or(b).unwrap().id;
-        assert_eq!(roster.list().len(), 1);
-        roster
-            .update_settings(id, |settings| settings.daily_cap = 1234)
-            .await
-            .unwrap();
-        roster.rename(id, name("review")).await.unwrap();
-        let fresh = create().await.unwrap();
-        assert_ne!(fresh.id, id);
-        assert!(roster.rename(id, name("triage")).await.is_err());
+    #[test]
+    fn settings_and_grants_survive_a_rename_and_restart() {
+        heiko_testing::block_on_io(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("user/roster.json");
+            let roster = Roster::open(path.clone()).await.unwrap();
+            let create = || {
+                roster.create(
+                    name("triage"),
+                    Purpose::try_from("Sort issues".to_owned()).unwrap(),
+                    ["origin".into()].into(),
+                    Settings::default(),
+                )
+            };
+            let (a, b) = tokio::join!(create(), create());
+            assert_ne!(a.is_ok(), b.is_ok());
+            let id = a.or(b).unwrap().id;
+            assert_eq!(roster.list().len(), 1);
+            roster
+                .update_settings(id, |settings| settings.daily_cap = 1234)
+                .await
+                .unwrap();
+            roster.rename(id, name("review")).await.unwrap();
+            let fresh = create().await.unwrap();
+            assert_ne!(fresh.id, id);
+            assert!(roster.rename(id, name("triage")).await.is_err());
 
-        let saved = path.with_extension("saved");
-        tokio::fs::rename(&path, &saved).await.unwrap();
-        tokio::fs::create_dir(&path).await.unwrap();
-        assert!(roster.rename(id, name("lost")).await.is_err());
-        assert_eq!(roster.named(&name("review")).unwrap().id, id);
-        tokio::fs::remove_dir(&path).await.unwrap();
-        tokio::fs::rename(&saved, &path).await.unwrap();
-        let reopened = Roster::open(path).await.unwrap();
-        assert_eq!(reopened.list(), roster.list());
-        assert_eq!(reopened.lookup(id).unwrap().name, name("review"));
-        assert!(reopened.lookup(id).unwrap().servers.contains("origin"));
-        assert_eq!(reopened.settings(id).unwrap().daily_cap, 1234);
-        assert_eq!(reopened.settings(fresh.id).unwrap(), Settings::default());
+            let saved = path.with_extension("saved");
+            tokio::fs::rename(&path, &saved).await.unwrap();
+            tokio::fs::create_dir(&path).await.unwrap();
+            assert!(roster.rename(id, name("lost")).await.is_err());
+            assert_eq!(roster.named(&name("review")).unwrap().id, id);
+            tokio::fs::remove_dir(&path).await.unwrap();
+            tokio::fs::rename(&saved, &path).await.unwrap();
+            let reopened = Roster::open(path).await.unwrap();
+            assert_eq!(reopened.list(), roster.list());
+            assert_eq!(reopened.lookup(id).unwrap().name, name("review"));
+            assert!(reopened.lookup(id).unwrap().servers.contains("origin"));
+            assert_eq!(reopened.settings(id).unwrap().daily_cap, 1234);
+            assert_eq!(
+                reopened.settings(fresh.id).unwrap(),
+                Settings::default()
+            );
+        })
     }
 
-    #[tokio::test]
-    async fn a_corrupt_roster_cannot_hide_or_reassign_a_name() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("roster.json");
-        let roster = Roster::open(path.clone()).await.unwrap();
-        roster
-            .create(
-                name("triage"),
-                Purpose::try_from("Triage".to_owned()).unwrap(),
-                [].into(),
-                Settings::default(),
-            )
-            .await
-            .unwrap();
-        let first: serde_json::Value =
-            serde_json::from_slice(&tokio::fs::read(&path).await.unwrap())
+    #[test]
+    fn a_corrupt_roster_cannot_hide_or_reassign_a_name() {
+        heiko_testing::block_on_io(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("roster.json");
+            let roster = Roster::open(path.clone()).await.unwrap();
+            roster
+                .create(
+                    name("triage"),
+                    Purpose::try_from("Triage".to_owned()).unwrap(),
+                    [].into(),
+                    Settings::default(),
+                )
+                .await
                 .unwrap();
-        for field in ["name", "id"] {
-            let mut second = first[0].clone();
-            second["identity"][field] = if field == "name" {
-                serde_json::json!("other")
-            } else {
-                serde_json::json!(AgentId::allocate())
-            };
-            let data =
-                serde_json::to_vec(&serde_json::json!([first[0], second]))
+            let first: serde_json::Value =
+                serde_json::from_slice(&tokio::fs::read(&path).await.unwrap())
                     .unwrap();
-            tokio::fs::write(&path, &data).await.unwrap();
-            assert!(Roster::open(path.clone()).await.is_err());
-            assert_eq!(tokio::fs::read(&path).await.unwrap(), data);
-        }
+            for field in ["name", "id"] {
+                let mut second = first[0].clone();
+                second["identity"][field] = if field == "name" {
+                    serde_json::json!("other")
+                } else {
+                    serde_json::json!(AgentId::allocate())
+                };
+                let data =
+                    serde_json::to_vec(&serde_json::json!([first[0], second]))
+                        .unwrap();
+                tokio::fs::write(&path, &data).await.unwrap();
+                assert!(Roster::open(path.clone()).await.is_err());
+                assert_eq!(tokio::fs::read(&path).await.unwrap(), data);
+            }
+        });
     }
 }

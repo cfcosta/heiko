@@ -70,6 +70,7 @@ fn lower(piece: &Value, plugin: &str, page: Option<Scope>) -> Node {
             plugin,
             action_prefix: page.map_or(LUAU, prefix),
             map_link: Some(&map),
+            app_credentials: page == Some(Scope::App),
             submit_action: Some(SUBMIT),
         }),
     )
@@ -84,11 +85,11 @@ pub(super) fn allow_card(ask: &crate::Ask, at: &AtCard) -> Node {
     if !ask.text.is_empty() {
         children.push(Node::prose(ask.text.clone()));
     }
-    let answer = |allowed: bool| {
-        json!({
-            "run": at.run.id.0.as_ref(),
-            "call": at.call_id,
-            "allowed": allowed,
+    let answer = |allowed| {
+        json!(crate::Approval {
+            run: at.run.id.clone(),
+            call: at.call_id.clone(),
+            allowed,
         })
     };
     match ask.outcome {
