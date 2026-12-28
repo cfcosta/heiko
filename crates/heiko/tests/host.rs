@@ -335,14 +335,36 @@ fn a_steered_message_goes_with_its_images() {
         ))
         .unwrap();
     assert!(matches!(delivery, Delivery::Steered));
-    let read = until_end(&mut events)
-        .into_iter()
-        .find_map(|event| match event {
-            RunEvent::Steered { run, text, .. } => host.steer_read(&run, &text),
-            _ => None,
+    let pictures = host.block_on(async {
+        use heiko_ui::host::SessionEvent;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut read = false;
+            loop {
+                match events.recv().await.expect("host disconnected") {
+                    SessionEvent::Run(RunEvent::Steered {
+                        run, text, ..
+                    }) if run == view.id => {
+                        assert_eq!(text, "this one");
+                        read = true;
+                    }
+                    SessionEvent::Pictures(run, pictures) if run == view.id => {
+                        assert!(
+                            read,
+                            "images must follow the matching message"
+                        );
+                        break pictures;
+                    }
+                    SessionEvent::Run(RunEvent::RunEnd { .. }) => {
+                        panic!("run ended without sending the picture")
+                    }
+                    _ => {}
+                }
+            }
         })
-        .expect("the run read it");
-    assert_eq!(read.images, std::slice::from_ref(&shot));
+        .await
+        .unwrap()
+    });
+    assert_eq!(pictures, [heiko_ui_state::view::Picture::of(&shot)]);
     wait_until_done(&host, &view.id);
     let sent = serde_json::to_string(&llm.requests()[1].transcript).unwrap();
     assert!(sent.contains(&shot.data));

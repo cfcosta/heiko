@@ -31,11 +31,11 @@ In heiko-agent the first user message is `Blocks`: the plan's context,
 the input, then each image. A steered message is its text, then its
 images. Without images, both stay `Text`.
 
-`Host::steer_read(run, text)` gives back the message the run read,
-images included. The host then applies `HostUpdate::Pictures` so the
-run's view shows them under the steered text. Messages a run never
-read go on with their texts joined by blank lines, and all their
-images.
+The active turn retains each input until `Steered` confirms that the
+runner stored it. The host then sends the picture references for that
+input through the same session queue, after its text. If the turn ends
+early, each unread input keeps its images, source and request identifier
+when the session tries it again. Cancelling the run rejects pending inputs.
 
 ## Pictures
 

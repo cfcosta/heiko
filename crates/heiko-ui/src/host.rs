@@ -1337,6 +1337,7 @@ impl Host {
         let id = run.id();
         let turn = going::number();
         self.run_table().entry(&id).turn.start(turn, run.control());
+        let model = choice.clone();
         let session = LocalSession {
             checkout: built.run.checkout.as_ref().map(|repo| repo.id.clone()),
             workspace: built.workspace.clone(),
@@ -1372,18 +1373,33 @@ impl Host {
                 let _ = events.send(SessionEvent::Run(start));
                 let _ = stored.send(Ok(()));
                 let mut ended = false;
+                let end = || {
+                    let mut table = run_table.lock().expect("not poisoned");
+                    let entry = table.entry(&id);
+                    let unread = entry.turn.end(turn);
+                    entry.follow_up.prepend(unread.into_iter().map(|prompt| {
+                        driver::Say::client(prompt, model.clone())
+                    }));
+                };
                 {
                     let mut stream = run.events();
                     while let Some(event) = stream.next().await {
+                        let mut images = Vec::new();
                         match &event {
                             RunEvent::RunEnd { .. } => {
                                 ended = true;
-                                run_table
+                                end();
+                            }
+                            RunEvent::Steered { .. } => {
+                                if let Some(prompt) = run_table
                                     .lock()
                                     .expect("not poisoned")
                                     .entry(&id)
                                     .turn
-                                    .end(turn);
+                                    .read(turn)
+                                {
+                                    images = prompt.images;
+                                }
                             }
                             RunEvent::TurnEnd { usage, .. } => {
                                 Host::turn_ended(&run_table, &id, usage)
@@ -1392,6 +1408,12 @@ impl Host {
                         }
                         if events.send(SessionEvent::Run(event)).is_err() {
                             break;
+                        }
+                        if !images.is_empty() {
+                            let _ = events.send(SessionEvent::Pictures(
+                                id.clone(),
+                                images.iter().map(Picture::of).collect(),
+                            ));
                         }
                     }
                 }
@@ -1408,6 +1430,7 @@ impl Host {
                         Host::run_ended(&run_table, &id, outcome.request);
                     }
                     Err(error) if !ended => {
+                        end();
                         let _ =
                             events.send(SessionEvent::Run(RunEvent::RunEnd {
                                 run: id.clone(),
@@ -1467,39 +1490,11 @@ impl Host {
         let Some(entry) = table.get_mut(run) else {
             return Ok(Delivery::GoOn);
         };
-        let Some(control) = entry.turn.steerable() else {
+        let Some(control) = entry.turn.admit(&prompt) else {
             return Ok(Delivery::GoOn);
         };
-        entry.unread.push(prompt.clone());
         control.steer(prompt);
         Ok(Delivery::Steered)
-    }
-
-    /// `run` read `text` it was steered with: the message, with its images.
-    pub fn steer_read(&self, run: &RunId, text: &str) -> Option<Prompt> {
-        self.steer_read_request(run, text, None)
-    }
-
-    pub(super) fn steer_read_request(
-        &self,
-        run: &RunId,
-        text: &str,
-        request: Option<&str>,
-    ) -> Option<Prompt> {
-        let mut rt = self.run_table();
-        let prompts = &mut rt.get_mut(run)?.unread;
-        let at = prompts.iter().position(|unread| {
-            unread.request.as_deref() == request && unread.text == text
-        })?;
-        Some(prompts.remove(at))
-    }
-
-    /// What `run`, which stopped, was steered with and never read.
-    pub fn take_unread(&self, run: &RunId) -> Vec<Prompt> {
-        self.run_table()
-            .get_mut(run)
-            .map(|entry| std::mem::take(&mut entry.unread))
-            .unwrap_or_default()
     }
 
     /// The model `run` last ran on.
@@ -1638,6 +1633,7 @@ pub enum SessionEvent {
     Resumed(Box<Resumption>),
     Review(RunId),
     ToolCompleted(RunId, heiko_ui_plugin::Wake),
+    Pictures(RunId, Vec<Picture>),
 }
 
 pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;

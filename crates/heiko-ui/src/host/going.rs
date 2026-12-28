@@ -2,7 +2,12 @@
 //! attempt. After RunEnd the attempt can still be cancelled during storage,
 //! but it no longer accepts steering.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use heiko_agent::agent::Prompt;
 
 /// A stale release or completion must only affect its own attempt.
 pub(super) fn number() -> u64 {
@@ -11,7 +16,7 @@ pub(super) fn number() -> u64 {
 }
 
 pub(super) enum Phase {
-    Running,
+    Running(VecDeque<Prompt>),
     Finishing,
 }
 
@@ -50,18 +55,47 @@ impl<C> Turn<C> {
         *self = Self::Active {
             id,
             control,
-            phase: Phase::Running,
+            phase: Phase::Running(VecDeque::new()),
         };
     }
 
-    pub(super) fn end(&mut self, turn: u64) {
-        if let Self::Active { id, phase, .. } = self
-            && *id == turn
-        {
-            *phase = Phase::Finishing;
+    /// Read receipts and terminal events arrive in the same order as the
+    /// control channel. A late event cannot consume input from a newer turn.
+    pub(super) fn read(&mut self, turn: u64) -> Option<Prompt> {
+        match self {
+            Self::Active {
+                id,
+                phase: Phase::Running(pending),
+                ..
+            } if *id == turn => pending.pop_front(),
+            _ => None,
         }
     }
 
+    pub(super) fn admit(&mut self, prompt: &Prompt) -> Option<&C> {
+        match self {
+            Self::Active {
+                control,
+                phase: Phase::Running(pending),
+                ..
+            } => {
+                pending.push_back(prompt.clone());
+                Some(control)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn end(&mut self, turn: u64) -> VecDeque<Prompt> {
+        if let Self::Active { id, phase, .. } = self
+            && *id == turn
+            && let Phase::Running(pending) =
+                std::mem::replace(phase, Phase::Finishing)
+        {
+            return pending;
+        }
+        VecDeque::new()
+    }
     pub(super) fn finish(&mut self, turn: u64) {
         if matches!(self, Self::Active { id, .. } if *id == turn) {
             *self = Self::Idle;
@@ -79,7 +113,7 @@ impl<C> Turn<C> {
         match self {
             Self::Active {
                 control,
-                phase: Phase::Running,
+                phase: Phase::Running(_),
                 ..
             } => Some(control),
             _ => None,
@@ -221,6 +255,29 @@ mod tests {
         })
         .steps(30)
         .run(tc);
+    }
+
+    #[test]
+    fn a_turn_returns_only_the_inputs_it_never_read() {
+        let mut turn = Turn::default();
+        turn.start(1, "first");
+        let human = Prompt::new("same");
+        let wake = Prompt::background("same");
+        let mut next = Prompt::new("same");
+        next.request = Some("second".into());
+        for input in [&human, &wake, &next] {
+            assert_eq!(turn.admit(input).copied(), Some("first"));
+        }
+        assert_eq!(turn.read(1), Some(human.clone()));
+        assert_eq!(turn.end(1), [wake, next]);
+        assert_eq!(turn.admit(&human), None);
+        assert!(turn.end(1).is_empty());
+        turn.finish(1);
+        turn.start(2, "second");
+        turn.admit(&human).unwrap();
+        assert!(turn.read(1).is_none());
+        assert!(turn.end(1).is_empty());
+        assert_eq!(turn.read(2), Some(human));
     }
 
     /// The case found: a turn's teardown, late, cleared the turn that

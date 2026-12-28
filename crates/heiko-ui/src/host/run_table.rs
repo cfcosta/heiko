@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use heiko_agent::{agent::Prompt, event::RunEvent, tool::RunId};
+use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_ui_state::models::ModelChoice;
 
 use super::{Turn, idle, publication::Publication};
@@ -63,6 +63,15 @@ impl<T> RunFollowUp<T> {
         next
     }
 
+    /// Earlier inputs that missed the turn keep priority over later arrivals.
+    pub(super) fn prepend(&mut self, items: impl Iterator<Item = T>) {
+        let mut first: VecDeque<_> = items.collect();
+        if !first.is_empty() {
+            first.append(&mut self.clear());
+            *self = Self::Serial(first);
+        }
+    }
+
     pub(super) fn clear(&mut self) -> VecDeque<T> {
         match std::mem::take(self) {
             Self::Direct => VecDeque::new(),
@@ -104,8 +113,6 @@ pub(super) struct RunEntry {
     pub(super) completions: RunFollowUp<heiko_ui_plugin::Wake>,
     /// Messages waiting for a preceding turn.
     pub(super) follow_up: RunFollowUp<super::driver::Say>,
-    /// Steering messages queued for this run that it has not read yet.
-    pub(super) unread: Vec<Prompt>,
     /// Updates buffered before the interface has received this run's view.
     pub(super) unshown: Option<Vec<Unshown>>,
     /// Idle-compaction tracking after the run's last turn.
@@ -211,6 +218,16 @@ mod tests {
         fn finish_starting(&mut self, _tc: TestCase) {
             self.machine.finish_starting();
             self.starting = false;
+            self.check();
+        }
+
+        #[rule(weight = 2)]
+        fn retry_unread(&mut self, tc: TestCase) {
+            let words = tc.draw(gs::vecs(gs::text().max_size(5)).max_size(4));
+            self.machine.prepend(words.iter().cloned());
+            for word in words.into_iter().rev() {
+                self.queue.push_front(word);
+            }
             self.check();
         }
 

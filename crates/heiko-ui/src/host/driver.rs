@@ -240,39 +240,6 @@ fn list_forge_repos(host: &Arc<Host>, out: &OutTx) {
     });
 }
 
-/// Messages a run never read, as the one it goes on with: their texts,
-/// a paragraph each, and all their images.
-fn joined(unread: Vec<Prompt>) -> Prompt {
-    let text = unread
-        .iter()
-        .map(|prompt| prompt.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let images = unread
-        .into_iter()
-        .flat_map(|prompt| prompt.images)
-        .collect();
-    Prompt::new(text).images(images)
-}
-
-fn finish_say(
-    out: &OutTx,
-    run: &RunId,
-    request: Option<&str>,
-    error: Option<String>,
-) {
-    if let Some(request) = request {
-        send_update(
-            out,
-            HostUpdate::SayFinished {
-                run: run.clone(),
-                request: request.to_owned(),
-                error,
-            },
-        );
-    }
-}
-
 /// A submission and its one completion path travel together in the FIFO.
 pub(super) struct Say {
     prompt: Prompt,
@@ -281,26 +248,16 @@ pub(super) struct Say {
 }
 
 enum Reply {
-    Interface(Vec<String>),
+    Interface(Option<String>),
     Plugin(oneshot::Sender<anyhow::Result<()>>),
 }
 
 impl Say {
-    fn client(prompt: Prompt, model: ModelChoice) -> Self {
-        let ids = prompt.request.iter().cloned().collect();
+    pub(super) fn client(prompt: Prompt, model: ModelChoice) -> Self {
         Self {
+            reply: Reply::Interface(prompt.request.clone()),
             prompt,
             model,
-            reply: Reply::Interface(ids),
-        }
-    }
-
-    fn unread(prompts: Vec<Prompt>, model: ModelChoice) -> Self {
-        let ids = prompts.iter().filter_map(|p| p.request.clone()).collect();
-        Self {
-            prompt: joined(prompts),
-            model,
-            reply: Reply::Interface(ids),
         }
     }
 }
@@ -316,20 +273,23 @@ impl Reply {
             Self::Plugin(tx) => {
                 let _ = tx.send(result.map(|_| ()));
             }
-            Self::Interface(ids) => {
-                // A live steer has a separate acknowledgement when read.
-                if matches!(result, Ok(Delivery::Steered)) {
-                    return;
-                }
-                let error = result.err().map(|e| format!("{e:#}"));
-                if ids.is_empty() {
-                    if let Some(error) = error {
-                        send_alert(out, "Could not send the message", error);
-                    }
-                } else {
-                    for id in ids {
-                        finish_say(out, run, Some(&id), error.clone());
-                    }
+            // A live steer has a separate acknowledgement when read.
+            Self::Interface(_) if matches!(result, Ok(Delivery::Steered)) => {}
+            Self::Interface(Some(request)) => send_update(
+                out,
+                HostUpdate::SayFinished {
+                    run: run.clone(),
+                    request,
+                    error: result.err().map(|e| format!("{e:#}")),
+                },
+            ),
+            Self::Interface(None) => {
+                if let Err(error) = result {
+                    send_alert(
+                        out,
+                        "Could not send the message",
+                        format!("{error:#}"),
+                    );
                 }
             }
         }
@@ -1026,13 +986,26 @@ impl Host {
                 {
                     let event = match event {
                         SessionEvent::Run(event) => event,
+                        SessionEvent::Pictures(run, pictures) => {
+                            send_update(
+                                &out,
+                                HostUpdate::Pictures { run, pictures },
+                            );
+                            continue;
+                        }
                         SessionEvent::ToolCompleted(run, result) => {
                             wake(&host_ref, run, result, &out);
                             continue;
                         }
-                        SessionEvent::Review(run)=>{
-                            if let Some(review)=host_ref.review(&run){
-                                send_update(&out,HostUpdate::Review{run,review:Box::new(review)});
+                        SessionEvent::Review(run) => {
+                            if let Some(review) = host_ref.review(&run) {
+                                send_update(
+                                    &out,
+                                    HostUpdate::Review {
+                                        run,
+                                        review: Box::new(review),
+                                    },
+                                );
                             }
                             continue;
                         }
@@ -1065,57 +1038,37 @@ impl Host {
                         } => host_ref.stopped_for(run),
                         _ => None,
                     };
-                    let steered = match &event {
-                        RunEvent::Steered { run, text, request, .. } => host_ref
-                            .steer_read_request(run, text, request.as_deref())
-                            .filter(|prompt| !prompt.images.is_empty())
-                            .map(|prompt| HostUpdate::Pictures {
-                                run: run.clone(),
-                                pictures: prompt
-                                    .images
-                                    .iter()
-                                    .map(Picture::of)
-                                    .collect(),
-                            }),
-                        _ => None,
-                    };
-                    let mut cancelled_steers = None;
-                    let unread = match &event {
-                        RunEvent::RunEnd { run, stop, .. } => {
-                            let unread = host_ref.take_unread(run);
+                    let next =
+                        if let RunEvent::RunEnd { run, stop, .. } = &event {
+                            host_ref.watch_idle(run);
                             if *stop == StopReason::Cancelled {
-                                reject_follow_ups(&host_ref, run, &out, "The run was cancelled");
-                                cancelled_steers = Some((run.clone(), unread));
+                                reject_follow_ups(
+                                    &host_ref,
+                                    run,
+                                    &out,
+                                    "The run was cancelled",
+                                );
                                 None
-                            } else if !unread.is_empty() {
-                                Some((run.clone(),Say::unread(unread,host_ref.choice_of(run))))
                             } else {
-                                host_ref.run_table().entry(run).follow_up.take_next().map(|say| (run.clone(),say))
+                                host_ref
+                                    .run_table()
+                                    .entry(run)
+                                    .follow_up
+                                    .take_next()
+                                    .map(|say| (run.clone(), say))
                             }
-                        }
-                        _ => None,
-                    };
-                    if let RunEvent::RunEnd { run, .. } = &event
-                    {
-                        host_ref.watch_idle(run);
-                    }
+                        } else {
+                            None
+                        };
                     let held = host_ref.hold_unshown(&event);
                     if !held && out.send(HostOut::Streamed(event)).is_err() {
                         break;
                     }
-                    if let Some(pictures) = steered {
-                        send_update(&out, pictures);
-                    }
                     if let Some(stopped) = stopped {
                         send_update(&out, HostUpdate::Stopped(stopped));
                     }
-                    if let Some((run,say)) = unread {
-                        deliver(&host_ref,run,say,&out);
-                    }
-                    if let Some((run, unread)) = cancelled_steers {
-                        for prompt in unread {
-                            finish_say(&out, &run, prompt.request.as_deref(), Some("The run stopped before reading this message".into()));
-                        }
+                    if let Some((run, say)) = next {
+                        deliver(&host_ref, run, say, &out);
                     }
                 }
             });

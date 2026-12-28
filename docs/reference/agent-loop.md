@@ -173,10 +173,15 @@ accepts today.
 
 ## Steering
 
-`Run::steer(msg)` queues a user message. The loop drains the queue after
-the current tool batch, or at once if no batch is running. The message
-is appended before the next request. pi's default is one message per
-drain, and heiko-agent keeps that default.
+`Run::steer(msg)` queues a prompt for the active turn. The loop takes
+one prompt after the current tool batch, or at once if no batch is
+running. It stores the input before emitting `Steered`. A closed turn
+returns unread prompts to the front of its session queue in order.
+
+The inference role for a person, a Heiko report, a background result
+and a plugin continuation is `user`. The transcript stores the source
+with the input. The interface displays a background result on the tool
+card and attributes a plugin continuation to the plugin.
 
 A message that comes while a response streams cuts it short, as Codex's
 instant interrupt does (`codex-rs/core/src/session/turn.rs`,
@@ -186,15 +191,13 @@ reasoning, text and tool calls that ended, and the text of an open text
 block as far as it streamed. An open reasoning block or tool call is
 dropped, since it cannot go back to the model. The kept tool calls run,
 then the message is the one the drain takes. A response cut before
-anything in it finished is not stored. Every steer cuts: all of them
-come from the person (a message, one forwarded to main, a goal); heiko's
-reports to main start turns instead. How the provider stops the cut
-response is the provider's: see `openai-websocket.md`, "Cancel".
+anything in it finished leaves no partial response in the transcript.
+See `openai-websocket.md` for provider cancellation.
 
 ## Cancellation
 
-- Each run owns a `CancellationToken`. Children created through
-  `as_tool` get a child token.
+- Each run owns a `CancellationToken`. Its tool batch receives a child
+  token.
 - The provider stream is dropped inside `select!`.
 - Tools receive the token and must observe it. The loop never drops
   their futures.
