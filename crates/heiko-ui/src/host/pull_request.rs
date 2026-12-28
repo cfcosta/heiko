@@ -5,7 +5,7 @@ use heiko_ui_plugin::{
     agents::work::Stage,
     forge::{Forge, MergeMethod, PullState, PullStatus, RepositoryName},
     pr_draft::{PR_DRAFT, PrDraftInput},
-    vcs::{MissingReplayBase, Newest, PreparedPush, Replayed},
+    vcs::{MissingReplayBase, PreparedPush, Replayed, local_bookmark},
 };
 
 use super::{
@@ -84,21 +84,12 @@ async fn signed_target(
     })
 }
 
-async fn uncommitted(
-    vcs: &dyn Repository,
-    run: &RunId,
-) -> anyhow::Result<bool> {
-    let workspace = run.storage_key();
-    Ok(vcs.workspace_dir(&workspace).exists()
-        && matches!(vcs.newest(run, &workspace).await?, Newest::Uncommitted))
-}
-
 async fn published_all(
     vcs: &dyn Repository,
     run: &RunId,
     pull: &Tracked,
 ) -> anyhow::Result<bool> {
-    Ok(!uncommitted(vcs, run).await?
+    Ok(!vcs.has_local_edits(run).await?
         && vcs.run_head(run).await?.as_ref() == Some(&pull.published.tip))
 }
 
@@ -413,7 +404,7 @@ impl Host {
             Publication::Local(Local {
                 label: slot.name,
                 revision,
-                bookmark: format!("ship/{}", run.storage_key()),
+                bookmark: local_bookmark(run),
                 title: issue_title.unwrap_or(run_title),
                 body: answer,
             })
@@ -456,22 +447,10 @@ impl Host {
                 );
                 let vcs = self.repository(&slot).await?;
                 anyhow::ensure!(
-                    draft.revisions.revision.as_ref() == Some(&local.revision)
-                        && vcs.run_head(run).await?.as_ref()
-                            == Some(&local.revision),
+                    draft.revisions.revision.as_ref() == Some(&local.revision),
                     "The session changed. Prepare the bookmark again."
                 );
-                anyhow::ensure!(
-                    !uncommitted(vcs.as_ref(), run).await?,
-                    "{run} has uncommitted local edits"
-                );
-                let target = vcs
-                    .keep_local_bookmark_cas(run, &local.bookmark, None)
-                    .await?;
-                anyhow::ensure!(
-                    target.as_ref() == Some(&local.revision),
-                    "Could not record the reviewed revision"
-                );
+                vcs.record_bookmark(run, &local.revision).await?;
                 return self
                     .report(
                         run,
@@ -485,7 +464,7 @@ impl Host {
         };
         let vcs = self.source_for(run, &plan.repo).await?;
         anyhow::ensure!(
-            !uncommitted(vcs.as_ref(), run).await?,
+            !vcs.has_local_edits(run).await?,
             "{run} has uncommitted local edits"
         );
         let forge = self.forge().ok_or_else(no_forge)?;

@@ -48,13 +48,11 @@ use heiko_ui_plugin::{
     vcs::{
         After,
         FileDiff,
-        Newest,
         PreparedPush,
         Remote,
         Replayed,
         Repository,
         SessionCheckout,
-        ShipVcs,
         StackChange,
         Updated,
     },
@@ -358,7 +356,7 @@ fn closed<'a, T: Send + 'a>(
     Box::pin(async move { Err(error) })
 }
 
-impl ShipVcs for FusedRepository {
+impl Repository for FusedRepository {
     fn workspace_dir(&self, name: &str) -> PathBuf {
         self.inner.workspace_dir(name)
     }
@@ -409,16 +407,32 @@ impl ShipVcs for FusedRepository {
         }
     }
 
-    fn newest<'a>(
+    fn has_local_edits<'a>(
         &'a self,
         run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        self.inner.newest(run, workspace)
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        self.inner.has_local_edits(run)
     }
-}
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
+        self.inner.has_upstream()
+    }
+    fn has_run_commits<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        self.inner.has_run_commits(run)
+    }
+    fn record_bookmark<'a>(
+        &'a self,
+        run: &'a RunId,
+        reviewed: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        match self.fuse.write("record_bookmark") {
+            Ok(()) => self.inner.record_bookmark(run, reviewed),
+            Err(error) => closed(error),
+        }
+    }
 
-impl Repository for FusedRepository {
     fn main_workspace(&self) -> &str {
         self.inner.main_workspace()
     }

@@ -389,19 +389,14 @@ pub trait RepoTreeReader: Send + Sync {
     ) -> HostFuture<'a, Result<RepoFileSlice, String>>;
 }
 
-/// A run's publication status.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Newest {
-    /// Its id, in hex.
-    Commit(String),
-    /// Its workspace holds work not committed, or files too large to
-    /// include in the commit.
-    Uncommitted,
+/// One reserved local bookmark per session. The checkout chooses the ref
+/// from the same identity it uses to look up the reviewed head.
+pub fn local_bookmark(run: &RunId) -> String {
+    format!("ship/{}", run.storage_key())
 }
 
-/// Operations for preparing and publishing a change. The publisher has
-/// no authority to discard the checkout or its head.
-pub trait ShipVcs: Send + Sync {
+/// A checkout provides session workspaces, snapshots and publication.
+pub trait Repository: Send + Sync {
     /// Where the workspace `name` is, whether or not it exists.
     fn workspace_dir(&self, name: &str) -> PathBuf;
 
@@ -445,59 +440,28 @@ pub trait ShipVcs: Send + Sync {
         push: PreparedPush,
     ) -> HostFuture<'_, anyhow::Result<()>>;
 
-    /// `run`'s newest commit, which works in `workspace`: its head's, or
-    /// the one its working copy stands on when it has no head.
-    fn newest<'a>(
+    /// Whether the checkout contains local edits outside the committed change.
+    fn has_local_edits<'a>(
         &'a self,
         run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>>;
+    ) -> HostFuture<'a, anyhow::Result<bool>>;
 
-    /// Whether the remote has an upstream default branch (`origin/<trunk>`)
-    /// that a pull request can target.
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
-        Box::pin(async { Ok(true) })
-    }
+    /// Whether the remote has an upstream default branch.
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>>;
 
-    /// Commits on `run`'s stack ahead of trunk, oldest first.
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
-        let _ = run;
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// Whether `run` has at least one commit ahead of trunk in this
-    /// repository (ADR 0077). Used to skip untouched repositories when
-    /// shipping a multi-repo run.
+    /// Whether this session has any changes ahead of its recorded base.
     fn has_run_commits<'a>(
         &'a self,
         run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move { Ok(self.run_head(run).await?.is_some()) })
-    }
+    ) -> HostFuture<'a, anyhow::Result<bool>>;
 
-    /// Creates (when `expected` is `None`) or advances (when `expected`
-    /// matches the current bookmark target) a local bookmark `bookmark` at
-    /// `run`'s head without overwriting a different run's bookmark.
-    fn keep_local_bookmark_cas<'a>(
+    /// Record the reviewed revision only if it is still this session's head.
+    fn record_bookmark<'a>(
         &'a self,
         run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        let _ = (run, bookmark, expected);
-        Box::pin(async {
-            anyhow::bail!(
-                "this repository does not support `keep_local_bookmark`"
-            )
-        })
-    }
-}
+        reviewed: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>>;
 
-/// A checkout provides session workspaces and revision snapshots.
-pub trait Repository: ShipVcs {
     /// The default workspace mirrors the repository's trunk.
     fn main_workspace(&self) -> &str;
 
@@ -569,16 +533,4 @@ pub trait Repository: ShipVcs {
         files: &'a [RepoFile],
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
-
-    /// Creates or advances a local bookmark `bookmark` at `run`'s head in
-    /// a local-only repository without touching `main`/trunk (ADR 0077).
-    /// Returns `Ok(Some(commit_hex))` when `run` had commits, `Ok(None)`
-    /// when `run` had no commits in this repository.
-    fn keep_local_bookmark<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        self.keep_local_bookmark_cas(run, bookmark, None)
-    }
 }

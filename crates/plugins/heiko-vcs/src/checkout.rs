@@ -1348,9 +1348,16 @@ impl CheckoutRepo {
         &self,
         head: &crate::Head,
     ) -> Result<Vec<StackChange>, VcsError> {
-        let repo = self.load()?;
+        self.stack_in(&self.load()?, head)
+    }
+
+    fn stack_in(
+        &self,
+        repo: &Arc<ReadonlyRepo>,
+        head: &crate::Head,
+    ) -> Result<Vec<StackChange>, VcsError> {
         let Some(head_id) = (match head {
-            crate::Head::Run(run) => crate::heads::run_head_id(&repo, &run.0)?,
+            crate::Head::Run(run) => crate::heads::run_head_id(repo, &run.0)?,
             crate::Head::Branch(name) => repo
                 .view()
                 .get_local_bookmark(RefName::new(name))
@@ -1359,19 +1366,17 @@ impl CheckoutRepo {
         }) else {
             return Ok(Vec::new());
         };
-        let mut bases = vec![self.trunk_commit_id(&repo)];
+        let mut bases = vec![self.trunk_commit_id(repo)];
         if let crate::Head::Run(run) = head
-            && let Some(base) = crate::heads::run_base_id(&repo, &run.0)?
+            && let Some(base) = crate::heads::run_base_id(repo, &run.0)?
             && !bases.contains(&base)
         {
             bases.push(base);
         }
-        range(&repo, &head_id, &bases)
+        range(repo, &head_id, &bases)
     }
 
-    /// The changes `head` has that `base` lacks (both full commit ids in
-    /// hex), oldest first: a sub-agent's own work, from the commit it
-    /// started on.
+    /// Changes between two commits, oldest first.
     pub fn changes_between(
         &self,
         base: &str,
@@ -1654,77 +1659,61 @@ impl CheckoutRepo {
             .map(|id| id.hex()))
     }
 
-    /// Sets local bookmark `name` to `commit_hex` (ADR 0077), refusing
-    /// trunk (`main`) to keep publication independent of local trunk
-    /// and refusing to overwrite an existing bookmark pointing elsewhere.
-    pub fn set_bookmark(
+    /// Compare the reviewed session head and write its reserved bookmark
+    /// against the same locked repository snapshot. An interrupted write
+    /// can repeat only at the original target.
+    pub fn record_bookmark(
         &self,
-        name: &str,
-        commit_hex: &str,
+        run: &heiko_agent::tool::RunId,
+        reviewed: &str,
     ) -> anyhow::Result<()> {
-        self.set_bookmark_cas(name, None, commit_hex)
-    }
-
-    /// Sets local bookmark `name` to `commit_hex` with a compare-and-swap
-    /// guard (issue #5):
-    /// - When `expected` is `None`: creates `name` if absent, or succeeds
-    ///   idempotently if `name` already points to `commit_hex`; refuses if
-    ///   `name` already points to a different commit.
-    /// - When `expected` is `Some(prev)`: updates `name` only if it currently
-    ///   points to `prev` (or already points to `commit_hex`); refuses
-    ///   otherwise.
-    pub fn set_bookmark_cas(
-        &self,
-        name: &str,
-        expected: Option<&str>,
-        commit_hex: &str,
-    ) -> anyhow::Result<()> {
-        let trunk = self.trunk_name()?;
-        anyhow::ensure!(
-            name != trunk && name != "main",
-            "Refusing to move local trunk bookmark `{name}`"
-        );
+        let name = heiko_ui_plugin::vcs::local_bookmark(run);
         let repo_lock = self.lock()?;
-        let repo = self.load()?;
-        let target = graph::commit(repo.as_ref(), commit_hex)?;
-        let current = repo.view().get_local_bookmark(RefName::new(name));
-        let current_hex = current.as_normal().map(|id| id.hex());
-        match expected {
-            None => {
-                if !current.is_absent()
-                    && current_hex.as_deref()
-                        != Some(target.id().hex().as_str())
-                {
-                    anyhow::bail!(
-                        "Local bookmark `{name}` already exists at {}; \
-                         refusing to overwrite another run's or user's bookmark",
-                        current_hex.as_deref().unwrap_or("<conflicted>")
-                    );
-                }
-            }
-            Some(prev) => {
-                if current_hex.as_deref() != Some(prev)
-                    && current_hex.as_deref()
-                        != Some(target.id().hex().as_str())
-                {
-                    anyhow::bail!(
-                        "Local bookmark `{name}` points to {} instead of \
-                         expected {prev}; refusing to overwrite it",
-                        current_hex.as_deref().unwrap_or("<absent>")
-                    );
-                }
-            }
-        }
-        let mut tx = repo.start_transaction();
-        tx.repo_mut().set_local_bookmark_target(
-            RefName::new(name),
-            jj_lib::op_store::RefTarget::normal(target.id().clone()),
+        let git = repo_lock.git()?;
+        let repo = self.load_to_write(&git)?;
+        anyhow::ensure!(
+            name != self.trunk_name()?,
+            "Refusing to move the trunk bookmark"
         );
-        crate::colocate::commit(
-            tx,
-            format!("set bookmark {name}"),
-            &repo_lock.git()?,
-        )?;
+        let stack = self.stack_in(&repo, &crate::Head::Run(run.clone()))?;
+        anyhow::ensure!(
+            stack.last().is_some_and(|tip| tip.commit_id == reviewed),
+            "The change no longer matches the reviewed revision"
+        );
+        let target = graph::commit_id(reviewed)?;
+        let bookmark = RefName::new(&name);
+        let current = repo.view().get_local_bookmark(bookmark);
+        if current.as_normal() != Some(&target) {
+            anyhow::ensure!(
+                current.is_absent(),
+                "Local bookmark `{name}` already exists at a different target"
+            );
+            let mut tx = repo.start_transaction();
+            tx.repo_mut().set_local_bookmark_target(
+                bookmark,
+                jj_lib::op_store::RefTarget::normal(target.clone()),
+            );
+            crate::colocate::commit(
+                tx,
+                format!("record bookmark {name}"),
+                &git,
+            )?;
+        }
+        // Git writers do not share jj's lock. An export can succeed with
+        // individual ref failures, so acknowledge only the exact Git target.
+        let actual = self
+            .git()?
+            .try_find_reference(format!("refs/heads/{name}").as_str())?
+            .and_then(|reference| {
+                reference
+                    .target()
+                    .try_id()
+                    .map(|id| CommitId::from_bytes(id.as_bytes()))
+            });
+        anyhow::ensure!(
+            actual == Some(target),
+            "Git did not record `{name}` at the reviewed revision"
+        );
         Ok(())
     }
 

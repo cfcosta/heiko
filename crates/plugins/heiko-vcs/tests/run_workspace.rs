@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use common::checkout_with;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::vcs::{Repository as _, ShipVcs as _};
+use heiko_ui_plugin::vcs::{Repository as _, local_bookmark};
 use heiko_vcs::{Head, Identity, JjRepository};
 use serde_json::json;
 
@@ -73,18 +73,16 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
         assert!(repository.has_run_commits(run).await.unwrap());
         let replayed = repository.replay_run(run, None).await.unwrap();
         assert_eq!(replayed.commits.len(), 1);
-        assert!(repository.keep_local_bookmark(run, "main").await.is_err());
-        let saved = repository
-            .keep_local_bookmark(run, "ship/feature")
-            .await
-            .unwrap();
-        assert!(saved.is_some());
+        assert!(repository.record_bookmark(run, &before).await.is_err());
+        assert_eq!(checkout.bookmark(&local_bookmark(run)).unwrap(), None);
+        repository.record_bookmark(run, &own).await.unwrap();
+        repository.record_bookmark(run, &own).await.unwrap();
         checkout
             .forget_workspace(&heiko_vcs::RunWorkspaceName::new("run").unwrap())
             .unwrap();
         checkout.remove_head(&Head::Run(run.clone())).unwrap();
         assert_eq!(checkout.trunk().unwrap(), before);
-        assert_eq!(checkout.bookmark("ship/feature").unwrap(), saved);
+        assert_eq!(checkout.bookmark(&local_bookmark(run)).unwrap(), Some(own));
     });
 }
 
@@ -272,13 +270,16 @@ fn a_clean_session_cannot_create_a_bookmark() {
         let model = ScriptedModel::new().turn(|t| t.text("done"));
         let result = coder(model, workspace).run("read", &store).await.unwrap();
         assert!(!repository.has_run_commits(&result.run).await.unwrap());
-        assert_eq!(
+        let trunk = checkout.trunk().unwrap();
+        assert!(
             repository
-                .keep_local_bookmark(&result.run, "ship/empty")
+                .record_bookmark(&result.run, &trunk)
                 .await
-                .unwrap(),
+                .is_err()
+        );
+        assert_eq!(
+            checkout.bookmark(&local_bookmark(&result.run)).unwrap(),
             None
         );
-        assert_eq!(checkout.bookmark("ship/empty").unwrap(), None);
     });
 }

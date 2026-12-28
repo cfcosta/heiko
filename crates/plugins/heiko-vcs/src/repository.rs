@@ -17,7 +17,6 @@ use heiko_ui_plugin::{
         After,
         FileDiff,
         LocalFolder,
-        Newest,
         Open,
         PreparedPush,
         Remote,
@@ -171,7 +170,24 @@ impl JjRepository {
     }
 }
 
-impl vcs::ShipVcs for JjRepository {
+macro_rules! delegate_checkout {
+    (
+        $(
+            $mode:ident $name:ident($($arg:ident: &str),* $(,)?) -> $ret:ty;
+        )*
+    ) => {
+        $(
+            fn $name<'a>(&'a self, $($arg: &'a str),*) -> HostFuture<'a, anyhow::Result<$ret>> {
+                $(let $arg = $arg.to_owned();)*
+                Box::pin(async move {
+                    Ok(self.checkout.$mode(move |checkout| checkout.$name($(&$arg),*)).await?)
+                })
+            }
+        )*
+    };
+}
+
+impl vcs::Repository for JjRepository {
     fn workspace_dir(&self, name: &str) -> PathBuf {
         self.checkout.workspace_dir(name)
     }
@@ -251,51 +267,27 @@ impl vcs::ShipVcs for JjRepository {
         })
     }
 
-    fn newest<'a>(
+    fn has_local_edits<'a>(
         &'a self,
         run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
-            let copy = self.open(workspace).await?.working_copy().await?;
-            if !copy.is_committed() {
-                return Ok(Newest::Uncommitted);
+            let workspace = run.storage_key();
+            if !self.workspace_dir(&workspace).try_exists()? {
+                return Ok(false);
             }
-            // A run that never committed and ended no turn with a
-            // snapshot has no head: its working copy's parent is its
-            // newest commit.
-            let head = Head::Run(run.clone());
-            let newest = self
-                .checkout
-                .read(move |checkout| checkout.head(&head))
+            Ok(!self
+                .open(&workspace)
                 .await?
-                .unwrap_or(copy.head);
-            Ok(Newest::Commit(newest))
+                .working_copy()
+                .await?
+                .is_committed())
         })
     }
-
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         Box::pin(async move {
             self.checkout
                 .read(|checkout| anyhow::Ok(checkout.upstream()?.is_some()))
-                .await
-        })
-    }
-
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<heiko_ui_plugin::vcs::StackChange>>>
-    {
-        let head = Head::Run(run.clone());
-        Box::pin(async move {
-            self.checkout
-                .read(move |checkout| {
-                    let Some(commit) = checkout.head(&head)? else {
-                        return anyhow::Ok(Vec::new());
-                    };
-                    Ok(checkout.stack(&commit)?)
-                })
                 .await
         })
     }
@@ -312,54 +304,24 @@ impl vcs::ShipVcs for JjRepository {
         })
     }
 
-    fn keep_local_bookmark_cas<'a>(
+    fn record_bookmark<'a>(
         &'a self,
         run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        let head = Head::Run(run.clone());
-        let bookmark = bookmark.to_owned();
-        let expected = expected.map(str::to_owned);
+        reviewed: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            anyhow::ensure!(
+                !self.has_local_edits(run).await?,
+                "{run} has uncommitted local edits"
+            );
+            let run = run.clone();
+            let reviewed = reviewed.to_owned();
             self.checkout
-                .run(move |checkout| {
-                    let Some(commit) = checkout.head(&head)? else {
-                        return anyhow::Ok(None);
-                    };
-                    if checkout.stack_of(&head)?.is_empty() {
-                        return Ok(None);
-                    }
-                    checkout.set_bookmark_cas(
-                        &bookmark,
-                        expected.as_deref(),
-                        &commit,
-                    )?;
-                    Ok(Some(commit))
-                })
+                .run(move |checkout| checkout.record_bookmark(&run, &reviewed))
                 .await
         })
     }
-}
 
-macro_rules! delegate_checkout {
-    (
-        $(
-            $mode:ident $name:ident($($arg:ident: &str),* $(,)?) -> $ret:ty;
-        )*
-    ) => {
-        $(
-            fn $name<'a>(&'a self, $($arg: &'a str),*) -> HostFuture<'a, anyhow::Result<$ret>> {
-                $(let $arg = $arg.to_owned();)*
-                Box::pin(async move {
-                    Ok(self.checkout.$mode(move |checkout| checkout.$name($(&$arg),*)).await?)
-                })
-            }
-        )*
-    };
-}
-
-impl vcs::Repository for JjRepository {
     fn main_workspace(&self) -> &str {
         self.checkout.main_workspace()
     }

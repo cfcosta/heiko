@@ -94,6 +94,7 @@ struct PrShippingMachine {
     _root: tempfile::TempDir,
     data: tempfile::TempDir,
     upstream: PathBuf,
+    destination: Destination,
     name: &'static str,
     forge: Arc<FakeForge>,
     llm: ScriptedModel,
@@ -102,13 +103,45 @@ struct PrShippingMachine {
     run: RunId,
     original_main: String,
 }
-
+#[derive(Clone, Copy)]
 enum Destination {
     GitHub,
     Local,
 }
 
+impl Destination {
+    fn checkout(
+        self,
+        host: &Host,
+        name: &str,
+        source: &Path,
+    ) -> heiko_vcs::Checkout {
+        match self {
+            Self::GitHub => common::checkout(host, name),
+            Self::Local => {
+                let repo = host.repo(name).unwrap();
+                let layout = heiko_vcs::LocalLayout::local(
+                    source,
+                    repo.dir.parent().unwrap(),
+                    repo.id.0.parse().unwrap(),
+                );
+                heiko_vcs::CheckoutRepo::open_local(
+                    layout,
+                    heiko_vcs::Identity::default(),
+                )
+                .unwrap()
+                .into()
+            }
+        }
+    }
+}
+
 impl PrShippingMachine {
+    fn checkout(&self) -> heiko_vcs::Checkout {
+        self.destination
+            .checkout(self.host(), self.name, &self.upstream)
+    }
+
     fn new() -> Self {
         Self::fixture(Destination::GitHub)
     }
@@ -142,8 +175,11 @@ impl PrShippingMachine {
                 ("notes", notes)
             }
         };
-        let original_main =
-            common::checkout(&host, name).blocking().trunk().unwrap();
+        let original_main = destination
+            .checkout(&host, name, &upstream)
+            .blocking()
+            .trunk()
+            .unwrap();
         let run = host
             .block_on(host.start("start work", &ModelChoice::default(), name))
             .unwrap();
@@ -152,6 +188,7 @@ impl PrShippingMachine {
             _root: root,
             data,
             upstream,
+            destination,
             name,
             forge,
             llm,
@@ -232,10 +269,7 @@ impl PrShippingMachine {
         let host = self.host();
         assert_eq!(host.block_on(host.ending_of(&self.run)).unwrap(), None);
         assert_eq!(
-            common::checkout(host, self.name)
-                .blocking()
-                .trunk()
-                .unwrap(),
+            self.checkout().blocking().trunk().unwrap(),
             self.original_main
         );
         assert_eq!(
@@ -687,7 +721,7 @@ fn publication_releases_the_session_and_preserves_local_files_and_head() {
     let dir = m.host().block_on(m.host().workspace(&run)).unwrap();
     let draft = m.prepare(&run);
     let head = heiko_vcs::Head::Run(run.clone());
-    let checkout = common::checkout(m.host(), m.name);
+    let checkout = m.checkout();
     let before = checkout.blocking().head(&head).unwrap().unwrap();
     drop(checkout);
     let scratch = dir.join("scratch.txt");
@@ -703,13 +737,7 @@ fn publication_releases_the_session_and_preserves_local_files_and_head() {
             .is_some()
     );
     assert_eq!(std::fs::read_to_string(scratch).unwrap(), "after review");
-    assert_eq!(
-        common::checkout(m.host(), m.name)
-            .blocking()
-            .head(&head)
-            .unwrap(),
-        Some(before)
-    );
+    assert_eq!(m.checkout().blocking().head(&head).unwrap(), Some(before));
 }
 
 /// Issue #5: Local shipping allocates one bookmark per session
@@ -744,19 +772,19 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     queue_repo_commit(&m.llm, "r2.txt", "run2\n", "feat(notes): run2".into());
     m.resume(&run2.id, "work");
 
-    // Direct CAS guard: trying to overwrite `bm1` with run2's head must fail!
-    let notes_repo = common::checkout(m.host(), "notes");
+    let notes_repo = m.checkout();
     let run2_head = notes_repo
         .blocking()
         .head(&heiko_vcs::Head::Run(run2.id.clone()))
         .unwrap()
         .unwrap();
+    let mismatch = notes_repo
+        .blocking()
+        .record_bookmark(&run1, &run2_head)
+        .unwrap_err();
     assert!(
-        notes_repo
-            .blocking()
-            .set_bookmark(&bm1, &run2_head)
-            .is_err(),
-        "set_bookmark must refuse overwriting another run's bookmark"
+        mismatch.to_string().contains("no longer matches"),
+        "{mismatch:#}"
     );
 
     let draft2 = m.prepare(&run2.id);
@@ -1303,4 +1331,47 @@ fn failing_checks_after_the_last_poll_block_merge() {
     let (_, failed) = m.restart_and_restore().pop().unwrap();
     assert!(!failed.ready_to_merge());
     m.check_open();
+}
+
+#[test]
+fn a_bookmark_written_before_interruption_cannot_move_to_a_new_revision() {
+    let mut m = PrShippingMachine::fixture(Destination::Local);
+    commit_file(&mut m, "one.txt", "one\n");
+    let run = m.run.clone();
+    let draft = m.prepare(&run);
+    let original = draft.revisions.revision.as_deref().unwrap();
+    m.checkout()
+        .blocking()
+        .record_bookmark(&run, original)
+        .unwrap();
+    m.restart_and_restore();
+    commit_file(&mut m, "two.txt", "two\n");
+    assert!(m.try_ship(&run, &draft, false, false).is_err());
+    let changed = m.prepare(&run);
+    assert_ne!(draft.revisions.revision, changed.revisions.revision);
+    let error = m.try_ship(&run, &changed, false, false).unwrap_err();
+    assert!(error.to_string().contains("already exists"), "{error:#}");
+    assert_eq!(bare_branch(&m.upstream, &draft.head), original);
+    assert!(m.host().block_on(m.host().wakeable(&run)).unwrap());
+}
+
+#[test]
+fn a_git_branch_created_after_review_is_never_overwritten() {
+    let mut m = PrShippingMachine::fixture(Destination::Local);
+    commit_file(&mut m, "new.txt", "work\n");
+    let run = m.run.clone();
+    let draft = m.prepare(&run);
+    let checkout = m.checkout();
+    git(&m.upstream, &["branch", &draft.head, "HEAD"]);
+    let user_commit = bare_branch(&m.upstream, &draft.head);
+    assert_ne!(draft.revisions.revision.as_ref(), Some(&user_commit));
+    let result = checkout
+        .blocking()
+        .record_bookmark(&run, draft.revisions.revision.as_ref().unwrap());
+    assert_eq!(bare_branch(&m.upstream, &draft.head), user_commit);
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("already exists"), "{error:#}");
+    assert!(m.try_ship(&run, &draft, false, false).is_err());
+    assert_eq!(bare_branch(&m.upstream, &draft.head), user_commit);
+    assert!(m.host().block_on(m.host().wakeable(&run)).unwrap());
 }
