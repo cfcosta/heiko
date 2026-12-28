@@ -1254,7 +1254,7 @@ end }
     }
 
     #[test]
-    fn button_accepts_direct_dispatch_tables_alongside_legacy_bindings() {
+    fn buttons_accept_dispatch_tables_and_navigation_bindings() {
         let script = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)

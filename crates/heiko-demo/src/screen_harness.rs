@@ -145,7 +145,7 @@ pub(crate) fn ensure_plugins_installed() {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenRoot {
     #[default]
-    Automatic,
+    Packaged,
     Native,
 }
 
@@ -176,7 +176,7 @@ impl ScreenProfile {
             state.use_remote_shell();
             state.local_repo_folders_available = false;
         }
-        if matches!(self.root, ScreenRoot::Automatic) {
+        if matches!(self.root, ScreenRoot::Packaged) {
             heiko_ui_rune::shell::root::activate(state)?;
         }
         Ok(())
@@ -380,24 +380,31 @@ impl RuneSession {
         if self.is_phone() {
             require_empty_registry()?;
         }
-        let elements = self.runner.elements();
-        let contains = |key| {
-            elements
-                .iter()
-                .any(|node| !node.exiting && node.key.as_deref() == Some(key))
+
+        // A client render failure can fall back to native controls. Check
+        // what actually mounted against the requested profile, even if a
+        // test exercises controls that both renderers happen to expose.
+        let mounted = self.runner.elements().iter().any(|node| {
+            !node.exiting && node.key.as_deref() == Some("luau-window-root")
+        });
+        let selected = self.runner.state().selected_root();
+        let owner = match (self.profile.root, selected, mounted) {
+            (ScreenRoot::Packaged, root::Choice::Installed(owner), true)
+                if owner == root::default_identity() =>
+            {
+                Some(owner)
+            }
+            (ScreenRoot::Native, root::Choice::Bundled, false) => None,
+            (expected, selected, mounted) => {
+                return Err(format!(
+                    "requested {expected:?} but selected {selected:?}, Luau mounted = {mounted}"
+                ));
+            }
         };
-        let mounted = contains("luau-window-root");
-        let selected = match self.runner.state().selected_root() {
-            root::Choice::Bundled => None,
-            root::Choice::Installed(owner) => Some(owner),
-        };
-        let owner = selected.as_ref().filter(|_| mounted);
         Ok(json!({
-            "kind": if mounted { "luau" } else { "native" },
-            "owner": owner,
-            "body_adapter": mounted && contains("legacy-root-body"),
-            "platform": match self.profile.platform { ScreenPlatform::Desktop => "desktop", ScreenPlatform::Phone => "phone" },
-            "selected_owner": selected,
+            "kind":if owner.is_some() {"luau"} else {"native"},
+            "owner":owner,
+            "platform": match self.profile.platform { ScreenPlatform::Desktop=>"desktop", ScreenPlatform::Phone=>"phone" },
         }))
     }
 
@@ -602,15 +609,6 @@ impl RuneSession {
         outcome
     }
 
-    fn ensure_packaged_fixture_root(&mut self) -> Result<(), String> {
-        if matches!(self.profile.root, ScreenRoot::Automatic)
-            && self.runner.state().selected_root() == root::Choice::Bundled
-        {
-            heiko_ui_rune::shell::root::activate(self.runner.state_mut())?;
-        }
-        Ok(())
-    }
-
     fn open_screen(&mut self, screen: &str) -> Result<(), String> {
         use heiko_ui_state::{
             pairing::PairStep,
@@ -620,21 +618,15 @@ impl RuneSession {
         self.tree = None;
         let phone = self.is_phone();
         let opened = if let Some(s) = phone_lists::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(&mut self.runner);
             true
         } else if let Some(s) = phone_navigation::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(self.runner.state_mut());
             true
         } else if let Some(s) = sidebar::Scenario::parse(screen) {
-            self.ensure_packaged_fixture_root()?;
             s.open(self.runner.state_mut());
             true
         } else if let Some(client) = screen.strip_prefix("client-") {
-            if !matches!(client, "repository-add-revoke" | "settings-bottom") {
-                self.ensure_packaged_fixture_root()?;
-            }
             match client {
                 "repository-add-revoke" => {
                     self.runner.state_mut().local_repo_folders_available =
@@ -1207,8 +1199,14 @@ impl RuneSession {
             }
             "__failure_context" => {
                 let mut out = String::new();
-                if let Ok(root) = self.inspect_root() {
-                    let _ = writeln!(out, "Application root {root}");
+                match self.inspect_root() {
+                    Ok(root) => {
+                        let _ = writeln!(out, "Application root {root}");
+                    }
+                    Err(error) => {
+                        let _ =
+                            writeln!(out, "Application root error: {error}");
+                    }
                 }
                 let boxes = self.probed_boxes();
                 let _ = writeln!(
@@ -1276,6 +1274,20 @@ fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
 #[cfg(test)]
 mod event_tests {
     use super::*;
+
+    #[test]
+    fn a_packaged_screen_cannot_pass_under_native_recovery() {
+        ensure_plugins_installed();
+        let mut screen = RuneSession::new().unwrap();
+        screen.runner.settle();
+        assert_eq!(screen.inspect_root().unwrap()["kind"], "luau");
+        screen.runner.state_mut().recover_bundled_root();
+        screen.runner.invalidate();
+        screen.runner.settle();
+        assert!(screen.inspect_root().is_err());
+        screen.profile.root = ScreenRoot::Native;
+        assert_eq!(screen.inspect_root().unwrap()["kind"], "native");
+    }
 
     #[test]
     fn a_suggestion_fills_a_draft_without_starting_a_session() {

@@ -102,10 +102,6 @@ struct Args {
     #[arg(long)]
     demo: bool,
 
-    /// Hidden no-op retained for compatibility
-    #[arg(long = "luau-root", hide = true)]
-    _luau_root: bool,
-
     /// Start on the trusted native window layout
     #[arg(long)]
     native_root: bool,
@@ -1726,13 +1722,6 @@ mod tests {
             Args {
                 demo: true,
                 demo_script: Some(PathBuf::from("/tmp/demo.luau")),
-                ..Args::default()
-            }
-        );
-        assert_eq!(
-            parse_cli(&["--luau-root"]).unwrap(),
-            Args {
-                _luau_root: true,
                 ..Args::default()
             }
         );

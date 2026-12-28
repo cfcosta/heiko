@@ -519,7 +519,7 @@ return ui.root {{
     }
 
     #[test]
-    fn client_legacy_body_preserves_plugin_subtree_and_modal_owner() {
+    fn client_layout_preserves_plugin_subtree_and_modal_owner() {
         heiko_ui_state::plugins::install_if_unset(|| {
             heiko_ui_plugin::Registry::new().with(BodyPlugin)
         });
@@ -605,7 +605,7 @@ return ui.root {{
     }
 
     #[test]
-    fn client_legacy_body_keeps_editor_and_ime_active_across_layout_changes() {
+    fn client_layout_keeps_editor_and_ime_active_across_layout_changes() {
         let mut workspace =
             HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
         workspace.apply(

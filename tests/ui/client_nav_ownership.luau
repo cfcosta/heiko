@@ -1,16 +1,6 @@
 local fixtures = require("fixtures")
--- Milestone gate (#404): Luau root owns all navigation and discovery screens across desktop and phone.
--- Portable across both native and packaged roots (--screen-root-matrix native,packaged).
 local heiko = require("heiko")
 local t = heiko.test
-
-local function assert_no_legacy_body_when_luau(app)
-	local root = app:root()
-	if root.kind == "luau" then
-		t.equal(root.owner.package, "heiko-default-root", "packaged root owns navigation")
-		t.equal(root.body_adapter, false, "navigation/discovery route must not use legacy-root-body")
-	end
-end
 
 t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:desktop()
@@ -40,14 +30,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 
 	-- 1. Active screen on desktop.
 	t.equal(app:route(), "Active", "starts on Active")
-	assert_no_legacy_body_when_luau(app)
+	app:root()
 	app:assert_layout_clean()
 
 	-- 2. Switch project to proj-b in the sidebar.
 	app:click("Beta")
 	t.equal(app:active_project(), fixtures.scope("beta"), "project switches to proj-b")
 	t.equal(#app:take_events(), 0, "changing workspaces stays local")
-	assert_no_legacy_body_when_luau(app)
+	app:root()
 
 	-- 3. Open Search via Ctrl+K, search for historical run in proj-b, and open it.
 	app:key("ctrl+k")
@@ -56,7 +46,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:key("enter")
 	t.equal(app:route(), 'Run(RunId("hist-run-b"))', "Search opens exact historical run")
 	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after Search")
-	assert_no_legacy_body_when_luau(app)
+	app:root()
 
 	-- 4. Resize to phone and return via More drawer to History, then Active work.
 	app:resize(390, 844)
@@ -65,14 +55,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:click("History")
 	t.equal(app:route(), "History", "More drawer navigates to History on phone")
 	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b on phone History")
-	assert_no_legacy_body_when_luau(app)
+	app:root()
 	app:assert_layout_clean()
 
 	app:click("More")
 	app:click("Active work")
 	t.equal(app:route(), "Active", "More drawer returns to Active work on phone")
 	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after returning via More")
-	assert_no_legacy_body_when_luau(app)
+	app:root()
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0, "phone More navigation emits zero unexpected workspace events")
 end)
