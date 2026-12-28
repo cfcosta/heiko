@@ -118,6 +118,7 @@ impl UiPlugin for AgentsUi {
             .provides(&[
                 heiko_ui_plugin::services::names::AGENTS,
                 heiko_ui_plugin::services::names::AGENT_DIRECTORY,
+                heiko_ui_plugin::services::names::AGENT_KEYS,
             ])
             .services(&[
                 heiko_ui_plugin::services::names::CONVERSATIONS,

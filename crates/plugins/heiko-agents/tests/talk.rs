@@ -635,11 +635,14 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
             .await
             .unwrap();
         f.agents
-            .act(Act::SetSecret {
-                agent: original.id,
-                name: "github".into(),
-                value: "secret-a".into(),
-            })
+            .edit_key(
+                original.id,
+                "github".to_owned().try_into().unwrap(),
+                heiko_ui_plugin::agents::KeyEdit::Add {
+                    value: heiko_ui_plugin::agents::KeyValue::parse("secret-a")
+                        .unwrap(),
+                },
+            )
             .await
             .unwrap();
         let timer = serde_json::from_value::<heiko_agents::Plan>(json!({

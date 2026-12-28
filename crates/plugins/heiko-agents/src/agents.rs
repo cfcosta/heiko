@@ -932,6 +932,38 @@ impl Agents {
         }
     }
 
+    pub async fn edit_key(
+        &self,
+        agent: crate::AgentId,
+        name: crate::SecretName,
+        edit: heiko_ui_plugin::agents::KeyEdit,
+    ) -> anyhow::Result<()> {
+        use heiko_net::secrets::WriteMode;
+        use heiko_ui_plugin::agents::KeyEdit;
+
+        anyhow::ensure!(
+            self.0.roster.lookup(agent).is_some(),
+            "unknown agent {agent}"
+        );
+        let store = self.0.env.secrets(agent);
+        match edit {
+            KeyEdit::Add { value } => {
+                store.put(&name, value.expose(), WriteMode::Add).await?
+            }
+            KeyEdit::Replace { value } => {
+                store.put(&name, value.expose(), WriteMode::Replace).await?
+            }
+            KeyEdit::Remove => {
+                anyhow::ensure!(
+                    store.remove(name.as_str()).await?,
+                    "key is already absent"
+                );
+            }
+        }
+        self.0.env.refresh();
+        Ok(())
+    }
+
     /// Carries out what the interface asked.
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
         let now = self.0.clock.now();

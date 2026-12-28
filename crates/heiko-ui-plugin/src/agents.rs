@@ -1,7 +1,9 @@
 //! Commands available to a plugin with `uses.agents` in a named agent's turn.
 //! The caller comes from the host. A peer can be sent a message or offered work.
 
+mod keys;
 mod overview;
+pub use keys::{KeyEdit, KeyValue, KeyWriter};
 pub mod work;
 
 use heiko_clock::ScheduleCadence;

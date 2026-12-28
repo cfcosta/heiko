@@ -54,6 +54,8 @@ pub mod names {
     pub const ISSUE_TRACKER: &str = "heiko.issue-tracker";
     /// Local agent directory for dispatch (`Arc<dyn crate::agents::Directory>`).
     pub const AGENT_DIRECTORY: &str = "heiko.agent-directory";
+    /// Native key editor for the local host ([`crate::agents::KeyWriter`]).
+    pub const AGENT_KEYS: &str = "heiko.agent-keys";
     /// Autonomous agent runtime control bridge
     /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
     pub const AGENTS: &str = "heiko.agents";
@@ -86,6 +88,7 @@ pub mod names {
         AGENTS,
         ISSUE_TRACKER,
         AGENT_DIRECTORY,
+        AGENT_KEYS,
         ARTIFACTS,
         REPO_TREE,
         INFER_PLUGINS,

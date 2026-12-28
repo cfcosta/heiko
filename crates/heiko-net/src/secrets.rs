@@ -32,6 +32,15 @@ static WRITING: LazyLock<tokio::sync::Mutex<()>> =
 
 pub use heiko_identity::SecretName;
 
+/// Check the observed state in the same critical section as the write.
+/// Editors use Add and Replace. Provisioning may set a key unconditionally.
+#[derive(Clone, Copy)]
+pub enum WriteMode {
+    Add,
+    Replace,
+    Upsert,
+}
+
 /// The secrets file. Every call reads or writes it, so a value saved
 /// from the page reaches the next request at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,8 +101,26 @@ impl SecretStore {
     pub async fn set(&self, name: &str, value: &str) -> io::Result<()> {
         let name = SecretName::try_from(name.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        self.put(&name, value, WriteMode::Upsert).await
+    }
+
+    pub async fn put(
+        &self,
+        name: &SecretName,
+        value: &str,
+        mode: WriteMode,
+    ) -> io::Result<()> {
         let _writing = WRITING.lock().await;
         let mut secrets = self.read().await?;
+        match (mode, secrets.contains_key(name.as_str())) {
+            (WriteMode::Add, true) => {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            (WriteMode::Replace, false) => {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            _ => {}
+        }
         secrets.insert(name.as_str().to_owned(), value.to_owned());
         self.write(&secrets).await
     }

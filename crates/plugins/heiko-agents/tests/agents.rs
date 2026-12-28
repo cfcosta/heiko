@@ -797,39 +797,43 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
         QUIET,
         Settings::default(),
     ));
-    block_on_io(f.agents.act(Act::SetSecret {
-        agent: other,
-        name: "github".into(),
-        value: "another-agents-value".into(),
-    }))
-    .unwrap();
+    use heiko_ui_plugin::agents::{KeyEdit, KeyValue, KeyWriter};
+
+    let writer = f.agents.downgrade();
+    let change = |agent, edit| {
+        block_on_io(writer.edit(
+            agent,
+            "github".to_owned().try_into().unwrap(),
+            edit,
+        ))
+    };
+    let add = |text| KeyEdit::Add {
+        value: KeyValue::parse(text).unwrap(),
+    };
+    let replace = || KeyEdit::Replace {
+        value: KeyValue::parse("new value").unwrap(),
+    };
+    assert!(change(heiko_agents::AgentId::allocate(), add("unknown")).is_err());
+    change(other, add("another-agents-value")).unwrap();
     assert_eq!(names(&f), [("github".to_owned(), false)]);
-    block_on_io(f.agents.act(Act::SetSecret {
-        agent: f.id(),
-        name: "github".into(),
-        value: "a-value-never-shown".into(),
-    }))
-    .unwrap();
+    assert!(change(f.id(), replace()).is_err());
+    change(f.id(), add("a-value-never-shown")).unwrap();
     assert_eq!(names(&f), [("github".to_owned(), true)]);
-    // The overview holds names, never values.
     let shown = serde_json::to_string(&f.agent()).unwrap();
     assert!(!shown.contains("a-value-never-shown"));
-    block_on_io(f.agents.act(Act::RemoveSecret {
-        agent: f.id(),
-        name: "github".into(),
-    }))
-    .unwrap();
+    assert!(change(f.id(), add("stale edit")).is_err());
+    let read = || {
+        block_on_io(f.host.secrets(f.id()).read()).unwrap()["github"].clone()
+    };
+    assert_eq!(read(), "a-value-never-shown");
+    change(f.id(), replace()).unwrap();
+    assert_eq!(read(), "new value");
+    change(f.id(), KeyEdit::Remove).unwrap();
+    assert!(change(f.id(), KeyEdit::Remove).is_err());
     assert_eq!(names(&f), [("github".to_owned(), false)]);
-    assert!(
-        block_on_io(f.agents.act(Act::SetSecret {
-            agent: f.id(),
-            name: "not a name".into(),
-            value: "x".into(),
-        }))
-        .is_err()
-    );
-    // A manually added key stays manageable even without a package declaration.
+
     let other_overview = block_on_io(f.restarted().overview());
+
     let saved = other_overview.agent("other").unwrap();
     let keys: Vec<_> = saved
         .secrets

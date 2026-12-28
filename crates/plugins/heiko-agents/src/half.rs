@@ -81,11 +81,31 @@ impl HostHalf for AgentsHost {
                 as Arc<dyn heiko_ui_plugin::agents::Directory>,
         );
         // Sibling plugins can hold this service without a reference cycle.
+        let runtime = Arc::new(host.downgrade());
+        provide.offer(
+            heiko_ui_plugin::services::names::AGENT_KEYS,
+            runtime.clone() as Arc<dyn heiko_ui_plugin::agents::KeyWriter>,
+        );
         provide.offer(
             heiko_ui_plugin::services::names::AGENTS,
-            Arc::new(host.downgrade())
-                as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+            runtime as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
+    }
+}
+
+impl heiko_ui_plugin::agents::KeyWriter for WeakAgents {
+    fn edit(
+        &self,
+        agent: crate::AgentId,
+        name: crate::SecretName,
+        edit: heiko_ui_plugin::agents::KeyEdit,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
+                .edit_key(agent, name, edit)
+                .await
+        })
     }
 }
 
