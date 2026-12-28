@@ -1,44 +1,21 @@
-//! Direct-bridge action dispatcher for Run, Transcript, Inspector, and
-//! Composer screens.
-
-use std::collections::BTreeMap;
+//! Run, transcript and inspector commands.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
 use heiko_ui_data::markdown;
-use heiko_ui_plugin::points::{self, AtProject};
-use heiko_ui_state::{
-    launch::LaunchState,
-    models::{Effort, Speed},
-    plugins::registry,
-    route::Route,
-    view::Item,
-};
-use serde_json::json;
+use heiko_ui_state::{launch::LaunchState, route::Route, view::Item};
 
-use super::super::{
-    phone_layout,
-    plugin_helpers::emit_plugin_act,
-    ui_state::run::{
-        COMPOSER_INPUT_KEY,
-        DETAILS_SECTION,
-        TRANSCRIPT_LIST_KEY,
-        canonical_command_name,
-        collect_plugin_commands,
-        compute_draft_version,
-        ime_or_menu_owns_enter,
-        is_permitted_url,
-    },
+use super::super::ui_state::run::{
+    DETAILS_SECTION,
+    TRANSCRIPT_LIST_KEY,
+    is_permitted_url,
 };
 use crate::{
     DesktopAction,
     RuneShellState,
     ShellAction,
-    composer::composer_mode,
     effect::ShellEffect,
-    machines::ComposerPopover,
-    plugins::{self, contributions_by},
-    state::{SLASH_COMMANDS, SteeringDelivery},
+    state::SteeringDelivery,
 };
 
 #[derive(Copy, Clone)]
@@ -48,7 +25,7 @@ enum LaunchOp {
     Dismiss,
 }
 
-/// Applies a Run/Transcript/Inspector/Composer command against live `RuneShellState`.
+/// Applies a Run/Transcript/Inspector command against live `RuneShellState`.
 pub(super) fn apply(
     state: &mut RuneShellState,
     effects: &mut Vec<ShellEffect>,
@@ -178,127 +155,6 @@ pub(super) fn apply(
                 state.apply(ShellAction::ToggleInspectorEvents);
             }
         }
-
-        RunAction::ComposerSubmitSend {
-            draft_key,
-            draft_version,
-        } => {
-            apply_composer_submit(state, &draft_key, &draft_version, true);
-        }
-        RunAction::ComposerSubmitSave {
-            draft_key,
-            draft_version,
-        }
-        | RunAction::ComposerSubmitRetrySave {
-            draft_key,
-            draft_version,
-        } => {
-            apply_composer_submit(state, &draft_key, &draft_version, false);
-        }
-        RunAction::ComposerSubmitRestoreSavedDraft { draft_key } => {
-            apply_composer_save_dismiss(state, &draft_key, true);
-        }
-        RunAction::ComposerSubmitDismissSave { draft_key } => {
-            apply_composer_save_dismiss(state, &draft_key, false);
-        }
-
-        RunAction::ComposerContextToggleIssuePicker => {
-            if is_new_run_composer(state) {
-                state.apply(ShellAction::ToggleComposerPopover(
-                    ComposerPopover::Issue,
-                ));
-            }
-        }
-        RunAction::ComposerContextSelectIssue { id } => {
-            if is_new_run_composer(state) {
-                state.apply(ShellAction::SelectIssue(id));
-            }
-        }
-        RunAction::ComposerContextApplyHint => apply_composer_hint(state),
-
-        RunAction::ComposerMediaRemove { id } => {
-            if let Some(draft_key) =
-                state.with_workspace(|ws| ws.composer_draft_key())
-            {
-                state.draft_media.remove(&draft_key, &id);
-            }
-        }
-        RunAction::ComposerMediaPreview { id } => {
-            if let Some(draft_key) =
-                state.with_workspace(|ws| ws.composer_draft_key())
-            {
-                state.draft_media.toggle_preview(&draft_key, &id);
-            }
-        }
-
-        RunAction::ComposerModelToggle { menu } => {
-            let popover = match menu.as_str() {
-                "model" => ComposerPopover::Model,
-                "effort" => ComposerPopover::Effort,
-                "speed" if state.composer_speeds().count() > 1 => {
-                    ComposerPopover::Speed
-                }
-                _ => return,
-            };
-            state.apply(ShellAction::ToggleComposerPopover(popover));
-        }
-        RunAction::ComposerModelSelectModel { id } => {
-            if state.with_workspace(|ws| {
-                ws.synced.catalog.models.options.iter().any(|o| o.id == id)
-            }) {
-                state.request_default_model(&id, None);
-                restore_composer_focus(state, effects);
-            }
-        }
-        RunAction::ComposerModelSelectEffort { effort } => {
-            if let Some(parsed) = Effort::parse(&effort) {
-                state.apply(ShellAction::SetEffort(parsed));
-                restore_composer_focus(state, effects);
-            }
-        }
-        RunAction::ComposerModelSelectSpeed { speed } => {
-            let parsed = match speed.as_str() {
-                "standard" => Speed::Standard,
-                "fast" => Speed::Fast,
-                "ultrafast" => Speed::Ultrafast,
-                _ => return,
-            };
-            if state.composer_speeds().any(|offered| offered == parsed) {
-                state.apply(ShellAction::SetSpeed(parsed));
-                restore_composer_focus(state, effects);
-            }
-        }
-        RunAction::ComposerModelClose => {
-            state.composer_popover.close();
-            restore_composer_focus(state, effects);
-        }
-
-        RunAction::ComposerSlashToggle => {
-            if state.composer_popover == ComposerPopover::Slash {
-                state.slash_dismissed = Some((
-                    state.composer_draft_key.clone(),
-                    state.composer.text.clone(),
-                ));
-                state.slash_active_index = None;
-            } else {
-                state.slash_dismissed = None;
-                state.slash_active_index = Some(0);
-            }
-            state.apply(ShellAction::ToggleComposerPopover(
-                ComposerPopover::Slash,
-            ));
-        }
-        RunAction::ComposerSlashDismiss => {
-            let _ = state.dismiss_slash_suggestions();
-            state.slash_dismissed = Some((
-                state.composer_draft_key.clone(),
-                state.composer.text.clone(),
-            ));
-            state.slash_active_index = None;
-        }
-        RunAction::ComposerSlashSelect { name } => {
-            apply_slash_select(state, &name);
-        }
     }
 }
 
@@ -403,190 +259,5 @@ fn apply_open_link(state: &mut RuneShellState, url: &str) {
     });
     if has_link {
         state.push_desktop_action(DesktopAction::OpenUrl(trimmed.to_owned()));
-    }
-}
-
-fn apply_composer_submit(
-    state: &mut RuneShellState,
-    draft_key: &str,
-    draft_version: &str,
-    is_send: bool,
-) {
-    if state.remote_connection() == Some(false) || ime_or_menu_owns_enter(state)
-    {
-        return;
-    }
-    let live = state.with_workspace(|ws| {
-        let live_key = ws.composer_draft_key()?;
-        let mode = composer_mode(ws, ws.selected_client_run().run())?;
-        let target_available = match ws.composer_target_run().as_ref() {
-            Some(id) => ws
-                .synced
-                .runs
-                .iter()
-                .any(|run| &run.id == id && run.ending.is_none()),
-            None => {
-                matches!(ws.route(), Route::NewRun)
-                    && ws.active_project_id().is_some()
-            }
-        };
-        let selected_issue = if mode == crate::composer::Mode::NewRun {
-            ws.new_run_issue().map(str::to_owned)
-        } else {
-            None
-        };
-        Some((live_key, mode, target_available, selected_issue))
-    });
-    let Some((live_key, mode, target_available, selected_issue)) = live else {
-        return;
-    };
-    if live_key != draft_key {
-        return;
-    }
-    let text = state.composer.text.clone();
-    let images = state.active_composer_images();
-    let model_choice = state.active_model_choice();
-    let live_version = compute_draft_version(
-        &live_key,
-        &text,
-        &images,
-        selected_issue.as_deref(),
-        &model_choice,
-    );
-    if live_version != draft_version {
-        return;
-    }
-    if is_send {
-        if target_available && (!text.trim().is_empty() || !images.is_empty()) {
-            state.apply(ShellAction::SubmitPrompt);
-        }
-    } else if mode == crate::composer::Mode::NewRun && !text.trim().is_empty() {
-        state.apply(ShellAction::SaveForLater);
-    }
-}
-
-fn apply_composer_save_dismiss(
-    state: &mut RuneShellState,
-    draft_key: &str,
-    restore: bool,
-) {
-    let live_key = state.with_workspace(|ws| ws.composer_draft_key());
-    if live_key.as_deref() == Some(draft_key)
-        && state
-            .composer_save()
-            .is_some_and(|save| save.error.is_some())
-    {
-        state.dismiss_composer_save(restore);
-    }
-}
-
-fn is_new_run_composer(state: &RuneShellState) -> bool {
-    state.with_workspace(|ws| {
-        composer_mode(ws, ws.selected_client_run().run())
-            == Some(crate::composer::Mode::NewRun)
-    })
-}
-
-fn apply_composer_hint(state: &mut RuneShellState) {
-    if !is_new_run_composer(state) || !state.composer_text().trim().is_empty() {
-        return;
-    }
-    let Some(project_id) = state.with_workspace(|ws| ws.active_project_id())
-    else {
-        return;
-    };
-    let at_project = AtProject {
-        project: project_id,
-    };
-    if let Some((_, contributed)) =
-        contributions_by(state, points::COMPOSER_HINT, &at_project)
-            .into_iter()
-            .next()
-        && !contributed.prompt.trim().is_empty()
-    {
-        state.set_composer_text(contributed.prompt);
-    }
-}
-
-fn restore_composer_focus(
-    state: &mut RuneShellState,
-    effects: &mut Vec<ShellEffect>,
-) {
-    state.focus_plugin_composer = true;
-    effects.push(ShellEffect::FocusWhenShown {
-        key: COMPOSER_INPUT_KEY.to_owned(),
-        select_all: false,
-    });
-}
-
-fn clear_slash_menu(state: &mut RuneShellState) {
-    let _ = state.dismiss_slash_suggestions();
-    state.slash_dismissed = None;
-    state.slash_active_index = None;
-}
-
-fn apply_slash_select(state: &mut RuneShellState, name: &str) {
-    if state.composer.is_composing() {
-        return;
-    }
-    if SLASH_COMMANDS.iter().any(|cmd| cmd.name == name) {
-        state.slash_dismissed = None;
-        state.slash_active_index = None;
-        state.apply(ShellAction::ApplySlashCommand(name.to_owned()));
-        return;
-    }
-    let compact = phone_layout(state);
-    let resolved = state.with_workspace(|ws| {
-        let project = ws.active_project_id().map(|id| id.as_str().to_owned());
-        let found =
-            collect_plugin_commands(state, ws, project.as_deref(), compact)
-                .into_iter()
-                .find(|(_, info)| canonical_command_name(&info.name) == name);
-        found.map(|(plugin, info)| (project, plugin, info.name, info.popover))
-    });
-    let Some((project, plugin, raw_name, has_popover)) = resolved else {
-        return;
-    };
-    if has_popover {
-        clear_slash_menu(state);
-        state.set_composer_text(format!("{name} "));
-        return;
-    }
-    if state.remote_connection().is_some() {
-        clear_slash_menu(state);
-        state.clear_composer_draft_in_workspace();
-        emit_plugin_act(
-            state,
-            plugin,
-            json!({
-                "command": raw_name,
-                "args": "",
-                "project": project,
-            }),
-        );
-        return;
-    }
-    let Some(registered) = registry().get(&plugin) else {
-        return;
-    };
-    let run_view = state.with_workspace(|ws| {
-        let run_id = ws.composer_target_run()?;
-        ws.synced.runs.iter().find(|run| run.id == run_id).cloned()
-    });
-    let empty_params = BTreeMap::new();
-    let (handled, requests) = plugins::with_plugin(
-        state,
-        registered.as_ref(),
-        run_view.as_ref(),
-        &empty_params,
-        |p, env| p.run_command(&raw_name, "", project.as_deref(), env),
-    );
-    if !handled {
-        return;
-    }
-    clear_slash_menu(state);
-    state.clear_composer_draft_in_workspace();
-    for (who, req) in requests {
-        plugins::apply_plugin_request(state, who, req);
     }
 }

@@ -134,10 +134,6 @@ pub struct RuneShellState {
     pub(crate) transcript_jump_to_latest: bool,
     /// Selected inspector panel tab `(run_id, section_id)` for direct-bridge state.
     pub(crate) inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
-    /// Active suggestion index in the composer slash popover.
-    pub(crate) slash_active_index: Option<usize>,
-    /// Dismissed slash query `(draft_key, composer_text)`.
-    pub(crate) slash_dismissed: Option<(Option<String>, String)>,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
     /// Selected repository on the Review & ship screen (`(run_id, repo)`).
@@ -284,8 +280,6 @@ impl RuneShellState {
             transcript_follow_tail: true,
             transcript_jump_to_latest: false,
             inspector_selected: None,
-            slash_active_index: None,
-            slash_dismissed: None,
             expanded_cards: HashSet::new(),
             review_selected_repo: None,
             ship_requests: std::collections::BTreeMap::new(),
@@ -503,24 +497,6 @@ impl RuneShellState {
 
     pub(crate) fn active_draft_key(&self) -> Option<String> {
         self.with_workspace(|ws| ws.composer_draft_key())
-    }
-
-    /// Returns all image attachments for the active composer draft (combining
-    /// the draft-scoped `draft_media` store with any legacy `composer_images`).
-    pub(crate) fn active_composer_images(&self) -> Vec<ComposerImage> {
-        let mut images = self
-            .active_draft_key()
-            .as_deref()
-            .map(|key| {
-                self.draft_media
-                    .attachments_for(key)
-                    .iter()
-                    .map(|item| item.image.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        images.extend(self.composer_images.iter().cloned());
-        images
     }
 
     /// Number of image attachments on the active composer draft.

@@ -6,7 +6,6 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 use rune::Ime;
-use serde_json::json;
 
 use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
@@ -67,29 +66,10 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     runner.resize(1280.0, 800.0);
     runner.settle();
 
-    // Single submit through ui_dispatch::apply produces exactly 1 Say;
-    // re-applying with the same draft_version is rejected as stale.
-    let capture_submit = |state: &RuneShellState| {
-        let ui_state =
-            super::super::ui_state::capture(state, (1280.0, 800.0), false);
-        let submit =
-            ui_state.domain("composer_submit").expect("composer_submit");
-        (
-            submit["draft_key"].as_str().expect("draft_key").to_owned(),
-            submit["draft_version"]
-                .as_str()
-                .expect("draft_version")
-                .to_owned(),
-        )
-    };
-    let (draft_key, draft_version) = capture_submit(runner.state());
-    let send_payload = json!({
-        "kind": "composer_submit_send",
-        "draft_key": draft_key,
-        "draft_version": draft_version,
-    });
-    super::super::ui_dispatch::apply(runner.state_mut(), send_payload.clone());
-    super::super::ui_dispatch::apply(runner.state_mut(), send_payload);
+    // Dispatch through the mounted composer twice. The first click
+    // consumes the draft and the second must be a no-op.
+    runner.click("composer-submit").unwrap();
+    runner.click("composer-submit").unwrap();
     let say_events: Vec<_> = runner
         .state_mut()
         .take_workspace_events()
@@ -109,7 +89,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         "1 submit on Run must emit exactly 1 Say targeting run-b"
     );
 
-    // Switch to NewRun: Enter emits exactly 1 NewRun.
+    // Switch to NewRun: Submit emits exactly 1 NewRun.
     runner.state_mut().navigate_workspace(Route::NewRun);
     runner.invalidate();
     runner.settle();
@@ -117,15 +97,9 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .state_mut()
         .set_composer_text("Launch from shared composer");
     runner.state_mut().take_workspace_events();
-    let (draft_key, draft_version) = capture_submit(runner.state());
-    super::super::ui_dispatch::apply(
-        runner.state_mut(),
-        json!({
-            "kind": "composer_submit_send",
-            "draft_key": draft_key,
-            "draft_version": draft_version,
-        }),
-    );
+    runner.invalidate();
+    runner.settle();
+    runner.click("composer-submit").unwrap();
     let new_run_events: Vec<_> = runner
         .state_mut()
         .take_workspace_events()
@@ -141,6 +115,6 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     assert_eq!(
         new_run_events.len(),
         1,
-        "1 Enter on NewRun must emit exactly 1 NewRun"
+        "1 click on NewRun must emit exactly 1 NewRun"
     );
 }

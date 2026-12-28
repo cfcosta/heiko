@@ -92,7 +92,6 @@ pub(crate) enum PasteRejection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DraftMediaStore {
     by_draft: BTreeMap<String, Vec<DraftAttachment>>,
-    previewing: Option<(String, String)>,
     next_id: u64,
     pub(crate) supported: bool,
     editor_epoch: u64,
@@ -102,7 +101,6 @@ impl Default for DraftMediaStore {
     fn default() -> Self {
         Self {
             by_draft: BTreeMap::new(),
-            previewing: None,
             next_id: 1,
             supported: true,
             editor_epoch: 1,
@@ -138,15 +136,6 @@ impl DraftMediaStore {
             .get(draft_key)
             .map(Vec::as_slice)
             .unwrap_or(&[])
-    }
-
-    /// Returns the active preview `(draft_key, attachment_id)` if still valid.
-    pub(crate) fn previewing(&self) -> Option<(&str, &str)> {
-        let (draft_key, id) = self.previewing.as_ref()?;
-        self.attachments_for(draft_key)
-            .iter()
-            .any(|item| item.id == *id)
-            .then_some((draft_key.as_str(), id.as_str()))
     }
 
     /// Appends one sanitized attachment directly to `draft_key` and returns its
@@ -222,13 +211,6 @@ impl DraftMediaStore {
         if list.is_empty() {
             self.by_draft.remove(draft_key);
         }
-        if self
-            .previewing
-            .as_ref()
-            .is_some_and(|(key, att)| key == draft_key && att == id)
-        {
-            self.previewing = None;
-        }
         true
     }
 
@@ -247,34 +229,7 @@ impl DraftMediaStore {
     /// Clears all attachments for `draft_key`, returning `true` if any were
     /// removed.
     pub(crate) fn clear(&mut self, draft_key: &str) -> bool {
-        let removed = self
-            .by_draft
-            .remove(draft_key)
-            .is_some_and(|v| !v.is_empty());
-        self.clear_preview_for(draft_key);
-        removed
-    }
-
-    /// Toggles the native preview state for one attachment on `draft_key`.
-    pub(crate) fn toggle_preview(&mut self, draft_key: &str, id: &str) -> bool {
-        if !self.supported
-            || !self
-                .attachments_for(draft_key)
-                .iter()
-                .any(|item| item.id == id)
-        {
-            return false;
-        }
-        if self
-            .previewing
-            .as_ref()
-            .is_some_and(|(key, att)| key == draft_key && att == id)
-        {
-            self.previewing = None;
-        } else {
-            self.previewing = Some((draft_key.to_owned(), id.to_owned()));
-        }
-        true
+        self.by_draft.remove(draft_key).is_some()
     }
 
     /// Freezes the owning draft's current attachments for an in-flight
@@ -286,18 +241,7 @@ impl DraftMediaStore {
         _revision: impl Into<String>,
     ) -> Vec<ComposerImage> {
         let attachments = self.by_draft.remove(draft_key).unwrap_or_default();
-        self.clear_preview_for(draft_key);
         attachments.into_iter().map(|item| item.image).collect()
-    }
-
-    fn clear_preview_for(&mut self, draft_key: &str) {
-        if self
-            .previewing
-            .as_ref()
-            .is_some_and(|(key, _)| key == draft_key)
-        {
-            self.previewing = None;
-        }
     }
 
     fn allocate_id(&mut self) -> String {

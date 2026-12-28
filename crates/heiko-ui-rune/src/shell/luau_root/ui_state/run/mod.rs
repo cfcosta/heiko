@@ -1,11 +1,6 @@
-//! Direct-bridge `window.state` projections for the Run, Transcript,
-//! Inspector, and Composer screens (Wave B7).
-//!
-//! Self-contained relative to legacy `heiko-ui-client::<screen>` and
-//! `luau_root::<screen>` modules so Wave C can delete them cleanly.
+//! Run, transcript and inspector views.
 
 mod chrome;
-mod composer;
 pub(crate) mod media_store;
 pub(in crate::shell::luau_root) mod transcript;
 
@@ -14,47 +9,30 @@ use std::collections::BTreeSet;
 use heiko_agent::tool::RunId;
 use heiko_crdt::canonical;
 use heiko_ui_plugin::{
-    CommandsAt,
-    PluginValue,
     points::{self, AtRun},
     tree::Node,
-    wire::{Built, Layout, View as WireView, ViewKey},
 };
-use heiko_ui_state::{
-    models::ModelChoice,
-    plugins::registry,
-    view::{Item, RunView},
-    workspace::headless::HeadlessWorkspace,
-};
+use heiko_ui_state::view::{Item, RunView};
 use serde_json::{Map, Value};
 
-use super::super::{
-    canonical_digest as digest,
-    display_capped as capped,
-    phone_layout,
-};
-use crate::{ComposerImage, RuneShellState};
+use super::super::display_capped as capped;
+use crate::RuneShellState;
 
 pub(crate) const TRANSCRIPT_LIST_KEY: &str = "run-transcript";
-pub(crate) const COMPOSER_INPUT_KEY: &str = "composer-input";
 pub(crate) const DETAILS_SECTION: &str = "details";
 pub(crate) const MAX_INSPECTOR_PANELS: usize = 8;
 
-/// Populates all Run, Transcript, Inspector, and Composer keys on
-/// `window.state`.
 pub(super) fn insert(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
 ) {
-    let compact = phone_layout(state);
     let allows_inspector = !state.phone_preview
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
     chrome::insert(map, state);
     transcript::insert(map, state, allows_inspector, inspector_drawer_open);
-    composer::insert(map, state, compact);
 }
 
 pub(crate) fn logical_item_id(run_id: &RunId, item: &Item) -> String {
@@ -110,98 +88,6 @@ pub(crate) fn is_permitted_url(url: &str) -> bool {
         }
         _ => false,
     }
-}
-
-pub(crate) fn compute_draft_version(
-    draft_key: &str,
-    text: &str,
-    images: &[ComposerImage],
-    selected_issue: Option<&str>,
-    model_choice: &ModelChoice,
-) -> String {
-    digest((draft_key, text, images, selected_issue, model_choice))
-}
-
-pub(crate) fn ime_or_menu_owns_enter(state: &RuneShellState) -> bool {
-    state.composer.is_composing()
-        || state.composer_popover.is_open()
-        || !state.slash_suggestions().is_empty()
-}
-
-pub(crate) fn canonical_command_name(raw: &str) -> String {
-    if raw.starts_with('/') {
-        raw.to_owned()
-    } else {
-        format!("/{raw}")
-    }
-}
-
-pub(crate) fn plugin_allowed_in_catalog(
-    workspace: &HeadlessWorkspace,
-    plugin_name: &str,
-) -> bool {
-    if workspace.synced.catalog.plugins.is_empty() {
-        return true;
-    }
-    workspace
-        .synced
-        .catalog
-        .plugins
-        .iter()
-        .any(|info| info.name == plugin_name)
-}
-
-pub(crate) fn collect_plugin_commands(
-    state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
-    project: Option<&str>,
-    compact: bool,
-) -> Vec<(String, heiko_ui_plugin::registry::CommandInfo)> {
-    if state.remote_connection().is_some() {
-        let key = ViewKey {
-            view: WireView::Commands {
-                project: project.map(str::to_owned),
-            },
-            layout: Layout::of(compact, state.screen_width()),
-        };
-        return match workspace.views.get(&key) {
-            Some(Built::Commands { commands }) => commands.clone(),
-            _ => Vec::new(),
-        };
-    }
-
-    let mut out = Vec::new();
-    for plugin in registry().plugins() {
-        let plugin_name = plugin.name();
-        if !plugin_allowed_in_catalog(workspace, plugin_name) {
-            continue;
-        }
-        let no_data = PluginValue::default();
-        let data = workspace
-            .synced
-            .catalog
-            .plugin_data
-            .get(plugin_name)
-            .unwrap_or(&no_data);
-        let project_ctx = project.and_then(|id| {
-            workspace
-                .synced
-                .catalog
-                .projects
-                .iter()
-                .find(|entry| !entry.hidden && entry.id.0 == id)
-                .and_then(|entry| {
-                    entry.plugins.get(plugin_name).map(|value| (id, value))
-                })
-        });
-        for info in plugin.commands(CommandsAt {
-            data,
-            project: project_ctx,
-        }) {
-            out.push((plugin_name.to_owned(), info));
-        }
-    }
-    out
 }
 
 pub(crate) fn inspector_tab_ids(

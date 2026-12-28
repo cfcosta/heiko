@@ -56,7 +56,6 @@ impl UiCommand {
             || kind.starts_with("run_")
             || kind.starts_with("transcript_")
             || kind.starts_with("inspector_")
-            || kind.starts_with("composer_")
         {
             serde_json::from_value(value).ok().map(Self::Run)
         } else if kind.starts_with("agents_")
@@ -378,99 +377,28 @@ pub enum NavCommand {
     PluginDirectoryWrite,
 }
 
-/// Run, transcript, inspector, and composer commands.
+/// Run, transcript and inspector commands.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunCommand {
-    NewRunRetryLaunch {
-        request: String,
-    },
-    NewRunEditLaunch {
-        request: String,
-    },
-    NewRunDismissLaunch {
-        request: String,
-    },
-    NewRunOpenRecentRun {
-        run: String,
-    },
+    NewRunRetryLaunch { request: String },
+    NewRunEditLaunch { request: String },
+    NewRunDismissLaunch { request: String },
+    NewRunOpenRecentRun { run: String },
     RunHeaderOpenReview,
     RunHeaderCancel,
     RunHeaderDismissAlert,
-    RunSteerCancelRun {
-        run: String,
-    },
-    RunSteerRecover {
-        run: String,
-        steer_id: u64,
-    },
-    RunSteerDismiss {
-        run: String,
-        steer_id: u64,
-    },
+    RunSteerCancelRun { run: String },
+    RunSteerRecover { run: String, steer_id: u64 },
+    RunSteerDismiss { run: String, steer_id: u64 },
     RunSteerStartNewRun,
-    TranscriptSelect {
-        item: String,
-    },
+    TranscriptSelect { item: String },
     TranscriptJumpToLatest,
-    TranscriptOpenLink {
-        url: String,
-    },
-    TranscriptToggleTool {
-        call_id: String,
-    },
+    TranscriptOpenLink { url: String },
+    TranscriptToggleTool { call_id: String },
     InspectorToggle,
-    InspectorSelect {
-        section: String,
-    },
+    InspectorSelect { section: String },
     InspectorToggleEvents,
-    ComposerSubmitSend {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitSave {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitRetrySave {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitRestoreSavedDraft {
-        draft_key: String,
-    },
-    ComposerSubmitDismissSave {
-        draft_key: String,
-    },
-    ComposerContextToggleIssuePicker,
-    ComposerContextSelectIssue {
-        id: Option<String>,
-    },
-    ComposerContextApplyHint,
-    ComposerMediaRemove {
-        id: String,
-    },
-    ComposerMediaPreview {
-        id: String,
-    },
-    ComposerModelToggle {
-        menu: String,
-    },
-    ComposerModelSelectModel {
-        id: String,
-    },
-    ComposerModelSelectEffort {
-        effort: String,
-    },
-    ComposerModelSelectSpeed {
-        speed: String,
-    },
-    ComposerModelClose,
-    ComposerSlashToggle,
-    ComposerSlashDismiss,
-    ComposerSlashSelect {
-        name: String,
-    },
 }
 
 /// Agents overview, notices, panel, and scheduled wakes commands.
