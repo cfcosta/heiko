@@ -42,14 +42,7 @@ use super::{insert_opt, insert_view};
 use crate::{
     RuneShellState,
     format::format_tokens,
-    plugins::{
-        CatalogPlugin,
-        catalog_plugins,
-        contributions_by,
-        link_to_route,
-        luau_title_policy,
-        plugin_roles,
-    },
+    plugins::{contributions_by, link_to_route, plugin_roles},
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
@@ -61,14 +54,12 @@ use crate::{
 const ACTIVE_WORK_MAX_ROWS: usize = 64;
 const PLUGIN_CHATS_MAX_SCOPES: usize = 32;
 const PLUGIN_CHATS_MAX_CHATS: usize = 32;
-pub(in crate::shell::luau_root) const MANAGER: &str = "heiko-luau-plugins";
+pub(in crate::shell::luau_root) use heiko_ui_plugin::luau::catalog::MANAGER;
+
 pub(in crate::shell::luau_root) const MANAGER_PAGE: &str = "luau-plugins";
 const PACKAGE_ID_PARAM: &str = "package_id";
 const SIDEBAR_KEY: &str = "desktop-sidebar";
 const PHONE_DRAWER_KEY: &str = "phone-sidebar";
-
-pub(in crate::shell::luau_root) type PluginBuildMeta<'a> =
-    (Option<&'a str>, Option<bool>, Option<bool>);
 
 /// Populates Nav, Lists & Discovery domain keys into `window.state`.
 pub(super) fn populate(
@@ -877,38 +868,98 @@ fn capture_plugin_chats(
     })
 }
 
-pub(in crate::shell::luau_root) fn managed_plugin_builds(
-    managed: Option<&Value>,
-) -> BTreeMap<&str, PluginBuildMeta<'_>> {
-    managed
-        .and_then(|data| data.get("plugins")?.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            Some((
-                str_field(entry, "name")?,
-                (
-                    str_field(entry, "version"),
-                    entry.get("built_in").and_then(Value::as_bool),
-                    entry.get("overrides_built_in").and_then(Value::as_bool),
-                ),
-            ))
-        })
-        .collect()
+use heiko_ui_plugin::luau::catalog::{Entry, EntryState};
+use heiko_ui_state::catalog::Catalog;
+
+pub(in crate::shell::luau_root) struct DirectoryPackage<'a> {
+    name: &'a str,
+    summary: &'a str,
+    group: Option<Group>,
+    status: Option<&'a str>,
+    route: Option<Route>,
+    entry: Option<&'a Entry>,
 }
 
-pub(in crate::shell::luau_root) fn directory_package_revision(
+impl DirectoryPackage<'_> {
+    fn id(&self) -> String {
+        digest(("package", self.entry.is_some(), self.name))
+    }
+
+    fn enabled(&self) -> bool {
+        self.entry.is_none_or(Entry::enabled)
+    }
+
+    fn revision(&self, id: &str, catalog: &Catalog) -> String {
+        let route =
+            self.route.as_ref().map(heiko_ui_client::route::Route::from);
+        let build = self.entry.map(|entry| {
+            (
+                &entry.version,
+                entry.is_built_in(),
+                entry.overrides_built_in(),
+                catalog.luau().and_then(|o| o.commit.as_deref()),
+            )
+        });
+        digest((id, self.enabled(), self.status, route, build))
+    }
+}
+
+fn directory_packages(
+    catalog: &Catalog,
+) -> impl Iterator<Item = DirectoryPackage<'_>> {
+    let packages = catalog.packages();
+    let built_in = catalog
+        .plugins
+        .iter()
+        .filter(|plugin| packages.is_empty() || plugin.name != MANAGER)
+        .map(|plugin| DirectoryPackage {
+            name: &plugin.name,
+            summary: &plugin.description,
+            group: (plugin.group != Group::Yours).then_some(plugin.group),
+            status: plugin.note.as_ref().map(|note| note.text.as_str()),
+            entry: None,
+            route: registry()
+                .get(&plugin.name)
+                .and_then(|e| e.pages().first().map(|p| p.name))
+                .map(|page| Route::Plugin {
+                    plugin: plugin.name.clone(),
+                    page: page.to_owned(),
+                    params: Default::default(),
+                }),
+        });
+    built_in.chain(packages.iter().map(|entry| DirectoryPackage {
+        name: &entry.name,
+        summary: &entry.description,
+        group: None,
+        status: match entry.state {
+            EntryState::Failing { .. } => Some("tests failing"),
+            EntryState::Broken { .. } => Some("does not load"),
+            EntryState::Active { .. } | EntryState::Disabled { .. } => None,
+        },
+        entry: Some(entry),
+        route: Some(Route::Plugin {
+            plugin: MANAGER.to_owned(),
+            page: MANAGER_PAGE.to_owned(),
+            params: BTreeMap::from([(ENTRY.to_owned(), entry.name.clone())]),
+        }),
+    }))
+}
+
+pub(in crate::shell::luau_root) fn directory_target<T>(
+    workspace: &HeadlessWorkspace,
     id: &str,
-    plugin: &CatalogPlugin,
-    route: Option<&Route>,
-    builds: &BTreeMap<&str, PluginBuildMeta<'_>>,
-) -> String {
-    let address = route.map(heiko_ui_client::route::Route::from);
-    let build = plugin
-        .is_luau
-        .then(|| builds.get(plugin.name.as_str()))
-        .flatten();
-    digest((id, plugin.enabled, &plugin.status_note, &address, build))
+    revision: &str,
+    select: impl FnOnce(Option<Route>, Option<&Entry>) -> Option<T>,
+) -> Option<T> {
+    if !matches!(workspace.route(), Route::Plugins) {
+        return None;
+    }
+    let catalog = &workspace.synced.catalog;
+    let package = directory_packages(catalog).find(|p| p.id() == id)?;
+    if package.revision(id, catalog) != revision {
+        return None;
+    }
+    select(package.route, package.entry)
 }
 
 #[derive(Default)]
@@ -951,35 +1002,23 @@ fn capture_plugin_directory(
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let managed = catalog_plugin_data_raw(workspace, MANAGER);
-    let builds = managed_plugin_builds(managed);
-    let catalog_groups: BTreeMap<&str, Group> = catalog
-        .built_in()
-        .map(|p| (p.name.as_str(), p.group))
-        .collect();
-
     let mut rows = DirectoryRows::default();
     push_directory_role_rows(workspace, &mut rows);
     let (mut built_in_count, mut user_count) = (0usize, 0usize);
     let mut selected_assigned = false;
 
     let mut push_package =
-        |plugin: &CatalogPlugin,
+        |plugin: &DirectoryPackage,
          group_label: Option<&str>,
          rows: &mut DirectoryRows| {
-            let id = digest(("package", plugin.is_luau, &plugin.name));
+            let id = plugin.id();
             if rows.contains(&id) {
                 return;
             }
-            let route = directory_plugin_route(plugin);
-            let revision = directory_package_revision(
-                &id,
-                plugin,
-                route.as_ref(),
-                &builds,
-            );
+            let revision = plugin.revision(&id, catalog);
+
             let selected = !std::mem::replace(&mut selected_assigned, true);
-            if plugin.is_luau {
+            if plugin.entry.is_some() {
                 user_count += 1;
             } else {
                 built_in_count += 1;
@@ -987,15 +1026,12 @@ fn capture_plugin_directory(
             rows.push(
                 id,
                 PluginDirectoryItem::Package {
-                    name: display(&plugin.name, 128),
-                    description: display(&plugin.summary, 150),
-                    status: plugin
-                        .status_note
-                        .as_deref()
-                        .map(|n| display(n, 100)),
-                    enabled: plugin.enabled,
-                    can_open: route.is_some(),
-                    can_toggle: plugin.is_luau,
+                    name: display(plugin.name, 128),
+                    description: display(plugin.summary, 150),
+                    status: plugin.status.map(|n| display(n, 100)),
+                    enabled: plugin.enabled(),
+                    can_open: plugin.route.is_some(),
+                    can_toggle: plugin.entry.is_some(),
                     selected,
                     group: group_label.map(str::to_owned),
                     revision,
@@ -1003,50 +1039,28 @@ fn capture_plugin_directory(
             );
         };
 
-    let all_plugins = catalog_plugins(catalog);
-    let (luau_plugins, rust_plugins): (Vec<_>, Vec<_>) =
-        all_plugins.iter().partition(|p| p.is_luau);
-    let has_catalog_groups = rust_plugins
-        .iter()
-        .any(|p| catalog_groups.contains_key(p.name.as_str()));
-    let show_groups = !rust_plugins.is_empty() && !luau_plugins.is_empty();
-
-    let mut push_group =
-        |label: &str, heading: bool, members: &[&CatalogPlugin]| {
-            if members.is_empty() {
-                return;
-            }
-            if heading {
-                rows.heading(label);
-            }
-            for plugin in members {
-                push_package(plugin, Some(label), &mut rows);
-            }
-        };
-
-    if has_catalog_groups {
-        for group in Group::ALL.into_iter().filter(|g| *g != Group::Yours) {
-            let members: Vec<_> = rust_plugins
-                .iter()
-                .copied()
-                .filter(|p| catalog_groups.get(p.name.as_str()) == Some(&group))
-                .collect();
-            push_group(group.label(), true, &members);
-        }
-        let ungrouped: Vec<_> = rust_plugins
+    let packages: Vec<_> = directory_packages(catalog).collect();
+    let show_groups = packages.iter().any(|p| p.group.is_some())
+        || packages.iter().any(|p| p.entry.is_some())
+            && packages.iter().any(|p| p.entry.is_none());
+    let mut push_group = |label: &str, group: Option<Group>, managed: bool| {
+        let mut members = packages
             .iter()
-            .copied()
-            .filter(|p| !catalog_groups.contains_key(p.name.as_str()))
-            .collect();
-        push_group("Built-in", true, &ungrouped);
-    } else {
-        push_group("Built-in", show_groups, &rust_plugins);
+            .filter(|p| p.group == group && p.entry.is_some() == managed)
+            .peekable();
+        if show_groups && members.peek().is_some() {
+            rows.heading(label);
+        }
+        for plugin in members {
+            push_package(plugin, Some(label), &mut rows);
+        }
+    };
+    for group in Group::ALL.into_iter().filter(|g| *g != Group::Yours) {
+        push_group(group.label(), Some(group), false);
     }
-    push_group(
-        "Luau plugins",
-        show_groups || has_catalog_groups,
-        &luau_plugins,
-    );
+    push_group("Built-in", None, false);
+    push_group("Luau plugins", None, true);
+
     if built_in_count + user_count == 0 {
         rows.push(
             "no-plugins".into(),
@@ -1056,8 +1070,8 @@ fn capture_plugin_directory(
         );
     }
 
-    let can_write =
-        managed.is_some() || catalog.plugins.iter().any(|p| p.name == MANAGER);
+    let can_write = catalog.luau().is_some()
+        || catalog.plugins.iter().any(|p| p.name == MANAGER);
 
     Some(PluginDirectoryState {
         revision: digest(&rows.ids),
@@ -1071,33 +1085,16 @@ fn capture_plugin_directory(
     })
 }
 
-pub(in crate::shell::luau_root) fn directory_plugin_route(
-    plugin: &CatalogPlugin,
-) -> Option<Route> {
-    if plugin.is_luau {
-        Some(Route::Plugin {
-            plugin: MANAGER.to_owned(),
-            page: MANAGER_PAGE.to_owned(),
-            params: BTreeMap::from([(ENTRY.to_owned(), plugin.name.clone())]),
-        })
-    } else {
-        registry()
-            .get(&plugin.name)
-            .and_then(|e| e.pages().first().map(|p| p.name))
-            .map(|page| Route::Plugin {
-                plugin: plugin.name.clone(),
-                page: page.to_owned(),
-                params: Default::default(),
-            })
-    }
-}
-
 fn push_directory_role_rows(
     workspace: &HeadlessWorkspace,
     rows: &mut DirectoryRows,
 ) {
     let roles = plugin_roles(workspace);
-    let title_policy = luau_title_policy(workspace)
+    let title_policy = workspace
+        .synced
+        .catalog
+        .luau()
+        .and_then(|o| o.title_policy.as_ref())
         .filter(|p| !p.candidates.is_empty() || p.preferred.is_some());
     if !roles.is_empty() || title_policy.is_some() {
         rows.heading("Roles");
@@ -1131,11 +1128,14 @@ fn push_directory_role_rows(
                 },
             );
         }
-        for package in policy.candidates {
-            let preferred = policy.effective.as_ref() == Some(&package);
+        for package in &policy.candidates {
+            let preferred = policy.effective.as_ref() == Some(package);
             rows.push(
                 digest(("title-policy", &package)),
-                PluginDirectoryItem::TitleChoice { package, preferred },
+                PluginDirectoryItem::TitleChoice {
+                    package: package.clone(),
+                    preferred,
+                },
             );
         }
         if policy.preferred.is_some() {

@@ -8,6 +8,9 @@ use serde_json::Value;
 
 use crate::Seam;
 
+/// The host plugin's name, shared by the registry and both clients.
+pub const MANAGER: &str = "heiko-luau-plugins";
+
 /// What a plugin may reach. The host refuses anything else.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Uses {
@@ -521,7 +524,7 @@ pub struct Nav {
 
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
 /// clones' directory, the host repositories clone from, the secret that
-/// signs in, and which of [`FORGE_HOOKS`] it has.
+/// signs in, and which of `FORGE_HOOKS` it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeFill {
     pub name: String,
@@ -762,6 +765,11 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// A package can be enabled while its current build is failing.
+    pub fn enabled(&self) -> bool {
+        !matches!(self.state, EntryState::Disabled { .. })
+    }
+
     /// Summary standing for wire encoding and test assertions.
     pub fn standing(&self) -> Standing {
         match &self.state {

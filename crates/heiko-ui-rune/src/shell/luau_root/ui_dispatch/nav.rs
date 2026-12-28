@@ -20,12 +20,9 @@ use crate::{
     RuneShellState,
     ShellAction,
     plugins::{
-        catalog_plugins,
-        choose_luau_title_policy,
         choose_plugin_role,
         contributions_by,
         link_to_route,
-        luau_title_policy,
         plugin_roles,
     },
     shell::luau_root::{
@@ -37,9 +34,7 @@ use crate::{
             MANAGER,
             MANAGER_PAGE,
             address_id,
-            directory_package_revision,
-            directory_plugin_route,
-            managed_plugin_builds,
+            directory_target,
             resolve_plugin_chats,
         },
     },
@@ -176,15 +171,10 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 state.navigate_workspace(Route::Run(RunId(run_id.into())));
             }
         }
-        NavDispatch::PluginDirectoryOpen { package } => {
-            let route = state.with_workspace(|ws| {
-                let plugins = catalog_plugins(&ws.synced.catalog);
-                let plugin = plugins.iter().find(|p| {
-                    digest(("package", p.is_luau, &p.name)) == package
-                })?;
-                directory_plugin_route(plugin)
-            });
-            if let Some(route) = route {
+        NavDispatch::PluginDirectoryOpen { package, revision } => {
+            if let Some(route) = state.with_workspace(|ws| {
+                directory_target(ws, &package, &revision, |route, _| route)
+            }) {
                 state.navigate_workspace(route);
             }
         }
@@ -193,35 +183,23 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
             enabled,
             revision,
         } => {
-            let toggle_name = state.with_workspace(|ws| {
-                if !matches!(ws.route(), Route::Plugins) {
-                    return None;
-                }
-                let builds =
-                    managed_plugin_builds(catalog_plugin_data_raw(ws, MANAGER));
-                let plugins = catalog_plugins(&ws.synced.catalog);
-                let plugin = plugins.iter().find(|p| {
-                    digest(("package", p.is_luau, &p.name)) == package
-                })?;
-                if !plugin.is_luau || plugin.enabled == enabled {
-                    return None;
-                }
-                let route = directory_plugin_route(plugin);
-                let live_rev = directory_package_revision(
-                    &package,
-                    plugin,
-                    route.as_ref(),
-                    &builds,
-                );
-                if revision.as_deref().is_some_and(|rev| rev != live_rev) {
-                    return None;
-                }
-                Some(plugin.name.clone())
+            let name = state.with_workspace(|ws| {
+                directory_target(ws, &package, &revision, |_, entry| {
+                    let entry = entry?;
+                    (entry.enabled() != enabled).then(|| entry.name.clone())
+                })
             });
-            if let Some(name) = toggle_name {
-                state.apply(ShellAction::TogglePlugin(name));
+            if let Some(name) = name {
+                super::super::plugin_helpers::emit_plugin_act(
+                    state,
+                    MANAGER,
+                    serde_json::json!({
+                        "act": "set_enabled", "plugin": name, "enabled": enabled,
+                    }),
+                );
             }
         }
+
         NavDispatch::PluginDirectoryChooseRole { slot, candidate } => {
             let valid = state.with_workspace(|ws| {
                 matches!(ws.route(), Route::Plugins)
@@ -508,9 +486,12 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
         if !matches!(ws.route(), Route::Plugins) {
             return None;
         }
-        let policy = luau_title_policy(ws)?;
+        let policy = ws.synced.catalog.luau()?.title_policy.as_ref()?;
         let choice = match package {
-            Some(pkg) if policy.candidates.iter().any(|c| c == pkg) => {
+            Some(pkg)
+                if policy.preferred.as_deref() != Some(pkg)
+                    && policy.candidates.iter().any(|c| c == pkg) =>
+            {
                 TitlePolicyChoice::Select {
                     package: pkg.to_owned(),
                 }
@@ -518,7 +499,15 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
             None if policy.preferred.is_some() => TitlePolicyChoice::Reset,
             _ => return None,
         };
-        choose_luau_title_policy(ws, &choice)
+        Some(choice)
     });
-    state.pending_workspace_events.extend(effect);
+    if let Some(choice) = effect {
+        super::super::plugin_helpers::emit_plugin_act(
+            state,
+            MANAGER,
+            serde_json::json!({
+                "act": "set_title_policy", "choice": choice,
+            }),
+        );
+    }
 }

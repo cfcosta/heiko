@@ -191,7 +191,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	end)
 end
 
-t.screen("plugins screen toggles a plugin without navigating away and opens plugin page on left click", function(app)
+t.screen("requesting a package change keeps the confirmed build visible and its page accessible", function(app)
 	app:desktop()
 	app:open("plugins")
 	app:assert_route("Plugins")
@@ -199,16 +199,16 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 	t.equal(ui.find_button(app, "Disable heiko-agents-file") ~= nil, true, "plugin starts enabled")
 	app:assert_layout_clean()
 
-	-- Clicking the toggle pill flips state without leaving Plugins.
+	app:take_events()
 	ui.click_button(app, "Disable heiko-agents-file")
 	app:assert_route("Plugins")
-	t.equal(ui.find_button(app, "Enable heiko-agents-file") ~= nil, true, "clicking toggle flips plugin to off")
+	local events = app:take_events()
+	t.equal(#events, 1)
+	t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
+	t.equal(events[1].PluginAct.action, { act = "set_enabled", plugin = "heiko-agents-file", enabled = false })
+	t.equal(ui.find_button(app, "Disable heiko-agents-file") ~= nil, true, "the host has not confirmed the change")
 	app:assert_layout_clean()
 
-	-- Clicking again restores enabled state without leaving Plugins.
-	ui.click_button(app, "Enable heiko-agents-file")
-	app:assert_route("Plugins")
-	t.equal(ui.find_button(app, "Disable heiko-agents-file") ~= nil, true, "clicking toggle again flips plugin back to on")
 
 	-- Verify zero horizontal overflow on narrow (720px) and phone (390px) widths.
 	app:resize(720, 900)

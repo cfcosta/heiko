@@ -63,10 +63,17 @@ t.screen("client_plugins_directory separates open, enablement and Write a plugin
 		t.equal(#events, 1)
 		t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
 		t.equal(events[1].PluginAct.action, {act = "set_enabled", plugin = "alpha", enabled = false})
-		button(app, "Enable alpha")
+		-- Wait for the host to confirm the package was disabled.
+		button(app, "Disable alpha")
 
 		publish(app, {entry("disabled-override", "disabled"), entry("broken-layout", "broken"), entry("alpha", "disabled")})
 		button(app, "Enable disabled-override")
+		app:take_events()
+		app:click(button(app, "Enable alpha"))
+		local restore = app:take_events()
+		t.equal(#restore, 1)
+		t.equal(restore[1].PluginAct.action, {act = "set_enabled", plugin = "alpha", enabled = true})
+		-- The host might reject the save or the candidate could fail its tests.
 		button(app, "Enable alpha")
 		if width < 900 then
 			app:assert_text("does not load")

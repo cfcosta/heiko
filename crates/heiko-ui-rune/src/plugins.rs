@@ -707,187 +707,16 @@ pub fn link_to_route(
     }
 }
 
-/// On-demand plugin directory view derived directly from `Catalog`.
-pub(crate) struct CatalogPlugin {
-    pub(crate) name: String,
-    pub(crate) summary: String,
-    pub(crate) enabled: bool,
-    pub(crate) is_luau: bool,
-    pub(crate) status_note: Option<String>,
-}
-
-/// Derives the plugin directory entries directly from `catalog` without caching.
-pub(crate) fn catalog_plugins(
-    catalog: &heiko_ui_state::catalog::Catalog,
-) -> Vec<CatalogPlugin> {
-    let luau_entries = luau_plugin_entries(catalog);
-    let has_luau = !luau_entries.is_empty();
-    let mut plugins: Vec<CatalogPlugin> = catalog
-        .plugins
-        .iter()
-        .filter(|plugin| !(has_luau && plugin.name == "heiko-luau-plugins"))
-        .map(|plugin| CatalogPlugin {
-            name: plugin.name.clone(),
-            summary: plugin.description.clone(),
-            enabled: true,
-            is_luau: false,
-            status_note: plugin.note.as_ref().map(|n| n.text.clone()),
-        })
-        .collect();
-    plugins.extend(luau_entries);
-    plugins
-}
-
-/// Returns whether a Luau plugin is currently enabled in `catalog`, or `None` if absent.
-pub(crate) fn luau_plugin_enabled(
-    catalog: &heiko_ui_state::catalog::Catalog,
-    name: &str,
-) -> Option<bool> {
-    luau_plugin_entries(catalog)
-        .into_iter()
-        .find(|entry| entry.name == name)
-        .map(|entry| entry.enabled)
-}
-
-/// Optimistically updates a Luau plugin's enabled state in `catalog` until the
-/// next authoritative `Catalog` arrives from the host.
-pub(crate) fn set_luau_plugin_enabled_optimistic(
-    catalog: &mut heiko_ui_state::catalog::Catalog,
-    name: &str,
-    enabled: bool,
-) {
-    if let Some(overview) = catalog.plugin_data.get("heiko-luau-plugins") {
-        let mut json = overview.json().clone();
-        if let Some(entries) =
-            json.get_mut("plugins").and_then(Value::as_array_mut)
-        {
-            for entry in entries {
-                if entry.get("name").and_then(Value::as_str) == Some(name) {
-                    let state = if enabled { "active" } else { "disabled" };
-                    if let Some(standing) =
-                        entry.get_mut("standing").and_then(Value::as_object_mut)
-                    {
-                        standing.insert(
-                            "state".into(),
-                            Value::String(state.into()),
-                        );
-                    } else if let Some(obj) = entry.as_object_mut() {
-                        obj.insert(
-                            "standing".into(),
-                            serde_json::json!({ "state": state }),
-                        );
-                    }
-                }
-            }
-            catalog.plugin_data.insert(
-                "heiko-luau-plugins".into(),
-                heiko_ui_plugin::PluginValue::from_json(json),
-            );
-        }
-    }
-    if let Some(host) = catalog
-        .plugins
-        .iter_mut()
-        .find(|p| p.name == "heiko-luau-plugins")
-        && let Some(entry) = host.entries.iter_mut().find(|e| e.name == name)
-    {
-        if enabled {
-            if entry.note.as_ref().is_some_and(|n| n.text == "disabled") {
-                entry.note = None;
-            }
-        } else {
-            entry.note = Some(heiko_ui_plugin::Note {
-                text: "disabled".into(),
-                tone: Default::default(),
-            });
-        }
-    }
-}
-
-/// Returns `true` when `name` is explicitly disabled in `catalog`.
 pub(crate) fn is_plugin_disabled(
     catalog: &heiko_ui_state::catalog::Catalog,
     name: &str,
 ) -> bool {
-    luau_plugin_enabled(catalog, name) == Some(false)
-}
-
-fn luau_plugin_entries(
-    catalog: &heiko_ui_state::catalog::Catalog,
-) -> Vec<CatalogPlugin> {
-    if let Some(overview) = catalog.plugin_data.get("heiko-luau-plugins")
-        && let Some(entries) =
-            overview.json().get("plugins").and_then(|v| v.as_array())
-        && !entries.is_empty()
-    {
-        let mut out = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let Some(name) = entry
-                .get("name")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let description = entry
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_owned();
-            let standing = entry
-                .get("standing")
-                .and_then(|s| s.get("state"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("active");
-            let enabled = standing != "disabled";
-            let status_note = match standing {
-                "waiting" => Some("waiting for you".to_owned()),
-                "failing" => Some("tests failing".to_owned()),
-                "broken" => Some("does not load".to_owned()),
-                _ => None,
-            };
-            out.push(CatalogPlugin {
-                name: name.to_owned(),
-                summary: description,
-                enabled,
-                is_luau: true,
-                status_note,
-            });
-        }
-        return out;
-    }
-
     catalog
-        .plugins
+        .packages()
         .iter()
-        .find(|p| p.name == "heiko-luau-plugins")
-        .map(|host| {
-            host.entries
-                .iter()
-                .map(|entry| {
-                    let is_disabled = entry
-                        .note
-                        .as_ref()
-                        .is_some_and(|n| n.text == "disabled");
-                    let status_note = entry
-                        .note
-                        .as_ref()
-                        .filter(|n| n.text != "disabled")
-                        .map(|n| n.text.clone());
-                    CatalogPlugin {
-                        name: entry.name.clone(),
-                        summary: entry.description.clone(),
-                        enabled: !is_disabled,
-                        is_luau: true,
-                        status_note,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+        .any(|entry| entry.name == name && !entry.enabled())
 }
 
-/// The choices a plugin directory can show for a contested host slot.
 pub(crate) struct PluginRole {
     pub(crate) slot: String,
     pub(crate) candidates: Vec<String>,
@@ -955,35 +784,6 @@ pub(crate) fn choose_plugin_role(
         Some(value),
         now,
     ))
-}
-
-pub(crate) fn luau_title_policy(
-    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-) -> Option<heiko_ui_plugin::title::TitlePolicy> {
-    let overview = ws.synced.catalog.plugin_data.get("heiko-luau-plugins")?;
-    serde_json::from_value(overview.json().get("title_policy")?.clone()).ok()
-}
-
-pub(crate) fn choose_luau_title_policy(
-    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-    choice: &heiko_ui_plugin::title::TitlePolicyChoice,
-) -> Option<WorkspaceEvent> {
-    let policy = luau_title_policy(ws)?;
-    let changed = match choice {
-        heiko_ui_plugin::title::TitlePolicyChoice::Select { package } => {
-            policy.candidates.contains(package)
-                && policy.preferred.as_ref() != Some(package)
-        }
-        heiko_ui_plugin::title::TitlePolicyChoice::Reset => {
-            policy.preferred.is_some()
-        }
-    };
-    changed.then(|| WorkspaceEvent::PluginAct {
-        plugin: "heiko-luau-plugins".to_owned(),
-        action: json!({ "act": "set_title_policy", "choice": choice }),
-        setup_scope: None,
-        request: None,
-    })
 }
 
 #[cfg(test)]

@@ -51,12 +51,14 @@ fn management_catalog(digest: &str) -> Catalog {
             "plugins": [
                 {
                     "name": "failing-plugin",
-                    "version": digest,
+                    "version": digest, "description": "",
+                    "tests": [], "keeps_earlier": false,
                     "standing": { "state": "failing" }
                 },
                 {
                     "name": "alpha",
-                    "version": digest,
+                    "version": digest, "description": "",
+                    "tests": [], "keeps_earlier": false,
                     "standing": { "state": "active" }
                 }
             ]

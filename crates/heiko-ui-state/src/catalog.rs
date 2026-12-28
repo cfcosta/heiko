@@ -75,6 +75,16 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn luau(&self) -> Option<&heiko_ui_plugin::luau::catalog::Overview> {
+        self.plugin_data
+            .get(heiko_ui_plugin::luau::catalog::MANAGER)
+            .map(PluginValue::get)
+    }
+
+    pub fn packages(&self) -> &[heiko_ui_plugin::luau::catalog::Entry] {
+        self.luau().map_or(&[], |data| data.plugins.as_slice())
+    }
+
     /// What labels call the forge: its name, or `the forge` when no
     /// plugin fills its slot.
     pub fn forge_name(&self) -> &str {

@@ -1250,54 +1250,6 @@ impl RuneShellState {
                 });
                 self.composer_popover.close();
             }
-            ShellAction::TogglePlugin(plugin_name) => {
-                let Some(currently_enabled) = self.with_workspace(|ws| {
-                    crate::plugins::luau_plugin_enabled(
-                        &ws.synced.catalog,
-                        &plugin_name,
-                    )
-                }) else {
-                    return;
-                };
-                let enabled = !currently_enabled;
-                let name = plugin_name;
-                self.update_workspace(|ws| {
-                    crate::plugins::set_luau_plugin_enabled_optimistic(
-                        &mut ws.synced.catalog,
-                        &name,
-                        enabled,
-                    );
-                    ((), Vec::new())
-                });
-                if heiko_ui_state::plugins::registry()
-                    .get("heiko-luau-plugins")
-                    .is_some()
-                {
-                    crate::plugins::dispatch_plugin_action(
-                        self,
-                        "heiko-luau-plugins",
-                        "set-enabled",
-                        &serde_json::json!({
-                            "plugin": name,
-                            "enabled": enabled,
-                        }),
-                        &heiko_ui_state::plugins::Origin::default(),
-                    );
-                } else {
-                    self.pending_workspace_events.push(
-                        WorkspaceEvent::PluginAct {
-                            plugin: "heiko-luau-plugins".to_owned(),
-                            action: serde_json::json!({
-                                "act": "set_enabled",
-                                "plugin": name,
-                                "enabled": enabled,
-                            }),
-                            setup_scope: None,
-                            request: None,
-                        },
-                    );
-                }
-            }
             ShellAction::ToggleInspectorEvents => {
                 self.inspector_events_open = !self.inspector_events_open;
             }

@@ -307,13 +307,14 @@ pub enum NavCommand {
     },
     PluginDirectoryOpen {
         package: String,
+        revision: String,
     },
     PluginDirectorySetEnabled {
         package: String,
+        revision: String,
         enabled: bool,
-        #[serde(default)]
-        revision: Option<String>,
     },
+
     PluginDirectoryChooseRole {
         slot: String,
         candidate: String,

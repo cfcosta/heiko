@@ -60,45 +60,38 @@ pub(super) fn capture(
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
     let (route, owner, owners) = state.with_workspace(|ws| {
-        let catalog_plugins =
-            crate::plugins::catalog_plugins(&ws.synced.catalog);
-        if !catalog_plugins.is_empty() {
-            let mut enabled_plugins: Vec<String> = Vec::new();
-            let mut seen: BTreeSet<String> = BTreeSet::new();
-            let mut disabled: BTreeSet<&str> = BTreeSet::new();
-            for plugin in &catalog_plugins {
-                if plugin.enabled {
-                    if seen.insert(plugin.name.clone()) {
-                        enabled_plugins.push(plugin.name.clone());
-                    }
-                } else {
-                    disabled.insert(plugin.name.as_str());
-                }
-            }
-            for name in ws.synced.catalog.plugin_data.keys() {
-                if !disabled.contains(name.as_str())
-                    && seen.insert(name.clone())
-                {
-                    enabled_plugins.push(name.clone());
-                }
-            }
-            for (_, owner) in ws.synced.catalog.owners() {
-                for name in owner.plugins.keys() {
-                    if !disabled.contains(name.as_str())
-                        && seen.insert(name.clone())
-                    {
-                        enabled_plugins.push(name.clone());
-                    }
-                }
-            }
-            if !ws.synced.ui_state.of("heiko-tools").is_empty()
-                && !disabled.contains("heiko-tools")
-                && seen.insert("heiko-tools".to_owned())
-            {
-                enabled_plugins.push("heiko-tools".to_owned());
-            }
-            enabled_plugins_opt = Some(enabled_plugins);
+        let catalog = &ws.synced.catalog;
+        if !catalog.plugins.is_empty() || !catalog.packages().is_empty() {
+            let mut seen = BTreeSet::new();
+            let disabled: BTreeSet<&str> = catalog
+                .packages()
+                .iter()
+                .filter(|p| !p.enabled())
+                .map(|p| p.name.as_str())
+                .collect();
+            let names = catalog
+                .plugins
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(catalog.packages().iter().map(|p| p.name.as_str()))
+                .chain(catalog.plugin_data.keys().map(String::as_str))
+                .chain(catalog.owners().flat_map(|(_, owner)| {
+                    owner.plugins.keys().map(String::as_str)
+                }))
+                .chain(
+                    (!ws.synced.ui_state.of("heiko-tools").is_empty())
+                        .then_some("heiko-tools"),
+                );
+            enabled_plugins_opt = Some(
+                names
+                    .filter(|&name| {
+                        !disabled.contains(name) && seen.insert(name)
+                    })
+                    .map(str::to_owned)
+                    .collect(),
+            );
         }
+
         let route = heiko_ui_client::route::Route::from(ws.route());
         let owner = OwnerSummary {
             id: ws.project,
@@ -218,11 +211,15 @@ mod tests {
                     {
                         "name": "heiko-issues",
                         "description": "Issues",
-                        "standing": { "state": "disabled" }
+                        "tests": [], "keeps_earlier": false,
+                    "standing": { "state": "disabled" }
                     }
                 ]
             })),
         );
+        catalog
+            .plugin_data
+            .insert("heiko-issues".into(), PluginValue::from_json(json!({})));
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
         let captured = capture(&state, (1280.0, 800.0), false).snapshot;
         assert_eq!(

@@ -86,12 +86,10 @@ use std::collections::BTreeMap;
 pub use half::{LuauPackageRuntime, LuauPluginsHost};
 #[cfg(test)]
 use heiko_ui_plugin::Seam;
+pub use heiko_ui_plugin::luau::catalog::MANAGER as NAME;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use ui::LuauPluginsUi;
-
-/// The host plugin's name, for both its halves.
-pub const NAME: &str = "heiko-luau-plugins";
 
 /// The name the host lists the plugins repository by.
 pub const REPO: &str = "heiko-plugins";
