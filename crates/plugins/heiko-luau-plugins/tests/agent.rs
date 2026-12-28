@@ -1171,7 +1171,9 @@ fn a_stopped_run_still_ends_for_its_plugins() {
         run.cancel();
         let _ = run.outcome().await;
     });
-    let kv = block_on_io(stores.of("on-end", "personal")).unwrap();
+    let kv =
+        block_on_io(stores.of("on-end", heiko_ui_plugin::OwnerId::Personal))
+            .unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
     assert_eq!(kept.get("ended"), Some(&json!("Cancelled")), "{kept:?}");
 }

@@ -86,7 +86,12 @@ fn registry(home: &std::path::Path) -> Registry {
 }
 
 fn claim(registry: &Registry, issue: &str) -> Option<Value> {
-    let kv = block_on_io(registry.stores().of("greet", "personal")).unwrap();
+    let kv = block_on_io(
+        registry
+            .stores()
+            .of("greet", heiko_ui_plugin::OwnerId::Personal),
+    )
+    .unwrap();
     block_on_io(kv.everything())
         .unwrap()
         .remove(&format!("claim/{issue}"))

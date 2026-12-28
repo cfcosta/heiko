@@ -889,7 +889,7 @@ pub struct Context {
     /// has one and the plugin uses it (`uses.store`).
     #[serde(skip)]
     pub store: Option<StoreRef>,
-    /// The plugin's store of the whole app (`store::APP`), when the plugin
+    /// The plugin's store of the whole app (`store::Scope::App`), when the plugin
     /// uses one (`uses.store`).
     #[serde(skip)]
     pub app_store: Option<StoreRef>,
@@ -897,7 +897,7 @@ pub struct Context {
     /// when it has one and the plugin uses it (`uses.search`).
     #[serde(skip)]
     pub search: Option<SearchRef>,
-    /// The plugin's app-wide full-text search index (`store::APP`), when the
+    /// The plugin's app-wide full-text search index (`store::Scope::App`), when the
     /// plugin uses one (`uses.search`).
     #[serde(skip)]
     pub app_search: Option<SearchRef>,
@@ -1952,11 +1952,22 @@ struct JobReaches {
     known_stores: Vec<(Arc<crate::store::Kv>, SessionRef)>,
     sessions: std::sync::Mutex<
         std::collections::BTreeMap<
-            String,
+            heiko_ui_plugin::OwnerId,
             Arc<tokio::sync::OnceCell<SessionRef>>,
         >,
     >,
     touched_searches: std::sync::Mutex<Vec<Arc<crate::search::SearchIndex>>>,
+}
+
+fn requested_owner(
+    name: &str,
+    args: &Value,
+) -> Result<heiko_ui_plugin::OwnerId, String> {
+    args["project"]
+        .as_str()
+        .ok_or_else(|| format!("`{name}` needs its `project`"))?
+        .parse()
+        .map_err(|error| format!("`{name}`: {error}"))
 }
 
 impl JobReaches {
@@ -1967,7 +1978,7 @@ impl JobReaches {
     ) -> Result<Value, String> {
         match op {
             CommandOp::ProjectStores => {
-                Ok(json!(self.stores.projects_of(&self.plugin).await))
+                Ok(json!(self.stores.owners_of(&self.plugin).await))
             }
             CommandOp::ChatWake => {
                 let conversations = self
@@ -1994,12 +2005,7 @@ impl JobReaches {
                 }))
             }
             CommandOp::Search(SearchScope::Project, search_op) => {
-                let project = call.args["project"]
-                    .as_str()
-                    .ok_or_else(|| {
-                        format!("`{}` needs its `project`", call.name)
-                    })?
-                    .to_owned();
+                let project = requested_owner(&call.name, &call.args)?;
                 if !self.search_allowed {
                     return Err(format!(
                         "this plugin does not use `{}`: add it to `uses.search`",
@@ -2010,7 +2016,7 @@ impl JobReaches {
                     .searches
                     .as_ref()
                     .ok_or("this host keeps no search indexes")?;
-                let index = searches.of(&self.plugin, &project)?;
+                let index = searches.of(&self.plugin, &project.to_string())?;
                 let out = crate::search::dispatch_op(
                     &index,
                     search_op.as_str(),
@@ -2024,17 +2030,12 @@ impl JobReaches {
                 Ok(out)
             }
             CommandOp::Store(StoreScope::Project, store_op_kind) => {
-                let project = call.args["project"]
-                    .as_str()
-                    .ok_or_else(|| {
-                        format!("`{}` needs its `project`", call.name)
-                    })?
-                    .to_owned();
+                let project = requested_owner(&call.name, &call.args)?;
                 let cell = {
                     let mut sessions =
                         self.sessions.lock().expect("not poisoned");
                     sessions
-                        .entry(project.clone())
+                        .entry(project)
                         .or_insert_with(|| {
                             Arc::new(tokio::sync::OnceCell::new())
                         })
@@ -2042,7 +2043,7 @@ impl JobReaches {
                 };
                 let session = cell
                     .get_or_try_init(|| async {
-                        let kv = self.stores.of(&self.plugin, &project).await?;
+                        let kv = self.stores.of(&self.plugin, project).await?;
                         let session = match self
                             .known_stores
                             .iter()
@@ -2156,9 +2157,8 @@ impl Executor {
                 Some(StoreScope::Own) => acquire_store = true,
                 Some(StoreScope::App) => acquire_app_store = true,
                 Some(StoreScope::Project) => {
-                    if let Some(project) = command.args["project"].as_str() {
-                        project_names.insert(project.to_owned());
-                    }
+                    project_names
+                        .insert(requested_owner(&command.op, &command.args)?);
                 }
                 None => {}
             }
@@ -2176,7 +2176,10 @@ impl Executor {
                 None => match &self.job {
                     Some(job) => Some(
                         job.stores
-                            .of(&self.declaration.name, crate::store::APP)
+                            .of(
+                                &self.declaration.name,
+                                crate::store::Scope::App,
+                            )
                             .await?,
                     ),
                     None => None,
@@ -2186,13 +2189,15 @@ impl Executor {
             None
         };
 
-        let mut project_kvs: Vec<(String, Arc<crate::store::Kv>)> = Vec::new();
+        let mut project_kvs: Vec<(
+            heiko_ui_plugin::OwnerId,
+            Arc<crate::store::Kv>,
+        )> = Vec::new();
         if self.declaration.uses.chats
             && let Some(job) = &self.job
         {
             for project in project_names {
-                let kv =
-                    job.stores.of(&self.declaration.name, &project).await?;
+                let kv = job.stores.of(&self.declaration.name, project).await?;
                 project_kvs.push((project, kv));
             }
         }
@@ -2244,7 +2249,7 @@ impl Executor {
                         .expect("just locked")
                         .clone();
                     pre_sessions.insert(
-                        project.clone(),
+                        *project,
                         Arc::new(tokio::sync::OnceCell::from(s)),
                     );
                 }
@@ -2277,12 +2282,9 @@ impl Executor {
                 Some(s) => Some(s.clone()),
                 None => {
                     match self.job.as_ref().and_then(|j| j.searches.as_ref()) {
-                        Some(searches) => {
-                            Some(SearchRef(searches.of(
-                                &self.declaration.name,
-                                crate::store::APP,
-                            )?))
-                        }
+                        Some(searches) => Some(SearchRef(
+                            searches.of(&self.declaration.name, ".app")?,
+                        )),
                         None => None,
                     }
                 }
@@ -2451,6 +2453,7 @@ mod tests {
     use std::time::Duration;
 
     use hegel::generators as gs;
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
 
     use super::*;
 
@@ -2493,19 +2496,18 @@ mod tests {
     #[tokio::test]
     async fn concurrent_ab_ba_and_same_store_batches_never_deadlock() {
         let stores = Arc::new(crate::store::Stores::memory());
-        let app_kv = stores.of("p", crate::store::APP).await.unwrap();
-        let a_kv = stores.of("p", "project-a").await.unwrap();
-        let b_kv = stores.of("p", "project-b").await.unwrap();
+        let app_kv = stores.of("p", crate::store::Scope::App).await.unwrap();
+        let a = OwnerId::Personal;
+        let b = AgentId::allocate().scope();
+        let a_kv = stores.of("p", a).await.unwrap();
+        let b_kv = stores.of("p", b).await.unwrap();
         let exec = Arc::new(test_executor(stores.clone(), app_kv.clone()));
 
-        // Self-deadlock pin: `store_put` and `project_store_put(".app")` target
-        // the exact same `Kv` in one batch.
+        // An app job can address its own database through either command.
+        // Acquire the shared handle once so the batch cannot wait on itself.
         let self_batch = vec![
             cmd("store_put", json!({ "key": "k1", "value": 1 })),
-            cmd(
-                "project_store_put",
-                json!({ "project": crate::store::APP, "key": "k2", "value": 2 }),
-            ),
+            cmd("app_store_put", json!({ "key": "k2", "value": 2 })),
         ];
         tokio::time::timeout(Duration::from_secs(2), exec.give(&self_batch))
             .await
@@ -2515,6 +2517,20 @@ mod tests {
         assert_eq!(all_app.get("k1"), Some(&json!(1)));
         assert_eq!(all_app.get("k2"), Some(&json!(2)));
 
+        for invalid in [".app", "review", "personal ", "../personal", ""] {
+            let rejected = exec
+                .run(&cmd(
+                    "project_store_put",
+                    json!({"project":invalid,"key":"k2","value":9}),
+                ))
+                .await;
+            assert!(!rejected.ok, "accepted owner {invalid:?}");
+        }
+        assert_eq!(
+            app_kv.everything().await.unwrap().get("k2"),
+            Some(&json!(2))
+        );
+
         // AB-BA pin: opposing orders `(project-a, project-b)` vs `(project-b, project-a)`
         // run concurrently across many rounds without deadlocking.
         for round in 0..25 {
@@ -2523,21 +2539,21 @@ mod tests {
             let b1 = vec![
                 cmd(
                     "project_store_put",
-                    json!({ "project": "project-a", "key": format!("a{round}"), "value": 1 }),
+                    json!({ "project": a, "key": format!("a{round}"), "value": 1 }),
                 ),
                 cmd(
                     "project_store_put",
-                    json!({ "project": "project-b", "key": format!("b{round}"), "value": 1 }),
+                    json!({ "project": b, "key": format!("b{round}"), "value": 1 }),
                 ),
             ];
             let b2 = vec![
                 cmd(
                     "project_store_put",
-                    json!({ "project": "project-b", "key": format!("b2_{round}"), "value": 2 }),
+                    json!({ "project": b, "key": format!("b2_{round}"), "value": 2 }),
                 ),
                 cmd(
                     "project_store_put",
-                    json!({ "project": "project-a", "key": format!("a2_{round}"), "value": 2 }),
+                    json!({ "project": a, "key": format!("a2_{round}"), "value": 2 }),
                 ),
             ];
             let (r1, r2) =
@@ -2562,8 +2578,11 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let projects =
-            ["project-a", "project-b", "project-c", crate::store::APP];
+        let projects = [
+            OwnerId::Personal,
+            AgentId::allocate().scope(),
+            AgentId::allocate().scope(),
+        ];
         let worker_count =
             tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
         let mut batches = Vec::with_capacity(worker_count);
@@ -2594,7 +2613,7 @@ mod tests {
 
         rt.block_on(async move {
             let stores = Arc::new(crate::store::Stores::memory());
-            let own = stores.of("p", crate::store::APP).await.unwrap();
+            let own = stores.of("p", crate::store::Scope::App).await.unwrap();
             let exec = Arc::new(test_executor(stores.clone(), own));
             let results = tokio::time::timeout(
                 Duration::from_secs(5),
@@ -2614,7 +2633,7 @@ mod tests {
     #[tokio::test]
     async fn nested_heiko_all_enforces_total_command_budget() {
         let stores = Arc::new(crate::store::Stores::memory());
-        let own = stores.of("p", crate::store::APP).await.unwrap();
+        let own = stores.of("p", crate::store::Scope::App).await.unwrap();
         let exec = test_executor(stores, own);
 
         // 8 groups of 10 leaf commands = 80 > MAX_ALL_TOTAL (64), even though
@@ -2645,7 +2664,7 @@ mod tests {
 
         rt.block_on(async move {
             let stores = Arc::new(crate::store::Stores::memory());
-            let own = stores.of("p", crate::store::APP).await.unwrap();
+            let own = stores.of("p", crate::store::Scope::App).await.unwrap();
             let exec = test_executor(stores, own);
             let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
             let group = json!({ "op": "all", "args": vec![leaf; per_group] });
@@ -2669,7 +2688,7 @@ mod tests {
     /// A plugin's store in each of `projects`, as plain maps: what the
     /// real stores must hold after the same commands.
     type StoreModel = std::collections::BTreeMap<
-        String,
+        OwnerId,
         std::collections::BTreeMap<String, Value>,
     >;
 
@@ -2678,7 +2697,7 @@ mod tests {
     #[derive(Debug, Clone)]
     struct StoreStep {
         /// The project whose store it is on, when not the hook's own.
-        to: Option<String>,
+        to: Option<OwnerId>,
         op: &'static str,
         key: String,
         value: i64,
@@ -2738,17 +2757,17 @@ mod tests {
     /// project, and nothing of any other.
     async fn projects_keep_their_own(
         stores: Arc<crate::store::Stores>,
-        projects: &[String],
+        projects: &[OwnerId],
         batches: &[(usize, Vec<StoreStep>)],
     ) {
         let mut executors = Vec::new();
-        for project in projects {
+        for &project in projects {
             let own = stores.of("p", project).await.unwrap();
             executors.push(test_executor(stores.clone(), own));
         }
         let mut model: StoreModel = projects
             .iter()
-            .map(|project| (project.clone(), Default::default()))
+            .map(|project| (*project, Default::default()))
             .collect();
         for (from, steps) in batches {
             let commands: Vec<_> =
@@ -2802,18 +2821,9 @@ mod tests {
     fn a_projects_store_never_returns_another_projects_keys(
         tc: hegel::TestCase,
     ) {
-        let pool = [
-            "a", "A", "a/b", "a_b", "a%2fb", "a b", "a.b", "p-1", "p-10",
-            "home",
-        ];
-        // Distinct ids: a walk of the pool by a stride its length shares
-        // no factor with.
         let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
-        let first = tc.draw(gs::integers::<usize>().max_value(pool.len() - 1));
-        let stride =
-            [1, 3, 7, 9][tc.draw(gs::integers::<usize>().max_value(3))];
-        let projects: Vec<String> = (0..count)
-            .map(|nth| pool[(first + nth * stride) % pool.len()].to_owned())
+        let projects: Vec<_> = std::iter::once(OwnerId::Personal)
+            .chain((1..count).map(|_| AgentId::allocate().scope()))
             .collect();
         let keys = ["k", "a", "a/b"];
         let key = |tc: &hegel::TestCase| {
@@ -2832,7 +2842,6 @@ mod tests {
                 let to = tc.draw(gs::booleans()).then(|| {
                     projects
                         [tc.draw(gs::integers::<usize>().max_value(count - 1))]
-                    .clone()
                 });
                 let op = ["put", "delete", "commit"]
                     [tc.draw(gs::integers::<usize>().max_value(2))];
@@ -2869,19 +2878,20 @@ mod tests {
         });
     }
 
-    /// Pin of the property above: two projects whose ids differ only in
-    /// what a file's name cannot hold (`a/b`, `a_b`, `a%2fb`) each keep
-    /// the same key apart, on disk; a put through `project_store_put`
-    /// lands in the project it names and not in the hook's own; and a
-    /// commit in one project does not read the other's value.
+    /// Cross-owner writes and compare-and-set commands target the intended
+    /// database even when three owners use the same keys.
     #[tokio::test]
-    async fn projects_whose_ids_meet_in_a_files_name_keep_apart() {
+    async fn personal_and_agent_stores_are_independent_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let stores = Arc::new(crate::store::Stores::at(dir.path().to_owned()));
-        let projects: Vec<String> =
-            ["a/b", "a_b", "a%2fb"].map(str::to_owned).to_vec();
-        let step = |to: Option<&str>, op, key: &str, value, expect| StoreStep {
-            to: to.map(str::to_owned),
+        let projects = [
+            OwnerId::Personal,
+            AgentId::allocate().scope(),
+            AgentId::allocate().scope(),
+        ];
+        let [me, one, two] = projects;
+        let step = |to, op, key: &str, value, expect| StoreStep {
+            to,
             op,
             key: key.to_owned(),
             value,
@@ -2890,22 +2900,19 @@ mod tests {
         let batches = vec![
             (0, vec![step(None, "put", "k", 1, None)]),
             (1, vec![step(None, "put", "k", 2, None)]),
-            // From `a/b`'s hook, into `a%2fb`'s store.
-            (0, vec![step(Some("a%2fb"), "put", "k", 3, None)]),
-            // `a_b` expects its own 2, not `a/b`'s 1: it goes through.
+            (0, vec![step(Some(two), "put", "k", 3, None)]),
             (
                 1,
                 vec![step(None, "commit", "a", 0, Some(("k".into(), Some(2))))],
             ),
-            // `a/b` expects 2, which only `a_b` holds: nothing is written.
             (
                 0,
                 vec![step(None, "commit", "a", 9, Some(("k".into(), Some(2))))],
             ),
-            (2, vec![step(Some("a/b"), "delete", "k", 0, None)]),
+            (2, vec![step(Some(me), "delete", "k", 0, None)]),
         ];
         projects_keep_their_own(stores.clone(), &projects, &batches).await;
-        let of = |project: &'static str| {
+        let of = |project: OwnerId| {
             let stores = stores.clone();
             async move {
                 stores
@@ -2917,20 +2924,18 @@ mod tests {
                     .unwrap()
             }
         };
-        assert!(of("a/b").await.is_empty());
+        assert!(of(me).await.is_empty());
         assert_eq!(
-            of("a_b").await,
+            of(one).await,
             BTreeMap::from([
                 ("a".to_owned(), json!(0)),
                 ("k".to_owned(), json!(2))
             ])
         );
-        assert_eq!(
-            of("a%2fb").await,
-            BTreeMap::from([("k".to_owned(), json!(3))])
-        );
-        for file in ["a%2fb.db", "a_b.db", "a%252fb.db"] {
-            assert!(dir.path().join("p").join(file).is_file(), "{file}");
+        assert_eq!(of(two).await, BTreeMap::from([("k".to_owned(), json!(3))]));
+        for project in projects {
+            let file = format!("{project}.db");
+            assert!(dir.path().join("p").join(&file).is_file(), "{file}");
         }
     }
 }

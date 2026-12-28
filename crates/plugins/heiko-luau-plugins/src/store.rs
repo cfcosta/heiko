@@ -1,5 +1,5 @@
 //! A Luau plugin's own store (ADR 0048, the first seam): keys and JSON
-//! values, one SQLite database per plugin and project, kept by the
+//! values, one SQLite database per plugin and owner, kept by the
 //! host, apart from heiko's store. Luau sees it as `ctx.store`, never a
 //! file or SQL.
 //!
@@ -9,7 +9,7 @@
 //! reads and then writes, as claiming an issue does, is one step.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 
+use heiko_ui_plugin::OwnerId;
 use serde_json::Value;
 use sqlx::{
     Row,
@@ -58,9 +59,6 @@ pub struct ListOpts<'a> {
 
 /// Maximum open SQLite KV pools cached in [`Stores`].
 const MAX_OPEN_STORES: usize = 128;
-
-/// Maximum bytes in a project id a store is named by.
-const MAX_PROJECT_ID_BYTES: usize = 128;
 
 /// Lets a number of writes through, then fails every one after: as if
 /// heiko died there. For the crash model.
@@ -103,7 +101,7 @@ impl Fuse {
 /// Hears that a store changed: what draws from it draws again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
-/// One plugin's store in one project.
+/// One plugin's store in one workspace or in the app.
 pub struct Kv {
     pool: SqlitePool,
     /// Hooks take turns.
@@ -920,23 +918,45 @@ async fn write(
     Ok(())
 }
 
-/// The name of a plugin's store of the whole app, not of a project:
-/// what its `app`, its jobs and its page of the app keep (ADR 0050, gap
-/// H). No project's id starts with a dot.
-pub const APP: &str = ".app";
+/// Application data has its own namespace. Even an unlisted workspace
+/// must have a real owner, and no owner can address the application DB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    App,
+    Owner(OwnerId),
+}
+
+impl From<OwnerId> for Scope {
+    fn from(owner: OwnerId) -> Self {
+        Self::Owner(owner)
+    }
+}
+
+impl std::fmt::Display for Scope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::App => f.write_str(".app"),
+            Self::Owner(owner) => owner.fmt(f),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Inventory {
+    scanned: bool,
+    owners: BTreeSet<OwnerId>,
+}
 
 type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
 
 /// Every Luau plugin's stores, opened as they are first asked for: in
-/// `dir`, `<plugin>/<project id>.db`, or in memory.
+/// `dir`, `<plugin>/<scope>.db`, or in memory.
 #[derive(Default)]
 pub struct Stores {
     dir: Option<PathBuf>,
-    open: RwLock<HashMap<(String, String), StoreCell>>,
-    /// By plugin, the projects its folder held when first looked at:
-    /// what it gets since is opened here, so a job that asks each second
-    /// reads the folder once.
-    on_disk: RwLock<HashMap<String, Vec<String>>>,
+    open: std::sync::Mutex<HashMap<(String, Scope), StoreCell>>,
+    /// Pool eviction must never hide an owner's work from a later job.
+    inventory: RwLock<HashMap<String, Inventory>>,
     fuse: Option<Arc<Fuse>>,
     changed: Option<Changed>,
 }
@@ -975,165 +995,100 @@ impl Stores {
         self
     }
 
-    /// `plugin`'s store in the project with the id `project`: its own
-    /// database, which holds no other project's keys.
+    /// Each plugin has a separate database per owner and one for the app.
     pub async fn of(
         &self,
         plugin: &str,
-        project: &str,
+        scope: impl Into<Scope>,
     ) -> Result<Arc<Kv>, String> {
-        if project.is_empty()
-            || project.len() > MAX_PROJECT_ID_BYTES
-            || project.bytes().any(|b| b == 0)
-        {
-            return Err(format!(
-                "`{project}` is not a valid project id for a store"
-            ));
+        let scope = scope.into();
+        if !crate::jobs::valid_name(plugin) {
+            return Err(format!("invalid plugin name `{plugin}`"));
         }
-        let key = (plugin.to_owned(), project.to_owned());
-        let existing = {
-            let open = self.open.read().expect("not poisoned");
-            open.get(&key).cloned()
-        };
-        let cell = match existing {
-            Some(cell) => {
-                if let Some(kv) = cell.get() {
-                    return Ok(kv.clone());
+        let key = (plugin.to_owned(), scope);
+        let cell = {
+            let mut open = self.open.lock().expect("not poisoned");
+            if let Some(cell) = open.get(&key) {
+                cell.clone()
+            } else {
+                // Failed and cancelled opens leave an empty cell. It can be
+                // reused on retry, or evicted once no task is waiting on it.
+                if open.len() >= MAX_OPEN_STORES && self.dir.is_some() {
+                    let idle=open.iter().find(|(_,cell)| {
+                        Arc::strong_count(cell)==1 &&
+                        cell.get().is_none_or(|kv|Arc::strong_count(kv)==1)
+                    }).map(|(key,_)|key.clone()).ok_or_else(||format!(
+                       "too many plugin stores are open at once (limit {MAX_OPEN_STORES})"
+                    ))?;
+                    open.remove(&idle);
                 }
-                cell
-            }
-            None => {
-                let mut open = self.open.write().expect("not poisoned");
-                if let Some(cell) = open.get(&key) {
-                    cell.clone()
-                } else {
-                    if open.len() >= MAX_OPEN_STORES {
-                        if let Some(evict) = open
-                            .iter()
-                            .find(|(_, cell)| {
-                                Arc::strong_count(cell) == 1
-                                    && cell.get().is_some_and(|kv| {
-                                        Arc::strong_count(kv) == 1
-                                    })
-                            })
-                            .map(|(k, _)| k.clone())
-                        {
-                            open.remove(&evict);
-                        } else {
-                            return Err(format!(
-                                "too many plugin stores are open at once (limit {MAX_OPEN_STORES})"
-                            ));
-                        }
-                    }
-                    let cell = Arc::new(tokio::sync::OnceCell::new());
-                    open.insert(key.clone(), cell.clone());
-                    cell
-                }
+                open.entry(key).or_default().clone()
             }
         };
-        let result = cell
-            .get_or_try_init(|| async {
-                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
-                let kv = match &self.dir {
-                    Some(dir) => {
-                        let file = dir
-                            .join(plugin)
-                            .join(format!("{}.db", safe(project)));
-                        Kv::open(&file, fuse).await?
-                    }
-                    None => Kv::memory(fuse).await?,
-                };
-                let kv = kv.with_changed(self.changed.clone());
-                Ok::<Arc<Kv>, String>(Arc::new(kv))
-            })
-            .await
-            .cloned();
-        if result.is_err() {
-            let mut open = self.open.write().expect("not poisoned");
-            if open
-                .get(&key)
-                .is_some_and(|current| Arc::ptr_eq(current, &cell))
-            {
-                open.remove(&key);
-            }
-        }
-        result
-    }
-
-    /// The ids of the projects `plugin` keeps a store in: on disk, and
-    /// opened; its store of the app ([`APP`]) is no project's.
-    /// The folder is read the first time; stores made since are opened.
-    pub async fn projects_of(&self, plugin: &str) -> Vec<String> {
-        let mut projects: Vec<String> = self
-            .open
-            .read()
-            .expect("not poisoned")
-            .keys()
-            .filter(|(of, _)| of == plugin)
-            .map(|(_, project)| project.clone())
-            .collect();
-        let disk_projects = {
-            let on_disk = self.on_disk.read().expect("not poisoned");
-            on_disk.get(plugin).cloned()
-        };
-        let disk_projects = match disk_projects {
-            Some(found) => found,
-            None => {
-                let mut found = Vec::new();
-                if let Some(dir) = &self.dir
-                    && let Ok(mut files) =
-                        tokio::fs::read_dir(dir.join(plugin)).await
-                {
-                    while let Ok(Some(file)) = files.next_entry().await {
-                        let name =
-                            file.file_name().to_string_lossy().into_owned();
-                        if let Some(project) =
-                            name.strip_suffix(".db").and_then(unsafe_name)
-                        {
-                            found.push(project);
-                        }
-                    }
+        cell.get_or_try_init(|| async {
+            let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
+            let kv = match &self.dir {
+                Some(dir) => {
+                    let file = dir.join(plugin).join(format!("{scope}.db"));
+                    Kv::open(&file, fuse).await?
                 }
-                self.on_disk
+                None => Kv::memory(fuse).await?,
+            };
+            if let Scope::Owner(owner) = scope {
+                self.inventory
                     .write()
                     .expect("not poisoned")
                     .entry(plugin.to_owned())
-                    .or_insert(found)
-                    .clone()
+                    .or_default()
+                    .owners
+                    .insert(owner);
             }
-        };
-        for project in disk_projects {
-            if !projects.contains(&project) {
-                projects.push(project);
-            }
-        }
-        projects.retain(|project| project != APP);
-        projects.sort();
-        projects
+            let kv = kv.with_changed(self.changed.clone());
+            Ok::<Arc<Kv>, String>(Arc::new(kv))
+        })
+        .await
+        .cloned()
     }
 
-    /// Forgets the stores opened, as a new process would.
+    /// Owners with durable data, including workspaces no longer on the
+    /// roster. Discover disk files once and retain each successful open.
+    pub async fn owners_of(&self, plugin: &str) -> Vec<OwnerId> {
+        if !crate::jobs::valid_name(plugin) {
+            return Vec::new();
+        }
+        if let Some(found) =
+            self.inventory.read().expect("not poisoned").get(plugin)
+            && found.scanned
+        {
+            return found.owners.iter().copied().collect();
+        }
+        let mut found = BTreeSet::new();
+        if let Some(dir) = &self.dir
+            && let Ok(mut files) = tokio::fs::read_dir(dir.join(plugin)).await
+        {
+            while let Ok(Some(entry)) = files.next_entry().await {
+                if let Some(id) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".db"))
+                    .and_then(|key| key.parse::<OwnerId>().ok())
+                    && entry.file_type().await.is_ok_and(|kind| kind.is_file())
+                {
+                    found.insert(id);
+                }
+            }
+        }
+        let mut inventory = self.inventory.write().expect("not poisoned");
+        let entry = inventory.entry(plugin.to_owned()).or_default();
+        entry.owners.extend(found);
+        entry.scanned = true;
+        entry.owners.iter().copied().collect()
+    }
+
     pub async fn close(&self) {
-        self.open.write().expect("not poisoned").clear();
-        self.on_disk.write().expect("not poisoned").clear();
+        self.open.lock().expect("not poisoned").clear();
+        self.inventory.write().expect("not poisoned").clear();
     }
-}
-
-/// The project id a file's name `safe` stands for: [`safe`] read back.
-fn unsafe_name(safe: &str) -> Option<String> {
-    let mut bytes = Vec::new();
-    let mut rest = safe.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let hex = [rest.next()?, rest.next()?];
-            bytes.push(
-                u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?,
-            );
-        } else {
-            bytes.push(byte);
-        }
-    }
-    String::from_utf8(bytes).ok()
 }
 
 fn escape_regex_literal(text: &str) -> String {
@@ -1162,20 +1117,6 @@ fn escape_regex_literal(text: &str) -> String {
     out
 }
 
-/// The project id `project` as a file's name: what is not a letter, a
-/// digit, `-`, `_` or `.` written as `%xx`.
-fn safe(project: &str) -> String {
-    project
-        .bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
-                (byte as char).to_string()
-            }
-            other => format!("%{other:02x}"),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -1188,18 +1129,11 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn store_enforces_key_value_project_id_and_pool_limits() {
-        let stores = Stores::memory();
-        assert!(stores.of("p", "").await.is_err());
-        assert!(stores.of("p", "bad\0name").await.is_err());
-        assert!(
-            stores
-                .of("p", &"a".repeat(MAX_PROJECT_ID_BYTES + 1))
-                .await
-                .is_err()
-        );
-
-        let kv = stores.of("p", "ok").await.unwrap();
+    async fn store_enforces_key_value_and_pool_limits_without_losing_owners() {
+        let dir = tempfile::tempdir().unwrap();
+        let stores = Stores::at(dir.path().to_owned());
+        assert!(stores.owners_of("p").await.is_empty());
+        let kv = stores.of("p", OwnerId::Personal).await.unwrap();
         let mut session = kv.session().await;
         assert!(
             session
@@ -1217,11 +1151,29 @@ mod tests {
         // Opening more than MAX_OPEN_STORES idle stores evicts idle pools
         // so the map stays bounded at MAX_OPEN_STORES.
         drop(kv);
-        for i in 0..(MAX_OPEN_STORES + 16) {
-            let _ = stores.of("p", &format!("r-{i}")).await.unwrap();
+        for _ in 0..(MAX_OPEN_STORES + 16) {
+            stores
+                .of("p", heiko_ui_plugin::agents::AgentId::allocate().scope())
+                .await
+                .unwrap();
         }
         assert!(
-            stores.open.read().expect("not poisoned").len() <= MAX_OPEN_STORES
+            stores.open.lock().expect("not poisoned").len() <= MAX_OPEN_STORES
+        );
+        let owners = stores.owners_of("p").await;
+        assert_eq!(owners.len(), MAX_OPEN_STORES + 17);
+        stores.close().await;
+        assert_eq!(stores.owners_of("p").await, owners);
+        assert_eq!(
+            stores
+                .of("p", OwnerId::Personal)
+                .await
+                .unwrap()
+                .everything()
+                .await
+                .unwrap()
+                .get("ok"),
+            Some(&json!("value"))
         );
     }
 

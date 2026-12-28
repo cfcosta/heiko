@@ -916,7 +916,7 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     let store = block_on_io(
         registry
             .stores()
-            .of("greet", heiko_luau_plugins::store::APP),
+            .of("greet", heiko_luau_plugins::store::Scope::App),
     )
     .unwrap();
     let going = block_on_io(async { store.session().await.get("going").await })
@@ -1263,7 +1263,11 @@ fn recover_lets_go_of_what_dead_runs_held() {
         ),
     );
     let held = |project: &str| -> Vec<String> {
-        let kv = block_on_io(registry.stores().of("greet", project)).unwrap();
+        let kv = block_on_io(registry.stores().of(
+            "greet",
+            project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+        ))
+        .unwrap();
         block_on_io(kv.everything()).unwrap().into_keys().collect()
     };
     assert_eq!(held("personal"), ["claim/td-2"]);

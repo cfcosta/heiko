@@ -1450,7 +1450,10 @@ return heiko.plugin({{
         // built-in op.
         let loaded = block_on_io(load("namespaced", files)).unwrap();
         let stores = heiko_luau_plugins::store::Stores::memory();
-        let store = block_on_io(stores.of("namespaced", "r")).unwrap();
+        let store = block_on_io(
+            stores.of("namespaced", heiko_ui_plugin::OwnerId::Personal),
+        )
+        .unwrap();
         block_on_io(async {
             let mut session = store.session().await;
             session.put("secret", json!("leaked"));

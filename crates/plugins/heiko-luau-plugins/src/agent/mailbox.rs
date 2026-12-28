@@ -177,9 +177,9 @@ impl Inner {
         if !declaration.uses.store {
             return None;
         }
-        let project = self.chat.owner.id().to_string();
+        let project = self.chat.owner.id();
         let stores = self.bindings.stores.as_ref()?;
-        match stores.of(&declaration.name, &project).await {
+        match stores.of(&declaration.name, project).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
                 eprintln!("{}'s store in {project}: {error}", declaration.name);
@@ -188,7 +188,7 @@ impl Inner {
         }
     }
 
-    /// `active`'s store of the whole app (`store::APP`), when it uses one.
+    /// `active`'s store of the whole app (`store::Scope::App`), when it uses one.
     async fn app_store_of(
         &self,
         active: &Active,
@@ -198,7 +198,7 @@ impl Inner {
             return None;
         }
         let stores = self.bindings.stores.as_ref()?;
-        match stores.of(&declaration.name, crate::store::APP).await {
+        match stores.of(&declaration.name, crate::store::Scope::App).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
                 eprintln!("{}'s app store: {error}", declaration.name);
@@ -227,7 +227,7 @@ impl Inner {
         }
     }
 
-    /// `active`'s app-wide full-text search index (`store::APP`), when it uses one.
+    /// `active`'s app-wide full-text search index (`store::Scope::App`), when it uses one.
     fn app_search_of(
         &self,
         active: &Active,
@@ -237,7 +237,7 @@ impl Inner {
             return None;
         }
         let searches = self.bindings.searches.as_ref()?;
-        match searches.of(&declaration.name, crate::store::APP) {
+        match searches.of(&declaration.name, ".app") {
             Ok(index) => Some(crate::runtime::SearchRef(index)),
             Err(error) => {
                 eprintln!("{}'s app search index: {error}", declaration.name);

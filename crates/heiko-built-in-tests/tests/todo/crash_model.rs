@@ -29,9 +29,11 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     let dir = tempfile::tempdir().unwrap();
     let fuse = Fuse::after(writes);
     let stores = Stores::at(dir.path().to_owned()).with_fuse(fuse.clone());
-    let store =
-        block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home"))
-            .unwrap();
+    let store = block_on_io(stores.of(
+        heiko_luau_plugins::names::ISSUES,
+        heiko_ui_plugin::OwnerId::Personal,
+    ))
+    .unwrap();
     let mut model = Store::default();
     for step in steps {
         let (hook, input) = step.call();
@@ -58,9 +60,11 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     // heiko starts again on the file, twice.
     for _ in 0..2 {
         let stores = Stores::at(dir.path().to_owned());
-        let store =
-            block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home"))
-                .unwrap();
+        let store = block_on_io(stores.of(
+            heiko_luau_plugins::names::ISSUES,
+            heiko_ui_plugin::OwnerId::Personal,
+        ))
+        .unwrap();
         let found = block_on_io(kept(&store));
         let issues = found.issues;
         assert_eq!(issues, model.issues, "what heiko found as it started");
@@ -93,10 +97,10 @@ fn steps(tc: &TestCase, n: usize) -> Vec<Step> {
     let plugin = Plugin::new();
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        block_on_io(
-            Stores::at(dir.path().to_owned())
-                .of(heiko_luau_plugins::names::ISSUES, "home"),
-        )
+        block_on_io(Stores::at(dir.path().to_owned()).of(
+            heiko_luau_plugins::names::ISSUES,
+            heiko_ui_plugin::OwnerId::Personal,
+        ))
         .unwrap(),
     );
     let mut out = Vec::new();
@@ -141,10 +145,10 @@ fn every_write_is_a_place_to_close() {
     };
     // Ids come from the plugin: learn them from a run with no fuse.
     let dir = tempfile::tempdir().unwrap();
-    let store = block_on_io(
-        Stores::at(dir.path().to_owned())
-            .of(heiko_luau_plugins::names::ISSUES, "home"),
-    )
+    let store = block_on_io(Stores::at(dir.path().to_owned()).of(
+        heiko_luau_plugins::names::ISSUES,
+        heiko_ui_plugin::OwnerId::Personal,
+    ))
     .unwrap();
     let create = |now: i64, title: &str, kind: &str| {
         let step = at(

@@ -36,7 +36,10 @@ struct Chats {
 }
 
 /// The projects, each with one chat: `r-<project>`.
-const PROJECTS: [&str; 2] = ["p-alpha", "p-beta"];
+const PROJECTS: [&str; 2] = [
+    "agent-0199b283-f06a-722b-8c75-476700ee0003",
+    "agent-0199b283-f06a-722b-8c75-476700ee0004",
+];
 
 fn chat_of(project: &str) -> String {
     format!("r-{project}")
@@ -52,13 +55,12 @@ fn project_of(run: &str) -> &'static str {
 /// What a chat's hook has in `project`: its run, its project and its
 /// store there.
 fn in_chat(project: &str, now: &Value, kv: StoreRef) -> Context {
-    let repos = json!([{ "id": "home", "name": "home", "path": "/home" }]);
     Context {
         run: json!({
             "id": chat_of(project), "kind": "chat", "project": project,
-            "repos": repos, "call": "call_1",
+            "call": "call_1",
         }),
-        project: json!({ "id": project, "name": "Home", "repos": repos }),
+        project: json!({ "id": project, "name": "Home" }),
         now: now.clone(),
         settings: json!({}),
         state: json!({}),
@@ -90,7 +92,10 @@ impl Conversations for Chats {
         Box::pin(async move {
             let kv = self
                 .stores
-                .of(heiko_luau_plugins::names::SCHEDULE, project)
+                .of(
+                    heiko_luau_plugins::names::SCHEDULE,
+                    project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+                )
                 .await
                 .map_err(anyhow::Error::msg)?;
             drop(kv.session().await);
@@ -128,9 +133,10 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     let local = |at: i64| heiko_clock::local(&heiko_clock::SystemClock, at);
     let mut kept = Vec::new();
     for project in PROJECTS {
-        let kv = block_on_io(
-            stores.of(heiko_luau_plugins::names::SCHEDULE, project),
-        )
+        let kv = block_on_io(stores.of(
+            heiko_luau_plugins::names::SCHEDULE,
+            project.parse::<heiko_ui_plugin::OwnerId>().unwrap(),
+        ))
         .unwrap();
         // The same name in each project, with a note of its own.
         let answer = call(
@@ -157,9 +163,12 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
         kept.push(kv);
     }
     let mut listed =
-        block_on_io(stores.projects_of(heiko_luau_plugins::names::SCHEDULE));
+        block_on_io(stores.owners_of(heiko_luau_plugins::names::SCHEDULE));
     listed.sort();
-    assert_eq!(listed, PROJECTS);
+    assert_eq!(
+        listed,
+        PROJECTS.map(|key| key.parse::<heiko_ui_plugin::OwnerId>().unwrap())
+    );
     // Two hours on: both came due.
     let mut later = heiko_luau_plugins::agent::at(unix + 7200);
     later["local"] = json!(local(unix + 7200));

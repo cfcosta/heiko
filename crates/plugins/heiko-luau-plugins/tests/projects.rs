@@ -358,8 +358,7 @@ fn recover_runs_in_each_project_by_id() {
     );
     for project in &projects {
         let kv =
-            block_on_io(registry.stores().of("probe", &project.id.to_string()))
-                .unwrap();
+            block_on_io(registry.stores().of("probe", project.id)).unwrap();
         let kept = block_on_io(kv.everything()).unwrap();
         let recovered = &kept["recovered"];
         assert_eq!(recovered["runs"], json!(["r-dead"]));
@@ -371,7 +370,12 @@ fn recover_runs_in_each_project_by_id() {
         );
         assert_eq!(recovered["project"]["name"], json!(project.name));
     }
-    let kv = block_on_io(registry.stores().of("probe", STORED)).unwrap();
+    let kv = block_on_io(
+        registry
+            .stores()
+            .of("probe", STORED.parse::<heiko_ui_plugin::OwnerId>().unwrap()),
+    )
+    .unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
     assert_eq!(kept["recovered"]["run"]["project"], STORED, "{kept:?}");
 }
@@ -588,7 +592,12 @@ fn an_action_uses_only_the_attached_checkout() {
     );
     // The owner selects the store, even when it comes second.
     act("put_seen");
-    let kv = block_on_io(registry.stores().of("probe", "personal")).unwrap();
+    let kv = block_on_io(
+        registry
+            .stores()
+            .of("probe", heiko_ui_plugin::OwnerId::Personal),
+    )
+    .unwrap();
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
     let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
@@ -706,12 +715,13 @@ fn a_run_sees_its_owner_and_optional_checkout() {
     );
 
     // Its store is its project's, by id.
-    let of = |project: &str| {
-        let kv = block_on_io(stores.of("probe", project)).unwrap();
-        block_on_io(kv.everything()).unwrap()
-    };
-    assert_eq!(of(ALPHA).get("seen"), Some(&json!(true)));
-    assert!(of("docs").is_empty() && of("shop").is_empty());
+    let owner = ALPHA.parse::<heiko_ui_plugin::OwnerId>().unwrap();
+    assert_eq!(block_on_io(stores.owners_of("probe")), [owner]);
+    let kv = block_on_io(stores.of("probe", owner)).unwrap();
+    assert_eq!(
+        block_on_io(kv.everything()).unwrap().get("seen"),
+        Some(&json!(true))
+    );
 }
 
 const FAKED: &str = r#"

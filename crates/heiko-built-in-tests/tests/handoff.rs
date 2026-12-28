@@ -70,11 +70,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
         "{collision:#}"
     );
 
-    let store = host
-        .stores()
-        .of(ISSUES, &recipient.scope().to_string())
-        .await
-        .unwrap();
+    let store = host.stores().of(ISSUES, recipient.scope()).await.unwrap();
     let session = store.session().await;
     let rows = session.list("issue/").await.unwrap();
     assert_eq!(rows.len(), 1);
@@ -84,11 +80,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
     assert_eq!(issue["criteria"][0]["text"], "Cover timeouts");
     assert_eq!(issue["column"], "ready");
     assert_eq!(session.get("rev").await.unwrap(), Some(json!(1)));
-    let other = host
-        .stores()
-        .of(ISSUES, &sender.scope().to_string())
-        .await
-        .unwrap();
+    let other = host.stores().of(ISSUES, sender.scope()).await.unwrap();
     assert!(
         other
             .session()

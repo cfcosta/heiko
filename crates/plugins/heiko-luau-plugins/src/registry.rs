@@ -462,12 +462,12 @@ impl Registry {
     pub async fn store_of(
         &self,
         declaration: &crate::Declaration,
-        project: Option<&str>,
+        project: Option<OwnerId>,
     ) -> Option<crate::runtime::StoreRef> {
         if !declaration.uses.store {
             return None;
         }
-        let project = project.unwrap_or(crate::store::APP);
+        let project = project.map_or(crate::store::Scope::App, Into::into);
         let store = self.0.stores.of(&declaration.name, project).await.ok()?;
         Some(crate::runtime::StoreRef(store))
     }
@@ -482,7 +482,7 @@ impl Registry {
         if !declaration.uses.search {
             return None;
         }
-        let project = project.unwrap_or(crate::store::APP);
+        let project = project.unwrap_or(".app");
         let index = self.0.searches.of(&declaration.name, project).ok()?;
         Some(crate::runtime::SearchRef(index))
     }
@@ -788,7 +788,7 @@ impl Registry {
         &self,
         declaration: &crate::Declaration,
         settings: serde_json::Value,
-        project_id: Option<&str>,
+        project_id: Option<OwnerId>,
         run: serde_json::Value,
         project: serde_json::Value,
         state: serde_json::Value,
@@ -798,7 +798,7 @@ impl Registry {
         let (store, search) = match project_id {
             Some(id) => (
                 self.store_of(declaration, Some(id)).await,
-                self.search_of(declaration, Some(id)),
+                self.search_of(declaration, Some(&id.to_string())),
             ),
             None => (app_store.clone(), app_search.clone()),
         };
@@ -826,7 +826,7 @@ impl Registry {
         self.build_context(
             &active.loaded.declaration,
             active.settings.clone(),
-            Some(&at.id),
+            Some(project),
             serde_json::json!({"project":at.id}),
             at.value(),
             serde_json::json!({}),
@@ -1127,14 +1127,7 @@ impl Registry {
             // yet, as heiko starts before it lists them.
             let mut all: std::collections::BTreeSet<OwnerId> =
                 projects.iter().copied().collect();
-            all.extend(
-                self.0
-                    .stores
-                    .projects_of(&name)
-                    .await
-                    .into_iter()
-                    .filter_map(|key| key.parse::<OwnerId>().ok()),
-            );
+            all.extend(self.0.stores.owners_of(&name).await);
 
             for project in all {
                 let context = self.project_context(&active, project).await;
@@ -1768,7 +1761,7 @@ impl Registry {
             .build_context(
                 &loaded.declaration,
                 crate::settings::effective(&loaded.declaration, settings).0,
-                at.as_ref().map(|at| at.id.as_str()),
+                owner,
                 info,
                 at.as_ref().map_or(serde_json::Value::Null, |at| at.value()),
                 state.clone(),

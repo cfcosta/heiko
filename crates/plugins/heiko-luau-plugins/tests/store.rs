@@ -345,33 +345,41 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
     });
 }
 
-/// The projects a plugin keeps a store in are read back from their
-/// files' names (`<plugin>/<project id>.db`), as heiko starts again, odd
-/// ids and all; asked again, as a job does each second, they are there
-/// still, with one made since (`Stores::projects_of`, ADR 0075).
+/// A restart discovers the same owners and ignores unrelated files.
 #[test]
-fn a_plugins_projects_are_read_back_from_its_files() {
+fn disk_discovery_never_promotes_an_app_file_or_a_label_to_an_owner() {
+    use heiko_luau_plugins::store::Scope;
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
     let dir = tempfile::tempdir().unwrap();
-    let names = ["home", "owner/repo", "a b%c"];
-    {
+    let me = OwnerId::Personal;
+    let alpha = AgentId::allocate().scope();
+    let beta = AgentId::allocate().scope();
+    block_on_io(async {
         let stores = Stores::at(dir.path().to_owned());
-        for name in names {
-            block_on_io(stores.of("todo", name)).unwrap();
+        for scope in [Scope::App, Scope::Owner(me), Scope::Owner(alpha)] {
+            stores.of("todo", scope).await.unwrap();
         }
-    }
-    let again = Stores::at(dir.path().to_owned());
-    let mut want: Vec<&str> = names.to_vec();
-    want.sort();
-    assert_eq!(block_on_io(again.projects_of("todo")), want);
-    assert!(block_on_io(again.projects_of("other")).is_empty());
-    assert_eq!(block_on_io(again.projects_of("todo")), want);
-    block_on_io(again.of("todo", "later")).unwrap();
-    want.push("later");
-    want.sort();
-    assert_eq!(block_on_io(again.projects_of("todo")), want);
-    // One database per plugin and project, named by the project's id.
-    assert!(dir.path().join("todo/home.db").is_file());
-    assert!(dir.path().join("todo/later.db").is_file());
+        stores.close().await;
+        for invalid in ["admin", "OWNER", "%70ersonal", "agent-invalid"] {
+            std::fs::write(
+                dir.path().join("todo").join(format!("{invalid}.db")),
+                b"bad",
+            )
+            .unwrap();
+        }
+        std::fs::create_dir(dir.path().join("todo").join(format!("{beta}.db")))
+            .unwrap();
+        let again = Stores::at(dir.path().to_owned());
+        assert_eq!(again.owners_of("todo").await, [me, alpha]);
+        assert!(again.owners_of("other").await.is_empty());
+        std::fs::remove_dir(dir.path().join("todo").join(format!("{beta}.db")))
+            .unwrap();
+        again.of("todo", beta).await.unwrap();
+        let mut expected = [me, alpha, beta];
+        expected.sort();
+        assert_eq!(again.owners_of("todo").await, expected);
+        assert!(dir.path().join("todo").join(format!("{beta}.db")).is_file());
+    });
 }
 
 /// A plugin whose action commits `put` while `rev` is `expect`.
