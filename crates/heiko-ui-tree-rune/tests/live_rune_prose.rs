@@ -218,3 +218,34 @@ fn live_rune_prose_retains_a_reading_anchor_after_appending_markdown() {
             > 0.0
     );
 }
+
+#[test]
+fn link_targets_preserve_the_original_href_and_reject_incomplete_authorities() {
+    use heiko_ui_tree_rune::prose::LinkTarget::{self, Mail, Web};
+    let good = "HTTPS://example.org/a?name=hello%20world#section";
+    let mail = "mailto:help@example.org";
+    assert_eq!(LinkTarget::parse(good), Some(Web(good)));
+    assert_eq!(LinkTarget::parse(mail), Some(Mail(mail)));
+    for bad in [
+        "https:/missing",
+        "https://",
+        "https:///path",
+        "http://?q",
+        "https://.invalid",
+        "https://a:b:c",
+        "https://bad\nhost",
+        "http://space here",
+        "http://\\evil",
+        "mailto:",
+        "mailto:/etc",
+        "mailto:?subject=Hello",
+        "file:///tmp/x",
+        "javascript:alert(1)",
+        "data:,no",
+        "//example.org",
+    ] {
+        assert_eq!(LinkTarget::parse(bad), None, "{bad:?}");
+    }
+    let long = format!("https://example.org/{}", "x".repeat(2048));
+    assert_eq!(LinkTarget::parse(&long), None);
+}

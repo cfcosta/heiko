@@ -173,13 +173,6 @@ pub struct TranscriptPageState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct TranscriptTextLink {
-    pub id: String,
-    pub url: String,
-    pub permitted: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TranscriptTextKind {
     User {
@@ -188,9 +181,7 @@ pub enum TranscriptTextKind {
         mount_slot: Option<String>,
     },
     Assistant {
-        preview: String,
         rich_slot: String,
-        links: Vec<TranscriptTextLink>,
     },
     Notice {
         label: String,

@@ -2,15 +2,10 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
-use heiko_ui_data::markdown;
-use heiko_ui_state::{launch::LaunchState, route::Route, view::Item};
+use heiko_ui_state::{launch::LaunchState, route::Route};
 
-use super::super::ui_state::run::{
-    DETAILS_SECTION,
-    TRANSCRIPT_LIST_KEY,
-    is_permitted_url,
-};
-use crate::{DesktopAction, RuneShellState, ShellAction, effect::ShellEffect};
+use super::super::ui_state::run::{DETAILS_SECTION, TRANSCRIPT_LIST_KEY};
+use crate::{RuneShellState, ShellAction, effect::ShellEffect};
 
 #[derive(Copy, Clone)]
 enum LaunchOp {
@@ -106,7 +101,6 @@ pub(super) fn apply(
                 });
             }
         }
-        RunAction::TranscriptOpenLink { url } => apply_open_link(state, &url),
         RunAction::TranscriptToggleTool { call_id } => {
             if let Some(run_id) = active_run_id(state) {
                 state.toggle_card(run_id.0.as_ref(), &call_id);
@@ -173,35 +167,6 @@ fn apply_new_run_launch(
                 ((), Vec::new())
             });
         }
-    }
-}
-
-fn apply_open_link(state: &mut RuneShellState, url: &str) {
-    if !is_permitted_url(url) {
-        return;
-    }
-    let trimmed = url.trim();
-    let has_link = state.with_workspace(|ws| {
-        let Route::Run(_) = ws.route() else {
-            return false;
-        };
-        let Some(run) = ws.selected_client_run() else {
-            return false;
-        };
-        run.items.iter().any(|item| {
-            let body = match item {
-                Item::Text(b) | Item::Heiko(b) => b.as_str(),
-                Item::Plugin(note) => note.text.as_str(),
-                _ => return false,
-            };
-            super::super::ui_state::run::transcript::blocks_contain_url(
-                &markdown::blocks(body),
-                trimmed,
-            )
-        })
-    });
-    if has_link {
-        state.push_desktop_action(DesktopAction::OpenUrl(trimmed.to_owned()));
     }
 }
 

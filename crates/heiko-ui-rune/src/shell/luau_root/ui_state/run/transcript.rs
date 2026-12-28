@@ -12,13 +12,11 @@ use heiko_ui_client::bridge::state::run::{
     TranscriptPageRow,
     TranscriptPageState,
     TranscriptTextKind,
-    TranscriptTextLink,
     TranscriptTextRow,
     TranscriptTextState,
     TranscriptToolRow,
     TranscriptToolsState,
 };
-use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
 use heiko_ui_plugin::points::{self, AtAnchor, AtCard, AtMessage, AtRun};
 use heiko_ui_state::{
     route::Route,
@@ -34,7 +32,6 @@ use super::{
     TranscriptPosition,
     display_owner,
     inspector_tab_ids,
-    is_permitted_url,
     logical_item_id,
 };
 use crate::{
@@ -54,8 +51,6 @@ use crate::{
 };
 
 const MAX_TEXT_BYTES: usize = 4096;
-const MAX_PREVIEW_BYTES: usize = 512;
-const MAX_URL_BYTES: usize = 2048;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 const MAX_EVENTS: usize = 64;
 const METER_TICKS: usize = 24;
@@ -342,13 +337,9 @@ fn capture_transcript_text(
                     },
                 );
             }
-            Item::Text(body) | Item::Heiko(body) => {
-                let kind = assistant_text_kind(&id, body);
-                push_row(id, None, kind);
-            }
-            Item::Plugin(note) => {
-                let kind = assistant_text_kind(&id, &note.text);
-                push_row(id, None, kind);
+            Item::Text(_) | Item::Heiko(_) | Item::Plugin(_) => {
+                let rich_slot = format!("native/transcript-rich/{id}");
+                push_row(id, None, TranscriptTextKind::Assistant { rich_slot });
             }
             Item::Retry {
                 attempt,
@@ -446,120 +437,6 @@ fn capture_transcript_text(
         context_slot: has_context.then(|| CONTEXT_SLOT.to_owned()),
         has_context,
     })
-}
-
-fn assistant_text_kind(id: &str, body: &str) -> TranscriptTextKind {
-    let blocks = markdown::blocks(body);
-    TranscriptTextKind::Assistant {
-        preview: plain_preview(&blocks),
-        rich_slot: format!("native/transcript-rich/{id}"),
-        links: extract_links(&blocks, id),
-    }
-}
-
-enum BlockLeaf<'a> {
-    Inline(&'a [MdSpan]),
-    Code(&'a str),
-}
-
-fn walk_blocks(
-    blocks: &[Block],
-    visit: &mut impl FnMut(BlockLeaf<'_>) -> bool,
-) -> bool {
-    for block in blocks {
-        let keep_going = match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                visit(BlockLeaf::Inline(inline))
-            }
-            Block::Code { text, .. } => visit(BlockLeaf::Code(text)),
-            Block::List { items, .. } => {
-                items.iter().all(|item| walk_blocks(item, visit))
-            }
-            Block::Quote(quoted) => walk_blocks(quoted, visit),
-            Block::Table { head, rows, .. } => {
-                head.iter().all(|cell| visit(BlockLeaf::Inline(cell)))
-                    && rows.iter().all(|row| {
-                        row.iter().all(|cell| visit(BlockLeaf::Inline(cell)))
-                    })
-            }
-            Block::Rule => true,
-        };
-        if !keep_going {
-            return false;
-        }
-    }
-    true
-}
-
-pub(in crate::shell::luau_root) fn blocks_contain_url(
-    blocks: &[Block],
-    target: &str,
-) -> bool {
-    let mut found = false;
-    walk_blocks(blocks, &mut |leaf| {
-        if let BlockLeaf::Inline(inline) = leaf
-            && inline
-                .iter()
-                .any(|part| part.link.as_deref().map(str::trim) == Some(target))
-        {
-            found = true;
-            return false;
-        }
-        true
-    });
-    found
-}
-
-fn extract_links(blocks: &[Block], row_id: &str) -> Vec<TranscriptTextLink> {
-    let mut urls: Vec<String> = Vec::new();
-    walk_blocks(blocks, &mut |leaf| {
-        if let BlockLeaf::Inline(inline) = leaf {
-            for part in inline {
-                if let Some(url) = part.link.as_deref() {
-                    let trimmed = url.trim();
-                    if !trimmed.is_empty()
-                        && urls.last().map(String::as_str) != Some(trimmed)
-                    {
-                        urls.push(capped(trimmed, MAX_URL_BYTES));
-                    }
-                }
-            }
-        }
-        true
-    });
-    urls.into_iter()
-        .enumerate()
-        .map(|(index, url)| {
-            let permitted = is_permitted_url(&url);
-            TranscriptTextLink {
-                id: digest((row_id, index, &url)),
-                url,
-                permitted,
-            }
-        })
-        .collect()
-}
-
-fn plain_preview(blocks: &[Block]) -> String {
-    let mut out = String::new();
-    walk_blocks(blocks, &mut |leaf| {
-        if out.len() >= MAX_PREVIEW_BYTES {
-            return false;
-        }
-        let chunk = match leaf {
-            BlockLeaf::Inline(inline) => markdown::plain(inline),
-            BlockLeaf::Code(text) => text.to_owned(),
-        };
-        let trimmed = chunk.trim();
-        if !trimmed.is_empty() {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(trimmed);
-        }
-        out.len() < MAX_PREVIEW_BYTES
-    });
-    capped(&out, MAX_PREVIEW_BYTES)
 }
 
 fn capture_transcript_tools(

@@ -350,9 +350,6 @@ pub enum RunCommand {
         item: String,
     },
     TranscriptJumpToLatest,
-    TranscriptOpenLink {
-        url: String,
-    },
     TranscriptToggleTool {
         call_id: String,
     },

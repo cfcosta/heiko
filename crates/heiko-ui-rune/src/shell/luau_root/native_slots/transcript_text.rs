@@ -2,12 +2,8 @@
 // and anchor rows.
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
-use heiko_ui_data::{
-    markdown::{self, Block, Span as MdSpan},
-    theme::Palette,
-};
+use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{pieces, theme::sp};
 use heiko_ui_plugin::{
     points::{self, AtAnchor, AtMessage, AtRun},
@@ -25,7 +21,6 @@ use crate::{
         ActiveRoot,
         ContentFrame,
         canonical_digest as digest,
-        display_capped as capped,
         plugin_helpers::draw_scoped_plugin_node,
         scoped_plugin,
         ui_state::run::{RICH_TRANSCRIPT_LIMIT, logical_item_id},
@@ -35,7 +30,6 @@ use crate::{
 pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-text/";
 
 const CONTEXT_SLOT: &str = "native/transcript-context";
-const MAX_URL_BYTES: usize = 2048;
 
 fn user_slot(id: &str) -> String {
     format!("native/transcript-user/{id}")
@@ -49,34 +43,11 @@ fn anchor_slot(id: &str) -> String {
     format!("native/transcript-anchor/{id}")
 }
 
-/// Returns `true` only for safe external URL schemes (`https://`, `http://`,
-/// `mailto:`) without ASCII control characters. Rejects `javascript:`,
-/// `file:`, `data:`, empty targets, and control characters.
-fn is_permitted_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return false;
-    }
-    let Some((scheme, rest)) = trimmed.split_once(':') else {
-        return false;
-    };
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" | "http" => {
-            rest.starts_with("//")
-                && rest.len() > 2
-                && !rest[2..].starts_with('/')
-                && !rest[2..].chars().all(char::is_whitespace)
-        }
-        "mailto" => !rest.is_empty() && !rest.chars().all(char::is_whitespace),
-        _ => false,
-    }
-}
-
 #[derive(PartialEq)]
 struct RichSlot {
     row_id: String,
     body: String,
-    permitted_links: BTreeSet<String>,
+    index: usize,
 }
 
 #[derive(PartialEq)]
@@ -88,8 +59,6 @@ struct PluginSlot {
 
 #[derive(PartialEq)]
 pub(crate) struct TranscriptText {
-    revision: String,
-    run_id: RunId,
     scope: scoped_plugin::Scope,
     rich_slots: BTreeMap<String, RichSlot>,
     plugin_slots: BTreeMap<String, PluginSlot>,
@@ -188,64 +157,18 @@ impl SlotMounts {
     }
 }
 
-fn collect_inline_links(inline: &[MdSpan], out: &mut BTreeSet<String>) {
-    for part in inline {
-        if let Some(url) = part.link.as_deref() {
-            let trimmed = url.trim();
-            if !trimmed.is_empty() {
-                let capped_url = capped(trimmed, MAX_URL_BYTES);
-                if is_permitted_url(&capped_url) {
-                    out.insert(capped_url);
-                }
-            }
-        }
-    }
-}
-
-fn collect_block_links(blocks: &[Block], out: &mut BTreeSet<String>) {
-    for block in blocks {
-        match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                collect_inline_links(inline, out);
-            }
-            Block::List { items, .. } => {
-                for item in items {
-                    collect_block_links(item, out);
-                }
-            }
-            Block::Quote(quoted) => collect_block_links(quoted, out),
-            Block::Table { head, rows, .. } => {
-                for cell in head {
-                    collect_inline_links(cell, out);
-                }
-                for row in rows {
-                    for cell in row {
-                        collect_inline_links(cell, out);
-                    }
-                }
-            }
-            Block::Code { .. } | Block::Rule => {}
-        }
-    }
-}
-
 fn push_assistant_slot(
     id: String,
     body: &str,
-    row_digests: &mut Vec<String>,
+    index: usize,
     rich_slots: &mut BTreeMap<String, RichSlot>,
 ) {
-    let blocks = markdown::blocks(body);
-    let mut permitted_links = BTreeSet::new();
-    collect_block_links(&blocks, &mut permitted_links);
-    let slot = rich_slot(&id);
-    row_digests.push(id.clone());
     rich_slots.insert(
-        slot,
+        rich_slot(&id),
         RichSlot {
             row_id: id,
             body: body.to_owned(),
-            permitted_links,
+            index,
         },
     );
 }
@@ -266,11 +189,9 @@ impl TranscriptText {
         })?;
         let scope = scoped_plugin::Scope::new(state, route, project_id);
         let run_info = run.info();
-        let ended = run.ending.is_some();
 
         let mut rich_slots = BTreeMap::new();
         let mut plugin_slots = BTreeMap::new();
-        let mut row_digests = Vec::new();
 
         for (idx, item) in run.items.iter().enumerate() {
             let id = logical_item_id(&run.id, idx, item);
@@ -289,30 +210,18 @@ impl TranscriptText {
                         plugin_slots.insert(
                             slot,
                             PluginSlot {
-                                revision: slot_rev.clone(),
+                                revision: slot_rev,
                                 origin: Origin::at(&at_msg),
                                 entries,
                             },
                         );
-                        row_digests.push(slot_rev);
                     }
-                    row_digests.push(id);
                 }
                 Item::Text(body) | Item::Heiko(body) => {
-                    push_assistant_slot(
-                        id,
-                        body,
-                        &mut row_digests,
-                        &mut rich_slots,
-                    );
+                    push_assistant_slot(id, body, idx, &mut rich_slots);
                 }
                 Item::Plugin(note) => {
-                    push_assistant_slot(
-                        id,
-                        &note.text,
-                        &mut row_digests,
-                        &mut rich_slots,
-                    );
+                    push_assistant_slot(id, &note.text, idx, &mut rich_slots);
                 }
                 Item::Anchor { plugin, key, by } => {
                     let at_anchor = AtAnchor {
@@ -329,13 +238,12 @@ impl TranscriptText {
                         plugin_slots.insert(
                             slot,
                             PluginSlot {
-                                revision: anchor_revision.clone(),
+                                revision: anchor_revision,
                                 origin: Origin::at(&at_anchor),
                                 entries,
                             },
                         );
                     }
-                    row_digests.push(anchor_revision);
                 }
                 _ => {}
             }
@@ -346,7 +254,6 @@ impl TranscriptText {
         let has_context = !context_entries.is_empty();
         if has_context {
             let ctx_rev = digest((run.id.0.as_ref(), &context_entries));
-            row_digests.push(ctx_rev.clone());
             plugin_slots.insert(
                 CONTEXT_SLOT.to_owned(),
                 PluginSlot {
@@ -357,17 +264,7 @@ impl TranscriptText {
             );
         }
 
-        let revision = digest((
-            project_id,
-            run.id.0.as_ref(),
-            ended,
-            &row_digests,
-            has_context,
-        ));
-
         Some(Self {
-            revision,
-            run_id: run.id,
             scope,
             rich_slots,
             plugin_slots,
@@ -397,17 +294,15 @@ impl TranscriptText {
         };
 
         if let Some(rich) = self.rich_slots.get(slot) {
-            let expected_run = self.run_id.clone();
-            let expected_slot = slot.to_owned();
-            let expected_revision = self.revision.clone();
+            // The native widget supplies the href from this exact Markdown body.
+            // Recheck only that its row is still displayed before opening it.
+            let row_id = rich.row_id.clone();
+            let index = rich.index;
             let scope = self.scope.clone();
             let prose = draw_markdown_prose_with_links(
                 &rich.body,
                 &Palette::HEIKO,
                 move |state: &mut RuneShellState, url: &str| {
-                    if !is_permitted_url(url) {
-                        return;
-                    }
                     if !matches!(
                         &state.window_root,
                         ActiveRoot::Installed { installation: active, .. }
@@ -416,21 +311,19 @@ impl TranscriptText {
                     {
                         return;
                     }
-                    let trimmed = url.trim();
-                    let still_active = TranscriptText::capture(state)
-                        .is_some_and(|live| {
-                            live.run_id == expected_run
-                                && live.revision == expected_revision
-                                && live
-                                    .rich_slots
-                                    .get(&expected_slot)
-                                    .is_some_and(|slot| {
-                                        slot.permitted_links.contains(trimmed)
-                                    })
-                        });
-                    if still_active {
+
+                    let live = state.with_workspace(|ws| {
+                        ws.selected_client_run().is_some_and(|run| {
+                            run.items.len() <= RICH_TRANSCRIPT_LIMIT
+                                && run.items.get(index).is_some_and(|item| {
+                                    logical_item_id(&run.id, index, item)
+                                        == row_id
+                                })
+                        })
+                    });
+                    if live {
                         state.push_desktop_action(DesktopAction::OpenUrl(
-                            trimmed.to_owned(),
+                            url.to_owned(),
                         ));
                     }
                 },

@@ -26,18 +26,46 @@ use crate::style::{
 pub type OnOpenLink<S> = Rc<dyn Fn(&mut S, &str)>;
 
 /// Returns `true` when `url` uses a supported external scheme (`http:`, `https:`, `mailto:`).
-pub fn is_supported_external_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return false;
+/// Desktop links carried by a rendered span. A pull request accepts only
+/// the Web variant. Keep the original href for accessibility and copying.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkTarget<'a> {
+    Web(&'a str),
+    Mail(&'a str),
+}
+
+impl<'a> LinkTarget<'a> {
+    pub fn parse(href: &'a str) -> Option<Self> {
+        if href.len() > 2048
+            || href
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        {
+            return None;
+        }
+        let (_, rest) = href.split_once(':')?;
+        let url = url::Url::parse(href).ok()?;
+        match url.scheme() {
+            "https" | "http" => {
+                let authority = rest.strip_prefix("//")?;
+                if authority.starts_with(['/', '?', '#'])
+                    || url.host_str()?.starts_with('.')
+                {
+                    return None;
+                }
+                Some(Self::Web(href))
+            }
+            "mailto" if !url.path().is_empty() && !rest.starts_with('/') => {
+                Some(Self::Mail(href))
+            }
+            _ => None,
+        }
     }
-    let Some((scheme, rest)) = trimmed.split_once(':') else {
-        return false;
-    };
-    match scheme.to_ascii_lowercase().as_str() {
-        "http" | "https" => rest.starts_with("//") && rest.len() > 2,
-        "mailto" => !rest.is_empty(),
-        _ => false,
+
+    fn href(self) -> &'a str {
+        match self {
+            Self::Web(href) | Self::Mail(href) => href,
+        }
     }
 }
 
@@ -315,8 +343,8 @@ fn draw_inline<S: 'static>(
         let supported_link = part
             .link
             .as_deref()
-            .filter(|url| is_supported_external_url(url))
-            .map(|url| url.trim().to_owned());
+            .and_then(LinkTarget::parse)
+            .map(|target| target.href().to_owned());
         if let Some(url) = supported_link {
             if let Some((prev_range, prev_url)) = links.last_mut()
                 && prev_range.end == start

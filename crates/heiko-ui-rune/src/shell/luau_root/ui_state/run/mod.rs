@@ -78,32 +78,6 @@ pub(crate) fn logical_item_id(
     format!("item:{index}:{}", &hex[..16])
 }
 
-/// Returns `true` only for safe external URL schemes (`https://`, `http://`,
-/// `mailto:`) without ASCII control characters.
-pub(crate) fn is_permitted_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return false;
-    }
-    let Some((scheme, rest)) = trimmed.split_once(':') else {
-        return false;
-    };
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" | "http" => {
-            rest.starts_with("//")
-                && rest.len() > 2
-                && !rest[2..].starts_with('/')
-                && !rest[2..].chars().all(char::is_whitespace)
-        }
-        "mailto" => {
-            !rest.is_empty()
-                && !rest.starts_with('/')
-                && !rest.chars().any(char::is_whitespace)
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn inspector_tab_ids(
     state: &RuneShellState,
     live_run: &RunView,
