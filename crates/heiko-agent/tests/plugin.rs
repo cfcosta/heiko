@@ -1651,6 +1651,104 @@ mod side_ask_tests {
     }
 
     #[test]
+    fn a_broken_terminal_still_bills_the_side_request_and_main_turn_once() {
+        use futures_util::{StreamExt, stream};
+        use heiko_ai::{
+            event::{AssistantEvent, DoneReason},
+            llm::{EventStream, ReasoningEffort},
+            message::{Message, Timestamp, UsageCost},
+        };
+
+        struct Broken;
+        struct Session(Settings);
+        impl Llm for Broken {
+            fn supports_output_token_limit(&self) -> bool {
+                true
+            }
+            fn open(
+                &self,
+                settings: Settings,
+            ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>>
+            {
+                Box::pin(async move { Ok(Box::new(Session(settings)) as _) })
+            }
+        }
+        impl LlmSession for Session {
+            fn settings(&self) -> &Settings {
+                &self.0
+            }
+            fn set_reasoning(&mut self, _: Option<ReasoningEffort>) {}
+            fn respond(
+                &mut self,
+                _: &[Message],
+                timestamp: Timestamp,
+            ) -> EventStream {
+                let side = self.0.max_output_tokens.is_some();
+                let terminal = |output| AssistantEvent::Done {
+                    reason: DoneReason::ToolUse,
+                    usage: Usage {
+                        output,
+                        cost: UsageCost {
+                            total: output as f64,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    response_id: None,
+                };
+                let mut events = Vec::new();
+                if !side {
+                    events.push(AssistantEvent::Start {
+                        model: "broken".into(),
+                        timestamp,
+                        response_id: None,
+                    });
+                    events.push(AssistantEvent::ToolCallStart {
+                        index: 0,
+                        id: "open".into(),
+                        name: "inspect".into(),
+                    });
+                }
+                events.push(terminal(if side { 3 } else { 7 }));
+                events.push(terminal(31));
+                stream::iter(events).boxed()
+            }
+        }
+
+        block_on(async {
+            let store = memory_store().await;
+            let observer = Arc::new(Observer::new(Admission::Allow));
+            let plugin = SideAsk::observed(observer.clone());
+            let outcome = Agent::new(Broken)
+                .plugin(plugin.clone())
+                .run("go", &store)
+                .await
+                .unwrap();
+            assert!(matches!(plugin.take(), Err(AskError::BrokeGrammar)));
+            assert_eq!(*observer.log.admitted.lock().unwrap(), [1]);
+            {
+                let attempts = observer.log.reported.lock().unwrap();
+                let [(usage, AskAttemptEnd::BrokeGrammar)] =
+                    attempts.as_slice()
+                else {
+                    panic!("{attempts:?}")
+                };
+                assert_eq!(usage.output, 3);
+            }
+            assert_eq!(observer.log.live.load(Ordering::SeqCst), 0);
+            assert_eq!(outcome.usage.output, 10);
+            assert_eq!(outcome.usage.cost.total, 10.);
+            assert!(
+                matches!(outcome.stop, super::StopReason::Error(ref message)
+                if message.contains("event grammar"))
+            );
+            let saved = store.run(&outcome.run.0).await.unwrap().unwrap();
+            assert_eq!(saved.output_tokens, 10);
+            assert_eq!(saved.cost_usd, 10.);
+        });
+    }
+
+    #[test]
     fn cancellation_in_the_poll_that_opens_a_session_prevents_dispatch() {
         use heiko_agent::plugin::ask_outside;
 

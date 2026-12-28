@@ -89,6 +89,14 @@ pub enum AssistantEvent {
 }
 
 impl AssistantEvent {
+    /// A provider can report usage even on a terminal that breaks the grammar.
+    pub(crate) fn terminal_usage(&self) -> Option<&Usage> {
+        match self {
+            Self::Done { usage, .. } | Self::Error { usage, .. } => Some(usage),
+            _ => None,
+        }
+    }
+
     /// Materialize a failure only once the route has been decided.
     pub(crate) fn failure(
         model: String,
@@ -294,7 +302,7 @@ impl Accumulator {
 
     /// Applies one event.
     pub fn push(&mut self, event: AssistantEvent) -> Result<(), GrammarError> {
-        self.apply(event).map(drop)
+        self.push_with_delta(event).map(drop)
     }
 
     /// The message so far. Blocks that are still open show the text
@@ -381,17 +389,20 @@ impl Accumulator {
         &mut self,
         event: AssistantEvent,
     ) -> Result<Option<Delta<'_>>, GrammarError> {
-        Ok(match self.apply(event)? {
+        Ok(match self.apply(event, |error, _| error)? {
             Update::Fragment(delta) => Some(delta),
             _ => None,
         })
     }
 
-    pub(crate) fn apply(
+    pub(crate) fn apply<E>(
         &mut self,
         event: AssistantEvent,
-    ) -> Result<Update<'_>, GrammarError> {
-        self.grammar.check(&event)?;
+        invalid: impl FnOnce(GrammarError, &AssistantEvent) -> E,
+    ) -> Result<Update<'_>, E> {
+        self.grammar
+            .check(&event)
+            .map_err(|error| invalid(error, &event))?;
         if let AssistantEvent::Start {
             model,
             response_id,

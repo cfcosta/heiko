@@ -1008,12 +1008,12 @@ struct Asking<'a> {
 }
 
 impl Asking<'_> {
-    fn report(&mut self, usage: &Usage, end: AskAttemptEnd) {
-        if end == AskAttemptEnd::Finished {
+    fn report(&mut self, usage: Option<&Usage>, end: AskAttemptEnd) {
+        if let Some(usage) = usage {
             (self.charge)(usage);
         }
         if let Some(mut permit) = self.permit.take() {
-            permit.report(usage, end);
+            permit.report(usage.unwrap_or(&Usage::default()), end);
         }
     }
 
@@ -1054,25 +1054,27 @@ impl Asking<'_> {
         }
         let cancel = self.cancel;
         let reply = respond::drive(&mut self, budget, cancel).await?;
-        let (end, error) = match reply.end {
+        let (usage, end, error) = match reply.end {
             End::Response | End::ContextOverflow => {
                 let message =
                     reply.answer.finish().expect("validated terminal");
-                self.report(&message.usage, AskAttemptEnd::Finished);
+                self.report(Some(&message.usage), AskAttemptEnd::Finished);
                 return Ok(message);
             }
             End::Cancelled | End::Deadline => {
-                (AskAttemptEnd::Cancelled, AskError::Cancelled)
+                (None, AskAttemptEnd::Cancelled, AskError::Cancelled)
             }
-            End::Invalid(_) => {
-                (AskAttemptEnd::BrokeGrammar, AskError::BrokeGrammar)
-            }
+            End::Invalid { reported, .. } => (
+                reported,
+                AskAttemptEnd::BrokeGrammar,
+                AskError::BrokeGrammar,
+            ),
             End::MissingTerminal => {
-                (AskAttemptEnd::NoTerminal, AskError::NoTerminal)
+                (None, AskAttemptEnd::NoTerminal, AskError::NoTerminal)
             }
             End::Cut => unreachable!("side requests have no steering"),
         };
-        self.report(&Usage::default(), end);
+        self.report(usage.as_deref(), end);
         Err(error)
     }
 }
@@ -1092,11 +1094,11 @@ impl respond::Caller for Asking<'_> {
         };
         // A grant or an open can complete in the poll that cancels us.
         if cancel.is_cancelled() {
-            self.report(&Usage::default(), AskAttemptEnd::Cancelled);
+            self.report(None, AskAttemptEnd::Cancelled);
             return Err(AskError::Cancelled);
         }
         if let Err(error) = prepared {
-            self.report(&Usage::default(), AskAttemptEnd::OpenFailed);
+            self.report(None, AskAttemptEnd::OpenFailed);
             return Err(error);
         }
         let session = match &mut self.session {
@@ -1113,7 +1115,7 @@ impl respond::Caller for Asking<'_> {
         _delay: std::time::Duration,
         previous: &AssistantMessage,
     ) {
-        self.report(&previous.usage, AskAttemptEnd::Finished);
+        self.report(Some(&previous.usage), AskAttemptEnd::Finished);
     }
 }
 
@@ -1123,6 +1125,7 @@ impl respond::Caller for Asking<'_> {
 pub enum AskAttemptEnd {
     Finished,
     Cancelled,
+    /// A malformed terminal can still carry a provider charge.
     BrokeGrammar,
     NoTerminal,
     OpenFailed,

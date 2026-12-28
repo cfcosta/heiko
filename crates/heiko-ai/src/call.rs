@@ -25,7 +25,7 @@ pub enum Input {
 }
 
 /// Exactly one finish. An error reported by the provider is a response too.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum End {
     Response,
     /// Only an input rewrite can proceed. No automatic retry is pending.
@@ -33,7 +33,12 @@ pub enum End {
     Cancelled,
     Deadline,
     Cut,
-    Invalid(GrammarError),
+    /// A malformed terminal's charge is already in the total returned by
+    /// [`InferenceCall::into_parts`]. Observers can report this attempt alone.
+    Invalid {
+        error: GrammarError,
+        reported: Option<Box<Usage>>,
+    },
     MissingTerminal,
 }
 
@@ -88,8 +93,9 @@ impl InferenceCall {
         &self.budget
     }
 
-    /// The final (possibly partial) answer and charges from *earlier*
-    /// attempts. The answer retains its own usage, including on error.
+    /// The final (possibly partial) answer and all charges outside it.
+    /// These include earlier attempts and any rejected terminal. A valid
+    /// terminal keeps its own usage in the answer, including on error.
     pub fn into_parts(mut self) -> (Accumulator, Usage) {
         self.retire_previous();
         (self.answer, self.spent)
@@ -153,8 +159,15 @@ impl InferenceCall {
         clock: impl Fn() -> Instant,
         sample: impl FnOnce() -> f64,
     ) -> Effect<'_> {
-        let end = match self.answer.apply(event) {
-            Err(error) => End::Invalid(error),
+        let update = self.answer.apply(event, |error, event| {
+            let reported = event.terminal_usage().map(|usage| {
+                self.spent += usage;
+                Box::new(usage.clone())
+            });
+            End::Invalid { error, reported }
+        });
+        let end = match update {
+            Err(invalid) => invalid,
             Ok(Update::Boundary) => return Effect::Read,
             Ok(Update::Fragment(delta)) => return Effect::Emit(delta),
             Ok(Update::Failure(message, class))

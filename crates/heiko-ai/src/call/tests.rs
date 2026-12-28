@@ -110,6 +110,40 @@ fn retry_wakes_once_and_charges_once_even_when_interrupted() {
 }
 
 #[test]
+fn only_the_first_rejected_terminal_can_add_to_the_ledger() {
+    for bad_terminal in [false, true] {
+        let now = Instant::now();
+        let mut call = InferenceCall::new(AttemptBudget::default());
+        begin(&mut call, now);
+        let Effect::Retry { at, .. } = call.step(fail(), || now, || 0.5) else {
+            panic!("expected retry");
+        };
+        assert!(matches!(
+            call.step(Input::Ready, || at, || unreachable!()),
+            Effect::Send
+        ));
+        let invalid = if bad_terminal {
+            // A retryable Error before Start is still a grammar failure.
+            fail()
+        } else {
+            Input::Event(AssistantEvent::TextStart { index: 0 })
+        };
+        let Effect::Finish(End::Invalid { error, reported }) =
+            call.advance(invalid)
+        else {
+            panic!("invalid event did not stop the call");
+        };
+        assert_eq!(error.position, 0);
+        assert_eq!(reported.map(|u| u.output), bad_terminal.then_some(7));
+        assert!(matches!(call.advance(fail()), Effect::Ignore));
+        assert_eq!(call.budget().number(), 2);
+        let (answer, other) = call.into_parts();
+        assert!(answer.partial().is_none());
+        assert_eq!(other.output, if bad_terminal { 14 } else { 7 });
+    }
+}
+
+#[test]
 fn acknowledgement_output_and_loss_each_block_replay_on_both_routes() {
     for kind in [TransportKind::WebSocket, TransportKind::Http] {
         for ack in [false, true] {

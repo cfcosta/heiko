@@ -52,7 +52,10 @@ impl Stream for Watched {
         state.reader = next.is_pending().then(|| cx.waker().clone());
         if let Poll::Ready(batch) = &next
             && batch.as_ref().is_none_or(|events| {
-                events.last().is_some_and(super::is_terminal)
+                events
+                    .last()
+                    .and_then(AssistantEvent::terminal_usage)
+                    .is_some()
             })
         {
             self.alarm.abort();

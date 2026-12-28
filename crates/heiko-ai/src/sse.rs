@@ -497,11 +497,7 @@ where
     fn check_batch(&mut self, events: &mut Vec<AssistantEvent>, last: bool) {
         for (i, event) in events.iter().enumerate() {
             if let Err(error) = self.grammar.check(event) {
-                let usage = match event {
-                    AssistantEvent::Done { usage, .. }
-                    | AssistantEvent::Error { usage, .. } => usage.clone(),
-                    _ => Usage::default(),
-                };
+                let usage = event.terminal_usage().cloned().unwrap_or_default();
                 events.truncate(i);
                 self.push_error(events, error.to_string(), Class::Fatal, usage);
                 return;
@@ -541,13 +537,6 @@ where
         events.push(error);
         self.grammar.phase.finish();
     }
-}
-
-fn is_terminal(ev: &AssistantEvent) -> bool {
-    matches!(
-        ev,
-        AssistantEvent::Done { .. } | AssistantEvent::Error { .. }
-    )
 }
 
 #[cfg(test)]

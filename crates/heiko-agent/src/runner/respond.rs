@@ -276,7 +276,7 @@ impl Runner {
             End::Response | End::ContextOverflow | End::Cut => None,
             End::Cancelled => Some((MessageStop::Aborted, CANCELLED)),
             End::Deadline => Some((MessageStop::Aborted, TIMED_OUT)),
-            End::Invalid(_) => Some((
+            End::Invalid { .. } => Some((
                 MessageStop::Error,
                 "the model's response broke the event grammar",
             )),

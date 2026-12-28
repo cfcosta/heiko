@@ -401,10 +401,7 @@ impl Response {
     /// The next event. Reading it returns its byte credits to the queues.
     pub async fn next(&mut self) -> Option<AssistantEvent> {
         let event = self.events.recv().await?;
-        if matches!(
-            event,
-            AssistantEvent::Done { .. } | AssistantEvent::Error { .. }
-        ) {
+        if event.terminal_usage().is_some() {
             self.cancel.lock().expect("not poisoned").take();
         }
         Some(event)
