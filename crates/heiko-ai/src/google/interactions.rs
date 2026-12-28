@@ -12,7 +12,7 @@ use crate::{
     history::Revision,
     http::{self, Dialer, Tls},
     llm::{Llm, LlmError, LlmSession},
-    message::{AssistantBlock, InputBlock, Message, StopReason, UserContent},
+    message::{AssistantBlock, InputBlock, Message, UserContent},
     refusal::Refusal,
     responses::{
         input::InputItems,
@@ -94,8 +94,7 @@ pub fn build_request_body(
     settings: &Settings,
     transcript: &[Message],
 ) -> Value {
-    let input: Vec<Value> =
-        transcript.iter().flat_map(convert_message).collect();
+    let input: Vec<Value> = Conversion::default().steps(transcript).collect();
 
     let mut body = request_fields(settings);
     body.insert("input".into(), Value::Array(input));
@@ -152,6 +151,7 @@ fn request_fields(settings: &Settings) -> Map<String, Value> {
 struct Steps {
     revision: Option<Arc<Revision>>,
     converted: usize,
+    conversion: Conversion,
     input: InputItems,
 }
 
@@ -159,7 +159,9 @@ impl Steps {
     fn payload(&mut self, settings: &Settings, source: Source<'_>) -> Payload {
         let (messages, revision) = match source {
             Source::Slice(messages) => (messages, None),
-            Source::History(history) => (&history[..], Some(&history.revision)),
+            Source::History(history) => {
+                (&history[..], Some(history.revision()))
+            }
         };
         if !self
             .revision
@@ -169,13 +171,13 @@ impl Steps {
         {
             self.revision = revision.cloned();
             self.converted = 0;
+            self.conversion = Conversion::default();
             self.input = InputItems::default();
         }
         if self.converted < messages.len() {
             self.input.append(
-                messages[self.converted..]
-                    .iter()
-                    .flat_map(convert_message)
+                self.conversion
+                    .steps(&messages[self.converted..])
                     .map(Arc::new),
             );
             self.converted = messages.len();
@@ -207,6 +209,34 @@ fn convert_input_block(block: &InputBlock, pad_empty: bool) -> Value {
             "mime_type": img.mime_type,
             "data": img.data,
         }),
+    }
+}
+
+/// The tail can start in the middle of an interrupted exchange when a
+/// caller appends one row at a time. Keep its disposition across appends.
+#[derive(Default)]
+struct Conversion {
+    interrupted: bool,
+}
+
+impl Conversion {
+    fn steps<'a>(
+        &'a mut self,
+        messages: &'a [Message],
+    ) -> impl Iterator<Item = Value> + 'a {
+        messages
+            .iter()
+            .filter(|message| {
+                match message {
+                    Message::Assistant(answer) => {
+                        self.interrupted = answer.interrupted()
+                    }
+                    Message::User(_) => self.interrupted = false,
+                    Message::ToolResult(_) => {}
+                }
+                !self.interrupted
+            })
+            .flat_map(convert_message)
     }
 }
 
@@ -255,9 +285,6 @@ fn convert_message(message: &Message) -> Vec<Value> {
             })]
         }
         Message::Assistant(assistant) => {
-            if assistant.stop_reason == StopReason::Error {
-                return Vec::new();
-            }
             let mut steps = Vec::new();
             for block in &assistant.content {
                 match block {
@@ -371,6 +398,8 @@ fn extract_resets_in(text: &str) -> Option<String> {
 }
 
 mod parser;
+#[cfg(test)]
+mod replay_tests;
 pub use parser::InteractionsParser;
 
 // ---------------------------------------------------------------------------

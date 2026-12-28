@@ -4,6 +4,8 @@
 //! messages are tagged by `role`, content blocks by `type`, and field
 //! names are camelCase. Only the OpenAI Responses subset is kept.
 
+pub mod history;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -264,6 +266,12 @@ pub struct AssistantMessage {
 }
 
 impl AssistantMessage {
+    /// An interrupted response and its tool results stay in the log but
+    /// are not replayed as steps in a new provider request.
+    pub fn interrupted(&self) -> bool {
+        matches!(self.stop_reason, StopReason::Error | StopReason::Aborted)
+    }
+
     /// What the model said, one text block a line.
     pub fn text(&self) -> String {
         self.content

@@ -128,6 +128,12 @@ impl Model {
         for entry in &self.runs[run].own {
             match entry {
                 Entry::Plugin { .. } => continue,
+                // This generator only emits text replies. Any generated
+                // standalone tool result is corrupt, even if a later edit
+                // would hide the invalid exchange from the working view.
+                Entry::Message(heiko_messages::Message::ToolResult(_)) => {
+                    return None;
+                }
                 Entry::Message(message) => {
                     issued += 1;
                     revision += 1;

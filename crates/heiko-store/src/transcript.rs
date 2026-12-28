@@ -3,9 +3,22 @@
 
 use std::ops::Deref;
 
+use heiko_messages::{
+    AssistantBlock,
+    UserMessage,
+    history::Transcript as Buffer,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, Message, Result, Slot, StoreError, Trigger};
+use crate::{
+    Entry,
+    Message,
+    Result,
+    Slot,
+    StoreError,
+    Trigger,
+    exchange::{ClosedTurn, Exchange, ExchangeError, Group},
+};
 
 #[derive(
     Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize,
@@ -103,11 +116,111 @@ pub struct LastEdit {
     pub trigger: Trigger,
 }
 
+/// The effective session history. Only user messages and closed turns
+/// can be appended. Every edit carries the result of parsing its new
+/// exchanges, including the original identity of retained rows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Transcript {
-    messages: Vec<Message>,
+    messages: Buffer,
+    groups: Vec<Group>,
     positions: Positions,
     latest: Option<LastEdit>,
+}
+
+fn corrupt(error: ExchangeError) -> StoreError {
+    StoreError::CorruptHistory(error.to_string())
+}
+
+/// Compile a row proposal against the actual exchanges it was offered.
+/// Matching by provider ID after dropping rows can silently splice the
+/// result of a later call onto an earlier call with the same ID.
+fn layout(
+    before: &[Message],
+    original: &[Group],
+    slots: &[Slot],
+) -> Result<Vec<Group>> {
+    let rows = project(slots, before.iter(), std::convert::identity)?;
+    let source =
+        |row| &original[original.partition_point(|g| g.rows.end <= row)];
+    let mut groups = Vec::new();
+    let mut at = 0;
+    while at < slots.len() {
+        // Whole retained exchanges already have their call associations.
+        if let Slot::Keep(row) = slots[at] {
+            let old = source(row);
+            let end = at + old.rows.len();
+            if row == old.rows.start
+                && slots.get(at..end).is_some_and(|kept| {
+                    kept.iter()
+                        .zip(old.rows.clone())
+                        .all(|(slot, i)| *slot == Slot::Keep(i))
+                })
+            {
+                groups.push(old.at(at));
+                at = end;
+                continue;
+            }
+        }
+        let group = Group::parse(&rows, at).map_err(corrupt)?;
+        let mut kept =
+            slots[group.rows.clone()]
+                .iter()
+                .filter_map(|slot| match slot {
+                    Slot::Keep(row) => Some(*row),
+                    Slot::Insert(_) => None,
+                });
+        if let Some(first) = kept.next() {
+            let old = source(first);
+            if kept.any(|row| !old.rows.contains(&row)) {
+                return Err(StoreError::CorruptHistory(
+                    "rewrite combines rows from different tool exchanges"
+                        .into(),
+                ));
+            }
+            match &slots[at] {
+                Slot::Keep(_) if old.rows.len() != group.rows.len() => {
+                    return Err(StoreError::CorruptHistory(
+                        "rewrite changed whether an interrupted call ran"
+                            .into(),
+                    ));
+                }
+                // Pruning may replace an assistant to omit selected calls.
+                // Every retained result must still answer its original call.
+                Slot::Insert(_) => {
+                    let calls = old
+                        .calls(before)
+                        .map(|(call, row)| (row, call))
+                        .collect::<std::collections::BTreeMap<_, _>>();
+                    for (call, row) in group.calls(&rows) {
+                        if let Slot::Keep(i) = slots[row]
+                            && calls.get(&i) != Some(&call)
+                        {
+                            return Err(StoreError::CorruptHistory(format!(
+                                "rewrite changed the call for retained result {}",
+                                call.id
+                            )));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        at = group.rows.end;
+        groups.push(group);
+    }
+    Ok(groups)
+}
+
+/// A compatibility boundary for proposals made over a bare message slice.
+/// The live driver uses [`Transcript::projected`] with its existing index.
+pub fn project_messages(
+    before: &[Message],
+    slots: &[Slot],
+) -> Result<Vec<Message>> {
+    let mut original = Vec::new();
+    Group::parse_from(before, 0, &mut original).map_err(corrupt)?;
+    layout(before, &original, slots)?;
+    project(slots, before.iter().cloned(), Message::clone)
 }
 
 impl Transcript {
@@ -126,12 +239,16 @@ impl Transcript {
                             "context edit targets a different revision".into(),
                         ));
                     }
+                    view.parse_tail()?;
+                    view.groups =
+                        layout(&view.messages, &view.groups, &edit.slots)?;
                     view.positions = view.positions.revised(&edit.slots)?;
                     view.messages = project(
                         &edit.slots,
-                        view.messages.into_iter(),
+                        view.messages.into_messages().into_iter(),
                         Message::clone,
-                    )?;
+                    )?
+                    .into();
                     view.latest = Some(LastEdit {
                         plugin,
                         details: edit.details,
@@ -140,9 +257,96 @@ impl Transcript {
                 }
             }
         }
+        view.parse_tail()?;
         Ok(view)
     }
 
+    fn parse_tail(&mut self) -> Result<()> {
+        let start = self.groups.last().map_or(0, |group| group.rows.end);
+        Group::parse_from(&self.messages, start, &mut self.groups)
+            .map_err(corrupt)
+    }
+
+    /// Preserve the current view for plugin callbacks and cache accounting.
+    /// Reject a malformed proposal before copying retained message bodies.
+    pub fn projected(&self, slots: &[Slot]) -> Result<Self> {
+        let groups = layout(&self.messages, &self.groups, slots)?;
+        let positions = self.positions.revised(slots)?;
+        let messages =
+            project(slots, self.messages.iter().cloned(), Message::clone)?;
+        Ok(Self {
+            messages: messages.into(),
+            groups,
+            positions,
+            latest: None,
+        })
+    }
+
+    pub fn exchanges(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = Exchange<'_>> + ExactSizeIterator {
+        self.groups.iter().map(|group| Exchange {
+            group,
+            messages: &self.messages,
+        })
+    }
+
+    /// Resolve a row to its entire exchange, including out-of-order results.
+    pub fn exchange_at(&self, row: usize) -> Option<Exchange<'_>> {
+        let index = self.groups.partition_point(|group| group.rows.end <= row);
+        self.groups.get(index).map(|group| Exchange {
+            group,
+            messages: &self.messages,
+        })
+    }
+
+    /// Only the current, complete reply is eligible for a stop hook.
+    pub fn last_reply(&self) -> Option<&heiko_messages::AssistantMessage> {
+        let last = self.exchanges().next_back()?;
+        match last.head() {
+            Message::Assistant(answer)
+                if last.kind() == crate::ExchangeKind::Reply =>
+            {
+                Some(answer)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn push_user(&mut self, user: UserMessage) -> MessageId {
+        self.groups.push(Group::user(self.messages.len()));
+        self.messages.push(Message::User(user));
+        self.positions.append(1);
+        MessageId(self.positions.issued)
+    }
+
+    pub fn append_turn(&mut self, mut turn: ClosedTurn) {
+        let start = self.messages.len();
+        self.positions.append(turn.messages.len());
+        turn.group.rows = start..start + turn.messages.len();
+        self.groups.push(turn.group);
+        self.messages.extend(turn.messages);
+    }
+
+    /// Reasoning is private to the model that generated it. Removing it
+    /// changes the input prefix but preserves every row and call identity.
+    pub fn keep_reasoning_of(&mut self, model: &str) {
+        let mut messages = std::mem::take(&mut self.messages).into_messages();
+        for message in &mut messages {
+            if let Message::Assistant(assistant) = message
+                && assistant.model != model
+            {
+                assistant.content.retain(|block| {
+                    !matches!(block, AssistantBlock::Thinking(_))
+                });
+            }
+        }
+        self.messages = messages.into();
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.messages
+    }
     pub fn positions(&self) -> &Positions {
         &self.positions
     }
@@ -150,10 +354,10 @@ impl Transcript {
         self.latest.as_ref()
     }
     pub fn into_parts(self) -> (Vec<Message>, Positions, Option<LastEdit>) {
-        (self.messages, self.positions, self.latest)
+        (self.messages.into_messages(), self.positions, self.latest)
     }
     pub fn into_messages(self) -> Vec<Message> {
-        self.messages
+        self.messages.into_messages()
     }
 }
 

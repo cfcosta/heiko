@@ -6,8 +6,6 @@
 //! and to offer an overflow to context plugins; plugins use them to
 //! decide when to rewrite.
 
-mod exchanges;
-pub use exchanges::{ExchangeError, Exchanges};
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
@@ -17,6 +15,7 @@ use heiko_ai::message::{
     Usage,
     UserContent,
 };
+pub use heiko_store::{Exchange, ExchangeError, ExchangeKind, Exchanges};
 
 /// Characters an image contributes to the `chars / 4` estimate (pi's
 /// `ESTIMATED_IMAGE_CHARS`).

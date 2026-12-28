@@ -8,7 +8,19 @@
 use std::{error::Error, fmt::Debug, sync::Arc};
 
 use async_trait::async_trait;
+mod exchange;
 mod transcript;
+pub use exchange::{
+    ClosedTurn,
+    CompletedCall,
+    Exchange,
+    ExchangeError,
+    ExchangeKind,
+    Exchanges,
+    PendingTools,
+    ToolOutcome,
+    Turn,
+};
 pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
 pub use transcript::{
@@ -18,6 +30,7 @@ pub use transcript::{
     Revision,
     Transcript,
     project,
+    project_messages,
 };
 
 #[derive(Debug, thiserror::Error)]

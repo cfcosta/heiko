@@ -106,12 +106,12 @@ impl InputCache {
         let same = if self
             .revision
             .as_ref()
-            .is_some_and(|id| Arc::ptr_eq(id, &history.revision))
+            .is_some_and(|id| Arc::ptr_eq(id, history.revision()))
         {
             self.groups.len()
         } else {
             self.exact.clear();
-            self.revision = Some(history.revision.clone());
+            self.revision = Some(history.revision().clone());
             0
         };
         self.update(same, &history[same..], 0)
