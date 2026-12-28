@@ -14,7 +14,6 @@ local function render_row(
 			kit.dispatch({
 				kind = "active_work_open",
 				run = row.run,
-				project = row.project,
 			}),
 			"active-run-" .. row.run
 		),
@@ -32,9 +31,11 @@ local function render_row(
 	local unread = kit.non_empty(row.unread_label)
 
 	local control: heiko.Piece
-	if row.live and row.cancelling then
+	if row.control.kind == "cancelling" then
 		control = kit.caption("Cancelling…")
-	elseif row.live then
+	elseif row.control.kind == "offline" then
+		control = kit.caption("Offline")
+	elseif row.control.kind == "live" then
 		control = ui.style(
 			ui.button(
 				"Stop",

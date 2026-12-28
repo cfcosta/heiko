@@ -734,9 +734,9 @@ impl Input {
         if self.ui_state.contains_key("transcript_page")
             && self
                 .ui_state
-                .get("run_steer")
-                .and_then(|s| s.get("ended"))
-                .is_none_or(serde_json::Value::is_null)
+                .get("run_chrome")
+                .and_then(|s| s.pointer("/control/kind"))
+                .is_some_and(|kind| kind != "ended")
         {
             mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
         }

@@ -174,5 +174,5 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 fn nothing_open_says_so() {
     let catalog = make_catalog(&[("personal", "heiko")]);
     let runner = make_runner(PHONE, &catalog, None, Route::Active);
-    assert!(has_live_text(&runner, "No run is open in any project."));
+    assert!(has_live_text(&runner, "No sessions are open."));
 }

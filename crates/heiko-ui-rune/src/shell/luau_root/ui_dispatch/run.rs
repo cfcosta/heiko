@@ -57,18 +57,11 @@ pub(super) fn apply(
                 state.navigate_workspace(Route::PullRequest(run_id));
             }
         }
-        RunAction::RunHeaderCancel => {
-            let live_run = state.with_workspace(|ws| {
-                let Route::Run(_) = ws.route() else {
-                    return None;
-                };
-                let run = ws.selected_client_run().run()?;
-                run.status.is_live().then(|| run.id.clone())
-            });
-            if let Some(run_id) = live_run
-                && !state.cancelling_runs.contains(run_id.0.as_ref())
+        RunAction::RunHeaderCancel { run } => {
+            if let Some(id) = active_run_id(state)
+                && id.0.as_ref() == run
             {
-                state.stop_run(&run_id);
+                state.stop_run(&id);
             }
         }
         RunAction::RunHeaderDismissAlert => {
@@ -82,16 +75,6 @@ pub(super) fn apply(
             }
         }
 
-        RunAction::RunSteerCancelRun { run } => {
-            if let Some(run_id) = active_run_id(state)
-                && run_id.0.as_ref() == run.as_str()
-                && state.remote_connection() != Some(false)
-                && state.can_cancel_active_run()
-                && !state.is_cancelling_active_run()
-            {
-                state.stop_run(&run_id);
-            }
-        }
         RunAction::RunSteerRecover { run, request } => {
             state.recover_pending_steer(&run, request);
         }
@@ -223,4 +206,43 @@ fn apply_open_link(state: &mut RuneShellState, url: &str) {
     if has_link {
         state.push_desktop_action(DesktopAction::OpenUrl(trimmed.to_owned()));
     }
+}
+
+#[test]
+fn stop_rejects_a_stale_header_an_offline_client_and_a_duplicate() {
+    use heiko_ui_state::{
+        WorkspaceEvent,
+        update::HostUpdate,
+        view::{RunStatus, RunView},
+    };
+
+    let mut state = RuneShellState::new_workspace(390.);
+    state.use_remote_shell();
+    state.set_remote_connection(true);
+    for id in ["alpha", "beta"] {
+        let mut run = RunView::new(RunId(id.into()), id, "coder", "m");
+        run.status = RunStatus::Running;
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+    }
+    state.navigate_workspace(Route::run_id("beta"));
+    state.take_workspace_events();
+    let click = |state: &mut RuneShellState, run: &str| {
+        apply(
+            state,
+            &mut Vec::new(),
+            RunAction::RunHeaderCancel { run: run.into() },
+        );
+    };
+    click(&mut state, "alpha");
+    state.set_remote_connection(false);
+    click(&mut state, "beta");
+    state.apply(ShellAction::StopActiveRun);
+    assert!(state.take_workspace_events().is_empty());
+    state.set_remote_connection(true);
+    click(&mut state, "beta");
+    state.apply(ShellAction::StopActiveRun);
+    click(&mut state, "beta");
+    assert!(
+        matches!(state.take_workspace_events().as_slice(),[WorkspaceEvent::Cancel{run}] if run.0.as_ref()=="beta")
+    );
 }

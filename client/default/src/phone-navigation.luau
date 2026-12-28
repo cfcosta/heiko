@@ -53,7 +53,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		table.insert(secondary, ui.style(ui.button("Details", details_action, "phone-details"), {variant = "ghost"}))
 	end
 	local run_chrome = if state ~= nil then state.run_chrome else nil
-	if run_chrome ~= nil and run_chrome.available then
+	if run_chrome ~= nil and run_chrome.kind == "ready" then
 		local review = run_chrome.review
 		if review ~= nil then
 			local push_style: heiko.Style = { variant = "primary" }
@@ -70,11 +70,11 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 				)
 			)
 		end
-	end
-	if phone.cancellation == "available" then
-		table.insert(secondary, ui.style(ui.button("Cancel", kit.dispatch({ kind = "phone_nav", action = "cancel_run" }), "phone-cancel-run"), {variant = "danger"}))
-	elseif phone.cancellation == "pending" then
-		table.insert(secondary, ui.text("Cancelling…"))
+		if run_chrome.control.kind == "live" then
+			table.insert(secondary, ui.style(ui.button("Cancel", { kind = "run_header_cancel", run = run_chrome.run }, "phone-cancel-run"), {variant = "danger"}))
+		elseif run_chrome.control.kind == "cancelling" then
+			table.insert(secondary, ui.text("Cancelling…"))
+		end
 	end
 	if phone.unsent > 0 then
 		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", kit.dispatch({ kind = "phone_nav", action = "outbox" }), "phone-outbox"))

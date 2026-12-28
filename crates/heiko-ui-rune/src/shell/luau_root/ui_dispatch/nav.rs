@@ -77,9 +77,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
             }
         }
         NavDispatch::ActiveWorkStop { run } => {
-            if has_active_work(state, &run, Some(true))
-                && !state.cancelling_runs.contains(run.as_str())
-            {
+            if has_active_work(state, &run, Some(true)) {
                 state.stop_run(&RunId(run.into()));
             }
         }
@@ -460,12 +458,6 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
         "search" => state.apply(ShellAction::OpenSearch),
         "details" if state.active_run_id().is_some() => {
             state.apply(ShellAction::ToggleInspector);
-        }
-        "cancel_run"
-            if state.can_cancel_active_run()
-                && !state.is_cancelling_active_run() =>
-        {
-            state.apply(ShellAction::StopActiveRun);
         }
         "outbox" => {
             let step = state.with_workspace(|ws| {

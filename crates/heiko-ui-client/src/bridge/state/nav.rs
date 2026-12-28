@@ -8,15 +8,12 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActiveWorkRow {
     pub run: String,
-    pub revision: String,
-    pub project: String,
     pub title: String,
     pub context: String,
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread_label: Option<String>,
-    pub live: bool,
-    pub cancelling: bool,
+    pub control: super::run::RunControls,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -96,8 +93,6 @@ pub struct PhoneNavigationState {
     pub attention: usize,
     pub unsent: usize,
     pub details: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cancellation: Option<&'static str>,
     pub has_run_banners: bool,
 }
 

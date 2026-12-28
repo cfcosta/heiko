@@ -366,11 +366,10 @@ pub enum RunCommand {
         run: String,
     },
     RunHeaderOpenReview,
-    RunHeaderCancel,
-    RunHeaderDismissAlert,
-    RunSteerCancelRun {
+    RunHeaderCancel {
         run: String,
     },
+    RunHeaderDismissAlert,
     RunSteerRecover {
         run: String,
         request: heiko_identity::RequestId,

@@ -55,19 +55,32 @@ pub struct RunAlertView {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct RunChromeState {
-    pub revision: String,
-    pub available: bool,
-    pub project: String,
-    pub branch: String,
-    pub title: String,
-    pub can_cancel: bool,
-    pub cancelling: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub review: Option<ReviewChromeBadge>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub alert: Option<RunAlertView>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunControls {
+    Idle,
+    Live,
+    Cancelling,
+    Offline,
+    Ended { reason: &'static str },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunChromeState {
+    Unavailable,
+    Ready {
+        run: String,
+        owner: String,
+        branch: Option<String>,
+        title: String,
+        control: RunControls,
+        pending: Vec<PendingSteerRow>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<ReviewChromeBadge>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alert: Option<RunAlertView>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -86,19 +99,6 @@ pub struct PendingSteerRow {
     pub text: String,
     pub image_labels: Vec<String>,
     pub status: SteerDeliveryView,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RunSteerState {
-    pub run: String,
-    pub project: String,
-    pub revision: String,
-    pub offline: bool,
-    pub can_cancel: bool,
-    pub cancelling: bool,
-    pub pending: Vec<PendingSteerRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended: Option<&'static str>,
 }
 
 // ---------------------------------------------------------------------------

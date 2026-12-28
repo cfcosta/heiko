@@ -187,6 +187,6 @@ t.screen("client_active_work opens directly on bundled client root and preserves
 	}))
 	require_client_root(app)
 	app:assert_route("Active")
-	t.equal(has_text(app, "No run is open in any project.", 244), true, "empty state copy shown")
+	t.equal(has_text(app, "No sessions are open.", 244), true, "empty state copy shown")
 	app:assert_layout_clean()
 end)

@@ -1,5 +1,4 @@
-//! Direct-bridge `window.state` projections for `new_run`, `run_chrome`,
-//! `run_steer`.
+//! Client projections for starting a session and steering an open one.
 
 use heiko_ui_client::bridge::state::run::{
     LaunchStatusView,
@@ -10,7 +9,6 @@ use heiko_ui_client::bridge::state::run::{
     PendingSteerRow,
     RunAlertView,
     RunChromeState,
-    RunSteerState,
     SteerDeliveryView,
 };
 use heiko_ui_state::{
@@ -41,7 +39,6 @@ const MAX_ERROR_BYTES: usize = 400;
 pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
     insert_opt(map, "new_run", capture_new_run(state));
     insert_opt(map, "run_chrome", capture_run_chrome(state));
-    insert_opt(map, "run_steer", capture_run_steer(state));
 }
 
 fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
@@ -137,38 +134,20 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
 
 fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
     state.with_workspace(|workspace| {
-        let Route::Run(route_id) = workspace.route() else {
+        let Route::Run(_) = workspace.route() else {
             return None;
         };
         let selected = workspace.selected_client_run();
-        let project_id = workspace.project;
-        let Some(run) = selected
-            .run()
-            .filter(|run| run.title.len() <= MAX_TITLE_BYTES)
-        else {
-            return Some(RunChromeState {
-                revision: digest((
-                    "unavailable",
-                    route_id.0.as_ref(),
-                    project_id,
-                )),
-                ..Default::default()
-            });
+        let Some(run) = selected.run() else {
+            return Some(RunChromeState::Unavailable);
         };
-        let project_label =
-            workspace.synced.catalog.project(&run.project).map_or_else(
-                || run.project.to_string(),
-                |entry| entry.name.clone(),
-            );
+        let catalog = &workspace.synced.catalog;
+        let owner = catalog.project_name(&run.project).to_owned();
         let branch = run
             .checkout
             .as_ref()
-            .and_then(|id| workspace.synced.catalog.repo_by_id(id))
-            .and_then(|repo| repo.trunk.clone())
-            .unwrap_or_default();
-        let can_cancel = run.status.is_live();
-        let cancelling =
-            can_cancel && state.cancelling_runs.contains(run.id.0.as_ref());
+            .and_then(|id| catalog.repo_by_id(id))
+            .and_then(|repo| repo.trunk.clone());
         let pr = workspace.synced.reviews.get(&run.id);
         let review = crate::shell::luau_root::ui_state::review::review_chrome(
             run,
@@ -183,46 +162,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
                 title: alert.title.clone(),
                 message: alert.message.clone(),
             });
-        let revision = digest((
-            project_id,
-            &project_label,
-            run.id.0.as_ref(),
-            &branch,
-            &run.title,
-            can_cancel,
-            cancelling,
-        ));
-        Some(RunChromeState {
-            revision,
-            available: true,
-            project: project_label,
-            branch,
-            title: run.title.clone(),
-            can_cancel,
-            cancelling,
-            review,
-            alert,
-        })
-    })
-}
-
-fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
-    state.with_workspace(|workspace| {
-        let Route::Run(route_id) = workspace.route() else {
-            return None;
-        };
-        let run = workspace.selected_client_run().run()?;
-        if run.id != *route_id {
-            return None;
-        }
-        let project = run.project.to_string();
-        let offline = state.remote_connection() == Some(false);
-        let ended = run.ending.as_ref().map(|ending| ending.headline());
-        let is_live = ended.is_none() && run.status.is_live();
-        let cancelling =
-            is_live && state.cancelling_runs.contains(run.id.0.as_ref());
-        let can_cancel = !offline && is_live && !cancelling;
-
         let pending: Vec<PendingSteerRow> = state
             .pending_steers_for(run.id.0.as_ref())
             .iter()
@@ -245,33 +184,21 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
                     .collect();
                 PendingSteerRow {
                     request: steer.request,
-
                     text: capped(&steer.text, MAX_TEXT_BYTES),
                     image_labels,
                     status,
                 }
             })
             .collect();
-
-        let revision = digest((
-            &project,
-            run.id.0.as_ref(),
-            offline,
-            can_cancel,
-            cancelling,
-            pending.len(),
-            ended.is_some(),
-        ));
-
-        Some(RunSteerState {
+        Some(RunChromeState::Ready {
             run: run.id.0.to_string(),
-            project,
-            revision,
-            offline,
-            can_cancel,
-            cancelling,
+            owner,
+            title: capped(&run.title, MAX_TITLE_BYTES),
+            branch,
+            control: state.run_controls(run),
             pending,
-            ended,
+            review,
+            alert,
         })
     })
 }

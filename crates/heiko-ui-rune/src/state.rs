@@ -10,6 +10,7 @@ use std::{
 
 use heiko_agent::event::{RequestId, RunEvent};
 use heiko_crdt::dot::ReplicaId;
+use heiko_ui_client::bridge::state::run::RunControls;
 use heiko_ui_plugin::{OwnerId, RepoId};
 pub use heiko_ui_shell::{
     BuiltInSlashCommand,
@@ -38,6 +39,7 @@ use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
     update::HostUpdate,
+    view::RunView,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::TextEdit;
@@ -155,7 +157,7 @@ pub struct RuneShellState {
     )>,
     pub(crate) pair_revision: u64,
     /// Runs for which a `Cancel` request is currently in flight.
-    pub cancelling_runs: HashSet<RunId>,
+    cancelling_runs: HashSet<RunId>,
     pub(crate) repo_filter: SyncedEdit,
     pub(crate) pair_address: SyncedEdit,
     pub(crate) pair_code: TextEdit,
@@ -1372,11 +1374,6 @@ impl RuneShellState {
                 self.attach(image);
             }
             ShellAction::StopActiveRun => {
-                if !self.can_cancel_active_run()
-                    || self.is_cancelling_active_run()
-                {
-                    return;
-                }
                 if let Route::Run(run) =
                     self.with_workspace(|ws| ws.route().clone())
                 {
@@ -1523,40 +1520,39 @@ impl RuneShellState {
     }
 
     /// Whether the active run can currently be cancelled.
-    pub fn can_cancel_active_run(&self) -> bool {
-        self.with_workspace(|ws| {
-            let Route::Run(id) = ws.route() else {
-                return false;
-            };
-            ws.synced
-                .runs
-                .iter()
-                .find(|r| &r.id == id)
-                .is_some_and(|r| r.status.is_live())
-        })
+    pub(crate) fn run_controls(&self, run: &RunView) -> RunControls {
+        if let Some(ending) = &run.ending {
+            RunControls::Ended {
+                reason: ending.headline(),
+            }
+        } else if run.status.is_live()
+            && self.cancelling_runs.contains(run.id.0.as_ref())
+        {
+            RunControls::Cancelling
+        } else if self.remote_connection() == Some(false) {
+            RunControls::Offline
+        } else if run.status.is_live() {
+            RunControls::Live
+        } else {
+            RunControls::Idle
+        }
     }
 
-    /// Requests a stop once for a live run, from any shell control.
     pub(crate) fn stop_run(&mut self, run: &heiko_agent::tool::RunId) {
-        let live = self.with_workspace(|ws| {
+        let control = self.with_workspace(|ws| {
             ws.synced
                 .runs
                 .iter()
-                .any(|view| view.id == *run && view.status.is_live())
+                .find(|view| view.id == *run)
+                .map(|view| self.run_controls(view))
         });
-        if live && self.cancelling_runs.insert(run.0.to_string()) {
+        if control == Some(RunControls::Live) {
+            self.cancelling_runs.insert(run.0.to_string());
             self.pending_workspace_events
                 .push(WorkspaceEvent::Cancel { run: run.clone() });
         }
     }
 
-    /// Whether a `Cancel` request is currently in flight for the active run.
-    pub fn is_cancelling_active_run(&self) -> bool {
-        self.active_run_id()
-            .is_some_and(|id| self.cancelling_runs.contains(&id))
-    }
-
-    /// Whether the phone navigation drawer is currently visible.
     pub fn phone_drawer_visible(&self) -> bool {
         self.overlay.is_phone_drawer()
             && (self.phone_preview || self.layout().is_phone())

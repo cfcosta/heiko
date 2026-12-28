@@ -156,11 +156,11 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./new-run").render(state.new_run, window, navigation, children)
 	end
 	if state and state.run_chrome then
-		local run_body = if state.transcript_page and state.run_chrome.available
+		local run_body = if state.transcript_page and state.run_chrome.kind == "ready"
 			then require("./transcript-page").render(state.transcript_page, window, navigation, children)
 			else heiko.ui.text("This run is unavailable.")
-		if state.run_steer then
-			local steer_ui = require("./run-steer").render(state.run_steer, navigation)
+		if state.run_chrome.kind == "ready" then
+			local steer_ui = require("./run-steer").render(state.run_chrome)
 			if steer_ui ~= nil then
 				run_body = heiko.ui.with_footer(run_body, steer_ui)
 			end

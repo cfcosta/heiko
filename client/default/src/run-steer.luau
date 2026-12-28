@@ -9,7 +9,7 @@ local function render_pending_row(
 	row: any
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
-	if type(row.text) == "string" and #row.text > 0 then
+	if #row.text > 0 then
 		table.insert(items, kit.body(row.text))
 	end
 	for _, label in row.image_labels do
@@ -68,55 +68,7 @@ local function render_pending_row(
 	)
 end
 
-local function render_pending(steer: any, _nav: heiko.Navigation?): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	for _, row in steer.pending do
-		table.insert(rows, render_pending_row(steer, row))
-	end
-	return rows
-end
-
-local function render_cancel(steer: any, _nav: heiko.Navigation?): heiko.Piece?
-	if steer.ended ~= nil then
-		return nil
-	end
-	if steer.cancelling then
-		return ui.style(
-			{
-				piece = "row",
-				key = "run-steer-cancelling",
-				children = {
-					kit.caption("Cancelling…"),
-				},
-			},
-			{ spacing = "small" }
-		)
-	end
-	if steer.offline then
-		return ui.style(
-			{
-				piece = "row",
-				key = "run-steer-offline",
-				children = {
-					kit.caption("Offline · steering and cancel unavailable", "warn"),
-				},
-			},
-			{ spacing = "small" }
-		)
-	end
-	if not steer.can_cancel then
-		return nil
-	end
-	-- Run cancellation already lives in the top-right run header ("Cancel the run").
-	return nil
-end
-
-local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
-	local ended = steer.ended
-	if ended == nil then
-		return nil
-	end
-
+local function render_ended(reason: string): heiko.Piece
 	local start = ui.style(
 		ui.button("New run", { kind = "run_steer_start_new_run" }, "run-ended-new-run-btn"),
 		{ variant = "primary", selected = true }
@@ -127,7 +79,7 @@ local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 			piece = "stack",
 			key = "run-ended-bar",
 			children = {
-				kit.body(ended),
+				kit.body(reason),
 				start,
 			},
 		},
@@ -135,28 +87,17 @@ local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 	)
 end
 
-local function render(steer_arg: any, nav: heiko.Navigation?, window: any?): heiko.Piece?
-	local steer = if window and window.state and window.state.run_steer ~= nil
-		then window.state.run_steer
-		else steer_arg
-	local items = render_pending(steer, nav)
-	local cancel_control = render_cancel(steer, nav)
-	if cancel_control ~= nil then
-		table.insert(items, cancel_control)
+local function render(chrome: any): heiko.Piece?
+	local items: { heiko.Piece } = {}
+	for _, row in chrome.pending do
+		table.insert(items, render_pending_row(chrome, row))
 	end
-	local ended_bar = render_ended(steer, nav)
-	if ended_bar ~= nil then
-		table.insert(items, ended_bar)
+	if chrome.control.kind == "ended" then
+		table.insert(items, render_ended(chrome.control.reason))
+	elseif chrome.control.kind == "offline" then
+		table.insert(items, kit.caption("Offline · steering and cancel unavailable", "warn"))
 	end
-	if #items == 0 then
-		return nil
-	end
-	return kit.stack(items, "small")
+	return if #items > 0 then kit.stack(items, "small") else nil
 end
 
-return table.freeze({
-	render_pending = render_pending,
-	render_cancel = render_cancel,
-	render_ended = render_ended,
-	render = render,
-})
+return table.freeze({ render = render })

@@ -6,17 +6,14 @@ local agent_panel = require("./agent-panel")
 local mcp_contributions = require("./mcp-contributions")
 
 local function render(
-	chrome_arg: any,
+	chrome: any,
 	window: any,
 	navigation: heiko.Navigation,
 	body: heiko.Piece,
 	children: heiko.RootChildren,
 	details_toggle: heiko.Piece?
 ): heiko.Piece
-	local chrome = if window and window.state and window.state.run_chrome ~= nil
-		then window.state.run_chrome
-		else chrome_arg
-	if not chrome.available then
+	if chrome.kind == "unavailable" then
 		return {
 			piece = "stack",
 			key = "run-header",
@@ -34,15 +31,7 @@ local function render(
 	local phone_chrome = compact and phone_nav ~= nil
 	local items: { heiko.Piece } = {}
 	if not phone_chrome then
-		local breadcrumb = if type(chrome.project) == "string" and #chrome.project > 0
-			then chrome.project
-			else chrome.branch
-		local title_parts: { heiko.Piece } = {}
-		if type(breadcrumb) == "string" and #breadcrumb > 0 then
-			table.insert(title_parts, kit.caption(breadcrumb))
-			table.insert(title_parts, kit.caption("/"))
-		end
-		table.insert(title_parts, kit.body(chrome.title))
+		local title_parts = { kit.caption(chrome.owner), kit.caption("/"), kit.body(chrome.title) }
 		local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
 
 		local action_parts: { heiko.Piece } = {}
@@ -65,21 +54,16 @@ local function render(
 				)
 			)
 		end
-		if chrome.can_cancel then
-			if chrome.cancelling then
-				table.insert(
-					action_parts,
-					kit.caption("Cancelling…")
+		if chrome.control.kind == "cancelling" then
+			table.insert(action_parts, kit.caption("Cancelling…"))
+		elseif chrome.control.kind == "live" then
+			table.insert(
+				action_parts,
+				ui.style(
+					ui.button("Cancel the run", { kind = "run_header_cancel", run = chrome.run }, "run-stop-btn"),
+					{ variant = "ghost" }
 				)
-			else
-				table.insert(
-					action_parts,
-					ui.style(
-						ui.button("Cancel the run", { kind = "run_header_cancel" }, "run-stop-btn"),
-						{ variant = "ghost" }
-					)
-				)
-			end
+			)
 		end
 
 		if compact then

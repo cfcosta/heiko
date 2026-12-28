@@ -91,7 +91,7 @@ local function detail_body(
 		}
 		if
 			chrome ~= nil
-			and chrome.available
+			and chrome.kind == "ready"
 			and type(chrome.branch) == "string"
 			and #chrome.branch > 0
 			and chrome.branch ~= "main"

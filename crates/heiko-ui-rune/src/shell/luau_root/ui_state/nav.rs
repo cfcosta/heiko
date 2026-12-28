@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::nav::{
     ActiveWorkLane,
     ActiveWorkRow,
@@ -30,7 +29,6 @@ use heiko_ui_client::bridge::state::nav::{
 use heiko_ui_plugin::{
     ENTRY,
     Group,
-    OwnerId,
     SCOPE,
     client_surface::str_field,
     points::{self, AtApp, AtProject, InboxItem as PluginItem},
@@ -171,60 +169,37 @@ impl ActiveLane {
     }
 }
 
-pub(in crate::shell::luau_root) struct ActiveRunRow {
-    pub(in crate::shell::luau_root) run: RunId,
-    pub(in crate::shell::luau_root) project: OwnerId,
-    project_name: String,
-    title: String,
-    issue: Option<String>,
+struct ActiveRunRow<'a> {
+    run: &'a RunView,
+    owner: &'a str,
     lane: ActiveLane,
     unread: usize,
     display: RunDisplay,
-    pub(in crate::shell::luau_root) live: bool,
 }
 
-pub(in crate::shell::luau_root) fn active_work_runs(
-    workspace: &HeadlessWorkspace,
-) -> Vec<ActiveRunRow> {
+fn active_work_runs(workspace: &HeadlessWorkspace) -> Vec<ActiveRunRow<'_>> {
     let synced = &workspace.synced;
-    let catalog = &synced.catalog;
-    let order: Vec<&OwnerId> =
-        catalog.listed_projects().map(|p| &p.id).collect();
-    let mut rows: Vec<(usize, usize, ActiveRunRow)> = synced
-        .runs
-        .iter()
-        .enumerate()
-        .filter(|(_, run)| !synced.is_closed(&run.id) && run.ending.is_none())
-        .filter_map(|(at, run)| {
-            let project = run.project;
-            let place = order.iter().position(|id| **id == project)?;
+    let mut rows = Vec::new();
+    for owner in synced.catalog.listed_projects() {
+        for run in &synced.runs {
+            if run.project != owner.id
+                || run.ending.is_some()
+                || synced.is_closed(&run.id)
+            {
+                continue;
+            }
             let unread = workspace.unread(run);
             let display = RunDisplay::of(run);
-            Some((
-                place,
-                at,
-                ActiveRunRow {
-                    run: run.id.clone(),
-                    project_name: catalog.project_name(&project).to_owned(),
-                    project,
-                    title: run.title.clone(),
-                    issue: run.issue.clone(),
-                    lane: ActiveLane::of(display, unread),
-                    unread,
-                    display,
-                    live: run.status.is_live(),
-                },
-            ))
-        })
-        .collect();
-    rows.sort_by_key(|(place, at, row)| {
-        (
-            ActiveLane::ALL.iter().position(|l| *l == row.lane),
-            *place,
-            *at,
-        )
-    });
-    rows.into_iter().map(|(_, _, row)| row).collect()
+            rows.push(ActiveRunRow {
+                run,
+                owner: &owner.name,
+                lane: ActiveLane::of(display, unread),
+                unread,
+                display,
+            });
+        }
+    }
+    rows
 }
 
 fn capture_active_work(
@@ -252,33 +227,27 @@ fn capture_active_work(
             .into_iter()
             .take(remaining)
             .map(|item| {
-                let cancelling = item.live
-                    && state.cancelling_runs.contains(item.run.0.as_ref());
-                let project = display(&item.project_name, 120);
-                let context = match &item.issue {
+                let run = item.run;
+                let owner = display(item.owner, 120);
+                let context = match &run.issue {
                     Some(issue) if !issue.is_empty() => {
-                        format!("{project} · {}", display(issue, 80))
+                        format!("{owner} · {}", display(issue, 80))
                     }
-                    _ => project,
+                    _ => owner,
                 };
                 ActiveWorkRow {
-                    run: item.run.0.to_string(),
-                    revision: digest((
-                        item.run.0.as_ref(),
-                        &item.project.to_string(),
-                        key,
-                        item.live,
-                        cancelling,
-                    )),
-                    project: item.project.to_string(),
-                    title: display(&item.title, 200),
+                    run: run.id.0.to_string(),
+                    title: display(&run.title, 200),
                     context,
                     status: item.display.word(),
                     unread_label: (item.unread > 0).then(|| {
                         heiko_ui_data::format::counted(item.unread, "new reply")
                     }),
-                    live: item.live,
-                    cancelling,
+                    control: if run.status.is_live() {
+                        state.run_controls(run)
+                    } else {
+                        heiko_ui_client::bridge::state::run::RunControls::Idle
+                    },
                 }
             })
             .collect();
@@ -294,7 +263,7 @@ fn capture_active_work(
     Some(ActiveWorkState {
         revision: digest(&lanes),
         title: "Active work",
-        empty_message: "No run is open in any project.",
+        empty_message: "No sessions are open.",
         lanes,
     })
 }
@@ -689,13 +658,6 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
         });
     let tab_str = phone_tab_for_route(&ws_route);
     let run = state.active_run_id();
-    let cancellation = state.can_cancel_active_run().then(|| {
-        if state.is_cancelling_active_run() {
-            "pending"
-        } else {
-            "available"
-        }
-    });
     let title = match &ws_route {
         Route::Plugin {
             plugin,
@@ -737,7 +699,6 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
             attention,
             unsent,
             details,
-            cancellation,
             has_run_banners,
         )),
         title,
@@ -748,7 +709,6 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
         attention,
         unsent,
         details,
-        cancellation,
         has_run_banners,
     }
 }
@@ -1501,6 +1461,8 @@ fn capture_phone_list(
 
 #[cfg(test)]
 mod tests {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_plugin::OwnerId;
     use heiko_ui_state::{
         catalog::{Catalog, Project},
         view::RunStatus,
