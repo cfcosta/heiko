@@ -25,120 +25,76 @@ override earlier ones.
 
 ## heiko-direnv
 
-### When it applies
+Heiko lists registered repositories in direnv settings, even before a
+checkout has been populated. It looks for `.envrc` in the actual change
+when starting work there. If
+`direnv` is missing from the host's `PATH`, the settings page explains
+why loading is unavailable. Commands start normally in a checkout
+without a `.envrc`.
 
-- direnv is on heiko's `PATH` (`Direnv::find`). Without it the plugin
-  gives no launcher, and the project menu's entry says "direnv is
-  not installed".
-- The workspace a command runs in has an `.envrc`. Without one,
-  commands start as they are and nothing waits.
+### Permission and scope
 
-### Asking
+The first command that needs the environment waits for a decision.
+The composer and inbox show the first 4 KiB of the file. **Load it**
+allows direnv in all personal changes for that repository, including
+future changes to the file. **Run without it** keeps commands running
+with the default environment.
 
-- The first time a run's workspace in a repository needs it and the
-  person has not decided, the run hears `asked { repo, envrc }`: its
-  composer's place shows "Load <repo>'s .envrc for agent commands?",
-  the `.envrc` (its first 4 KiB), "Load it" and "Run without it".
-  Commands wait for the answer.
-- The answer is the plugin's setting `{ "repos": { "<repo>": true } }`,
-  changed from the panel or its project menu's toggle "Load .envrc
-  for agent commands" (`Act::Decide { repo, load }`). Turning it off
-  stops loading every workspace of the repository (`off`); on loads
-  them.
+The host checks the run, repository ID and preview revision against
+the pending question. The answer takes effect once Heiko saves it.
+Multiple changes share one answer. You can change it in direnv settings.
+Reusing a repository's display name for a new checkout registration
+does not transfer permission.
 
-### Loading
+### Loading and retrying
 
-- A workspace loads once a session, in the background, on the host's
-  runtime: `direnv status --json` (a `foundRC.allowed` of 2, a denied
-  `.envrc`, is `denied`; 1 is a failure, "direnv did not allow it"),
-  then `direnv export json`.
-- The runs in it hear `loading { since }` (a card, "Loading the
-  repository's environment · .envrc · m:ss", "commands wait for it"),
-  then `loaded`, or `failed { status, output }`: "direnv exited N" and
-  direnv's last 12 lines, escapes removed, with Try again
-  (`Act::Reload { run }`). Commands run without it until it loads.
-- Records are stored with the run and pushed to the interface at once
-  (`HostCx::publish`), from the run's first turn: no run event flows
-  while a command waits.
+Each authorized checkout runs `direnv status --json`. A denied
+`.envrc` stays denied. A file outside the whitelist produces a failure.
+Otherwise the host runs `direnv export json` in the checkout. A command
+waits while the environment loads. Repeated requests during a load
+schedule a single retry. Revoking access or closing a checkout cancels
+its load and releases waiting commands.
 
-### Commands
+On success, the launcher uses `direnv exec <workspace> <shell> -c <command>`.
+On failure, commands use the default environment and **Try again**
+retries the authorized load. The failure card includes the last 12 lines
+of output with terminal escapes removed.
 
-- Loaded and allowed (`launch_for`): `direnv exec <workspace> <shell>
-  -c <command>`, with `DIRENV_CONFIG=<heiko's>`, `DIRENV_LOG_FORMAT=`
-  (direnv's own lines silenced; the `.envrc`'s output still shows) and
-  `direnv_layout_dir=<heiko's data>/plugins/heiko-direnv/layouts/<hash>`.
-  Anything else: as it is.
+### Configuration
 
-### heiko's direnv configuration
+Heiko writes its own `DIRENV_CONFIG` under
+`<data>/plugins/heiko-direnv/config`. The configuration combines the
+person's `direnv.toml` with the checkout directory prefixes they allowed.
+Heiko links the person's `lib` and `direnvrc` when present, so tools
+such as nix-direnv still work. Heiko leaves the person's direnv allow
+and deny records untouched. It sets `DIRENV_LOG_FORMAT` to an empty
+string and gives each checkout its own `direnv_layout_dir` outside
+version control.
 
-`<heiko's data>/plugins/heiko-direnv/config`, written at start and on
-every decision:
+## Named agents
 
-- `direnv.toml`: the person's (`$DIRENV_CONFIG`, else
-  `$XDG_CONFIG_HOME/direnv`, else `~/.config/direnv`; `direnv.toml`,
-  else `config.toml`) with every key kept and each allowed
-  repository's workspaces directory added once to `[whitelist]
-  prefix`. A file that does not parse fails the loads.
-- `lib` and `direnvrc`: links to the person's, when they have them, so
-  nix-direnv still loads.
-- The person's allow and deny records (`$XDG_DATA_HOME/direnv`) are
-  read by direnv as always and never written by heiko.
+A named agent receives no personal shell or direnv launcher. An explicitly
+granted local MCP server starts under `bwrap` with the agent's private
+home at `/home/agent` as its only persistent writable directory. It
+has no checkout mount. A missing or unusable `bwrap` disables these
+servers. The host checks it by running `true` with the sandbox flags.
 
-## Agents' sandbox
-
-An agent's repository (ADR 0037) takes one launcher, heiko-agents', and
-no other plugin's: its commands, and its stdio MCP servers, start inside
-`bwrap` (`heiko_agents_host::sandbox`), one sandbox per command. Its MCP
-servers take the sandbox through `heiko_ui_plugin::Unattended`, also when
-no run asks for them; without a sandbox they do not start.
-
-- **Seen:** the command's workspace, read-write, where it starts;
-  `/nix`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
-  `/run/current-system` and `/run/systemd/resolve`, read-only, where
-  they exist; a private `/tmp`, `/dev` and `/proc`; the agent's home,
-  `<data>/plugins/heiko-agents/homes/<agent>`, at `/home/agent`.
-- **Not seen:** the person's home, their other repositories, heiko's data
-  and settings (secrets included), `/run/user`.
-- **Shared:** the network only (`--unshare-all --share-net`). The
-  command dies with heiko (`--die-with-parent`) and has a session of its
-  own (`--new-session`).
-- **Variables:** heiko's own are dropped (`--unsetenv`) but for `PATH`,
-  `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TZDIR`, `TERM`, `COLORTERM`, the
-  pagers, `SHELL`, `USER`, `LOGNAME`, `LOCALE_ARCHIVE` and the
-  certificate files. `HOME` is `/home/agent` and `TMPDIR` `/tmp`. What a
-  command sets for itself (its terminal's) passes.
-- `/etc` is there whole: it holds nothing the person's own processes
-  cannot read, and DNS, certificates and users need it.
-- **Without `bwrap`** on `PATH` there is no launcher, the host gives the
-  agent's runs no `bash`, and the agent's page says why. heiko's Nix
-  package puts `bwrap` on its `PATH`; the dev shell has it.
-- **A `bwrap` that cannot make a sandbox** counts as none. As heiko
-  starts, `bwrap` runs `true` with an agent's namespaces
-  (`sandbox::check`); if that fails, the page gives bwrap's words. On
-  Ubuntu 24.04 and later, AppArmor keeps unprivileged processes out of
-  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`)
-  unless a profile allows `bwrap`.
+The sandbox shares the network and creates a private temporary
+directory, devices and process namespace. It mounts system directories
+including `/etc`, `/usr` and `/nix` read-only where available. It
+drops inherited environment variables except those listed by
+`heiko_agents::sandbox::kept`, including executable search paths,
+locale, terminal and certificate settings. It sets `HOME` to
+`/home/agent` and `TMPDIR` to `/tmp`.
 
 ## Tests
 
-- `heiko-agent`: `Launch::argv`, and `Launchers` joining in order.
-- `heiko-terminal`: a launcher's words run before the program.
-- `heiko-tools-host` (`tests/exec_launch.rs`): the words and variables
-  reach the command; no launcher, or a direct one, changes nothing; a
-  held command starts once answered; a cancel ends the wait.
-- `heiko-mcp` (`tests/stdio.rs`): a stdio server starts through the
-  launcher, asked for the main workspace.
-- `heiko-direnv`: the `direnv.toml` merge (every key kept, the person's
-  prefixes then each root once, idempotent), the `launch_for` table,
-  the host against a fake direnv (`tests/fixtures/fake-direnv.sh`), and
-  the real direnv when it is on `PATH`, with its data in a temporary
-  directory.
-- `heiko-ui`: `tests/direnv.rs` (the host with the fake first on `PATH`)
-  and `tests/direnv_ui.rs` (the question, cards and menu entry).
-- `heiko-agents-host` (`tests/sandbox.rs`): `bwrap`'s words, the variables
-  dropped and kept, a real command in a real sandbox when `bwrap` is on
-  `PATH`, and a `bwrap` that cannot make one saying why;
-  (`tests/agents.rs`) a sandbox for agents' repositories
-  only, and none, said why, without `bwrap`.
-- `heiko-ui` (`tests/host.rs`): an agent's runs without a sandbox declare
-  no `bash`; the person's keep it.
+- `heiko-direnv` tests saved grants, failed writes, stale answers,
+  cancellation and coalesced loads against a fake direnv. It also
+  checks the real program when installed.
+- `crates/heiko/tests/direnv.rs` exercises the launcher in full sessions.
+- `tests/ui/client_direnv_settings.luau` and
+  `tests/ui/client_direnv_contributions.luau` exercise the settings
+  page and live review controls.
+- `crates/plugins/heiko-agents/tests/sandbox.rs` checks the sandbox.
+  `crates/plugins/heiko-mcp/tests/stdio.rs` covers stdio launchers.
