@@ -40,10 +40,8 @@ fn incremental_input_skips_interrupted_pairs_across_appends_and_revisions() {
         is_error: false,
         timestamp: 0,
     });
-    let user = Message::User(UserMessage {
-        content: UserContent::Text("go".into()),
-        timestamp: 0,
-    });
+    let user =
+        Message::User(UserMessage::new(UserContent::Text("go".into()), 0));
     for reason in [StopReason::Error, StopReason::Aborted] {
         history.replace(vec![user.clone()]);
         for (row, expected) in [

@@ -266,10 +266,7 @@ fn user_message_unprinted(tc: &TestCase) -> UserMessage {
     } else {
         UserContent::Blocks(tc.draw(gs::vecs(input_block()).max_size(3)))
     };
-    UserMessage {
-        content,
-        timestamp: tc.draw(timestamp()),
-    }
+    UserMessage::new(content, tc.draw(timestamp()))
 }
 
 pub fn assistant_message() -> impl PrintableGenerator<AssistantMessage> {

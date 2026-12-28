@@ -95,10 +95,9 @@ fn main() {
     let verify = env("VERIFY", 0) == 1;
     let mut last_snapshot = None;
     let mut work = InputWork::default();
-    let mut transcript = Transcript::from(vec![Message::User(UserMessage {
-        content: UserContent::Text("Fix the flaky test.".into()),
-        timestamp: 0,
-    })]);
+    let mut transcript = Transcript::from(vec![Message::User(
+        UserMessage::new(UserContent::Text("Fix the flaky test.".into()), 0),
+    )]);
     let mut cache = InputCache::new();
     let mut total = std::time::Duration::ZERO;
     let mut first = std::time::Duration::ZERO;

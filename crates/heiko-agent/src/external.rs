@@ -474,10 +474,7 @@ impl<'run> ExternalRunSession<'run> {
         };
         let content =
             Prompt::content(vec![prompt.text.clone()], prompt.images.clone());
-        let user = UserMessage {
-            content,
-            timestamp: (self.sink.clock)(),
-        };
+        let user = UserMessage::new(content, (self.sink.clock)());
         self.sink
             .steer(
                 &mut self.state.history,

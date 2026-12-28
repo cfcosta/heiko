@@ -559,10 +559,10 @@ impl InferEngine {
             max_output_tokens: session.output_limit.then_some(2048),
             ..Settings::default()
         };
-        let input = [Message::User(UserMessage {
-            content: UserContent::Text(request.input_text()),
-            timestamp: plugin.now(),
-        })];
+        let input = [Message::User(UserMessage::new(
+            UserContent::Text(request.input_text()),
+            plugin.now(),
+        ))];
         let response = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err("inference cancelled".to_owned()),
@@ -673,10 +673,10 @@ impl InferEngine {
             ..Settings::default()
         };
 
-        let mut transcript = vec![Message::User(UserMessage {
-            content: UserContent::Text(recursive_input_text(&request)),
-            timestamp: plugin.now(),
-        })];
+        let mut transcript = vec![Message::User(UserMessage::new(
+            UserContent::Text(recursive_input_text(&request)),
+            plugin.now(),
+        ))];
         let mut local_store = crate::store::Snapshot::from([(
             "context".into(),
             crate::store::Stored::Inline(request.context.clone()),
@@ -787,10 +787,10 @@ impl InferEngine {
                     updates.send(ToolOutput::text(format!(
                         "recursive schema validation retry {schema_retries}/{MAX_RECURSIVE_SCHEMA_RETRIES}: {decode_error}"
                     )));
-                    transcript.push(Message::User(UserMessage {
-                        content: UserContent::Text(feedback),
-                        timestamp: plugin.now(),
-                    }));
+                    transcript.push(Message::User(UserMessage::new(
+                        UserContent::Text(feedback),
+                        plugin.now(),
+                    )));
                     continue;
                 }
                 Err(decode_error) => {

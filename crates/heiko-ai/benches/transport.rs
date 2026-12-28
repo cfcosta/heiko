@@ -246,10 +246,7 @@ async fn run(client: OpenAi, config: Config) -> Vec<samples::Sample> {
 }
 
 fn user(text: String) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(text), 0))
 }
 
 fn percentile(sorted: &[Duration], p: f64) -> Duration {

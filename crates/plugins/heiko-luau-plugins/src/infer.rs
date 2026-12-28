@@ -214,10 +214,7 @@ pub(crate) fn said(
     } else {
         UserContent::Blocks(blocks.into_iter().map(InputBlock::text).collect())
     };
-    Message::User(UserMessage {
-        content,
-        timestamp: now,
-    })
+    Message::User(UserMessage::new(content, now))
 }
 
 /// What a round of `infer{ tools }` is told when it gives no
@@ -454,10 +451,10 @@ async fn run_infer(
         text_format: request.text_format(),
         ..Default::default()
     };
-    let input = [Message::User(UserMessage {
-        content: UserContent::Text(request.input_text()),
-        timestamp: backend.now(),
-    })];
+    let input = [Message::User(UserMessage::new(
+        UserContent::Text(request.input_text()),
+        backend.now(),
+    ))];
     let answer = backend.ask(settings, &input).await?;
     Ok(request.decode_answer(&answer_text(&answer)?)?)
 }

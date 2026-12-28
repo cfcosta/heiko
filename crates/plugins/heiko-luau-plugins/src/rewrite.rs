@@ -211,10 +211,10 @@ pub fn rebuild(
         inserts
             .entry(at)
             .or_default()
-            .push(Slot::insert(Message::User(UserMessage {
-                content: UserContent::Text(text),
-                timestamp: now,
-            })));
+            .push(Slot::insert(Message::User(UserMessage::new(
+                UserContent::Text(text),
+                now,
+            ))));
     }
     let mut replacements = BTreeMap::new();
     for Replacement { index: n, text } in proposal.texts.into_iter().flatten() {

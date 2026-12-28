@@ -12,10 +12,10 @@ fn recursive_mirrors_report_only_written_trace_paths() {
     heiko_testing::block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let trace = uuid::Uuid::now_v7();
-        let base = [Message::User(UserMessage {
-            content: UserContent::Text("hello\n## Exchange 17".into()),
-            timestamp: 1,
-        })];
+        let base = [Message::User(UserMessage::new(
+            UserContent::Text("hello\n## Exchange 17".into()),
+            1,
+        ))];
         let writer = TraceWriter::new(dir.path().to_owned());
         writer.write(trace, &base).await.unwrap();
         let path = dir.path().join(format!("{trace}.md"));

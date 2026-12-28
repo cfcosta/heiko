@@ -195,10 +195,10 @@ fn request_body_preserves_messages_and_drops_error_turns(tc: TestCase) {
         ..Settings::default()
     };
 
-    let mut transcript = vec![Message::User(UserMessage {
-        content: UserContent::Text("hi".into()),
-        timestamp: 1,
-    })];
+    let mut transcript = vec![Message::User(UserMessage::new(
+        UserContent::Text("hi".into()),
+        1,
+    ))];
     if include_error_turn {
         transcript.push(Message::Assistant(AssistantMessage {
             content: vec![AssistantBlock::Text(TextContent {
@@ -349,10 +349,10 @@ async fn streaming_interactions_emits_thinking_text_tool_call_and_usage() {
         })
         .await
         .unwrap();
-    let transcript = vec![Message::User(UserMessage {
-        content: UserContent::Text("hello".into()),
-        timestamp: 100,
-    })];
+    let transcript = vec![Message::User(UserMessage::new(
+        UserContent::Text("hello".into()),
+        100,
+    ))];
     let mut stream = session.respond(&transcript, 200);
     let mut acc = Accumulator::new();
     while let Some(ev) = stream.next().await {

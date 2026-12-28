@@ -436,7 +436,7 @@ impl<'run> RunningSession<'run> {
                 .sink
                 .steer(
                     &mut state.history,
-                    UserMessage { content, timestamp },
+                    UserMessage::new(content, timestamp),
                     prompt.text,
                     prompt.request,
                     &handles,
@@ -645,10 +645,7 @@ mod tests {
     };
 
     fn user(text: &str) -> Message {
-        Message::User(UserMessage {
-            content: UserContent::Text(text.into()),
-            timestamp: 0,
-        })
+        Message::User(UserMessage::new(UserContent::Text(text.into()), 0))
     }
 
     fn calls(ids: &[&str], stop: MessageStop) -> Message {

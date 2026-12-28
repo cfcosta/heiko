@@ -41,10 +41,7 @@ fn settings(model: &str) -> Settings {
 }
 
 fn user_message(text: &str) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.to_owned()),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(text.to_owned()), 0))
 }
 
 fn assistant_text_message(text: &str) -> Message {
@@ -532,15 +529,13 @@ fn cache_estimate_covers_image_blocks_and_tool_results() {
         // "user:[image:image/png:4]" = 5 + 19 = 24 chars -> ceil(24 / 4) = 6
         let mut session_a =
             model.clone().open(settings("gpt-test")).await.unwrap();
-        let image_transcript = vec![Message::User(UserMessage {
-            content: UserContent::Blocks(vec![InputBlock::Image(
-                ImageContent {
-                    data: "AAAA".to_owned(),
-                    mime_type: "image/png".to_owned(),
-                },
-            )]),
-            timestamp: 0,
-        })];
+        let image_transcript = vec![Message::User(UserMessage::new(
+            UserContent::Blocks(vec![InputBlock::Image(ImageContent {
+                data: "AAAA".to_owned(),
+                mime_type: "image/png".to_owned(),
+            })]),
+            0,
+        ))];
         let message = accumulate(session_a.respond(&image_transcript, 0))
             .await
             .unwrap();

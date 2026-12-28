@@ -50,10 +50,9 @@ async fn measure() {
         model: "test".into(),
         ..Default::default()
     };
-    let input = Arc::new(Transcript::from(vec![Message::User(UserMessage {
-        content: UserContent::Text("x".repeat(payload)),
-        timestamp: 0,
-    })]));
+    let input = Arc::new(Transcript::from(vec![Message::User(
+        UserMessage::new(UserContent::Text("x".repeat(payload)), 0),
+    )]));
     let (body, response) =
         providers::fixture(&provider, &settings, &input, payload, deltas);
     let body = Arc::new(body);

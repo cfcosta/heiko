@@ -204,10 +204,10 @@ fn a_host_half_asks_the_model_and_the_plugin_pays() {
         .scoped(NAME, &[heiko_ui_plugin::services::names::MODEL.into()])
         .model(NAME)
         .expect("signed in");
-    let input = [Message::User(UserMessage {
-        content: UserContent::Text("What did they learn?".into()),
-        timestamp: 0,
-    })];
+    let input = [Message::User(UserMessage::new(
+        UserContent::Text("What did they learn?".into()),
+        0,
+    ))];
     let answer = host
         .block_on(model.ask(
             &AskSettings::new("gpt-6-luna", None).instructions("Take notes."),

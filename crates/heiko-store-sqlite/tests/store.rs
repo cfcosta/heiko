@@ -231,12 +231,10 @@ fn entry_unprinted(tc: &TestCase) -> Entry {
                     .map(|slot| match slot {
                         Some(i) => Slot::Keep(i),
                         None => Slot::insert(heiko_store::Message::User(
-                            heiko_store::UserMessage {
-                                content: heiko_messages::UserContent::Text(
-                                    text.clone(),
-                                ),
-                                timestamp: 55,
-                            },
+                            heiko_store::UserMessage::new(
+                                heiko_messages::UserContent::Text(text.clone()),
+                                55,
+                            ),
                         )),
                     })
                     .collect(),
@@ -266,10 +264,21 @@ fn entry_unprinted(tc: &TestCase) -> Entry {
                 UserMessage,
             };
             Entry::Message(match tc.draw(gs::integers::<u8>().max_value(2)) {
-                0 => Message::User(UserMessage {
-                    content: UserContent::Text(text),
-                    timestamp: 5,
-                }),
+                0 => {
+                    use heiko_messages::InputSource;
+                    let source =
+                        match tc.draw(gs::integers::<u8>().max_value(3)) {
+                            0 => InputSource::Person,
+                            1 => InputSource::Heiko,
+                            2 => InputSource::Background,
+                            _ => InputSource::Continuation(plugin()),
+                        };
+                    Message::User(UserMessage {
+                        content: UserContent::Text(text),
+                        timestamp: 5,
+                        source,
+                    })
+                }
                 1 => Message::Assistant(AssistantMessage {
                     content: vec![],
                     model: text,
@@ -1462,10 +1471,10 @@ fn a_stale_idle_edit_cannot_hide_a_completed_resume() {
         let store = heiko_store_sqlite::memory().await.unwrap();
         store.create_run(&new_run("chat")).await.unwrap();
         let prompt = |text: &str| {
-            Entry::Message(Message::User(heiko_store::UserMessage {
-                content: heiko_messages::UserContent::Text(text.to_owned()),
-                timestamp: 42,
-            }))
+            Entry::Message(Message::User(heiko_store::UserMessage::new(
+                heiko_messages::UserContent::Text(text.to_owned()),
+                42,
+            )))
         };
         let done = Completion::Done {
             text: "done".into(),

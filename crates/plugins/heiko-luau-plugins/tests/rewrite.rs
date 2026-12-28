@@ -27,10 +27,7 @@ fn history(rows: Vec<Message>) -> heiko_store::Transcript {
 }
 
 fn user(text: &str) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.into()),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(text.into()), 0))
 }
 
 fn assistant(text: &str, calls: &[String]) -> Message {

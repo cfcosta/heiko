@@ -232,13 +232,13 @@ impl Turns {
             instructions: Some(DESCRIBE.to_owned()),
             ..Settings::default()
         };
-        let input = [Message::User(UserMessage {
-            content: UserContent::Text(format!(
+        let input = [Message::User(UserMessage::new(
+            UserContent::Text(format!(
                 "<task>\n{}\n</task>\n<diff>\n{diff}\n</diff>",
                 self.task
             )),
-            timestamp: ctx.now(),
-        })];
+            ctx.now(),
+        ))];
         let answer = ctx
             .ask(settings, &input)
             .await

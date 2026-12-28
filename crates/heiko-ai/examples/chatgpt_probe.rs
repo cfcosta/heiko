@@ -1327,10 +1327,7 @@ async fn steer(chatgpt: &ChatGpt, args: &Args) -> Result<(), Error> {
         })
         .await?;
     let user = |text: &str| {
-        Message::User(UserMessage {
-            content: UserContent::Text(text.into()),
-            timestamp: 0,
-        })
+        Message::User(UserMessage::new(UserContent::Text(text.into()), 0))
     };
     let long = user("Write the numbers 1 to 400, one per line, nothing else.");
     println!("\n=== {model}: a long answer, cut after 5 deltas");

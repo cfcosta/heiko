@@ -46,25 +46,34 @@ use serde_json::{Map, Value, json};
 /// (`openai-responses-shared.ts:230-234`)
 #[test]
 fn user_text_item_shape() {
-    let messages = vec![Message::User(UserMessage {
-        content: UserContent::Text("hi".into()),
-        timestamp: 0,
-    })];
-    assert_eq!(
-        to_input(&messages),
-        vec![json!({
-            "role": "user",
-            "content": [{"type": "input_text", "text": "hi"}],
-        })]
-    );
+    use heiko_ai::message::InputSource;
+    for source in [
+        InputSource::Person,
+        InputSource::Heiko,
+        InputSource::Background,
+        InputSource::Continuation("review".into()),
+    ] {
+        let user = UserMessage {
+            content: UserContent::Text("hi".into()),
+            timestamp: 0,
+            source,
+        };
+        assert_eq!(
+            to_input(&[Message::User(user)]),
+            vec![json!({
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hi"}],
+            })]
+        );
+    }
 }
 
 /// A block list maps text to `input_text` and an image to `input_image`
 /// with a `data:` URL. (`openai-responses-shared.ts:236-248`)
 #[test]
 fn user_blocks_item_shape() {
-    let messages = vec![Message::User(UserMessage {
-        content: UserContent::Blocks(vec![
+    let messages = vec![Message::User(UserMessage::new(
+        UserContent::Blocks(vec![
             InputBlock::Text(TextContent {
                 text: "look".into(),
                 text_signature: None,
@@ -74,8 +83,8 @@ fn user_blocks_item_shape() {
                 mime_type: "image/png".into(),
             }),
         ]),
-        timestamp: 0,
-    })];
+        0,
+    ))];
     assert_eq!(
         to_input(&messages),
         vec![json!({
@@ -454,12 +463,12 @@ fn tool_result_with_no_content_is_a_placeholder() {
 #[test]
 fn aborted_turn_holding_only_reasoning_is_dropped() {
     let messages = vec![
-        Message::User(UserMessage {
-            content: UserContent::Text(
+        Message::User(UserMessage::new(
+            UserContent::Text(
                 "Use the double_number tool to double 21.".into(),
             ),
-            timestamp: 0,
-        }),
+            0,
+        )),
         Message::Assistant(AssistantMessage {
             content: vec![AssistantBlock::Thinking(ThinkingContent {
                 thinking: "Let me think.".into(),
@@ -476,12 +485,10 @@ fn aborted_turn_holding_only_reasoning_is_dropped() {
             error_message: Some("aborted".into()),
             timestamp: 1,
         }),
-        Message::User(UserMessage {
-            content: UserContent::Text(
-                "Say hello to confirm you can continue.".into(),
-            ),
-            timestamp: 2,
-        }),
+        Message::User(UserMessage::new(
+            UserContent::Text("Say hello to confirm you can continue.".into()),
+            2,
+        )),
     ];
     let items = to_input(&messages);
     assert_eq!(
@@ -505,20 +512,18 @@ fn tool_call_with_no_result_is_dropped() {
         arguments_error: None,
     };
     let messages = vec![
-        Message::User(UserMessage {
-            content: UserContent::Text("Please calculate 25 * 18.".into()),
-            timestamp: 0,
-        }),
+        Message::User(UserMessage::new(
+            UserContent::Text("Please calculate 25 * 18.".into()),
+            0,
+        )),
         Message::Assistant(assistant_with(
             vec![AssistantBlock::ToolCall(call)],
             StopReason::ToolUse,
         )),
-        Message::User(UserMessage {
-            content: UserContent::Text(
-                "Never mind, just tell me what is 2+2?".into(),
-            ),
-            timestamp: 2,
-        }),
+        Message::User(UserMessage::new(
+            UserContent::Text("Never mind, just tell me what is 2+2?".into()),
+            2,
+        )),
     ];
     let items = to_input(&messages);
     assert_eq!(

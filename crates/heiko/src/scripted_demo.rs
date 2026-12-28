@@ -285,10 +285,10 @@ fn run_from_spec(spec: &Value) -> Result<RunView, String> {
     let model = spec["model"].as_str().unwrap_or("gpt-6.2-sol");
     let prompt = spec["prompt"].as_str().unwrap_or(title);
     let messages = vec![heiko_ai::message::Message::User(
-        heiko_ai::message::UserMessage {
-            content: heiko_ai::message::UserContent::Text(prompt.to_owned()),
-            timestamp: 0,
-        },
+        heiko_ai::message::UserMessage::new(
+            heiko_ai::message::UserContent::Text(prompt.to_owned()),
+            0,
+        ),
     )];
     let mut view = RunView::from_messages(
         RunId(id.into()),

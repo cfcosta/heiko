@@ -108,10 +108,7 @@ impl RunSink {
             mut history,
             turns_before,
         } = start;
-        let user = UserMessage {
-            content: input,
-            timestamp,
-        };
+        let user = UserMessage::new(input, timestamp);
         self.store_user(&user, &own, handles, with_input).await?;
         history.push_prompt(user);
         record.input_stored();
@@ -135,10 +132,7 @@ impl RunSink {
     }
 
     pub(super) fn user(&self, text: String) -> UserMessage {
-        UserMessage {
-            content: UserContent::Text(text),
-            timestamp: (self.clock)(),
-        }
+        UserMessage::new(UserContent::Text(text), (self.clock)())
     }
 
     async fn store_user(

@@ -90,10 +90,10 @@ pub use heiko_testing::{
 };
 
 pub fn user_msg(text: &str, timestamp: Timestamp) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.to_owned()),
+    Message::User(UserMessage::new(
+        UserContent::Text(text.to_owned()),
         timestamp,
-    })
+    ))
 }
 
 pub fn user(text: &str) -> Message {

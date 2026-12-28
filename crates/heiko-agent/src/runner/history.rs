@@ -83,10 +83,10 @@ mod tests {
     use super::*;
 
     fn user(n: u8) -> UserMessage {
-        UserMessage {
-            content: UserContent::Text(format!("message number {n}")),
-            timestamp: n.into(),
-        }
+        UserMessage::new(
+            UserContent::Text(format!("message number {n}")),
+            n.into(),
+        )
     }
 
     /// Compare to cloning the actual request at each checkpoint, even if

@@ -549,10 +549,7 @@ impl PluginRun for HarnessRun {
 }
 
 fn user(text: String) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(text), 0))
 }
 
 /// A user message's text.

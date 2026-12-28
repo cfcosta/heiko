@@ -522,19 +522,19 @@ impl PluginRun for IdleCompactor {
         }
         let (_, before) = view.transcript.split_last().unwrap();
         let mut input = before.to_vec();
-        input.push(Message::User(UserMessage {
-            content: UserContent::Text("summarize".into()),
-            timestamp: ctx.now(),
-        }));
+        input.push(Message::User(UserMessage::new(
+            UserContent::Text("summarize".into()),
+            ctx.now(),
+        )));
         let answer = view
             .conversation
             .ask(&input, ctx)
             .await
             .map_err(PluginError::other)?;
-        let summary = Message::User(UserMessage {
-            content: UserContent::Text(answer.text()),
-            timestamp: ctx.now(),
-        });
+        let summary = Message::User(UserMessage::new(
+            UserContent::Text(answer.text()),
+            ctx.now(),
+        ));
         Ok(Some(Rewrite {
             slots: vec![Slot::insert(summary), Slot::Keep(before.len())],
             details: json!({}),

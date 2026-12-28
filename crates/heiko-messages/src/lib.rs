@@ -56,6 +56,54 @@ pub struct UserMessage {
     pub content: UserContent,
     #[n(1)]
     pub timestamp: Timestamp,
+    /// Who supplied this input. The inference role is always `user`.
+    #[serde(default, skip_serializing_if = "InputSource::is_person")]
+    #[n(2)]
+    pub source: InputSource,
+}
+
+/// Presentation of a committed input, independent of its wording.
+/// Provider inputs without host metadata are ordinary user messages.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    Eq,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum InputSource {
+    #[default]
+    #[n(0)]
+    Person,
+    #[n(1)]
+    Heiko,
+    /// The caller already displays the outcome on the tool card.
+    #[n(2)]
+    Background,
+    /// A plugin asked the model to continue after a reply.
+    #[n(3)]
+    Continuation(#[n(0)] String),
+}
+
+impl InputSource {
+    fn is_person(&self) -> bool {
+        matches!(self, Self::Person)
+    }
+}
+
+impl UserMessage {
+    pub fn new(content: UserContent, timestamp: Timestamp) -> Self {
+        Self {
+            content,
+            timestamp,
+            source: InputSource::Person,
+        }
+    }
 }
 
 /// A user message's content: a plain string or a list of blocks.

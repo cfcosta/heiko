@@ -400,10 +400,7 @@ mod tests {
     use crate::ContextEdit;
 
     fn message() -> Message {
-        Message::User(UserMessage {
-            content: UserContent::Text("same".into()),
-            timestamp: 42,
-        })
+        Message::User(UserMessage::new(UserContent::Text("same".into()), 42))
     }
 
     #[test]

@@ -429,10 +429,10 @@ impl PluginRun for RecordingCompactor {
             return Ok(None);
         }
 
-        let summary = Message::User(UserMessage {
-            content: UserContent::Text(format!("summary-{}", self.tag)),
-            timestamp: ctx.now(),
-        });
+        let summary = Message::User(UserMessage::new(
+            UserContent::Text(format!("summary-{}", self.tag)),
+            ctx.now(),
+        ));
 
         let tail = heiko_agent::context::Exchanges::parse(view.transcript)
             .unwrap()

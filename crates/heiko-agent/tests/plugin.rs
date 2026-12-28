@@ -2023,20 +2023,20 @@ impl PluginRun for IdleSummary {
         }
         let (_, before) = view.transcript.split_last().unwrap();
         let mut input = before.to_vec();
-        input.push(Message::User(heiko_ai::message::UserMessage {
-            content: UserContent::Text("summarize".into()),
-            timestamp: ctx.now(),
-        }));
+        input.push(Message::User(heiko_ai::message::UserMessage::new(
+            UserContent::Text("summarize".into()),
+            ctx.now(),
+        )));
         self.asked.lock().unwrap().push(input.clone());
         let answer = view
             .conversation
             .ask(&input, ctx)
             .await
             .map_err(PluginError::other)?;
-        let summary = Message::User(heiko_ai::message::UserMessage {
-            content: UserContent::Text(answer.text()),
-            timestamp: ctx.now(),
-        });
+        let summary = Message::User(heiko_ai::message::UserMessage::new(
+            UserContent::Text(answer.text()),
+            ctx.now(),
+        ));
         Ok(Some(heiko_agent::plugin::Rewrite {
             slots: vec![Slot::insert(summary), Slot::Keep(before.len())],
             details: json!({}),
@@ -2599,13 +2599,13 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
             self.did_rewrite = true;
             let text = if self.charge {
                 let prompt =
-                    vec![Message::User(heiko_ai::message::UserMessage {
-                        content: UserContent::Text(format!(
+                    vec![Message::User(heiko_ai::message::UserMessage::new(
+                        UserContent::Text(format!(
                             "summarize for {}",
                             self.name
                         )),
-                        timestamp: ctx.now(),
-                    })];
+                        ctx.now(),
+                    ))];
                 let answer = view
                     .conversation
                     .ask(&prompt, ctx)
@@ -2617,10 +2617,10 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
             } else {
                 format!("summary by {}", self.name)
             };
-            let summary = Message::User(heiko_ai::message::UserMessage {
-                content: UserContent::Text(text),
-                timestamp: ctx.now(),
-            });
+            let summary = Message::User(heiko_ai::message::UserMessage::new(
+                UserContent::Text(text),
+                ctx.now(),
+            ));
 
             let tail = heiko_agent::context::Exchanges::parse(view.transcript)
                 .unwrap()

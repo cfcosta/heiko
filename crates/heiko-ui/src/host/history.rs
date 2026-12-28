@@ -204,12 +204,10 @@ async fn only_sessions_with_an_origin_appear_in_history() {
         &store,
         "unspecified",
         &[Entry::Message(heiko_store::Message::User(
-            heiko_store::UserMessage {
-                content: heiko_ai::message::UserContent::Text(
-                    "private".to_owned(),
-                ),
-                timestamp: 1,
-            },
+            heiko_store::UserMessage::new(
+                heiko_ai::message::UserContent::Text("private".to_owned()),
+                1,
+            ),
         ))],
     )
     .await;

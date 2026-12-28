@@ -56,10 +56,7 @@ fn assistant_response(
 }
 
 fn user_text(text: &str) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.to_owned()),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(text.to_owned()), 0))
 }
 
 fn assistant_text(text: &str) -> Message {
@@ -279,16 +276,16 @@ fn draw_counted_message(
                 text.chars().count() + IMAGE_ESTIMATE_CHARACTERS;
             MessageWithCharacterCount {
                 character_count,
-                message: Message::User(UserMessage {
-                    content: UserContent::Blocks(vec![
+                message: Message::User(UserMessage::new(
+                    UserContent::Blocks(vec![
                         InputBlock::Text(TextContent {
                             text,
                             text_signature: None,
                         }),
                         image_input_block(),
                     ]),
-                    timestamp: 0,
-                }),
+                    0,
+                )),
             }
         }
         TokenEstimateMessageKind::AssistantText => {

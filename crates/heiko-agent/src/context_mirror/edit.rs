@@ -160,10 +160,10 @@ impl View {
             ));
         }
         if let Some(Note(text)) = note {
-            let message = Message::User(UserMessage {
-                content: UserContent::Text(format!("[Working note]\n{text}")),
-                timestamp: now,
-            });
+            let message = Message::User(UserMessage::new(
+                UserContent::Text(format!("[Working note]\n{text}")),
+                now,
+            ));
             slots.insert(place.unwrap_or(slots.len()), Slot::insert(message));
         }
         Ok(Action::Queue(Queued {

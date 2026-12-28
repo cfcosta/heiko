@@ -42,10 +42,7 @@ fn rid(id: &str) -> RunId {
 }
 
 fn user_msg(body: impl Into<String>) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(body.into()),
-        timestamp: 0,
-    })
+    Message::User(UserMessage::new(UserContent::Text(body.into()), 0))
 }
 
 fn assistant_msg(model: impl Into<String>, body: &str) -> Message {

@@ -222,10 +222,7 @@ mod tests {
     use super::*;
 
     fn user(text: &str) -> Message {
-        Message::User(UserMessage {
-            content: UserContent::Text(text.to_owned()),
-            timestamp: 0,
-        })
+        Message::User(UserMessage::new(UserContent::Text(text.to_owned()), 0))
     }
 
     /// Regression pin (discovered by Hegel overflow cascade model): when
