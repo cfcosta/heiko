@@ -776,11 +776,6 @@ pub struct Declaration {
     /// and an action from its run's views gets them as `args.drafts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
-    /// The keys it binds, using key specs (e.g. `ctrl-2`, `alt-g`),
-    /// each to one of its pages of the project the person is in
-    /// (`keys`, ADR 0068).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub keys: BTreeMap<String, String>,
     /// Optional semantic accent token for the plugin's name and notes
     /// (declared in `heiko.toml` or `heiko.plugin`, ADR 0068).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1628,7 +1623,6 @@ mod tests {
             listed_commands: false,
             project_menu: None,
             drafts: Vec::new(),
-            keys: BTreeMap::new(),
             accent: None,
         }
     }

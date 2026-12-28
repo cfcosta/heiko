@@ -53,7 +53,6 @@ type BarsOpts = { total: number?, look: BarsLook?, marks: { number }?, labels: {
 type SearchOpts = { placeholder: string?, submit: string?, focus: number? }
 type InputOpts = { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }
 type SecretOpts = { placeholder: string? }
-type KeysOpts = { through: { any }?, focus: number? }
 type LinkOpts = { plugin: string?, params: { [any]: any }? }
 type FieldOpts = { kind: ("text" | "number")?, placeholder: string? }
 type TreeOpts = { folds: boolean? }
@@ -872,32 +871,6 @@ function ui.secret(name: any, opts: SecretOpts?): UiPiece
 	}
 end
 
--- An area that takes the keys: while it has them, each of `keys`
--- (`"up"`, `"enter"`, `"n"`, `"1"` ...) carries out `actions[action]` with
--- `{ key, field = false }`; in a field inside it, the keys of
--- `opts.through` still come, with `field = true`. A click outside its
--- fields gives it the keys, and so does a new `opts.focus` number.
-function ui.keys(id: any, keys: { any }?, action: any, children: any, opts: KeysOpts?): UiPiece
-	local options: KeysOpts = opts or {}
-	local names: { string } = array({})
-	for _, key in (keys or {}) :: { any } do
-		table.insert(names, tostring(key))
-	end
-	local through: { string } = array({})
-	for _, key in (options.through or {}) :: { any } do
-		table.insert(through, tostring(key))
-	end
-	return {
-		piece = "keys",
-		id = tostring(id),
-		keys = names,
-		through = through,
-		action = tostring(action),
-		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else json.null,
-		children = pieces(children),
-	}
-end
-
 -- Pieces in a group of their own, under a hairline.
 function ui.card(children: any): UiPiece
 	return { piece = "card", children = pieces(children) }
@@ -1161,23 +1134,6 @@ function heiko._strings(list: { any }, what: string): { string }
 	return out
 end
 
--- The keys a plugin binds, `{ ["ctrl-2"] = "notes" }`: each to one of its
--- pages (ADR 0050, gap L).
-function heiko._keys(keys: { [any]: any }, pages: { [string]: any }?): { [string]: string }
-	local out: { [string]: string } = {}
-	local page_map: { [string]: any } = pages or {}
-	for key, page in keys do
-		if type(key) ~= "string" or type(page) ~= "string" then
-			error("keys are `{ [key] = page }`, a page of its own for each key", 0)
-		end
-		if page_map[page] == nil then
-			error(`the key \`{key}\` opens the page \`{page}\`, which \`pages\` lacks`, 0)
-		end
-		out[key] = page
-	end
-	return out
-end
-
 -- Whether the page `name` that `what` opens is one of `pages`.
 local function page_of(what: string, name: any, pages: { [string]: any }?)
 	if name ~= nil and (pages or {})[name] == nil then
@@ -1361,7 +1317,6 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			}
 			else nil,
 		drafts = if plugin.drafts then heiko._strings(plugin.drafts, "drafts") else nil,
-		keys = if plugin.keys then heiko._keys(plugin.keys, plugin.pages) else nil,
 		accent = accent_of(plugin.accent),
 		picker_auto = if picker_auto ~= nil
 			then {

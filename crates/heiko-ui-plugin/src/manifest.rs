@@ -227,32 +227,6 @@ pub(crate) struct Listed<P: UiPlugin> {
     pub(crate) popover: Option<ListedPopover<P>>,
 }
 
-/// Where a plugin's key was pressed: the project the person is in, by id,
-/// when there is one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KeyAt {
-    pub project: Option<String>,
-}
-
-type Press<P> = Box<dyn for<'a> Fn(&KeyAt, &mut ViewCx<'a, P>) + Send + Sync>;
-
-/// A key the plugin binds in the workspace ([`Manifest::key`]).
-pub(crate) struct Key<P: UiPlugin> {
-    pub(crate) key: &'static str,
-    pub(crate) press: Press<P>,
-}
-
-type ListKeys<P> =
-    Box<dyn Fn(&<P as UiPlugin>::Data) -> Vec<String> + Send + Sync>;
-type PressListedKey<P> =
-    Box<dyn for<'a> Fn(&str, &KeyAt, &mut ViewCx<'a, P>) + Send + Sync>;
-
-/// Keys listed from the plugin's data ([`Manifest::listed_keys`]).
-pub(crate) struct ListedKeys<P: UiPlugin> {
-    pub(crate) list: ListKeys<P>,
-    pub(crate) press: PressListedKey<P>,
-}
-
 /// Everything a plugin adds to the interface.
 pub struct Manifest<P: UiPlugin> {
     pub(crate) pages: Vec<Page<P>>,
@@ -260,8 +234,6 @@ pub struct Manifest<P: UiPlugin> {
     pub(crate) commands: Vec<SlashCommand<P>>,
     pub(crate) listed: Option<Listed<P>>,
     pub(crate) settings: Option<Draw<P>>,
-    pub(crate) keys: Vec<Key<P>>,
-    pub(crate) listed_keys: Option<ListedKeys<P>>,
     pub(crate) client_surfaces:
         Vec<Box<dyn crate::client_surface::ClientSurface>>,
 }
@@ -280,8 +252,6 @@ impl<P: UiPlugin> Manifest<P> {
             commands: Vec::new(),
             listed: None,
             settings: None,
-            keys: Vec::new(),
-            listed_keys: None,
             client_surfaces: Vec::new(),
         }
     }
@@ -292,44 +262,6 @@ impl<P: UiPlugin> Manifest<P> {
         surface: impl crate::client_surface::ClientSurface + 'static,
     ) -> Self {
         self.client_surfaces.push(Box::new(surface));
-        self
-    }
-
-    /// Binds `key`, using a key spec (`ctrl-2`), in the workspace:
-    /// pressing it runs `press` with the project the person is in,
-    /// which navigates to a page ([`crate::Handle::navigate`]) or asks the host
-    /// half ([`crate::Handle::act`]). A key heiko binds itself stays heiko's,
-    /// and a key an earlier plugin declared stays that plugin's: the
-    /// later declaration is dropped, and said once.
-    pub fn key(
-        mut self,
-        key: &'static str,
-        press: impl for<'a> Fn(&KeyAt, &mut ViewCx<'a, P>) + Send + Sync + 'static,
-    ) -> Self {
-        self.keys.push(Key {
-            key,
-            press: Box::new(press),
-        });
-        self
-    }
-
-    /// Keys that come and go with what the plugin knows (ADR 0068):
-    /// `list` gives the key specs (e.g. `ctrl-2`,
-    /// `alt-g`) from the plugin's data, and `press` runs when one is
-    /// pressed. A static [`Self::key`] wins over a listed key of the
-    /// same stroke.
-    pub fn listed_keys(
-        mut self,
-        list: impl Fn(&P::Data) -> Vec<String> + Send + Sync + 'static,
-        press: impl for<'a> Fn(&str, &KeyAt, &mut ViewCx<'a, P>)
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        self.listed_keys = Some(ListedKeys {
-            list: Box::new(list),
-            press: Box::new(press),
-        });
         self
     }
 

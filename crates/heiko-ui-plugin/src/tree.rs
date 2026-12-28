@@ -911,13 +911,6 @@ impl<'a> PieceLowerer<'a> {
                     }),
                 }
             }
-            "keys" => PlanNode::Stack {
-                key: None,
-                children: self.lower_list(
-                    obj.get("children").unwrap_or(&Value::Null),
-                    next,
-                ),
-            },
             "row" | "line" => {
                 let children = self.lower_list(
                     obj.get("children").unwrap_or(&Value::Null),

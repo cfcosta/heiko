@@ -109,7 +109,6 @@ pub use host::{
 };
 pub use jobs::{JobCx, JobInfo, Jobs};
 pub use manifest::{
-    KeyAt,
     ListedCommand,
     Manifest,
     Page,

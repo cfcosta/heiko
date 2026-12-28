@@ -29,7 +29,7 @@ use super::{
     state::MAX_LOGS,
     *,
 };
-use crate::{Entry, PluginOrigin, Record};
+use crate::{Entry, EntryState, PluginOrigin, Record};
 
 /// A call that asks the person to allow shows Allow and Deny while
 /// it waits and its run goes on, each sending the person's answer;

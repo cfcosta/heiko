@@ -676,13 +676,6 @@ Plain tables, drawn by heiko on the computer and on the phone:
 - `ui.gap(size)`: room between two pieces one under another; `size` is
   `"small"`, `"medium"` (when not given) or `"large"`. A `ui.header`
   after other pieces has room over it already, so sections need none
-- `ui.keys(id, { "up", "enter", "1" }, action, { ... }, { through = { "escape" }, focus = n })`:
-  an area that takes the keys. While it has them, each of its keys
-  carries out `actions[action]` with `{ key, field = false }`; in a
-  field inside it, the `through` keys still come, with `field = true`.
-  A click outside its fields gives it the keys, and so does a new
-  `focus` number: keep the number in the model and raise it to move
-  the keys there once. `ui.input`'s `focus` does the same for a field
 - `ui.diff(text, path)`: a unified diff, its lines numbered, colored as
   `path`'s language
 - `ui.ago(id, at)`: elapsed time (`5m ago`) for `at` (milliseconds since 1970)

@@ -505,7 +505,6 @@ type HeikoUi = {
 	section: (id: string, title: string, children: { UiChild }, opts: { open: boolean?, small: boolean?, lead: { UiChild }? }?) -> UiPiece,
 	input: (id: string, opts: { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }?) -> UiPiece,
 	secret: (name: string, opts: { placeholder: string? }?) -> UiPiece,
-	keys: (id: string, keys: { string }, action: string, children: { UiChild }, opts: { through: { string }?, focus: number? }?) -> UiPiece,
 	card: (children: { UiChild }) -> UiPiece,
 	ask: (text: string, answers: { UiChild }?, children: { UiChild }?) -> UiPiece,
 	spacer: () -> UiPiece,

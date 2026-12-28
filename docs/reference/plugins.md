@@ -864,16 +864,9 @@ heiko-luau-plugins the plugins repository.
 - **Times.** A tree's `ticker` counts from a start, `due` down to a
   time, and `ago` up from one (`4m ago`): the state says when, and only
   the interface reads the clock.
-- **Keys.** `Manifest::key("ctrl-2", |at: &KeyAt, view| ..)` binds a
-  key in the workspace, as the keymap spells it. Pressing it runs the
-  closure with `at.repo`, the repository the sidebar has selected, if
-  any; it navigates to a page (`view.handle.navigate`) or asks the
-  host half (`view.handle.act`). `heiko-ui-rune` binds them after its own
-  shortcuts. A key heiko binds
-  stays heiko's, and a key an earlier plugin in the registry declared
-  stays that plugin's; the later declaration is dropped, and an unreadable
-  key too, each said on stderr. Memory's ctrl-2 opens the
-  selected repository's notes.
+- **Keyboard shortcuts.** The client root maps shortcuts to visible
+  controls. The active window resolves the chord against its current
+  controls and gives native text input priority.
 - **The person's model outside a run**
   ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
   `HostCx::model(plugin)` gives a `PluginModel` while the person is

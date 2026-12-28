@@ -181,18 +181,12 @@ pub trait ErasedPlugin: Send + Sync {
         args: &str,
         env: Env<'_>,
     ) -> Option<Node>;
-    /// The keys it binds statically, in its manifest's order ([`Manifest::key`]).
-    fn keys(&self) -> Vec<&'static str>;
-    /// Dynamic keys listed from its current `data` ([`Manifest::listed_keys`]).
-    fn listed_keys(&self, data: &PluginValue) -> Vec<String>;
     /// What it declares of itself ([`UiPlugin::declaration`]).
     fn declaration(&self) -> &crate::Declaration;
     /// What it reads outside repositories ([`crate::Declaration::reads`]).
     fn reads(&self) -> &[String] {
         &self.declaration().reach.reads
     }
-    /// Runs what its `key` does, pressed `at`; false when it binds none.
-    fn press_key(&self, key: &str, at: &crate::KeyAt, env: Env<'_>) -> bool;
     /// What a run on `prompt` is about, when the plugin reads it as its
     /// own: `/goal the tests pass` is about the tests passing.
     fn read_prompt(&self, prompt: &str) -> Option<String>;
@@ -638,35 +632,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         self.with_view(env, |view| popover(name, args, view))
     }
 
-    fn keys(&self) -> Vec<&'static str> {
-        self.manifest.keys.iter().map(|key| key.key).collect()
-    }
-
-    fn listed_keys(&self, data: &PluginValue) -> Vec<String> {
-        let Some(listed) = &self.manifest.listed_keys else {
-            return Vec::new();
-        };
-        (listed.list)(data.get::<P::Data>())
-    }
-
     fn declaration(&self) -> &crate::Declaration {
         &self.declaration
-    }
-
-    fn press_key(&self, key: &str, at: &crate::KeyAt, env: Env<'_>) -> bool {
-        if let Some(bound) = self.manifest.keys.iter().find(|k| k.key == key) {
-            self.with_view(env, |view| (bound.press)(at, view));
-            return true;
-        }
-        let Some(listed) = &self.manifest.listed_keys else {
-            return false;
-        };
-        let active = (listed.list)(env.data.get::<P::Data>());
-        if !active.iter().any(|k| k == key) {
-            return false;
-        }
-        self.with_view(env, |view| (listed.press)(key, at, view));
-        true
     }
 
     fn read_prompt(&self, prompt: &str) -> Option<String> {

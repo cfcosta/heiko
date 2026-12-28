@@ -29,15 +29,7 @@ use heiko_ui_plugin::{
 };
 use serde_json::{Value, json};
 
-use crate::{
-    Act,
-    ActionReply,
-    Declaration,
-    EntryState,
-    LuauSettings,
-    NAME,
-    Overview,
-};
+use crate::{Act, ActionReply, Declaration, LuauSettings, NAME, Overview};
 
 mod actions;
 mod chrome;
@@ -468,43 +460,6 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
             })
-            // Dynamic manifest-declared keys from active Luau plugins,
-            // resolved in active plugin order (first claimant wins, ADR 0068).
-            .listed_keys(
-                |data| {
-                    let mut keys = Vec::new();
-                    for entry in &data.plugins {
-                        let EntryState::Active { declaration, .. } =
-                            &entry.state
-                        else {
-                            continue;
-                        };
-                        for key in declaration.keys.keys() {
-                            if !keys.contains(key) {
-                                keys.push(key.clone());
-                            }
-                        }
-                    }
-                    keys
-                },
-                |key, at, view| {
-                    let Some(project) = at.project.clone() else {
-                        return;
-                    };
-                    let bound = view.data.plugins.iter().find_map(|entry| {
-                        let EntryState::Active { declaration, .. } =
-                            &entry.state
-                        else {
-                            return None;
-                        };
-                        let page = declaration.keys.get(key)?;
-                        Some(project_page_link(&entry.name, page, &project))
-                    });
-                    if let Some(link) = bound {
-                        view.handle.navigate(link);
-                    }
-                },
-            )
             // What each plugin puts in the project's inbox (ADR 0075).
             .contribute_many(points::INBOX, |at: &AtProject, view| {
                 let project = &at.project.to_string();

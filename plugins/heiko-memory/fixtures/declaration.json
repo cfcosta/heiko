@@ -198,8 +198,5 @@
     "icon": "memory"
   },
   "drafts": ["search"],
-  "keys": {
-    "ctrl-2": "notes"
-  },
   "accent": "teal"
 }

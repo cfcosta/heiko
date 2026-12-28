@@ -721,7 +721,6 @@ local plugin = heiko.plugin({
 	nav = { label = "Your notes", icon = "memory", page = "notes" },
 	project_nav = { label = "Memory", page = "notes", icon = "memory" },
 	project_menu = { label = "Memory", page = "notes", icon = "memory" },
-	keys = { ["ctrl-2"] = "notes" },
 	drafts = { ui_notes.SEARCH },
 	tabs = { ui_notes.TABS },
 

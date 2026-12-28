@@ -18,7 +18,6 @@ only through the registry.
 | `PluginHost`                            | What a plugin keeps on the host; any `Default` type is one                                                            |
 | `Manifest`, `Page`, `Point`             | Where the UI goes: pages, points a plugin declares, and contributions to points                                       |
 | `SlashCommand`                          | A composer command a plugin adds                                                                                      |
-| `Manifest::key`, `KeyAt`                | A key a plugin binds in the workspace, run in the repository the person is in                                         |
 | `points`                                | The points `heiko-ui` declares (`STATUS`, `CARD`, `TRANSCRIPT`, `SIDEBAR`, `ACTIVITY`, `SETUP`, …) and their contexts |
 | `Registry`                              | The plugins, in order: `with` adds a UI half, `host` gives it its host half                                           |
 | `RunCtx`, `RepoCtx`, `HostCx`           | What a host half gets: the run, its repository, and the host's context                                                |
