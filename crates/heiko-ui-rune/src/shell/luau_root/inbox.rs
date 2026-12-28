@@ -9,7 +9,7 @@ use heiko_ui_client::bridge::state::nav::{
 };
 use heiko_ui_plugin::{
     OwnerId,
-    points::{InboxAction, InboxItem},
+    points::{InboxAction, InboxItem, InboxOpen},
 };
 use heiko_ui_state::{plugins::Origin, route::Route};
 
@@ -263,8 +263,8 @@ impl InboxPreview {
                 choices(owner, provider, item)
                     .map(|(id, a)| InboxPreviewAnswer {
                         id,
-                        label: display(&a.label, 124),
-                        primary: a.primary,
+                        label: display(a.label(), 124),
+                        primary: a.primary(),
                     })
                     .collect(),
             ),
@@ -290,8 +290,26 @@ impl InboxPreview {
 
     pub(super) fn answer(&self, state: &mut RuneShellState, id: &str) {
         if let Target::Plugin { provider, item } = &self.target {
-            apply_answer(state, provider, item, id);
+            apply_choice(state, provider, item, id);
         }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(super) enum Choice<'a> {
+    Answer(&'a InboxAction),
+    Open(&'a InboxOpen),
+}
+
+impl Choice<'_> {
+    pub(super) fn label(&self) -> &str {
+        match self {
+            Self::Answer(a) => &a.label,
+            Self::Open(link) => &link.label,
+        }
+    }
+    pub(super) fn primary(&self) -> bool {
+        matches!(self, Self::Answer(a) if a.primary)
     }
 }
 
@@ -299,10 +317,15 @@ pub(super) fn choices<'a>(
     owner: OwnerId,
     provider: &'static str,
     item: &'a InboxItem,
-) -> impl Iterator<Item = (String, &'a InboxAction)> {
-    item.actions.iter().enumerate().map(move |(i, a)| {
-        (digest((owner, provider, &item.id, &item.run, i, a)), a)
-    })
+) -> impl Iterator<Item = (String, Choice<'a>)> {
+    item.actions
+        .iter()
+        .map(Choice::Answer)
+        .chain(item.open.iter().map(Choice::Open))
+        .enumerate()
+        .map(move |(i, a)| {
+            (digest((owner, provider, &item.id, &item.run, i, &a)), a)
+        })
 }
 
 pub(super) fn origin(owner: OwnerId, item: &InboxItem) -> Origin {
@@ -312,7 +335,7 @@ pub(super) fn origin(owner: OwnerId, item: &InboxItem) -> Origin {
     }
 }
 
-pub(super) fn apply_answer(
+pub(super) fn apply_choice(
     state: &mut RuneShellState,
     plugin: &'static str,
     item: &InboxItem,
@@ -323,6 +346,15 @@ pub(super) fn apply_answer(
         choices(owner, plugin, item).find(|(key, _)| key == id)
     else {
         return;
+    };
+    let action = match action {
+        Choice::Answer(action) => action,
+        Choice::Open(open) => {
+            let route =
+                crate::plugins::link_to_route(state, plugin, open.link.clone());
+            state.navigate_workspace(route);
+            return;
+        }
     };
     state.record_resolved_inbox(ResolvedInboxItem {
         id: inbox_plugin_resolution_id(plugin, &item.id),

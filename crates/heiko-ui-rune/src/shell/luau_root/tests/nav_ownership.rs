@@ -270,7 +270,8 @@ fn inbox_with_notices() -> RuneShellState {
                     notices.extend([
                         json!({"id":"duplicate","title":"one"}),
                         json!({"id":"duplicate","title":"two"}),
-                        json!({"id":"proposal","issue":"is-2","run":"missing"}),
+                        json!({"id":"proposal","issue":"is-2","run":"missing","title":"Proposed move",
+                    "open":{"label":"Review issue","link":{"plugin":null,"page":"issues","params":{"issue":"is-2"}}}}),
                         json!({"id":"peer","run":"run-b"}),
                     ]);
                 }
@@ -397,5 +398,51 @@ fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
             "b".to_string(),
             serde_json::json!({"by":"b","action":"accept"})
         )]
+    );
+}
+
+#[test]
+fn inbox_links_open_the_contributor_page_without_answering() {
+    let mut roots = Roots::default();
+    let root = Choice::Installed(register_default_root(&mut roots));
+    let mut runner = RuneScreenRunner::with_root(
+        inbox_with_notices(),
+        (1280., 840.),
+        &roots,
+        &root,
+    )
+    .unwrap();
+    runner.settle();
+    let row = button_by_label(&runner, "Proposed move")
+        .unwrap()
+        .key
+        .unwrap();
+    runner.click(&row).unwrap();
+    runner.state_mut().take_workspace_events();
+    click(&mut runner, "Review issue");
+    let Route::Plugin {
+        plugin,
+        page,
+        params,
+    } = route(runner.state())
+    else {
+        panic!("inbox link did not open")
+    };
+    assert_eq!(
+        (plugin.as_str(), page.as_str(), params["issue"].as_str()),
+        ("a", "issues", "is-2")
+    );
+    assert!(!runner.state_mut().take_workspace_events().iter().any(
+        |e| matches!(
+            e,
+            heiko_ui_state::workspace::WorkspaceEvent::PluginAct { .. }
+        )
+    ));
+    assert!(
+        runner
+            .state()
+            .done_inbox_entries_with(&[])
+            .iter()
+            .all(|entry| entry.id != "inbox-plugin/a/proposal")
     );
 }

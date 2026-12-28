@@ -29,7 +29,7 @@ use crate::{
             InboxPreview,
             PluginRows,
             Target,
-            apply_answer,
+            apply_choice,
             choices,
             origin,
         },
@@ -170,14 +170,14 @@ fn inbox_plugin_row(
                 .wrap(),
         );
     }
-    if !pitem.actions.is_empty() {
+    if !pitem.actions.is_empty() || pitem.open.is_some() {
         let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
         for (id, act) in choices(scope.owner, plugin, pitem) {
             let resolve = current.clone();
             btns = btns.child(
                 pieces::btn(
-                    &act.label,
-                    if act.primary {
+                    act.label(),
+                    if act.primary() {
                         BtnKind::Primary
                     } else {
                         BtnKind::Secondary
@@ -189,7 +189,7 @@ fn inbox_plugin_row(
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
                     if let Some(item) = resolve(state) {
-                        apply_answer(state, plugin, &item, &id);
+                        apply_choice(state, plugin, &item, &id);
                     }
                 }),
             );
