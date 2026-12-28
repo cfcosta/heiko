@@ -610,39 +610,7 @@ fn luau_event(
 }
 
 pub(super) fn hook_name(hook: &Hook) -> String {
-    match hook {
-        Hook::Tool(name) => format!("tool {name}"),
-        Hook::Step(name) => format!("step of {name}"),
-        Hook::Start => "start".into(),
-        Hook::BeforeTool => "before_tool".into(),
-        Hook::BeforeRequest => "before_request".into(),
-        Hook::AfterToolResult => "after_tool_result".into(),
-        Hook::RewriteContext => "rewrite_context".into(),
-        Hook::Rewritten => "rewritten".into(),
-        Hook::BeforeStop => "before_stop".into(),
-        Hook::TurnEnd => "turn_end".into(),
-        Hook::OnEvent => "on_event".into(),
-        Hook::Title => "title".into(),
-        Hook::Notify => "notify".into(),
-        Hook::PrDraft => "pr_draft".into(),
-        Hook::Forge(name) => format!("forge.{name}"),
-        Hook::Job(name) => format!("jobs.{name}"),
-        Hook::OwnerData => "owner_data".into(),
-        Hook::App => "app".into(),
-        Hook::AppPage => "page".into(),
-        Hook::AppSetup => "setup".into(),
-        Hook::AppModels => "models".into(),
-        Hook::ListCommands => "commands.list".into(),
-        Hook::Recover => "recover".into(),
-        Hook::ReceiveWork => "receive_work".into(),
-        Hook::RunStarted => "run_started".into(),
-        Hook::RunPublished => "run_published".into(),
-        Hook::Page(name) => format!("pages.{name}"),
-        Hook::RunEnd => "run_end".into(),
-        Hook::View => "view".into(),
-        Hook::SettingsView => "settings.view".into(),
-        Hook::Action(name) => format!("action {name}"),
-    }
+    hook.path().join(".")
 }
 
 #[async_trait]
@@ -710,14 +678,8 @@ impl Plugin for LuauPlugins {
             });
             let Some(answer) = self
                 .0
-                .call_unlocked(
-                    active,
-                    Hook::Start,
-                    input,
-                    &shared,
-                    ctx,
-                    self.0.reach(active, ctx, None),
-                )
+                .hooks(active, &shared, ctx)
+                .call(Hook::Start, input, self.0.reach(active, ctx, None))
                 .await
             else {
                 continue;
@@ -822,14 +784,8 @@ impl PluginRun for LuauRun {
                 nested: call.parent.is_some().then_some(true),
             });
             let Some(answer) = inner
-                .call_unlocked(
-                    active,
-                    Hook::BeforeTool,
-                    input,
-                    &self.state,
-                    ctx,
-                    inner.reach(active, ctx, None),
-                )
+                .hooks(active, &self.state, ctx)
+                .call(Hook::BeforeTool, input, inner.reach(active, ctx, None))
                 .await
             else {
                 continue;
@@ -915,28 +871,25 @@ impl PluginRun for LuauRun {
                 Some(current),
                 Some(asks.clone()),
             );
-            let Some((ready, failures)) = inner
-                .ready_hook(active, &hook, input, &self.state, ctx, reach, None)
-                .await
-            else {
-                continue;
-            };
-            let outcome = in_conversation(
-                ready,
+            let pending = inner
+                .hooks(active, &self.state, ctx)
+                .invoke(&hook, input, reach, None);
+            let name = &active.loaded.declaration.name;
+            let answer = match in_conversation(
+                pending,
                 &mut asked,
                 current,
                 view.conversation,
                 ctx,
             )
-            .await;
-            let name = &active.loaded.declaration.name;
-            if let Err(error) = &outcome {
-                failed.push(format!("{name}: {error}"));
-            }
-            let answer =
-                inner.apply(active, &hook, outcome, &failures, ctx).await;
-            let Some(answer) = answer else {
-                continue;
+            .await
+            {
+                Some(Ok(answer)) => answer,
+                Some(Err(error)) => {
+                    failed.push(format!("{name}: {error}"));
+                    continue;
+                }
+                None => continue,
             };
             let answer: RewriteContextAnswer =
                 serde_json::from_value(answer).unwrap_or_default();
@@ -1024,12 +977,10 @@ impl PluginRun for LuauRun {
         });
         for active in inner.active().iter() {
             inner
-                .call_unlocked(
-                    active,
+                .hooks(active, &self.state, ctx)
+                .call(
                     Hook::Rewritten,
                     input.clone(),
-                    &self.state,
-                    ctx,
                     inner.reach(active, ctx, Some(replaced)),
                 )
                 .await;
@@ -1087,12 +1038,10 @@ impl PluginRun for LuauRun {
                 nested: view.call.parent.is_some().then_some(true),
             });
             let Some(answer) = inner
-                .call_unlocked(
-                    active,
+                .hooks(active, &self.state, ctx)
+                .call(
                     Hook::AfterToolResult,
                     input,
-                    &self.state,
-                    ctx,
                     inner.reach(active, ctx, Some(&seen)),
                 )
                 .await
@@ -1153,12 +1102,10 @@ impl PluginRun for LuauRun {
                 continue;
             }
             let Some(answer) = inner
-                .call_unlocked(
-                    active,
+                .hooks(active, &self.state, ctx)
+                .call(
                     Hook::BeforeStop,
                     input.clone(),
-                    &self.state,
-                    ctx,
                     inner.reach(active, ctx, None),
                 )
                 .await
@@ -1193,7 +1140,11 @@ impl PluginRun for LuauRun {
             if needs_draw {
                 self.drawn
                     .insert(name.clone(), active.loaded.digest.clone());
-                inner.draw_unlocked(active, &self.state, ctx, None).await;
+                if let Some(record) =
+                    inner.hooks(active, &self.state, ctx).view().await
+                {
+                    ctx.publish_all(&[record]).await;
+                }
             }
         }
         // The first plugin that picks an effort sets it.
@@ -1214,12 +1165,10 @@ impl PluginRun for LuauRun {
                 continue;
             }
             let Some(answer) = inner
-                .call_unlocked(
-                    active,
+                .hooks(active, &self.state, ctx)
+                .call(
                     Hook::BeforeRequest,
                     input.clone(),
-                    &self.state,
-                    ctx,
                     inner.reach(active, ctx, Some(view.transcript)),
                 )
                 .await
@@ -1254,12 +1203,10 @@ impl PluginRun for LuauRun {
                     continue;
                 }
                 inner
-                    .call_unlocked(
-                        active,
+                    .hooks(active, &self.state, ctx)
+                    .call(
                         Hook::OnEvent,
                         input.clone(),
-                        &self.state,
-                        ctx,
                         inner.reach(active, ctx, None),
                     )
                     .await;
@@ -1330,12 +1277,10 @@ impl PluginRun for LuauRun {
                     continue;
                 }
                 inner
-                    .call_unlocked(
-                        active,
+                    .hooks(active, &self.state, ctx)
+                    .call(
                         Hook::TurnEnd,
                         input.clone(),
-                        &self.state,
-                        ctx,
                         inner.reach(active, ctx, None),
                     )
                     .await;
@@ -1354,12 +1299,10 @@ impl PluginRun for LuauRun {
         });
         for active in inner.active().iter() {
             inner
-                .call_unlocked(
-                    active,
+                .hooks(active, &self.state, ctx)
+                .call(
                     Hook::RunEnd,
                     input.clone(),
-                    &self.state,
-                    ctx,
                     inner.reach(active, ctx, Some(run.transcript)),
                 )
                 .await;

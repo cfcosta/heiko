@@ -9,7 +9,7 @@ use heiko_agent::{
 };
 use serde_json::{Value, json};
 
-use super::{LuauPlugins, MAX_FAILURES, failures_of, reach::ToolReach};
+use super::{LuauPlugins, MAX_FAILURES, reach::ToolReach};
 use crate::{
     Record,
     ToolSpec,
@@ -121,26 +121,11 @@ impl AgentTool for LuauTool {
             .get(&ctx.run)
             .and_then(std::sync::Weak::upgrade)
             .ok_or("the plugin session ended")?;
-        let failures_map = &shared.failures;
-        let failures_before = failures_of(failures_map, &self.plugin);
-        let ready = inner
-            .ready_hook(
-                &active,
-                &tool,
-                args.clone(),
-                &shared,
-                &plugin,
-                reach,
-                Some(ctx.call_id()),
-            )
-            .await;
-        let outcome = match ready {
-            Some((ready, _)) => Some(ready.await),
-            None => None,
-        };
-        let value = match outcome {
-            // An error the tool raised is its answer, as a value is: the
-            // model reads it, and its plugin is not at fault (ADR 0027).
+        let hooks = inner.hooks(&active, &shared, &plugin);
+        let value = match hooks
+            .invoke(&tool, args.clone(), reach, Some(ctx.call_id()))
+            .await
+        {
             Some(Err(HookError::Raised(error))) => {
                 plugin
                     .publish(&Record::Log {
@@ -150,28 +135,19 @@ impl AgentTool for LuauTool {
                     .await;
                 return Err(error.into());
             }
-            Some(outcome) => {
-                inner
-                    .apply(&active, &tool, outcome, failures_map, &plugin)
-                    .await
-            }
-            None => None,
-        };
-        let Some(value) = value else {
-            if inner.off(failures_map, &self.plugin)
-                && failures_before >= MAX_FAILURES
-            {
+            Some(Ok(value)) => value,
+            Some(Err(HookError::Host(_))) => {
                 return Err(format!(
-                    "{} is off for this run: {MAX_FAILURES} of its hooks failed",
-                    self.plugin
+                    "{} failed; its plugin's page says why",
+                    self.spec.name
                 )
                 .into());
             }
-            return Err(format!(
-                "{} failed; its plugin's page says why",
-                self.spec.name
+            None => return Err(format!(
+                "{} is off for this run: {MAX_FAILURES} of its hooks failed",
+                self.plugin
             )
-            .into());
+            .into()),
         };
         let (text, value) = replied(value);
         if self.plugin == crate::names::ISSUES
@@ -185,13 +161,10 @@ impl AgentTool for LuauTool {
         }
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });
-            inner
-                .call_unlocked(
-                    &active,
+            hooks
+                .call(
                     Hook::Step(self.spec.name.clone()),
                     input,
-                    &shared,
-                    &plugin,
                     Arc::new(NoReach),
                 )
                 .await

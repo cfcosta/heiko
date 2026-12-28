@@ -160,102 +160,18 @@ impl Inner {
         .await
     }
 
-    pub(super) fn off(&self, failures: &Failures, name: &str) -> bool {
-        is_off(failures, name)
-    }
-}
-
-impl Inner {
-    /// Calls `hook` of `active`, keeping `shared` unlocked while stores,
-    /// VM initialization, hooks, and failure publishing run.
-    pub(super) async fn call_unlocked(
-        &self,
-        active: &Active,
-        hook: Hook,
-        input: Value,
-        shared: &RunState,
-        ctx: &PluginCtx,
-        reach: Arc<dyn Reach>,
-    ) -> Option<Value> {
-        let (ready, failures) = self
-            .ready_hook(active, &hook, input, shared, ctx, reach, None)
-            .await?;
-        let outcome = ready.await;
-        self.apply(active, &hook, outcome, &failures, ctx).await
-    }
-
-    /// `hook` of `active` made ready to run, from what it needs of the
-    /// run's state: `None` when its plugin is off or has no such hook.
-    /// For a tool's `call`, the call's id is `ctx.run.call`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn ready_hook(
-        &self,
-        active: &Active,
-        hook: &Hook,
-        input: Value,
-        shared: &RunState,
-        ctx: &PluginCtx,
-        reach: Arc<dyn Reach>,
-        call: Option<&str>,
-    ) -> Option<(
-        futures_util::future::BoxFuture<'static, HookResult>,
-        Failures,
-    )> {
-        if !hook.declared_in(&active.loaded.declaration) {
-            return None;
+    pub(super) fn hooks<'a>(
+        &'a self,
+        active: &'a Active,
+        shared: &'a RunState,
+        ctx: &'a PluginCtx,
+    ) -> Hooks<'a> {
+        Hooks {
+            host: self,
+            active,
+            shared,
+            ctx,
         }
-        let name = &active.loaded.declaration.name;
-        if self.off(&shared.failures, name) {
-            return None;
-        }
-        let failures = shared.failures.clone();
-        let turn = shared.turn();
-        let context = self.context(&ctx.run, turn, active, call).await;
-        let started = std::time::Instant::now();
-        let mailbox = self.mailbox(active, shared, ctx).await;
-        let models = self
-            .bindings
-            .dispatch
-            .as_ref()
-            .map_or_else(crate::runtime::plan_models, |dispatch| {
-                dispatch.registry.models_env()
-            });
-        let env = context.env(models);
-        let limit = hook.limit_for(&active.loaded.declaration);
-        let path = hook.path();
-        let label =
-            format!("{name} {}", path.first().map_or("hook", String::as_str));
-        let draws = hook.draws();
-        let view = matches!(hook, Hook::View);
-        let place = matches!(hook, Hook::Start)
-            .then_some(heiko_ui_plugin::PLACE_MESSAGE);
-        let cancel = match hook {
-            Hook::RunEnd | Hook::Action(_) => {
-                tokio_util::sync::CancellationToken::new()
-            }
-            _ => ctx.cancel.child_token(),
-        };
-        let loaded = active.loaded.clone();
-        let call = async move {
-            let mailbox = mailbox.map_err(HookError::Host)?;
-            if draws {
-                mailbox
-                    .draw(&path, (!view).then_some(&input), &env, limit)
-                    .await
-                    .map_err(HookError::Host)
-            } else {
-                let executor =
-                    crate::runtime::Executor::new(&loaded, &context, reach);
-                mailbox
-                    .call(path, input, env, &executor, limit, &cancel, place)
-                    .await
-            }
-        };
-        use futures_util::FutureExt as _;
-        let measured = call.inspect(move |_| {
-            heiko_perf::record("hook", &label, started.elapsed())
-        });
-        Some((measured.boxed(), failures))
     }
 
     async fn mailbox(
@@ -342,7 +258,7 @@ impl Inner {
         let warm = actives.iter().filter(|active| {
             let plugin = &active.loaded.declaration;
             (plugin.hooks.view || plugin.hooks.start)
-                && !self.off(&shared.failures, &plugin.name)
+                && !is_off(&shared.failures, &plugin.name)
                 && shared.slot(&plugin.name).try_lock().is_ok_and(|state| {
                     matches!(&*state, Session::Pending(saved) if saved.journal.is_none())
                 })
@@ -462,31 +378,6 @@ impl Inner {
 
     /// What a hook did, done: its failure counted, or its answer given.
     /// Its steps kept their model, log and view as they went.
-    pub(super) async fn apply(
-        &self,
-        active: &Active,
-        hook: &Hook,
-        outcome: HookResult,
-        failures: &Failures,
-        ctx: &PluginCtx,
-    ) -> Option<Value> {
-        match outcome {
-            Ok(value) => Some(value),
-            Err(error) => {
-                let plugin = active.loaded.declaration.name.clone();
-                failed(
-                    failures,
-                    ctx,
-                    plugin,
-                    hook_name(hook),
-                    error.to_string(),
-                )
-                .await;
-                None
-            }
-        }
-    }
-
     pub(super) async fn draw_initial_views(
         &self,
         actives: &[Active],
@@ -494,101 +385,126 @@ impl Inner {
         ctx: &PluginCtx,
         drawn: &mut HashMap<String, String>,
     ) -> Vec<Value> {
-        let last_views = shared.last_views.clone();
-        let mut prepared = Vec::with_capacity(actives.len());
-        for active in actives {
-            let name = active.loaded.declaration.name.clone();
-            drawn.insert(name, active.loaded.digest.clone());
-            if let Some((ready, failures)) = self
-                .ready_hook(
-                    active,
-                    &Hook::View,
-                    Value::Null,
-                    shared,
-                    ctx,
-                    Arc::new(NoReach),
-                    None,
-                )
-                .await
-            {
-                prepared.push((active, ready, failures));
-            }
-        }
-        let outcomes =
-            futures_util::future::join_all(prepared.into_iter().map(
-                |(active, ready, failures)| async move {
-                    let outcome = ready.await;
-                    (active, outcome, failures)
-                },
-            ))
-            .await;
-        let mut records = Vec::new();
-        for (active, outcome, failures) in outcomes {
-            let Some(view) = self
-                .apply(active, &Hook::View, outcome, &failures, ctx)
-                .await
-            else {
-                continue;
-            };
-            let name = active.loaded.declaration.name.clone();
-            if should_publish_view(&last_views, &name, &view) {
-                records.push(record_body(
-                    &Record::View { plugin: name, view },
-                    None,
-                ));
-            }
-        }
-        records
+        let draws = actives.iter().map(|active| {
+            drawn.insert(
+                active.loaded.declaration.name.clone(),
+                active.loaded.digest.clone(),
+            );
+            self.hooks(active, shared, ctx).view()
+        });
+        futures_util::future::join_all(draws)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Hooks<'a> {
+    host: &'a Inner,
+    active: &'a Active,
+    shared: &'a RunState,
+    ctx: &'a PluginCtx,
+}
+
+impl Hooks<'_> {
+    pub(super) async fn call(
+        self,
+        hook: Hook,
+        input: Value,
+        reach: Arc<dyn Reach>,
+    ) -> Option<Value> {
+        self.invoke(&hook, input, reach, None).await?.ok()
     }
 
-    /// Draws `active`'s view from its state, returning a serialized record
-    /// ready to publish if the view is non-empty or changed from the last
-    /// published view; keeps `shared` unlocked while the VM draws.
-    pub(super) async fn draw_record_unlocked(
-        &self,
-        active: &Active,
-        shared: &RunState,
-        ctx: &PluginCtx,
-        place: Option<&str>,
-    ) -> Option<Value> {
-        let (ready, failures) = self
-            .ready_hook(
-                active,
-                &Hook::View,
-                Value::Null,
-                shared,
-                ctx,
-                Arc::new(NoReach),
-                None,
-            )
-            .await?;
-        let last_views = shared.last_views.clone();
-        let outcome = ready.await;
-        let name = active.loaded.declaration.name.clone();
+    pub(super) async fn view(self) -> Option<Value> {
         let view = self
-            .apply(active, &Hook::View, outcome, &failures, ctx)
+            .call(Hook::View, Value::Null, Arc::new(NoReach))
             .await?;
-        if !should_publish_view(&last_views, &name, &view) {
+        let plugin = self.active.loaded.declaration.name.clone();
+        should_publish_view(&self.shared.last_views, &plugin, &view)
+            .then(|| record_body(&Record::View { plugin, view }, None))
+    }
+
+    pub(super) async fn invoke(
+        self,
+        hook: &Hook,
+        input: Value,
+        reach: Arc<dyn Reach>,
+        call: Option<&str>,
+    ) -> Option<HookResult> {
+        let Self {
+            host,
+            active,
+            shared,
+            ctx,
+        } = self;
+        let package = &active.loaded;
+        let name = &package.declaration.name;
+        if !hook.declared_in(&package.declaration)
+            || is_off(&shared.failures, name)
+        {
             return None;
         }
-        Some(record_body(&Record::View { plugin: name, view }, place))
-    }
-
-    /// Draws `active`'s view from its state and publishes it, at
-    /// `place` in history ([`heiko_ui_plugin::PLACE`]), keeping `shared`
-    /// unlocked while the VM draws.
-    pub(super) async fn draw_unlocked(
-        &self,
-        active: &Active,
-        shared: &RunState,
-        ctx: &PluginCtx,
-        place: Option<&str>,
-    ) {
-        if let Some(body) =
-            self.draw_record_unlocked(active, shared, ctx, place).await
-        {
-            ctx.publish_all(&[body]).await;
+        let context = host.context(&ctx.run, shared.turn(), active, call).await;
+        let started = std::time::Instant::now();
+        let result = async {
+            let mailbox = host
+                .mailbox(active, shared, ctx)
+                .await
+                .map_err(HookError::Host)?;
+            let models = host
+                .bindings
+                .dispatch
+                .as_ref()
+                .map_or_else(crate::runtime::plan_models, |dispatch| {
+                    dispatch.registry.models_env()
+                });
+            let env = context.env(models);
+            let limit = hook.limit_for(&package.declaration);
+            let path = hook.path();
+            if hook.draws() {
+                let input = (!matches!(hook, Hook::View)).then_some(&input);
+                return mailbox
+                    .draw(&path, input, &env, limit)
+                    .await
+                    .map_err(HookError::Host);
+            }
+            let place = matches!(hook, Hook::Start)
+                .then_some(heiko_ui_plugin::PLACE_MESSAGE);
+            let cancel = match hook {
+                Hook::RunEnd | Hook::Action(_) => {
+                    tokio_util::sync::CancellationToken::new()
+                }
+                _ => ctx.cancel.child_token(),
+            };
+            let executor =
+                crate::runtime::Executor::new(package, &context, reach);
+            mailbox
+                .call(path, input, env, &executor, limit, &cancel, place)
+                .await
         }
+        .await;
+        let label = hook_name(hook);
+        heiko_perf::record(
+            "hook",
+            &format!("{name} {label}"),
+            started.elapsed(),
+        );
+        if let Err(error) = &result
+            && !matches!((hook, error), (Hook::Tool(_), HookError::Raised(_)))
+        {
+            failed(
+                &shared.failures,
+                ctx,
+                name.clone(),
+                label,
+                error.to_string(),
+            )
+            .await;
+        }
+        Some(result)
     }
 }
 
