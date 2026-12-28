@@ -118,9 +118,21 @@ t.screen(
 		})
 		t.equal(
 			has_text(app, "Saved to ~/Downloads/summary  file.md on cfcosta-desk (v2)"),
-			true,
-			"saved receipt names host and version"
+			false,
+			"the client cannot guess the file name from a successful action"
 		)
+		local saved = make_output("run-alpha", "reports/summary  file.md", "Summary report", 200, 2, HOST_PATH_CANARY .. "/summary  file (2).md")
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "host-desk-308",
+			host_label = "cfcosta-desk",
+			outputs = { saved },
+		}) }))
+		t.equal(
+			has_text(app, "Saved to ~/Downloads/summary  file (2).md on cfcosta-desk (v2)"),
+			true,
+			"the receipt shows the name chosen by the host even when run history is stale"
+		)
+		t.equal(has_text(app, HOST_PATH_CANARY), false, "the receipt hides the private home directory")
 
 		-- Go offline -> Save disabled with explicit unavailable copy and 0 queued events.
 		app:host_update(make_catalog({ fixtures.outputs_owner({
@@ -240,7 +252,28 @@ t.screen(
 			true,
 			"uncertain completion maps to Needs review"
 		)
-		assert(find_button(app, "Retry save on cfcosta-desk", 244) ~= nil, "Retry save button offered after Needs review")
+		-- A late result cannot complete a retry. A different computer with
+		-- the same display name cannot inherit a pending approval either.
+		local retry = assert(find_button(app, "Retry save on cfcosta-desk", 244))
+		app:click(retry.id)
+		app:host_update(make_catalog({ fixtures.outputs_owner({
+			host_id = "other-host",
+			host_label = "cfcosta-desk",
+		}) }))
+		t.equal(find_button(app, "Confirm save to ~/Downloads on cfcosta-desk", 244), nil)
+		t.equal(#save_events(app:take_events()), 0)
+		app:click(assert(find_button(app, "Save on cfcosta-desk", 244)).id)
+		app:click(assert(find_button(app, "Confirm save to ~/Downloads on cfcosta-desk", 244)).id)
+		local next_save = save_events(app:take_events())
+		t.equal(#next_save, 1)
+		assert(next_save[1].request ~= sent_v2[1].request)
+		app:host_update({
+			PluginActionFinished = {
+				plugin = "heiko-luau-plugins",
+				request = sent_v2[1].request,
+			},
+		})
+		t.equal(has_text(app, "Saving to ~/Downloads on cfcosta-desk…", 244), true)
 		app:assert_layout_clean()
 	end
 )

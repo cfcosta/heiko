@@ -41,7 +41,7 @@ pub(crate) use heiko_ui_plugin::client_surface::canonical_digest;
 
 /// Converts a saved destination string into a display-only `~/Downloads/<name>`
 /// label so raw host filesystem paths never cross the client boundary.
-pub(crate) fn safe_saved_label(raw: &str) -> Option<String> {
+fn safe_saved_label(raw: &str) -> Option<String> {
     let name = trim_non_empty(raw)?
         .rsplit(['/', '\\'])
         .find(|segment| !segment.is_empty())?;
@@ -88,7 +88,7 @@ pub(crate) struct OutputRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) safe_note: Option<String>,
     pub(crate) size_bytes: u64,
-    pub(crate) version: u32,
+    pub(crate) version: std::num::NonZeroU32,
     pub(crate) handed_at: i64,
     pub(crate) saved: SavedStatus,
 }
@@ -125,9 +125,7 @@ pub(crate) struct OutputsRouteContext {
     pub(crate) plugin_meta: Option<Value>,
 }
 
-pub(crate) fn output_context(
-    host: &dyn ClientSurfaceHost,
-) -> OutputsRouteContext {
+fn output_context(host: &dyn ClientSurfaceHost) -> OutputsRouteContext {
     let (owner, data) = host.active_owner_data(LUAU_HOST);
     let plugin_meta = data
         .filter(|_| !host.plugin_scope_denied(PLUGIN))
@@ -230,7 +228,7 @@ fn parse_output_row(
             .and_then(trim_non_empty)
             .map(|s| display_capped(s, 280)),
         size_bytes: size,
-        version: version.get(),
+        version,
         handed_at: at,
         saved,
     })

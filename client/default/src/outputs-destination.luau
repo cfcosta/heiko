@@ -10,136 +10,31 @@ local function render_row_controls(
 	compact: boolean
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
-	local can_offer_save = view.connection == "connected" and row.can_save and view.pending_confirm == nil
+	local status = row.status
+	local retry = status.kind == "needs_review"
 
-	if row.status.kind == "saving" then
-		table.insert(
-			items,
-			ui.style(
-				ui.text("Saving to " .. view.destination_label .. "…"),
-				{ text = "caption", tone = "info" }
-			)
-		)
-	elseif row.status.kind == "saved" then
-		table.insert(
-			items,
-			ui.style(
-				ui.text(
-					string.format(
-						"Saved to %s on %s (v%d)",
-						row.status.label,
-						row.status.host_label,
-						row.status.version
-					)
-				),
-				{ text = "caption", tone = "good" }
-			)
-		)
-		if can_offer_save then
-			table.insert(
-				items,
-				ui.button(
-					"Save on " .. view.host_label,
-					{
-						kind = "outputs_destination_request_save",
-						key = row.key,
-						run = row.run,
-						path = row.path,
-						version = row.version,
-						host_id = view.host_id,
-						revision = view.revision,
-					},
-					"outputs-save-" .. row.key
-				)
-			)
-		end
-	elseif row.status.kind == "needs_review" then
-		table.insert(
-			items,
-			ui.style(
-				ui.text("Needs review on " .. view.host_label .. ": " .. row.status.message),
-				{ text = "caption", tone = "warn" }
-			)
-		)
-		if can_offer_save then
-			table.insert(
-				items,
-				ui.button(
-					"Retry save on " .. view.host_label,
-					{
-						kind = "outputs_destination_retry_save",
-						key = row.key,
-						run = row.run,
-						path = row.path,
-						version = row.version,
-						host_id = view.host_id,
-						revision = view.revision,
-					},
-					"outputs-retry-" .. row.key
-				)
-			)
-		end
-	elseif row.status.kind == "failed" then
-		table.insert(
-			items,
-			ui.style(
-				ui.text("Save failed: " .. row.status.message),
-				{ text = "caption", tone = "bad" }
-			)
-		)
-		if can_offer_save then
-			table.insert(
-				items,
-				ui.button(
-					"Retry save on " .. view.host_label,
-					{
-						kind = "outputs_destination_retry_save",
-						key = row.key,
-						run = row.run,
-						path = row.path,
-						version = row.version,
-						host_id = view.host_id,
-						revision = view.revision,
-					},
-					"outputs-retry-" .. row.key
-				)
-			)
-		end
-	else
-		if can_offer_save then
-			table.insert(
-				items,
-				ui.button(
-					"Save on " .. view.host_label,
-					{
-						kind = "outputs_destination_request_save",
-						key = row.key,
-						run = row.run,
-						path = row.path,
-						version = row.version,
-						host_id = view.host_id,
-						revision = view.revision,
-					},
-					"outputs-save-" .. row.key
-				)
-			)
-		elseif view.connection == "offline" then
-			table.insert(
-				items,
-				ui.style(
-					ui.text(if compact then "Save unavailable offline (not saved on this phone)" else "Save unavailable offline"),
-					{ text = "caption", tone = "warn" }
-				)
-			)
-		elseif view.connection == "denied" then
-			table.insert(
-				items,
-				ui.style(
-					ui.text("Save unavailable (permission denied)"),
-					{ text = "caption", tone = "bad" }
-				)
-			)
-		end
+	if status.kind == "saving" then
+		return ui.style(ui.text("Saving to " .. view.destination_label .. "…"), { text = "caption", tone = "info" })
+	elseif status.kind == "saved" then
+		local receipt = string.format("Saved to %s on %s (v%d)", status.label, view.host_label, row.version)
+		table.insert(items, ui.style(ui.text(receipt), { text = "caption", tone = "good" }))
+	elseif retry then
+		local warning = "Needs review on " .. view.host_label .. ": " .. status.message
+		table.insert(items, ui.style(ui.text(warning), { text = "caption", tone = "warn" }))
+	end
+
+	if view.connection == "connected" and view.pending_confirm == nil then
+		local label = if retry then "Retry save on " else "Save on "
+		table.insert(items, ui.button(
+			label .. view.host_label,
+			{ kind = "outputs_destination_request_save", key = row.key, revision = view.revision },
+			"outputs-save-" .. row.key
+		))
+	elseif status.kind == "idle" and view.connection == "offline" then
+		local offline = if compact then "Save unavailable offline (not saved on this phone)" else "Save unavailable offline"
+		table.insert(items, ui.style(ui.text(offline), { text = "caption", tone = "warn" }))
+	elseif status.kind == "idle" and view.connection == "denied" then
+		table.insert(items, ui.style(ui.text("Save unavailable (permission denied)"), { text = "caption", tone = "bad" }))
 	end
 
 	return kit.stack(items, "none")
@@ -195,57 +90,37 @@ local function render(
 						"Save %s (v%d) to %s?",
 						confirm.path,
 						confirm.version,
-						confirm.destination_label
+						active_view.destination_label
 					)
 				),
 				{ tone = "info" }
 			),
 			ui.style(
-				ui.text("Saves to " .. confirm.destination_label .. (if compact then " (not this phone)" else "")),
+				ui.text("Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else "")),
 				{ text = "caption" }
 			),
 		}
 
-		local confirm_actions: { heiko.Piece } = {}
-		if active_view.connection == "connected" then
-			table.insert(
-				confirm_actions,
-				ui.style(
-					ui.button(
-						"Save on " .. confirm.host_label,
-						{
-							kind = "outputs_destination_confirm_save",
-							operation_id = confirm.operation_id,
-							host_id = confirm.host_id,
-							key = confirm.row_key,
-							version = confirm.version,
-							revision = active_view.revision,
-						},
-						"outputs-btn-confirm-save"
-					),
-					{
-						variant = "primary",
-						accessible_name = "Confirm save to " .. confirm.destination_label,
-					}
-				)
-			)
-		end
-		table.insert(
-			confirm_actions,
-			ui.style(
-				ui.button(
-					"Cancel",
-					{
-						kind = "outputs_destination_cancel_confirm",
-						key = confirm.row_key,
-						version = confirm.version,
-						revision = active_view.revision,
-					},
-					"outputs-cancel-confirm"
-				),
-				{ accessible_name = "Cancel save" }
-			)
-		)
+		local confirm_actions = {
+			ui.style(ui.button(
+				"Save on " .. active_view.host_label,
+				{
+					kind = "outputs_destination_confirm_save",
+					operation_id = confirm.operation_id,
+					revision = active_view.revision,
+				},
+				"outputs-btn-confirm-save"
+			), { variant = "primary", accessible_name = "Confirm save to " .. active_view.destination_label }),
+			ui.style(ui.button(
+				"Cancel",
+				{
+					kind = "outputs_destination_cancel_confirm",
+					operation_id = confirm.operation_id,
+					revision = active_view.revision,
+				},
+				"outputs-cancel-confirm"
+			), { accessible_name = "Cancel save" }),
+		}
 		local action_group = if compact
 			then kit.stack(confirm_actions, "small")
 			else kit.row(confirm_actions, "small")
