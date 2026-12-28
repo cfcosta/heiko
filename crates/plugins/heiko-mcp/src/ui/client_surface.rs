@@ -18,12 +18,10 @@ use heiko_ui_plugin::client_surface::{
     canonical_digest as digest,
     display_capped as display,
     plugin_input_key,
-    str_field,
-    strip_null_fields,
     valid_server_name,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use super::{Act, Servers};
 use crate::{
@@ -48,6 +46,154 @@ const SENSITIVE: &[&str] = &[
 ];
 
 const EDITOR: &str = "editor";
+
+fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Default, Deserialize)]
+struct EditorDispatchPayload {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    request_token: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct RemovingView {
+    name: String,
+    token: String,
+}
+
+#[derive(Serialize)]
+struct ServerRowView {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    enabled: bool,
+    can_toggle: bool,
+    editable: bool,
+    shared: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    signed_in: bool,
+    needs_auth: bool,
+    origin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    tools: usize,
+    resources: usize,
+    prompts: usize,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum EditorViewState {
+    Open {
+        mode: Mode,
+        phase: Phase,
+    },
+    Removing {
+        removing: RemovingView,
+    },
+    List {
+        saved: bool,
+        rows: Vec<ServerRowView>,
+        errors: Vec<String>,
+    },
+}
+
+#[derive(Serialize)]
+struct EditorViewBody {
+    offline: bool,
+    #[serde(flatten)]
+    state: EditorViewState,
+}
+
+#[derive(Serialize)]
+struct EditorView {
+    #[serde(flatten)]
+    body: EditorViewBody,
+    revision: String,
+}
+
+#[derive(Serialize)]
+struct ServerStatusView {
+    owner: &'static str,
+    state: String,
+    tone: &'static str,
+}
+
+#[derive(Default, Deserialize)]
+struct McpCardDetails {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    server: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    tool: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    annotations: Option<Annotations>,
+    #[serde(
+        default,
+        rename = "structuredContent",
+        deserialize_with = "some_value"
+    )]
+    structured_content: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct CardHintView {
+    label: &'static str,
+    tone: &'static str,
+}
+
+#[derive(Serialize)]
+struct ArgPairView {
+    key: String,
+    value: String,
+}
+
+#[derive(Serialize)]
+struct McpToolCardView {
+    call_id: String,
+    server_id: String,
+    server: String,
+    tool: String,
+    subject: String,
+    hints: Vec<CardHintView>,
+    body_kind: &'static str,
+    preview: String,
+    pairs: Vec<ArgPairView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct SidebarEntryView {
+    label: &'static str,
+    target_page: &'static str,
+}
+
+#[derive(Serialize)]
+struct ContributionsView {
+    revision: String,
+    sidebar: SidebarEntryView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<ServerStatusView>,
+    cards: Vec<McpToolCardView>,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -191,7 +337,7 @@ impl Phase {
         &mut self,
         host: &mut dyn ClientActionHost,
         kind: &str,
-        payload: &Value,
+        payload: &EditorDispatchPayload,
         act: Act,
     ) {
         let hash = digest(&act);
@@ -204,23 +350,21 @@ impl Phase {
                 return;
             }
             (Self::Confirming { token, digest }, "mcp_editor_confirm_save")
-                if str_field(payload, "request_token")
-                    == Some(token.as_str())
+                if payload.request_token.as_deref() == Some(token.as_str())
                     && hash == *digest => {}
             (Self::Rejected { digest, .. }, "mcp_editor_retry_save")
                 if hash == *digest => {}
             _ => return,
         }
+        let Ok(value) = serde_json::to_value(&act) else {
+            return;
+        };
         let request = OperationId::new();
         *self = Self::Saving {
             request,
             window: host.connection().replica_id,
         };
-        host.emit_plugin_act_with_request(
-            MCP_PLUGIN,
-            json!(act),
-            Some(request),
-        );
+        host.emit_plugin_act_with_request(MCP_PLUGIN, value, Some(request));
     }
 }
 
@@ -229,7 +373,7 @@ impl Editor {
         &mut self,
         host: &mut dyn ClientActionHost,
         kind: &str,
-        payload: &Value,
+        payload: &EditorDispatchPayload,
         data: &Servers,
     ) {
         if kind == "mcp_editor_cancel" {
@@ -267,13 +411,15 @@ impl Editor {
         {
             if online
                 && kind == "mcp_editor_remove"
-                && str_field(payload, "request_token") == Some(token.as_str())
+                && payload.request_token.as_deref() == Some(token.as_str())
             {
                 let act = Act::Remove {
                     name: name.clone(),
                     expected: expected.clone(),
                 };
-                host.emit_plugin_act(MCP_PLUGIN, json!(act));
+                if let Ok(value) = serde_json::to_value(&act) {
+                    host.emit_plugin_act(MCP_PLUGIN, value);
+                }
                 *self = Self::Closed;
             }
             return;
@@ -289,7 +435,7 @@ impl Editor {
         let Some(row) = data
             .servers
             .iter()
-            .find(|r| Some(r.name.as_str()) == str_field(payload, "name"))
+            .find(|r| Some(r.name.as_str()) == payload.name.as_deref())
         else {
             return;
         };
@@ -339,7 +485,9 @@ impl Editor {
             }
             _ => return,
         };
-        host.emit_plugin_act(MCP_PLUGIN, json!(act));
+        if let Ok(value) = serde_json::to_value(&act) {
+            host.emit_plugin_act(MCP_PLUGIN, value);
+        }
     }
 }
 
@@ -358,12 +506,9 @@ impl ClientSurface for McpEditorSurface {
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
         let data = settings_page(host)?;
-        let mut view = json!({"offline":host.connection().offline});
         let mut inputs = Vec::new();
-        match host.local_ui::<Editor>(MCP_PLUGIN, EDITOR) {
+        let state = match host.local_ui::<Editor>(MCP_PLUGIN, EDITOR) {
             Editor::Open { mode, phase } => {
-                view["mode"] = json!(mode);
-                view["phase"] = json!(phase);
                 let on_change = Some("mcp_editor_bump_draft");
                 if matches!(mode, Mode::Add) {
                     inputs.push(
@@ -389,42 +534,50 @@ impl ClientSurface for McpEditorSurface {
                     }
                     .mount(),
                 );
+                EditorViewState::Open { mode, phase }
             }
-            Editor::Removing { name, token, .. } => {
-                view["removing"] = json!({"name":name,"token":token});
-            }
+            Editor::Removing { name, token, .. } => EditorViewState::Removing {
+                removing: RemovingView { name, token },
+            },
             state => {
-                view["saved"] = json!(matches!(state, Editor::Saved));
-                let rows:Vec<_>=data.servers.iter().map(|r|{
-                    json!({
-                        "name":r.name,
-                        "description":r.description,
-                        "enabled":r.enabled,
-                        "can_toggle":r.off!=Some(Off::Entry),
-                        "editable":r.defined==Origin::Settings && r.entry.is_some(),
-                        "shared":r.shared,
-                        "status":r.state,
-                        "signed_in":r.auth.as_ref().is_some_and(|a|a.signed_in),
-                        "needs_auth":r.state.as_deref()==Some(NEEDS_AUTH) && r.auth.is_some(),
-                        "origin":r.defined.to_string(),
-                        "error":r.error.as_deref().map(redact_error),
-                        "tools":r.tools.len(),"resources":r.resources.len(),"prompts":r.prompts.len(),
+                let rows = data
+                    .servers
+                    .iter()
+                    .map(|r| ServerRowView {
+                        name: r.name.clone(),
+                        description: r.description.clone(),
+                        enabled: r.enabled,
+                        can_toggle: r.off != Some(Off::Entry),
+                        editable: r.defined == Origin::Settings
+                            && r.entry.is_some(),
+                        shared: r.shared,
+                        status: r.state.clone(),
+                        signed_in: r.auth.as_ref().is_some_and(|a| a.signed_in),
+                        needs_auth: r.state.as_deref() == Some(NEEDS_AUTH)
+                            && r.auth.is_some(),
+                        origin: r.defined.to_string(),
+                        error: r.error.as_deref().map(redact_error),
+                        tools: r.tools.len(),
+                        resources: r.resources.len(),
+                        prompts: r.prompts.len(),
                     })
-                }).collect();
-                view["rows"] = json!(rows);
-                view["errors"] = json!(
-                    data.errors
-                        .iter()
-                        .map(|e| redact_error(e))
-                        .collect::<Vec<_>>()
-                );
+                    .collect();
+                let errors =
+                    data.errors.iter().map(|e| redact_error(e)).collect();
+                EditorViewState::List {
+                    saved: matches!(state, Editor::Saved),
+                    rows,
+                    errors,
+                }
             }
-        }
-        view["revision"] = Value::String(digest(&view));
-        Some(ClientSurfaceOutput::with_slots(
-            strip_null_fields(view),
-            inputs,
-        ))
+        };
+        let body = EditorViewBody {
+            offline: host.connection().offline,
+            state,
+        };
+        let revision = digest(&body);
+        let value = serde_json::to_value(EditorView { body, revision }).ok()?;
+        Some(ClientSurfaceOutput::with_slots(value, inputs))
     }
 
     fn dispatch(
@@ -437,8 +590,10 @@ impl ClientSurface for McpEditorSurface {
             return false;
         }
         if let Some(data) = settings_page(host) {
+            let parsed: EditorDispatchPayload =
+                serde_json::from_value(payload.clone()).unwrap_or_default();
             let mut editor: Editor = host.local_ui(MCP_PLUGIN, EDITOR);
-            editor.dispatch(host, kind, payload, &data);
+            editor.dispatch(host, kind, &parsed, &data);
             host.save_local_ui(MCP_PLUGIN, EDITOR, &editor);
         }
         true
@@ -581,7 +736,7 @@ fn sanitize_value(value: &Value) -> Value {
     }
 }
 
-fn server_status(data: &Servers) -> Option<Value> {
+fn server_status(data: &Servers) -> Option<ServerStatusView> {
     if data.servers.is_empty() {
         return None;
     }
@@ -592,14 +747,18 @@ fn server_status(data: &Servers) -> Option<Value> {
     } else {
         "quiet"
     };
-    Some(json!({"owner":MCP_PLUGIN,"state":data.summary(),"tone":tone}))
+    Some(ServerStatusView {
+        owner: MCP_PLUGIN,
+        state: data.summary(),
+        tone,
+    })
 }
 
 fn project_card(
     card: &ToolCard,
     live_ids: &BTreeMap<String, String>,
     listed: &BTreeMap<String, (String, String, Annotations)>,
-) -> Value {
+) -> McpToolCardView {
     let parsed = card
         .tool
         .strip_prefix("mcp__")
@@ -607,20 +766,24 @@ fn project_card(
         .filter(|(s, t)| valid_server_name(s) && !t.is_empty());
     let meta = listed.get(&card.tool);
     let res = card.data.result.as_ref();
-    let details = res.and_then(|r| r.details.as_ref());
-    let dstr = |k: &str| details.and_then(|d| str_field(d, k));
+    let details: McpCardDetails = res
+        .and_then(|r| r.details.as_ref())
+        .and_then(|d| serde_json::from_value(d.clone()).ok())
+        .unwrap_or_default();
 
     let server = parsed
         .map(|(s, _)| s)
         .or_else(|| meta.map(|m| m.0.as_str()))
-        .or_else(|| dstr("server"))
+        .or(details.server.as_deref())
         .unwrap_or_default()
         .to_owned();
     let tool = meta
         .filter(|m| m.0 == server && !m.1.is_empty())
         .map(|m| m.1.as_str())
         .or_else(|| {
-            dstr("tool").filter(|_| dstr("server").is_none_or(|s| s == server))
+            details.tool.as_deref().filter(|_| {
+                details.server.as_deref().is_none_or(|s| s == server)
+            })
         })
         .or_else(|| parsed.map(|(_, t)| t))
         .unwrap_or(&card.tool)
@@ -640,12 +803,10 @@ fn project_card(
         (true, true) => card.tool.clone(),
     };
     let ann: Annotations = details
-        .and_then(|d| d.get("annotations"))
-        .filter(|v| v.is_object())
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .annotations
         .or_else(|| meta.filter(|m| m.0 == server).map(|m| m.2))
         .unwrap_or_default();
-    let hints: Vec<Value> = [
+    let hints: Vec<CardHintView> = [
         (ann.read_only, "read-only", "good"),
         (ann.destructive, "destructive", "bad"),
         (ann.idempotent, "idempotent", "neutral"),
@@ -653,7 +814,7 @@ fn project_card(
     ]
     .into_iter()
     .filter(|(f, _, _)| *f == Some(true))
-    .map(|(_, label, tone)| json!({ "label": label, "tone": tone }))
+    .map(|(_, label, tone)| CardHintView { label, tone })
     .collect();
 
     let failed = res.filter(|r| r.error).map(|r| {
@@ -661,10 +822,9 @@ fn project_card(
     });
     let kind_or =
         |ok: &'static str| if failed.is_some() { "error" } else { ok };
-    let structured =
-        details.and_then(|d| d.get("structuredContent")).map(|v| {
-            serde_json::to_string_pretty(&sanitize_value(v)).unwrap_or_default()
-        });
+    let structured = details.structured_content.as_ref().map(|v| {
+        serde_json::to_string_pretty(&sanitize_value(v)).unwrap_or_default()
+    });
 
     let (body_kind, preview, pairs, truncated) = if let Some(t) = structured {
         let (safe, trunc) = sanitize_text(&t, 1024);
@@ -695,26 +855,29 @@ fn project_card(
             };
             let (val, vt) = sanitize_text(&raw, 160);
             trunc |= vt;
-            pairs.push(json!({ "key": display(k, 80), "value": val }));
+            pairs.push(ArgPairView {
+                key: display(k, 80),
+                value: val,
+            });
         }
         (kind_or("args"), String::new(), pairs, trunc)
     } else {
         (kind_or("args"), String::new(), Vec::new(), false)
     };
 
-    json!({
-        "call_id": card.call_id,
-        "server_id": server_id,
-        "server": server,
-        "tool": tool,
-        "subject": subject,
-        "hints": hints,
-        "body_kind": body_kind,
-        "preview": preview,
-        "pairs": pairs,
-        "failed": failed,
-        "truncated": truncated,
-    })
+    McpToolCardView {
+        call_id: card.call_id.clone(),
+        server_id,
+        server,
+        tool,
+        subject,
+        hints,
+        body_kind,
+        preview,
+        pairs,
+        failed,
+        truncated,
+    }
 }
 
 /// Plugin-owned `mcp_contributions` surface.
@@ -734,8 +897,10 @@ impl ClientSurface for McpContributionsSurface {
         }
         let run = host.selected_run();
         let eff = host.plugin_data::<Servers>(MCP_PLUGIN);
-        let sidebar =
-            json!({"label":"MCP servers","target_page":MCP_SERVERS_PAGE});
+        let sidebar = SidebarEntryView {
+            label: "MCP servers",
+            target_page: MCP_SERVERS_PAGE,
+        };
         let status = eff.as_ref().and_then(server_status);
 
         let (mut live_ids, mut listed) = (BTreeMap::new(), BTreeMap::new());
@@ -756,7 +921,7 @@ impl ClientSurface for McpContributionsSurface {
         }
 
         let mut seen = BTreeSet::new();
-        let cards: Vec<Value> = run
+        let cards: Vec<McpToolCardView> = run
             .as_ref()
             .map_or(&[][..], |r| &r.tool_cards)
             .iter()
@@ -767,12 +932,15 @@ impl ClientSurface for McpContributionsSurface {
             .map(|c| project_card(c, &live_ids, &listed))
             .collect();
 
-        Some(ClientSurfaceOutput::view_only(strip_null_fields(json!({
-            "revision": digest((&sidebar,&status,&cards)),
-            "sidebar": sidebar,
-            "status": status,
-            "cards": cards,
-        }))))
+        let revision = digest((&sidebar, &status, &cards));
+        let value = serde_json::to_value(ContributionsView {
+            revision,
+            sidebar,
+            status,
+            cards,
+        })
+        .ok()?;
+        Some(ClientSurfaceOutput::view_only(value))
     }
 
     fn dispatch(
@@ -794,6 +962,8 @@ impl ClientSurface for McpContributionsSurface {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

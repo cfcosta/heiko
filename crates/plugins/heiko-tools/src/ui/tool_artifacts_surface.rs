@@ -17,17 +17,13 @@ use heiko_ui_plugin::client_surface::{
     NativeSlot,
     ToolCard,
     ToolState,
-    bool_field,
     bounded_unified_within,
     display_capped as display,
-    non_empty_str,
-    str_field,
     trim_non_empty,
-    u64_field,
     unique_tool_cards,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use super::{
     NAME as OWNER,
@@ -75,13 +71,82 @@ enum PreviewEncoding {
     Base64,
 }
 
-impl PreviewEncoding {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Utf8 => "utf8",
-            Self::Base64 => "base64",
-        }
-    }
+fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+#[derive(Default, Deserialize)]
+struct EditArgs {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    root: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    repo: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    path: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct EditDetails {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    root: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    repo: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    path: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    created: Option<bool>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    artifact_error: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    diff: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ArtifactPreview {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    error: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    offset: Option<u64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    next_offset: Option<u64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    mime: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    encoding: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    data: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    unavailable: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum ToolArtifactsPluginAct {
+    Read {
+        run: RunId,
+        id: String,
+        offset: u64,
+        encoding: PreviewEncoding,
+    },
+    OpenResource {
+        run: RunId,
+        resource_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        artifact_id: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -221,17 +286,15 @@ impl ClientSurface for ToolArtifactsSurface {
                                 || r.next_offset == Some(offset)
                                 || offset < r.size_bytes)
                     })
+                    && let Ok(payload) =
+                        serde_json::to_value(ToolArtifactsPluginAct::Read {
+                            run: run_id,
+                            id: artifact_id,
+                            offset,
+                            encoding,
+                        })
                 {
-                    host.emit_plugin_act(
-                        OWNER,
-                        json!({
-                            "action": "read",
-                            "run": run_id,
-                            "id": artifact_id,
-                            "offset": offset,
-                            "encoding": encoding.as_str(),
-                        }),
-                    );
+                    host.emit_plugin_act(OWNER, payload);
                 }
             }
             ToolArtifactsAction::ToolArtifactsOpenResource { resource_id } => {
@@ -243,31 +306,33 @@ impl ClientSurface for ToolArtifactsSurface {
                             && e.owner == OWNER
                             && e.resource_id == resource_id
                     }) {
-                        host.emit_plugin_act(
-                            OWNER,
-                            json!({
-                                "action": "open_resource",
-                                "run": run_id,
-                                "resource_id": edit.resource_id,
-                                "call_id": edit.call_id,
-                                "root": edit.root_label,
-                                "path": edit.display_path,
-                            }),
-                        );
+                        if let Ok(payload) = serde_json::to_value(
+                            ToolArtifactsPluginAct::OpenResource {
+                                run: run_id,
+                                resource_id: edit.resource_id.clone(),
+                                call_id: Some(edit.call_id.clone()),
+                                root: Some(edit.root_label.clone()),
+                                path: Some(edit.display_path.clone()),
+                                artifact_id: None,
+                            },
+                        ) {
+                            host.emit_plugin_act(OWNER, payload);
+                        }
                     } else if let Some(row) = view.artifacts.iter().find(|r| {
                         r.can_open
                             && r.kind != ArtifactKind::Unavailable
                             && r.artifact_id == resource_id
-                    }) {
-                        host.emit_plugin_act(
-                            OWNER,
-                            json!({
-                                "action": "open_resource",
-                                "run": run_id,
-                                "resource_id": row.artifact_id,
-                                "artifact_id": row.artifact_id,
-                            }),
-                        );
+                    }) && let Ok(payload) = serde_json::to_value(
+                        ToolArtifactsPluginAct::OpenResource {
+                            run: run_id,
+                            resource_id: row.artifact_id.clone(),
+                            call_id: None,
+                            root: None,
+                            path: None,
+                            artifact_id: Some(row.artifact_id.clone()),
+                        },
+                    ) {
+                        host.emit_plugin_act(OWNER, payload);
                     }
                 }
             }
@@ -346,19 +411,25 @@ fn project_edit_card(
     ) {
         return None;
     }
-    let args = &card.data.args;
-    let details = card.data.result.as_ref().and_then(|r| r.details.as_ref());
+    let args: EditArgs =
+        serde_json::from_value(card.data.args.clone()).unwrap_or_default();
+    let details: Option<EditDetails> = card
+        .data
+        .result
+        .as_ref()
+        .and_then(|r| r.details.as_ref())
+        .map(|d| serde_json::from_value(d.clone()).unwrap_or_default());
 
     let raw_root = details
-        .and_then(|d| str_field(d, "root").or_else(|| str_field(d, "repo")))
-        .or_else(|| {
-            str_field(args, "root").or_else(|| str_field(args, "repo"))
-        });
+        .as_ref()
+        .and_then(|d| d.root.as_deref().or(d.repo.as_deref()))
+        .or_else(|| args.root.as_deref().or(args.repo.as_deref()));
     let root_label = sanitize_root_label(raw_root, default_root);
 
     let raw_path = details
-        .and_then(|d| str_field(d, "path"))
-        .or_else(|| str_field(args, "path"))
+        .as_ref()
+        .and_then(|d| d.path.as_deref())
+        .or(args.path.as_deref())
         .unwrap_or(&card.summary);
     let display_path = sanitize_edit_path(raw_path);
     let resource_id =
@@ -374,12 +445,14 @@ fn project_edit_card(
                 Some(t) => display(t, MAX_ERROR_BYTES),
                 None => "Edit failed".to_owned(),
             });
-        } else if let Some(details) = result.details.as_ref() {
-            created = bool_field(details, "created");
-            if let Some(err) = non_empty_str(details, "artifact_error") {
+        } else if let Some(details) = details.as_ref() {
+            created = details.created.unwrap_or(false);
+            if let Some(err) =
+                details.artifact_error.as_deref().and_then(trim_non_empty)
+            {
                 unavailable = Some(display(err, MAX_ERROR_BYTES));
             }
-            if let Some(diff_text) = str_field(details, "diff") {
+            if let Some(diff_text) = details.diff.as_deref() {
                 if bounded_unified_within(
                     diff_text,
                     MAX_EDIT_DIFF_BYTES,
@@ -459,11 +532,13 @@ fn capture_view(
     .collect();
 
     let tools_state: State = run.plugin_state(OWNER);
-    let previews: BTreeMap<String, Value> = host
+    let previews: BTreeMap<String, ArtifactPreview> = host
         .merged_plugin_ui(OWNER)
         .into_iter()
         .filter_map(|(k, v)| {
-            k.strip_prefix(PREVIEW_PREFIX).map(|id| (id.to_owned(), v))
+            k.strip_prefix(PREVIEW_PREFIX).map(|id| {
+                (id.to_owned(), serde_json::from_value(v).unwrap_or_default())
+            })
         })
         .collect();
     let stored_selected = host
@@ -492,17 +567,17 @@ fn capture_view(
         let (title, meta, short_digest) = artifact_summary(grant);
         let preview = previews.get(id);
         let preview_error = preview
-            .and_then(|v| non_empty_str(v, "error"))
+            .and_then(|p| p.error.as_deref())
+            .and_then(trim_non_empty)
             .map(|s| display(s, MAX_ERROR_BYTES));
-        let preview_offset =
-            preview.and_then(|v| u64_field(v, "offset")).unwrap_or(0);
-        let next_offset = preview.and_then(|v| u64_field(v, "next_offset"));
-        let preview_kind = preview.and_then(|v| str_field(v, "kind"));
-        let preview_mime = preview.and_then(|v| str_field(v, "mime"));
-        let preview_encoding = preview.and_then(|v| str_field(v, "encoding"));
-        let preview_data = preview.and_then(|v| str_field(v, "data"));
+        let preview_offset = preview.and_then(|p| p.offset).unwrap_or(0);
+        let next_offset = preview.and_then(|p| p.next_offset);
+        let preview_kind = preview.and_then(|p| p.kind.as_deref());
+        let preview_mime = preview.and_then(|p| p.mime.as_deref());
+        let preview_encoding = preview.and_then(|p| p.encoding.as_deref());
+        let preview_data = preview.and_then(|p| p.data.as_deref());
         let marked_unavailable = preview
-            .is_some_and(|v| bool_field(v, "unavailable"))
+            .is_some_and(|p| p.unavailable.unwrap_or(false))
             || preview_kind == Some("unavailable")
             || (grant.artifact.size_bytes() == 0
                 && grant.source_complete == Some(false));
@@ -590,6 +665,7 @@ fn capture_view(
 #[cfg(test)]
 mod tests {
     use heiko_ui_plugin::{CallData, CallResult};
+    use serde_json::json;
 
     use super::*;
 

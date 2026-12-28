@@ -16,17 +16,13 @@ use heiko_ui_plugin::{
         SurfaceRun,
         ToolCard,
         ToolState,
-        array_field,
-        bool_field,
         display_capped as display,
         display_multiline_capped,
-        str_field,
         trim_non_empty,
-        u64_field,
         unique_tool_cards,
     },
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::model::{calls_key, code_key, printed_key, script, wall};
@@ -182,6 +178,92 @@ fn format_mark(mark: &NestedMark) -> String {
     }
 }
 
+fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+struct RawNestedRow {
+    id: String,
+    name: String,
+    status: String,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    args: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    ms: Option<u64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    error: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    cost: Option<f64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    usage_uncertain: Option<bool>,
+}
+
+#[derive(Default)]
+enum RawCalls {
+    #[default]
+    Absent,
+    List(Vec<Value>),
+    Malformed,
+}
+
+fn deserialize_raw_calls<'de, D>(deserializer: D) -> Result<RawCalls, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(match serde_json::from_value::<Vec<Value>>(value) {
+        Ok(list) => RawCalls::List(list),
+        Err(_) => RawCalls::Malformed,
+    })
+}
+
+#[derive(Deserialize)]
+struct StoredDetails {
+    #[serde(default, deserialize_with = "deserialize_raw_calls")]
+    calls: RawCalls,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    complete: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+struct PrintedItem {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    text: Option<String>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    bytes: Option<u64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    cut: Option<bool>,
+    #[serde(default, deserialize_with = "some_value")]
+    value: Option<Value>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    mime: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct CodemodeDetails {
+    #[serde(default, deserialize_with = "lossy_opt")]
+    wall_ms: Option<u64>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    output: Option<Vec<PrintedItem>>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    store: Option<Writes>,
+}
+
 enum RowParse {
     Row(Box<NestedCallRow>),
     Skip,
@@ -189,17 +271,10 @@ enum RowParse {
 }
 
 fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
-    if !row.is_object() {
-        return RowParse::Malformed;
-    }
-    let (Some(raw_id), Some(name), Some(status_str)) = (
-        str_field(row, "id"),
-        str_field(row, "name"),
-        str_field(row, "status"),
-    ) else {
+    let Ok(raw) = serde_json::from_value::<RawNestedRow>(row.clone()) else {
         return RowParse::Malformed;
     };
-    let status = match CallStatus::parse(status_str) {
+    let status = match CallStatus::parse(&raw.status) {
         Some(CallStatus::Running) if card_running => NestedStatus::Running,
         Some(CallStatus::Running | CallStatus::Cancelled) => {
             NestedStatus::Unknown
@@ -208,31 +283,32 @@ fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
         Some(CallStatus::Error) => NestedStatus::Error,
         None => return RowParse::Malformed,
     };
-    let Some(inner_id) = strip_inner_id(call_id, raw_id) else {
+    let Some(inner_id) = strip_inner_id(call_id, &raw.id) else {
         return RowParse::Skip;
     };
-    let cost_label = row
-        .get("cost")
-        .and_then(Value::as_f64)
+    let cost_label = raw
+        .cost
         .filter(|v| v.is_finite() && *v >= 0.0)
         .map(|v| format!("${v:.4}"));
     RowParse::Row(Box::new(NestedCallRow {
         scoped_key: format!("{call_id}/{inner_id}"),
         inner_id: inner_id.to_owned(),
-        name: display(name, 128),
+        name: display(&raw.name, 128),
         args_preview: display(
-            str_field(row, "args").unwrap_or_default(),
+            raw.args.as_deref().unwrap_or_default(),
             MAX_ARGS_BYTES,
         ),
         ms: (status != NestedStatus::Running)
-            .then(|| u64_field(row, "ms"))
+            .then_some(raw.ms)
             .flatten(),
         status,
-        error: str_field(row, "error")
+        error: raw
+            .error
+            .as_deref()
             .filter(|err| !err.is_empty())
             .map(|err| display(err, MAX_ERROR_BYTES)),
         cost_label,
-        usage_uncertain: bool_field(row, "usage_uncertain"),
+        usage_uncertain: raw.usage_uncertain.unwrap_or(false),
         progress: None,
         marks: Vec::new(),
         expanded: false,
@@ -351,14 +427,14 @@ enum StoredParse {
 }
 
 fn stored_rows(call_id: &str, details: &Value) -> StoredParse {
-    let Some(obj) = details.as_object() else {
+    let Ok(parsed) = serde_json::from_value::<StoredDetails>(details.clone())
+    else {
         return StoredParse::Malformed;
     };
-    let Some(calls_val) = obj.get("calls") else {
-        return StoredParse::Absent;
-    };
-    let Some(arr) = calls_val.as_array() else {
-        return StoredParse::Malformed;
+    let arr = match parsed.calls {
+        RawCalls::Absent => return StoredParse::Absent,
+        RawCalls::Malformed => return StoredParse::Malformed,
+        RawCalls::List(arr) => arr,
     };
     let mut rows: Vec<NestedCallRow> = Vec::new();
     for entry in arr.iter().take(MAX_ROWS_PER_CARD) {
@@ -376,7 +452,7 @@ fn stored_rows(call_id: &str, details: &Value) -> StoredParse {
             RowParse::Malformed => return StoredParse::Malformed,
         }
     }
-    let complete = obj.get("complete").and_then(Value::as_bool).unwrap_or(true);
+    let complete = parsed.complete.unwrap_or(true);
     StoredParse::Rows { rows, complete }
 }
 
@@ -436,8 +512,8 @@ fn push_capped_lines(lines: &mut Vec<String>, text: &str) {
     }
 }
 
-fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
-    let Some(output) = details.and_then(|d| array_field(d, "output")) else {
+fn extract_printed_lines(details: &CodemodeDetails) -> Vec<String> {
+    let Some(output) = details.output.as_deref() else {
         return Vec::new();
     };
     let mut lines = Vec::new();
@@ -445,10 +521,10 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
         if lines.len() >= MAX_PRINTED_LINES {
             break;
         }
-        let text = str_field(item, "text");
-        let bytes = u64_field(item, "bytes").unwrap_or(0) as usize;
-        match str_field(item, "kind") {
-            _ if bool_field(item, "cut") => {
+        let text = item.text.as_deref();
+        let bytes = item.bytes.unwrap_or(0) as usize;
+        match item.kind.as_deref() {
+            _ if item.cut.unwrap_or(false) => {
                 push_capped_lines(&mut lines, text.unwrap_or_default());
                 if lines.len() < MAX_PRINTED_LINES {
                     lines.push(format!(
@@ -463,12 +539,12 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
                 }
             }
             Some("json") => {
-                if let Some(v) = item.get("value") {
+                if let Some(v) = item.value.as_ref() {
                     lines.push(display(&v.to_string(), MAX_LINE_BYTES));
                 }
             }
             Some("image") => {
-                let mime = str_field(item, "mime").unwrap_or("image");
+                let mime = item.mime.as_deref().unwrap_or("image");
                 lines.push(format!("[image · {mime} · {}]", human_size(bytes)));
             }
             _ => {}
@@ -477,9 +553,8 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
     lines
 }
 
-fn extract_store_summary(details: Option<&Value>) -> Option<String> {
-    let writes: Writes =
-        serde_json::from_value(details?.get("store")?.clone()).ok()?;
+fn extract_store_summary(writes: Option<&Writes>) -> Option<String> {
+    let writes = writes?;
     let mut parts = Vec::new();
     let (mut stored, mut deleted) = (Vec::new(), Vec::new());
     for (key, change) in &writes.changes {
@@ -608,7 +683,10 @@ fn project_card(
     let printed_open = is_open(host, run_id, &printed_key(call_id));
     let raw_script = script(&card.data);
     let has_script = !raw_script.is_empty();
-    let all_printed = extract_printed_lines(details);
+    let parsed_details: CodemodeDetails = details
+        .and_then(|d| serde_json::from_value(d.clone()).ok())
+        .unwrap_or_default();
+    let all_printed = extract_printed_lines(&parsed_details);
     let has_printed = !all_printed.is_empty();
 
     CodemodeCallCard {
@@ -618,7 +696,7 @@ fn project_card(
         subject,
         receipt,
         failed,
-        elapsed_label: details.and_then(|d| u64_field(d, "wall_ms")).map(wall),
+        elapsed_label: parsed_details.wall_ms.map(wall),
         rows,
         complete,
         calls_open: is_open(host, run_id, &calls_key(call_id)),
@@ -631,7 +709,7 @@ fn project_card(
         } else {
             Vec::new()
         },
-        store_summary: extract_store_summary(details),
+        store_summary: extract_store_summary(parsed_details.store.as_ref()),
         has_script,
         has_printed,
     }
