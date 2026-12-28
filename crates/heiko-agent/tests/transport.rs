@@ -511,3 +511,40 @@ fn websocket_rejects_success_with_failure_details() {
         }
     });
 }
+
+#[test]
+fn websocket_keeps_the_last_usage_snapshot_after_progress() {
+    block_on_io(async {
+        let progress = || {
+            json!({
+                "type":"response.in_progress","response":{"id":"r",
+                    "usage":{"input_tokens":12,"output_tokens":4,
+                        "output_tokens_details":{"reasoning_tokens":2},
+                        "total_tokens":16}}
+            })
+        };
+        let mut frames = partial();
+        frames.extend([progress(), progress()]);
+        let mut failed = frames.clone();
+        failed.push(json!({"type":"response.failed","response":{
+            "id":"r","error":{"code":"server_error"}}}));
+        for failure in [
+            envelope(failed),
+            Reply::DropAfter {
+                after: frames.len(),
+                frames,
+            },
+        ] {
+            let trace = drive(vec![failure, unexpected()], 3).await;
+            trace.failed_once();
+            assert_eq!(trace.live_text(), "café 🌍");
+            let usage = trace.outcome.usage;
+            assert_eq!(
+                (usage.input, usage.output, usage.total_tokens),
+                (12, 4, 16)
+            );
+            assert_eq!(usage.reasoning, Some(2));
+            assert!(usage.cost.total > 0.0);
+        }
+    });
+}

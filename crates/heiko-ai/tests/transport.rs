@@ -1479,10 +1479,9 @@ fn the_driver_expires_an_unread_turn_and_releases_its_lane() {
     use tokio::time::{Instant, sleep};
 
     for after in [0, 1] {
-        let stall = Reply::StallAfter {
-            frames: one_message("r", "late", Some("message")),
-            after,
-        };
+        let mut frames = one_message("r", "late", Some("message"));
+        frames[0]["response"]["usage"] = json!({"total_tokens":13});
+        let stall = Reply::StallAfter { frames, after };
         let fake = timed_transport(
             5,
             vec![stall, short_reply("next", "ok")],
@@ -1494,7 +1493,12 @@ fn the_driver_expires_an_unread_turn_and_releases_its_lane() {
                 let unread = deadline_request(&lane, &budget);
                 sleep(Duration::from_millis(600)).await;
                 assert_eq!(collect(ask(&lane)).await.text(), "ok");
-                assert_socket_deadline(&drain(unread).await);
+                let events = drain(unread).await;
+                assert_socket_deadline(&events);
+                let AssistantEvent::Error { usage, .. } = &events[1] else {
+                    unreachable!()
+                };
+                assert_eq!(usage.total_tokens, if after == 0 { 0 } else { 13 });
                 assert_eq!(
                     budget.history()[0].delivery,
                     if after == 0 {

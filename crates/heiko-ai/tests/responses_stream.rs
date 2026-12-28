@@ -1333,3 +1333,25 @@ fn completed_snapshot_needs_matching_tool_output_at_completion() {
     // A snapshot alone cannot fabricate a streamed call.
     assert_eq!(finish(&[], complete).stop_reason, StopReason::Error);
 }
+
+#[test]
+fn last_usage_snapshot_after_progress_is_counted_once() {
+    let earlier = json!({"type":"response.in_progress","response":{"usage":{"total_tokens":9}}});
+    let recent = json!({"type":"response.usage","usage":{"total_tokens":13}});
+    for (raw, expected) in [
+        (json!(null), 13),
+        (json!({}), 13),
+        (json!({"total_tokens":15}), 15),
+    ] {
+        let end = json!({"type":"response.completed","response":{"status":"completed","usage":raw}});
+        let message = run(
+            "m",
+            0,
+            &[earlier.clone(), recent.clone(), recent.clone(), end],
+        )
+        .finish()
+        .unwrap();
+        assert_eq!(message.stop_reason, StopReason::Stop);
+        assert_eq!(message.usage.total_tokens, expected);
+    }
+}

@@ -401,3 +401,52 @@ fn sse_rejects_success_with_failure_details() {
         }
     });
 }
+
+#[test]
+fn openrouter_keeps_the_last_usage_snapshot_after_progress() {
+    block_on_io(async {
+        let progress = json!({"type":"response.in_progress","response":{
+            "id":"r1","usage":{"cost":0.25,"input_tokens":8,"output_tokens":5,
+                "output_tokens_details":{"reasoning_tokens":2},"total_tokens":13}}});
+        let blank =
+            json!({"type":"response.in_progress","response":{"usage":{}}});
+        let prefix = format!(
+            "data: {progress}\n\ndata: {progress}\n\ndata: {blank}\n\n"
+        );
+        for end in [
+            "",
+            "data: {malformed\n\n",
+            "data: {\"type\":\"error\",\"code\":\"server_error\"}\n\n",
+        ] {
+            let trace = Provider::Router
+                .drive(vec![MockReply::sse(format!("{prefix}{end}"))])
+                .await;
+            trace.failed_once();
+            let usage = trace.outcome.usage;
+            assert_eq!(
+                (usage.input, usage.output, usage.total_tokens),
+                (8, 5, 13)
+            );
+            assert_eq!(usage.cost.total, 0.25);
+            assert_eq!(usage.reasoning, Some(2));
+        }
+    });
+}
+
+#[test]
+fn google_keeps_the_last_usage_snapshot_after_progress() {
+    block_on_io(async {
+        let progress = json!({"event_type":"interaction.status_update","interaction":{
+            "id":"i1","usage":{"total_input_tokens":8,"total_output_tokens":3,
+                "total_thought_tokens":2,"total_tokens":13}}});
+        let blank = json!({"event_type":"interaction.status_update","interaction":{"usage":{}}});
+        let body = format!(
+            "data: {progress}\n\ndata: {progress}\n\ndata: {blank}\n\n"
+        );
+        let trace = Provider::Google.drive(vec![MockReply::sse(body)]).await;
+        trace.failed_once();
+        let usage = trace.outcome.usage;
+        assert_eq!((usage.input, usage.output, usage.total_tokens), (8, 5, 13));
+        assert_eq!(usage.reasoning, Some(2));
+    });
+}

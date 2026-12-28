@@ -85,19 +85,19 @@
 //!
 //! ## Usage mapping
 //!
-//! Ported verbatim from `finalizeResponse`
+//! Token mapping follows `finalizeResponse`
 //! (`openai-responses-shared.ts:596-612`): `usage.input_tokens` counts
 //! cached and cache-write tokens too, so both are subtracted to get
-//! [`Usage::input`] (new tokens only); [`Usage::cache_read`] and
+//! [`Usage::input`] (new tokens only). [`Usage::cache_read`] and
 //! [`Usage::cache_write`] default to 0 when
-//! `usage.input_tokens_details` is absent; [`Usage::reasoning`] is `Some`
+//! `usage.input_tokens_details` is absent. [`Usage::reasoning`] is `Some`
 //! only when `usage.output_tokens_details.reasoning_tokens` is actually
-//! present in the frame (`None` means the server did not report it, not
-//! that it was 0); [`Usage::total_tokens`] is `usage.total_tokens`,
-//! defaulting to 0. [`Usage::cost`] is always [`UsageCost::default`] —
-//! pricing is `heiko_ai::cost`'s job, not this module's. A response with
-//! no `usage` object at all leaves usage at its default (all zero),
-//! matching "usage on abort" in `docs/reference/openai-websocket.md`.
+//! present in the frame (`None` means unreported).
+//! [`Usage::total_tokens`] is `usage.total_tokens`,
+//! defaulting to 0. Each nonempty report replaces the earlier snapshot.
+//! A failed stream keeps the last observed report. No report leaves
+//! all counters at zero. The public processor leaves pricing to
+//! `heiko_ai::cost`. OpenRouter's SSE adapter reads reported charges.
 //!
 //! ## Tool call arguments
 //!
@@ -176,6 +176,7 @@ pub struct StreamProcessor {
     phase: Phase,
     next_index: usize,
     accepted: bool,
+    latest_usage: Usage,
     response_id: Option<String>,
     error_code: Option<String>,
     slots: HashMap<u64, Slot>,
@@ -242,6 +243,7 @@ impl StreamProcessor {
             phase: Phase::default(),
             next_index: 0,
             accepted: false,
+            latest_usage: Usage::default(),
             response_id: None,
             error_code: None,
             slots: HashMap::new(),
@@ -252,10 +254,33 @@ impl StreamProcessor {
     /// Feeds one parsed server frame. Returns the events it produces, in
     /// order. A no-op once a terminal event has already been produced.
     pub fn push(&mut self, frame: &Value) -> Vec<AssistantEvent> {
-        let mut events = Vec::new();
+        self.push_with_usage(frame, parse_usage)
+    }
+
+    /// Provider-specific prices belong with the snapshot that reported
+    /// them, including when a later read fails without a terminal frame.
+    #[inline]
+    pub(super) fn push_with_usage(
+        &mut self,
+        frame: &Value,
+        parse: impl FnOnce(&Value) -> Usage,
+    ) -> Vec<AssistantEvent> {
         if self.phase.is_finished() {
-            return events;
+            return Vec::new();
         }
+        if let Some(report) = frame_usage(frame) {
+            self.accepted = true;
+            self.latest_usage = parse(report);
+        }
+        self.process(frame)
+    }
+
+    pub(crate) fn usage(&self) -> Usage {
+        self.latest_usage.clone()
+    }
+
+    fn process(&mut self, frame: &Value) -> Vec<AssistantEvent> {
+        let mut events = Vec::new();
         let Some(frame_type) = frame.get("type").and_then(Value::as_str) else {
             return events;
         };
@@ -285,7 +310,6 @@ impl StreamProcessor {
                 ) {
                     self.emit_error(
                         reason.to_owned(),
-                        frame_usage(frame).map(parse_usage).unwrap_or_default(),
                         Class::Fatal,
                         &mut events,
                     );
@@ -320,12 +344,7 @@ impl StreamProcessor {
             _ => Ok(()),
         };
         if let Err(reason) = check {
-            self.emit_error(
-                reason,
-                Usage::default(),
-                Class::Fatal,
-                &mut events,
-            );
+            self.emit_error(reason, Class::Fatal, &mut events);
             return events;
         }
         match frame_type {
@@ -376,12 +395,7 @@ impl StreamProcessor {
     ) -> Vec<AssistantEvent> {
         let mut events = Vec::new();
         if !self.phase.is_finished() {
-            self.emit_error(
-                reason,
-                Usage::default(),
-                Class::Fatal,
-                &mut events,
-            );
+            self.emit_error(reason, Class::Fatal, &mut events);
         }
         events
     }
@@ -429,7 +443,6 @@ impl StreamProcessor {
     fn emit_error(
         &mut self,
         message: impl Into<String>,
-        usage: Usage,
         class: Class,
         events: &mut Vec<AssistantEvent>,
     ) {
@@ -440,7 +453,7 @@ impl StreamProcessor {
         events.push(AssistantEvent::Error {
             reason: ErrorReason::Error,
             message: message.into(),
-            usage,
+            usage: self.usage(),
             class,
         });
     }
@@ -476,7 +489,6 @@ impl StreamProcessor {
             self.emit_error(
                 "The response opened an output item while another \
                  was still open",
-                Usage::default(),
                 Class::Fatal,
                 events,
             );
@@ -759,7 +771,6 @@ impl StreamProcessor {
         events: &mut Vec<AssistantEvent>,
     ) {
         let response = frame.get("response");
-        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
         let status = response
             .and_then(|r| r.get("status"))
             .and_then(Value::as_str);
@@ -832,12 +843,12 @@ impl StreamProcessor {
                 };
                 events.push(AssistantEvent::Done {
                     reason,
-                    usage,
+                    usage: self.usage(),
                     response_id: self.response_id.clone(),
                 });
             }
             TerminalOutcome::Error(message) => {
-                self.emit_error(message, usage, Class::Fatal, events);
+                self.emit_error(message, Class::Fatal, events);
             }
         }
     }
@@ -881,8 +892,7 @@ impl StreamProcessor {
             kind: error.and_then(|e| e.get("type")).and_then(Value::as_str),
             status: None,
         });
-        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
-        self.emit_error(message, usage, class, events);
+        self.emit_error(message, class, events);
     }
 
     fn handle_error(
@@ -918,8 +928,7 @@ impl StreamProcessor {
         } else {
             format!("Error Code {code_text}: {message}")
         };
-        let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
-        self.emit_error(message, usage, class, events);
+        self.emit_error(message, class, events);
     }
 }
 
@@ -1008,14 +1017,16 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
         .expect("a JSON object always serializes")
 }
 
-/// A failed frame may report usage at its top level. Prefer the
-/// nested response when supplied, and account for it only once.
-pub(super) fn frame_usage(frame: &Value) -> Option<&Value> {
+/// Never add cumulative snapshots together. An empty placeholder cannot
+/// erase counters already observed on this attempt.
+fn frame_usage(frame: &Value) -> Option<&Value> {
+    let reported =
+        |usage: &&Value| usage.as_object().is_some_and(|m| !m.is_empty());
     frame
         .get("response")
         .and_then(|response| response.get("usage"))
-        .filter(|usage| usage.is_object())
-        .or_else(|| frame.get("usage").filter(|usage| usage.is_object()))
+        .filter(reported)
+        .or_else(|| frame.get("usage").filter(reported))
 }
 
 /// `finalizeResponse`'s usage mapping

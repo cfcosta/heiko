@@ -27,7 +27,8 @@ impl Provider {
     // OpenRouter reports the customer's total in USD credits. Its
     // upstream cost breakdown can differ, especially with BYOK.
     // https://openrouter.ai/docs/cookbook/administration/usage-accounting
-    fn charge(self, raw: &Value, usage: &mut Usage) {
+    fn usage(self, raw: &Value) -> Usage {
+        let mut usage = super::stream::parse_usage(raw);
         if matches!(self, Self::OpenRouter)
             && let Some(amount) = raw.get("cost").and_then(Value::as_f64)
             && amount.is_finite()
@@ -35,6 +36,7 @@ impl Provider {
         {
             usage.cost.total = amount;
         }
+        usage
     }
 }
 
@@ -80,7 +82,11 @@ impl SseResponsesParser {
                 Ok(Some(frame))
                     if frame.get("type").is_some_and(Value::is_string) =>
                 {
-                    out.extend(self.processor.push(&frame));
+                    let provider = self.provider;
+                    out.extend(
+                        self.processor
+                            .push_with_usage(&frame, |raw| provider.usage(raw)),
+                    );
                     if self.processor.is_finished()
                         && let Some(terminal) = out.last_mut()
                     {
@@ -98,39 +104,26 @@ impl SseResponsesParser {
     }
 
     fn terminal(&mut self, frame: &Value, terminal: &mut AssistantEvent) {
-        let usage = match terminal {
-            AssistantEvent::Done { usage, .. } => usage,
-            AssistantEvent::Error {
-                class,
-                usage,
-                message,
-                ..
-            } => {
-                self.refusal = Refusal::from_frame(frame);
-                if matches!(self.provider, Provider::OpenRouter)
-                    && matches!(
-                        frame["type"].as_str(),
-                        Some("response.failed" | "error")
+        if let AssistantEvent::Error { class, message, .. } = terminal {
+            self.refusal = Refusal::from_frame(frame);
+            if matches!(self.provider, Provider::OpenRouter)
+                && matches!(
+                    frame["type"].as_str(),
+                    Some("response.failed" | "error")
+                )
+                && let Some(error) =
+                    crate::openrouter::responses::failure::classify(
+                        frame,
+                        None,
+                        self.processor.accepted(),
+                        message,
+                        || frame.to_string(),
                     )
-                    && let Some(error) =
-                        crate::openrouter::responses::failure::classify(
-                            frame,
-                            None,
-                            self.processor.accepted(),
-                            message,
-                            || frame.to_string(),
-                        )
-                {
-                    self.error_type = Some(error.kind.to_owned());
-                    *class = error.class;
-                    self.refusal = error.refusal;
-                }
-                usage
+            {
+                self.error_type = Some(error.kind.to_owned());
+                *class = error.class;
+                self.refusal = error.refusal;
             }
-            _ => return,
-        };
-        if let Some(raw) = super::stream::frame_usage(frame) {
-            self.provider.charge(raw, usage);
         }
     }
 
@@ -166,9 +159,7 @@ impl SseParser for SseResponsesParser {
     }
 
     fn http_error_usage(&self, usage: &Value) -> Usage {
-        let mut reported = super::stream::parse_usage(usage);
-        self.provider.charge(usage, &mut reported);
-        reported
+        self.provider.usage(usage)
     }
 
     fn take_refusal(&mut self) -> Option<Refusal> {

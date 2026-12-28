@@ -280,12 +280,17 @@ impl InteractionsParser {
             return self.emit_error("Missing Interactions event type", out);
         };
         let interaction = event.get("interaction");
-        if let Some(usage) = interaction
+        let nested = interaction
             .and_then(|i| i.get("usage"))
-            .and_then(Value::as_object)
-            .or_else(|| event.get("usage").and_then(Value::as_object))
+            .and_then(Value::as_object);
+        let top = event.get("usage").and_then(Value::as_object);
+        self.accepted |= nested.is_some() || top.is_some();
+        // Reports replace each other. An empty placeholder still
+        // acknowledges a generation but has no counters to substitute.
+        if let Some(usage) = nested
+            .filter(|u| !u.is_empty())
+            .or_else(|| top.filter(|u| !u.is_empty()))
         {
-            self.accepted = true;
             self.latest_usage = parse_usage(usage);
         }
         // Only an interaction envelope can supply a bare id. Individual

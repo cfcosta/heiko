@@ -315,7 +315,7 @@ impl Request {
                         return self.abort(
                             context,
                             "WebSocket response exceeded its total byte limit",
-                            Usage::default(),
+                            attempt.processor.usage(),
                         );
                     };
                     self.remaining = remaining;
@@ -340,7 +340,7 @@ impl Request {
                 match self.events.flush(&mut context.pending) {
                     Ok(()) => Handled,
                     Err(reason) => {
-                        self.abort(context, reason, Usage::default())
+                        self.abort(context, reason, attempt.processor.usage())
                     }
                 }
             }
@@ -364,7 +364,7 @@ impl Request {
                         .map(str::to_owned),
                 });
                 if matches!(event, Input::Expire) {
-                    self.abort(context, EXPIRED, Usage::default())
+                    self.abort(context, EXPIRED, attempt.processor.usage())
                 } else {
                     Transition(State::over())
                 }
@@ -495,7 +495,7 @@ impl Request {
                                     message: format!(
                                         "The response did not hold up: {error}"
                                     ),
-                                    usage: Usage::default(),
+                                    usage: attempt.processor.usage(),
                                     class: Class::Fatal,
                                 },
                             ));
@@ -521,7 +521,11 @@ impl Request {
                     }
                     context.progress |= self.activity.observe(&event);
                     if let Err(reason) = self.forward(attempt, event, context) {
-                        return self.abort(context, reason, Usage::default());
+                        return self.abort(
+                            context,
+                            reason,
+                            attempt.processor.usage(),
+                        );
                     }
                 }
             }
