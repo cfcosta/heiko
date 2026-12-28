@@ -236,28 +236,18 @@ impl Backend for FaultyStore {
         self.inner.create_run(run).await
     }
 
-    async fn append_charged(
+    async fn append(
         &self,
-        run: &str,
+        target: heiko_store::Append<'_>,
         entries: &[Entry],
         usage: TurnUsage,
         plugins: &[(&str, TurnUsage)],
     ) -> Result<i64> {
-        self.check(StoreOp::AppendCharged)?;
-        self.inner
-            .append_charged(run, entries, usage, plugins)
-            .await
-    }
-
-    async fn append_idle(
-        &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-    ) -> Result<i64> {
-        self.check(StoreOp::AppendIdle)?;
-        self.inner.append_idle(run, entries, usage, plugins).await
+        self.check(match target {
+            heiko_store::Append::Idle(_) => StoreOp::AppendIdle,
+            heiko_store::Append::Turn(_) => StoreOp::AppendCharged,
+        })?;
+        self.inner.append(target, entries, usage, plugins).await
     }
 
     async fn plugin_costs(&self, run: &str) -> Result<Vec<PluginCost>> {

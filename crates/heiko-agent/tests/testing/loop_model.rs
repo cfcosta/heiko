@@ -618,14 +618,14 @@ impl Backend for Flaky {
     async fn create_run(&self, run: &NewRun<'_>) -> heiko_store::Result<()> {
         self.track(self.inner.create_run(run)).await
     }
-    async fn append_charged(
+    async fn append(
         &self,
-        run: &str,
+        target: heiko_store::Append<'_>,
         entries: &[Entry],
         usage: TurnUsage,
         plugins: &[(&str, TurnUsage)],
     ) -> heiko_store::Result<i64> {
-        let fails = {
+        let fails = !matches!(target, heiko_store::Append::Idle(_)) && {
             let mut armed = self.armed.lock().unwrap();
             match *armed {
                 Some(0) => {
@@ -642,17 +642,7 @@ impl Backend for Flaky {
         if fails {
             return Err(StoreError::Database("the disk is full".into()));
         }
-        self.track(self.inner.append_charged(run, entries, usage, plugins))
-            .await
-    }
-    async fn append_idle(
-        &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-    ) -> heiko_store::Result<i64> {
-        self.track(self.inner.append_idle(run, entries, usage, plugins))
+        self.track(self.inner.append(target, entries, usage, plugins))
             .await
     }
     async fn plugin_costs(

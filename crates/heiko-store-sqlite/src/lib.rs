@@ -155,170 +155,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Appends `entries` and adds `usage`, in one write transaction;
-    /// with `idle`, only to a run that is not running.
-    async fn append(
-        &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-        idle: bool,
-    ) -> Result<i64> {
-        // The wait covers the connection and the write lock, which
-        // another process can hold.
-        let started = Instant::now();
-        let now = (self.clock.0)();
-        let mut connection = self.writer.acquire().await.map_err(database)?;
-        self.clear_query_only(&mut connection).await?;
-        let mut tx = connection
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(database)?;
-        self.record_wait(started.elapsed());
-        if idle {
-            let running = sqlx::query_scalar!(
-                "SELECT 1 FROM runs WHERE id = ?1 AND completion IS NULL",
-                run
-            )
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(database)?;
-            if running.is_some() {
-                return Err(StoreError::StillRunning(run.to_owned()));
-            }
-        }
-
-        let input_tokens = i64::from(usage.input_tokens);
-        let output_tokens = i64::from(usage.output_tokens);
-        let turns = i64::from(usage.turns);
-
-        let updated = sqlx::query!(
-            "UPDATE runs SET input_tokens = input_tokens + ?2,
-                             output_tokens = output_tokens + ?3,
-                             cost_usd = cost_usd + ?4,
-                             turns = turns + ?5,
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?6)
-             WHERE id = ?1",
-            run,
-            input_tokens,
-            output_tokens,
-            usage.cost_usd,
-            turns,
-            now,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(database)?;
-        if updated.rows_affected() == 0 {
-            return Err(StoreError::UnknownRun(run.to_owned()));
-        }
-
-        let next = sqlx::query_scalar!(
-            r#"SELECT COALESCE(MAX(seq), -1) + 1 AS "next!: i64"
-               FROM messages WHERE run_id = ?1"#,
-            run
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database)?;
-
-        // The writer lock covers the check and the append. A run can
-        // resume and finish again while an idle compactor is working.
-        if entries.iter().any(|e| matches!(e, Entry::Context { .. })) {
-            let count = sqlx::query_scalar!(
-                r#"SELECT COUNT(*) AS "count!: i64" FROM messages
-                   WHERE run_id = ?1 AND kind != 'plugin'"#,
-                run
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database)?;
-            let mut revision = heiko_store::Revision(count as usize);
-            for entry in entries {
-                match entry {
-                    Entry::Plugin { .. } => continue,
-                    Entry::Context { edit, .. } if edit.base != revision => {
-                        return Err(StoreError::StaleContext(run.to_owned()));
-                    }
-                    _ => revision.0 += 1,
-                }
-            }
-        }
-        for (offset, entry) in entries.iter().enumerate() {
-            let seq = next + offset as i64;
-            let (kind, plugin, body) = match entry {
-                Entry::Message(message) => (
-                    "message",
-                    None,
-                    Cow::Owned(serde_json::to_string(message)?),
-                ),
-                Entry::Context { plugin, edit } => (
-                    "context",
-                    Some(plugin.as_str()),
-                    Cow::Owned(serde_json::to_string(edit)?),
-                ),
-                Entry::Plugin { plugin, body } => (
-                    "plugin",
-                    Some(plugin.as_str()),
-                    Cow::Borrowed(body.as_str()),
-                ),
-            };
-            let body: &str = &body;
-            sqlx::query!(
-                "INSERT INTO messages (run_id, seq, kind, plugin, body, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', ?6))",
-                run,
-                seq,
-                kind,
-                plugin,
-                body,
-                now,
-            )
-            .execute(&mut *tx)
-            .await.map_err(database)?;
-        }
-
-        let tokens =
-            i64::from(usage.input_tokens) + i64::from(usage.output_tokens);
-        if tokens != 0 || usage.cost_usd != 0.0 {
-            sqlx::query!(
-                "INSERT INTO spend (run_id, at, tokens, cost_usd)
-                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', ?4), ?2, ?3)",
-                run,
-                tokens,
-                usage.cost_usd,
-                now,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(database)?;
-        }
-
-        for (plugin, usage) in plugins {
-            let input_tokens = i64::from(usage.input_tokens);
-            let output_tokens = i64::from(usage.output_tokens);
-            sqlx::query!(
-                "INSERT INTO plugin_costs (run_id, plugin, input_tokens, output_tokens, cost_usd)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (run_id, plugin) DO UPDATE SET
-                   input_tokens = input_tokens + excluded.input_tokens,
-                   output_tokens = output_tokens + excluded.output_tokens,
-                   cost_usd = cost_usd + excluded.cost_usd",
-                run,
-                plugin,
-                input_tokens,
-                output_tokens,
-                usage.cost_usd,
-            )
-            .execute(&mut *tx)
-            .await.map_err(database)?;
-        }
-
-        tx.commit().await.map_err(database)?;
-        Ok(next + entries.len() as i64 - 1)
-    }
-
     /// Opens (creating if needed) the database at `path` and runs the
     /// migrations.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -522,24 +358,166 @@ impl Backend for SqliteStore {
         Ok(())
     }
 
-    async fn append_charged(
+    async fn append(
         &self,
-        run: &str,
+        target: heiko_store::Append<'_>,
         entries: &[Entry],
         usage: TurnUsage,
         plugins: &[(&str, TurnUsage)],
     ) -> Result<i64> {
-        self.append(run, entries, usage, plugins, false).await
-    }
+        let run = target.run();
+        // The wait covers the connection and the write lock, which
+        // another process can hold.
+        let started = Instant::now();
+        let now = (self.clock.0)();
+        let mut connection = self.writer.acquire().await.map_err(database)?;
+        self.clear_query_only(&mut connection).await?;
+        let mut tx = connection
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database)?;
+        self.record_wait(started.elapsed());
+        if matches!(target, heiko_store::Append::Idle(_)) {
+            let running = sqlx::query_scalar!(
+                "SELECT 1 FROM runs WHERE id = ?1 AND completion IS NULL",
+                run
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database)?;
+            if running.is_some() {
+                return Err(StoreError::StillRunning(run.to_owned()));
+            }
+        }
 
-    async fn append_idle(
-        &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-    ) -> Result<i64> {
-        self.append(run, entries, usage, plugins, true).await
+        let input_tokens = i64::from(usage.input_tokens);
+        let output_tokens = i64::from(usage.output_tokens);
+        let turns = i64::from(usage.turns);
+
+        let updated = sqlx::query!(
+            "UPDATE runs SET input_tokens = input_tokens + ?2,
+                             output_tokens = output_tokens + ?3,
+                             cost_usd = cost_usd + ?4,
+                             turns = turns + ?5,
+                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?6)
+             WHERE id = ?1",
+            run,
+            input_tokens,
+            output_tokens,
+            usage.cost_usd,
+            turns,
+            now,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        if updated.rows_affected() == 0 {
+            return Err(StoreError::UnknownRun(run.to_owned()));
+        }
+
+        let next = sqlx::query_scalar!(
+            r#"SELECT COALESCE(MAX(seq), -1) + 1 AS "next!: i64"
+               FROM messages WHERE run_id = ?1"#,
+            run
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database)?;
+
+        // The writer lock covers the check and the append. A run can
+        // resume and finish again while an idle compactor is working.
+        if entries.iter().any(|e| matches!(e, Entry::Context { .. })) {
+            let count = sqlx::query_scalar!(
+                r#"SELECT COUNT(*) AS "count!: i64" FROM messages
+                   WHERE run_id = ?1 AND kind != 'plugin'"#,
+                run
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database)?;
+            let mut revision = heiko_store::Revision(count as usize);
+            for entry in entries {
+                match entry {
+                    Entry::Plugin { .. } => continue,
+                    Entry::Context { edit, .. } if edit.base != revision => {
+                        return Err(StoreError::StaleContext(run.to_owned()));
+                    }
+                    _ => revision.0 += 1,
+                }
+            }
+        }
+        for (offset, entry) in entries.iter().enumerate() {
+            let seq = next + offset as i64;
+            let (kind, plugin, body) = match entry {
+                Entry::Message(message) => (
+                    "message",
+                    None,
+                    Cow::Owned(serde_json::to_string(message)?),
+                ),
+                Entry::Context { plugin, edit } => (
+                    "context",
+                    Some(plugin.as_str()),
+                    Cow::Owned(serde_json::to_string(edit)?),
+                ),
+                Entry::Plugin { plugin, body } => (
+                    "plugin",
+                    Some(plugin.as_str()),
+                    Cow::Borrowed(body.as_str()),
+                ),
+            };
+            let body: &str = &body;
+            sqlx::query!(
+                "INSERT INTO messages (run_id, seq, kind, plugin, body, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', ?6))",
+                run,
+                seq,
+                kind,
+                plugin,
+                body,
+                now,
+            )
+            .execute(&mut *tx)
+            .await.map_err(database)?;
+        }
+
+        let tokens =
+            i64::from(usage.input_tokens) + i64::from(usage.output_tokens);
+        if tokens != 0 || usage.cost_usd != 0.0 {
+            sqlx::query!(
+                "INSERT INTO spend (run_id, at, tokens, cost_usd)
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', ?4), ?2, ?3)",
+                run,
+                tokens,
+                usage.cost_usd,
+                now,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        }
+
+        for (plugin, usage) in plugins {
+            let input_tokens = i64::from(usage.input_tokens);
+            let output_tokens = i64::from(usage.output_tokens);
+            sqlx::query!(
+                "INSERT INTO plugin_costs (run_id, plugin, input_tokens, output_tokens, cost_usd)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (run_id, plugin) DO UPDATE SET
+                   input_tokens = input_tokens + excluded.input_tokens,
+                   output_tokens = output_tokens + excluded.output_tokens,
+                   cost_usd = cost_usd + excluded.cost_usd",
+                run,
+                plugin,
+                input_tokens,
+                output_tokens,
+                usage.cost_usd,
+            )
+            .execute(&mut *tx)
+            .await.map_err(database)?;
+        }
+
+        tx.commit().await.map_err(database)?;
+        Ok(next + entries.len() as i64 - 1)
     }
 
     async fn plugin_costs(&self, run: &str) -> Result<Vec<PluginCost>> {

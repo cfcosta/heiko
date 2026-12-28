@@ -63,6 +63,23 @@ impl From<ExchangeError> for StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+/// One destination for a batch of entries and the costs they incurred.
+/// The store checks an idle write inside the transaction so compaction
+/// cannot race a resumed turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Append<'a> {
+    Turn(&'a str),
+    Idle(&'a str),
+}
+
+impl<'a> Append<'a> {
+    pub fn run(self) -> &'a str {
+        match self {
+            Self::Turn(run) | Self::Idle(run) => run,
+        }
+    }
+}
+
 /// A store, shared: every clone reads and writes the same runs.
 pub type Store = Arc<dyn Backend>;
 
@@ -308,28 +325,16 @@ pub trait Backend: Debug + Send + Sync {
         entries: &[Entry],
         usage: TurnUsage,
     ) -> Result<i64> {
-        self.append_charged(run, entries, usage, &[]).await
+        self.append(Append::Turn(run), entries, usage, &[]).await
     }
 
     /// [`Backend::append_turn`], with what each plugin charged among
     /// `usage`: added to the run's per-plugin costs in the same
     /// transaction. `usage` already counts it; `plugins` only says whose
     /// it is.
-    async fn append_charged(
+    async fn append(
         &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-    ) -> Result<i64>;
-
-    /// [`Backend::append_charged`] for a run at rest: refused with
-    /// [`StoreError::StillRunning`] if it is running, in the same write
-    /// transaction, so what was made over the transcript at rest (an
-    /// idle compaction) never lands on a run resumed meanwhile.
-    async fn append_idle(
-        &self,
-        run: &str,
+        target: Append<'_>,
         entries: &[Entry],
         usage: TurnUsage,
         plugins: &[(&str, TurnUsage)],

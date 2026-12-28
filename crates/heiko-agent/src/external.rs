@@ -199,8 +199,8 @@ impl<'run> ExternalRunSession<'run> {
     ) -> Result<i64, StoreError> {
         self.sink
             .store
-            .append_charged(
-                &self.sink.run.0,
+            .append(
+                heiko_store::Append::Turn(&self.sink.run.0),
                 &[Entry::Plugin {
                     plugin: plugin.to_owned(),
                     body: body.to_string(),

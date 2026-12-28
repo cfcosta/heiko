@@ -170,14 +170,17 @@ impl Backend for FusedStore {
         self.inner.create_run(run).await
     }
 
-    async fn append_charged(
+    async fn append(
         &self,
-        run: &str,
+        target: heiko_store::Append<'_>,
         entries: &[Entry],
         usage: TurnUsage,
         plugins: &[(&str, TurnUsage)],
     ) -> heiko_store::Result<i64> {
         let what = match entries {
+            _ if matches!(target, heiko_store::Append::Idle(_)) => {
+                "idle entries".to_owned()
+            }
             [Entry::Plugin { plugin, .. }, ..] => format!("record {plugin}"),
             [Entry::Message(message), ..] => {
                 format!("message {}", message.role())
@@ -185,20 +188,7 @@ impl Backend for FusedStore {
             _ => "entries".to_owned(),
         };
         self.write(&what)?;
-        self.inner
-            .append_charged(run, entries, usage, plugins)
-            .await
-    }
-
-    async fn append_idle(
-        &self,
-        run: &str,
-        entries: &[Entry],
-        usage: TurnUsage,
-        plugins: &[(&str, TurnUsage)],
-    ) -> heiko_store::Result<i64> {
-        self.write("idle entries")?;
-        self.inner.append_idle(run, entries, usage, plugins).await
+        self.inner.append(target, entries, usage, plugins).await
     }
 
     async fn plugin_costs(

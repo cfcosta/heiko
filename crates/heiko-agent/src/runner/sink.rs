@@ -450,15 +450,13 @@ impl RunSink {
         let plugin_refs: Vec<(&str, TurnUsage)> =
             plugins.iter().map(|(p, u)| (&**p, *u)).collect();
         let tu = turn_usage(&combined, turns);
-        let appended = if self.idle {
-            self.store
-                .append_idle(&self.run.0, &entries, tu, &plugin_refs)
-                .await
+        let target = if self.idle {
+            heiko_store::Append::Idle(&self.run.0)
         } else {
-            self.store
-                .append_charged(&self.run.0, &entries, tu, &plugin_refs)
-                .await
+            heiko_store::Append::Turn(&self.run.0)
         };
+        let appended =
+            self.store.append(target, &entries, tu, &plugin_refs).await;
         if let Err(error) = appended {
             self.charged
                 .lock()

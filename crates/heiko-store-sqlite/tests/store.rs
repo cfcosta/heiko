@@ -571,9 +571,12 @@ impl StoreMachine {
             .max_size(1),
         );
         self.later(&tc);
-        let appended = self
-            .runtime
-            .block_on(self.store.append_idle(&run, &entries, total, &plugins));
+        let appended = self.runtime.block_on(self.store.append(
+            heiko_store::Append::Idle(&run),
+            &entries,
+            total,
+            &plugins,
+        ));
         if self.model.runs[&run].completion.is_none() {
             assert!(
                 matches!(appended, Err(StoreError::StillRunning(_))),
@@ -635,9 +638,12 @@ impl StoreMachine {
         );
         self.later(&tc);
         self.runtime
-            .block_on(
-                self.store.append_charged(&run, &entries, total, &plugins),
-            )
+            .block_on(self.store.append(
+                heiko_store::Append::Turn(&run),
+                &entries,
+                total,
+                &plugins,
+            ))
             .unwrap();
         let now = self.now();
         self.model.spend.push((
@@ -1126,7 +1132,12 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
         clock.store(5, Ordering::SeqCst);
         store.append_turn("main", &[], cost(250)).await.unwrap();
         store
-            .append_charged("chat", &[], cost(500), &[("decide", cost(500))])
+            .append(
+                heiko_store::Append::Turn("chat"),
+                &[],
+                cost(500),
+                &[("decide", cost(500))],
+            )
             .await
             .unwrap();
         store.append_turn("other", &[], cost(8000)).await.unwrap();
@@ -1514,8 +1525,8 @@ fn a_stale_idle_edit_cannot_hide_a_completed_resume() {
             body: "{}".into(),
         };
         let result = store
-            .append_idle(
-                "chat",
+            .append(
+                heiko_store::Append::Idle("chat"),
                 &[receipt, edit],
                 TurnUsage {
                     input_tokens: 88,
