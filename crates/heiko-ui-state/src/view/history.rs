@@ -1,13 +1,13 @@
 //! Constructing and hydrating [`RunView`] from stored messages and timelines.
 
-use heiko_agent::{
-    event::StopReason,
-    tool::{RunId, ToolOutput},
-};
+use std::borrow::Borrow;
+
+use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ai::message::{AssistantBlock, Message};
 use serde_json::Value;
 
 use super::{
+    CallResult,
     ContextWindow,
     HEIKO_MESSAGE_RECORD,
     Item,
@@ -69,10 +69,10 @@ impl RunView {
         messages: &[Message],
     ) -> Self {
         let mut view = Self::new(id, title, agent, model);
-        for message in messages {
-            view.push_message(message);
+        for at in 0..messages.len() {
+            view.push_message(&messages[at..]);
         }
-        view.end_stored_turn();
+        view.end_turn();
         view
     }
 
@@ -107,6 +107,16 @@ impl RunView {
                 view.report(plugin, body);
             }
         };
+        // Keep records in their original positions while the exchange
+        // parser sees only message rows. No image or result is copied.
+        let rows: Vec<_> = timeline
+            .iter()
+            .filter_map(|entry| match entry {
+                Stored::Message(message) => Some(message),
+                _ => None,
+            })
+            .collect();
+        let mut remaining = rows.as_slice();
         for entry in timeline {
             match entry {
                 Stored::Rewrite {
@@ -190,8 +200,9 @@ impl RunView {
                         Some((words, false)) => {
                             view.items.push(Item::Heiko(words));
                         }
-                        None => view.push_message(message),
+                        None => view.push_message(remaining),
                     }
+                    remaining = &remaining[1..];
                     if matches!(message, Message::User(_)) {
                         for (plugin, body) in starting.drain(..) {
                             view.report(plugin, body);
@@ -214,12 +225,8 @@ impl RunView {
                 &serde_json::json!({ heiko_ui_plugin::REWRITE: details }),
             );
         }
-        view.end_stored_turn();
+        view.end_turn();
         view
-    }
-
-    fn end_stored_turn(&mut self) {
-        self.end_turn();
     }
 
     /// Marks the end of the current turn, once.
@@ -233,9 +240,9 @@ impl RunView {
         }
     }
 
-    fn push_message(&mut self, message: &Message) {
+    fn push_message<M: Borrow<Message>>(&mut self, rows: &[M]) {
         let view = self;
-        match message {
+        match rows[0].borrow() {
             Message::User(user) => {
                 let words = user_words(&user.content);
                 if !words.trim().is_empty() {
@@ -249,6 +256,11 @@ impl RunView {
                 view.end_turn();
                 view.turn += 1;
                 view.add_usage(&reply.usage);
+                // Old, damaged logs remain readable. Never give their
+                // orphan results to a different turn with the same ID.
+                let mut calls = heiko_store::CompletedCall::parse(rows)
+                    .unwrap_or_default()
+                    .into_iter();
                 for block in &reply.content {
                     match block {
                         AssistantBlock::Text(text) => {
@@ -260,29 +272,33 @@ impl RunView {
                                 secs: None,
                             })
                         }
-                        AssistantBlock::ToolCall(call) => {
-                            let args = Value::Object(call.arguments.clone());
-                            view.items.push(Item::Tool(Box::new(
-                                ToolCard::new(
-                                    call.id.clone(),
-                                    call.name.clone(),
-                                    args,
-                                ),
-                            )))
+                        AssistantBlock::ToolCall(_) => {
+                            let Some(pair) = calls.next() else {
+                                // A partial provider block never ran.
+                                continue;
+                            };
+                            let mut card = ToolCard::new(
+                                pair.call.id.clone(),
+                                pair.call.name.clone(),
+                                Value::Object(pair.call.arguments.clone()),
+                            );
+                            finish_tool(
+                                &mut card,
+                                CallResult {
+                                    text: heiko_ai::message::text_of(
+                                        &pair.result.content,
+                                    ),
+                                    details: pair.result.details.clone(),
+                                    error: pair.result.is_error,
+                                },
+                            );
+                            view.items.push(Item::Tool(Box::new(card)));
                         }
                     }
                 }
             }
-            Message::ToolResult(result) => {
-                let output = ToolOutput {
-                    content: result.content.clone(),
-                    details: result.details.clone(),
-                    structured: None,
-                };
-                if let Some(card) = view.tool_mut(&result.tool_call_id) {
-                    finish_tool(card, &output, result.is_error);
-                }
-            }
+            // Results are consumed with the assistant that owns them.
+            Message::ToolResult(_) => {}
         }
     }
 

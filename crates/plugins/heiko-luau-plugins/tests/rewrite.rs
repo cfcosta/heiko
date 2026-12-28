@@ -19,6 +19,13 @@ use heiko_ai::message::{
 use heiko_luau_plugins::rewrite::{rebuild, summary};
 use serde_json::{Map, Value, json};
 
+fn history(rows: Vec<Message>) -> heiko_store::Transcript {
+    heiko_store::Transcript::replay(
+        rows.into_iter().map(heiko_store::Entry::Message),
+    )
+    .unwrap()
+}
+
 fn user(text: &str) -> Message {
     Message::User(UserMessage {
         content: UserContent::Text(text.into()),
@@ -144,7 +151,7 @@ fn a_rewrite_is_one_the_loop_takes(tc: TestCase) {
         .min_size(1)
         .max_size(4),
     );
-    let transcript = transcript(&turns, tc.draw(gs::booleans()));
+    let transcript = history(transcript(&turns, tc.draw(gs::booleans())));
     let count = transcript.len();
     let keep: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(count))
@@ -169,7 +176,7 @@ fn a_rewrite_is_one_the_loop_takes(tc: TestCase) {
         assert!(inserts.is_empty());
         return;
     };
-    let projected = rewrite.project(&transcript).unwrap();
+    let projected = rewrite.apply_to(&transcript).unwrap();
     takes(&transcript, &projected).unwrap();
     // What it asked to keep is kept, and each note is there once.
     for index in &keep {
@@ -187,13 +194,13 @@ fn a_rewrite_is_one_the_loop_takes(tc: TestCase) {
 /// the call it answers.
 #[test]
 fn the_last_message_and_its_call_always_stay() {
-    let transcript = vec![
+    let transcript = history(vec![
         user("go"),
         assistant("one", &["a".into()]),
         result("a"),
         assistant("two", &["b".into()]),
         result("b"),
-    ];
+    ]);
     let rewrite = rebuild(&transcript, &json!({ "keep": [] }), "p", 0)
         .unwrap()
         .unwrap();
@@ -203,7 +210,7 @@ fn the_last_message_and_its_call_always_stay() {
 /// A place outside the transcript is refused, with why.
 #[test]
 fn a_message_that_is_not_there_is_refused() {
-    let transcript = vec![user("go"), assistant("done", &[])];
+    let transcript = history(vec![user("go"), assistant("done", &[])]);
     let error =
         rebuild(&transcript, &json!({ "keep": [3] }), "p", 0).unwrap_err();
     assert!(error.contains("not a message"), "{error}");
@@ -251,6 +258,7 @@ fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
             transcript.pop();
         }
     }
+    let transcript = history(transcript);
     let count = transcript.len();
     let calls: Vec<String> = transcript
         .iter()
@@ -283,7 +291,7 @@ fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
         "texts": texts,
     });
     if let Some(rewrite) = rebuild(&transcript, &answer, "p", 0).unwrap() {
-        let projected = rewrite.project(&transcript).unwrap();
+        let projected = rewrite.apply_to(&transcript).unwrap();
         takes(&transcript, &projected).unwrap();
     }
 }
@@ -293,11 +301,11 @@ fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
 /// that ends elsewhere.
 #[test]
 fn the_last_message_and_its_call_are_never_dropped_or_rewritten() {
-    let transcript = vec![
+    let transcript = history(vec![
         user("go"),
         assistant("working", &["c1".into()]),
         result("c1"),
-    ];
+    ]);
     let dropped = json!({ "keep": [1], "drop_calls": ["c1"] });
     assert_eq!(rebuild(&transcript, &dropped, "p", 0).unwrap(), None);
     let cut =

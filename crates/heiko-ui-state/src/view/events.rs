@@ -1,6 +1,6 @@
 //! Live [`RunEvent`] folding into [`RunView`] and tool output completion.
 
-use heiko_agent::{event::RunEvent, plugin::Trigger, tool::ToolOutput};
+use heiko_agent::{event::RunEvent, plugin::Trigger};
 use heiko_ai::message::Usage;
 use serde_json::Value;
 
@@ -145,13 +145,15 @@ impl RunView {
                 if let Some(card) = self.tool_mut(call_id) {
                     // A plugin's verdict on the call outlasts its end: a
                     // blocked call stays blocked, a flagged one flagged.
-                    match card.state.clone() {
-                        ToolState::Blocked { .. } => {}
-                        flagged @ ToolState::Flagged { .. } => {
-                            finish_tool(card, output, *is_error);
-                            card.state = flagged;
-                        }
-                        _ => finish_tool(card, output, *is_error),
+                    if !matches!(card.state, ToolState::Blocked { .. }) {
+                        finish_tool(
+                            card,
+                            CallResult {
+                                text: output.text_content(),
+                                details: output.details.clone(),
+                                error: *is_error,
+                            },
+                        );
                     }
                 }
             }
@@ -336,35 +338,24 @@ impl RunView {
     }
 }
 
-pub(super) fn finish_tool(
-    card: &mut ToolCard,
-    output: &ToolOutput,
-    is_error: bool,
-) {
-    let text = output.text_content();
-    card.size = card.args().to_string().len() + text.len();
-    let reported = output
-        .details
-        .as_ref()
-        .and_then(|details| details.get("summary"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+pub(super) fn finish_tool(card: &mut ToolCard, result: CallResult) {
+    card.size = card.args().to_string().len() + result.text.len();
+    if !matches!(card.state, ToolState::Flagged { .. }) {
+        card.state = if result.error {
+            ToolState::Failed(first_line(&result.text))
+        } else {
+            let summary = result
+                .details
+                .as_ref()
+                .and_then(|details| details.get("summary"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| line_count(&result.text));
+            ToolState::Done { summary }
+        };
+    }
     let data = std::sync::Arc::make_mut(&mut card.data);
-    data.result = Some(CallResult {
-        text: text.clone(),
-        details: output.details.clone(),
-        error: is_error,
-    });
-    // What its nested calls left is in its result now, as in a stored
-    // run.
+    data.result = Some(result);
+    // The result includes the work of any nested calls.
     data.end();
-    // The tool's plugin says more of the result when it draws the card.
-    card.state = if is_error {
-        ToolState::Failed(first_line(&text))
-    } else {
-        // A tool may say how to sum up its result ("5 matches · 9 ms").
-        ToolState::Done {
-            summary: reported.or_else(|| line_count(&text)),
-        }
-    };
 }

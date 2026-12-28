@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::{
-    context::{Exchanges, estimate_message_tokens},
+    context::estimate_message_tokens,
     plugin::{Rewrite, Slot},
 };
 use heiko_ai::message::{
@@ -177,7 +177,7 @@ fn images(blocks: &[InputBlock]) -> usize {
 /// Neither touches the last message, nor the call it answers: the loop
 /// takes no rewrite that does.
 pub fn rebuild(
-    transcript: &[Message],
+    transcript: &heiko_store::Transcript,
     answer: &Value,
     plugin: &str,
     now: Timestamp,
@@ -202,11 +202,12 @@ pub fn rebuild(
 
     let mut inserts = BTreeMap::<usize, Vec<Slot>>::new();
     for Insert { before, text } in proposal.insert {
-        let mut at = index(before)?;
         // Inserting before any result means before its entire exchange.
-        while at > 0 && matches!(transcript[at], Message::ToolResult(_)) {
-            at -= 1;
-        }
+        let at = transcript
+            .exchange_at(index(before)?)
+            .expect("in-range message")
+            .rows()
+            .start;
         inserts
             .entry(at)
             .or_default()
@@ -239,10 +240,9 @@ pub fn rebuild(
     if let Message::ToolResult(result) = &transcript[last] {
         drop_calls.remove(&result.tool_call_id);
     }
-    let groups =
-        Exchanges::parse(transcript).map_err(|error| error.to_string())?;
     let mut slots = Vec::new();
-    for group in groups.iter() {
+    for exchange in transcript.exchanges() {
+        let group = exchange.rows();
         if let Some(notes) = inserts.remove(&group.start) {
             slots.extend(notes);
         }
@@ -253,11 +253,10 @@ pub fn rebuild(
         if !remaining.clone().any(|i| keep.contains(&i)) {
             continue;
         }
-        if let Message::Assistant(assistant) = &transcript[group.start]
-            && group.len() > 1
-            && assistant
-                .tool_calls()
-                .any(|call| drop_calls.contains(&call.id))
+        if let Message::Assistant(assistant) = exchange.head()
+            && exchange
+                .calls()
+                .any(|pair| drop_calls.contains(&pair.call.id))
         {
             remaining.next();
             let mut answer = assistant.clone();

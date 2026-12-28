@@ -1230,6 +1230,53 @@ mod cases {
         );
     }
 
+    #[test]
+    fn stored_results_cannot_cross_an_exchange_boundary() {
+        let call = |id: &str| json!({"type":"toolCall","id":id,"name":"read","arguments":{}});
+        let result = |id: &str, text: &str| {
+            stored(json!({
+                "role":"toolResult", "toolCallId":id, "toolName":"read",
+                "content":[{"type":"text","text":text}], "isError":false, "timestamp":0,
+            }))
+        };
+        let timeline = [
+            assistant(json!([call("a"), call("b")]), "toolUse"),
+            result("b", "B"),
+            Stored::Record {
+                plugin: "plugin".into(),
+                body: json!({}),
+            },
+            result("a", "A"),
+            said("next"),
+            result("a", "orphan"),
+            assistant(json!([call("fragment")]), "aborted"),
+        ];
+        let rows = timeline
+            .iter()
+            .filter_map(|entry| match entry {
+                Stored::Message(message) => Some(message.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for view in [
+            RunView::from_messages(run(), "t", "agent", "model", &rows),
+            RunView::from_timeline(run(), "t", "agent", "model", &timeline),
+        ] {
+            let cards = view
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Tool(card) => Some((
+                        card.call_id.as_str(),
+                        card.data.result.as_ref().unwrap().text.as_str(),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(cards, [("a", "A"), ("b", "B")]);
+        }
+    }
+
     /// Resumed turns that reuse provider `call_id`s (such as `call_1` /
     /// `call_2`) never mutate earlier completed cards on `ToolUpdate`,
     /// `ToolEnd`, nested calls, or `LaterEnd`, and live `RunView::apply`

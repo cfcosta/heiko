@@ -619,7 +619,7 @@ impl PluginRun for LuauRun {
             return Ok(None);
         }
         let mut tokens = view.tokens;
-        let mut combined: Option<(Rewrite, Vec<Message>)> = None;
+        let mut combined: Option<(Rewrite, heiko_store::Transcript)> = None;
         let mut cascaded: Vec<String> = Vec::new();
         // What a hook asks in the run's conversation (`infer{
         // conversation }`), asked here, which holds it.
@@ -636,9 +636,9 @@ impl PluginRun for LuauRun {
             if !active.loaded.declaration.hooks.rewrite_context {
                 continue;
             }
-            let current: &[Message] = combined
+            let current = combined
                 .as_ref()
-                .map_or(view.transcript, |(_, messages)| messages.as_slice());
+                .map_or(view.transcript, |(_, messages)| messages);
             let mut input = json!({
                 "trigger": view.trigger,
                 "turn": view.turn,
@@ -689,7 +689,7 @@ impl PluginRun for LuauRun {
                 ctx.now(),
             ) {
                 Ok(Some(mut rewrite)) => {
-                    let messages = rewrite.project(current)?;
+                    let messages = rewrite.apply_to(current)?;
                     let next_tokens = tokens_after(tokens, current, &messages);
                     if let Some((previous, _)) = combined.take() {
                         rewrite = rewrite.after(previous)?;
