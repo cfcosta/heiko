@@ -11,6 +11,7 @@ use heiko_ui_client::plan::{
     BindingRef,
     ButtonVariant,
     Coordinate,
+    Editor,
     GraphHeight,
     GraphNode as PlanGraphNode,
     GraphTone,
@@ -186,31 +187,6 @@ pub fn draft_key(id: &str) -> String {
     format!("{id}.draft")
 }
 
-/// Extra behavior flags for a [`PlanNode::Input`] inside a plugin tree.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct InputMeta {
-    #[n(0)]
-    #[serde(default)]
-    pub multiline: bool,
-    #[n(1)]
-    #[serde(default)]
-    pub keep: bool,
-    #[n(2)]
-    #[serde(default)]
-    pub local: bool,
-}
-
 /// What a bound control in a plugin tree triggers.
 #[derive(
     Debug,
@@ -255,10 +231,6 @@ pub enum Act {
         action: String,
         #[n(2)]
         keep: bool,
-        #[n(3)]
-        secret: bool,
-        #[n(4)]
-        local: bool,
     },
 }
 
@@ -365,9 +337,6 @@ pub enum Node {
             with = "u64_map_serde"
         )]
         bindings: BTreeMap<u64, Act>,
-        #[n(2)]
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        inputs: BTreeMap<String, InputMeta>,
         #[n(3)]
         #[serde(
             default,
@@ -400,34 +369,22 @@ impl Node {
         })
     }
 
-    /// Wraps a pure [`PlanNode`] with no bindings, inputs, or fetches.
+    /// Wraps a pure [`PlanNode`] with no bindings or fetches.
     pub fn from_plan(root: PlanNode) -> Self {
         Self::Plan {
             root,
             bindings: BTreeMap::new(),
-            inputs: BTreeMap::new(),
             fetches: BTreeMap::new(),
         }
     }
 
-    /// Returns `(root, bindings, inputs)` if this is a [`Node::Plan`].
-    #[allow(clippy::type_complexity)]
-    pub fn plan_parts(
-        &self,
-    ) -> Option<(&PlanNode, &BTreeMap<u64, Act>, &BTreeMap<String, InputMeta>)>
-    {
+    pub fn plan_parts(&self) -> Option<(&PlanNode, &BTreeMap<u64, Act>)> {
         match self {
-            Self::Plan {
-                root,
-                bindings,
-                inputs,
-                ..
-            } => Some((root, bindings, inputs)),
+            Self::Plan { root, bindings, .. } => Some((root, bindings)),
             Self::Fetched { .. } => None,
         }
     }
 
-    /// Plain body text.
     pub fn text(text: impl Into<String>) -> Self {
         Self::from_plan(PlanNode::Text {
             key: None,
@@ -495,35 +452,33 @@ impl Node {
 
     /// Vertical stack of children, rebasing binding refs and keys cleanly.
     pub fn stack(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs, fetches) = merge_children(children);
+        let (nodes, bindings, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Stack {
                 key: None,
                 children: nodes,
             },
             bindings,
-            inputs,
             fetches,
         }
     }
 
     /// Horizontal row of children, rebasing binding refs and keys cleanly.
     pub fn row(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs, fetches) = merge_children(children);
+        let (nodes, bindings, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Row {
                 key: None,
                 children: nodes,
             },
             bindings,
-            inputs,
             fetches,
         }
     }
 
     /// Card container wrapping a vertical stack of children.
     pub fn card(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs, fetches) = merge_children(children);
+        let (nodes, bindings, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Styled {
                 style: Style {
@@ -536,7 +491,6 @@ impl Node {
                 }),
             },
             bindings,
-            inputs,
             fetches,
         }
     }
@@ -571,7 +525,6 @@ impl Node {
                 }),
             },
             bindings,
-            inputs: BTreeMap::new(),
             fetches: BTreeMap::new(),
         }
     }
@@ -619,7 +572,6 @@ impl Node {
         Self::Plan {
             root,
             bindings,
-            inputs: BTreeMap::new(),
             fetches: BTreeMap::new(),
         }
     }
@@ -643,7 +595,6 @@ impl Node {
                 }),
             },
             bindings,
-            inputs: BTreeMap::new(),
             fetches: BTreeMap::new(),
         }
     }
@@ -652,72 +603,25 @@ impl Node {
         key: crate::credentials::PluginKey,
         placeholder: Option<String>,
     ) -> Self {
-        let field = key.field();
-        Self::Plan {
-            root: PlanNode::Input {
-                key: NodeKey(format!("input-{field}")),
-                label: placeholder.clone().unwrap_or_else(|| field.clone()),
-                field,
-                secret: true,
-                placeholder,
-                submit: Some(BindingRef(1)),
-            },
-            bindings: BTreeMap::from([(1, Act::SaveKey(key))]),
-            inputs: BTreeMap::new(),
-            fetches: BTreeMap::new(),
-        }
+        Self::build(None, |lower| lower.secret(key, placeholder))
     }
 
-    /// Text input field.
-    #[allow(clippy::too_many_arguments)]
+    /// A native field submitted with Enter. Multiline fields belong to Luau forms.
     pub fn input(
         id: impl Into<String>,
-        placeholder: Option<String>,
-        multiline: bool,
-        submit: Option<String>,
+        placeholder: impl Into<String>,
+        action: impl Into<String>,
         keep: bool,
-        secret: bool,
-        local: bool,
     ) -> Self {
-        let field = id.into();
-        let key = NodeKey(format!("input-{field}"));
-        let mut bindings = BTreeMap::new();
-        let submit_ref = submit.map(|action| {
-            let b = BindingRef(1);
-            bindings.insert(
-                b.0,
-                Act::Submit {
-                    field: field.clone(),
-                    action,
-                    keep,
-                    secret,
-                    local,
-                },
-            );
-            b
-        });
-        let mut inputs = BTreeMap::new();
-        inputs.insert(
-            field.clone(),
-            InputMeta {
-                multiline,
+        Self::build(None, |lower| {
+            lower.text_input(
+                id.into(),
+                Some(placeholder.into()),
+                false,
+                Some(action.into()),
                 keep,
-                local,
-            },
-        );
-        Self::Plan {
-            root: PlanNode::Input {
-                key,
-                label: placeholder.clone().unwrap_or_else(|| field.clone()),
-                field,
-                secret,
-                placeholder,
-                submit: submit_ref,
-            },
-            bindings,
-            inputs,
-            fetches: BTreeMap::new(),
-        }
+            )
+        })
     }
 
     /// Serializes this tree to JSON.
@@ -731,12 +635,18 @@ impl Node {
     }
 
     pub fn lower(value: &Value, source: Option<&PieceSource<'_>>) -> Self {
+        Self::build(source, |lower| lower.lower(value, 0))
+    }
+
+    fn build(
+        source: Option<&PieceSource<'_>>,
+        make: impl FnOnce(&mut PieceLowerer<'_>) -> PlanNode,
+    ) -> Self {
         let mut lowerer = PieceLowerer::new(source);
-        let root = lowerer.lower(value, 0);
+        let root = make(&mut lowerer);
         Self::Plan {
             root,
             bindings: lowerer.bindings,
-            inputs: lowerer.inputs,
             fetches: BTreeMap::new(),
         }
     }
@@ -755,7 +665,6 @@ struct PieceLowerer<'a> {
     source: Option<&'a PieceSource<'a>>,
     next_id: u64,
     bindings: BTreeMap<u64, Act>,
-    inputs: BTreeMap<String, InputMeta>,
 }
 
 impl<'a> PieceLowerer<'a> {
@@ -764,7 +673,56 @@ impl<'a> PieceLowerer<'a> {
             source,
             next_id: 1,
             bindings: BTreeMap::new(),
-            inputs: BTreeMap::new(),
+        }
+    }
+
+    fn text_input(
+        &mut self,
+        field: String,
+        placeholder: Option<String>,
+        multiline: bool,
+        action: Option<String>,
+        keep: bool,
+    ) -> PlanNode {
+        let submit = action.map(|action| {
+            self.bind(Act::Submit {
+                field: field.clone(),
+                action,
+                keep,
+            })
+        });
+        let editor = if multiline {
+            Editor::Multiline
+        } else {
+            Editor::Line
+        };
+        self.input(field, editor, placeholder, submit)
+    }
+
+    fn secret(
+        &mut self,
+        key: crate::credentials::PluginKey,
+        placeholder: Option<String>,
+    ) -> PlanNode {
+        let field = key.field();
+        let submit = self.bind(Act::SaveKey(key));
+        self.input(field, Editor::Secret, placeholder, Some(submit))
+    }
+
+    fn input(
+        &mut self,
+        field: String,
+        editor: Editor,
+        placeholder: Option<String>,
+        submit: Option<BindingRef>,
+    ) -> PlanNode {
+        PlanNode::Input {
+            key: self.alloc_key("input"),
+            label: placeholder.clone().unwrap_or_else(|| field.clone()),
+            field,
+            editor,
+            placeholder,
+            submit,
         }
     }
 
@@ -1417,19 +1375,11 @@ impl<'a> PieceLowerer<'a> {
                     package: source.plugin.to_owned(),
                     name,
                 };
-                let field = key.field();
                 let placeholder = obj
                     .get("placeholder")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                PlanNode::Input {
-                    key: self.alloc_key("secret"),
-                    label: placeholder.clone().unwrap_or_else(|| field.clone()),
-                    field,
-                    secret: true,
-                    placeholder,
-                    submit: Some(self.bind(Act::SaveKey(key))),
-                }
+                self.secret(key, placeholder)
             }
             "input" | "search" => {
                 let raw_id =
@@ -1445,93 +1395,22 @@ impl<'a> PieceLowerer<'a> {
                     .unwrap_or(false);
                 let keep =
                     obj.get("keep").and_then(Value::as_bool).unwrap_or(false);
-                let secret =
-                    obj.get("secret").and_then(Value::as_bool).unwrap_or(false);
-                let local =
-                    obj.get("local").and_then(Value::as_bool).unwrap_or(false);
-
-                // If `action` is explicitly set alongside a `submit` button
-                // label (as in sandbox/form specs), render the input plus an
-                // explicit submit button.
-                if let Some(action) = obj.get("action").and_then(Value::as_str)
-                {
-                    let mut children = Vec::new();
-                    children.push(PlanNode::Styled {
-                        style: Style {
-                            surface: Some(Surface::Inset),
-                            ..Default::default()
-                        },
-                        content: Box::new(PlanNode::Stack {
-                            key: None,
-                            children: vec![text_node(
-                                placeholder.unwrap_or_default(),
-                            )],
-                        }),
-                    });
-                    if let Some(submit_label) =
-                        obj.get("submit").and_then(Value::as_str)
-                        && !submit_label.trim().is_empty()
-                    {
-                        let args =
-                            obj.get("args").cloned().unwrap_or(json!({}));
-                        let key = self.alloc_key("submit");
-                        let binding = self.bind(Act::Plugin {
-                            action: self.qualify_action(action),
-                            args,
-                        });
-                        children.push(PlanNode::Button {
-                            key,
-                            label: submit_label.to_owned(),
-                            binding,
-                        });
-                    }
-                    return PlanNode::Stack {
-                        key: None,
-                        children,
-                    };
-                }
-
                 let field = if raw_id.is_empty() {
                     self.alloc_key("input").0
                 } else {
                     self.own_id(raw_id)
                 };
-                let key = self.alloc_key("input");
                 let submit =
                     obj.get("submit").and_then(Value::as_str).map(|s| {
-                        let qualified = if self
-                            .source
-                            .and_then(|source| source.submit_action)
+                        if self.source.and_then(|src| src.submit_action)
                             == Some(s)
                         {
                             self.qualify_action(&format!("{s}/{field}"))
                         } else {
                             self.qualify_action(s)
-                        };
-                        self.bind(Act::Submit {
-                            field: field.clone(),
-                            action: qualified,
-                            keep,
-                            secret,
-                            local,
-                        })
+                        }
                     });
-                self.inputs.insert(
-                    field.clone(),
-                    InputMeta {
-                        multiline,
-                        keep,
-                        local,
-                    },
-                );
-                PlanNode::Input {
-                    key,
-                    label: placeholder.clone().unwrap_or_else(|| field.clone()),
-                    field,
-                    secret,
-                    placeholder,
-                    submit,
-                }
+                self.text_input(field, placeholder, multiline, submit, keep)
             }
             "graph" => {
                 let height = obj
@@ -2009,15 +1888,9 @@ fn parse_tone(tone: Option<&str>) -> Option<GraphTone> {
 #[allow(clippy::type_complexity)]
 fn merge_children(
     children: impl IntoIterator<Item = Node>,
-) -> (
-    Vec<PlanNode>,
-    BTreeMap<u64, Act>,
-    BTreeMap<String, InputMeta>,
-    BTreeMap<u64, FetchSpec>,
-) {
+) -> (Vec<PlanNode>, BTreeMap<u64, Act>, BTreeMap<u64, FetchSpec>) {
     let mut nodes = Vec::new();
     let mut bindings = BTreeMap::new();
-    let mut inputs = BTreeMap::new();
     let mut fetches = BTreeMap::new();
     let mut next_binding: u64 = 1;
     let mut next_mount: u64 = 1;
@@ -2027,7 +1900,6 @@ fn merge_children(
             Node::Plan {
                 mut root,
                 bindings: child_bindings,
-                inputs: child_inputs,
                 fetches: child_fetches,
             } => {
                 let binding_offset = next_binding.saturating_sub(1);
@@ -2054,7 +1926,6 @@ fn merge_children(
                     mount_offset,
                     child_idx,
                 );
-                inputs.extend(child_inputs);
                 nodes.push(root);
             }
             Node::Fetched { key, fetch } => {
@@ -2068,7 +1939,7 @@ fn merge_children(
             }
         }
     }
-    (nodes, bindings, inputs, fetches)
+    (nodes, bindings, fetches)
 }
 
 fn rebase_plan_node(
@@ -2185,7 +2056,7 @@ mod tests {
                 &json!({"piece": "button", "action": local}),
                 Some(&opts),
             );
-            let (_, bindings, _) = button.plan_parts().expect("button");
+            let (_, bindings) = button.plan_parts().expect("button");
             assert!(
                 matches!(bindings.values().next(), Some(Act::Plugin { action, .. })
                 if action == &format!("luau/demo/{local}")),
@@ -2216,7 +2087,7 @@ mod tests {
                 Node::piece(&json!({"piece":"link","label":"Title","to":to}));
             assert!(
                 matches!(button.plan_parts(),
-                Some((PlanNode::Text{text, ..}, bindings, _)) if text == "Title" && bindings.is_empty()),
+                Some((PlanNode::Text{text, ..}, bindings)) if text == "Title" && bindings.is_empty()),
                 "{button:?}"
             );
         }
@@ -2239,7 +2110,7 @@ mod tests {
             submit_action: None,
         };
         let lowered = Node::lower(&piece, Some(&opts));
-        let (_, bindings, _) = lowered.plan_parts().expect("plan");
+        let (_, bindings) = lowered.plan_parts().expect("plan");
         assert!(bindings.values().any(|act| matches!(
             act,
             Act::Plugin { action, .. } if action == "luau/demo/add"
@@ -2274,7 +2145,7 @@ mod tests {
     }
 
     fn assert_valid_plan(node: &Node) -> &PlanNode {
-        let (root, _, _) = node.plan_parts().expect("expected Node::Plan");
+        let (root, _) = node.plan_parts().expect("expected Node::Plan");
         heiko_ui_client::plan::Plan::new(
             root.clone(),
             heiko_ui_client::plan::Limits::default(),

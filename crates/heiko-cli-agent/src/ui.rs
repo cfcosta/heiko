@@ -135,12 +135,9 @@ fn models_panel<P: CliPlugin>(data: &CliData, settings: &CliSettings) -> Node {
     children.push(Node::text("Path to the CLI"));
     children.push(Node::input(
         BINARY_FIELD,
-        Some(format!("`{}` from PATH", P::BINARY)),
-        false,
-        Some(SET_BINARY.to_owned()),
+        format!("`{}` from PATH", P::BINARY),
+        SET_BINARY,
         true,
-        false,
-        false,
     ));
     if let Some(err) = &data.error {
         children.push(Node::text(err.clone()));
@@ -282,14 +279,9 @@ mod tests {
         assert!(drawn.contains("Path to the CLI"), "{drawn}");
         assert!(drawn.contains("`fake` from PATH"), "{drawn}");
         let node = models_panel::<Fake>(&CliData::default(), &settings(None));
-        let Node::Plan {
-            bindings, inputs, ..
-        } = node
-        else {
+        let Node::Plan { bindings, .. } = node else {
             panic!("a plan");
         };
-        assert_eq!(inputs.keys().collect::<Vec<_>>(), [BINARY_FIELD]);
-        assert!(inputs[BINARY_FIELD].keep);
         assert!(bindings.values().any(|act| matches!(
             act,
             heiko_ui_plugin::tree::Act::Submit { field, action, keep, .. }
@@ -391,7 +383,7 @@ mod tests {
             },
             &settings(None),
         );
-        let (root, _, _) = ready.plan_parts().expect("expected Plan node");
+        let (root, _) = ready.plan_parts().expect("expected Plan node");
         let mut badges = Vec::new();
         find_badges(root, &mut badges);
         assert_eq!(badges, vec![("Ready · 1.5.21", false)]);
@@ -404,7 +396,7 @@ mod tests {
             },
             &settings(None),
         );
-        let (root, _, _) = disabled.plan_parts().expect("expected Plan node");
+        let (root, _) = disabled.plan_parts().expect("expected Plan node");
         badges.clear();
         find_badges(root, &mut badges);
         assert_eq!(badges, vec![("Disabled", false)]);
@@ -417,7 +409,7 @@ mod tests {
             },
             &settings(None),
         );
-        let (root, _, _) = not_ready.plan_parts().expect("expected Plan node");
+        let (root, _) = not_ready.plan_parts().expect("expected Plan node");
         badges.clear();
         find_badges(root, &mut badges);
         assert_eq!(badges, vec![("Not ready", false)]);

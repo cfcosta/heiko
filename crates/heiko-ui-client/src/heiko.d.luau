@@ -28,7 +28,6 @@ export type Style = {
 }
 
 export type InputOptions = {
-	secret: boolean?,
 	placeholder: string?,
 	submit: Action?,
 }

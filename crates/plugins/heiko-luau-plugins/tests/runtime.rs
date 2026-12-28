@@ -525,7 +525,7 @@ async fn every_ui_piece_reads_as_a_tree() {
     assert_eq!(drawn.error, None);
     let page = &drawn.value["page"];
     let node = heiko_ui_plugin::tree::Node::piece(page);
-    let Some((heiko_ui_client::plan::Node::Stack { children, .. }, _, _)) =
+    let Some((heiko_ui_client::plan::Node::Stack { children, .. }, _)) =
         node.plan_parts()
     else {
         panic!("a stack: {node:?}")

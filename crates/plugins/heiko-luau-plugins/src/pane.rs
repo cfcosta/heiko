@@ -197,8 +197,6 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
                     "multiline": false,
                     "submit": format!("{submit}{key}"),
                     "keep": true,
-                    "secret": false,
-                    "local": false,
                 }],
             })
         }
@@ -398,7 +396,7 @@ mod tests {
         ] });
         let current = json!({ "loud": true, "name": "Ada" });
         let parsed = settings_view(Ok(page), &current, "fields/");
-        let Some((PlanNode::Stack { children, .. }, bindings, _)) =
+        let Some((PlanNode::Stack { children, .. }, bindings)) =
             parsed.plan_parts()
         else {
             panic!("not a stack: {parsed:?}");
@@ -431,7 +429,7 @@ mod tests {
         ));
         let parsed_err =
             settings_view(Err("it threw".into()), &current, "fields/");
-        let Some((PlanNode::Styled { content, .. }, _, _)) =
+        let Some((PlanNode::Styled { content, .. }, _)) =
             parsed_err.plan_parts()
         else {
             panic!("not styled text: {parsed_err:?}");

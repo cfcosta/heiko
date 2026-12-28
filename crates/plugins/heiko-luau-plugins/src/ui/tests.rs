@@ -72,7 +72,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let buttons = |node: &Node| -> Vec<(String, Value)> {
         use heiko_ui_client::plan::Node as PlanNode;
         use heiko_ui_plugin::tree::Act as TreeAct;
-        let Some((root, bindings, _)) = node.plan_parts() else {
+        let Some((root, bindings)) = node.plan_parts() else {
             return Vec::new();
         };
         let mut found = Vec::new();
@@ -338,7 +338,7 @@ fn a_runs_places_hold_what_its_plugins_drew() {
     let Some(banner_node) = drawn(&state, "banner") else {
         panic!("missing banner");
     };
-    let Some((_, bindings, _)) = banner_node.plan_parts() else {
+    let Some((_, bindings)) = banner_node.plan_parts() else {
         panic!("not a plan: {banner_node:?}");
     };
     let actions: Vec<&str> = bindings
@@ -355,7 +355,7 @@ fn a_runs_places_hold_what_its_plugins_drew() {
 
     state.plugins.get_mut("b").unwrap().off = Some("failed".into());
     let single = drawn(&state, "banner").expect("single banner");
-    let (_, single_bindings, _) = single.plan_parts().expect("plan");
+    let (_, single_bindings) = single.plan_parts().expect("plan");
     assert_eq!(single_bindings.len(), 1);
 }
 
@@ -1121,7 +1121,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
     };
     let to = |piece: Value| {
         let embedded = embed(&piece, "rules-plugin");
-        let (_, bindings, _) = embedded.plan_parts().expect("plan");
+        let (_, bindings) = embedded.plan_parts().expect("plan");
         bindings
             .values()
             .find_map(|act| match act {
@@ -1143,7 +1143,7 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
         "rules-plugin",
         OwnerId::Personal.into(),
     );
-    let (_, bindings, _) = bound.plan_parts().unwrap();
+    let (_, bindings) = bound.plan_parts().unwrap();
     assert!(
         matches!(bindings.values().next(),Some(heiko_ui_plugin::tree::Act::Navigate(link))
         if *link == page_link("rules-plugin","rules",OwnerId::Personal.into()))
@@ -1232,7 +1232,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     ] });
     let opens = |node: &Node| -> Vec<heiko_ui_plugin::Link> {
         node.plan_parts()
-            .map(|(_, bindings, _)| {
+            .map(|(_, bindings)| {
                 bindings
                     .values()
                     .filter_map(|act| match act {
@@ -1331,13 +1331,19 @@ fn an_embedded_tree_is_the_plugin_s() {
         { "piece": "input", "id": "more", "placeholder": "More" },
     ] });
     let embedded = embed(&piece, "p");
-    let (_, bindings, inputs) = embedded.plan_parts().expect("plan");
+    let (root, bindings) = embedded.plan_parts().expect("plan");
     assert!(bindings.values().any(|act| matches!(
         act,
         heiko_ui_plugin::tree::Act::Plugin { action, .. }
             if action == "luau/p/add"
     )));
-    assert!(inputs.contains_key("p/more"));
+    use heiko_ui_client::plan::{Editor, Node as PlanNode};
+    let PlanNode::Stack { children, .. } = root else {
+        panic!("a stack")
+    };
+    assert!(
+        matches!(&children[1],PlanNode::Input{field,editor:Editor::Line,..} if field=="p/more")
+    );
 }
 
 /// What an action left folds into the run as its records do: the

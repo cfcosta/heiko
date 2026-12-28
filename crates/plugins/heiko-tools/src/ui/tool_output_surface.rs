@@ -664,7 +664,7 @@ fn project_card(
         }
         Some(Body::Tree { node, .. }) => {
             let mut extracted = Vec::new();
-            if let Some((root, _, _)) = node.plan_parts()
+            if let Some((root, _)) = node.plan_parts()
                 && let Ok(root_json) = serde_json::to_value(root)
             {
                 collect_plan_lines_json(&root_json, false, &mut extracted);

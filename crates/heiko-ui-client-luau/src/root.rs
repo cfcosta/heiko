@@ -274,9 +274,6 @@ impl Root {
                             let key = scoped_key(scope, key);
                             let label: String = node.raw_get("label")?;
                             let field: String = node.raw_get("field")?;
-                            let secret: bool = node
-                                .raw_get::<Option<bool>>("secret")?
-                                .unwrap_or(false);
                             let placeholder: Option<String> =
                                 node.raw_get("placeholder")?;
                             let submit = match submit_value {
@@ -322,7 +319,7 @@ impl Root {
                                     key,
                                     label,
                                     field,
-                                    secret,
+                                    editor:heiko_ui_client::plan::Editor::Line,
                                     placeholder,
                                     submit,
                                 })

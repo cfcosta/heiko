@@ -29,7 +29,8 @@ use serde_json::{Value, json};
 const FIRST: &str = "setup-first";
 const SECOND: &str = "setup-second";
 const STEP: &str = "sign-in";
-const INPUT: &str = "plugin-input-setup-first-callback.draft";
+const INPUT: &str =
+    "plugin-input-setup-first-secret/setup-first/callback.draft";
 
 struct Provider(&'static str);
 
@@ -59,14 +60,12 @@ impl UiPlugin for Provider {
                     heading: format!("Provider {}", view.plugin.0),
                     detail: String::new(),
                     body: Node::stack([
-                        Node::input(
-                            "callback",
+                        Node::secret(
+                            heiko_ui_plugin::credentials::PluginKey {
+                                package: view.plugin.0.to_owned(),
+                                name: "callback".parse().unwrap(),
+                            },
                             Some("Paste code".into()),
-                            false,
-                            Some("complete".into()),
-                            false,
-                            true,
-                            false,
                         ),
                         Node::button(
                             "Connect",

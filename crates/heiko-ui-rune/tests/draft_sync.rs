@@ -578,23 +578,13 @@ fn plugin_test_view(
     _cx: &mut rune::Cx<RuneShellState>,
 ) -> rune::El {
     let node = Node::stack([
-        Node::input(
-            "rule",
-            Some("Add rule".into()),
-            false,
-            Some("add_rule".into()),
-            false,
-            false,
-            false,
-        ),
-        Node::input(
-            "api_key",
+        Node::input("rule", "Add rule", "add_rule", false),
+        Node::secret(
+            heiko_ui_plugin::credentials::PluginKey {
+                package: "heiko-constitution".into(),
+                name: "api_key".parse().unwrap(),
+            },
             Some("Secret key".into()),
-            false,
-            Some("save_key".into()),
-            false,
-            true,
-            false,
         ),
     ]);
     col()
@@ -614,7 +604,8 @@ const EDITOR_OWNER: &str = "shared-editor";
 const SECRET_OWNER: &str = "secret-editor";
 const EDITOR_DRAFT: &str = "entry.draft";
 const EDITOR_KEY: &str = "plugin-input-shared-editor-entry.draft";
-const SECRET_EDITOR_KEY: &str = "plugin-input-secret-editor-entry.draft";
+const SECRET_EDITOR_KEY: &str =
+    "plugin-input-secret-editor-secret/secret-editor/entry.draft";
 
 fn live_field_view(
     state: &RuneShellState,
@@ -626,15 +617,18 @@ fn live_field_view(
     }
     let width = state.window_size.0;
     for (owner, secret) in [(EDITOR_OWNER, false), (SECRET_OWNER, true)] {
-        let node = Node::input(
-            "entry",
-            Some("Entry".into()),
-            false,
-            Some("save_entry".into()),
-            false,
-            secret,
-            false,
-        );
+        let node = if secret {
+            Node::secret(
+                heiko_ui_plugin::credentials::PluginKey {
+                    package: owner.into(),
+                    name: "entry".parse().unwrap(),
+                },
+                Some("Entry".into()),
+            )
+        } else {
+            Node::input("entry", "Entry", "save_entry", false)
+        };
+
         body = body.child(heiko_ui_rune::plugins::plugin_tree(
             state,
             owner,
@@ -775,8 +769,11 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
     }
 
     assert_eq!(
-        rt.state.plugin_inputs
-            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+        rt.state.plugin_inputs[&plugin_input_key(
+            SECRET_OWNER,
+            "secret/secret-editor/entry.draft",
+            true
+        )]
             .text,
         private
     );
@@ -786,7 +783,9 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
             Some(Some(suffix))
         );
         assert_eq!(
-            ws.synced.crdt.draft_value(SECRET_OWNER, EDITOR_DRAFT),
+            ws.synced
+                .crdt
+                .draft_value(SECRET_OWNER, "secret/secret-editor/entry.draft"),
             None
         );
         assert_secret_absent(&ws.synced.crdt, private);
@@ -835,8 +834,11 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
             .is_empty()
     );
     assert_eq!(
-        rt.state.plugin_inputs
-            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+        rt.state.plugin_inputs[&plugin_input_key(
+            SECRET_OWNER,
+            "secret/secret-editor/entry.draft",
+            true
+        )]
             .text,
         private
     );
@@ -993,7 +995,7 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     );
 
     // 3. Secret input remains strictly local and emits NO draft payload.
-    rt_a.try_click("plugin-input-heiko-constitution-api_key.draft")
+    rt_a.try_click("plugin-input-heiko-constitution-secret/heiko-constitution/api_key.draft")
         .expect("focus secret input on A");
     for ch in "sk-secret-123".chars() {
         rt_a.key(key_char(ch));
@@ -1006,8 +1008,11 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     );
     // The secret buffer lives under its own namespace, so the plain key the
     // plugin's ui_state projection and remote drafts use stays empty.
-    let secret_key =
-        plugin_input_key("heiko-constitution", "api_key.draft", true);
+    let secret_key = plugin_input_key(
+        "heiko-constitution",
+        "secret/heiko-constitution/api_key.draft",
+        true,
+    );
     assert_eq!(
         rt_a.state
             .plugin_inputs
@@ -1016,17 +1021,19 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
         Some("sk-secret-123")
     );
     assert!(
-        !rt_a
-            .state
-            .plugin_inputs
-            .contains_key("heiko-constitution:api_key.draft"),
+        !rt_a.state.plugin_inputs.contains_key(
+            "heiko-constitution:secret/heiko-constitution/api_key.draft"
+        ),
         "secret plugin input must not sit under the projected draft key"
     );
     assert_eq!(
         rt_a.state.with_workspace(|ws| {
             ws.synced
                 .crdt
-                .draft_value("heiko-constitution", "api_key.draft")
+                .draft_value(
+                    "heiko-constitution",
+                    "secret/heiko-constitution/api_key.draft",
+                )
                 .flatten()
                 .map(str::to_owned)
         }),
@@ -1039,7 +1046,7 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     let mut forged = ClassAState::new();
     let forged_delta = forged.set_ui(
         "heiko-constitution",
-        "api_key.draft",
+        "secret/heiko-constitution/api_key.draft",
         Some(serde_json::Value::String("forged-remote".into())),
         ReplicaId::from_bytes([99; 16]),
         heiko_crdt::dot::Hlc::new(

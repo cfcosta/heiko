@@ -2,13 +2,18 @@
 
 use std::rc::Rc;
 
-use heiko_ui_client::{ContributionId, PackageId, binding::Owner};
+use heiko_ui_client::{
+    ContributionId,
+    PackageId,
+    binding::Owner,
+    plan::Editor,
+};
 use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
 use heiko_ui_plugin::{
     Point,
     PointCx,
     Request,
-    tree::{Act, InputMeta, Node, draft_key},
+    tree::{Act, Node, draft_key},
 };
 use heiko_ui_state::plugins::Origin;
 use rune::{El, TextEdit, col, edit_access, text, text_input};
@@ -157,7 +162,6 @@ fn draw_plugin_tree(
     let Node::Plan {
         root,
         bindings,
-        inputs,
         fetches,
     } = node
     else {
@@ -226,17 +230,11 @@ fn draw_plugin_tree(
                         field,
                         action,
                         keep,
-                        secret,
-                        local,
                     } => {
-                        let shared = !secret && !local;
                         let ui_key = draft_key(&field);
-                        let field_key = scoped_input_key(
-                            plugin,
-                            &ui_key,
-                            secret,
-                            setup_scope.as_deref(),
-                        );
+                        let field_key =
+                            plugin_input_key(plugin, &ui_key, false);
+
                         let submitted = s
                             .plugin_inputs
                             .get(&field_key)
@@ -249,11 +247,9 @@ fn draw_plugin_tree(
                                 {
                                     ed.clear();
                                 }
-                                if shared {
-                                    s.clear_plugin_input_draft_in_workspace(
-                                        plugin, &ui_key,
-                                    );
-                                }
+                                s.clear_plugin_input_draft_in_workspace(
+                                    plugin, &ui_key,
+                                );
                             }
                             dispatch_plugin_action(
                                 s,
@@ -271,7 +267,12 @@ fn draw_plugin_tree(
     };
 
     let t = Theme::heiko();
-    let input_hook = |field: &str, secret: bool, _label: &str| -> Option<El> {
+    let input_hook = |field: &str,
+                      editor: Editor,
+                      _label: &str|
+     -> Option<El> {
+        let secret = editor == Editor::Secret;
+
         let failed =
             if secret {
                 if !secret_slot::plugin_keys_available(state) {
@@ -305,8 +306,6 @@ fn draw_plugin_tree(
             } else {
                 None
             };
-        let meta = inputs.get(field).copied().unwrap_or(InputMeta::default());
-        let shared = !secret && !meta.local;
         let ui_key = draft_key(field);
         let field_key =
             scoped_input_key(plugin, &ui_key, secret, setup_scope.as_deref());
@@ -342,7 +341,7 @@ fn draw_plugin_tree(
                 if may_edit.as_ref().is_some_and(|allows| !allows(s)) {
                     return &mut s.ignored_edit;
                 }
-                if shared {
+                if !secret {
                     s.synced_plugin_inputs
                         .entry(edit_key.clone())
                         .or_insert_with(|| {
@@ -361,7 +360,7 @@ fn draw_plugin_tree(
                 })
             }));
 
-        if shared {
+        if !secret {
             let plugin_for_change = plugin.to_owned();
             let draft_key_for_change = ui_key;
             let may_change = permits.clone();
@@ -375,7 +374,7 @@ fn draw_plugin_tree(
                 );
             });
         }
-        if !meta.multiline {
+        if editor != Editor::Multiline {
             ti = ti.single_line();
         }
         Some(match failed {

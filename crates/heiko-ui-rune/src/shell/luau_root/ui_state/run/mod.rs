@@ -135,7 +135,7 @@ fn inspector_node_title(node: &Node, owner: &str) -> String {
 }
 
 fn extract_node_title(node: &Node) -> Option<&str> {
-    let (root, _, _) = node.plan_parts()?;
+    let (root, _) = node.plan_parts()?;
     extract_plan_title(root)
 }
 

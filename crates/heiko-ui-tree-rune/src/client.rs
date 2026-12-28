@@ -94,7 +94,8 @@ pub struct PluginView<'a, S, T> {
     pub root: Node,
     pub bindings: &'a BTreeMap<u64, T>,
     pub on_press: PluginPress<S, T>,
-    pub input: &'a dyn Fn(&str, bool, &str) -> Option<El>,
+    pub input:
+        &'a dyn Fn(&str, heiko_ui_client::plan::Editor, &str) -> Option<El>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
     pub compact: bool,
     pub width: f32,
@@ -170,8 +171,8 @@ impl<S: 'static, T: Clone + Eq + 'static> PluginView<'_, S, T> {
             width: self.width,
         }
         .render_with_inputs(&plan, &|key, label| {
-            let (field, secret) = plan.input(key)?;
-            (self.input)(field, secret, label)
+            let (field, editor) = plan.input(key)?;
+            (self.input)(field, editor, label)
         })?;
         Ok(view.view)
     }
@@ -643,7 +644,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Node::Input {
                 key,
                 label,
-                secret: _,
+                editor: _,
                 placeholder,
                 submit,
                 ..
@@ -2467,7 +2468,7 @@ mod tests {
                         key: NodeKey("token".into()),
                         label: "Token".into(),
                         field: "token".into(),
-                        secret: true,
+                        editor: heiko_ui_client::plan::Editor::Secret,
                         placeholder: Some("Enter token".into()),
                         submit: Some(BindingRef(3)),
                     },

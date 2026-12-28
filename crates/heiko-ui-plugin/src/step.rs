@@ -564,7 +564,7 @@ mod tests {
     /// The texts of each column of drawn names, and what follows them.
     fn column_texts(body: &Node) -> Vec<Vec<String>> {
         use heiko_ui_client::plan::Node as PlanNode;
-        let Some((PlanNode::Stack { children, .. }, _, _)) = body.plan_parts()
+        let Some((PlanNode::Stack { children, .. }, _)) = body.plan_parts()
         else {
             panic!("a stack: {body:?}");
         };

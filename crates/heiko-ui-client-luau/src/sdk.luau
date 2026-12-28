@@ -1,5 +1,4 @@
 type InputOptions = {
-	secret: boolean?,
 	placeholder: string?,
 	submit: any?,
 }
@@ -163,11 +162,8 @@ function heiko.ui.rule(key: string?): Piece
 end
 
 function heiko.ui.input(key: string, label: string, field: string, opts: InputOptions?): Piece
-	local out: Piece = { piece = "input", key = key, label = label, field = field }
+	local out: Piece = { piece = "input", key = key, label = label, field = field, editor = "line" }
 	if type(opts) == "table" then
-		if opts.secret ~= nil then
-			out.secret = opts.secret
-		end
 		if opts.placeholder ~= nil then
 			out.placeholder = opts.placeholder
 		end
