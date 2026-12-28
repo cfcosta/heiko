@@ -5,8 +5,8 @@
 //! read last, what its day's use is counted from, and the chat it talks in.
 //!
 //! Each agent's is a JSON file of its own in heiko-agents' directory,
-//! written whole each time it changes. An agent's queue is short: a
-//! turn takes every event that waits.
+//! written whole each time it changes. Before calling the host, freeze
+//! one batch and its destination. New events wait behind that batch.
 
 use std::{
     collections::BTreeMap,
@@ -18,7 +18,7 @@ use std::{
 };
 
 use anyhow::Context;
-use heiko_ui_plugin::agents::AgentId;
+use heiko_ui_plugin::{Waking, agents::AgentId, host::RequestId};
 use serde::{Deserialize, Serialize};
 
 use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
@@ -29,8 +29,10 @@ use crate::{Last, Notice, ScheduleCadence, Scheduled, event::Event};
 pub struct Kept {
     /// Selection and a rejected candidate's notification commit together.
     pub(crate) definition: crate::registry::Selection,
-    /// Events waiting for a turn, oldest first.
-    pub queue: Vec<Event>,
+    /// Events that have yet to be offered, oldest first.
+    pub waiting: Vec<Event>,
+    /// Until acknowledged, a delivery always targets the original chat.
+    offered: Option<Box<Offer>>,
     pub(crate) transfers: crate::agents::outbox::Transfers,
     /// Each schedule's next due time, by trigger.
     pub schedules: BTreeMap<String, Due>,
@@ -332,14 +334,114 @@ impl Store {
     }
 }
 
+/// A turn has at least one event. Keeping the first event separate also
+/// makes an empty delivery unrepresentable on disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Offer {
+    pub request: RequestId,
+    pub run: String,
+    pub offset: i32,
+    first: Event,
+    rest: Vec<Event>,
+}
+
+impl Offer {
+    fn events(&self) -> impl Iterator<Item = &Event> {
+        std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    pub fn into_events(self) -> Vec<Event> {
+        std::iter::once(self.first).chain(self.rest).collect()
+    }
+}
+
+pub(crate) enum Ready {
+    Open,
+    Retry(Box<Offer>),
+}
+
 impl Kept {
     pub(crate) fn enqueue(&mut self, event: Event) {
-        if !self.queue.iter().any(|queued| {
-            queued.trigger == event.trigger && queued.id == event.id
-        }) {
-            self.fired.insert(event.trigger.clone(), event.at);
-            self.queue.push(event);
+        let duplicate = |other: &Event| {
+            other.trigger == event.trigger && other.id == event.id
+        };
+        if self
+            .waiting
+            .iter()
+            .chain(self.offered.iter().flat_map(|o| o.events()))
+            .any(duplicate)
+        {
+            return;
         }
+        self.fired.insert(event.trigger.clone(), event.at);
+        self.waiting.push(event);
+    }
+
+    pub(crate) fn queued(&self) -> usize {
+        self.waiting.len()
+            + self.offered.as_ref().map_or(0, |o| 1 + o.rest.len())
+    }
+
+    pub(crate) fn ready(&self, now: i64, window: u64) -> Option<Ready> {
+        if matches!(self.delivery, Delivery::RetryAt(at) if now < at) {
+            return None;
+        }
+        if let Some(offer) = &self.offered {
+            return Some(Ready::Retry(offer.clone()));
+        }
+        let oldest = self.waiting.iter().map(|event| event.at).min()?;
+        let elapsed = u64::try_from(now.saturating_sub(oldest)).ok()?;
+        (elapsed >= window).then_some(Ready::Open)
+    }
+
+    pub(crate) fn offer(
+        &mut self,
+        run: String,
+        offset: i32,
+    ) -> Option<Box<Offer>> {
+        if self.paused() {
+            return None;
+        }
+        let mut events = std::mem::take(&mut self.waiting).into_iter();
+        let offer = Box::new(Offer {
+            request: RequestId::fresh(),
+            run,
+            offset,
+            first: events.next()?,
+            rest: events.collect(),
+        });
+        self.offered = Some(offer.clone());
+        Some(offer)
+    }
+
+    /// A single tick consumes the offer. Arrivals and pauses can race
+    /// with that tick, but neither may replace the offer.
+    pub(crate) fn finish_delivery(&mut self, outcome: Waking, now: i64) {
+        match outcome {
+            Waking::Started => {
+                let Some(offer) = self.offered.take() else {
+                    return;
+                };
+                self.last = Some(Last {
+                    at: now,
+                    line: crate::event::Batch {
+                        events: offer.into_events(),
+                    }
+                    .heard(),
+                });
+            }
+            Waking::Gone => {
+                let Some(offer) = self.offered.take() else {
+                    return;
+                };
+                let mut returned = offer.into_events();
+                returned.append(&mut self.waiting);
+                self.waiting = returned;
+            }
+            Waking::Busy => return,
+        }
+        self.record(Delivery::Open);
     }
 }
 

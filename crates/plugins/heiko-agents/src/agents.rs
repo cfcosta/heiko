@@ -38,7 +38,6 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     Act,
     Agent,
-    Last,
     NAME,
     Overview,
     SecretState,
@@ -52,7 +51,7 @@ use crate::{
     poll::{self, Polled},
     registry::{Read, Registry},
     roster::Roster,
-    state::{Delivery, Kept, Store},
+    state::{Delivery, Kept, Ready, Store},
 };
 
 pub(crate) mod scheduled;
@@ -400,11 +399,7 @@ impl Agents {
                 .resources
                 .reconcile(self, name, resources, Self::run_watch);
         changed |= self.dispatch_work(name, now).await?;
-        let queued = self
-            .0
-            .store
-            .read(name, |kept| !kept.queue.is_empty())
-            .await?;
+        let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
         let old = self.usage(name);
         if queued
             || old.as_ref().is_none_or(|usage| {
@@ -680,7 +675,7 @@ impl Agents {
         let settings =
             self.0.roster.settings(agent).context("unknown agent")?;
         let day = clock::day(self.0.clock.as_ref(), now);
-        let batch = self
+        let ready = self
             .0
             .store
             .read(agent, |kept| {
@@ -689,69 +684,73 @@ impl Agents {
                     .as_deref()
                     .is_some_and(|run| conversations.running(run));
                 let cap = kept.cap(&day, settings.daily_cap);
-                if kept.status(running, used, cap) != Status::Waiting
-                    || matches!(kept.delivery, Delivery::RetryAt(at) if now < at)
-                {
+                if kept.status(running, used, cap) != Status::Waiting {
                     return None;
                 }
-                let oldest = kept.queue.iter().map(|event|event.at).min()?;
-                let elapsed = u64::try_from(now.saturating_sub(oldest)).ok()?;
-                (elapsed >= settings.window_secs).then(|| kept.queue.clone())
-            }).await?;
-        let Some(batch) = batch else { return Ok(false) };
-        let retry_at = now.saturating_add(30);
-        let count = batch.len();
-        let chat = match self.chat(agent).await {
-            Ok(chat) => chat,
-            Err(error) => {
-                eprintln!("{NAME}: {agent}'s chat is not there: {error:#}");
-                return self
-                    .record_delivery(agent, Delivery::RetryAt(retry_at))
-                    .await;
+                kept.ready(now, settings.window_secs)
+            })
+            .await?;
+        let Some(ready) = ready else { return Ok(false) };
+        let retry = Delivery::RetryAt(now.saturating_add(30));
+        let offer = match ready {
+            Ready::Retry(offer) => offer,
+            Ready::Open => {
+                let run = match self.chat(agent).await {
+                    Ok(chat) => chat,
+                    Err(error) => {
+                        eprintln!(
+                            "{NAME}: {agent}'s chat is not there: {error:#}"
+                        );
+                        return self.record_delivery(agent, retry).await;
+                    }
+                };
+                let offset = self.0.clock.offset(now);
+                let Some(offer) = self
+                    .0
+                    .store
+                    .update(agent, |kept| kept.offer(run, offset))
+                    .await?
+                else {
+                    return Ok(false);
+                };
+                offer
             }
         };
-        let events = self.keep_large(agent, &chat, batch).await;
+        let request = offer.request;
+        let run = offer.run.clone();
+        let offset = offer.offset;
+        let events = self.keep_large(agent, &run, offer.into_events()).await;
         let batch = Batch { events };
         if self.0.store.read(agent, Kept::paused).await? {
             return Ok(false);
         }
-        let live_models = self.live_models();
-        let started = conversations
+        let result = conversations
             .turn(Turn {
-                request: heiko_ui_plugin::host::RequestId::fresh(),
-                run: chat,
-                text: batch.message(self.0.clock.offset(now)),
+                request,
+                run,
+                text: batch.message(offset),
                 actor: batch.actor(agent),
-                model: settings.model_in(&live_models),
+                model: settings.model_in(&self.live_models()),
                 effort: settings.effort,
             })
             .await;
-        self.0
-            .store
-            .update(agent, |kept| match started {
-                Ok(
-                    heiko_ui_plugin::Waking::Busy
-                    | heiko_ui_plugin::Waking::Gone,
-                ) => {}
-                Ok(heiko_ui_plugin::Waking::Started) => {
-                    // A tick is the only consumer. Concurrent senders can
-                    // only append, so acknowledge the exact prefix offered.
-                    kept.queue.drain(..count);
-                    kept.record(Delivery::Open);
-                    kept.last = Some(Last {
-                        at: now,
-                        line: batch.heard(),
-                    });
-                }
-                Err(error) => {
-                    eprintln!(
-                        "{NAME}: {agent}'s turn did not start: {error:#}"
-                    );
-                    kept.record(Delivery::RetryAt(retry_at));
-                }
-            })
-            .await?;
-        Ok(true)
+        match result {
+            Ok(outcome) => self
+                .0
+                .store
+                .commit(agent, |kept| {
+                    kept.finish_delivery(outcome, now);
+                    Ok(())
+                })
+                .await
+                .map(|(_, changed)| changed),
+            Err(error) => {
+                eprintln!(
+                    "{NAME}: {agent}'s delivery was not acknowledged: {error:#}"
+                );
+                self.record_delivery(agent, retry).await
+            }
+        }
     }
 
     /// What the person set for `agent`: its model, effort and cap.
@@ -881,7 +880,7 @@ impl Agents {
                 versions: read.versions.clone(),
                 used_today: used,
                 cap_today: cap,
-                queued: kept.queue.len(),
+                queued: kept.queued(),
                 last: kept.last.clone(),
                 settings: Settings {
                     model: Some(settings.model_in(&live_models)),

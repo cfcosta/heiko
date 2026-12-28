@@ -93,7 +93,7 @@ impl Fixture {
 
     async fn pending(&self) -> Vec<Event> {
         self.store
-            .read(self.id, |kept| kept.queue.clone())
+            .read(self.id, |kept| kept.waiting.clone())
             .await
             .unwrap()
     }
@@ -155,7 +155,7 @@ async fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
     assert_eq!(event.data["failing"][0]["case"], "it has none");
     restored
         .store
-        .update(f.id, |kept| kept.queue.clear())
+        .update(f.id, |kept| kept.waiting.clear())
         .await
         .unwrap();
     let next = Fixture::open(home.path()).await;

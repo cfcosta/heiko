@@ -68,6 +68,8 @@ struct Conversation {
     delay: std::sync::OnceLock<Delay>,
     running: AtomicBool,
     refuse: AtomicBool,
+    lose_reply: AtomicBool,
+    gone: AtomicBool,
     /// The agent's chat cannot be had, as when its repository is gone.
     no_chat: AtomicBool,
     primary: std::sync::OnceLock<heiko_agents::AgentId>,
@@ -115,15 +117,32 @@ impl Conversations for Conversation {
             }
             delay.peer_started.notify_one();
         }
-        let refused = self.refuse.load(Ordering::SeqCst);
-        if !refused {
-            self.turns.lock().unwrap().push(turn);
-        }
         Box::pin(async move {
-            if refused {
-                anyhow::bail!("the run is still going");
+            use heiko_ui_plugin::Waking;
+            if self.no_chat.load(Ordering::SeqCst)
+                || self.refuse.load(Ordering::SeqCst)
+            {
+                anyhow::bail!("the run is unavailable");
             }
-            Ok(heiko_ui_plugin::Waking::Started)
+            let mut turns = self.turns.lock().unwrap();
+            if let Some(accepted) = turns
+                .iter()
+                .find(|t| t.run == turn.run && t.request == turn.request)
+            {
+                assert_eq!(
+                    accepted.text, turn.text,
+                    "a retry changed its batch"
+                );
+                return Ok(Waking::Started);
+            }
+            if self.gone.load(Ordering::SeqCst) {
+                return Ok(Waking::Gone);
+            }
+            turns.push(turn);
+            if self.lose_reply.swap(false, Ordering::SeqCst) {
+                anyhow::bail!("host closed after accepting the input");
+            }
+            Ok(Waking::Started)
         })
     }
 }
@@ -497,6 +516,32 @@ fn a_turn_that_does_not_start_keeps_its_events_and_tries_again() {
 }
 
 #[test]
+fn a_lost_reply_survives_restart_without_replaying_or_swallowing_new_mail() {
+    let mut f = Fixture::with(COMMAND_ONLY);
+    f.command("first");
+    f.host.conversation.lose_reply.store(true, Ordering::SeqCst);
+    f.clock.advance(30);
+    f.tick();
+    assert_eq!(f.agent().queued, 1);
+    assert_eq!(f.turns().len(), 1, "the host accepted the first batch");
+    f.command("second");
+    f.agents = f.restarted();
+    assert_eq!(f.agent().queued, 2);
+    f.clock.advance(30);
+    f.tick();
+    assert_eq!(f.turns().len(), 1, "the first batch ran twice");
+    assert_eq!(f.agent().queued, 1, "recovery swallowed the new event");
+    f.agents = f.restarted();
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(heard(&turns[1]).len(), 1);
+    assert!(heard(&turns[1])[0].1.contains("second"));
+    assert_ne!(turns[0].request, turns[1].request);
+    assert_eq!(f.agent().queued, 0);
+}
+
+#[test]
 fn at_its_cap_it_waits_until_the_person_allows_more() {
     let f = Fixture::new();
     // What it used before the day began does not count.
@@ -650,7 +695,8 @@ fn a_version_that_fails_is_heard_as_an_event() {
     assert!(!failed.live);
     let reopened = heiko_agents::state::Store::at(home.join("state/agents"));
     let pending =
-        block_on_io(reopened.read(f.id(), |kept| kept.queue.clone())).unwrap();
+        block_on_io(reopened.read(f.id(), |kept| kept.waiting.clone()))
+            .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].data["commit"], failed.commit);
     f.tick();
@@ -1603,6 +1649,7 @@ struct AgentsLifecycleMachine {
     fixture: Fixture,
     /// Queued command payloads in arrival order with their enqueue timestamp.
     queue: Vec<(i64, String)>,
+    offered: Option<usize>,
     paused: bool,
     running: bool,
     refuse: bool,
@@ -1635,6 +1682,7 @@ impl AgentsLifecycleMachine {
         Self {
             fixture,
             queue: Vec::new(),
+            offered: None,
             paused: false,
             running: false,
             refuse: false,
@@ -1768,6 +1816,10 @@ impl AgentsLifecycleMachine {
             && self.observed_used < self.cap_today;
 
         let turns = self.fixture.turns();
+        if should_try && !self.no_chat {
+            // Once submitted, a retry can only acknowledge that prefix.
+            self.offered.get_or_insert(self.queue.len());
+        }
         if should_try && !self.refuse && !self.no_chat {
             assert_eq!(
                 turns.len(),
@@ -1775,8 +1827,11 @@ impl AgentsLifecycleMachine {
                 "expected turn delivery at {now}"
             );
             let events = heard(&turns[before]);
-            let expected: Vec<String> =
-                self.queue.drain(..).map(|(_, payload)| payload).collect();
+            let expected: Vec<String> = self
+                .queue
+                .drain(..self.offered.take().unwrap())
+                .map(|(_, payload)| payload)
+                .collect();
             assert_eq!(events.len(), expected.len());
             for ((trig, data), want) in events.into_iter().zip(&expected) {
                 assert_eq!(trig, "hello");
