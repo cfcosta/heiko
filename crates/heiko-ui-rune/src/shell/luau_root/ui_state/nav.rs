@@ -1047,9 +1047,13 @@ mod tests {
         let mut state = RuneShellState::default();
         state.window_size = (390.0, 844.0);
         state.phone_preview = true;
-        let mut catalog = Catalog::default();
-        catalog.owners =
-            Some(OwnerCatalog::new([(OwnerId::Personal, "heiko-agent")]));
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new([(
+                OwnerId::Personal,
+                "heiko-agent",
+            )])),
+            ..Catalog::default()
+        };
         state.apply_host_update(
             &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,

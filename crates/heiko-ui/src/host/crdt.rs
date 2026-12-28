@@ -352,7 +352,7 @@ mod tests {
             None,
         );
         let before = host.crdt.lock().unwrap().hlc.last();
-        host.block_on(host.save_crdt()).unwrap();
+        heiko_testing::block_on_io(host.save_crdt()).unwrap();
         drop(host);
         let reopened = open();
         let after = reopened.crdt.lock().unwrap().hlc.last();

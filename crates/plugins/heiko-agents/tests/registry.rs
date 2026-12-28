@@ -40,9 +40,6 @@ local t = heiko.test
 t.case("it has none", function() t.equal(#t.agent({}):describe().triggers, 0) end)
 "#;
 
-/// A repository for the agent `greet` whose trunk holds `agent` and,
-/// when given, a test.
-
 struct Fixture {
     registry: Registry,
     id: AgentId,
@@ -119,154 +116,164 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
-async fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
-    let home = tempfile::tempdir().unwrap();
-    let f = Fixture::open(home.path()).await;
-    let version = f.install(EVENING, PASSING).await;
-    assert!(version.live, "{version:?}");
-    assert_eq!(f.triggers(), ["evening", "hello"]);
-    assert_eq!(
-        f.registry.live(f.id).unwrap().declared.triggers[1].kind,
-        TriggerKind::Command {
-            command: "hello".into(),
-            hint: None
-        }
-    );
-    assert!(f.pending().await.is_empty());
-
-    let failed = f.install(HOURLY, FAILING).await;
-    assert!(!failed.live);
-    assert_eq!(failed.error.as_deref(), Some("1 test fails"));
-    assert_eq!(f.triggers(), ["evening", "hello"]);
-    let restored = Fixture::open(home.path()).await;
-    assert_eq!(restored.id, f.id);
-    let agents = restored.registry.agents();
-    let read = &agents[&f.id];
-    assert_eq!(read.error(), None);
-    assert_eq!(read.versions, [failed, version]);
-    assert_eq!(restored.triggers(), ["evening", "hello"]);
-    let events = restored.pending().await;
-    assert_eq!(events.len(), 1);
-    let event = &events[0];
-    assert_eq!(event.kind, Kind::Version);
-    assert_eq!(event.trigger, VERSION_TRIGGER);
-    assert_eq!(event.at, 1_000);
-    assert_eq!(event.data["failing"][0]["case"], "it has none");
-    restored
-        .store
-        .update(f.id, |kept| kept.waiting.clear())
-        .await
-        .unwrap();
-    let next = Fixture::open(home.path()).await;
-    assert!(!next.install(HOURLY, FAILING).await.live);
-    assert!(
-        next.pending().await.is_empty(),
-        "a consumed report was sent twice"
-    );
-    assert!(next.install(HOURLY, PASSING).await.live);
-    assert_eq!(next.triggers(), ["hourly"]);
-}
-
-#[tokio::test]
-async fn an_agent_can_have_no_program_and_never_discovers_one_from_disk() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("agents/greet/src");
-    tokio::fs::create_dir_all(&path).await.unwrap();
-    tokio::fs::write(path.join("agent.luau"), EVENING)
-        .await
-        .unwrap();
-    let f = Fixture::open(home.path()).await;
-    let agents = f.registry.agents();
-    let read = &agents[&f.id];
-    assert!(read.live().is_none());
-    assert_eq!(read.error(), None);
-    assert!(read.versions.is_empty());
-    assert!(f.pending().await.is_empty());
-    let rejected = f.install("return heiko.agent {", PASSING).await;
-    assert!(!rejected.live);
-    assert!(rejected.error.is_some());
-    let next = Fixture::open(home.path()).await;
-    assert!(next.registry.live(next.id).is_none());
-    assert_eq!(
-        next.registry.agents()[&next.id].error(),
-        rejected.error.as_deref()
-    );
-    assert_eq!(next.pending().await.len(), 1);
-}
-
-#[tokio::test]
-async fn another_valid_package_cannot_replace_the_selected_bytes() {
-    let home = tempfile::tempdir().unwrap();
-    let f = Fixture::open(home.path()).await;
-    let good = f.install(EVENING, PASSING).await;
-    let file = home.path().join(format!("packages/{}.json", good.commit));
-    tokio::fs::write(
-        file,
-        serde_json::to_vec(&source(HOURLY, PASSING)).unwrap(),
-    )
-    .await
-    .unwrap();
-    let next = Fixture::open(home.path()).await;
-    assert!(next.registry.live(next.id).is_none());
-    assert_eq!(
-        next.registry.agents()[&next.id].error(),
-        Some("installed agent package changed")
-    );
-    assert!(next.install(EVENING, PASSING).await.live);
-    assert_eq!(
-        Fixture::open(home.path()).await.triggers(),
-        ["evening", "hello"]
-    );
-}
-
-#[tokio::test]
-async fn only_a_committed_selection_can_change_the_live_definition() {
-    let home = tempfile::tempdir().unwrap();
-    let f = Fixture::open(home.path()).await;
-    assert!(f.install(EVENING, PASSING).await.live);
-    let inbox = home.path().join(format!("state/{}.json", f.id));
-    let saved = inbox.with_extension("backup");
-    tokio::fs::rename(&inbox, &saved).await.unwrap();
-    tokio::fs::create_dir(&inbox).await.unwrap();
-    for tests in [PASSING, FAILING] {
-        assert!(
-            f.registry
-                .install(f.id, source(HOURLY, tests))
-                .await
-                .is_err()
-        );
+#[test]
+fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        let version = f.install(EVENING, PASSING).await;
+        assert!(version.live, "{version:?}");
         assert_eq!(f.triggers(), ["evening", "hello"]);
+        assert_eq!(
+            f.registry.live(f.id).unwrap().declared.triggers[1].kind,
+            TriggerKind::Command {
+                command: "hello".into(),
+                hint: None
+            }
+        );
         assert!(f.pending().await.is_empty());
-    }
-    tokio::fs::remove_dir(&inbox).await.unwrap();
-    tokio::fs::rename(&saved, &inbox).await.unwrap();
-    assert!(!f.install(HOURLY, FAILING).await.live);
-    assert_eq!(f.pending().await.len(), 1);
+
+        let failed = f.install(HOURLY, FAILING).await;
+        assert!(!failed.live);
+        assert_eq!(failed.error.as_deref(), Some("1 test fails"));
+        assert_eq!(f.triggers(), ["evening", "hello"]);
+        let restored = Fixture::open(home.path()).await;
+        assert_eq!(restored.id, f.id);
+        let agents = restored.registry.agents();
+        let read = &agents[&f.id];
+        assert_eq!(read.error(), None);
+        assert_eq!(read.versions, [failed, version]);
+        assert_eq!(restored.triggers(), ["evening", "hello"]);
+        let events = restored.pending().await;
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(event.kind, Kind::Version);
+        assert_eq!(event.trigger, VERSION_TRIGGER);
+        assert_eq!(event.at, 1_000);
+        assert_eq!(event.data["failing"][0]["case"], "it has none");
+        restored
+            .store
+            .update(f.id, |kept| kept.waiting.clear())
+            .await
+            .unwrap();
+        let next = Fixture::open(home.path()).await;
+        assert!(!next.install(HOURLY, FAILING).await.live);
+        assert!(
+            next.pending().await.is_empty(),
+            "a consumed report was sent twice"
+        );
+        assert!(next.install(HOURLY, PASSING).await.live);
+        assert_eq!(next.triggers(), ["hourly"]);
+    });
 }
 
-#[tokio::test]
-async fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
-    use heiko_luau_plugins::{
-        registry::{Registry as Plugins, Setup},
-        runtime::{Files, Manifest, load},
-    };
-    use heiko_ui_plugin::{Services, services::names};
-    use serde_json::json;
+#[test]
+fn an_agent_can_have_no_program_and_never_discovers_one_from_disk() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("agents/greet/src");
+        tokio::fs::create_dir_all(&path).await.unwrap();
+        tokio::fs::write(path.join("agent.luau"), EVENING)
+            .await
+            .unwrap();
+        let f = Fixture::open(home.path()).await;
+        let agents = f.registry.agents();
+        let read = &agents[&f.id];
+        assert!(read.live().is_none());
+        assert_eq!(read.error(), None);
+        assert!(read.versions.is_empty());
+        assert!(f.pending().await.is_empty());
+        let rejected = f.install("return heiko.agent {", PASSING).await;
+        assert!(!rejected.live);
+        assert!(rejected.error.is_some());
+        let next = Fixture::open(home.path()).await;
+        assert!(next.registry.live(next.id).is_none());
+        assert_eq!(
+            next.registry.agents()[&next.id].error(),
+            rejected.error.as_deref()
+        );
+        assert_eq!(next.pending().await.len(), 1);
+    });
+}
 
-    let home = tempfile::tempdir().unwrap();
-    let roster = Roster::open(home.path().join("roster.json")).await.unwrap();
-    let register = || {
-        roster.create(
-            "greet".to_owned().try_into().unwrap(),
-            "Welcome new users".to_owned().try_into().unwrap(),
-            [].into(),
-            Settings::default(),
+#[test]
+fn another_valid_package_cannot_replace_the_selected_bytes() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        let good = f.install(EVENING, PASSING).await;
+        let file = home.path().join(format!("packages/{}.json", good.commit));
+        tokio::fs::write(
+            file,
+            serde_json::to_vec(&source(HOURLY, PASSING)).unwrap(),
         )
-    };
-    let profile = register().await.unwrap();
-    let id = profile.id.scope();
-    let package=Files{
+        .await
+        .unwrap();
+        let next = Fixture::open(home.path()).await;
+        assert!(next.registry.live(next.id).is_none());
+        assert_eq!(
+            next.registry.agents()[&next.id].error(),
+            Some("installed agent package changed")
+        );
+        assert!(next.install(EVENING, PASSING).await.live);
+        assert_eq!(
+            Fixture::open(home.path()).await.triggers(),
+            ["evening", "hello"]
+        );
+    });
+}
+
+#[test]
+fn only_a_committed_selection_can_change_the_live_definition() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        assert!(f.install(EVENING, PASSING).await.live);
+        let inbox = home.path().join(format!("state/{}.json", f.id));
+        let saved = inbox.with_extension("backup");
+        tokio::fs::rename(&inbox, &saved).await.unwrap();
+        tokio::fs::create_dir(&inbox).await.unwrap();
+        for tests in [PASSING, FAILING] {
+            assert!(
+                f.registry
+                    .install(f.id, source(HOURLY, tests))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(f.triggers(), ["evening", "hello"]);
+            assert!(f.pending().await.is_empty());
+        }
+        tokio::fs::remove_dir(&inbox).await.unwrap();
+        tokio::fs::rename(&saved, &inbox).await.unwrap();
+        assert!(!f.install(HOURLY, FAILING).await.live);
+        assert_eq!(f.pending().await.len(), 1);
+    });
+}
+
+#[test]
+fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
+    heiko_testing::block_on_io(async {
+        use heiko_luau_plugins::{
+            registry::{Registry as Plugins, Setup},
+            runtime::{Files, Manifest, load},
+        };
+        use heiko_ui_plugin::{Services, services::names};
+        use serde_json::json;
+
+        let home = tempfile::tempdir().unwrap();
+        let roster =
+            Roster::open(home.path().join("roster.json")).await.unwrap();
+        let register = || {
+            roster.create(
+                "greet".to_owned().try_into().unwrap(),
+                "Welcome new users".to_owned().try_into().unwrap(),
+                [].into(),
+                Settings::default(),
+            )
+        };
+        let profile = register().await.unwrap();
+        let id = profile.id.scope();
+        let package=Files{
         manifest:Manifest::parse(&Manifest::text("notes","Personal notes")).unwrap(),
         source:r#"
             local heiko = require("heiko")
@@ -281,45 +288,49 @@ async fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
         "#.into(),
         ..Files::named("notes")
     };
-    let loaded = load("notes", package).await.unwrap();
-    let registry = Plugins::at(
-        home.path().join("plugins"),
-        home.path().join("disabled.json"),
-        || {},
-        Setup {
-            built_in: vec![loaded],
-            ..Default::default()
-        },
-    );
-    registry.load_built_in().await;
-    registry.bind_services(&Services::default().offer(
-        names::AGENT_DIRECTORY,
-        Arc::new(roster.clone()) as Arc<dyn Directory>,
-    ));
-    registry
-        .page_action(
-            "notes",
-            heiko_luau_plugins::Scope::Owner(id),
-            "save",
-            json!({"memo":"private"}),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let before = registry.project_data(id).await;
-    assert_eq!(before.0["notes"], json!({"label":"greet","memo":"private"}));
-    roster
-        .rename(profile.id, "welcome".to_owned().try_into().unwrap())
-        .await
-        .unwrap();
-    let replacement = register().await.unwrap();
-    let renamed = registry.project_data(id).await;
-    assert_eq!(
-        renamed.0["notes"],
-        json!({"label":"welcome","memo":"private"})
-    );
-    let fresh = registry.project_data(replacement.id.scope()).await;
-    assert_eq!(fresh.0["notes"]["label"], "greet");
-    assert!(fresh.0["notes"]["memo"].is_null());
+        let loaded = load("notes", package).await.unwrap();
+        let registry = Plugins::at(
+            home.path().join("plugins"),
+            home.path().join("disabled.json"),
+            || {},
+            Setup {
+                built_in: vec![loaded],
+                ..Default::default()
+            },
+        );
+        registry.load_built_in().await;
+        registry.bind_services(&Services::default().offer(
+            names::AGENT_DIRECTORY,
+            Arc::new(roster.clone()) as Arc<dyn Directory>,
+        ));
+        registry
+            .page_action(
+                "notes",
+                heiko_luau_plugins::Scope::Owner(id),
+                "save",
+                json!({"memo":"private"}),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let before = registry.project_data(id).await;
+        assert_eq!(
+            before.0["notes"],
+            json!({"label":"greet","memo":"private"})
+        );
+        roster
+            .rename(profile.id, "welcome".to_owned().try_into().unwrap())
+            .await
+            .unwrap();
+        let replacement = register().await.unwrap();
+        let renamed = registry.project_data(id).await;
+        assert_eq!(
+            renamed.0["notes"],
+            json!({"label":"welcome","memo":"private"})
+        );
+        let fresh = registry.project_data(replacement.id.scope()).await;
+        assert_eq!(fresh.0["notes"]["label"], "greet");
+        assert!(fresh.0["notes"]["memo"].is_null());
+    });
 }

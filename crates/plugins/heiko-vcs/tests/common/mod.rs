@@ -46,8 +46,6 @@ use heiko_vcs::{
 };
 use serde_json::{Value, json};
 
-/// A run's workspace as the kernel holds it.
-
 /// Initializes a git repository at `dir` with one commit `message` holding
 /// `files`.
 pub fn init_git_repo(dir: &Path, files: &[(&str, &str)], message: &str) {

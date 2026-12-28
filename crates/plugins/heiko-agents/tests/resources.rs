@@ -227,7 +227,7 @@ impl Fixture {
 
     /// The agents on `home`, as heiko starts them.
     async fn agents(home: &Path, host: &Arc<Host>) -> Agents {
-        let agents = Agents::at(
+        Agents::at(
             home.to_owned(),
             home.join("state"),
             host.clone(),
@@ -235,11 +235,7 @@ impl Fixture {
         )
         .await
         .unwrap()
-        .with_watch_waits(
-            Duration::from_millis(20),
-            Duration::from_millis(100),
-        );
-        agents
+        .with_watch_waits(Duration::from_millis(20), Duration::from_millis(100))
     }
 
     /// heiko closes, and starts again on what it kept.

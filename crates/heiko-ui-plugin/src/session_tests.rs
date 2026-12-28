@@ -41,7 +41,8 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
         plan: plan("wake"),
     };
     let inbox = start(owner, None);
-    let record = replay(inbox.clone(), &[delivered.clone()]).unwrap();
+    let record =
+        replay(inbox.clone(), std::slice::from_ref(&delivered)).unwrap();
     assert_eq!(record.plan, Some(plan("wake")));
     assert!(record.received(agent, request).unwrap());
     assert!(

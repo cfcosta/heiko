@@ -1717,11 +1717,13 @@ mod inbox_scope_tests {
     }
 
     fn catalog_two_projects() -> Catalog {
-        let mut catalog = Catalog::default();
-        catalog.owners = Some(OwnerCatalog::new([
-            (OwnerId::Personal, "Heiko"),
-            (docbert(), "Docbert"),
-        ]));
+        let mut catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Heiko"),
+                (docbert(), "Docbert"),
+            ])),
+            ..Catalog::default()
+        };
         catalog.repos.push(Repo {
             id: RepoId("repo-heiko".into()),
             name: "heiko".into(),
