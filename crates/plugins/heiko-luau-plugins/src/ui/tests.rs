@@ -19,7 +19,6 @@ use heiko_ui_plugin::{
         IssueView,
         MoveAnswer,
         ProposedMove,
-        SetupRepo,
     },
 };
 use serde_json::json;
@@ -1141,8 +1140,8 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
 /// A plugin's pages of the app (ADR 0050, gap L): its sidebar entry
 /// opens the one `nav.page` names; its entry in a project's menu
 /// opens its page of that project, and what `app` keeps as `menu`
-/// follows it, as a tree of the app's; its setup step is drawn again
-/// of the repositories picked; a map's nodes open its pages.
+/// follows it. A setup contribution renders its own configuration
+/// and each graph node opens its linked page.
 #[test]
 fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let app = crate::AppView {
@@ -1189,24 +1188,9 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
     assert_eq!(nav[0].to, app_page_link("heiko-memory", "notes"));
 
-    let step = setup_step(&overview, 0, &[]).unwrap();
+    let step = setup_step(&overview, 0).unwrap();
     assert_eq!(step.body, Node::text("none picked"));
-    assert!(setup_step(&overview, 1, &[]).is_none());
-    let picked = [SetupRepo {
-        name: "acme/shop".into(),
-        id: None,
-        remote: Some("https://github.com/acme/shop".into()),
-        folder: None,
-        clone: heiko_ui_plugin::points::SetupClone::Picked,
-    }];
-    match setup_step(&overview, 0, &picked).unwrap().body {
-        Node::Fetched { fetch, .. } => {
-            assert_eq!(fetch["act"], "setup");
-            assert_eq!(fetch["picked"][0]["name"], "acme/shop");
-        }
-        other => panic!("not drawn again: {other:?}"),
-    }
-
+    assert!(setup_step(&overview, 1).is_none());
     let graph = json!({ "piece": "graph", "height": 10.0, "edges": [], "nodes": [
         { "id": "a", "x": 0.5, "y": 0.5, "to": { "plugin": null, "page": "notes", "params": { "note": "b" } } },
     ] });

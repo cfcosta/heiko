@@ -150,17 +150,6 @@ impl<'a> EventCtx<'a> {
         });
     }
 
-    fn spawn_alert_job<T, F>(
-        &self,
-        alert_title: &'static str,
-        job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-    ) where
-        T: Send + 'static,
-        F: Future<Output = anyhow::Result<T>> + Send + 'static,
-    {
-        spawn_host_alert_job(self.host, self.out, alert_title, job);
-    }
-
     /// Runs `job`, confirming any attached phone [`Commit`] on `Ok(())` and
     /// alerting `alert_title` on error.
     fn confirm_job<F>(
@@ -350,15 +339,6 @@ pub(super) fn handle_workspace_event(
                     }
                 }
             });
-        }
-        WorkspaceEvent::SetupFinished { repos } => {
-            ctx.spawn_alert_job(
-                "Could not finish setting up",
-                async move |host| {
-                    host.setup_finished(&repos).await;
-                    anyhow::Ok(())
-                },
-            );
         }
         WorkspaceEvent::CreateProject { name, request } => {
             let Some(operation) = ctx.parse_v4_request(request.as_deref())

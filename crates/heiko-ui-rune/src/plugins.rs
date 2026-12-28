@@ -234,9 +234,7 @@ pub fn contributions_by<Cx: PointCx, Out: 'static>(
 pub fn plugin_setup_steps(
     state: &RuneShellState,
 ) -> Vec<(SetupStep, SetupView)> {
-    let picked = state.with_workspace(|ws| ws.setup.picked());
-    let at = AtSetup { repos: picked };
-    contributions_by(state, points::SETUP, &at)
+    contributions_by(state, points::SETUP, &AtSetup)
         .into_iter()
         .map(|(plugin, view)| {
             let step = SetupStep::Plugin {

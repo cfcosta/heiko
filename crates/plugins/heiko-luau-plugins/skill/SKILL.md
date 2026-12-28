@@ -1061,12 +1061,11 @@ in each project's menu, after its `project_menu` entry.
 carries out `actions[action]`. A test draws a page of the app with
 `run:app_page_of(name, params)`.
 
-`setup(app, model, env)` gives one of heiko's own plugins' step of first-run setup,
-`{ step, at, title, heading, detail, body }` (`at` is `"model"`,
-`"before_repositories"` or `"after_repositories"`), drawn again of the
-repositories picked so far, `env.run.picked` (`{ name, id, folder,
-remote }` each); `run:setup(app, picked)` in a test. `models(app)` its
-section of the Models screen. Their buttons may name `heiko.copy` (`text`,
+Built-in plugins can contribute `setup(app, model, env)` for first-run
+setup. Return `{ step, at, title, heading, detail, body }` with `at` set to
+`"model"`, `"before_repositories"` or `"after_repositories"`.
+The plugin renders its own configuration. Repository choices stay in the
+picker. Use `models(app)` for the Models screen. Their buttons may name `heiko.copy` (`text`,
 and a `url` to open after), `heiko.open_url` (an `https` one) and
 `heiko.setup_done`. Outside a project, `cmd.store` in `app`, a page of
 the app, its actions and a job is the plugin's store of the app. A test

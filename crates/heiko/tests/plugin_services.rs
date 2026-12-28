@@ -12,7 +12,7 @@
 
 use std::{
     path::Path,
-    sync::{Mutex, Once},
+    sync::Once,
     time::{Duration, Instant},
 };
 
@@ -29,16 +29,12 @@ use heiko_ui_plugin::{
     PluginInfo,
     ScopedHostCx,
     UiPlugin,
-    points::{SetupClone, SetupRepo},
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::common::host::{host_config, own_dir, runtime};
 
 const NAME: &str = "resumer";
-
-/// What the resumer heard as each first-run setup ended.
-static FINISHED: Mutex<Vec<Vec<SetupRepo>>> = Mutex::new(Vec::new());
 
 /// A plugin that counts the repositories in a job, from a checkpoint it
 /// keeps, started again as the host starts.
@@ -71,15 +67,6 @@ impl HostHalf for ResumerHost {
 
     async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo::default()
-    }
-
-    async fn setup_finished(
-        &self,
-        _: &(),
-        repos: &[SetupRepo],
-        _: &ScopedHostCx,
-    ) {
-        FINISHED.lock().unwrap().push(repos.to_vec());
     }
 
     /// Says whether it is given the person's model, which it does not
@@ -320,27 +307,4 @@ fn the_store_is_opened_by_what_fills_its_slot() {
         .unwrap();
     assert!(path.exists(), "the store is kept where the host asked");
     assert!(runtime.block_on(store.recent_runs(1)).unwrap().is_empty());
-}
-
-/// The end of first-run setup reaches every plugin's host half, with the
-/// repositories the person picked.
-#[test]
-fn a_host_half_hears_setup_end_with_the_picked_repositories() {
-    let runtime = runtime();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let (host, _events) = host_in(
-        &own_dir(),
-        runtime,
-        store,
-        Agent::new(ScriptedModel::new()).name("coder"),
-    );
-    let picked = vec![SetupRepo {
-        name: "octocat/hello".into(),
-        id: None,
-        remote: Some("https://github.com/octocat/hello.git".into()),
-        folder: None,
-        clone: SetupClone::Cloning(0.5),
-    }];
-    host.block_on(host.setup_finished(&picked));
-    assert_eq!(*FINISHED.lock().unwrap(), [picked]);
 }

@@ -1374,55 +1374,6 @@ impl Registry {
         }
     }
 
-    /// `plugin`'s step of first-run setup with the repositories `picked`
-    /// so far, as `ctx.run.picked`: its body, as a fetched tree (ADR 0050,
-    /// gap L).
-    pub async fn setup(
-        &self,
-        plugin: &str,
-        picked: &[serde_json::Value],
-    ) -> serde_json::Value {
-        let failed = |why: String| {
-            let tree = heiko_ui_plugin::tree::Node::toned(
-                format!("Its step failed: {why}"),
-                heiko_ui_plugin::tree::Tone::Bad,
-                false,
-            );
-            serde_json::json!({ "tree": tree.value() })
-        };
-        let Some(active) = self.plugin(plugin).await else {
-            return failed(format!("{plugin} is not active"));
-        };
-        let declaration = &active.loaded.declaration;
-        if !declaration.hooks.setup {
-            return failed(format!("{plugin} has no setup"));
-        }
-        let app = match self.app_views().await.get(plugin) {
-            Some(drawn) => drawn.view.value.clone(),
-            None => serde_json::Value::Null,
-        };
-        let mut context = self.app_context(&active).await;
-        context.run["picked"] = serde_json::json!(picked);
-        let reach = self.reach(&active, None, None, None);
-        let outcome = active
-            .loaded
-            .call(
-                &crate::runtime::Hook::AppSetup,
-                app,
-                &context,
-                reach,
-                CancellationToken::new(),
-            )
-            .await;
-        match outcome.error {
-            Some(error) => failed(error),
-            None => {
-                let tree = crate::ui::embed_app(&outcome.value["body"], plugin);
-                serde_json::json!({ "tree": tree.value() })
-            }
-        }
-    }
-
     /// Carries out `plugin`'s `actions[action]` with `args` from one of
     /// its pages of the project with the id `project`: on its store
     /// there, with no run's state (ADR 0067).

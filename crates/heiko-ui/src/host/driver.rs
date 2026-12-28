@@ -141,18 +141,6 @@ fn spawn_host_job<T, F>(
     });
 }
 
-fn spawn_host_alert_job<T, F>(
-    host: &Arc<Host>,
-    out: &OutTx,
-    alert_title: &'static str,
-    job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-) where
-    T: Send + 'static,
-    F: Future<Output = anyhow::Result<T>> + Send + 'static,
-{
-    spawn_host_job(host, out, job, |_, _| {}, alert_handler(alert_title));
-}
-
 /// What a launch that could not start tells interfaces (issue #101):
 /// the alert, and the launch's own failure, which frees its request to
 /// be sent again.

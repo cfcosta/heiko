@@ -172,13 +172,6 @@ pub trait ErasedPlugin: Send + Sync {
         host: &'a HostState,
         cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
-    /// First-run setup ended, with these repositories picked.
-    fn setup_finished<'a>(
-        &'a self,
-        host: &'a HostState,
-        repos: &'a [crate::points::SetupRepo],
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, ()>;
     /// Fills the slots it fills, from its host state.
     fn fill(&self, host: &HostState, fills: &mut crate::slots::Fills);
     /// Fills the slots needed before any host state is made.
@@ -553,20 +546,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
             self.half.resume(self.host_of(host), &cx).await
-        })
-    }
-
-    fn setup_finished<'a>(
-        &'a self,
-        host: &'a HostState,
-        repos: &'a [crate::points::SetupRepo],
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, ()> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            self.half
-                .setup_finished(self.host_of(host), repos, &cx)
-                .await
         })
     }
 

@@ -296,7 +296,6 @@ struct OnboardingModel {
     ws: HeadlessWorkspace,
     plugin_steps: Vec<PluginSetupStep>,
     provider_signed_in: bool,
-    setup_finished_emitted: usize,
 }
 
 impl OnboardingModel {
@@ -331,15 +330,7 @@ impl OnboardingModel {
             ws,
             plugin_steps,
             provider_signed_in: false,
-            setup_finished_emitted: 0,
         }
-    }
-
-    fn record_events(&mut self, events: &[WorkspaceEvent]) {
-        self.setup_finished_emitted += events
-            .iter()
-            .filter(|ev| matches!(ev, WorkspaceEvent::SetupFinished { .. }))
-            .count();
     }
 }
 
@@ -347,7 +338,7 @@ impl OnboardingModel {
 impl OnboardingModel {
     #[rule(weight = 3)]
     fn start_or_advance(&mut self, tc: TestCase) {
-        let events = match *self.ws.route() {
+        match *self.ws.route() {
             Route::Setup(SetupStep::Welcome) => {
                 self.ws.start_setup_steps(&self.plugin_steps)
             }
@@ -376,14 +367,12 @@ impl OnboardingModel {
             Route::Setup(SetupStep::Ready) => self.ws.finish_setup(),
             _ => Vec::new(),
         };
-        self.record_events(&events);
     }
 
     #[rule(weight = 2)]
     fn forge_signs_in(&mut self, _tc: TestCase) {
         self.ws.synced.catalog.pull_requests = true;
-        let events = self.ws.forge_signed_in(&self.plugin_steps);
-        self.record_events(&events);
+        self.ws.forge_signed_in(&self.plugin_steps);
     }
 
     #[rule(weight = 2)]
@@ -397,8 +386,7 @@ impl OnboardingModel {
         let target = self.plugin_steps[idx].clone();
         let stack_before = self.ws.back_stack().cloned().collect::<Vec<_>>();
         let route_before = self.ws.route().clone();
-        let events = self.ws.select_setup_step(target.step, &self.plugin_steps);
-        self.record_events(&events);
+        self.ws.select_setup_step(target.step, &self.plugin_steps);
         // Switching tabs never pushes onto the back stack, and disabled steps
         // are never entered.
         assert_eq!(
@@ -436,7 +424,7 @@ impl OnboardingModel {
 
     #[rule(weight = 2)]
     fn go_back_or_open_repo_picker_from_app(&mut self, tc: TestCase) {
-        let events = if matches!(self.ws.route(), Route::Setup(_)) {
+        if matches!(self.ws.route(), Route::Setup(_)) {
             if tc.draw(gs::booleans()) {
                 self.ws.go_back()
             } else {
@@ -446,21 +434,10 @@ impl OnboardingModel {
             self.ws
                 .pick_repos_into(AddTo::New(String::new()), &self.plugin_steps)
         };
-        self.record_events(&events);
     }
 
     #[invariant(always_run)]
-    fn onboarding_never_enters_disabled_step_or_repeats_setup_finished(
-        &self,
-        _tc: TestCase,
-    ) {
-        assert!(
-            self.setup_finished_emitted <= 1,
-            "SetupFinished emitted {} times",
-            self.setup_finished_emitted
-        );
-        assert_eq!(self.ws.setup_finished(), self.setup_finished_emitted == 1);
-
+    fn onboarding_never_enters_disabled_steps(&self, _tc: TestCase) {
         if let Route::Setup(step) = *self.ws.route() {
             let disabled = self
                 .plugin_steps
@@ -474,9 +451,7 @@ impl OnboardingModel {
 }
 
 #[hegel::test(test_cases = 200)]
-fn onboarding_flow_respects_gates_disabled_steps_and_emits_finished_once(
-    tc: TestCase,
-) {
+fn onboarding_flow_respects_gates_and_disabled_steps(tc: TestCase) {
     let plugin_steps = draw_plugin_steps(&tc);
     let has_repos = tc.draw(gs::booleans());
     hegel::stateful::machine(OnboardingModel::new(plugin_steps, has_repos))

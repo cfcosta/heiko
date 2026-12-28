@@ -1228,8 +1228,8 @@ function test.run(spec)
 		local forge = need(plugin.forge, "forge")
 		return call(need(forge[name], "forge." .. name), input or {})
 	end
-	function run:setup(app, picked)
-		return call_in({ run = { kind = "app", picked = picked } }, need(plugin.setup, "setup"), app)
+	function run:setup(app)
+		return call_in({ run = { kind = "app" } }, need(plugin.setup, "setup"), app)
 	end
 	function run:app_page_of(name, params)
 		return call_in({ run = { kind = "app" } }, need((plugin.pages or {})[name], "page " .. name), table.clone(params or {}))

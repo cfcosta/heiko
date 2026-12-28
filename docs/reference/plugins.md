@@ -956,45 +956,19 @@ heiko-luau-plugins the plugins repository.
   something, and not otherwise. An ACTIVITY contribution draws from its
   plugin's catalog data, for news that is not a job. The phone has no
   status bar and shows neither, as it shows no import news today.
-- **First-run setup**
-  ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
-  `points::SETUP` (`Point<AtSetup, SetupView>`) adds a step around the
-  Repositories step. `AtSetup::repos` are the repositories picked so
-  far (`SetupRepo`: the name picked, `owner/name`; heiko's `id` once its
-  clone is listed; the `remote` the forge gave; the `folder`, `None` for
-  a clone; and the clone's state, `SetupClone`). A contribution gives a
-  `SetupView`: its `step` (the plugin's name for it, `&'static str`), its
-  place `at` (`SetupAt::BeforeRepositories`, as a sign-in the repository
-  list comes from, or `SetupAt::AfterRepositories`, the default), the
-  step bar's `title`, the screen's `heading` and `detail`, and its
-  `body`. A model's step also names its `tab`, what setup's provider
-  tabs call it when several plugins offer one (`ChatGPT`); none takes its
-  title. A Luau package gives it as the setup table's `tab`. A contribution that gives none, from its catalog data, is no
-  step: it is not drawn or counted. The step is
-  `SetupStep::Plugin { plugin, step }`, a route like heiko's own, so back
-  and forward work. The step bar's stages are computed (`Stage::all`):
-  Model, the steps placed before the repositories, Repositories, the
-  steps placed after them, each in the order contributions come (their
-  `order`, then the registry's), then Ready; the counter reads "n /
-  total", "/ 3" with none. Leaving the model step (`continue_from_model`)
-  and picking repositories (`clone_selected`) go through the steps; the
-  Repositories step is skipped while there is nothing to pick (no
-  repositories listed and the forge not signed in,
-  `Catalog::pull_requests`). Adding repositories from the app
-  (`pick_repos`) opens the first step before the repositories while the
-  forge is not signed in, then the Repositories step. The repository
-  list comes from the forge: the host lists `Forge::repos` whenever the
-  catalog says the forge is newly signed in, as `SetupUpdate::Repos`,
-  and empties it on sign-out. A step ends with `Handle::setup_done`
-  (`Request::SetupDone`), or when the person clicks the "Skip for now"
-  heiko draws under it; either goes to the next step, or past the last to
-  Ready (with clones) or a new run (without). As setup passes its last
-  step, the workspace says `WorkspaceEvent::SetupFinished { repos }`
-  once per window, and the host calls
-  `HostHalf::setup_finished(host, repos, cx)` on every plugin in the registry's order: the plugin starts
-  what its step chose, such as a job, which reads the repositories as
-  their clones land (`JobCx::repos`). Setup stays on the desktop: a phone
-  drops `HostUpdate::Setup`, and draws no step.
+- **First-run setup** uses `points::SETUP` to collect `SetupView`
+  contributions. A model provider sets `at` to `SetupAt::Model` and
+  can name its tab with `tab`. Forge sign-in uses
+  `SetupAt::BeforeRepositories`. Other steps follow the repository
+  picker by default. Within a stage, contribution order and registry
+  order determine where each step appears.
+  Each contribution supplies a stable `step`, a `title` for the step bar,
+  a `heading`, `detail` and the control tree in `body`. The screen follows
+  `SetupStep::Plugin { plugin, step }`. A plugin signals completion through
+  `Handle::setup_done`. Skipping an optional step also advances the screen.
+  Setup shows clone progress when work remains. A user can enter the app
+  without selecting a repository. The picker keeps its selection local.
+  Plugins receive their own settings and explicitly granted capabilities.
 - **Signing in to the forge.** heiko-github's step comes before the
   repositories: the device code to enter on GitHub (with "Copy code and
   open GitHub" and "I have approved it"), or a fine-grained personal

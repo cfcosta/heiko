@@ -1291,10 +1291,6 @@ pub enum Act {
         #[serde(default)]
         drafts: BTreeMap<String, String>,
     },
-    /// Draws `plugin`'s step of first-run setup with the repositories
-    /// `picked` so far, `{ name, folder, remote }` each (ADR 0050, gap
-    /// L); the answer is a fetched tree, the step's body.
-    Setup { plugin: String, picked: Vec<Value> },
     /// Carries out `plugin`'s `actions[action]` with `args` from one of
     /// its pages of the project with the id `project`: no run's state,
     /// its store there.

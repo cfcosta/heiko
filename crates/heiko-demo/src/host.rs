@@ -603,9 +603,6 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             let page = crate::luau_fixture(&luau, "page");
             ui::embed_project(&page["page"], &luau, repo)
         }
-        Act::Setup { plugin: luau, .. } if luau == names::MEMORY => {
-            ui::embed_app(&memory()["setup"]["body"], &luau)
-        }
         Act::SettingsView {
             plugin: luau,
             settings,

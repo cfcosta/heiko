@@ -652,9 +652,6 @@ impl HostHalf for LuauPluginsHost {
                     host.page(&plugin, &page, &params, decide, &drafts).await,
                 ));
             }
-            Act::Setup { plugin, picked } => {
-                return Ok(Some(host.setup(&plugin, &picked).await));
-            }
             Act::AppAction {
                 plugin,
                 action,

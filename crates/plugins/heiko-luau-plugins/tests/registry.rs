@@ -1247,10 +1247,6 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
     end,
   },
   app = function(_, model, env) return { n = 1 } end,
-  setup = function(app, model, env)
-    return { step = "s", title = "S", heading = "h", detail = "d",
-      body = ui.text(#(env.run.picked or {}) .. " picked") }
-  end,
   actions = { tick = function(args, model, env) end },
 }
 "#;
@@ -1306,10 +1302,6 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     assert!(tree.contains("luau-project/greet/tick"), "{tree}");
     // Its links open its pages of that project.
     assert!(tree.contains(r#""project":"p-1""#), "{tree}");
-
-    let picked = [serde_json::json!({ "name": "acme/shop" })];
-    let step = block_on_io(registry.setup("greet", &picked));
-    assert!(step["tree"].to_string().contains("1 picked"), "{step}");
 }
 
 /// A disconnected client cannot lose state. Race two actions on the same

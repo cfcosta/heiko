@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_plugin::points::{SetupAt, SetupClone, SetupRepo};
+use heiko_ui_plugin::points::SetupAt;
 use serde::{Deserialize, Serialize};
 
 /// The screens of onboarding, in order.
@@ -453,53 +453,6 @@ impl Setup {
         self.repos.iter().filter(|repo| repo.selected)
     }
 
-    /// The repositories picked so far, as plugins' setup steps see them:
-    /// those picked, then any other being cloned, each with its clone's
-    /// state.
-    pub fn picked(&self) -> Vec<SetupRepo> {
-        let clone_of =
-            |name: &str| self.clones.iter().find(|clone| clone.name == name);
-        let state = |clone: Option<&RepoClone>| match clone.map(|c| &c.state) {
-            None => SetupClone::Picked,
-            Some(CloneState::Cloning { share, .. }) => {
-                SetupClone::Cloning(*share)
-            }
-            Some(CloneState::Ready) => SetupClone::Ready,
-            Some(CloneState::Failed(why)) => SetupClone::Failed(why.clone()),
-        };
-        let picked =
-            self.selected().filter(|repo| repo.available).map(|repo| {
-                let clone = clone_of(&repo.name);
-                SetupRepo {
-                    name: repo.name.clone(),
-                    id: clone.and_then(|clone| clone.id.clone()),
-                    remote: repo.remote.clone(),
-                    folder: None,
-                    clone: state(clone),
-                }
-            });
-        let others = self
-            .clones
-            .iter()
-            .filter(|clone| {
-                !self
-                    .selected()
-                    .any(|repo| repo.available && repo.name == clone.name)
-            })
-            .map(|clone| SetupRepo {
-                name: clone.name.clone(),
-                id: clone.id.clone(),
-                remote: self
-                    .repos
-                    .iter()
-                    .find(|repo| repo.name == clone.name)
-                    .and_then(|repo| repo.remote.clone()),
-                folder: None,
-                clone: state(Some(clone)),
-            });
-        picked.chain(others).collect()
-    }
-
     pub fn toggle(&mut self, name: &str) {
         if let Some(repo) = self.repos.iter().find(|repo| repo.name == name) {
             let remote = repo.identity().1.map(str::to_owned);
@@ -762,48 +715,6 @@ mod tests {
         assert_eq!(SetupStep::Ready.stage(&stages), Some(3));
     }
 
-    /// What plugins' steps see: the picked repositories with their
-    /// remotes, and each clone's state and id once it has one.
-    #[test]
-    fn picked_repositories_carry_their_clone() {
-        let mut setup = Setup {
-            repos: vec![
-                RepoChoice {
-                    remote: Some("https://github.com/a/heiko.git".into()),
-                    ..repo("a/heiko", "")
-                },
-                repo("a/docs", ""),
-            ],
-            ..Setup::default()
-        };
-        setup.toggle("a/heiko");
-        setup.toggle("a/docs");
-        setup.update(SetupUpdate::Clone(RepoClone {
-            name: "a/heiko".into(),
-            state: CloneState::Ready,
-            id: Some(heiko_ui_plugin::RepoId("id-heiko".into())),
-        }));
-        assert_eq!(
-            setup.picked(),
-            [
-                SetupRepo {
-                    name: "a/heiko".into(),
-                    id: Some(heiko_ui_plugin::RepoId("id-heiko".into())),
-                    remote: Some("https://github.com/a/heiko.git".into()),
-                    folder: None,
-                    clone: SetupClone::Ready,
-                },
-                SetupRepo {
-                    name: "a/docs".into(),
-                    id: None,
-                    remote: None,
-                    folder: None,
-                    clone: SetupClone::Picked,
-                },
-            ]
-        );
-    }
-
     struct SetupModel {
         setup: Setup,
         repos_state: ReposState,
@@ -829,39 +740,14 @@ mod tests {
             assert_eq!(clone_names.len(), self.setup.clones.len());
             assert_eq!(self.setup.clones.len(), self.clones.len());
 
-            // picked() contains every selected repo and every cloned repo,
-            // with no duplicates and matching clone state.
-            let picked = self.setup.picked();
-            let picked_names: std::collections::HashSet<&str> =
-                picked.iter().map(|r| r.name.as_str()).collect();
-            assert_eq!(picked_names.len(), picked.len());
             let selected = self
                 .setup
                 .selected()
                 .map(|repo| repo.name.clone())
                 .collect::<std::collections::HashSet<_>>();
             assert_eq!(selected, self.selected);
-            for repo in self.setup.selected().filter(|repo| repo.available) {
-                assert!(picked_names.contains(repo.name.as_str()));
-            }
-            for (name, expected_state) in &self.clones {
-                let entry = picked
-                    .iter()
-                    .find(|r| &r.name == name)
-                    .expect("cloned repo must appear in picked()");
-                match (expected_state, &entry.clone) {
-                    (
-                        CloneState::Cloning { share, .. },
-                        SetupClone::Cloning(s),
-                    ) => {
-                        assert_eq!(share, s);
-                    }
-                    (CloneState::Ready, SetupClone::Ready) => {}
-                    (CloneState::Failed(a), SetupClone::Failed(b)) => {
-                        assert_eq!(a, b);
-                    }
-                    other => panic!("clone state mismatch: {other:?}"),
-                }
+            for clone in &self.setup.clones {
+                assert_eq!(self.clones.get(&clone.name), Some(&clone.state));
             }
         }
     }

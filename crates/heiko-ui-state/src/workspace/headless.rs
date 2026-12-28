@@ -276,9 +276,6 @@ pub struct HeadlessWorkspace {
     back_stack: Vec<NavigationEntry>,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
-    /// Whether the host heard that first-run setup ended
-    /// ([`WorkspaceEvent::SetupFinished`]), which it hears once.
-    setup_finished: bool,
     /// Why an onboarding step was opened from the app, if it was.
     pub setup_goal: Option<SetupGoal>,
     /// The project the repositories being added go into.
@@ -329,7 +326,6 @@ impl HeadlessWorkspace {
             route: Route::inbox(),
             back_stack: Vec::new(),
             setup: Setup::default(),
-            setup_finished: false,
             setup_goal: None,
             adding_to: AddTo::New(String::new()),
             project_add_clones: Vec::new(),
@@ -362,10 +358,6 @@ impl HeadlessWorkspace {
 
     pub fn can_go_back(&self) -> bool {
         !self.back_stack.is_empty()
-    }
-
-    pub fn setup_finished(&self) -> bool {
-        self.setup_finished
     }
 
     /// The replica id this device's Class A edits carry.
@@ -1426,23 +1418,12 @@ impl HeadlessWorkspace {
         }
     }
 
-    /// Past the last step: the host hears setup is done, once, and the
-    /// clones and the first run's prompt show, or with nothing cloned, a
-    /// new run.
     fn end_setup_steps(&mut self) -> Vec<WorkspaceEvent> {
-        let mut events = Vec::new();
-        if !self.setup_finished {
-            self.setup_finished = true;
-            events.push(WorkspaceEvent::SetupFinished {
-                repos: self.setup.picked(),
-            });
-        }
         if self.setup.clones.is_empty() {
-            events.extend(self.finish_setup());
+            self.finish_setup()
         } else {
-            events.extend(self.navigate(Route::Setup(SetupStep::Ready)));
+            self.navigate(Route::Setup(SetupStep::Ready))
         }
-        events
     }
 
     /// The plugin on screen reports its step done: on to the next stage,

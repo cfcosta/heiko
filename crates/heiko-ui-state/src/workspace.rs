@@ -425,12 +425,6 @@ define_workspace_events! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             2 [with = "crate::setup::cbor_opt_uuid"] => request: Option<uuid::Uuid>,
         },
-        /// The person reached the end of first-run setup, with these
-        /// repositories picked: plugins' host halves hear it
-        /// (`HostHalf::setup_finished`). Said once.
-        36 => SetupFinished {
-            0 => repos: Vec<heiko_ui_plugin::points::SetupRepo>,
-        },
         /// Write a pull request draft from the run.
         37 => PreparePullRequest {
             0 => run: RunId,

@@ -476,8 +476,8 @@ impl UiPlugin for LuauPluginsUi {
                 models_section(view.data)
             })
             // Each of heiko's own plugins' steps of first-run setup.
-            .contribute_many(points::SETUP, |at: &AtSetup, view| {
-                setup_steps(view.data, &at.repos)
+            .contribute_many(points::SETUP, |_: &AtSetup, view| {
+                setup_steps(view.data)
             })
             // Active plugins that ask for a sidebar entry.
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {

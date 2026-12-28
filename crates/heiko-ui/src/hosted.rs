@@ -102,18 +102,6 @@ pub async fn resume(hosted: &[Hosted], cx: &UnscopedHostCx) {
     }
 }
 
-/// Tells each plugin that first-run setup ended with `repos` picked, in
-/// the registry's order (`HostHalf::setup_finished`).
-pub async fn setup_finished(
-    hosted: &[Hosted],
-    repos: &[heiko_ui_plugin::points::SetupRepo],
-    cx: &UnscopedHostCx,
-) {
-    for hosted in hosted {
-        hosted.plugin.setup_finished(&hosted.state, repos, cx).await;
-    }
-}
-
 /// What the catalog lists of the plugins: each one's entry, by name its
 /// data, and by name its settings.
 pub type Catalogued = (

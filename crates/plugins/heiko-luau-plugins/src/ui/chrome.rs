@@ -13,37 +13,28 @@ use heiko_ui_plugin::{
         IssueBook,
         IssueView,
         SetupAt,
-        SetupRepo,
         SetupView,
     },
     tree::Node,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as, embed_project},
     pages::{app_page_link, entry_link, project_page_link},
 };
-use crate::{Act, EntryState, Overview, PluginOrigin};
+use crate::{EntryState, Overview, PluginOrigin};
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
 /// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
 /// `model`, `before_repositories` and `after_repositories`. A person's
 /// plugin draws none: setup runs before theirs load.
-///
-/// All built-in Luau plugins' setup steps, in active order. With repositories
-/// picked, each body is drawn again of them, as `ctx.run.picked` (ADR
-/// 0050, gap L).
-pub(super) fn setup_steps(
-    overview: &Overview,
-    picked: &[SetupRepo],
-) -> Vec<SetupView> {
+pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
     overview
         .plugins
         .iter()
         .filter_map(|entry| {
             let EntryState::Active {
-                app,
                 origin:
                     PluginOrigin::BuiltIn {
                         setup: Some(setup), ..
@@ -57,8 +48,6 @@ pub(super) fn setup_steps(
                 return None;
             }
             let plugin = entry.name.as_str();
-            let app_value =
-                app.as_ref().map(|app| &app.value).unwrap_or(&Value::Null);
             let text =
                 |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
             let at = match setup["at"].as_str() {
@@ -66,33 +55,7 @@ pub(super) fn setup_steps(
                 Some("before_repositories") => SetupAt::BeforeRepositories,
                 _ => SetupAt::AfterRepositories,
             };
-            let body = if picked.is_empty() || at != SetupAt::AfterRepositories
-            {
-                embed_as(&setup["body"], plugin, LUAU_APP)
-            } else {
-                let picked: Vec<Value> = picked
-                    .iter()
-                    .map(|repo| {
-                        json!({
-                            "name": repo.name,
-                            "id": repo.id.as_ref().map(|id| id.0.to_string()),
-                            "folder": repo
-                                .folder
-                                .as_ref()
-                                .map(|f| f.display().to_string()),
-                            "remote": repo.remote,
-                        })
-                    })
-                    .collect();
-                let key_digest = setup_key_hash(&picked, app_value);
-                Node::Fetched {
-                    key: format!("luau-setup/{plugin}/{key_digest:016x}"),
-                    fetch: json!(Act::Setup {
-                        plugin: plugin.to_owned(),
-                        picked,
-                    }),
-                }
-            };
+            let body = embed_as(&setup["body"], plugin, LUAU_APP);
             Some(SetupView {
                 step: crate::interned(&format!("{plugin}/{}", text("step"))),
                 at,
@@ -109,35 +72,9 @@ pub(super) fn setup_steps(
         .collect()
 }
 
-/// Deterministic 64-bit FNV-1a digest of `(picked, app)` for compact
-/// `Node::Fetched` cache keys (avoiding embedding raw JSON state in keys).
-fn setup_key_hash(picked: &[Value], app: &Value) -> u64 {
-    const OFFSET: u64 = 0xcbf29ce484222325;
-    const PRIME: u64 = 0x100000001b3;
-    let mut hash = OFFSET;
-    let mut feed = |bytes: &[u8]| {
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(PRIME);
-        }
-    };
-    if let Ok(bytes) = serde_json::to_vec(picked) {
-        feed(&bytes);
-    }
-    feed(&[0xff]);
-    if let Ok(bytes) = serde_json::to_vec(app) {
-        feed(&bytes);
-    }
-    hash
-}
-
 #[cfg(test)]
-pub(super) fn setup_step(
-    overview: &Overview,
-    nth: usize,
-    picked: &[SetupRepo],
-) -> Option<SetupView> {
-    setup_steps(overview, picked).into_iter().nth(nth)
+pub(super) fn setup_step(overview: &Overview, nth: usize) -> Option<SetupView> {
+    setup_steps(overview).into_iter().nth(nth)
 }
 
 /// The sections of the Models screen the Luau plugins draw of what their

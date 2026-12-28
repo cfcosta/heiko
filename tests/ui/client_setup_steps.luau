@@ -29,7 +29,7 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 		click(app, "Get started")
 		if app:root().platform == "phone" then
 			app:assert_route("NewRun")
-			t.equal(app:take_events(), {{ SetupFinished = { repos = {} } }})
+			t.equal(#app:take_events(), 0)
 			quiet(app)
 		else
 			provider(app, "heiko-chatgpt", "sign-in")
@@ -90,7 +90,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		quiet(app)
 		click(app, "Continue")
 		assert(not app:route():find("removed-provider", 1, true))
-		for _, event in app:take_events() do assert(event.SetupFinished) end
+		t.equal(#app:take_events(), 0)
 		quiet(app)
 		if app:root().platform == "desktop" then
 			app:open("repos")

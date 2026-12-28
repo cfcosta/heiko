@@ -94,5 +94,5 @@ t.screen("client_setup_repos can remove an unavailable choice and skip through t
 	t.equal(#app:take_events(), 0)
 	click(app, "Skip for now")
 	t.equal(app:route() ~= "Setup(Repos)", true)
-	for _, event in app:take_events() do assert(event.SetupFinished) end
+	t.equal(#app:take_events(), 0)
 end)

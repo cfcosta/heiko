@@ -5,7 +5,7 @@ use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    host::{ProjectId, RepoId},
+    host::ProjectId,
     manifest::{Point, PointCx},
     tree::Node,
     view::{NavEntry, PluginStatus, RunInfo, Waiting},
@@ -48,65 +48,11 @@ impl PointCx for AtProject {
     }
 }
 
-/// First-run setup, as far as the person has come: the repositories
-/// picked so far.
+/// Setup contributions can render their own configuration.
 #[derive(Debug, Clone, Default)]
-pub struct AtSetup {
-    pub repos: Vec<SetupRepo>,
-}
+pub struct AtSetup;
 
 impl PointCx for AtSetup {}
-
-/// A repository picked in first-run setup, as setup knows it so far.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct SetupRepo {
-    /// Its name where it was picked: `owner/name` on GitHub.
-    #[n(0)]
-    pub name: String,
-    /// heiko's id for it, once heiko lists it: its clone is made.
-    #[n(1)]
-    pub id: Option<RepoId>,
-    /// Where it comes from: GitHub's URL for a clone from there.
-    #[n(2)]
-    pub remote: Option<String>,
-    /// The person's folder for a repository worked on in place (ADR
-    /// 0043); `None` for a clone heiko keeps.
-    #[n(3)]
-    pub folder: Option<std::path::PathBuf>,
-    #[n(4)]
-    pub clone: SetupClone,
-}
-
-/// How a picked repository's clone stands.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum SetupClone {
-    /// Picked, not cloning yet.
-    #[n(0)]
-    Picked,
-    /// How far it is, from 0 to 1.
-    #[n(1)]
-    Cloning(#[n(0)] f32),
-    #[n(2)]
-    Ready,
-    #[n(3)]
-    Failed(#[n(0)] String),
-}
 
 /// Where a plugin's step sits in first-run setup ([`SETUP`]): first,
 /// or around the Repositories step.
