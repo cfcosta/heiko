@@ -83,14 +83,10 @@ pub struct IssuePrLink {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueDetailState {
-    pub revision: String,
     pub target: IssueTarget,
     pub found: bool,
     pub title: String,
     pub description: String,
-    pub editing: bool,
-    pub edit_title: String,
-    pub edit_description: String,
     pub column: String,
     pub priority: String,
     pub tags: Vec<String>,
@@ -141,4 +137,20 @@ pub struct IssueTriageState {
 pub struct IssueFeedback {
     pub tone: &'static str,
     pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IssueEditorState {
+    pub id: crate::operation::OperationId,
+    pub heading: &'static str,
+    pub status: Submit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Submit {
+    MissingTitle,
+    Ready,
+    Saving,
+    Failed { message: String },
 }

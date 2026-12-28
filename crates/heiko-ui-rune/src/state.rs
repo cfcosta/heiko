@@ -97,11 +97,8 @@ pub struct RuneShellState {
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     pub(crate) triage: HashMap<(&'static str, heiko_ui_client::bridge::command::IssueTarget),crate::shell::luau_root::ui_dispatch::issues::Triage>,
-    pub(crate) issue_edits: HashMap<
-        (&'static str, String, String),
-        crate::shell::luau_root::ui_dispatch::issues::PendingIssueEdit,
-    >,
-    /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
+    pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
+
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
     pub pending_clipboard: Vec<String>,
@@ -531,7 +528,7 @@ impl RuneShellState {
                 let err = error.as_deref();
                 self.finish_composer_save(plugin, request, err);
                 crate::plugins::finish_plugin_save(self, plugin, request, err);
-                crate::shell::luau_root::ui_dispatch::issues::finish_issue_edit(
+                crate::shell::luau_root::issue_editor::finish(
                     self, plugin, request, err,
                 );
                 crate::shell::finish_issue_triage(self, plugin, request, err);

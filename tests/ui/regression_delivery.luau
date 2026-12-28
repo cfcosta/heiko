@@ -9,26 +9,6 @@ local function search(app, query)
 	app:key("enter")
 end
 
-local function find_title_input(app, min_x)
-	local elements = app:elements()
-	local saw_label = false
-	for _, el in ipairs(elements) do
-		if (min_x == nil or el.x >= min_x) then
-			if el.text == "Title" then
-				saw_label = true
-			elseif saw_label and el.kind == "textbox" then
-				return el
-			end
-		end
-	end
-	for _, el in ipairs(elements) do
-		if el.id == "issue-edit-title" then
-			return el
-		end
-	end
-	error("missing title input")
-end
-
 local function find_active_stop(app, run_title, min_x)
 	local elements = app:elements()
 	local row_idx = nil

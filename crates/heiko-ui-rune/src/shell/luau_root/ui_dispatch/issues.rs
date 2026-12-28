@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::super::{
     canonical_digest as digest,
     display_capped as display,
+    issue_editor,
     plugin_helpers::plugin_input_text,
     tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
@@ -70,8 +71,19 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssuesBoardStartRun { target } => {
             apply_board_start_run(state, &target)
         }
-        IssuesDispatchEvent::IssuesBoardNewIssue => {
-            state.navigate_workspace(Route::NewRun);
+        IssuesDispatchEvent::IssuesBoardNewIssue { owner } => {
+            if active_board_owner(state) == Some(owner)
+                && let Some((plugin, book)) = tracker(state, owner)
+                && book.save.is_some()
+            {
+                issue_editor::open(state, plugin, String::new(), String::new());
+            }
+        }
+        IssuesDispatchEvent::IssueEditorSave { id } => {
+            issue_editor::submit(state, id)
+        }
+        IssuesDispatchEvent::IssueEditorCancel { id } => {
+            issue_editor::cancel(state, id)
         }
         IssuesDispatchEvent::IssueDetailBack => {
             state.update_workspace(|ws| ((), ws.return_to_issues()));
@@ -93,7 +105,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
                 resolve_live_issue(state, &target)
                 && book.edit.is_some()
             {
-                open_issue_edit(state, plugin, &head);
+                issue_editor::open(state, plugin, head.title, head.description);
             }
         }
         IssuesDispatchEvent::IssueTriageSetPriority { target, priority } => {
@@ -476,125 +488,5 @@ pub(crate) fn finish_issue_triage(
             Triage::Applied(std::mem::take(label))
         };
         return;
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct PendingIssueEdit {
-    request: Option<String>,
-    title: String,
-    description: String,
-    error: Option<String>,
-}
-
-fn editing_key(issue: &str) -> String {
-    format!("issue-edit.{issue}")
-}
-
-fn draft_key(issue: &str, field: &str) -> String {
-    format!("issue-edit.{issue}.{field}.draft")
-}
-
-fn draft_text(
-    s: &RuneShellState,
-    plugin: &str,
-    issue: &str,
-    field: &str,
-    fallback: &str,
-) -> String {
-    let key = draft_key(issue, field);
-    if let Some(edit) = s.plugin_inputs.get(&format!("{plugin}:{key}")) {
-        return edit.text.clone();
-    }
-    s.with_workspace(|ws| {
-        ws.synced
-            .ui_state
-            .get(plugin, &key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    })
-    .unwrap_or_else(|| fallback.to_owned())
-}
-
-/// Opens `issue`'s edit form, its fields seeded from the issue as it is.
-pub(crate) fn open_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    issue: &heiko_ui_plugin::points::IssueHead,
-) {
-    for (field, value) in
-        [("title", &issue.title), ("description", &issue.description)]
-    {
-        let key = draft_key(&issue.id, field);
-        let input = format!("{plugin}:{key}");
-        state
-            .plugin_inputs
-            .insert(input.clone(), rune::TextEdit::new(value.clone()));
-        state
-            .synced_plugin_inputs
-            .insert(input, (plugin.to_owned(), key.clone()));
-        state.sync_plugin_input_to_workspace(plugin, &key);
-    }
-    crate::plugins::apply_plugin_request(
-        state,
-        plugin,
-        heiko_ui_plugin::Request::Ui {
-            key: editing_key(&issue.id),
-            value: Some(serde_json::Value::Bool(true)),
-        },
-    );
-}
-
-/// Closes `issue`'s edit form and forgets its drafts.
-fn close_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    issue: &str,
-) {
-    for field in ["title", "description"] {
-        let key = draft_key(issue, field);
-        let input = format!("{plugin}:{key}");
-        state.plugin_inputs.remove(&input);
-        state.synced_plugin_inputs.remove(&input);
-        state.clear_plugin_input_draft_in_workspace(plugin, &key);
-    }
-    crate::plugins::apply_plugin_request(
-        state,
-        plugin,
-        heiko_ui_plugin::Request::Ui {
-            key: editing_key(issue),
-            value: None,
-        },
-    );
-}
-
-pub(crate) fn finish_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
-) {
-    let Some(key) = state.issue_edits.iter().find_map(|(key, edit)| {
-        (key.0 == plugin && edit.request.as_deref() == Some(request))
-            .then(|| key.clone())
-    }) else {
-        return;
-    };
-    if let Some(error) = error {
-        let edit = state
-            .issue_edits
-            .get_mut(&key)
-            .expect("matching issue edit");
-        edit.request = None;
-        edit.error = Some(error.to_owned());
-        return;
-    }
-    let edit = state.issue_edits.remove(&key).expect("matching issue edit");
-    let (plugin, _, issue) = key;
-    if draft_text(state, plugin, &issue, "title", "") == edit.title
-        && draft_text(state, plugin, &issue, "description", "")
-            == edit.description
-    {
-        close_issue_edit(state, plugin, &issue);
     }
 }

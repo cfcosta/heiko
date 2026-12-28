@@ -4,6 +4,7 @@ local heiko = require("@heiko")
 local issue_triage = require("./issue-triage")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local editor = require("./issue-editor")
 local chunk_rows = kit.chunk_rows
 
 local function render_dep(relation: string, dep: any, target: any, compact: boolean): heiko.Piece
@@ -40,24 +41,22 @@ local function render_dep(relation: string, dep: any, target: any, compact: bool
 end
 
 local function render(
-	legacy_detail: any,
+	detail: any,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local state: any = (window :: any).state
-	local detail: any = if state ~= nil and state.issue_detail ~= nil then state.issue_detail else legacy_detail
+	if state.issue_editor ~= nil then
+		return editor.render(state.issue_editor, children)
+	end
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if state.sidebar then 244 else 0))
 
 	local triage: heiko.Piece? = nil
-	local triage_state: any = if state ~= nil and state.issue_triage ~= nil
-		then state.issue_triage
-		else window.issue_triage
-	if triage_state ~= nil then
-		triage = issue_triage.render(triage_state, window, nav, children)
+	if state.issue_triage ~= nil then
+		triage = issue_triage.render(state.issue_triage, children)
 	end
-
 	local meta_items: { heiko.Piece } = {
 		ui.style(
 			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
@@ -69,7 +68,7 @@ local function render(
 		table.insert(meta_items, ui.badge(detail.column, false))
 	end
 	local action_items: { heiko.Piece } = {}
-	if detail.can_edit and not detail.editing then
+	if detail.can_edit then
 		table.insert(
 			action_items,
 			ui.style(
@@ -111,7 +110,10 @@ local function render(
 			local actions_row = ui.style(ui.row(action_items), { spacing = "small", align = "center" })
 			table.insert(
 				header_items,
-				ui.style(ui.row({ meta_row, actions_row }), { spacing = "small", align = "center", justify = "between" })
+				ui.style(
+					ui.row({ meta_row, actions_row }),
+					{ spacing = "small", align = "center", justify = "between" }
+				)
 			)
 		else
 			table.insert(header_items, meta_row)
@@ -146,60 +148,7 @@ local function render(
 		table.insert(body_items, triage)
 	end
 
-	if detail.editing then
-		local edit_slot = children["native/issue-edit-form"]
-		if edit_slot ~= nil then
-			table.insert(body_items, edit_slot)
-		else
-			local edit_title = if kit.non_empty(detail.edit_title) then detail.edit_title else detail.title
-			local edit_desc = if kit.non_empty(detail.edit_description) then detail.edit_description else detail.description
-			local form_items: { heiko.Piece } = {
-				kit.heading("Edit issue"),
-				ui.style(
-					ui.stack({
-						kit.caption("Title"),
-						kit.body(edit_title),
-					}),
-					{ surface = "inset", spacing = "none" }
-				),
-				ui.style(
-					ui.stack({
-						kit.caption("Description"),
-						if kit.non_empty(edit_desc) then kit.body(edit_desc) else kit.caption("No description provided."),
-					}),
-					{ surface = "inset", spacing = "none" }
-				),
-				ui.style(
-					ui.row({
-						ui.style(
-							ui.button(
-								"Save",
-								kit.dispatch({ kind = "issue_detail_save_edit", target = detail.target }),
-								"issue-edit-save"
-							),
-							{ variant = "primary" }
-						),
-						ui.style(
-							ui.button(
-								"Cancel",
-								kit.dispatch({ kind = "issue_detail_cancel_edit", target = detail.target }),
-								"issue-edit-cancel"
-							),
-							{ variant = "secondary" }
-						),
-					}),
-					{ spacing = "small", align = "center" }
-				),
-			}
-			table.insert(
-				body_items,
-				ui.style(ui.stack(form_items), {
-					surface = "card",
-					spacing = "small",
-				})
-			)
-		end
-	elseif not kit.non_empty(detail.description) then
+	if not kit.non_empty(detail.description) then
 		table.insert(body_items, kit.caption("No description provided."))
 	else
 		table.insert(body_items, kit.body(detail.description))
@@ -222,7 +171,11 @@ local function render(
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
-				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", target = detail.target, run = run.id }), "issue-run-" .. run.id),
+				ui.button(
+					run.title,
+					kit.dispatch({ kind = "issue_detail_open_run", target = detail.target, run = run.id }),
+					"issue-run-" .. run.id
+				),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then

@@ -12,6 +12,7 @@ use crate::{
 };
 
 pub mod headless;
+pub mod issue_form;
 pub mod replica;
 pub mod synced;
 

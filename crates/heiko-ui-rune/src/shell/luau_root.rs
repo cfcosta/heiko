@@ -44,6 +44,7 @@ mod slot_mounts;
 pub(crate) mod ui_dispatch;
 pub(crate) mod ui_state;
 
+pub(crate) mod issue_editor;
 mod tracker;
 use heiko_ui_plugin::client_surface::canonical_digest;
 
@@ -388,6 +389,7 @@ struct Input {
     openrouter_slot: Option<ui_state::models::openrouter_account::Index>,
     google_slot: Option<ui_state::models::google_account::Index>,
     chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
+    issue_editor: Option<issue_editor::Editor>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
@@ -519,6 +521,8 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
         "issue_triage",
         native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT,
     ),
+    ("issue_editor", issue_editor::TITLE),
+    ("issue_editor", issue_editor::DESCRIPTION),
     ("sidebar", native_slots::widgets::SIDEBAR_BRAND_SLOT),
     (
         "setup_repos",
@@ -618,7 +622,7 @@ impl Input {
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let (mut ui_state, inbox) =
+        let (mut ui_state, inbox, issue_editor) =
             ui_state::capture(state, viewport, ctx.inspector_drawer_open);
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
@@ -669,6 +673,7 @@ impl Input {
             openrouter_slot,
             google_slot,
             chatgpt_slot,
+            issue_editor,
             inbox_slot,
             inbox_preview_slot,
             inspector_slot,
@@ -1402,6 +1407,9 @@ impl Live {
             };
         }
         match slot {
+            issue_editor::TITLE | issue_editor::DESCRIPTION => Some(
+                input?.issue_editor.as_ref()?.draw(slot, state, frame.theme),
+            ),
             native_slots::review_draft::TITLE
             | native_slots::review_draft::BODY => {
                 native_slots::review_draft::draw(slot, state, frame.theme)

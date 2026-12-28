@@ -35,6 +35,7 @@ use super::{
     super::{
         canonical_digest as digest,
         display_capped as display,
+        issue_editor::Editor,
         tracker::{linked_runs, moves, proposals, reason_key, tracker},
     },
     insert_view,
@@ -42,12 +43,15 @@ use super::{
 use crate::RuneShellState;
 
 /// Populates `window.state` with Issues projections for the active route.
-pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
-    if let Some(board) = capture_issues_board(state) {
+pub(super) fn insert(
+    state: &RuneShellState,
+    map: &mut Map<String, Value>,
+) -> Option<Editor> {
+    if let Some((board, editor)) = capture_issues_board(state) {
         insert_view(map, "issues_board", board);
-        return;
+        return editor;
     }
-    let Some((issue_id, owner, launch_state_raw)) =
+    let (issue_id, owner, launch_state_raw) =
         state.with_workspace(|workspace| {
             let Route::Issue { issue } = workspace.route() else {
                 return None;
@@ -59,10 +63,8 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
                     .issue_launch(issue)
                     .map(|launch| launch.state.clone()),
             ))
-        })
-    else {
-        return;
-    };
+        })?;
+
     let found = tracker(state, owner).and_then(|(plugin, book)| {
         let issue = book.issue(&issue_id)?.clone();
         Some((plugin, book, issue))
@@ -78,13 +80,18 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             found.as_ref(),
         ),
     );
-    if let Some((plugin, book, issue)) = &found {
+    let (plugin, book, issue) = found?;
+    let editor = Editor::capture(state, plugin, &book);
+    if editor.is_none() {
         insert_view(
             map,
             "issue_triage",
-            capture_issue_triage(state, &issue_id, owner, plugin, book, issue),
+            capture_issue_triage(
+                state, &issue_id, owner, plugin, &book, &issue,
+            ),
         );
     }
+    editor
 }
 
 fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
@@ -95,7 +102,9 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
     }
 }
 
-fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
+fn capture_issues_board(
+    state: &RuneShellState,
+) -> Option<(IssuesBoardState, Option<Editor>)> {
     let (route_view, route_column, route_filters, owner, ws_runs) = state
         .with_workspace(|workspace| {
             let Route::Issues {
@@ -135,17 +144,20 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
     let book_entry = tracker(state, owner);
 
     let Some((book_plugin, book)) = book_entry else {
-        return Some(IssuesBoardState {
-            revision: digest((
-                "empty",
-                owner,
+        return Some((
+            IssuesBoardState {
+                revision: digest((
+                    "empty",
+                    owner,
+                    mode,
+                    &route_column,
+                    &route_filters,
+                )),
                 mode,
-                &route_column,
-                &route_filters,
-            )),
-            mode,
-            ..Default::default()
-        });
+                ..Default::default()
+            },
+            None,
+        ));
     };
 
     let known_filters: BTreeSet<&str> =
@@ -339,30 +351,34 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
     let proposals: Vec<_> = proposals(book_plugin, owner, &book, None)
         .map(proposal_view)
         .collect();
-    Some(IssuesBoardState {
-        revision: digest((
-            owner,
+    let editor = Editor::capture(state, book_plugin, &book);
+    Some((
+        IssuesBoardState {
+            revision: digest((
+                owner,
+                mode,
+                &selected_column,
+                &columns,
+                &filters,
+                &views,
+                can_create_issue,
+                &issues,
+                &proposals,
+            )),
             mode,
-            &selected_column,
-            &columns,
-            &filters,
-            &views,
+            has_book: true,
+            proposals,
             can_create_issue,
-            &issues,
-            &proposals,
-        )),
-        mode,
-        has_book: true,
-        proposals,
-        can_create_issue,
-        total_count: book.issues.len(),
-        filtered_count,
-        selected_column,
-        columns,
-        filters,
-        views,
-        issues,
-    })
+            total_count: book.issues.len(),
+            filtered_count,
+            selected_column,
+            columns,
+            filters,
+            views,
+            issues,
+        },
+        editor,
+    ))
 }
 
 fn capture_issue_detail(
@@ -372,7 +388,6 @@ fn capture_issue_detail(
     launch_state_raw: Option<LaunchState>,
     found: Option<&(&'static str, IssueBook, IssueHead)>,
 ) -> IssueDetailState {
-    let found_plugin = found.map(|(plugin, _, _)| *plugin);
     let found_issue = found.map(|(_, _, issue)| issue);
     let found_book = found.map(|(_, book, _)| book);
     let column = found
@@ -414,54 +429,6 @@ fn capture_issue_detail(
                 .collect()
         })
         .unwrap_or_default();
-    let editing = found_plugin.is_some_and(|plugin| {
-        let edit_key = format!("issue-edit.{issue_id}");
-        state.with_workspace(|ws| {
-            ws.synced
-                .ui_state
-                .get(plugin, &edit_key)
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
-    });
-    let draft_field = |field: &str,
-                       fallback: &str,
-                       multiline: bool|
-     -> String {
-        let Some(plugin) = found_plugin else {
-            return fallback.to_owned();
-        };
-        let key = format!("issue-edit.{issue_id}.{field}.draft");
-        let raw = state
-            .plugin_inputs
-            .get(&format!("{plugin}:{key}"))
-            .map(|edit| edit.text.clone())
-            .or_else(|| {
-                state.with_workspace(|ws| {
-                    ws.synced
-                        .ui_state
-                        .get(plugin, &key)
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-            });
-        match raw {
-            Some(text) if multiline => display_multiline_capped(&text, 16_384),
-            Some(text) => display(&text, 240),
-            None => fallback.to_owned(),
-        }
-    };
-    let edit_title = if editing {
-        draft_field("title", &title, false)
-    } else {
-        String::new()
-    };
-    let edit_description = if editing {
-        draft_field("description", &description, true)
-    } else {
-        String::new()
-    };
-
     let runs: Vec<_> = state.with_workspace(|ws| {
         found_issue
             .into_iter()
@@ -478,24 +445,20 @@ fn capture_issue_detail(
     });
     fn map_deps(
         deps: &[heiko_ui_plugin::points::IssueRef],
-    ) -> (Vec<&str>, Vec<IssueDepLink>) {
-        let ids = deps.iter().map(|d| d.id.as_str()).collect();
-        let values = deps
-            .iter()
+    ) -> Vec<IssueDepLink> {
+        deps.iter()
             .map(|dep| IssueDepLink {
                 id: dep.id.clone(),
                 title: label_or(&dep.title, &dep.id, 180),
             })
-            .collect();
-        (ids, values)
+            .collect()
     }
-    let (waits_ids, waits_on) = found_issue
+    let waits_on = found_issue
         .map(|issue| map_deps(&issue.waits_on))
         .unwrap_or_default();
-    let (blocks_ids, blocks) = found_issue
+    let blocks = found_issue
         .map(|issue| map_deps(&issue.blocks))
         .unwrap_or_default();
-
     let prs: Vec<IssuePrLink> = found_issue
         .map(|issue| {
             issue
@@ -522,26 +485,7 @@ fn capture_issue_detail(
     let can_launch = is_found && launch_state != "pending";
     let can_edit =
         is_found && found_book.is_some_and(|book| book.edit.is_some());
-    let revision = digest((
-        owner,
-        issue_id,
-        is_found,
-        &title,
-        &column,
-        &tags,
-        editing,
-        &edit_title,
-        &edit_description,
-        launch_state,
-        can_launch,
-        can_edit,
-        &waits_ids,
-        &blocks_ids,
-        &runs,
-    ));
-
     IssueDetailState {
-        revision,
         target: IssueTarget {
             owner,
             id: issue_id.to_owned(),
@@ -549,9 +493,6 @@ fn capture_issue_detail(
         found: is_found,
         title,
         description,
-        editing,
-        edit_title,
-        edit_description,
         column,
         priority,
         tags,
@@ -620,15 +561,11 @@ fn capture_issue_triage(
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_plugin::{
-        Request,
-        points::{IssueBook, IssueHead},
-    };
-    use rune::TextEdit;
+    use heiko_ui_plugin::points::{IssueBook, IssueHead};
     use serde_json::json;
 
     use super::capture_issue_detail;
-    use crate::{RuneShellState, plugins::apply_plugin_request};
+    use crate::RuneShellState;
 
     fn sample_book_and_issue() -> (IssueBook, IssueHead) {
         let book: IssueBook = serde_json::from_value(json!({
@@ -652,59 +589,16 @@ mod tests {
     }
 
     #[test]
-    fn capture_issue_detail_filters_internal_done_tag_and_projects_editing_state()
-     {
-        let mut state = RuneShellState::new_workspace(1280.0);
+    fn captured_detail_hides_the_internal_done_tag() {
+        let state = RuneShellState::new_workspace(1280.);
         let (book, issue) = sample_book_and_issue();
-        let found = ("test-issues", book, issue);
-
-        let before = capture_issue_detail(
+        let detail = capture_issue_detail(
             &state,
             "is-1",
             heiko_ui_plugin::OwnerId::Personal,
             None,
-            Some(&found),
+            Some(&("test-issues", book, issue)),
         );
-        assert_eq!(before.tags, vec!["reliability", "http"]);
-        assert!(!before.editing);
-        assert_eq!(before.edit_title, "");
-        assert_eq!(before.edit_description, "");
-
-        apply_plugin_request(
-            &mut state,
-            "test-issues",
-            Request::Ui {
-                key: "issue-edit.is-1".to_owned(),
-                value: Some(json!(true)),
-            },
-        );
-        let editing_default = capture_issue_detail(
-            &state,
-            "is-1",
-            heiko_ui_plugin::OwnerId::Personal,
-            None,
-            Some(&found),
-        );
-        assert!(editing_default.editing);
-        assert_eq!(editing_default.edit_title, "Honor Retry-After");
-        assert_eq!(
-            editing_default.edit_description,
-            "The hint wins over our backoff."
-        );
-        assert_ne!(before.revision, editing_default.revision);
-
-        state.plugin_inputs.insert(
-            "test-issues:issue-edit.is-1.title.draft".to_owned(),
-            TextEdit::new("Updated title".to_owned()),
-        );
-        let editing_draft = capture_issue_detail(
-            &state,
-            "is-1",
-            heiko_ui_plugin::OwnerId::Personal,
-            None,
-            Some(&found),
-        );
-        assert_eq!(editing_draft.edit_title, "Updated title");
-        assert_ne!(editing_default.revision, editing_draft.revision);
+        assert_eq!(detail.tags, ["reliability", "http"]);
     }
 }

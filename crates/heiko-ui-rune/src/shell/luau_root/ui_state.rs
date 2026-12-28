@@ -48,7 +48,11 @@ pub(super) fn capture(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
-) -> (UiStateSnapshot, Option<super::inbox::InboxPage>) {
+) -> (
+    UiStateSnapshot,
+    Option<super::inbox::InboxPage>,
+    Option<super::issue_editor::Editor>,
+) {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -116,7 +120,10 @@ pub(super) fn capture(
     let mut map = Map::new();
     review::insert(&mut map, state);
     models::populate(&mut map, state, owner.id);
-    issues::insert(state, &mut map);
+    let editor = issues::insert(state, &mut map);
+    if let Some(editor) = &editor {
+        insert_view(&mut map, "issue_editor", editor.view(state));
+    }
     setup::populate(state, &mut map);
 
     let inbox = super::inbox::InboxPage::capture(state, compact);
@@ -155,6 +162,7 @@ pub(super) fn capture(
             domains,
         },
         inbox,
+        editor,
     )
 }
 
@@ -173,7 +181,7 @@ mod tests {
     #[test]
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
-        let (captured, _) = capture(&state, (1280.0, 800.0), false);
+        let (captured, ..) = capture(&state, (1280.0, 800.0), false);
         assert!(
             captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -211,7 +219,7 @@ mod tests {
             })),
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
-        let (captured, _) = capture(&state, (1280.0, 800.0), false);
+        let (captured, ..) = capture(&state, (1280.0, 800.0), false);
         assert_eq!(
             captured.enabled_plugins,
             Some(vec![

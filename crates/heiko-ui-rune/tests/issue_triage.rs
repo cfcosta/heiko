@@ -105,6 +105,7 @@ fn book() -> Value {
             ],
         }],
         "edit": "edit",
+        "save":"save",
         "priorities": ["P0", "P1", "P2", "P3", "P4"],
     })
 }
@@ -398,18 +399,176 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
     }
 }
 
+const TITLE: &str = "issue-edit-title";
+const DESCRIPTION: &str = "issue-edit-description";
+
+fn fill(runner: &mut RuneScreenRunner, key: &str, text: &str) {
+    runner.click(key).unwrap();
+    runner.send_key(crate::common::ctrl_key('a'));
+    runner.send_key(crate::common::key_backspace());
+    crate::common::type_str(runner, text);
+    runner.settle();
+    assert_eq!(crate::common::text_of(runner, key).as_deref(), Some(text));
+}
+
 #[test]
-fn edit_opens_synced_ui_state_without_emitting_plugin_action() {
+fn issue_form_creates_without_a_run_and_recovers_from_a_refusal() {
     for size in [DESKTOP, PHONE] {
-        let mut runner = RuneScreenRunner::new(state(size.0), size);
-        click_label(&mut runner, "Edit");
-        // Opening the form is synced UI state, not an action of the plugin.
-        assert_eq!(acted(&mut runner), Vec::new());
-        assert!(runner.state().with_workspace(|ws| {
-            ws.synced.ui_state.get(PLUGIN, "issue-edit.is-1")
-                == Some(&json!(true))
-        }));
+        let mut state = state(size.0);
+        state.navigate_workspace(Route::board());
+        let mut runner = RuneScreenRunner::new(state, size);
+        runner.settle();
+        click_label(&mut runner, "New issue");
+        assert_eq!(runner.state().route(), Route::board());
+        assert!(
+            runner
+                .state_mut()
+                .take_workspace_events()
+                .iter()
+                .all(|event| matches!(event, WorkspaceEvent::Ui { .. }))
+        );
+        assert!(button_by_label(&runner, "Save").is_none());
+        fill(&mut runner, TITLE, "New task");
+        fill(&mut runner, DESCRIPTION, "Open later");
+        let overflow = runner.overflow_boxes();
+        assert!(overflow.is_empty(), "{size:?}: {overflow:?}");
+        click_label(&mut runner, "Save");
+        let events = actions(&mut runner);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].0,
+            json!({"action":"save","args":{"title":"New task","description":"Open later"}})
+        );
+        let request = events[0].1.as_deref().unwrap();
+        assert!(button_by_label(&runner, "Save").is_none());
+        update(
+            &mut runner,
+            request,
+            Some("Tracker storage unavailable".into()),
+        );
+        assert!(has_live_text(&runner, "Tracker storage unavailable"));
+        assert_eq!(
+            crate::common::text_of(&runner, TITLE).as_deref(),
+            Some("New task")
+        );
+        click_label(&mut runner, "Save");
+        let retry = actions(&mut runner);
+        assert_eq!(retry[0].0, events[0].0);
+        let retried = retry[0].1.as_deref().unwrap();
+        assert_ne!(retried, request);
+        update(&mut runner, request, None);
+        assert!(crate::common::has_key(&runner, TITLE));
+        update(&mut runner, retried, None);
+        assert!(!crate::common::has_key(&runner, TITLE));
+        assert_eq!(runner.state().route(), Route::board());
     }
+}
+
+#[test]
+fn issue_form_syncs_text_and_keeps_newer_edits_on_save() {
+    use crate::{
+        common::{has_key, text_of},
+        draft_sync::send_deltas,
+    };
+    let mut desktop = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
+    let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
+    click_label(&mut desktop, "Edit");
+    assert_eq!(
+        text_of(&desktop, TITLE).as_deref(),
+        Some("Honor Retry-After")
+    );
+    assert_eq!(
+        text_of(&desktop, DESCRIPTION).as_deref(),
+        Some("The hint wins over our backoff.")
+    );
+    fill(&mut desktop, TITLE, "Revised");
+    send_deltas(&mut desktop, &mut phone, 100);
+    assert_eq!(text_of(&phone, TITLE).as_deref(), Some("Revised"));
+    fill(&mut phone, DESCRIPTION, "From phone");
+    send_deltas(&mut phone, &mut desktop, 200);
+    assert_eq!(
+        text_of(&desktop, DESCRIPTION).as_deref(),
+        Some("From phone")
+    );
+    click_label(&mut desktop, "Save");
+    let saved = actions(&mut desktop);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        saved[0].0,
+        json!({"action":"edit","args":{"issue":"is-1","title":"Revised","description":"From phone"}})
+    );
+    fill(&mut phone, TITLE, "Later");
+    send_deltas(&mut phone, &mut desktop, 300);
+    update(&mut desktop, saved[0].1.as_deref().unwrap(), None);
+    assert_eq!(text_of(&desktop, TITLE).as_deref(), Some("Later"));
+    click_label(&mut desktop, "Cancel");
+    send_deltas(&mut desktop, &mut phone, 400);
+    assert!(!has_key(&desktop, TITLE));
+    assert!(!has_key(&phone, TITLE));
+    assert!(actions(&mut desktop).is_empty());
+}
+
+#[test]
+fn an_old_save_cannot_close_a_reopened_issue_form_with_identical_text() {
+    use crate::{common::has_key, draft_sync::send_deltas};
+    let mut desktop = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
+    let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
+    click_label(&mut desktop, "Edit");
+    send_deltas(&mut desktop, &mut phone, 100);
+    click_label(&mut desktop, "Save");
+    let saved = actions(&mut desktop);
+    click_label(&mut phone, "Cancel");
+    click_label(&mut phone, "Edit");
+    send_deltas(&mut phone, &mut desktop, 200);
+    update(&mut desktop, saved[0].1.as_deref().unwrap(), None);
+    assert!(has_key(&desktop, TITLE));
+    click_label(&mut desktop, "Save");
+    let resubmitted = actions(&mut desktop);
+    assert_eq!(resubmitted[0].0, saved[0].0);
+    assert_ne!(resubmitted[0].1, saved[0].1);
+}
+
+#[test]
+fn issue_forms_are_private_even_for_identical_ids_and_late_replies() {
+    use crate::common::{has_key, text_of};
+    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let mut state = state(DESKTOP.0);
+    let mut catalog =
+        make_catalog(&[("personal", "mine"), (&peer.to_string(), "peer")]);
+    catalog.plugin_data.insert(
+        PLUGIN.into(),
+        PluginValue::from_json(
+            json!({"personal":book(),(peer.to_string()):book()}),
+        ),
+    );
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+    let mut runner = RuneScreenRunner::new(state, DESKTOP);
+    click_label(&mut runner, "Edit");
+    fill(&mut runner, TITLE, "My private draft");
+    click_label(&mut runner, "Save");
+    let saved = actions(&mut runner);
+    runner.state_mut().select_owner(peer);
+    open(&mut runner, "is-1");
+    assert!(!has_key(&runner, TITLE));
+    click_label(&mut runner, "Edit");
+    assert_eq!(
+        text_of(&runner, TITLE).as_deref(),
+        Some("Honor Retry-After")
+    );
+    fill(&mut runner, TITLE, "Peer draft");
+    update(&mut runner, saved[0].1.as_deref().unwrap(), None);
+    assert_eq!(text_of(&runner, TITLE).as_deref(), Some("Peer draft"));
+    runner.state_mut().select_owner(OwnerId::Personal);
+    open(&mut runner, "is-1");
+    assert!(!has_key(&runner, TITLE));
+    runner.state_mut().select_owner(peer);
+    open(&mut runner, "is-1");
+    assert_eq!(text_of(&runner, TITLE).as_deref(), Some("Peer draft"));
+    click_label(&mut runner, "Save");
+    let peer_save = actions(&mut runner);
+    assert_eq!(peer_save[0].0["args"]["title"], "Peer draft");
+    update(&mut runner, peer_save[0].1.as_deref().unwrap(), None);
+    assert!(!has_key(&runner, TITLE));
 }
 
 fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {

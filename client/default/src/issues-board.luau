@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local editor = require("./issue-editor")
 local triage = require("./issue-triage")
 
 local LIST_KEY = "issues-list"
@@ -45,7 +46,11 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 		else id_text
 
 	local open = ui.style(
-		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", target = item.target }), "issue-" .. item.target.id),
+		ui.button(
+			item.title,
+			kit.dispatch({ kind = "issues_board_open_issue", target = item.target }),
+			"issue-" .. item.target.id
+		),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
 
@@ -72,9 +77,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 			)
 		)
 	elseif kit.non_empty(item.run_title) then
-		local mark = if kit.non_empty(item.run_status)
-			then item.run_status
-			else column_mark(item.column)
+		local mark = if kit.non_empty(item.run_status) then item.run_status else column_mark(item.column)
 		table.insert(
 			card_items,
 			ui.style(ui.text(item.run_title), {
@@ -110,7 +113,11 @@ end
 local function issue_list_row(item: any, compact: boolean): heiko.Piece
 	local id_text = kit.mono(item.target.id)
 	local open = ui.style(
-		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", target = item.target }), "issue-" .. item.target.id),
+		ui.button(
+			item.title,
+			kit.dispatch({ kind = "issues_board_open_issue", target = item.target }),
+			"issue-" .. item.target.id
+		),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
 	if compact then
@@ -136,9 +143,7 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 			{ variant = "secondary" }
 		)
 	elseif kit.non_empty(item.run_title) then
-		local mark = if kit.non_empty(item.run_status)
-			then item.run_status
-			else column_mark(item.column)
+		local mark = if kit.non_empty(item.run_status) then item.run_status else column_mark(item.column)
 		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = mark })
 	elseif kit.non_empty(item.blocked_by) then
 		run_cell = ui.style(
@@ -152,7 +157,8 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 
 	local id_col = ui.style(ui.row({ id_text }), { max_width = 96, align = "center" })
 	local title_col = ui.style(ui.row({ open }), { grow = true, align = "center" })
-	local runs_col = ui.style(ui.row(if run_cell ~= nil then { run_cell } else {}), { max_width = 200, align = "center" })
+	local runs_col =
+		ui.style(ui.row(if run_cell ~= nil then { run_cell } else {}), { max_width = 200, align = "center" })
 	local priority_col = ui.style(
 		ui.row(if kit.non_empty(item.priority) then { ui.badge(item.priority, false) } else {}),
 		{ max_width = 64, justify = "end", align = "center" }
@@ -170,10 +176,8 @@ local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 		local issue_head = ui.style(ui.row({ kit.caption("Issue") }), { max_width = 96, align = "center" })
 		local title_head = ui.style(ui.row({ kit.caption("Title") }), { grow = true, align = "center" })
 		local runs_head = ui.style(ui.row({ kit.caption("Runs") }), { max_width = 200, align = "center" })
-		local priority_head = ui.style(
-			ui.row({ kit.caption("Priority") }),
-			{ max_width = 64, justify = "end", align = "center" }
-		)
+		local priority_head =
+			ui.style(ui.row({ kit.caption("Priority") }), { max_width = 64, justify = "end", align = "center" })
 		table.insert(
 			sections,
 			ui.style(
@@ -240,9 +244,7 @@ local function virtual_issues(
 		rows = items,
 		viewport = window.virtual_lists[key],
 		render_row = function(item: any)
-			local content = if list_style
-				then issue_list_row(item, compact)
-				else issue_piece(item, show_column)
+			local content = if list_style then issue_list_row(item, compact) else issue_piece(item, show_column)
 			return { id = item.target.id, content = content }
 		end,
 	})
@@ -266,8 +268,11 @@ local function render(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local state: any = (window :: any).state
+	if state.issue_editor ~= nil then
+		return editor.render(state.issue_editor, children)
+	end
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if state.sidebar then 244 else 0))
 
 	local owner_name = state.owner.name
 
@@ -320,7 +325,11 @@ local function render(
 
 	local new_issue_btn: heiko.Piece? = if board.can_create_issue
 		then ui.style(
-			ui.button("New issue", kit.dispatch({ kind = "issues_board_new_issue" }), "issues-new-issue"),
+			ui.button(
+				"New issue",
+				kit.dispatch({ kind = "issues_board_new_issue", owner = state.owner.id }),
+				"issues-new-issue"
+			),
 			{ variant = "secondary", icon = "plus" }
 		)
 		else nil
@@ -361,7 +370,10 @@ local function render(
 		if new_issue_btn ~= nil then
 			table.insert(
 				header_items,
-				ui.style(ui.row({ top_left, new_issue_btn }), { spacing = "small", justify = "between", align = "center" })
+				ui.style(
+					ui.row({ top_left, new_issue_btn }),
+					{ spacing = "small", justify = "between", align = "center" }
+				)
 			)
 		else
 			table.insert(header_items, top_left)
@@ -378,7 +390,10 @@ local function render(
 		if new_issue_btn ~= nil then
 			table.insert(
 				header_items,
-				ui.style(ui.row({ title_left_row, new_issue_btn }), { spacing = "small", justify = "between", align = "center" })
+				ui.style(
+					ui.row({ title_left_row, new_issue_btn }),
+					{ spacing = "small", justify = "between", align = "center" }
+				)
 			)
 		else
 			table.insert(header_items, title_left_row)
@@ -410,9 +425,7 @@ local function render(
 		table.insert(header_items, triage.proposal_card(proposal))
 	end
 
-	local header = if #header_items == 1
-		then header_items[1]
-		else kit.stack(header_items, "small")
+	local header = if #header_items == 1 then header_items[1] else kit.stack(header_items, "small")
 
 	if not board.has_book or board.total_count == 0 then
 		return ui.with_header(header, ui.text("No issues in this workspace."))
@@ -429,21 +442,14 @@ local function render(
 		local show_column = board.mode == "list" and #board.columns > 0
 		return ui.with_header(
 			header,
-			virtual_issues(
-				LIST_KEY,
-				board.revision,
-				board.issues,
-				#board.issues,
-				show_column,
-				true,
-				compact,
-				window
-			)
+			virtual_issues(LIST_KEY, board.revision, board.issues, #board.issues, show_column, true, compact, window)
 		)
 	end
 
 	if compact then
-		local active_column = if kit.non_empty(board.selected_column) then board.selected_column else board.columns[1].id
+		local active_column = if kit.non_empty(board.selected_column)
+			then board.selected_column
+			else board.columns[1].id
 		local col_items: { any } = {}
 		for _, item in board.issues do
 			if item.column == active_column then
@@ -462,16 +468,7 @@ local function render(
 		end
 		return ui.with_header(
 			header,
-			virtual_issues(
-				COLUMN_LIST_KEY,
-				board.revision,
-				col_items,
-				#col_items,
-				false,
-				false,
-				compact,
-				window
-			)
+			virtual_issues(COLUMN_LIST_KEY, board.revision, col_items, #col_items, false, false, compact, window)
 		)
 	end
 
@@ -500,11 +497,7 @@ local function render(
 		table.insert(sections, ui.style(ui.stack(children_in_col), { grow = true, spacing = "small" }))
 	end
 
-	local per_row = if available >= 760
-		then 5
-		elseif available >= 520 then 3
-		elseif available >= 360 then 2
-		else 1
+	local per_row = if available >= 760 then 5 elseif available >= 520 then 3 elseif available >= 360 then 2 else 1
 
 	if #sections <= per_row then
 		return ui.with_header(header, ui.style(ui.row(sections), { spacing = "normal", align = "start" }))

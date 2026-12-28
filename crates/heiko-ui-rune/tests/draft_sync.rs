@@ -1430,7 +1430,7 @@ fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
 }
 
 /// Sends every draft delta `from` emitted since the last call to `to`.
-fn send_deltas(
+pub(super) fn send_deltas(
     from: &mut RuneScreenRunner,
     to: &mut RuneScreenRunner,
     now: u64,

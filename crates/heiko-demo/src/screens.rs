@@ -356,13 +356,17 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("issue-empty", |ws, _| nav(ws, Route::issue("is-ced7"))),
     // An issue's edit form, open with no run (ADR 0079).
     ("issue-edit", |ws, _| {
-        nav(ws, Route::issue("is-3f2a"));
-        set_ui_state(
-            ws,
-            heiko_luau_plugins::NAME,
-            "issue-edit.is-3f2a".to_owned(),
-            json!(true),
-        );
+        use heiko_ui_state::workspace::issue_form::Form;
+        let data = luau_fixture(luau_names::ISSUES, "demo");
+        let book: heiko_ui_plugin::points::IssueBook = serde_json::from_value(
+            data["project_data"]["personal"]["issues"].clone(),
+        )
+        .expect("demo issue book");
+        let issue = book.issue("is-3f2a").expect("retry issue");
+        nav(ws, Route::issue(issue.id.clone()));
+        Form::at(ws, heiko_luau_plugins::NAME)
+            .expect("issue page")
+            .open(ws, issue.title.clone(), issue.description.clone());
     }),
     ("log", |ws, _| open_vcs_log(ws)),
     ("status", |ws, _| open_vcs_card(ws, STATUS_CALL, SHOW_FILE)),

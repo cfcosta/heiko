@@ -197,7 +197,15 @@ pub enum IssuesCommand {
     IssuesBoardStartRun {
         target: IssueTarget,
     },
-    IssuesBoardNewIssue,
+    IssuesBoardNewIssue {
+        owner: heiko_identity::OwnerId,
+    },
+    IssueEditorSave {
+        id: crate::operation::OperationId,
+    },
+    IssueEditorCancel {
+        id: crate::operation::OperationId,
+    },
     IssueDetailBack,
     IssueDetailStartRun {
         target: IssueTarget,
@@ -469,8 +477,12 @@ mod tests {
             Some(UiCommand::Models(ModelsCommand::ModelsRefresh))
         );
         assert_eq!(
-            UiCommand::from_value(json!({ "kind": "issues_board_new_issue" })),
-            Some(UiCommand::Issues(IssuesCommand::IssuesBoardNewIssue))
+            UiCommand::from_value(
+                json!({ "kind": "issues_board_new_issue", "owner":"personal" })
+            ),
+            Some(UiCommand::Issues(IssuesCommand::IssuesBoardNewIssue {
+                owner: heiko_identity::OwnerId::Personal
+            }))
         );
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "setup_start" })),

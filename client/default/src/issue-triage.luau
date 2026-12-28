@@ -36,14 +36,7 @@ local function proposal_card(proposal: any): heiko.Piece
 	return kit.stack(items, "small")
 end
 
-local function render(
-	legacy_triage: any,
-	window: heiko.Window,
-	_nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
-	local state: any = (window :: any).state
-	local triage: any = if state ~= nil and state.issue_triage ~= nil then state.issue_triage else legacy_triage
+local function render(triage: any, children: heiko.RootChildren): heiko.Piece
 	local sections: { heiko.Piece } = {}
 
 	local priority_items: { heiko.Piece } = {}
