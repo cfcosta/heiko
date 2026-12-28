@@ -68,10 +68,9 @@ local search = make_handle(heiko.cmd.search, nil)
 search.app = make_handle(heiko.cmd.app_search, nil)
 heiko.search = search
 
--- The same calls on the plugin's search index in the project with the id
--- `project`: for a job in a plugin whose `uses` has `search` and `chats`.
-function search.of(project)
-	return make_handle(heiko.cmd.searches(project), nil)
+-- Jobs with `uses.search` and `uses.chats` can select an owner's index.
+function search.of(owner)
+	return make_handle(heiko.cmd.searches(owner), nil)
 end
 
 end

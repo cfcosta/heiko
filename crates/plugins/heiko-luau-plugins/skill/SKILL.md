@@ -391,7 +391,7 @@ The commands, in `heiko.cmd`:
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)`                                                   | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
-| `cmd.projects()`, `cmd.stores(project)`, `cmd.searches(project)`, `cmd.chats.{wake, start, steer}`                             | with `uses.chats`: the ids of the projects with stores, another project's store or search index (`uses.search`), and waking, starting or steering chats (below)                                                                     |
+| `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`, `cmd.chats.{wake, start, steer}`                                   | with `uses.chats`: the ids of the owners with stores, another owner's store or search index (`uses.search`), and waking, starting or steering chats (below)                                                                         |
 | `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`                                                              | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
@@ -590,7 +590,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.store.commit({ expect, put, delete })`                                                         | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                             |
 | `heiko.store.transact(fn, opts)`                                                                      | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete, bump}` with read-your-writes and deep-copied `expect`)                               |
 | `heiko.store.bump(key?, by?)`                                                                         | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                                                                |
-| `heiko.store.of(project)`, `projects()`                                                               | store helpers for `project` in a job, and awaited list of `{ id, name }` projects (`uses.chats`)                                                                       |
+| `heiko.store.of(owner)`, `owners()`                                                                   | store helpers for `owner` in a job, and awaited list of `{ id, name }` owners (`uses.chats`)                                                                           |
 | `heiko.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)` | with `uses.search`: Tantivy full-text BM25 index writes, given and committed together at step end (`opts = { namespace? }`)                                            |
 | `heiko.search.query(text, opts?)`                                                                     | with `uses.search`: awaited BM25 full-text query returning `{ { id, score, snippet? }, ... }` (`opts = { limit?, fields?, namespace?, filter? }`)                      |
 | `heiko.search.namespace(name)`, `app`, `of(project)`                                                  | scoped namespace handle, app-wide index, and per-project index in a job (`uses.chats`)                                                                                 |
@@ -824,10 +824,10 @@ kept from run to run; `env.run` is empty, and it has no `env.project`. A job rea
 plugin's other hooks outside a run do: HTTP to its hosts, and `infer`
 with `uses.model`. A new job is new reach. In tests, `run:job(name)`.
 
-With `uses = { chats = true }`, a job reaches every chat: `heiko.await(cmd.projects())`
-lists the ids of the projects the plugin keeps a store in, `cmd.stores(project)`
-is one's store, as `cmd.store` is in a hook (`heiko.await(cmd.stores(project).get(key))`,
-`heiko.give(cmd.stores(project).put(key, value))`), and
+With `uses = { chats = true }`, a job reaches every chat: `heiko.await(cmd.owners())`
+lists the ids of the owners the plugin keeps a store in, `cmd.stores(owner)`
+is one's store, as `cmd.store` is in a hook (`heiko.await(cmd.stores(owner).get(key))`,
+`heiko.give(cmd.stores(owner).put(key, value))`), and
 `heiko.await(cmd.chats.wake(run, text))` starts a turn of the chat `run`
 on heiko's message `text`. It answers `"started"`, `"busy"` when a turn of the chat is going, or
 `"gone"` when the chat takes no more messages, and fails when the turn

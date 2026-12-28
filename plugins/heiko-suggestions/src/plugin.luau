@@ -155,8 +155,8 @@ return heiko.plugin({
 				if not env.settings.on then
 					return
 				end
-				for _, project in heiko.store.projects() do
-					local store = heiko.store.of(project)
+				for _, owner in heiko.store.owners() do
+					local store = heiko.store.of(owner)
 					local request = store.get("request")
 					if request ~= nil and answer(store, request, env) then
 						-- A changed state draws the interface again, so the

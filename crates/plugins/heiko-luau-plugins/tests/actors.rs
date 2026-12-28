@@ -1404,7 +1404,7 @@ return heiko.plugin({
             "desktop_notice",
             "store_get",
             "store_put",
-            "project_store_get",
+            "owner_store_get",
             "time_local",
             "files_read",
             "blobs_put",

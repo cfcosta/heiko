@@ -56,28 +56,16 @@ return heiko.plugin({
     start = function(args)
       return heiko.await(cmd.chats.start({ project = args.project, repo = args.repo, text = "go", issue = args.issue }))
     end,
-    names = function()
-      return {
-        projects = type(cmd.projects), stores = type(cmd.stores),
-        repos = type(cmd.repos),
-      }
-    end,
   },
   jobs = {
     sweep = {
       every = 3600,
       run = function(_, model)
         local out = {}
-        for _, id in ipairs(heiko.await(cmd.projects())) do
+        for _, id in ipairs(heiko.await(cmd.owners())) do
           out[id] = heiko.await(cmd.stores(id).list(""))
         end
         model.swept = out
-        local ok, why = pcall(heiko.await, { op = "repo_stores", args = {} })
-        model.old_stores = { ok = ok, why = tostring(why) }
-        ok, why = pcall(heiko.await, { op = "repo_store_get", args = { repo = "p-1", key = "k" } })
-        model.old_get = { ok = ok, why = tostring(why) }
-        ok, why = pcall(heiko.await, { op = "project_store_get", args = { repo = "p-1", key = "k" } })
-        model.old_arg = { ok = ok, why = tostring(why) }
       end,
     },
   },
@@ -207,14 +195,8 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     }
 }
 
-/// ADR 0075, the store's scope: a plugin's store is one per project, by
-/// the project's id. The same key put in two projects from their pages
-/// holds each its own value; a job reads each project's through
-/// `cmd.projects()` and `cmd.stores(project)`; and the old wire names
-/// (`repo_stores`, `repo_store_get`, the argument `repo`) are no
-/// commands.
 #[test]
-fn a_plugins_store_is_one_per_project_by_id() {
+fn a_job_reads_each_owners_independent_store() {
     let home = tempfile::tempdir().unwrap();
     let registry = crate::common::open_with(
         home.path(),
@@ -295,24 +277,6 @@ fn a_plugins_store_is_one_per_project_by_id() {
             BETA: [{ "key": "k", "value": "two" }],
         }),
         "{kept}"
-    );
-    for old in ["old_stores", "old_get", "old_arg"] {
-        assert_eq!(model[old]["ok"], json!(false), "{old}: {kept}");
-    }
-    assert!(
-        model["old_arg"]["why"]
-            .as_str()
-            .is_some_and(|why| why.contains("needs its `project`")),
-        "{kept}"
-    );
-
-    // What the library calls them: `cmd.projects`, never `cmd.repos`;
-    // an image is fetched by project.
-    assert_eq!(
-        act(ALPHA, "names", json!({})),
-        json!({
-            "projects": "function", "stores": "function", "repos": "nil",
-        })
     );
 }
 
@@ -681,7 +645,7 @@ return heiko.plugin({
       every = 3600,
       run = function(_, model, env)
         model.env = { run = env.run, project = env.project or "none" }
-        model.projects = heiko.await(cmd.projects())
+        model.owners = heiko.await(cmd.owners())
         model.other = heiko.await(cmd.stores("other").get("k"))
         heiko.give(cmd.stores("other").put("swept", true))
         model.mine = heiko.store.of("p-1").get("k")
@@ -734,7 +698,7 @@ t.case("a fake run takes one optional checkout", function()
   -- A job reaches each project's store by id.
   run:job("sweep")
   t.equal(run.job_state.env, { run = {}, project = "none" })
-  t.equal(run.job_state.projects, { "other", "p-1" })
+  t.equal(run.job_state.owners, { "other", "p-1" })
   t.equal(run.job_state.other, "theirs")
   t.equal(run.job_state.mine, "mine")
   t.equal(run.stores.other.swept, true)
@@ -760,11 +724,9 @@ t.case("a fake run tells the plugin of runs that start and publish", function()
   run:published({ run = "r2", change = change })
   t.equal(run.store["published/r2"], change)
 end)
-t.case("the old names are gone", function()
-  t.equal(heiko.cmd.repos, nil)
-  t.equal(type(heiko.cmd.projects), "function")
-  t.equal(heiko.cmd.projects().op, "project_stores")
-  t.equal(heiko.cmd.stores("p").get("k"), { op = "project_store_get", args = { project = "p", key = "k" } })
+t.case("only store commands select the owner", function()
+  t.equal(heiko.cmd.owners().op, "owner_stores")
+  t.equal(heiko.cmd.stores("p").get("k"), { op = "owner_store_get", args = { owner = "p", key = "k" } })
   t.equal(heiko.cmd.chats.start({ text = "x" }),
     { op = "chat_start", args = { text = "x" } })
 end)

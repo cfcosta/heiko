@@ -67,19 +67,18 @@ t.case("start emits 1-line cold-start hint when empty, wakes on turn 1, deduplic
 	t.equal(contains(s3.context[1], "User pref zero"), false, "unchanged user scope is not repeated")
 end)
 
-t.case("jobs.memory compresses pending blocks in parallel across user and all projects", function()
+t.case("jobs.memory compresses pending blocks in parallel across user and all owners", function()
 	local stores = { alpha = {}, beta = {} }
 	local app = {}
-	local projects = { { id = "alpha", name = "Alpha" }, { id = "beta", name = "Beta" } }
 
-	local alpha = t.run({ project = "alpha", store = stores.alpha, stores = stores, app_store = app, projects = projects, models = MODELS })
+	local alpha = t.run({ project = "alpha", store = stores.alpha, stores = stores, app_store = app, models = MODELS })
 	for i = 0, 3 do
 		alpha:tool("memory_note", { text = "Alpha fact " .. i })
 	end
 	alpha:tool("memory_note", { text = "User habit A", scope = "user" })
 	alpha:tool("memory_note", { text = "User habit B", scope = "user" })
 
-	local beta = t.run({ project = "beta", store = stores.beta, stores = stores, app_store = app, projects = projects, models = MODELS })
+	local beta = t.run({ project = "beta", store = stores.beta, stores = stores, app_store = app, models = MODELS })
 	beta:tool("memory_note", { text = "Beta fact 0" })
 	beta:tool("memory_note", { text = "Beta fact 1" })
 
@@ -89,7 +88,6 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all pr
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
-		projects = projects,
 		models = MODELS,
 		infer = function(req)
 			batches += 1
@@ -166,13 +164,11 @@ end)
 t.case("actions.forget resolves user: prefix and scope=user without touching project summaries", function()
 	local stores = { alpha = {} }
 	local app = {}
-	local projects = { { id = "alpha", name = "Alpha" } }
 	local run = t.run({
 		project = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
-		projects = projects,
 		models = MODELS,
 		infer = function(req)
 			return "Compressed " .. support.compress_range(req)
@@ -208,13 +204,11 @@ end)
 t.case("start refreshes full wake mid-chat once omitted_before settles to 0", function()
 	local stores = { alpha = {} }
 	local app = {}
-	local projects = { { id = "alpha", name = "Alpha" } }
 	local run = t.run({
 		project = "alpha",
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
-		projects = projects,
 		settings = { wake_lines = 8 },
 		models = MODELS,
 		infer = function(req)
@@ -232,7 +226,6 @@ t.case("start refreshes full wake mid-chat once omitted_before settles to 0", fu
 		store = stores.alpha,
 		stores = stores,
 		app_store = app,
-		projects = projects,
 		settings = { wake_lines = 8 },
 		models = MODELS,
 	})

@@ -1,4 +1,4 @@
--- `heiko.store`: the plugin's store in the project, awaited (ADR
+-- `heiko.store`: the plugin's store for the current owner, awaited (ADR
 -- 0056). A read waits for its answer; a write is given, and lands when
 -- the step ends, before the next read. Only a hook may call these, in a
 -- plugin whose `uses` has `store`.
@@ -173,7 +173,7 @@ local function awaited(commands)
 	end
 
 	-- Atomically adds `by` (default 1) to `key` (default `"rev"`, the count a
-	-- project's pages and sidebar entry draw again on), returning the new
+	-- owner's pages and sidebar entry draw again on), returning the new
 	-- value.
 	function store.bump(key, by)
 		return store.transact(function(tx)
@@ -188,17 +188,14 @@ local store = awaited(heiko.cmd.store)
 store.app = awaited(heiko.cmd.app_store)
 heiko.store = store
 
--- The same calls on the plugin's store in the project with the id
--- `project`: for a job, which is in no project, in a plugin whose `uses`
--- has `chats`.
-function store.of(project)
-	return awaited(heiko.cmd.stores(project))
+-- Jobs with `uses.store` and `uses.chats` can select an owner's store.
+function store.of(owner)
+	return awaited(heiko.cmd.stores(owner))
 end
 
--- The projects known to the host (`{ id, name }` each), awaited: for a job, in
--- a plugin whose `uses` has `chats`.
-function store.projects()
-	return heiko.await(heiko.cmd.projects())
+-- The owner IDs that have a store for this plugin.
+function store.owners()
+	return heiko.await(heiko.cmd.owners())
 end
 
 end

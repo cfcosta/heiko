@@ -27,10 +27,10 @@ return heiko.plugin({
 		default = { alpha = 10, beta = "two" },
 	},
 	jobs = {
-		list_projects = {
+		list_owners = {
 			every = 3600,
 			run = function()
-				return heiko.store.projects()
+				return heiko.store.owners()
 			end,
 		},
 	},

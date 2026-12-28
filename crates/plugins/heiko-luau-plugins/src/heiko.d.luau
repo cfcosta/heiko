@@ -211,8 +211,8 @@ type StoreHandle = {
 
 type HeikoStore = StoreHandle & {
 	app: StoreHandle,
-	of: (project: string) -> StoreHandle,
-	projects: () -> { { id: string, name: string } },
+	of: (owner: string) -> StoreHandle,
+	owners: () -> { string },
 }
 
 type SearchHit = {
@@ -248,7 +248,7 @@ type SearchHandle = {
 
 type HeikoSearch = SearchHandle & {
 	app: SearchHandle,
-	of: (project: string) -> SearchHandle,
+	of: (owner: string) -> SearchHandle,
 }
 
 type HeikoText = {
@@ -391,11 +391,11 @@ type CmdSearch = {
 type HeikoCmd = {
 	store: CmdStore,
 	app_store: CmdStore,
-	stores: (project: string) -> CmdStore,
-	projects: () -> Command,
+	stores: (owner: string) -> CmdStore,
+	owners: () -> Command,
 	search: CmdSearch,
 	app_search: CmdSearch,
-	searches: (project: string) -> CmdSearch,
+	searches: (owner: string) -> CmdSearch,
 	files: {
 		read: (path: string, opts: { bytes: boolean?, limit: number?, offset: number?, lossy: boolean? }?) -> Command,
 		list: (path: string) -> Command,

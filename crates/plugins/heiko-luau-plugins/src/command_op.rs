@@ -3,12 +3,12 @@
 //! Single source of truth for command parsing, journal-flush policy, store
 //! pre-acquisition, `uses.*` capability gating, and host dispatch.
 
-/// Which KV store a store command targets.
+/// A package can use its current scope, the app or an explicit owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DataScope {
-    Own,
+    Current,
     App,
-    Project,
+    Owner,
 }
 
 /// Operation performed against a KV store session.
@@ -94,7 +94,7 @@ pub(crate) enum CommandOp {
     Decide,
     ToolCall,
     Store(DataScope, StoreOp),
-    ProjectStores,
+    StoreOwners,
     Search(DataScope, SearchOp),
     Time(TimeOp),
     Http,
@@ -113,33 +113,16 @@ pub(crate) enum CommandOp {
 
 impl CommandOp {
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        if let Some(op) = name.strip_prefix("store_").and_then(StoreOp::parse) {
-            return Some(Self::Store(DataScope::Own, op));
+        let (scope, operation) = match name.split_once('_') {
+            Some(("app", rest)) => (DataScope::App, rest),
+            Some(("owner", rest)) => (DataScope::Owner, rest),
+            _ => (DataScope::Current, name),
+        };
+        if let Some(op) = operation.strip_prefix("store_") {
+            return StoreOp::parse(op).map(|op| Self::Store(scope, op));
         }
-        if let Some(op) =
-            name.strip_prefix("app_store_").and_then(StoreOp::parse)
-        {
-            return Some(Self::Store(DataScope::App, op));
-        }
-        if let Some(op) =
-            name.strip_prefix("project_store_").and_then(StoreOp::parse)
-        {
-            return Some(Self::Store(DataScope::Project, op));
-        }
-        if let Some(op) = name.strip_prefix("search_").and_then(SearchOp::parse)
-        {
-            return Some(Self::Search(DataScope::Own, op));
-        }
-        if let Some(op) =
-            name.strip_prefix("app_search_").and_then(SearchOp::parse)
-        {
-            return Some(Self::Search(DataScope::App, op));
-        }
-        if let Some(op) = name
-            .strip_prefix("project_search_")
-            .and_then(SearchOp::parse)
-        {
-            return Some(Self::Search(DataScope::Project, op));
+        if let Some(op) = operation.strip_prefix("search_") {
+            return SearchOp::parse(op).map(|op| Self::Search(scope, op));
         }
         if crate::agents_bridge::handles(name) {
             return Some(Self::Agents);
@@ -148,7 +131,7 @@ impl CommandOp {
             "all" => Some(Self::All),
             "decide" => Some(Self::Decide),
             "tool_call" => Some(Self::ToolCall),
-            "project_stores" => Some(Self::ProjectStores),
+            "owner_stores" => Some(Self::StoreOwners),
             "chat_wake" => Some(Self::ChatWake),
             "http" => Some(Self::Http),
             "secret_has" => Some(Self::SecretHas),
@@ -179,7 +162,7 @@ impl CommandOp {
     pub(crate) const fn needs_journal(self) -> bool {
         match self {
             Self::FilesRead
-            | Self::ProjectStores
+            | Self::StoreOwners
             | Self::Transcript
             | Self::Time(_)
             | Self::SecretHas => false,
@@ -210,7 +193,7 @@ impl CommandOp {
             Self::Agents => "uses.agents",
             Self::FilesWrite => "uses.writes",
             Self::FilesRead | Self::BlobsWrite => "uses.files",
-            Self::ProjectStores | Self::Store(_, _) => "uses.store",
+            Self::StoreOwners | Self::Store(_, _) => "uses.store",
             Self::Search(_, _) => "uses.search",
             Self::Http => "uses.network",
             Self::SecretHas | Self::SecretForget => "uses.secrets",
@@ -236,11 +219,11 @@ mod tests {
             "store_list",
             "store_search",
             "app_store_get",
-            "project_store_list",
-            "project_stores",
+            "owner_store_list",
+            "owner_stores",
             "search_query",
             "app_search_query",
-            "project_search_query",
+            "owner_search_query",
             "transcript",
             "time_local",
             "time_duration",
@@ -256,7 +239,7 @@ mod tests {
             "store_delete",
             "store_commit",
             "app_store_put",
-            "project_store_commit",
+            "owner_store_commit",
             "search_upsert",
             "search_delete",
             "search_clear",
@@ -280,15 +263,35 @@ mod tests {
     }
 
     #[test]
-    fn store_scopes_match_prefixes() {
+    fn data_commands_accept_exactly_one_scope() {
         use DataScope::*;
         for (name, op) in [
-            ("store_get", CommandOp::Store(Own, StoreOp::Get)),
+            ("store_get", CommandOp::Store(Current, StoreOp::Get)),
             ("app_store_commit", CommandOp::Store(App, StoreOp::Commit)),
-            ("project_store_put", CommandOp::Store(Project, StoreOp::Put)),
-            ("project_stores", CommandOp::ProjectStores),
+            ("owner_store_put", CommandOp::Store(Owner, StoreOp::Put)),
+            ("owner_stores", CommandOp::StoreOwners),
+            ("search_clear", CommandOp::Search(Current, SearchOp::Clear)),
+            (
+                "app_search_delete",
+                CommandOp::Search(App, SearchOp::Delete),
+            ),
+            (
+                "owner_search_query",
+                CommandOp::Search(Owner, SearchOp::Query),
+            ),
         ] {
             assert_eq!(CommandOp::parse(name), Some(op));
+        }
+        for invalid in [
+            "owner_app_store_get",
+            "app_owner_search_query",
+            "app_owner_stores",
+            "app_chat_start",
+            "owner_http",
+            "owner_store_",
+            "search_get",
+        ] {
+            assert_eq!(CommandOp::parse(invalid), None, "{invalid}");
         }
     }
 }

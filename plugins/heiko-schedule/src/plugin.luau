@@ -550,8 +550,8 @@ return heiko.plugin({
 					end
 				end
 				model.retry = retry
-				for _, project in ipairs(heiko.store.projects()) do
-					wake_due(heiko.store.of(project), now, model)
+				for _, owner in ipairs(heiko.store.owners()) do
+					wake_due(heiko.store.of(owner), now, model)
 				end
 			end,
 		},

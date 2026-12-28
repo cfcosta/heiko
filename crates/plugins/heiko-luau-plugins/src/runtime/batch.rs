@@ -32,9 +32,9 @@ struct Plan<'a> {
 }
 
 fn requested_owner(call: &Command) -> Result<heiko_ui_plugin::OwnerId, String> {
-    call.args["project"]
+    call.args["owner"]
         .as_str()
-        .ok_or_else(|| format!("`{}` needs its `project`", call.op))?
+        .ok_or_else(|| format!("`{}` needs its `owner`", call.op))?
         .parse()
         .map_err(|error| format!("`{}`: {error}", call.op))
 }
@@ -56,21 +56,19 @@ impl<'a> Plan<'a> {
             })
         };
         let action = match op {
-            CommandOp::Store(_, _) | CommandOp::ProjectStores
-                if !uses.store =>
-            {
+            CommandOp::Store(_, _) | CommandOp::StoreOwners if !uses.store => {
                 return Err(denied());
             }
             CommandOp::Search(_, _) if !uses.search => return Err(denied()),
             CommandOp::Store(scope, kind) => {
                 let kv = match scope {
-                    DataScope::Own => {
+                    DataScope::Current => {
                         host.store.as_ref().ok_or_else(denied)?.0.clone()
                     }
                     DataScope::App => {
                         host.app_store.as_ref().ok_or_else(denied)?.0.clone()
                     }
-                    DataScope::Project => {
+                    DataScope::Owner => {
                         job()?.stores.of(name, requested_owner(call)?).await?
                     }
                 };
@@ -80,13 +78,13 @@ impl<'a> Plan<'a> {
             }
             CommandOp::Search(scope, kind) => {
                 let index = match scope {
-                    DataScope::Own => {
+                    DataScope::Current => {
                         host.search.as_ref().ok_or_else(denied)?.0.clone()
                     }
                     DataScope::App => {
                         host.app_search.as_ref().ok_or_else(denied)?.0.clone()
                     }
-                    DataScope::Project => job()?
+                    DataScope::Owner => job()?
                         .searches
                         .as_ref()
                         .ok_or("this host keeps no search indexes")?
@@ -94,7 +92,7 @@ impl<'a> Plan<'a> {
                 };
                 Action::Search(index, kind)
             }
-            CommandOp::ProjectStores => Action::Owners(job()?),
+            CommandOp::StoreOwners => Action::Owners(job()?),
             CommandOp::ChatWake => {
                 let conversations = job()?
                     .conversations

@@ -119,15 +119,15 @@ end
 cmd.store = make_store_cmds("store")
 cmd.app_store = make_store_cmds("app_store")
 
--- The plugin's store in the project with the id `project`, in a job of
+-- The plugin's store for `owner`, in a job of
 -- a plugin with uses.chats and uses.store.
-function cmd.stores(project)
-	return make_store_cmds("project_store", { project = tostring(project) })
+function cmd.stores(owner)
+	return make_store_cmds("owner_store", { owner = owner })
 end
 
--- The ids of the projects the plugin keeps a store in.
-function cmd.projects()
-	return command("project_stores")
+-- IDs of owners with a store for this plugin.
+function cmd.owners()
+	return command("owner_stores")
 end
 
 local function search_query_args(text, opts, extra)
@@ -207,10 +207,10 @@ end
 cmd.search = make_search_cmds("search")
 cmd.app_search = make_search_cmds("app_search")
 
--- The plugin's search index in the project with the id `project`, in a job of
+-- The plugin's search index for `owner`, in a job of
 -- a plugin with uses.chats and uses.search.
-function cmd.searches(project)
-	return make_search_cmds("project_search", { project = tostring(project) })
+function cmd.searches(owner)
+	return make_search_cmds("owner_search", { owner = owner })
 end
 
 cmd.files = {

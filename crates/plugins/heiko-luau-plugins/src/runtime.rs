@@ -2069,16 +2069,16 @@ mod tests {
         let mut exec = test_executor(stores.clone(), own.clone());
         exec.declaration.uses.store = false;
         for (op, field) in [
-            ("project_stores", "store"),
+            ("owner_stores", "store"),
             ("store_get", "store"),
             ("app_store_get", "store"),
-            ("project_store_put", "store"),
-            ("project_search_query", "search"),
+            ("owner_store_put", "store"),
+            ("owner_search_query", "search"),
         ] {
             let error = exec
                 .give(&[cmd(
                     op,
-                    json!({"project":OwnerId::Personal,"key":"k","value":1}),
+                    json!({"owner":OwnerId::Personal,"key":"k","value":1}),
                 )])
                 .await
                 .unwrap_err();
@@ -2090,8 +2090,8 @@ mod tests {
             .give(&[
                 cmd("store_put", json!({"key":"local","value":1})),
                 cmd(
-                    "project_store_put",
-                    json!({"project":OwnerId::Personal,"key":"k","value":1}),
+                    "owner_store_put",
+                    json!({"owner":OwnerId::Personal,"key":"k","value":1}),
                 ),
             ])
             .await
@@ -2129,8 +2129,8 @@ mod tests {
         for invalid in [".app", "review", "personal ", "../personal", ""] {
             let rejected = exec
                 .run(&cmd(
-                    "project_store_put",
-                    json!({"project":invalid,"key":"k2","value":9}),
+                    "owner_store_put",
+                    json!({"owner":invalid,"key":"k2","value":9}),
                 ))
                 .await;
             assert!(!rejected.ok, "accepted owner {invalid:?}");
@@ -2140,29 +2140,29 @@ mod tests {
             Some(&json!(2))
         );
 
-        // AB-BA pin: opposing orders `(project-a, project-b)` vs `(project-b, project-a)`
+        // AB-BA pin: opposing orders `(owner-a, owner-b)` vs `(owner-b, owner-a)`
         // run concurrently across many rounds without deadlocking.
         for round in 0..25 {
             let e1 = exec.clone();
             let e2 = exec.clone();
             let b1 = vec![
                 cmd(
-                    "project_store_put",
-                    json!({ "project": a, "key": format!("a{round}"), "value": 1 }),
+                    "owner_store_put",
+                    json!({ "owner": a, "key": format!("a{round}"), "value": 1 }),
                 ),
                 cmd(
-                    "project_store_put",
-                    json!({ "project": b, "key": format!("b{round}"), "value": 1 }),
+                    "owner_store_put",
+                    json!({ "owner": b, "key": format!("b{round}"), "value": 1 }),
                 ),
             ];
             let b2 = vec![
                 cmd(
-                    "project_store_put",
-                    json!({ "project": b, "key": format!("b2_{round}"), "value": 2 }),
+                    "owner_store_put",
+                    json!({ "owner": b, "key": format!("b2_{round}"), "value": 2 }),
                 ),
                 cmd(
-                    "project_store_put",
-                    json!({ "project": a, "key": format!("a2_{round}"), "value": 2 }),
+                    "owner_store_put",
+                    json!({ "owner": a, "key": format!("a2_{round}"), "value": 2 }),
                 ),
             ];
             let (r1, r2) =
@@ -2179,7 +2179,7 @@ mod tests {
     }
 
     #[hegel::test(test_cases = 60)]
-    fn random_concurrent_multi_project_batches_complete_without_deadlock(
+    fn random_concurrent_multi_owner_batches_complete_without_deadlock(
         tc: hegel::TestCase,
     ) {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -2187,7 +2187,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let projects = [
+        let owners = [
             OwnerId::Personal,
             AgentId::allocate().scope(),
             AgentId::allocate().scope(),
@@ -2208,12 +2208,12 @@ mod tests {
                         json!({ "key": key, "value": step }),
                     ));
                 } else {
-                    let project = projects[tc.draw(
-                        gs::integers::<usize>().max_value(projects.len() - 1),
+                    let owner = owners[tc.draw(
+                        gs::integers::<usize>().max_value(owners.len() - 1),
                     )];
                     batch.push(cmd(
-                        "project_store_put",
-                        json!({ "project": project, "key": key, "value": step }),
+                        "owner_store_put",
+                        json!({ "owner": owner, "key": key, "value": step }),
                     ));
                 }
             }
@@ -2232,7 +2232,7 @@ mod tests {
                 })),
             )
             .await
-            .expect("concurrent multi-project batches deadlocked");
+            .expect("concurrent multi-owner batches deadlocked");
             for res in results {
                 res.unwrap();
             }
@@ -2294,18 +2294,18 @@ mod tests {
         });
     }
 
-    /// A plugin's store in each of `projects`, as plain maps: what the
+    /// A plugin's store in each of `owners`, as plain maps: what the
     /// real stores must hold after the same commands.
     type StoreModel = std::collections::BTreeMap<
         OwnerId,
         std::collections::BTreeMap<String, Value>,
     >;
 
-    /// One store command a hook gives: on its own project's store
-    /// (`store_*`), or on the project `to`'s (`project_store_*`).
+    /// One store command a hook gives: on its own owner's store
+    /// (`store_*`), or on the owner `to`'s (`owner_store_*`).
     #[derive(Debug, Clone)]
     struct StoreStep {
-        /// The project whose store it is on, when not the hook's own.
+        /// The owner whose store it is on, when not the hook's own.
         to: Option<OwnerId>,
         op: &'static str,
         key: String,
@@ -2330,16 +2330,16 @@ mod tests {
                 }
             };
             let name = match &self.to {
-                Some(project) => {
-                    args["project"] = json!(project);
-                    format!("project_store_{}", self.op)
+                Some(owner) => {
+                    args["owner"] = json!(owner);
+                    format!("owner_store_{}", self.op)
                 }
                 None => format!("store_{}", self.op),
             };
             cmd(&name, args)
         }
 
-        /// What it does to the store of the project it is on.
+        /// What it does to the store of the owner it is on.
         fn apply(&self, store: &mut std::collections::BTreeMap<String, Value>) {
             match self.op {
                 "put" => {
@@ -2359,31 +2359,31 @@ mod tests {
         }
     }
 
-    /// Gives each batch of `steps` through the executor of the project it
-    /// names, in order, then reads every project's store back both ways:
+    /// Gives each batch of `steps` through the executor of the owner it
+    /// names, in order, then reads every owner's store back both ways:
     /// through its own hook's `store_list` and through another's
-    /// `project_store_list`. Each must be what the model holds for that
-    /// project, and nothing of any other.
-    async fn projects_keep_their_own(
+    /// `owner_store_list`. Each must be what the model holds for that
+    /// owner, and nothing of any other.
+    async fn owners_keep_their_own(
         stores: Arc<crate::store::Stores>,
-        projects: &[OwnerId],
+        owners: &[OwnerId],
         batches: &[(usize, Vec<StoreStep>)],
     ) {
         let mut executors = Vec::new();
-        for &project in projects {
-            let own = stores.of("p", project).await.unwrap();
+        for &owner in owners {
+            let own = stores.of("p", owner).await.unwrap();
             executors.push(test_executor(stores.clone(), own));
         }
-        let mut model: StoreModel = projects
+        let mut model: StoreModel = owners
             .iter()
-            .map(|project| (*project, Default::default()))
+            .map(|owner| (*owner, Default::default()))
             .collect();
         for (from, steps) in batches {
             let commands: Vec<_> =
                 steps.iter().map(StoreStep::command).collect();
             executors[*from].give(&commands).await.unwrap();
             for step in steps {
-                let on = step.to.as_ref().unwrap_or(&projects[*from]);
+                let on = step.to.as_ref().unwrap_or(&owners[*from]);
                 step.apply(model.get_mut(on).unwrap());
             }
         }
@@ -2391,8 +2391,8 @@ mod tests {
             assert!(answer.ok, "{answer:?}");
             answer.values[0].clone()
         };
-        for (at, project) in projects.iter().enumerate() {
-            let want: Vec<Value> = model[project]
+        for (at, owner) in owners.iter().enumerate() {
+            let want: Vec<Value> = model[owner]
                 .iter()
                 .map(|(key, value)| json!({ "key": key, "value": value }))
                 .collect();
@@ -2401,37 +2401,35 @@ mod tests {
                     .run(&cmd("store_list", json!({ "prefix": "" })))
                     .await,
             );
-            assert_eq!(own, json!(want), "{project}'s own store");
+            assert_eq!(own, json!(want), "{owner}'s own store");
             let other = &executors[(at + 1) % executors.len()];
             let reached = listed(
                 other
                     .run(&cmd(
-                        "project_store_list",
-                        json!({ "project": project, "prefix": "" }),
+                        "owner_store_list",
+                        json!({ "owner": owner, "prefix": "" }),
                     ))
                     .await,
             );
-            assert_eq!(reached, json!(want), "{project}'s store, reached");
+            assert_eq!(reached, json!(want), "{owner}'s store, reached");
         }
-        let mut ids = projects.to_vec();
+        let mut ids = owners.to_vec();
         ids.sort();
         let kept =
-            listed(executors[0].run(&cmd("project_stores", json!({}))).await);
-        assert_eq!(kept, json!(ids), "the projects it keeps a store in");
+            listed(executors[0].run(&cmd("owner_stores", json!({}))).await);
+        assert_eq!(kept, json!(ids), "the owners it keeps a store in");
     }
 
-    /// ADR 0075, the store's scope: a plugin's store for one project
-    /// never returns another project's keys, under any order of puts,
+    /// ADR 0075, the store's scope: a plugin's store for one owner
+    /// never returns another owner's keys, under any order of puts,
     /// deletes and commits given through `store_*` (a hook's own
-    /// project) and `project_store_*` (any project, by id), alone or
+    /// owner) and `owner_store_*` (any owner, by id), alone or
     /// several in one step, on disk or in memory. The ids are the kind
     /// that could meet in a file's name, and the keys are shared.
     #[hegel::test(test_cases = 60)]
-    fn a_projects_store_never_returns_another_projects_keys(
-        tc: hegel::TestCase,
-    ) {
+    fn an_owners_store_never_returns_another_owners_keys(tc: hegel::TestCase) {
         let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
-        let projects: Vec<_> = std::iter::once(OwnerId::Personal)
+        let owners: Vec<_> = std::iter::once(OwnerId::Personal)
             .chain((1..count).map(|_| AgentId::allocate().scope()))
             .collect();
         let keys = ["k", "a", "a/b"];
@@ -2449,7 +2447,7 @@ mod tests {
             let mut steps = Vec::new();
             for _ in 0..size {
                 let to = tc.draw(gs::booleans()).then(|| {
-                    projects
+                    owners
                         [tc.draw(gs::integers::<usize>().max_value(count - 1))]
                 });
                 let op = ["put", "delete", "commit"]
@@ -2483,7 +2481,7 @@ mod tests {
             } else {
                 crate::store::Stores::memory()
             });
-            projects_keep_their_own(stores, &projects, &batches).await;
+            owners_keep_their_own(stores, &owners, &batches).await;
         });
     }
 
@@ -2493,12 +2491,12 @@ mod tests {
     async fn personal_and_agent_stores_are_independent_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let stores = Arc::new(crate::store::Stores::at(dir.path().to_owned()));
-        let projects = [
+        let owners = [
             OwnerId::Personal,
             AgentId::allocate().scope(),
             AgentId::allocate().scope(),
         ];
-        let [me, one, two] = projects;
+        let [me, one, two] = owners;
         let step = |to, op, key: &str, value, expect| StoreStep {
             to,
             op,
@@ -2520,12 +2518,12 @@ mod tests {
             ),
             (2, vec![step(Some(me), "delete", "k", 0, None)]),
         ];
-        projects_keep_their_own(stores.clone(), &projects, &batches).await;
-        let of = |project: OwnerId| {
+        owners_keep_their_own(stores.clone(), &owners, &batches).await;
+        let of = |owner: OwnerId| {
             let stores = stores.clone();
             async move {
                 stores
-                    .of("p", project)
+                    .of("p", owner)
                     .await
                     .unwrap()
                     .everything()
@@ -2542,8 +2540,8 @@ mod tests {
             ])
         );
         assert_eq!(of(two).await, BTreeMap::from([("k".to_owned(), json!(3))]));
-        for project in projects {
-            let file = format!("{project}.db");
+        for owner in owners {
+            let file = format!("{owner}.db");
             assert!(dir.path().join("p").join(&file).is_file(), "{file}");
         }
     }

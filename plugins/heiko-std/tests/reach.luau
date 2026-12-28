@@ -404,7 +404,7 @@ t.hooks("concurrent store.bump calls are linearizable under interleaving", {
 	steps = 15,
 }, { cases = 40 })
 
-t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, and store.projects lists projects", function()
+t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, and store.owners lists owner IDs", function()
 	local run = t.run({
 		store = { items = array({}) },
 		stores = {
@@ -432,15 +432,15 @@ t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, a
 	end)
 	t.errors(function()
 		run:call(function()
-			return heiko.store.projects()
+			return heiko.store.owners()
 		end)
-	end, "only a job reaches every project")
-	local projects = run:job("list_projects")
+	end, "only a job reaches every owner")
+	local owners = run:job("list_owners")
 	t.equal(got.wrong, false, "CAS must reject {} when key holds array({})")
 	t.equal(got.right, true, "CAS succeeds when array({}) matches")
 	t.equal(got.rev, { 1, 3 })
 	t.equal(got.stored_rev, 3)
-	t.equal(#projects, 2)
+	t.equal(owners, { "alpha", "beta" })
 end)
 
 t.case("decide.valid_p and find_model cover edge cases", function()

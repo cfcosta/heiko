@@ -269,7 +269,7 @@ local function make_set(list)
 	return out
 end
 
--- In-memory store engine shared by `store_*`, `app_store_*`, and `project_store_*`.
+-- In-memory store engine shared by `store_*`, `app_store_*`, and `owner_store_*`.
 local function commit_on(store, args)
 	for key, value in pairs(args.expect or {}) do
 		local now = store[key]
@@ -873,7 +873,7 @@ function test.run(spec)
 		search_prefix = "run-" .. tostring(test._next_search_run)
 	end
 	if uses.search then
-		install_search_fakes(fakes, "search", function() return search_prefix .. ":project:" .. tostring(spec.project or "default") end)
+		install_search_fakes(fakes, "search", function() return search_prefix .. ":owner:" .. tostring(spec.project or "default") end)
 		install_search_fakes(fakes, "app_search", function() return search_prefix .. ":app" end)
 	end
 	if uses.network and #uses.network > 0 then
@@ -933,17 +933,17 @@ function test.run(spec)
 	local function job_only(fake)
 		return function(args)
 			if not in_job then
-				error("only a job reaches every project and wakes chats", 0)
+				error("only a job reaches every owner and wakes chats", 0)
 			end
 			return fake(args)
 		end
 	end
 	if uses.chats then
 		local function store_of(args)
-			stores[args.project] = stores[args.project] or {}
-			return stores[args.project]
+			stores[args.owner] = stores[args.owner] or {}
+			return stores[args.owner]
 		end
-		fakes.project_stores = job_only(function()
+		fakes.owner_stores = job_only(function()
 			local names = {}
 			for name in pairs(stores) do
 				table.insert(names, name)
@@ -951,10 +951,10 @@ function test.run(spec)
 			table.sort(names)
 			return array(names)
 		end)
-		install_store_fakes(fakes, "project_store", store_of, job_only)
+		install_store_fakes(fakes, "owner_store", store_of, job_only)
 		if uses.search then
-			install_search_fakes(fakes, "project_search", function(args)
-				return search_prefix .. ":project:" .. tostring(args.project or "default")
+			install_search_fakes(fakes, "owner_search", function(args)
+				return search_prefix .. ":owner:" .. tostring(args.owner or "default")
 			end, job_only)
 		end
 		fakes.chat_wake = job_only(function(args)

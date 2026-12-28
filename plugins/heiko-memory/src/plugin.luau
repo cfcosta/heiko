@@ -776,11 +776,8 @@ local plugin = heiko.plugin({
 					end
 				end
 				nap_if_pending(memory.user_scope())
-				for _, entry in heiko.store.projects() or {} do
-					local pid: unknown = if type(entry) == "table" then entry.id else entry
-					if type(pid) == "string" and pid ~= "" and pid ~= ".app" then
-						nap_if_pending(memory.project_scope(pid))
-					end
+				for _, owner in heiko.store.owners() do
+					nap_if_pending(memory.project_scope(owner))
 				end
 			end,
 		},
