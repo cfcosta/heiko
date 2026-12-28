@@ -341,10 +341,14 @@ An action is a message to the same model, not a copy: a Pause pressed
 while the check waits is in `model.goal` when the check goes on, and
 nothing is lost or done twice.
 
-`heiko.all({ command, ... })` awaits several at once and answers a list,
-in order, each `{ ok, values, error }`: `values` is the list of what
-that command answered (a JSON null in it stays `json.null`), `error`
-why it failed. One that fails does not raise.
+`heiko.all({ command, ... })` runs commands in parallel and returns a list
+in input order. Each entry is `{ ok = true, values = ... }` or
+`{ ok = false, error = ... }`. JSON nulls stay `json.null`. A command
+failure affects that entry alone.
+
+The host checks the batch structure before starting any command. A batch
+can contain up to 64 commands across four levels. An empty nested batch
+counts as one command. A malformed or oversized batch raises an error.
 
 `env` holds:
 

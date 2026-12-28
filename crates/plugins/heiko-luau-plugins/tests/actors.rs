@@ -213,12 +213,10 @@ mod host {
             .unwrap();
         let step = actor
             .deliver(
-                &Message::Answer {
-                    id: "h1".into(),
-                    ok: true,
-                    values: vec![json!({ "met": 0.9 }), json!(0)],
-                    error: None,
-                },
+                &Message::answer(
+                    "h1",
+                    Ok(vec![json!({ "met": 0.9 }), json!(0)]),
+                ),
                 LIMIT,
             )
             .unwrap();
@@ -790,7 +788,7 @@ return heiko.plugin({
         #[rule]
         fn answer_waiting(&mut self, tc: hegel::TestCase) {
             use hegel::generators as gs;
-            use heiko_luau_plugins::actor::Answer;
+
             let waiting =
                 self.runtime.block_on(self.mailbox.waiting()).unwrap();
             tc.assume(!waiting.is_empty());
@@ -800,9 +798,9 @@ return heiko.plugin({
             let value =
                 tc.draw(gs::integers::<i64>().min_value(-3).max_value(3));
             let answer = if ok {
-                Answer::of(json!({ "probability": value }))
+                Ok(vec![json!({ "probability": value })])
             } else {
-                Answer::failed("no answer")
+                Err("no answer".into())
             };
             self.runtime
                 .block_on(self.mailbox.answer(
@@ -910,7 +908,6 @@ return heiko.plugin({
     /// Does `ops` to a live mailbox, and after each makes it again from
     /// its journal: the same model and the same hooks under way.
     fn replays_as_it_went(ops: Vec<Op>) {
-        use heiko_luau_plugins::actor::Answer;
         block_on_io(async {
             let files = crate::common::plugin_files("waits", WAITS);
             let modules = files.modules().unwrap();
@@ -985,9 +982,9 @@ return heiko.plugin({
                             continue;
                         };
                         let answer = if ok {
-                            Answer::of(json!({ "probability": value }))
+                            Ok(vec![json!({ "probability": value })])
                         } else {
-                            Answer::failed("no answer")
+                            Err("no answer".into())
                         };
                         mailbox
                             .answer(id, answer, &executor, LIMIT)

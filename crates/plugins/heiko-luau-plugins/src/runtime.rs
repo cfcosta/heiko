@@ -1845,10 +1845,78 @@ impl std::fmt::Debug for Executor {
 
 /// Maximum number of commands a single `heiko.all(...)` may fan out.
 const MAX_ALL_FANOUT: usize = 64;
-/// Maximum total commands across a nested `heiko.all(...)` tree.
+/// Maximum leaves (including empty batches) across a `heiko.all` tree.
 const MAX_ALL_TOTAL: usize = 64;
 /// Maximum nesting depth of `heiko.all(...)` commands.
 const MAX_ALL_DEPTH: usize = 4;
+
+/// Prove the shape and size of the entire call tree before scheduling
+/// any leaf. A valid tree still reports individual command failures.
+enum Parallel {
+    One(crate::actor::Command),
+    All(Vec<Self>),
+}
+
+impl Parallel {
+    fn parse(
+        command: crate::actor::Command,
+        depth: usize,
+        remaining: &mut usize,
+    ) -> Result<Self, String> {
+        if command.op == "all" {
+            if depth >= MAX_ALL_DEPTH {
+                return Err(format!(
+                    "`heiko.all` nested deeper than {MAX_ALL_DEPTH}"
+                ));
+            }
+            let calls: Vec<crate::actor::Command> =
+                serde_json::from_value(command.args).map_err(|error| {
+                    format!("`heiko.all` expects a list of commands: {error}")
+                })?;
+            if calls.len() > MAX_ALL_FANOUT {
+                return Err(format!(
+                    "`heiko.all` accepts at most {MAX_ALL_FANOUT} commands (got {})",
+                    calls.len()
+                ));
+            }
+            if calls.is_empty() {
+                Self::leaf(remaining)?;
+            }
+            calls
+                .into_iter()
+                .map(|call| Self::parse(call, depth + 1, remaining))
+                .collect::<Result<_, _>>()
+                .map(Self::All)
+        } else {
+            Self::leaf(remaining)?;
+            Ok(Self::One(command))
+        }
+    }
+
+    fn leaf(remaining: &mut usize) -> Result<(), String> {
+        *remaining = remaining.checked_sub(1).ok_or_else(|| format!(
+            "`heiko.all` accepts at most {MAX_ALL_TOTAL} total commands across nested calls"
+        ))?;
+        Ok(())
+    }
+
+    async fn run(self, host: &Executor) -> crate::actor::Answer {
+        match self {
+            Self::One(command) => host.execute(&[command]).await,
+            Self::All(calls) => {
+                let replies = futures_util::future::join_all(
+                    calls.into_iter().map(|call| Box::pin(call.run(host))),
+                )
+                .await;
+                let answers = replies.into_iter().map(|reply| match reply {
+                    Ok(values) => json!({"ok":true, "values":values}),
+                    Err(error) => json!({"ok":false, "error":error}),
+                });
+                Ok(vec![Value::Array(answers.collect())])
+            }
+        }
+    }
+}
 
 impl Executor {
     /// What `loaded`'s commands reach in `context`, through `reach`.
@@ -1878,62 +1946,12 @@ impl Executor {
     /// Carries out `command` and gives its answer.
     pub async fn run(
         &self,
-        command: &crate::actor::Command,
+        command: crate::actor::Command,
     ) -> crate::actor::Answer {
-        let total = std::sync::atomic::AtomicUsize::new(0);
-        self.run_depth(command, 0, &total).await
+        let mut remaining = MAX_ALL_TOTAL;
+        Parallel::parse(command, 0, &mut remaining)?.run(self).await
     }
 
-    async fn run_depth(
-        &self,
-        command: &crate::actor::Command,
-        depth: usize,
-        total: &std::sync::atomic::AtomicUsize,
-    ) -> crate::actor::Answer {
-        if command.op == "all" {
-            if depth >= MAX_ALL_DEPTH {
-                return crate::actor::Answer::failed(format!(
-                    "`heiko.all` nested deeper than {MAX_ALL_DEPTH}"
-                ));
-            }
-            let commands: Vec<crate::actor::Command> =
-                match serde_json::from_value(command.args.clone()) {
-                    Ok(commands) => commands,
-                    Err(error) => {
-                        return crate::actor::Answer::failed(format!(
-                            "`heiko.all` expects a list of commands: {error}"
-                        ));
-                    }
-                };
-            if commands.len() > MAX_ALL_FANOUT {
-                return crate::actor::Answer::failed(format!(
-                    "`heiko.all` accepts at most {MAX_ALL_FANOUT} commands (got {})",
-                    commands.len()
-                ));
-            }
-            let leaf_count = commands.iter().filter(|c| c.op != "all").count();
-            let used = total
-                .fetch_add(leaf_count, std::sync::atomic::Ordering::Relaxed)
-                + leaf_count;
-            if used > MAX_ALL_TOTAL {
-                return crate::actor::Answer::failed(format!(
-                    "`heiko.all` accepts at most {MAX_ALL_TOTAL} total commands across nested calls"
-                ));
-            }
-            let answers = futures_util::future::join_all(commands.iter().map(
-                |command| Box::pin(self.run_depth(command, depth + 1, total)),
-            ))
-            .await;
-            return crate::actor::Answer::of(json!(answers));
-        }
-        match self.execute(std::slice::from_ref(command)).await {
-            Ok(values) => crate::actor::Answer::values(values),
-            Err(error) => crate::actor::Answer::failed(error),
-        }
-    }
-
-    /// Run the step in order. Each distinct database gets one transaction
-    /// up to the next wake, which must see earlier writes, or the end.
     pub async fn give(
         &self,
         commands: &[crate::actor::Command],
@@ -2062,12 +2080,12 @@ mod tests {
 
         for invalid in [".app", "review", "personal ", "../personal", ""] {
             let rejected = exec
-                .run(&cmd(
+                .run(cmd(
                     "owner_store_put",
                     json!({"owner":invalid,"key":"k2","value":9}),
                 ))
                 .await;
-            assert!(!rejected.ok, "accepted owner {invalid:?}");
+            assert!(rejected.is_err(), "accepted owner {invalid:?}");
         }
         assert_eq!(
             app_kv.everything().await.unwrap().get("k2"),
@@ -2174,23 +2192,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nested_heiko_all_enforces_total_command_budget() {
+    async fn invalid_parallel_batches_do_not_start_their_first_write() {
         let stores = Arc::new(crate::store::Stores::memory());
         let own = stores.of("p", crate::Scope::App).await.unwrap();
-        let exec = test_executor(stores, own);
-
-        // 8 groups of 10 leaf commands = 80 > MAX_ALL_TOTAL (64), even though
-        // each level has <= MAX_ALL_FANOUT (64) and depth <= MAX_ALL_DEPTH (4).
-        let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
-        let group = json!({ "op": "all", "args": vec![leaf; 10] });
-        let nested = cmd("all", json!(vec![group; 8]));
-        let answer = exec.run(&nested).await;
-        // At least one nested group must fail with the total-command cap.
-        let text = serde_json::to_string(&answer).unwrap();
-        assert!(
-            text.contains("total commands"),
-            "expected nested heiko.all total cap failure, got {text}"
-        );
+        let exec = test_executor(stores, own.clone());
+        let read = json!({"op":"store_get","args":{"key":"k"}});
+        let mut deep = read.clone();
+        for _ in 0..MAX_ALL_DEPTH {
+            deep = json!({"op":"all","args":[deep]});
+        }
+        let write = json!({"op":"store_put","args":{"key":"k","value":1}});
+        let too_many =
+            json!({"op":"all","args":vec![read.clone();MAX_ALL_TOTAL]});
+        for (bad, reason) in [
+            (too_many, "total commands"),
+            (deep, "nested deeper"),
+            (json!({"op":"all","args":[true]}), "list of commands"),
+            (
+                json!({"op":"all","args":vec![read;MAX_ALL_FANOUT + 1]}),
+                "at most",
+            ),
+        ] {
+            let answer = exec.run(cmd("all", json!([write, bad]))).await;
+            let stored = own.everything().await.unwrap();
+            assert!(
+                stored.is_empty(),
+                "rejected {reason} after writing {stored:?}"
+            );
+            assert!(answer.unwrap_err().contains(reason));
+        }
     }
 
     #[hegel::test(test_cases = 50)]
@@ -2212,18 +2242,19 @@ mod tests {
             let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
             let group = json!({ "op": "all", "args": vec![leaf; per_group] });
             let nested = cmd("all", json!(vec![group; groups]));
-            let answer = exec.run(&nested).await;
-            let text = serde_json::to_string(&answer).unwrap();
+            let answer = exec.run(nested).await;
             if total_leaves > MAX_ALL_TOTAL {
-                assert!(
-                    text.contains("total commands"),
-                    "expected cap failure for {groups}x{per_group}={total_leaves}, got {text}"
-                );
+                assert!(answer.unwrap_err().contains("total commands"));
             } else {
-                assert!(
-                    !text.contains("total commands"),
-                    "unexpected cap failure for {groups}x{per_group}={total_leaves}: {text}"
-                );
+                let reply = answer.unwrap();
+                let groups_received = reply[0].as_array().unwrap();
+                assert_eq!(groups_received.len(), groups);
+                for group in groups_received {
+                    assert_eq!(group["ok"], true);
+                    let leaves = group["values"][0].as_array().unwrap();
+                    assert_eq!(leaves.len(), per_group);
+                    assert!(leaves.iter().all(|leaf| leaf["ok"] == true));
+                }
             }
         });
     }
@@ -2322,8 +2353,7 @@ mod tests {
             }
         }
         let listed = |answer: crate::actor::Answer| -> Value {
-            assert!(answer.ok, "{answer:?}");
-            answer.values[0].clone()
+            answer.unwrap().remove(0)
         };
         for (at, owner) in owners.iter().enumerate() {
             let want: Vec<Value> = model[owner]
@@ -2332,14 +2362,14 @@ mod tests {
                 .collect();
             let own = listed(
                 executors[at]
-                    .run(&cmd("store_list", json!({ "prefix": "" })))
+                    .run(cmd("store_list", json!({ "prefix": "" })))
                     .await,
             );
             assert_eq!(own, json!(want), "{owner}'s own store");
             let other = &executors[(at + 1) % executors.len()];
             let reached = listed(
                 other
-                    .run(&cmd(
+                    .run(cmd(
                         "owner_store_list",
                         json!({ "owner": owner, "prefix": "" }),
                     ))
@@ -2350,7 +2380,7 @@ mod tests {
         let mut ids = owners.to_vec();
         ids.sort();
         let kept =
-            listed(executors[0].run(&cmd("owner_stores", json!({}))).await);
+            listed(executors[0].run(cmd("owner_stores", json!({}))).await);
         assert_eq!(kept, json!(ids), "the owners it keeps a store in");
     }
 

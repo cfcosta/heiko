@@ -20,11 +20,7 @@ type Command = {
 	args: any,
 }
 
-type AllReply = {
-	ok: boolean,
-	values: { any }?,
-	error: string?,
-}
+type AllReply = { ok: true, values: { any } } | { ok: false, error: string }
 
 type SecretRef = {
 	["$secret"]: string,

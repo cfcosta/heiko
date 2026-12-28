@@ -928,9 +928,13 @@ reads and waits are awaited, `local v = heiko.await(cmd.store.get(k))`
 (`nil` for a missing value; the decider's answer and its cost; an infer's answer
 unwrapped, or raised), and writes are given,
 `heiko.give(cmd.store.put(k, v))`, carried out when the step ends. A host
-tool is `cmd.tool(name, args)`, and `heiko.all({ ... })` awaits several at
-once, answering a list of `{ ok, values, error }`. A failed command
-raises its own message. `heiko.log(text)` writes the plugin's log.
+tool is `cmd.tool(name, args)`. Use `heiko.all({ ... })` to run commands
+in parallel. Each reply in input order is `{ ok = true, values = ... }`
+or `{ ok = false, error = ... }`. The host checks the batch structure
+before starting any command. It accepts up to 64 commands across four
+levels, counting an empty nested batch as one command. Once execution
+starts, a command can fail independently of its siblings. Use
+`heiko.log(text)` to write to the plugin's log.
 
 The host takes a model's messages one at a time: a hook's code from one
 await to the next is a step, and no other message is handled while it

@@ -401,10 +401,10 @@ impl Mailbox {
                     if let (Some(why), true) =
                         (&step.not_given, step.waits.contains_key(&id))
                     {
-                        message = Answer::failed(why.clone()).to(&id);
+                        message = Message::answer(&id, Err(why.clone()));
                         continue;
                     }
-                    step.waits.get(&id).cloned()
+                    step.waits.remove(&id)
                 }
                 Err(error) => return Err(HookError::Host(error)),
             };
@@ -431,7 +431,7 @@ impl Mailbox {
                             MAX_HOOK_WALL.as_secs()
                         ),
                     },
-                    answer = executor.run(&command) => answer.to(&id),
+                    answer = executor.run(command) => Message::answer(&id, answer),
                 }
             } else {
                 tokio::select! {
@@ -447,7 +447,7 @@ impl Mailbox {
                             MAX_HOOK_WALL.as_secs()
                         ),
                     },
-                    answer = executor.run(&command) => answer.to(&id),
+                    answer = executor.run(command) => Message::answer(&id, answer),
                 }
             };
         }
@@ -478,7 +478,8 @@ impl Mailbox {
             .filter(|_| {
                 !matches!(
                     message,
-                    Message::Cancel { .. } | Message::Answer { ok: false, .. }
+                    Message::Cancel { .. }
+                        | Message::Answer { result: Err(_), .. }
                 )
             })
             .cloned();
@@ -631,8 +632,8 @@ impl Mailbox {
         else {
             return Err(HookError::Host(format!("no hook {id} awaits")));
         };
-        let answer = executor.run(&command).await;
-        self.drive(id, answer.to(id), executor, limit, cancel)
+        let answer = executor.run(command).await;
+        self.drive(id, Message::answer(id, answer), executor, limit, cancel)
             .await
             .map(|done| done.value)
     }
@@ -646,7 +647,8 @@ impl Mailbox {
         executor: &Executor,
         limit: Duration,
     ) -> Result<Step, String> {
-        self.step(&answer.to(id), executor, limit, None).await
+        self.step(&Message::answer(id, answer), executor, limit, None)
+            .await
     }
 }
 

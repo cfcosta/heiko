@@ -92,75 +92,36 @@ pub struct Step {
     pub not_given: Option<String>,
 }
 
-/// A command's answer, as the hook that awaits it gets it.
+/// A journaled delivery to one hook.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Answer {
-    pub ok: bool,
-    #[serde(default)]
-    pub values: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-impl Answer {
-    pub fn values(values: Vec<Value>) -> Self {
-        Self {
-            ok: true,
-            values,
-            error: None,
-        }
-    }
-
-    pub fn of(value: Value) -> Self {
-        Self::values(vec![value])
-    }
-
-    pub fn failed(error: impl Into<String>) -> Self {
-        Self {
-            ok: false,
-            values: Vec::new(),
-            error: Some(error.into()),
-        }
-    }
-
-    /// The message that gives it to the hook `id`.
-    pub fn to(self, id: &str) -> Message {
-        Message::Answer {
-            id: id.to_owned(),
-            ok: self.ok,
-            values: self.values,
-            error: self.error,
-        }
-    }
-}
-
-/// A message for a model's mailbox.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Message {
-    /// Starts the hook at `path` as `id`, with `input` and `env`.
     Call {
         id: String,
         path: Vec<String>,
-        #[serde(default)]
         input: Value,
-        #[serde(default)]
         env: Value,
     },
-    /// The answer to what `id` awaits.
     Answer {
         id: String,
-        ok: bool,
-        #[serde(default)]
-        values: Vec<Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
+        result: Answer,
     },
-    /// Ends `id`, its await raising `why`.
-    Cancel { id: String, why: String },
+    Cancel {
+        id: String,
+        why: String,
+    },
 }
 
+pub type Answer = Result<Vec<Value>, String>;
+
 impl Message {
+    pub fn answer(id: &str, result: Answer) -> Self {
+        Self::Answer {
+            id: id.to_owned(),
+            result,
+        }
+    }
+
     /// The hook it is for.
     pub fn id(&self) -> &str {
         match self {
@@ -412,22 +373,20 @@ fn message_to_lua(lua: &Lua, message: &Message) -> mlua::Result<Table> {
             table.raw_set("input", to_lua(lua, input)?)?;
             table.raw_set("env", to_lua(lua, env)?)?;
         }
-        Message::Answer {
-            id,
-            ok,
-            values,
-            error,
-        } => {
+        Message::Answer { id, result } => {
             table.raw_set("kind", "answer")?;
             table.raw_set("id", id.as_str())?;
-            table.raw_set("ok", *ok)?;
-            let lua_values = lua.create_table_with_capacity(values.len(), 0)?;
-            for (index, item) in values.iter().enumerate() {
-                lua_values.raw_set(index + 1, to_lua(lua, item)?)?;
-            }
-            table.raw_set("values", lua_values)?;
-            if let Some(error) = error.as_deref() {
-                table.raw_set("error", error)?;
+            table.raw_set("ok", result.is_ok())?;
+            match result {
+                Ok(values) => {
+                    let lua_values =
+                        lua.create_table_with_capacity(values.len(), 0)?;
+                    for (index, item) in values.iter().enumerate() {
+                        lua_values.raw_set(index + 1, to_lua(lua, item)?)?;
+                    }
+                    table.raw_set("values", lua_values)?;
+                }
+                Err(error) => table.raw_set("error", error.as_str())?,
             }
         }
         Message::Cancel { id, why } => {
