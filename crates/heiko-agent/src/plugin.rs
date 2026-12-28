@@ -15,10 +15,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use heiko_ai::{
-    llm::{Llm, LlmError, LlmSession},
+    call::End,
+    llm::{EventStream, Llm, LlmError, LlmSession},
     message::{AssistantMessage, Message, Timestamp, Usage},
     responses::request::{ReasoningEffort, Settings},
-    retry::{AttemptBudget, Class, RetryPolicy, jitter},
+    retry::{AttemptBudget, RetryPolicy},
 };
 use heiko_store::{Entry, Store, StoreError, TurnUsage};
 use serde_json::Value;
@@ -27,10 +28,7 @@ use tokio_util::sync::CancellationToken;
 pub use crate::error::PluginError;
 use crate::{
     event::{RunEvent, StopReason},
-    runner::{
-        Clock,
-        respond::{self, Reading, Streamed},
-    },
+    runner::{Clock, respond},
     tool::{AgentTool, RunId, ToolOutput, ToolSource},
     validation::ArgumentSchema,
 };
@@ -785,10 +783,15 @@ impl PluginCtx {
     /// not open, the run was cancelled, or the stream broke.
     pub async fn ask(
         &self,
-        settings: Settings,
+        mut settings: Settings,
         input: &[Message],
     ) -> Result<AssistantMessage, AskError> {
-        self.ask_with_observer(settings, input, None).await
+        self.ask_with(
+            SideSession::New(self.llm.as_ref(), &mut settings),
+            input,
+            None,
+        )
+        .await
     }
 
     /// Asks the model with admission and usage reporting for each provider
@@ -796,30 +799,34 @@ impl PluginCtx {
     /// request is opened. A permit is held only while that attempt runs.
     pub async fn ask_observed(
         &self,
-        settings: Settings,
+        mut settings: Settings,
         input: &[Message],
         observer: &dyn AskObserver,
     ) -> Result<AssistantMessage, AskError> {
-        self.ask_with_observer(settings, input, Some(observer))
-            .await
+        self.ask_with(
+            SideSession::New(self.llm.as_ref(), &mut settings),
+            input,
+            Some(observer),
+        )
+        .await
     }
 
-    async fn ask_with_observer(
+    async fn ask_with(
         &self,
-        settings: Settings,
+        session: SideSession<'_>,
         input: &[Message],
         observer: Option<&dyn AskObserver>,
     ) -> Result<AssistantMessage, AskError> {
-        let now = || self.now();
-        let charge = |usage: &Usage| self.charge(usage);
         Asking {
-            llm: self.llm.as_ref(),
-            retry: self.retry,
+            session,
+            input,
+            observer,
+            permit: None,
             cancel: &self.cancel,
-            now: &now,
-            charge: &charge,
+            now: &|| self.now(),
+            charge: &|usage| self.charge(usage),
         }
-        .ask(settings, input, observer)
+        .run(self.retry)
         .await
     }
 
@@ -833,26 +840,8 @@ impl PluginCtx {
         session: &mut dyn LlmSession,
         input: &[Message],
     ) -> Result<AssistantMessage, AskError> {
-        let now = || self.now();
-        let charge = |usage: &Usage| self.charge(usage);
-        let asking = Asking {
-            llm: self.llm.as_ref(),
-            retry: self.retry,
-            cancel: &self.cancel,
-            now: &now,
-            charge: &charge,
-        };
-        let budget = AttemptBudget::new(self.retry);
-        loop {
-            let stream = session.respond_with(input, self.now(), &budget);
-            let (message, class) = asking.read(stream, None).await?;
-            let Some(delay) = budget.retry(class, jitter()) else {
-                return Ok(message);
-            };
-            if !respond::wait(&self.cancel, delay).await {
-                return Err(AskError::Cancelled);
-            }
-        }
+        self.ask_with(SideSession::Borrowed(session), input, None)
+            .await
     }
 
     /// Charges usage, cost included, to the run: it counts toward the
@@ -983,154 +972,148 @@ impl PluginCtx {
 /// [`PluginCtx::ask`], the final response can still be a failed one.
 pub async fn ask_outside(
     llm: &dyn Llm,
-    settings: Settings,
+    mut settings: Settings,
     input: &[Message],
     retry: RetryPolicy,
     cancel: &CancellationToken,
     charge: &(dyn Fn(&Usage) + Sync),
 ) -> Result<AssistantMessage, AskError> {
-    let clock = crate::runner::system_clock();
     Asking {
-        llm,
-        retry,
+        session: SideSession::New(llm, &mut settings),
+        input,
+        observer: None,
+        permit: None,
         cancel,
-        now: &*clock,
+        now: &crate::runner::system_time,
         charge,
     }
-    .ask(settings, input, None)
+    .run(retry)
     .await
 }
 
-/// One side request's attempts: in a run, its context's; outside, the
-/// caller's.
+enum SideSession<'a> {
+    New(&'a dyn Llm, &'a mut Settings),
+    Open(Box<dyn LlmSession>),
+    Borrowed(&'a mut dyn LlmSession),
+}
+
 struct Asking<'a> {
-    llm: &'a dyn Llm,
-    retry: RetryPolicy,
+    session: SideSession<'a>,
+    input: &'a [Message],
+    observer: Option<&'a dyn AskObserver>,
+    permit: Option<Box<dyn AskPermit>>,
     cancel: &'a CancellationToken,
     now: &'a (dyn Fn() -> Timestamp + Sync),
     charge: &'a (dyn Fn(&Usage) + Sync),
 }
 
 impl Asking<'_> {
-    async fn ask(
-        &self,
-        settings: Settings,
-        input: &[Message],
-        observer: Option<&dyn AskObserver>,
-    ) -> Result<AssistantMessage, AskError> {
-        if settings.max_output_tokens.is_some()
-            && !self.llm.supports_output_token_limit()
-        {
-            return Err(AskError::OutputLimitUnsupported);
+    fn report(&mut self, usage: &Usage, end: AskAttemptEnd) {
+        if end == AskAttemptEnd::Finished {
+            (self.charge)(usage);
         }
-        let mut session = None;
-        let budget = AttemptBudget::new(self.retry);
-        let budget = if observer.is_some() {
-            budget.observed()
-        } else {
-            budget
-        };
-        loop {
-            let mut permit = if let Some(observer) = observer {
-                let admitted = tokio::select! {
-                    biased;
-                    _ = self.cancel.cancelled() => return Err(AskError::Cancelled),
-                    result = observer.admit(budget.number(), self.cancel) => result,
-                };
-                // An observer can cancel while returning a rejection in this
-                // same poll. Cancellation still wins and any permit is dropped.
-                if self.cancel.is_cancelled() {
-                    return Err(AskError::Cancelled);
-                }
-                Some(admitted.map_err(AskError::Admission)?)
-            } else {
-                None
-            };
-            if session.is_none() {
-                let opened = tokio::select! {
-                    biased;
-                    _ = self.cancel.cancelled() => {
-                        if let Some(permit) = &mut permit {
-                            permit.report(&Usage::default(), AskAttemptEnd::Cancelled);
-                        }
-                        return Err(AskError::Cancelled);
-                    }
-                    opened = self.llm.open(settings.clone()) => opened,
-                };
-                match opened {
-                    Ok(opened) => session = Some(opened),
-                    Err(error) => {
-                        if let Some(permit) = &mut permit {
-                            permit.report(
-                                &Usage::default(),
-                                AskAttemptEnd::OpenFailed,
-                            );
-                        }
-                        return Err(AskError::Open(error));
-                    }
-                }
-            }
-            let stream = session
-                .as_mut()
-                .expect("session opened")
-                .respond_with(input, (self.now)(), &budget);
-            let (message, class) = self.read(stream, permit.as_mut()).await?;
-            let Some(delay) = budget.retry(class, jitter()) else {
-                return Ok(message);
-            };
-            drop(permit);
-            if !respond::wait(self.cancel, delay).await {
-                return Err(AskError::Cancelled);
-            }
+        if let Some(mut permit) = self.permit.take() {
+            permit.report(usage, end);
         }
     }
 
-    /// Reads one attempt's response to its end, charging its usage and
-    /// reporting it to `permit`. An error when it did not finish.
-    async fn read(
-        &self,
-        stream: heiko_ai::llm::EventStream,
-        permit: Option<&mut Box<dyn AskPermit>>,
-    ) -> Result<(AssistantMessage, Class), AskError> {
-        match Reading::new(stream).read_all(self.cancel).await {
-            Streamed::Finished(message, class) => {
-                (self.charge)(&message.usage);
-                if let Some(permit) = permit {
-                    permit.report(&message.usage, AskAttemptEnd::Finished);
-                }
-                Ok((message, class))
-            }
-            streamed => {
-                let (accumulator, end, error) = match streamed {
-                    Streamed::Cancelled(accumulator) => (
-                        accumulator,
-                        AskAttemptEnd::Cancelled,
-                        AskError::Cancelled,
-                    ),
-                    Streamed::BrokeGrammar(accumulator) => (
-                        accumulator,
-                        AskAttemptEnd::BrokeGrammar,
-                        AskError::BrokeGrammar,
-                    ),
-                    Streamed::NoTerminal(accumulator) => (
-                        accumulator,
-                        AskAttemptEnd::NoTerminal,
-                        AskError::NoTerminal,
-                    ),
-                    Streamed::Finished(_, _) => unreachable!(),
-                };
-                let usage = accumulator.partial().map(|message| &message.usage);
-                if accumulator.is_finished()
-                    && let Some(usage) = usage
-                {
-                    (self.charge)(usage);
-                }
-                if let Some(permit) = permit {
-                    permit.report(usage.unwrap_or(&Usage::default()), end);
-                }
-                Err(error)
-            }
+    async fn prepare(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Result<(), AskError> {
+        if let Some(observer) = self.observer {
+            self.permit = Some(
+                observer
+                    .admit(budget.number(), self.cancel)
+                    .await
+                    .map_err(AskError::Admission)?,
+            );
         }
+        if !self.cancel.is_cancelled()
+            && let SideSession::New(llm, settings) = &mut self.session
+        {
+            self.session =
+                SideSession::Open(llm.open(std::mem::take(*settings)).await?);
+        }
+        Ok(())
+    }
+
+    async fn run(
+        mut self,
+        retry: RetryPolicy,
+    ) -> Result<AssistantMessage, AskError> {
+        if let SideSession::New(llm, settings) = &self.session
+            && settings.max_output_tokens.is_some()
+            && !llm.supports_output_token_limit()
+        {
+            return Err(AskError::OutputLimitUnsupported);
+        }
+        let mut budget = AttemptBudget::new(retry);
+        if self.observer.is_some() {
+            budget = budget.observed();
+        }
+        let cancel = self.cancel;
+        let reply = respond::drive(&mut self, budget, cancel).await?;
+        let (end, error) = match reply.end {
+            End::Response | End::ContextOverflow => {
+                let message =
+                    reply.answer.finish().expect("validated terminal");
+                self.report(&message.usage, AskAttemptEnd::Finished);
+                return Ok(message);
+            }
+            End::Cancelled | End::Deadline => {
+                (AskAttemptEnd::Cancelled, AskError::Cancelled)
+            }
+            End::Invalid(_) => {
+                (AskAttemptEnd::BrokeGrammar, AskError::BrokeGrammar)
+            }
+            End::MissingTerminal => {
+                (AskAttemptEnd::NoTerminal, AskError::NoTerminal)
+            }
+            End::Cut => unreachable!("side requests have no steering"),
+        };
+        self.report(&Usage::default(), end);
+        Err(error)
+    }
+}
+
+impl respond::Caller for Asking<'_> {
+    type Error = AskError;
+
+    async fn send(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Result<EventStream, AskError> {
+        let cancel = self.cancel;
+        let prepared = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(AskError::Cancelled),
+            result = self.prepare(budget) => result,
+        };
+        // A grant or an open can complete in the poll that cancels us.
+        if cancel.is_cancelled() {
+            self.report(&Usage::default(), AskAttemptEnd::Cancelled);
+            return Err(AskError::Cancelled);
+        }
+        if let Err(error) = prepared {
+            self.report(&Usage::default(), AskAttemptEnd::OpenFailed);
+            return Err(error);
+        }
+        let session = match &mut self.session {
+            SideSession::Open(session) => session.as_mut(),
+            SideSession::Borrowed(session) => *session,
+            SideSession::New(..) => unreachable!("already opened"),
+        };
+        Ok(session.respond_with(self.input, (self.now)(), budget))
+    }
+
+    async fn retry(
+        &mut self,
+        _attempt: u32,
+        _delay: std::time::Duration,
+        previous: &AssistantMessage,
+    ) {
+        self.report(&previous.usage, AskAttemptEnd::Finished);
     }
 }
 

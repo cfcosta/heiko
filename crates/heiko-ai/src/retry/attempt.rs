@@ -296,8 +296,12 @@ impl AttemptBudget {
 
     /// Whether a different input may be tried to repair an overflow.
     pub fn can_repair(&self) -> bool {
+        self.can_repair_at(Instant::now())
+    }
+
+    pub(crate) fn can_repair_at(&self, now: Instant) -> bool {
         self.current(|attempt| {
-            !self.expired()
+            self.deadline.is_none_or(|at| now < at)
                 && attempt.may_repeat()
                 && (attempt.transport.is_none()
                     || attempt.class == Some(Class::ContextOverflow))
@@ -350,7 +354,11 @@ impl AttemptBudget {
             return None;
         }
         if last.retry_limited
-            || !self.shared.quota.get().is_none_or(Quota::take)
+            || self
+                .shared
+                .quota
+                .get()
+                .is_some_and(|quota| !quota.take(now))
         {
             last.retry_limited = true;
             return None;
@@ -364,6 +372,16 @@ impl AttemptBudget {
     /// for the returned delay before starting the next attempt. An early
     /// call to a built-in transport fails locally and leaves the slot free.
     pub fn retry(&self, class: Class, jitter: f64) -> Option<Duration> {
+        self.retry_at(class, jitter, Instant::now())
+            .map(|(_, delay)| delay)
+    }
+
+    pub(crate) fn retry_at(
+        &self,
+        class: Class,
+        jitter: f64,
+        now: Instant,
+    ) -> Option<(u32, Duration)> {
         let mut attempts = self.shared.attempts.lock().expect("not poisoned");
         let n = attempts.len() as u32;
         let last = attempts.last_mut().expect("initial attempt");
@@ -387,13 +405,12 @@ impl AttemptBudget {
         {
             return None;
         }
-        let now = Instant::now();
         let remaining = last
             .retry_at
             .map(|at| at.saturating_duration_since(now))
             .or(last.retry_after);
         let delay = self.policy.delay_with_hint(n, jitter, remaining);
-        self.reserve(
+        let attempt = self.reserve(
             &mut attempts,
             Attempt {
                 reason: AttemptReason::Backoff,
@@ -402,7 +419,7 @@ impl AttemptBudget {
             },
             now,
         )?;
-        Some(delay)
+        Some((attempt, delay))
     }
 
     /// Only the owner of a settled socket refusal may replace it, and

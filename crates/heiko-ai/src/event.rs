@@ -165,6 +165,14 @@ pub enum Delta<'a> {
     },
 }
 
+/// Only a validated provider error can ask for recovery.
+pub(crate) enum Update<'a> {
+    Boundary,
+    Fragment(Delta<'a>),
+    Terminal,
+    Failure(&'a AssistantMessage, Class),
+}
+
 /// An event that breaks the stream grammar.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("event {position}: {reason}")]
@@ -200,13 +208,19 @@ impl Accumulator {
 
     /// Applies one event.
     pub fn push(&mut self, event: AssistantEvent) -> Result<(), GrammarError> {
-        self.push_with_delta(event).map(drop)
+        self.apply(event).map(drop)
     }
 
     /// The message so far. Blocks that are still open show the text
     /// streamed so far; an open tool call shows empty arguments.
     pub fn partial(&self) -> Option<&AssistantMessage> {
         self.message.as_ref()
+    }
+
+    /// Take the message so far, including an unfinished block. A caller
+    /// keeping it after interruption must mark it failed before use.
+    pub fn into_partial(self) -> Option<AssistantMessage> {
+        self.message
     }
 
     /// The raw JSON arguments streamed so far for the open tool call.
@@ -277,6 +291,16 @@ impl Accumulator {
         &mut self,
         event: AssistantEvent,
     ) -> Result<Option<Delta<'_>>, GrammarError> {
+        Ok(match self.apply(event)? {
+            Update::Fragment(delta) => Some(delta),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        event: AssistantEvent,
+    ) -> Result<Update<'_>, GrammarError> {
         let position = self.position;
         self.position += 1;
         let fail = |reason| Err(GrammarError { position, reason });
@@ -303,7 +327,7 @@ impl Accumulator {
                     error_message: None,
                     timestamp,
                 });
-                return Ok(None);
+                return Ok(Update::Boundary);
             }
         };
         let next = message.content.len();
@@ -320,7 +344,7 @@ impl Accumulator {
                     text_signature: None,
                 }));
                 self.open = Some(OpenBlock::Text(index));
-                Ok(None)
+                Ok(Update::Boundary)
             }
             AssistantEvent::TextDelta { index, delta } => {
                 if self.open != Some(OpenBlock::Text(index)) {
@@ -331,7 +355,7 @@ impl Accumulator {
                 {
                     block.text.push_str(&delta);
                 }
-                Ok(Some(Delta::Text { index, delta }))
+                Ok(Update::Fragment(Delta::Text { index, delta }))
             }
             AssistantEvent::TextEnd { index, content } => {
                 if self.open != Some(OpenBlock::Text(index)) {
@@ -339,7 +363,7 @@ impl Accumulator {
                 }
                 message.content[index] = AssistantBlock::Text(content);
                 self.open = None;
-                Ok(None)
+                Ok(Update::Boundary)
             }
 
             AssistantEvent::ThinkingStart { index } => {
@@ -354,7 +378,7 @@ impl Accumulator {
                     },
                 ));
                 self.open = Some(OpenBlock::Thinking(index));
-                Ok(None)
+                Ok(Update::Boundary)
             }
             AssistantEvent::ThinkingDelta { index, delta } => {
                 if self.open != Some(OpenBlock::Thinking(index)) {
@@ -365,7 +389,7 @@ impl Accumulator {
                 {
                     block.thinking.push_str(&delta);
                 }
-                Ok(Some(Delta::Thinking { index, delta }))
+                Ok(Update::Fragment(Delta::Thinking { index, delta }))
             }
             AssistantEvent::ThinkingEnd { index, content } => {
                 if self.open != Some(OpenBlock::Thinking(index)) {
@@ -373,7 +397,7 @@ impl Accumulator {
                 }
                 message.content[index] = AssistantBlock::Thinking(content);
                 self.open = None;
-                Ok(None)
+                Ok(Update::Boundary)
             }
 
             AssistantEvent::ToolCallStart { index, id, name } => {
@@ -388,7 +412,7 @@ impl Accumulator {
                 }));
                 self.arguments.clear();
                 self.open = Some(OpenBlock::ToolCall(index));
-                Ok(None)
+                Ok(Update::Boundary)
             }
             AssistantEvent::ToolCallDelta { index, delta } => {
                 if self.open != Some(OpenBlock::ToolCall(index)) {
@@ -400,7 +424,7 @@ impl Accumulator {
                     return fail("missing open tool call");
                 };
                 self.arguments.push_str(&delta);
-                Ok(Some(Delta::ToolCall {
+                Ok(Update::Fragment(Delta::ToolCall {
                     index,
                     id: &call.id,
                     delta,
@@ -413,7 +437,7 @@ impl Accumulator {
                 message.content[index] = AssistantBlock::ToolCall(tool_call);
                 self.arguments.clear();
                 self.open = None;
-                Ok(None)
+                Ok(Update::Boundary)
             }
 
             AssistantEvent::Done {
@@ -430,13 +454,13 @@ impl Accumulator {
                     message.response_id = response_id;
                 }
                 self.finished = true;
-                Ok(None)
+                Ok(Update::Terminal)
             }
             AssistantEvent::Error {
                 reason,
                 message: error,
                 usage,
-                ..
+                class,
             } => {
                 // An error may cut a block off mid-stream; the partial block
                 // stays in the message, as it does in pi. It stays open, so
@@ -445,7 +469,10 @@ impl Accumulator {
                 message.error_message = Some(error);
                 message.usage = usage;
                 self.finished = true;
-                Ok(None)
+                Ok(match reason {
+                    ErrorReason::Error => Update::Failure(message, class),
+                    ErrorReason::Aborted => Update::Terminal,
+                })
             }
         }
     }

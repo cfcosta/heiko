@@ -2,6 +2,7 @@
 # times if its module declaration disappears. Check selection, too.
 .["rust-suites"] as $suites |
 [
+  ["heiko-ai", "^call::tests::"],
   ["heiko-ai", "^retry::attempt::"],
   ["heiko-ai", "^retry::quota::"],
   ["heiko-ai", "^http::tests::"],
@@ -37,6 +38,8 @@
   ["heiko-ai::tests", "^openrouter::"],
   ["heiko-agent", "^runner::history::tests::"],
   ["heiko-agent", "^runner::respond::tests::"],
+  ["heiko-agent::tests", "^plugin::side_ask_tests::"],
+  ["heiko-agent::tests", "^plugin::backoff_rollback_and_rewrite_charge_every_attempt_once$"],
   ["heiko-agent::tests", "^agent_loop::"],
   ["heiko-agent::tests", "^retry::"],
   ["heiko-agent::tests", "^transport::[^:]+$"],

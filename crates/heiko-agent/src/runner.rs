@@ -37,7 +37,7 @@ use std::{
 
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use heiko_ai::{
-    event::{Accumulator, AssistantEvent, ErrorReason},
+    call::End,
     llm::LlmSession,
     message::{
         AssistantMessage,
@@ -52,7 +52,7 @@ use heiko_ai::{
     },
     model,
     responses::request::Settings,
-    retry::{AttemptBudget, Class, RetryPolicy},
+    retry::{AttemptBudget, RetryPolicy},
 };
 use heiko_store::{ContextEdit, Entry, Slot, Store, StoreError, TurnUsage};
 use serde_json::Value;
@@ -69,7 +69,6 @@ use crate::{
         estimate_message_tokens,
         estimate_tokens_after_rewrite,
         estimate_turn_context_tokens,
-        is_context_overflow,
     },
     error::describe,
     event::{LimitKind, RunEvent, StopReason},
@@ -112,7 +111,7 @@ mod history;
 pub(crate) use history::History;
 pub(crate) mod respond;
 
-use respond::Ended;
+use respond::Reply;
 mod seams;
 pub(crate) mod sink;
 mod toolbox;
@@ -133,11 +132,13 @@ pub type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
 /// The system clock.
 pub fn system_clock() -> Clock {
-    Arc::new(|| {
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as Timestamp)
-    })
+    Arc::new(system_time)
+}
+
+pub(crate) fn system_time() -> Timestamp {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as Timestamp)
 }
 
 /// A plugin's part in a run, with its context.
@@ -347,62 +348,51 @@ impl Runner {
         .await;
 
         self.choose_effort(transcript, turn).await;
-        self.mirror_context(transcript).await;
-        let mut prefix_invalidated = transcript.invalidated();
-        let (mut message, mut ended, mut spent) =
-            self.respond(transcript, turn, started).await;
-        let can_repair = |ended: &Ended, message: &AssistantMessage| {
-            message.content.is_empty()
-                && ended.class() == Class::ContextOverflow
-        };
-        let mut overflow = can_repair(&ended, &message);
-        if overflow && self.rollback_clm_overflow(transcript).await? {
-            // Remove the last complete tool batch before retrying the request.
-            spent += &message.usage;
+        let mut paid = Usage::default();
+        let mut rolled_back = false;
+        let mut rewritten = false;
+        let (mut message, end, preempted, prefix_invalidated) = loop {
             self.mirror_context(transcript).await;
-            prefix_invalidated = transcript.invalidated();
-            let retried;
-            (message, ended, retried) =
-                self.respond(transcript, turn, started).await;
-            spent += &retried;
-            overflow = can_repair(&ended, &message);
-        }
-        if overflow {
-            // Rewrite once and retry once; a second overflow fails
-            // the run.
-            match self
-                .rewrite_context(transcript, Trigger::Overflow, turn)
-                .await?
-            {
-                Ok(_) => {
-                    // The response that overflowed was paid for too.
-                    spent += &message.usage;
-                    self.mirror_context(transcript).await;
-                    prefix_invalidated = transcript.invalidated();
-                    let retried;
-                    (message, ended, retried) =
-                        self.respond(transcript, turn, started).await;
-                    spent += &retried;
+            let invalidated = transcript.invalidated();
+            let Reply {
+                answer: mut message,
+                end,
+                spent,
+                steer,
+            } = self.respond(transcript, turn, started).await;
+            paid += &spent;
+            paid += &message.usage;
+            // Each repair changes the input. Pay for the previous response
+            // and try each repair at most once, under the same deadline.
+            if end == End::ContextOverflow && !rewritten {
+                if !rolled_back
+                    && self.rollback_clm_overflow(transcript).await?
+                {
+                    rolled_back = true;
+                    continue;
                 }
-                Err(failures) => {
-                    if !failures.is_empty() {
-                        let original =
-                            message.error_message.take().unwrap_or_default();
-                        let failures: Vec<String> = failures
-                            .iter()
-                            .map(|(plugin, error)| {
-                                format!("{plugin} failed: {error}")
-                            })
-                            .collect();
-                        message.error_message = Some(format!(
-                            "{original}; {}",
-                            failures.join("; ")
-                        ));
+                match self
+                    .rewrite_context(transcript, Trigger::Overflow, turn)
+                    .await?
+                {
+                    Ok(_) => {
+                        rewritten = true;
+                        continue;
+                    }
+                    Err(failures) => {
+                        for (plugin, error) in failures {
+                            let text =
+                                message.error_message.get_or_insert_default();
+                            text.push_str(&format!(
+                                "; {plugin} failed: {error}"
+                            ));
+                        }
                     }
                 }
             }
-        }
-        let timed_out = matches!(ended, Ended::Timeout)
+            break (message, end, steer, invalidated);
+        };
+        let timed_out = end == End::Deadline
             || (self
                 .limits
                 .deadline(started)
@@ -414,9 +404,6 @@ impl Runner {
             message.error_message = Some(respond::TIMED_OUT.to_owned());
         }
         transcript.checkpoint();
-        // What the turn paid: its response and every attempt before it.
-        let mut paid = spent;
-        paid += &message.usage;
         *own += &paid;
         let failed = matches!(
             message.stop_reason,
@@ -435,12 +422,6 @@ impl Runner {
             self.execute(&calls, transcript, &message).await
         };
 
-        // The steer that cut the response short, if one did: the next
-        // one the run reads.
-        let preempted = match ended {
-            Ended::Cut(steer) => Some(steer),
-            Ended::Done(_) | Ended::Timeout => None,
-        };
         // A response cut short before anything in it finished leaves
         // nothing to keep.
         let mut new = Vec::new();

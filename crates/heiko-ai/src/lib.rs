@@ -8,6 +8,7 @@
 //! to reuse previous input conversions.
 
 mod admission;
+pub mod call;
 pub mod chatgpt;
 pub mod client;
 pub mod cost;

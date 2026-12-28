@@ -1,127 +1,24 @@
-//! Asking the model for a response, with retries: the loop's turns and
-//! a plugin's own requests (`PluginCtx::ask`) read a response the same
-//! way.
+//! Drive one logical inference call for both agent turns and plugin requests.
 
-use std::time::Duration;
+use std::{
+    convert::Infallible,
+    future::poll_fn,
+    task::{Context, Poll},
+    time::Duration,
+};
 
-use heiko_ai::{event::Delta, history::Transcript, llm::EventStream};
+use heiko_ai::{
+    call::{Effect, End, InferenceCall, Input},
+    event::{Accumulator, Delta},
+    history::Transcript,
+    llm::EventStream,
+};
 
 use super::*;
-
-/// How reading a response stream ended.
-pub(crate) enum Streamed {
-    /// With a terminal event: the message, and the class of its error
-    /// (`Fatal` when it has none).
-    Finished(AssistantMessage, Class),
-    /// Cancelled first, with what had come.
-    Cancelled(Accumulator),
-    /// An event out of the stream's grammar, with what had come.
-    BrokeGrammar(Accumulator),
-    /// Without a terminal event, with what had come.
-    NoTerminal(Accumulator),
-}
-
-/// A response stream being read: each event is accumulated as it comes.
-pub(crate) struct Reading {
-    stream: EventStream,
-    accumulator: Accumulator,
-    class: Class,
-    stopped: Option<Stop>,
-}
-
-/// Why reading stopped before the stream's end.
-#[derive(Clone, Copy)]
-enum Stop {
-    Cancelled,
-    BrokeGrammar,
-}
-
-/// Keep one stream event per select so a steer can interrupt between blocks.
-enum Step<'a> {
-    Boundary,
-    Delta(Delta<'a>),
-    End,
-}
-
-impl Reading {
-    pub(crate) fn new(stream: EventStream) -> Self {
-        Self {
-            stream,
-            accumulator: Accumulator::new(),
-            class: Class::Fatal,
-            stopped: None,
-        }
-    }
-
-    /// Apply one event. Only validated fragments go to live subscribers.
-    /// Stop at the terminal event even if the stream stays open, so a
-    /// later cancel or steer cannot undo a finished response.
-    async fn next(&mut self, cancel: &CancellationToken) -> Step<'_> {
-        if self.stopped.is_some() || self.accumulator.is_finished() {
-            return Step::End;
-        }
-        let event = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                self.stopped = Some(Stop::Cancelled);
-                return Step::End;
-            }
-            event = self.stream.next() => event,
-        };
-        let Some(event) = event else {
-            return Step::End;
-        };
-        if let AssistantEvent::Error { class, .. } = &event {
-            // Even an adapter that misclassifies a late failure cannot
-            // replay visible text or a tool call to the subscriber.
-            self.class = if self
-                .accumulator
-                .partial()
-                .is_some_and(|m| !m.content.is_empty())
-            {
-                Class::Fatal
-            } else {
-                *class
-            };
-        }
-        match self.accumulator.push_with_delta(event) {
-            Ok(Some(delta)) => Step::Delta(delta),
-            Ok(None) => Step::Boundary,
-            Err(_) => {
-                self.stopped = Some(Stop::BrokeGrammar);
-                Step::End
-            }
-        }
-    }
-
-    /// How reading ended, once [`Self::next`] gave [`Step::End`].
-    fn end(self) -> Streamed {
-        match self.stopped {
-            Some(Stop::Cancelled) => Streamed::Cancelled(self.accumulator),
-            Some(Stop::BrokeGrammar) => {
-                Streamed::BrokeGrammar(self.accumulator)
-            }
-            None if self.accumulator.is_finished() => Streamed::Finished(
-                self.accumulator.finish().expect("finished"),
-                self.class,
-            ),
-            None => Streamed::NoTerminal(self.accumulator),
-        }
-    }
-
-    /// Reads to the end, unless `cancel` fires first.
-    pub(crate) async fn read_all(
-        mut self,
-        cancel: &CancellationToken,
-    ) -> Streamed {
-        while !matches!(self.next(cancel).await, Step::End) {}
-        self.end()
-    }
-}
+use crate::agent::Prompt;
 
 pub(super) const TIMED_OUT: &str = "the run reached its time limit";
 
-/// One absolute cutoff across warming up, retries and streaming.
 pub(super) async fn expire(deadline: Option<Instant>) {
     match deadline {
         Some(at) => tokio::time::sleep_until(at).await,
@@ -129,96 +26,183 @@ pub(super) async fn expire(deadline: Option<Instant>) {
     }
 }
 
-/// Waits `delay` before a retry. False when `cancel` fires first.
-pub(crate) async fn wait(cancel: &CancellationToken, delay: Duration) -> bool {
-    backoff(cancel, delay, None).await.is_none()
+/// The effects that differ between a live turn and a collecting caller.
+pub(crate) trait Caller {
+    type Error;
+    async fn send(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Result<EventStream, Self::Error>;
+    async fn retry(
+        &mut self,
+        attempt: u32,
+        delay: Duration,
+        previous: &AssistantMessage,
+    );
+    async fn emit(&mut self, _delta: Delta<'_>) {}
+    fn poll_steer(&mut self, _: &mut Context<'_>) -> Poll<Option<Prompt>> {
+        Poll::Pending
+    }
+}
+
+pub(crate) struct Reply<T = Accumulator> {
+    pub answer: T,
+    pub end: End,
+    pub(super) spent: Usage,
+    pub(super) steer: Option<Prompt>,
+}
+
+pub(crate) async fn drive<C: Caller>(
+    caller: &mut C,
+    budget: AttemptBudget,
+    cancel: &CancellationToken,
+) -> Result<Reply, C::Error> {
+    let expired = expire(budget.deadline());
+    let cancelled = cancel.cancelled();
+    tokio::pin!(expired, cancelled);
+    let mut call = InferenceCall::new(budget);
+    let mut stream = None;
+    let mut steer = None;
+    let mut input = if cancel.is_cancelled() {
+        Input::Cancel
+    } else {
+        Input::Ready
+    };
+    loop {
+        match call.advance(input) {
+            Effect::Send => stream = Some(caller.send(call.budget()).await?),
+            Effect::Emit(delta) => caller.emit(delta).await,
+            Effect::Read => {}
+            Effect::Retry {
+                attempt,
+                delay,
+                at,
+                previous,
+            } => {
+                drop(stream.take());
+                caller.retry(attempt, delay, previous).await;
+                input = backoff(cancel, at, call.budget().deadline()).await;
+                continue;
+            }
+            Effect::Finish(end) => {
+                let (answer, spent) = call.into_parts();
+                return Ok(Reply {
+                    answer,
+                    spent,
+                    end,
+                    steer,
+                });
+            }
+            Effect::Ignore => {
+                unreachable!("driver only advances the current stream")
+            }
+        }
+        // Stop as soon as the terminal arrives. Always check cancellation
+        // and the absolute deadline before reading the next event.
+        let source = stream.as_mut().expect("sent");
+        input = poll_fn(|cx| {
+            if cancelled.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Input::Cancel);
+            }
+            if expired.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Input::Deadline);
+            }
+            if let Poll::Ready(event) = source.as_mut().poll_next(cx) {
+                return Poll::Ready(event.map_or(Input::Closed, Input::Event));
+            }
+            if let Poll::Ready(Some(prompt)) = caller.poll_steer(cx) {
+                steer = Some(prompt);
+                return Poll::Ready(Input::Cut);
+            }
+            Poll::Pending
+        })
+        .await;
+    }
 }
 
 async fn backoff(
     cancel: &CancellationToken,
-    delay: Duration,
+    at: Instant,
     deadline: Option<Instant>,
-) -> Option<(&'static str, Ended)> {
+) -> Input {
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => Some((CANCELLED, Ended::Done(Class::Fatal))),
-        _ = expire(deadline) => Some((TIMED_OUT, Ended::Timeout)),
-        _ = tokio::time::sleep(delay) => None,
+        _ = cancel.cancelled() => Input::Cancel,
+        _ = expire(deadline) => Input::Deadline,
+        _ = async {
+            if at <= Instant::now() {
+                // Give cancellation and other tasks a turn without adding a timer tick.
+                tokio::task::yield_now().await;
+            } else {
+                tokio::time::sleep_until(at).await;
+            }
+        } => Input::Ready,
     }
 }
 
-/// What a response cut short by a steering message leaves: what had
-/// finished in it, or an empty message that stops. Dropping the stream
-/// stops it; the next request goes in full.
-fn cut(
-    reading: Reading,
-    model: &str,
-    timestamp: Timestamp,
-) -> AssistantMessage {
-    reading
-        .accumulator
-        .cut()
-        .unwrap_or_else(|| AssistantMessage {
-            content: Vec::new(),
-            model: model.to_owned(),
-            response_id: None,
-            usage: Usage::default(),
-            stop_reason: MessageStop::Stop,
-            error_message: None,
-            timestamp,
-        })
+struct Turn<'a> {
+    runner: &'a mut Runner,
+    transcript: &'a Transcript,
+    turn: u32,
+    timestamp: Option<Timestamp>,
 }
 
-/// Ends a partial message with an error of `reason`.
-pub(super) fn finish(
-    mut accumulator: Accumulator,
-    model: &str,
-    timestamp: Timestamp,
-    reason: ErrorReason,
-    message: &str,
-) -> AssistantMessage {
-    if accumulator.partial().is_none() {
-        let _ = accumulator.push(AssistantEvent::Start {
-            model: model.to_owned(),
-            response_id: None,
+impl Caller for Turn<'_> {
+    type Error = Infallible;
+
+    async fn send(
+        &mut self,
+        budget: &AttemptBudget,
+    ) -> Result<EventStream, Self::Error> {
+        let timestamp = (self.runner.clock)();
+        self.timestamp = Some(timestamp);
+        Ok(self.runner.session.respond_history(
+            self.transcript,
             timestamp,
-        });
+            budget,
+        ))
     }
-    let _ = accumulator.push(AssistantEvent::Error {
-        reason,
-        message: message.to_owned(),
-        usage: Usage::default(),
-        class: Class::Fatal,
-    });
-    accumulator
-        .finish()
-        .expect("an error event always finishes the stream")
-}
 
-/// What ended a response.
-#[derive(Debug)]
-pub(super) enum Ended {
-    /// It ran its course, as `Class` says.
-    Done(Class),
-    /// A steering message cut it short: the next one the run reads.
-    Cut(crate::agent::Prompt),
-    /// The run's time budget ran out during inference.
-    Timeout,
-}
+    fn poll_steer(&mut self, cx: &mut Context<'_>) -> Poll<Option<Prompt>> {
+        self.runner.steering.poll_recv(cx)
+    }
 
-impl Ended {
-    /// What a retry makes of it: a cut response is never asked again.
-    pub(super) fn class(&self) -> Class {
-        match self {
-            Self::Done(class) => *class,
-            Self::Cut(_) | Self::Timeout => Class::Fatal,
-        }
+    async fn retry(
+        &mut self,
+        attempt: u32,
+        delay: Duration,
+        previous: &AssistantMessage,
+    ) {
+        self.timestamp = None;
+        self.runner
+            .emit(RunEvent::Retry {
+                run: self.runner.run.clone(),
+                turn: self.turn,
+                attempt,
+                delay,
+                error: previous.error_message.clone().unwrap_or_default(),
+            })
+            .await;
+    }
+
+    async fn emit(&mut self, delta: Delta<'_>) {
+        let run = self.runner.run.clone();
+        let event = match delta {
+            Delta::Text { delta, .. } => RunEvent::TextDelta { run, delta },
+            Delta::Thinking { delta, .. } => {
+                RunEvent::ThinkingDelta { run, delta }
+            }
+            Delta::ToolCall { id, delta, .. } => RunEvent::ToolCallDelta {
+                run,
+                call_id: id.to_owned(),
+                json_fragment: delta,
+            },
+        };
+        self.runner.emit(event).await;
     }
 }
 
 impl Runner {
-    /// Give each new input independent attempts on the run's original
-    /// clock. The runner also keeps an outer timer for custom adapters.
     pub(super) fn inference_budget(&self, started: Instant) -> AttemptBudget {
         let budget = AttemptBudget::new(self.retry);
         match self.limits.deadline(started) {
@@ -227,141 +211,69 @@ impl Runner {
         }
     }
 
-    /// Asks for a response, retrying failures classified as retryable
-    /// with the run's policy. Returns the last response, what ended it,
-    /// and what the attempts before it used: they are paid for too.
     pub(super) async fn respond(
         &mut self,
         transcript: &Transcript,
         turn: u32,
         started: Instant,
-    ) -> (AssistantMessage, Ended, Usage) {
+    ) -> Reply<AssistantMessage> {
+        let cancel = self.cancel.clone();
         let budget = self.inference_budget(started);
-        let mut spent = Usage::default();
-        loop {
-            let (message, mut ended) =
-                self.respond_once(transcript, &budget).await;
-            let Some(delay) =
-                budget.retry(ended.class(), heiko_ai::retry::jitter())
-            else {
-                if let Ended::Done(class) = &mut ended {
-                    if !budget.can_repair() {
-                        *class = Class::Fatal;
-                    } else if message.content.is_empty()
-                        && is_context_overflow(&message)
-                    {
-                        *class = Class::ContextOverflow;
-                    }
-                }
-                return (message, ended, spent);
-            };
-            spent += &message.usage;
-            self.emit(RunEvent::Retry {
-                run: self.run.clone(),
-                turn,
-                attempt: budget.number(),
-                delay,
-                error: message.error_message.clone().unwrap_or_default(),
-            })
-            .await;
-            let retry = backoff(&self.cancel, delay, budget.deadline()).await;
-            if let Some((reason, ended)) = retry {
-                let model = self.session.settings().model.clone();
-                let aborted = finish(
-                    Accumulator::new(),
-                    &model,
-                    (self.clock)(),
-                    ErrorReason::Aborted,
-                    reason,
-                );
-                return (aborted, ended, spent);
-            }
-        }
-    }
-
-    /// Streams one response, emitting its deltas. A cancel drops the
-    /// stream and ends the message as aborted.
-    async fn respond_once(
-        &mut self,
-        transcript: &Transcript,
-        budget: &AttemptBudget,
-    ) -> (AssistantMessage, Ended) {
-        let timestamp = (self.clock)();
-        if budget.expired() {
-            return (
-                finish(
-                    Accumulator::new(),
-                    &self.session.settings().model,
-                    timestamp,
-                    ErrorReason::Aborted,
-                    TIMED_OUT,
-                ),
-                Ended::Timeout,
-            );
-        }
-        let expired = expire(budget.deadline());
-        tokio::pin!(expired);
-        let stream =
-            self.session.respond_history(transcript, timestamp, budget);
-        let model = self.session.settings().model.clone();
-        let mut reading = Reading::new(stream);
-        while !reading.accumulator.is_finished() {
-            // A steering message cuts the response short: the person
-            // should not wait for the rest of an answer they moved on
-            // from (Codex's instant interrupt).
-            let event = tokio::select! {
-                biased;
-                _ = &mut expired, if !self.cancel.is_cancelled() => {
-                    let message = finish(reading.accumulator, &model, timestamp, ErrorReason::Aborted, TIMED_OUT);
-                    return (message, Ended::Timeout);
-                }
-                event = reading.next(&self.cancel) => event,
-                Some(text) = self.steering.recv() => {
-                    return (cut(reading, &model, timestamp), Ended::Cut(text));
-                }
-            };
-            let delta = match event {
-                Step::End => break,
-                Step::Boundary => continue,
-                Step::Delta(delta) => delta,
-            };
-            let run = self.run.clone();
-            let event = match delta {
-                Delta::Text { delta, .. } => RunEvent::TextDelta { run, delta },
-                Delta::Thinking { delta, .. } => {
-                    RunEvent::ThinkingDelta { run, delta }
-                }
-                Delta::ToolCall { id, delta, .. } => RunEvent::ToolCallDelta {
-                    run,
-                    call_id: id.to_owned(),
-                    json_fragment: delta,
-                },
-            };
-            self.emit(event).await;
-        }
-        let streamed = reading.end();
-        let (accumulator, reason, text) = match streamed {
-            Streamed::Finished(message, class) => {
-                return (message, Ended::Done(class));
-            }
-            Streamed::Cancelled(accumulator) => {
-                (accumulator, ErrorReason::Aborted, CANCELLED)
-            }
-            Streamed::BrokeGrammar(accumulator) => (
-                accumulator,
-                ErrorReason::Error,
-                "the model's response broke the event grammar",
-            ),
-            Streamed::NoTerminal(accumulator) => (
-                accumulator,
-                ErrorReason::Error,
-                "the model's response ended without a terminal event",
-            ),
+        let mut request = Turn {
+            runner: self,
+            transcript,
+            turn,
+            timestamp: None,
         };
-        (
-            finish(accumulator, &model, timestamp, reason, text),
-            Ended::Done(Class::Fatal),
-        )
+        let Ok(Reply {
+            answer,
+            spent,
+            end,
+            steer,
+        }) = drive(&mut request, budget, &cancel).await;
+        // A steer keeps completed calls. Other interruptions keep the
+        // partial response for diagnostics and forbid tool execution.
+        let mut answer = match end {
+            End::Cut => answer.cut(),
+            End::Response | End::ContextOverflow => {
+                Some(answer.finish().expect("validated terminal"))
+            }
+            _ => answer.into_partial(),
+        }
+        .unwrap_or_else(|| AssistantMessage {
+            content: Vec::new(),
+            model: request.runner.session.settings().model.clone(),
+            response_id: None,
+            usage: Usage::default(),
+            stop_reason: MessageStop::Stop,
+            error_message: None,
+            timestamp: request
+                .timestamp
+                .unwrap_or_else(|| (request.runner.clock)()),
+        });
+        let failure = match end {
+            End::Response | End::ContextOverflow | End::Cut => None,
+            End::Cancelled => Some((MessageStop::Aborted, CANCELLED)),
+            End::Deadline => Some((MessageStop::Aborted, TIMED_OUT)),
+            End::Invalid(_) => Some((
+                MessageStop::Error,
+                "the model's response broke the event grammar",
+            )),
+            End::MissingTerminal => Some((
+                MessageStop::Error,
+                "the model's response ended without a terminal event",
+            )),
+        };
+        if let Some((reason, text)) = failure {
+            answer.stop_reason = reason;
+            answer.error_message = Some(text.to_owned());
+        }
+        Reply {
+            answer,
+            end,
+            spent,
+            steer,
+        }
     }
 
     /// Fails every call of a response cut off by the output limit.
@@ -387,9 +299,29 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use futures_util::{StreamExt, stream};
-    use heiko_ai::event::DoneReason;
+    use heiko_ai::event::{AssistantEvent, DoneReason};
 
     use super::*;
+
+    #[test]
+    fn a_due_retry_yields_without_adding_a_timer_tick() {
+        heiko_testing::block_on(async {
+            let start = Instant::now();
+            let cancel = CancellationToken::new();
+            assert!(matches!(
+                backoff(&cancel, start, None).await,
+                Input::Ready
+            ));
+            assert_eq!(Instant::now(), start);
+            let mut due = std::pin::pin!(backoff(&cancel, start, None));
+            assert!(
+                futures_util::FutureExt::now_or_never(due.as_mut()).is_none()
+            );
+            cancel.cancel();
+            assert!(matches!(due.await, Input::Cancel));
+            assert_eq!(Instant::now(), start);
+        });
+    }
 
     #[test]
     fn backoff_stops_at_the_original_deadline_even_when_a_retry_is_due() {
@@ -397,15 +329,18 @@ mod tests {
             let start = Instant::now();
             let deadline = start + Duration::from_secs(5);
             let cancel = CancellationToken::new();
-            assert!(
-                backoff(&cancel, Duration::from_secs(2), Some(deadline))
-                    .await
-                    .is_none()
-            );
-            let left = deadline - Instant::now();
             assert!(matches!(
-                backoff(&cancel, left, Some(deadline)).await,
-                Some((TIMED_OUT, Ended::Timeout))
+                backoff(
+                    &cancel,
+                    start + Duration::from_secs(2),
+                    Some(deadline)
+                )
+                .await,
+                Input::Ready
+            ));
+            assert!(matches!(
+                backoff(&cancel, deadline, Some(deadline)).await,
+                Input::Deadline
             ));
             assert!(start.elapsed() <= Duration::from_millis(5001));
         });
@@ -428,17 +363,41 @@ mod tests {
                 response_id: Some("r".into()),
             },
         ];
-        let stream = stream::iter(events).chain(stream::pending()).boxed();
+        struct Once(Option<EventStream>);
+        impl Caller for Once {
+            type Error = Infallible;
+            async fn send(
+                &mut self,
+                _: &AttemptBudget,
+            ) -> Result<EventStream, Self::Error> {
+                Ok(self.0.take().expect("one request"))
+            }
+            async fn retry(
+                &mut self,
+                _: u32,
+                _: Duration,
+                _: &AssistantMessage,
+            ) {
+                panic!("unexpected retry")
+            }
+        }
         heiko_testing::block_on(async {
             let cancel = CancellationToken::new();
-            let mut reading = Reading::new(stream);
-            assert!(matches!(reading.next(&cancel).await, Step::Boundary));
-            assert!(matches!(reading.next(&cancel).await, Step::Boundary));
-            cancel.cancel();
-            assert!(matches!(reading.next(&cancel).await, Step::End));
-            let Streamed::Finished(message, _) = reading.end() else {
-                panic!("the response finished before the cancel");
-            };
+            let token = cancel.clone();
+            let stream = stream::iter(events)
+                .inspect(move |e| {
+                    if matches!(e, AssistantEvent::Done { .. }) {
+                        token.cancel();
+                    }
+                })
+                .chain(stream::pending())
+                .boxed();
+            let mut once = Once(Some(stream));
+            let Ok(reply) =
+                drive(&mut once, AttemptBudget::default(), &cancel).await;
+            assert!(cancel.is_cancelled());
+            assert_eq!(reply.end, End::Response);
+            let message = reply.answer.finish().unwrap();
             assert_eq!(message.stop_reason, MessageStop::Length);
         });
     }

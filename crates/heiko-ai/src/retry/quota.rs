@@ -69,10 +69,10 @@ impl Quota {
         }))
     }
 
-    pub(super) fn take(&self) -> bool {
-        self.0.as_ref().is_none_or(|bucket| {
-            bucket.lock().expect("not poisoned").take(Instant::now())
-        })
+    pub(super) fn take(&self, now: Instant) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|bucket| bucket.lock().expect("not poisoned").take(now))
     }
 }
 
@@ -114,14 +114,14 @@ mod tests {
         });
         let a = Quota::new(rate);
         let b = Quota::new(rate);
-        assert!(a.clone().take());
-        assert!(!a.take());
-        assert!(b.take());
-        assert!(Quota::new(None).take());
+        assert!(a.clone().take(Instant::now()));
+        assert!(!a.take(Instant::now()));
+        assert!(b.take(Instant::now()));
+        assert!(Quota::new(None).take(Instant::now()));
         let off = Quota::new(Some(RetryRate {
             burst: 0,
             per_second: u32::MAX,
         }));
-        assert!(!off.take());
+        assert!(!off.take(Instant::now()));
     }
 }

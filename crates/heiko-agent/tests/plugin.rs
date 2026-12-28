@@ -977,6 +977,79 @@ fn a_bad_rewrite_is_rejected() {
     });
 }
 
+/// Each input can fail once before its terminal response. Only a changed
+/// input gets another budget, while the turn pays for all six responses.
+#[test]
+fn backoff_rollback_and_rewrite_charge_every_attempt_once() {
+    use heiko_agent::plugin::Trigger;
+    block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let model = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call("echo", json!({"text":"x"}))
+                    .usage(0, 1)
+                    .cost(1.)
+            })
+            .turn(|t| {
+                t.error("rate_limit_exceeded", "busy").usage(0, 2).cost(2.)
+            })
+            .turn(|t| {
+                t.error("context_length_exceeded", "too long")
+                    .usage(0, 4)
+                    .cost(4.)
+            })
+            .turn(|t| {
+                t.error("rate_limit_exceeded", "busy").usage(0, 8).cost(8.)
+            })
+            .turn(|t| {
+                t.error("context_length_exceeded", "still too long")
+                    .usage(0, 16)
+                    .cost(16.)
+            })
+            .turn(|t| {
+                t.error("rate_limit_exceeded", "busy")
+                    .usage(0, 32)
+                    .cost(32.)
+            })
+            .turn(|t| t.text("ok").usage(0, 64).cost(64.));
+        let agent = Agent::new(model.clone())
+            .context_mirror_dir(directory.path())
+            .tool(echo_text_tool())
+            .plugin(Pruner {
+                on: Some(Trigger::Overflow),
+                ..Pruner::new(Prune::KeepLastUser)
+            })
+            .retry(heiko_ai::retry::RetryPolicy {
+                max_attempts: 2,
+                ..Default::default()
+            });
+        let store = memory_store().await;
+        let (events, outcome) = run_to_end(&agent, &store, "go", None).await;
+        model.assert_exhausted();
+        assert_eq!(outcome.text, "ok");
+        assert_eq!(outcome.usage.output, 127);
+        assert_eq!(outcome.usage.cost.total, 127.);
+        let calls = model.requests();
+        assert_eq!(calls.len(), 7);
+        for [failed, retried] in calls[1..].as_chunks::<2>().0 {
+            assert_eq!(failed.transcript, retried.transcript);
+        }
+        assert_ne!(calls[2].transcript, calls[3].transcript);
+        assert_ne!(calls[4].transcript, calls[5].transcript);
+        let attempts: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                RunEvent::Retry { attempt, .. } => Some(*attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, [2, 2, 2]);
+        let stored = store.run(&outcome.run.0).await.unwrap().unwrap();
+        assert_eq!(stored.output_tokens, 127);
+        assert_eq!(stored.cost_usd, 127.);
+    });
+}
+
 /// On an overflow, plugins are offered the context in order until one
 /// rewrites it: the first rewrite wins, later plugins are not offered
 /// that overflow, and the turn is retried once on the new transcript.
@@ -1263,6 +1336,7 @@ mod side_ask_tests {
         Allow,
         RejectAt(u32),
         CancelWhileWaiting,
+        CancelAtGrant,
         CancelInFlight(ScriptedModel),
     }
 
@@ -1321,6 +1395,7 @@ mod side_ask_tests {
                     cancel.cancelled().await;
                     return Err("cancelled".into());
                 }
+                Admission::CancelAtGrant => cancel.cancel(),
                 Admission::CancelInFlight(model) => {
                     let model = model.clone();
                     let cancel = cancel.clone();
@@ -1576,6 +1651,45 @@ mod side_ask_tests {
     }
 
     #[test]
+    fn cancellation_in_the_poll_that_opens_a_session_prevents_dispatch() {
+        use heiko_agent::plugin::ask_outside;
+
+        struct CancelOnOpen(ScriptedModel, CancellationToken);
+        impl Llm for CancelOnOpen {
+            fn open(
+                &self,
+                settings: Settings,
+            ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>>
+            {
+                let opened = self.0.open(settings);
+                let cancel = self.1.clone();
+                Box::pin(async move {
+                    let session = opened.await?;
+                    cancel.cancel();
+                    Ok(session)
+                })
+            }
+        }
+        block_on(async {
+            let model = CancelOnOpen(
+                ScriptedModel::new().turn(|t| t.text("unwanted")),
+                CancellationToken::new(),
+            );
+            let result = ask_outside(
+                &model,
+                Settings::default(),
+                &[],
+                Default::default(),
+                &model.1,
+                &|_| panic!("nothing to charge"),
+            )
+            .await;
+            assert!(matches!(result, Err(AskError::Cancelled)));
+            assert!(model.0.requests().is_empty(), "sent after cancellation");
+        });
+    }
+
+    #[test]
     fn cancellation_ends_waiting_admission_and_releases_an_in_flight_permit() {
         block_on(async {
             let waiting =
@@ -1588,13 +1702,25 @@ mod side_ask_tests {
                 .run("go", &store)
                 .await;
             assert!(matches!(plugin.take(), Err(AskError::Cancelled)));
-            // The legacy runner may start its main request before observing
-            // cancellation. The observer must prevent the side request, which
-            // SideAsk distinguishes with its explicit output ceiling.
-            assert!(scripted.requests().iter().all(|request| {
-                request.settings.max_output_tokens != Some(2048)
-            }));
+            assert!(scripted.requests().is_empty());
             assert_eq!(waiting.log.live.load(Ordering::SeqCst), 0);
+
+            // The observer grants a permit in the same poll as a cancellation.
+            let granted = Arc::new(Observer::new(Admission::CancelAtGrant));
+            let plugin = SideAsk::observed(granted.clone());
+            let scripted = ScriptedModel::new();
+            let _ = Agent::new(scripted.clone())
+                .plugin(plugin.clone())
+                .run("go", &memory_store().await)
+                .await;
+            assert!(matches!(plugin.take(), Err(AskError::Cancelled)));
+            assert!(scripted.requests().is_empty());
+            assert_eq!(
+                *granted.log.reported.lock().unwrap(),
+                [(Usage::default(), AskAttemptEnd::Cancelled)]
+            );
+            assert_eq!(granted.log.live.load(Ordering::SeqCst), 0);
+            assert_eq!(granted.log.dropped.load(Ordering::SeqCst), 1);
 
             let scripted = ScriptedModel::new()
                 .turn(|t| t.text("slow").delay(Duration::from_secs(60)));
