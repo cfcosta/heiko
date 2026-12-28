@@ -383,7 +383,7 @@ impl Repository for FusedRepository {
         &'a self,
         run: &'a RunId,
         after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>> {
+    ) -> HostFuture<'a, anyhow::Result<Option<Replayed>>> {
         self.inner.replay_run(run, after)
     }
 
@@ -416,11 +416,11 @@ impl Repository for FusedRepository {
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         self.inner.has_upstream()
     }
-    fn has_run_commits<'a>(
+    fn change_tip<'a>(
         &'a self,
         run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        self.inner.has_run_commits(run)
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        self.inner.change_tip(run)
     }
     fn record_bookmark<'a>(
         &'a self,

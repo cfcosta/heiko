@@ -70,8 +70,11 @@ fn a_run_commits_to_its_own_head_and_leaves_trunk_alone() {
             .collect();
         assert_eq!(changed, ["new.txt"]);
         let run = &outcome.run;
-        assert!(repository.has_run_commits(run).await.unwrap());
-        let replayed = repository.replay_run(run, None).await.unwrap();
+        assert_eq!(
+            repository.change_tip(run).await.unwrap().as_ref(),
+            Some(&own)
+        );
+        let replayed = repository.replay_run(run, None).await.unwrap().unwrap();
         assert_eq!(replayed.commits.len(), 1);
         assert!(repository.record_bookmark(run, &before).await.is_err());
         assert_eq!(checkout.bookmark(&local_bookmark(run)).unwrap(), None);
@@ -251,9 +254,9 @@ fn a_misdirected_commit_cannot_land_in_the_session_checkout() {
         let result = coder(model.clone(),workspace).run("work",&store).await.unwrap();
         assert!(matches!(model.requests()[2].transcript.last(),
             Some(heiko_ai::message::Message::ToolResult(result)) if result.is_error));
-        let replay = repository.replay_run(&result.run,None).await.unwrap();
+        let replay = repository.replay_run(&result.run,None).await.unwrap().unwrap();
         assert_eq!(replay.commits.len(),1);
-        assert_eq!(replay.commits[0].change.description.trim(),"correct destination");
+        assert_eq!(replay.commits[0].title,"correct destination");
         model.assert_exhausted();
     });
 }
@@ -269,7 +272,7 @@ fn a_clean_session_cannot_create_a_bookmark() {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let model = ScriptedModel::new().turn(|t| t.text("done"));
         let result = coder(model, workspace).run("read", &store).await.unwrap();
-        assert!(!repository.has_run_commits(&result.run).await.unwrap());
+        assert_eq!(repository.change_tip(&result.run).await.unwrap(), None);
         let trunk = checkout.trunk().unwrap();
         assert!(
             repository

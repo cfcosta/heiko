@@ -19,9 +19,9 @@ use heiko_ui_plugin::{
         LocalFolder,
         Open,
         PreparedPush,
+        PublishedStack,
         Remote,
         Replayed,
-        ReplayedCommit,
         SetupStep,
         Updated,
     },
@@ -229,7 +229,7 @@ impl vcs::Repository for JjRepository {
         &'a self,
         run: &'a RunId,
         after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>> {
+    ) -> HostFuture<'a, anyhow::Result<Option<Replayed>>> {
         Box::pin(async move {
             let head = Head::Run(run.clone());
             self.checkout
@@ -292,14 +292,19 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn has_run_commits<'a>(
+    fn change_tip<'a>(
         &'a self,
         run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         let head = Head::Run(run.clone());
         Box::pin(async move {
             self.checkout
-                .read(move |checkout| Ok(!checkout.stack_of(&head)?.is_empty()))
+                .read(move |checkout| {
+                    Ok(checkout
+                        .stack_of(&head)?
+                        .pop()
+                        .map(|change| change.commit_id))
+                })
                 .await
         })
     }
@@ -411,11 +416,8 @@ fn replay(
     checkout: &CheckoutRepo,
     head: &Head,
     after: Option<After>,
-) -> anyhow::Result<Replayed> {
+) -> anyhow::Result<Option<Replayed>> {
     let all = checkout.stack_of(head)?;
-    if all.is_empty() {
-        anyhow::bail!("The run has no commits, so there is nothing to propose");
-    }
     let trunk = checkout.trunk_name()?;
     let upstream = || match checkout.upstream()? {
         Some(up) => Ok(up),
@@ -426,50 +428,16 @@ fn replay(
         }),
     };
     let (onto, changes) = match after {
-        // Changes keep their ids when a rebase restacks them, or when a user
-        // amends/rewrites an already-published change in place. Verify that the
-        // exact published commit_ids up to `after.change_id` still match before
-        // replaying incrementally (issue #18).
-        Some(after) => match all
-            .iter()
-            .position(|change| change.change_id == after.change_id)
-        {
-            Some(at) => {
-                if !after.published_commits.is_empty() {
-                    let prefix = &all[..=at];
-                    let matched = prefix
-                        .iter()
-                        .zip(after.published_commits.iter())
-                        .take_while(|(c, expected)| c.commit_id == **expected)
-                        .count();
-                    if prefix.len() != after.published_commits.len()
-                        || matched != after.published_commits.len()
-                    {
-                        return Err(
-                            heiko_ui_plugin::vcs::PublishedHistoryRewritten {
-                                expected: after.published_commits.len(),
-                                matched,
-                            }
-                            .into(),
-                        );
-                    }
-                }
-                (after.head, all[at + 1..].to_vec())
-            }
-            None => {
-                if !after.published_commits.is_empty() {
-                    return Err(
-                        heiko_ui_plugin::vcs::PublishedHistoryRewritten {
-                            expected: after.published_commits.len(),
-                            matched: 0,
-                        }
-                        .into(),
-                    );
-                }
-                (upstream()?, all)
-            }
-        },
-        None => (upstream()?, all),
+        Some(after) => (after.head, after.published.remaining(&all)?),
+        None => (upstream()?, all.as_slice()),
+    };
+    let Some((tip, earlier)) = all.split_last().filter(|_| !changes.is_empty())
+    else {
+        return Ok(None);
+    };
+    let source = PublishedStack {
+        tip: tip.commit_id.clone(),
+        earlier: earlier.iter().map(|c| c.commit_id.clone()).collect(),
     };
     let ids: Vec<String> = changes
         .iter()
@@ -486,25 +454,28 @@ fn replay(
         }
         error => error.into(),
     })?;
-    let changed = match copies.last() {
-        Some(last) => checkout.diff(&onto, last)?.len(),
-        None => 0,
-    };
-    let mut commits = Vec::new();
+    let mut commits = Vec::with_capacity(changes.len());
     let mut previous = onto.clone();
-    for (change, copy) in changes.into_iter().zip(copies) {
+    for (change, copy) in changes.iter().zip(copies) {
         let files = checkout.diff(&previous, &copy)?;
-        commits.push(ReplayedCommit {
-            change,
-            added: files.iter().map(|file| file.added as u32).sum(),
-            removed: files.iter().map(|file| file.removed as u32).sum(),
-            copy: copy.clone(),
+        commits.push(heiko_ui_plugin::pr_draft::PrCommit {
+            title: change
+                .description
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+            added: files.iter().map(|f| f.added as u32).sum(),
+            removed: files.iter().map(|f| f.removed as u32).sum(),
         });
         previous = copy;
     }
-    Ok(Replayed {
+    let changed = checkout.diff(&onto, &previous)?.len();
+    Ok(Some(Replayed {
         onto,
+        source,
+        copy: previous,
         commits,
         changed,
-    })
+    }))
 }

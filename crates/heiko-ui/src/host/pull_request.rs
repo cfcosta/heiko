@@ -19,7 +19,7 @@ use super::{
     },
     *,
 };
-use crate::pull_request::{Checks, PrCommit, PullRequest};
+use crate::pull_request::{Checks, PullRequest};
 
 fn is_push_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains("The requested URL returned error: 403")
@@ -54,33 +54,26 @@ async fn replay(
         vcs.has_upstream().await?,
         "Cannot open a pull request for {remote}: remote base branch `{base}` does not exist yet."
     );
-    Ok((base, vcs.replay_run(run, None).await?))
+    let replayed = vcs
+        .replay_run(run, None)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Nothing to publish in {run}"))?;
+    Ok((base, replayed))
 }
 
 async fn signed_target(
     vcs: &dyn Repository,
     proposal: &Proposal,
-    mut replayed: Replayed,
+    replayed: Replayed,
     previous: Option<&Tracked>,
 ) -> anyhow::Result<Published> {
-    let last = replayed
-        .commits
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("No commits to publish"))?;
     let expected = previous.map(|p| p.head().to_owned());
     let push = vcs
-        .prepare_push(proposal.branch.clone(), expected, last.copy)
+        .prepare_push(proposal.branch.clone(), expected, replayed.copy)
         .await?;
-    let ancestors = previous
-        .into_iter()
-        .flat_map(|p| p.published.stack().cloned())
-        .chain(replayed.commits.into_iter().map(|c| c.change.commit_id))
-        .collect();
     Ok(Published {
-        ancestors,
-        change: last.change.change_id,
-        tip: last.change.commit_id,
-        sha: push.commit,
+        source: replayed.source,
+        push,
     })
 }
 
@@ -90,7 +83,8 @@ async fn published_all(
     pull: &Tracked,
 ) -> anyhow::Result<bool> {
     Ok(!vcs.has_local_edits(run).await?
-        && vcs.run_head(run).await?.as_ref() == Some(&pull.published.tip))
+        && vcs.run_head(run).await?.as_ref()
+            == Some(&pull.published.source.tip))
 }
 
 impl Host {
@@ -299,9 +293,6 @@ impl Host {
         };
 
         let repository = self.repository(&slot).await?;
-        let revision = repository.run_head(run).await?.ok_or_else(|| {
-            anyhow::anyhow!("{} has no shippable commits", slot.name)
-        })?;
         let view =
             stored_view(&self.store, &record).await?.ok_or_else(|| {
                 anyhow::anyhow!("Missing session origin for {run}")
@@ -328,21 +319,7 @@ impl Host {
                 replay(repository.as_ref(), forge.as_ref(), remote, run)
                     .await?;
             let issue_id = issue_head.as_ref().map(|h| h.id.clone());
-            let commits: Vec<_> = replayed
-                .commits
-                .iter()
-                .map(|commit| PrCommit {
-                    title: commit
-                        .change
-                        .description
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    added: commit.added,
-                    removed: commit.removed,
-                })
-                .collect();
+            let commits = replayed.commits;
             let repo = remote.to_string();
             let closes = issue_head
                 .iter()
@@ -386,7 +363,7 @@ impl Host {
                 branch,
                 base,
                 onto: replayed.onto,
-                revision,
+                revision: replayed.source.tip,
                 title: composed.title,
                 body: composed.body,
                 summary: composed.summary,
@@ -396,11 +373,10 @@ impl Host {
                 commits,
             })
         } else {
-            anyhow::ensure!(
-                repository.has_run_commits(run).await?,
-                "{} has no shippable commits",
-                slot.name
-            );
+            let revision =
+                repository.change_tip(run).await?.ok_or_else(|| {
+                    anyhow::anyhow!("{} has no shippable commits", slot.name)
+                })?;
             Publication::Local(Local {
                 label: slot.name,
                 revision,
@@ -472,10 +448,7 @@ impl Host {
             replay(vcs.as_ref(), forge.as_ref(), &plan.repo, run).await?;
         anyhow::ensure!(
             draft.revisions.revision.as_ref() == Some(&plan.revision)
-                && replayed
-                    .commits
-                    .last()
-                    .is_some_and(|c| c.change.commit_id == plan.revision)
+                && replayed.source.tip == plan.revision
                 && plan.base == base
                 && replayed.onto == plan.onto,
             "The change or base changed since review. Prepare the pull request again."
@@ -511,7 +484,7 @@ impl Host {
             vcs.as_ref(),
             forge.as_ref(),
             &job.proposal.repo,
-            job.target.push(&job.proposal, None),
+            job.target.push.clone(),
         )
         .await?;
         self.checkpoint(run, Publication::Opening(job.clone()))
@@ -572,9 +545,9 @@ impl Host {
             }
             result => result?,
         };
-        if replayed.commits.is_empty() {
+        let Some(replayed) = replayed else {
             return Ok(None);
-        }
+        };
         signed_target(vcs, &pull.proposal, replayed, Some(pull))
             .await
             .map(Some)
@@ -629,7 +602,7 @@ impl Host {
             }
         };
         let forge = self.forge().ok_or_else(no_forge)?;
-        let push = target.push(&pull.proposal, Some(pull.head().to_owned()));
+        let push = target.push.clone();
         if let Err(error) =
             deliver(vcs.as_ref(), forge.as_ref(), &pull.proposal.repo, push)
                 .await
@@ -685,7 +658,7 @@ impl Host {
         let pending = if let Publication::Updating { next, .. } =
             snapshot.as_ref()
         {
-            if status.head_sha == next.sha {
+            if status.head_sha == next.push.commit {
                 pull.advance(next.clone());
                 None
             } else if status.head_sha == pull.head()

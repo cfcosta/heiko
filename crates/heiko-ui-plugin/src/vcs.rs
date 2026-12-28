@@ -124,11 +124,37 @@ pub struct PreparedPush {
 pub struct After {
     /// The branch's commit on the remote, in hex.
     pub head: String,
-    /// The change id of the run's last commit in it.
-    pub change_id: String,
-    /// Source `commit_id`s (oldest first) of the commits already published to
-    /// the pull request up to and including `change_id`.
-    pub published_commits: Vec<String>,
+    /// The exact original commits published through the previous push.
+    pub published: PublishedStack,
+}
+
+/// Nonempty. Rewriting a jj change preserves its change ID but changes
+/// the commit ID that was actually reviewed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedStack {
+    pub earlier: Vec<String>,
+    pub tip: String,
+}
+
+impl PublishedStack {
+    /// Return only the new suffix, refusing any amendment or dropped commit.
+    pub fn remaining<'a>(
+        &self,
+        current: &'a [StackChange],
+    ) -> Result<&'a [StackChange], PublishedHistoryRewritten> {
+        let expected = self.earlier.len() + 1;
+        let matched = self
+            .earlier
+            .iter()
+            .chain([&self.tip])
+            .zip(current)
+            .take_while(|(id, change)| **id == change.commit_id)
+            .count();
+        if matched != expected {
+            return Err(PublishedHistoryRewritten { matched, expected });
+        }
+        Ok(&current[matched..])
+    }
 }
 
 /// Returned by [`Repository::replay_run`] when one or more commits that were
@@ -180,21 +206,12 @@ impl std::error::Error for MissingReplayBase {}
 pub struct Replayed {
     /// The commit they went onto, in hex.
     pub onto: String,
-    /// The commits that replayed, oldest first.
-    pub commits: Vec<ReplayedCommit>,
-    /// How many files the copies change, all together.
-    pub changed: usize,
-}
-
-/// One of a run's commits, and its copy on the remote's trunk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReplayedCommit {
-    pub change: StackChange,
-    /// The copy, in hex.
+    /// The whole original stack, including commits already published.
+    pub source: PublishedStack,
+    /// The tip produced by replaying only the new suffix.
     pub copy: String,
-    /// The lines the copy adds and removes.
-    pub added: u32,
-    pub removed: u32,
+    pub commits: Vec<crate::pr_draft::PrCommit>,
+    pub changed: usize,
 }
 
 /// The trunk before and after an update, as full commit ids in hex, along
@@ -417,13 +434,13 @@ pub trait Repository: Send + Sync {
     /// `run`'s commits replayed onto the remote's trunk as the last fetch
     /// left it, so a pull request carries only the run's own work. With
     /// `after`, only the commits after the one it names replay, onto its
-    /// branch. Refuses a run with no commits, and a replay that would
+    /// branch. Returns None when there is no new work. Refuses a replay that would
     /// conflict, naming its files.
     fn replay_run<'a>(
         &'a self,
         run: &'a RunId,
         after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>>;
+    ) -> HostFuture<'a, anyhow::Result<Option<Replayed>>>;
 
     /// Finish signing before the caller records its push intent.
     fn prepare_push(
@@ -449,11 +466,11 @@ pub trait Repository: Send + Sync {
     /// Whether the remote has an upstream default branch.
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>>;
 
-    /// Whether this session has any changes ahead of its recorded base.
-    fn has_run_commits<'a>(
+    /// The tip of this session's changes ahead of its recorded base.
+    fn change_tip<'a>(
         &'a self,
         run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>>;
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
 
     /// Record the reviewed revision only if it is still this session's head.
     fn record_bookmark<'a>(
@@ -533,4 +550,36 @@ pub trait Repository: Send + Sync {
         files: &'a [RepoFile],
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
+}
+
+#[cfg(test)]
+#[test]
+fn an_incremental_replay_requires_the_exact_published_prefix() {
+    let version = |commit: &str| StackChange {
+        change_id: "same change".into(),
+        commit_id: commit.into(),
+        description: String::new(),
+        conflict: false,
+    };
+    let published = PublishedStack {
+        earlier: vec!["a".into()],
+        tip: "b".into(),
+    };
+    let all = [version("a"), version("b"), version("c")];
+    assert_eq!(published.remaining(&all).unwrap(), &all[2..]);
+    assert!(published.remaining(&all[..2]).unwrap().is_empty());
+    for (stack, matched) in [
+        (vec![], 0),
+        (vec![version("a")], 1),
+        (vec![version("a"), version("c")], 1),
+        (vec![version("amended"), version("b"), version("c")], 0),
+    ] {
+        assert_eq!(
+            published.remaining(&stack),
+            Err(PublishedHistoryRewritten {
+                expected: 2,
+                matched
+            })
+        );
+    }
 }

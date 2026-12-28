@@ -4,7 +4,7 @@
 use heiko_ui_plugin::{
     forge::{OpenPull, Opened, PullState, PullStatus, RepositoryName},
     points::IssuePr,
-    vcs::{After, PreparedPush},
+    vcs::{After, PreparedPush, PublishedStack},
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,28 +70,8 @@ pub(super) struct Proposal {
 /// The latter can differ from both the local tip and its replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Published {
-    pub ancestors: Vec<String>,
-    pub change: String,
-    pub tip: String,
-    pub sha: String,
-}
-
-impl Published {
-    pub fn stack(&self) -> impl Iterator<Item = &String> {
-        self.ancestors.iter().chain(std::iter::once(&self.tip))
-    }
-
-    pub fn push(
-        &self,
-        proposal: &Proposal,
-        expected: Option<String>,
-    ) -> PreparedPush {
-        PreparedPush {
-            branch: proposal.branch.clone(),
-            expected,
-            commit: self.sha.clone(),
-        }
-    }
+    pub source: PublishedStack,
+    pub push: PreparedPush,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +86,7 @@ impl Submission {
         let p = &self.proposal;
         OpenPull {
             repo: p.repo.to_string(),
-            expected_head: self.target.sha.clone(),
+            expected_head: self.target.push.commit.clone(),
             head: p.branch.clone(),
             base: p.base.clone(),
             title: p.title.clone(),
@@ -182,7 +162,7 @@ impl Tracked {
     /// published a different local stack.
     pub fn head(&self) -> &str {
         match &self.status {
-            Status::Waiting { .. } => &self.published.sha,
+            Status::Waiting { .. } => &self.published.push.commit,
             Status::Observed { reply, .. } => &reply.head_sha,
         }
     }
@@ -190,8 +170,7 @@ impl Tracked {
     pub fn after(&self) -> After {
         After {
             head: self.head().to_owned(),
-            change_id: self.published.change.clone(),
-            published_commits: self.published.stack().cloned().collect(),
+            published: self.published.source.clone(),
         }
     }
 
@@ -234,7 +213,7 @@ impl Tracked {
         let (checks, review, mergeable) = self.verdict();
         let number = self.number();
         let url = self.pull.url.clone();
-        view.revisions.revision = Some(self.published.tip.clone());
+        view.revisions.revision = Some(self.published.source.tip.clone());
         view.revisions.pushed = Some(self.head().to_owned());
         view.revisions.checks_on = self.checks_on();
         view.push_error = self.push_error.clone();
