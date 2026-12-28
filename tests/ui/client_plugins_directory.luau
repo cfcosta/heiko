@@ -10,7 +10,7 @@ local function publish(app, entries, choices)
 		plugins = { {name = "workspace", description = "Workspace engine", ui = false} },
 		slots = if choices then {{name = slot, candidates = choices}} else empty,
 		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
-		projects = { {id = "acme-app", name = "Acme"} },
+		projects = { {id = "personal", name = "Acme"} },
 		repos = empty,
 		store = {path = "", size = "", sample_query = ""},
 		pull_requests = false,

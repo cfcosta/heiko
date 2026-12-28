@@ -164,7 +164,7 @@ end
 
 both("#143 repository search retargets Remove", function(app, min_x)
 	search(app, "repositories")
-	ui.click_button(app, "Personal", min_x)
+	ui.click_button(app, "heiko-agent", min_x)
 	local remove_btn = assert(ui.find_button(app, "Remove", min_x), "missing Remove button")
 	app:assert_hittable(remove_btn.id)
 	ui.click_button(app, "Search")

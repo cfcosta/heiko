@@ -36,8 +36,11 @@ local function click_button_with_context(app, label, context_prefix, min_x)
 	local elements = app:elements()
 	for i, el in ipairs(elements) do
 		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			for j = i + 1, math.min(i + 4, #elements) do
-				if elements[j].kind == "text" and string.sub(elements[j].text, 1, #context_prefix) == context_prefix then
+			-- On phones the row's action precedes its workspace caption.
+			for j = i + 1, #elements do
+				local child = elements[j]
+				if child.kind == "button" and child.text ~= "Stop" and child.text ~= "Close" then break end
+				if child.kind == "text" and string.sub(child.text, 1, #context_prefix) == context_prefix then
 					app:assert_hittable(el.id)
 					app:click(el.id)
 					return
@@ -86,14 +89,14 @@ local function enter(app, phone, via)
 	elseif via == "active" then
 		click_button_with_context(app, "main", "docbert", min_x)
 	else
-		-- New run lists "Recent runs" only for a project with no issue ready to
-		-- pick up (heiko-agent has some), so start from homelab.
+		-- Recent runs are scoped to the selected workspace. Both docbert
+		-- and homelab have a run titled "main".
 		if phone then
 			ui.click_button(app, "Search")
-			app:type("homelab")
-			click_search_result(app, "homelab")
+			app:type("docbert")
+			click_search_result(app, "docbert")
 		else
-			ui.click_button(app, "homelab")
+			ui.click_button(app, "docbert")
 		end
 		ui.click_button(app, "New run")
 		app:assert_route("NewRun")

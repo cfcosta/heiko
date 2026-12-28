@@ -181,7 +181,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		app:open("repositories")
 		local min_x = if mode == "desktop" then 244 else 0
-		ui.click_button(app, "Personal", min_x)
+		ui.click_button(app, "heiko-agent", min_x)
 		open_search(app)
 		app:type("docbert")
 		app:key("escape")

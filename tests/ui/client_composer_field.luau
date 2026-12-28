@@ -35,8 +35,8 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 	app:open("client-inbox")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
-	seed_waiting(app, "run-a", "Alpha question", "What next?", "proj-a")
-	seed_waiting(app, "run-b", "Beta question", "Other?", "proj-a")
+	seed_waiting(app, "run-a", "Alpha question", "What next?")
+	seed_waiting(app, "run-b", "Beta question", "Other?")
 	click_button(app, "Alpha question", 244)
 	app:assert_route('Inbox { done: false, item: Some("inbox-run-a") }')
 

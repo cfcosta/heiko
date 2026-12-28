@@ -2,29 +2,26 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local history_buttons = ui.find_buttons
 local click_button, find_button, has_text, require_client_root =
 	ui.click_button, ui.find_button, ui.has_text, ui.assert_default_root
 
 local function seed_projects_and_runs(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
+	fixtures.seed_alpha_beta(app)
+	t.equal(app:active_project(), "personal", "catalog order does not select the workspace")
 	app:host_update({ History = json.decode("[]") })
 	app:seed_run({
 		id = "hist-alpha-1",
 		title = "Repeated title",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-repo",
 		inbox_status = "done",
 	})
 	app:seed_run({
 		id = "hist-alpha-2",
 		title = "Repeated title",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-repo",
 		inbox_status = "done",
 	})
@@ -110,10 +107,12 @@ t.screen("client_history renders empty state when scoped project has no runs", f
 	app:open("client-inbox")
 	app:seed_catalog({
 		projects = {
+			{ id = "personal", name = "Personal" },
 			{ id = "proj-empty", name = "Empty" },
 		},
 	})
-	app:host_update({ History = json.decode("[]") })
+	click_button(app, "Empty")
+	t.equal(app:active_project(), "proj-empty")
 	app:take_events()
 
 	click_button(app, "History")

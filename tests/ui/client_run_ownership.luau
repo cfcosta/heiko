@@ -89,24 +89,19 @@ end
 t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_back", function(app)
 	app:desktop()
 	app:open("inbox")
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
+	fixtures.seed_alpha_beta(app)
 	app:host_update({ History = empty })
 	app:seed_run({
 		id = "run-a",
 		title = "Inbox item A",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Initial prompt A",
 	})
 	app:seed_run({
 		id = "run-b",
 		title = "Inbox item B",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Initial prompt B",
 	})

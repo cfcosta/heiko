@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local count_kind = ui.count_events
 local first_event = ui.first_event
 local composer_text = ui.composer_text
@@ -11,16 +12,11 @@ local require_client_root = ui.assert_default_root
 
 t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempotency", function(app)
 	app:desktop()
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
+	fixtures.seed_alpha_beta(app)
 	app:seed_run({
 		id = "run-a",
 		title = "Alpha run",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Initial prompt",
 	})
@@ -42,6 +38,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local events = app:take_events()
 	t.equal(count_kind(events, "NewRun"), 1, "double-activate must emit at most one NewRun")
 	local launched = assert(first_event(events, "NewRun"), "missing NewRun event")
+	t.equal(launched.project, "personal")
 	t.equal(launched.prompt, "Launch task v1")
 
 	-- Reject -> edit -> retry emits the edited revision.
@@ -57,6 +54,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local retry_events = app:take_events()
 	t.equal(count_kind(retry_events, "NewRun"), 1)
 	local retried = assert(first_event(retry_events, "NewRun"))
+	t.equal(retried.project, "personal")
 	t.equal(retried.prompt, "Launch task v2")
 
 	-- Existing run submit emits Say to exact target run.
@@ -79,7 +77,7 @@ t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", funct
 	app:desktop()
 	app:open("new-run")
 
-	-- Save in project heiko-agent, keep typing newer draft, then deliver stale success.
+	-- Save in Personal, keep typing newer draft, then deliver stale success.
 	write_composer(app, "Original draft")
 	app:take_events()
 	app:click("composer-save-later")
@@ -87,12 +85,12 @@ t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", funct
 	t.equal(#save_events, 1)
 	local save = assert(save_events[1].PluginAct, "expected PluginAct save")
 
-	-- Switch to docbert and type an independent draft while heiko-agent save is in flight.
+	-- Switch to docbert and type an independent draft while the save is in flight.
 	click_button(app, "docbert")
 	click_button(app, "New run")
 	write_composer(app, "Docbert draft")
 
-	-- Switch back to heiko-agent and append newer text before the older save succeeds.
+	-- Switch back to Personal and append newer text before the older save succeeds.
 	click_button(app, "Personal")
 	click_button(app, "New run")
 	write_composer(app, " with newer edit")

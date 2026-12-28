@@ -3,6 +3,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local click_button, has_text, require_client_root =
 	ui.click_button, ui.has_text, ui.assert_default_root
 
@@ -24,18 +25,14 @@ local function change_info(id, description, working_copy)
 end
 
 local function seed_vcs_run(app, mode, run_id)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-		},
-	})
+	fixtures.seed_alpha(app)
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")
 	require_client_root(app)
 	app:seed_run({
 		id = run_id,
 		title = "VCS cards run",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Inspect repo diff and log",
 	})

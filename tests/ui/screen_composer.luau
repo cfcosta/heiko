@@ -267,7 +267,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 			{ id = "gpt-6.2-luna", provider = "ChatGPT" },
 		},
 		projects = {
-			{ id = "acme", name = "acme" },
+			{ id = "personal", name = "acme" },
 		},
 		repos = { { name = "acme/api", branch = "main" } },
 	})
@@ -330,7 +330,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 
 	app:seed_run({
 		id = "speed-previous-turn",
-		project = "acme",
+		project = "personal",
 		title = "A previous turn",
 		model = "gpt-6.2-luna",
 		phase = "Done",
@@ -372,7 +372,7 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
 		projects = {
-			{ id = "acme", name = "acme" },
+			{ id = "personal", name = "acme" },
 		},
 		repos = { { name = "acme/api", branch = "main" } },
 	})
@@ -398,7 +398,7 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 	app:seed_run({
 		id = "created-run-1",
 		title = "Add healthcheck endpoint",
-		project = "acme",
+		project = "personal",
 		model = "gpt-6.2-sol",
 		prompt = "Add healthcheck endpoint",
 		request = request,

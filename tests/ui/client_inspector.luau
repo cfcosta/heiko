@@ -7,7 +7,7 @@ local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find
 
 local function setup_catalog(app)
 	app:seed_catalog({
-		projects = { { id = "proj-a", name = "Alpha" } },
+		projects = { { id = "personal", name = "Alpha" } },
 		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
 	})
 end
@@ -39,7 +39,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 		id = "run-insp",
 		checkout = "repo-1",
 		title = "Inspector target run",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Inspector unique prompt text",
 	})
@@ -108,14 +108,14 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	app:seed_run({
 		id = "run-secret-a",
 		title = "Secret Alpha",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "alpha-private-secret-output",
 	})
 	app:seed_run({
 		id = "run-clean-b",
 		title = "Clean Beta",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "beta-visible-prompt",
 	})

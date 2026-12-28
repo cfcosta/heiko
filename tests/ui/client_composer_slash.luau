@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local composer_text = ui.composer_text
 local element = ui.find_by_id
 local click_button = ui.click_button
@@ -18,12 +19,7 @@ end
 
 t.screen("client_composer_slash_filter_dismiss_select_width_and_projects", function(app)
 	app:desktop()
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
+	fixtures.seed_alpha_beta(app)
 	app:open("client-inbox")
 	require_client_root(app)
 	click_button(app, "New run")

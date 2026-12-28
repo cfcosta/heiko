@@ -14,8 +14,8 @@ t.screen("client_composer_media_draft_ownership_remove_switch_submit_retry", fun
 	app:open("client-inbox")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
-	seed_waiting(app, "run-a", "Alpha question", "Attach first", "proj-a")
-	seed_waiting(app, "run-b", "Beta question", "Other draft", "proj-a")
+	seed_waiting(app, "run-a", "Alpha question", "Attach first")
+	seed_waiting(app, "run-b", "Beta question", "Other draft")
 
 	-- Open run-a and attach two images to its draft.
 	click_button(app, "Alpha question", 244)
@@ -38,9 +38,8 @@ t.screen("client_composer_media_draft_ownership_remove_switch_submit_retry", fun
 	assert(ui.find_by_id(app, "composer-attachments") == nil, "run-a attachment must not leak into run-b")
 
 	-- Switching back to run-a restores its attachments; explicitly remove the first.
-	app:open("client-inbox")
-	click_button(app, "Alpha question", 244)
-	click_button(app, "Open the run")
+	-- Both inbox items have been read. Reopen the run from the sidebar.
+	click_button(app, "Alpha question")
 	app:assert_route('Run(RunId("run-a"))')
 	app:assert_visible("composer-attachment-0")
 	app:assert_visible("composer-attachment-1")
@@ -65,8 +64,8 @@ t.screen("client_composer_media_stale_and_oversized_paste_rejected", function(ap
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")
-	seed_waiting(app, "run-a", "Alpha question", "First", "proj-a")
-	seed_waiting(app, "run-b", "Beta question", "Second", "proj-a")
+	seed_waiting(app, "run-a", "Alpha question", "First")
+	seed_waiting(app, "run-b", "Beta question", "Second")
 
 	-- Capture paste target on run-a, then switch to run-b before completing paste.
 	click_button(app, "Alpha question", 244)

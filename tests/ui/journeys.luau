@@ -174,7 +174,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 		signed_in = true,
 		pull_requests = true,
 		projects = {
-			{ id = "acme-app", name = "acme-app" },
+			{ id = "personal", name = "acme-app" },
 			{ id = "docs", name = "docs" },
 		},
 		repos = { { name = "acme/api", branch = "main" }, { name = "acme/docs", branch = "main" } },
@@ -226,7 +226,8 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 
 	-- Cancel run 1 cleanly.
 	ui.click_button(app, "Cancel the run")
-	host:step()
+	local cancelled = assert(ui.first_event(host:step(), "Cancel"), "missing cancel event")
+	t.equal(cancelled.run, "scripted-1")
 	app:assert_layout_clean()
 
 	-- Switch to run 2 via sidebar.
@@ -282,7 +283,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 		signed_in = true,
 		pull_requests = true,
 		projects = {
-			{ id = "mobile-ws", name = "mobile-ws" },
+			{ id = "personal", name = "mobile-ws" },
 		},
 		repos = { { name = "acme/mobile", branch = "main" } },
 	})
@@ -338,8 +339,9 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_text("Mobile steer: Check notch padding")
 	app:assert_layout_clean()
 
-	ui.click_button(app, "Cancel the run")
-	host:step()
+	ui.click_button(app, "Cancel")
+	local cancelled = assert(ui.first_event(host:step(), "Cancel"), "missing cancel event")
+	t.equal(cancelled.run, "mrun-1")
 	app:assert_layout_clean()
 
 	-- Open phone drawer via bottom More tab to switch to run 2.

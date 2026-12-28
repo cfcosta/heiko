@@ -54,7 +54,7 @@ local function open_run(app, id, title)
 	app:seed_run({
 		id = id,
 		title = title,
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = title,
 	})

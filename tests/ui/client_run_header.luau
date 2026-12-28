@@ -5,7 +5,7 @@ local ui = require("ui")
 local function setup_catalog(app)
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha" },
+			{ id = "personal", name = "Alpha" },
 			{ id = "proj-b", name = "Beta" },
 		},
 		repos = { { id = "alpha-code", name = "alpha" } },
@@ -45,7 +45,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:seed_run({
 		id = "run-b",
 		title = "Unrelated beta run",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Other prompt",
@@ -53,7 +53,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:seed_run({
 		id = "run-a",
 		title = "Initial alpha run",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Long transcript prompt content",
@@ -121,7 +121,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-waiting",
 		title = "Waiting work",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Waiting prompt",
@@ -142,7 +142,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Soon replaced run",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Prompt",
@@ -155,7 +155,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Replacement live run",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-code",
 		prompt = "Running again",
 	})

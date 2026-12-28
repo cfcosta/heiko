@@ -38,7 +38,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:seed_run({
 				id = "run-live",
 				title = "Live steering run",
-				project = "proj-a",
+				project = "personal",
 				status = "running",
 				inbox_status = "running",
 				prompt = "Work in progress",
@@ -120,7 +120,7 @@ t.screen(
 		app:seed_run({
 			id = "run-a",
 			title = "Alpha live",
-			project = "proj-a",
+			project = "personal",
 			status = "running",
 			inbox_status = "running",
 			prompt = "Alpha work",
@@ -156,7 +156,7 @@ t.screen(
 		app:seed_run({
 			id = "run-merged",
 			title = "Merged change",
-			project = "proj-a",
+			project = "personal",
 			ending = { Merged = { prs = 1 } },
 			inbox_status = "waiting",
 			prompt = "Finished work",

@@ -13,7 +13,7 @@ local ENVRC_SITE = "export SITE_KEY=inert-site-secret\n"
 
 local function make_catalog()
 	return fixtures.catalog({
-		projects = { { id = "proj-a", name = "Personal" } },
+		projects = { { id = "personal", name = "Personal" } },
 		plugin_data = {
 			["heiko-direnv"] = {
 				direnv = true,
@@ -26,7 +26,7 @@ local function make_catalog()
 	})
 end
 
-local function make_live_run(id, project, direnv_record)
+local function make_live_run(id, direnv_record)
 	local plugin_states = {}
 	if direnv_record ~= nil then
 		plugin_states["heiko-direnv"] = { now = direnv_record }
@@ -34,7 +34,7 @@ local function make_live_run(id, project, direnv_record)
 	return {
 		Run = fixtures.run({
 			id = id,
-			project = project,
+			project = "personal",
 			title = id,
 			model = "gpt-6-luna",
 			status = "Running",
@@ -44,10 +44,6 @@ local function make_live_run(id, project, direnv_record)
 	}
 end
 
-local function update_direnv(run_id, project, record)
-	return make_live_run(run_id, project, record)
-end
-
 t.screen("client_direnv_contributions_answers_one_review_per_repository_and_retries_failures", function(app)
 	app:desktop()
 	app:open("client-inbox")
@@ -55,12 +51,12 @@ t.screen("client_direnv_contributions_answers_one_review_per_repository_and_retr
 	app:take_events()
 
 	app:host_update(make_catalog())
-	app:host_update(make_live_run("run-2", "proj-a", {
+	app:host_update(make_live_run("run-2", {
 		kind = "asked",
 		repo = "app",
 		envrc = ENVRC_APP_V1,
 	}))
-	app:host_update(make_live_run("run-1", "proj-a", {
+	app:host_update(make_live_run("run-1", {
 		kind = "asked",
 		repo = "app",
 		envrc = ENVRC_APP_V1,
@@ -81,13 +77,13 @@ t.screen("client_direnv_contributions_answers_one_review_per_repository_and_retr
 
 	assert(find_button(app, "Load it") ~= nil, "waiting for confirmation from the host")
 	for _, id in { "run-1", "run-2" } do
-		app:host_update(update_direnv(id, "proj-a", { kind = "loaded" }))
+		app:host_update(make_live_run(id, { kind = "loaded" }))
 	end
 	t.equal(find_button(app, "Load it"), nil, "Load it disappears after approval")
 	t.equal(find_button(app, "Review .envrc"), nil, "pending inbox item converges")
 
 	-- Decline a second repo ("site") via trusted review slot.
-	app:host_update(update_direnv("run-2", "proj-a", {
+	app:host_update(make_live_run("run-2", {
 		kind = "asked",
 		repo = "site",
 		envrc = ENVRC_SITE,
@@ -101,7 +97,7 @@ t.screen("client_direnv_contributions_answers_one_review_per_repository_and_retr
 	t.equal(decline_acts[1].load, false, "decline sets load=false")
 
 	-- Failure + Reload on run-1.
-	app:host_update(update_direnv("run-1", "proj-a", {
+	app:host_update(make_live_run("run-1", {
 		kind = "failed",
 		status = "exit 1",
 		output = "direnv: error .envrc failed",
@@ -122,7 +118,7 @@ t.screen("client_direnv_contributions_binds_answers_to_the_current_preview", fun
 	app:take_events()
 
 	app:host_update(make_catalog())
-	app:host_update(make_live_run("run-1", "proj-a", {
+	app:host_update(make_live_run("run-1", {
 		kind = "asked",
 		repo = "app",
 		envrc = ENVRC_APP_V1,
@@ -131,7 +127,7 @@ t.screen("client_direnv_contributions_binds_answers_to_the_current_preview", fun
 	-- Open review for v1, then mutate `.envrc` to v2 before approval.
 	assert(find_button(app, "Load it") ~= nil, "review slot opened for v1")
 
-	app:host_update(update_direnv("run-1", "proj-a", {
+	app:host_update(make_live_run("run-1", {
 		kind = "asked",
 		repo = "app",
 		envrc = ENVRC_APP_V2,

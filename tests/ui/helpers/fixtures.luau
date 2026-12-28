@@ -114,10 +114,11 @@ function fixtures.outputs_run(id, project, outputs)
 	})
 end
 
+-- Fresh clients start in Personal. Alpha is its display name in these fixtures.
 function fixtures.seed_alpha(app)
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha" },
+			{ id = "personal", name = "Alpha" },
 		},
 	})
 end
@@ -125,17 +126,18 @@ end
 function fixtures.seed_alpha_beta(app)
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha" },
+			-- Keep the default workspace second so catalog order cannot select it.
 			{ id = "proj-b", name = "Beta" },
+			{ id = "personal", name = "Alpha" },
 		},
 	})
 end
 
-function fixtures.seed_waiting(app, id, title, prompt, project)
+function fixtures.seed_waiting(app, id, title, prompt)
 	app:seed_run({
 		id = id,
 		title = title,
-		project = project or "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = prompt,
 	})

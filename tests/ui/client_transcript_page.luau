@@ -17,7 +17,7 @@ t.screen("client_transcript_page renders windowed items, streams updates, and su
 	app:seed_run({
 		id = "run-alpha",
 		title = "Transcript alpha",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Initial alpha prompt",
 	})
@@ -80,14 +80,14 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Prompt unique to run two",
 	})
 	app:seed_run({
 		id = "run-one",
 		title = "Run One",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Prompt unique to run one",
 	})
@@ -109,7 +109,7 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two",
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Replaced prompt at index zero",
 	})
