@@ -26,7 +26,7 @@ use heiko_ui_plugin::{
 use serde_json::json;
 
 use super::{
-    actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path},
+    actions::reveal_path,
     commands::{command_of, input_ids},
     state::MAX_LOGS,
     *,
@@ -1524,56 +1524,6 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
             "describe() omitted `{expected}`: {listed}"
         );
     }
-}
-
-/// Pin (ADR 0066): built-in fork/revert and enable/disable controls
-/// render appropriately and dispatch the typed host actions.
-#[test]
-fn built_in_override_and_disable_ui_actions() {
-    use std::{cell::RefCell, rc::Rc};
-
-    use heiko_ui_plugin::Request;
-
-    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let sink = asked.clone();
-    let handle = Handle::new(
-        NAME,
-        Rc::new(move |_, request| sink.borrow_mut().push(request)),
-    );
-    page_action(
-        &handle,
-        SET_ENABLED,
-        &json!({ "plugin": "heiko-titles", "enabled": false }),
-    );
-    page_action(&handle, FORK_BUILT_IN, &json!({ "plugin": "heiko-titles" }));
-    page_action(
-        &handle,
-        REVERT_BUILT_IN,
-        &json!({ "plugin": "heiko-titles" }),
-    );
-    let acts: Vec<Act> = asked
-        .borrow()
-        .iter()
-        .filter_map(|req| match req {
-            Request::Act(val) => serde_json::from_value(val.clone()).ok(),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        acts,
-        [
-            Act::SetEnabled {
-                plugin: "heiko-titles".into(),
-                enabled: false,
-            },
-            Act::ForkBuiltIn {
-                plugin: "heiko-titles".into(),
-            },
-            Act::RevertBuiltIn {
-                plugin: "heiko-titles".into(),
-            },
-        ]
-    );
 }
 
 /// Project time labels, outstanding questions and session status.

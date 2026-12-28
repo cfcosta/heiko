@@ -38,7 +38,7 @@ const NUMBER: &str = "setting/number:";
 /// How the pane's actions save: the key set, checked, then the plugins'
 /// settings in the scope shown.
 #[derive(Clone)]
-pub struct Saver {
+struct Saver {
     handle: Handle,
     entry: String,
     scope: crate::Scope,
@@ -49,26 +49,24 @@ pub struct Saver {
 
 impl Saver {
     /// Carries out `action` when it is one of the pane's: whether it was.
-    pub fn act(&self, action: &str, args: &Value) -> bool {
+    fn act(&self, action: &str, args: &Value) {
         if action == SET {
             if let Some(key) = args["key"].as_str() {
                 self.save(key, args["value"].clone());
             }
-            return true;
+            return;
         }
         let text = args["text"].as_str().unwrap_or_default();
         if let Some(key) = action.strip_prefix(TEXT) {
             self.save(key, Value::String(text.to_owned()));
-            return true;
+            return;
         }
         if let Some(key) = action.strip_prefix(NUMBER) {
             match text.trim().parse::<serde_json::Number>() {
                 Ok(number) => self.save(key, Value::Number(number)),
                 Err(_) => self.reject(format!("`{key}` should be a number")),
             }
-            return true;
         }
-        false
     }
 
     /// Saves `key` as `new`, when the schema takes it.
@@ -250,7 +248,7 @@ pub fn form(declaration: &Declaration) -> Value {
 
 /// The pane of the Luau plugin the view is of, as a tree, and how its
 /// actions save, when it has settings to save.
-pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
+fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     let Some(entry) = view.entry().map(str::to_owned) else {
         return (Node::text("Select a plugin to view its settings."), None);
     };
@@ -379,13 +377,8 @@ pub fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     pane(view).0
 }
 
-/// Carries out `action` when it is one of the pane's, as the pane the
-/// view is of saves: whether it was.
-pub fn act(
-    action: &str,
-    args: &Value,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) -> bool {
+/// Saves a change from the settings pane.
+pub fn act(action: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
     if let (Some(name), Some(plugin)) =
         (action.strip_prefix(SET_SECRET), view.entry())
     {
@@ -396,9 +389,11 @@ pub fn act(
                 value: value.to_owned(),
             });
         }
-        return true;
+        return;
     }
-    pane(view).1.is_some_and(|saver| saver.act(action, args))
+    if let (_, Some(saver)) = pane(view) {
+        saver.act(action, args);
+    }
 }
 
 #[cfg(test)]

@@ -521,6 +521,52 @@ mod plugin_manager {
     }
 
     #[test]
+    fn built_in_changes_require_the_selected_package_and_current_source() {
+        use heiko_ui_state::{HostCommand, workspace::WorkspaceEvent};
+        for overridden in [false, true] {
+            let name = "heiko-titles";
+            let mut state = workspace(1280.);
+            manager(
+                &mut state,
+                vec![Entry {
+                    name: name.to_owned(),
+                    version: "1".into(),
+                    description: String::new(),
+                    tests: vec![],
+                    state: EntryState::Active {
+                        declaration: Box::new(Declaration::named(name)),
+                        app: None,
+                        origin: PluginOrigin::BuiltIn {
+                            setup: None,
+                            overridden,
+                        },
+                    },
+                }],
+            );
+            let id = page(&state)["packages"][0]["id"].take();
+            let (allowed, wrong) = if overridden {
+                ("revert_built_in", "fork_built_in")
+            } else {
+                ("fork_built_in", "revert_built_in")
+            };
+            let change = |action: &str, package: &Value| json!({"kind":format!("plugin_details_{action}"),"id":package});
+            apply(&mut state, change(allowed, &id));
+            assert!(state.take_workspace_events().is_empty());
+            apply(
+                &mut state,
+                json!({"kind":"plugin_details_open_package","id":id}),
+            );
+            state.take_workspace_events();
+            apply(&mut state, change(wrong, &id));
+            apply(&mut state, change(allowed, &json!("unknown")));
+            apply(&mut state, change(allowed, &id));
+            assert!(matches!(state.take_workspace_events().as_slice(),
+                [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
+                if plugin == MANAGER && action == &json!({"act":allowed,"plugin":name})));
+        }
+    }
+
+    #[test]
     fn plugin_chat_dispatch_requires_the_live_owner_and_source() {
         let mut state = workspace(1280.);
         let root = manager(&mut state, vec![]);

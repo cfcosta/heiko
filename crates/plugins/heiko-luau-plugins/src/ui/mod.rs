@@ -41,7 +41,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use actions::{kernel_action, luau_action, page_action, reveal};
+use actions::{kernel_action, luau_action, reveal};
 #[cfg(test)]
 use chrome::setup_step;
 use chrome::{
@@ -217,10 +217,7 @@ impl UiPlugin for LuauPluginsUi {
             }
             return;
         }
-        if crate::pane::act(action, args, view) {
-            return;
-        }
-        page_action(&view.handle, action, args);
+        crate::pane::act(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {

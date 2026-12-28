@@ -1,25 +1,12 @@
-//! Action routing for Luau plugin trees, kernel actions, and management pages.
+//! Action routing for Luau plugin trees, and kernel actions.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{Handle, ViewCx, tree::draft_key};
 use serde_json::{Value, json};
 
-use super::{COMMAND, LuauPluginsUi};
+use super::LuauPluginsUi;
 use crate::{Act, Declaration};
 
-/// The page's own actions: write a plugin, toggle enabled
-/// (`{ plugin, enabled }`), fork or revert a built-in (`{ plugin }`), open a
-/// chat (`{ run }`), show an entry's settings for a scope (`{ entry, value }`,
-/// a project's id or empty).
-pub(super) const WRITE: &str = "write";
-pub(super) const SET_ENABLED: &str = "set-enabled";
-pub(super) const FORK_BUILT_IN: &str = "fork-built-in";
-pub(super) const REVERT_BUILT_IN: &str = "revert-built-in";
-pub(super) const OPEN_RUN: &str = "open-run";
-pub(super) const SCOPE_TO: &str = "scope-to";
-
-/// Carries out `plugin`'s own `action` with `args`, on its state in
-/// `run`; outside a run there is no state to act on.
 /// An input's `submit` that sends the composer, as Enter there would.
 pub(super) const SUBMIT: &str = "heiko.submit";
 
@@ -164,55 +151,5 @@ pub(super) fn reveal(
     };
     if let Some(canonical) = reveal_path(std::path::Path::new(path), roots) {
         view.handle.reveal(&canonical);
-    }
-}
-
-/// Carries out one of the page's own actions.
-pub(super) fn page_action(handle: &Handle, action: &str, args: &Value) {
-    match action {
-        WRITE => handle.composer(format!("/{COMMAND} ")),
-        SET_ENABLED => {
-            if let (Some(plugin), Some(enabled)) =
-                (args["plugin"].as_str(), args["enabled"].as_bool())
-            {
-                handle.act(Act::SetEnabled {
-                    plugin: plugin.to_owned(),
-                    enabled,
-                });
-            }
-        }
-        FORK_BUILT_IN => {
-            if let Some(plugin) = args["plugin"].as_str() {
-                handle.act(Act::ForkBuiltIn {
-                    plugin: plugin.to_owned(),
-                });
-            }
-        }
-        REVERT_BUILT_IN => {
-            if let Some(plugin) = args["plugin"].as_str() {
-                handle.act(Act::RevertBuiltIn {
-                    plugin: plugin.to_owned(),
-                });
-            }
-        }
-        OPEN_RUN => {
-            if let Some(run) = args["run"].as_str() {
-                handle.open_run(&RunId(run.into()));
-            }
-        }
-        SCOPE_TO => {
-            if let Some(entry) = args["entry"].as_str() {
-                let link = super::pages::entry_link(entry);
-                let project =
-                    args["value"].as_str().filter(|id| !id.is_empty());
-                handle.navigate(match project {
-                    Some(project) => {
-                        link.param(heiko_ui_plugin::SCOPE, project)
-                    }
-                    None => link,
-                });
-            }
-        }
-        _ => {}
     }
 }
