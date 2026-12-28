@@ -1001,7 +1001,7 @@ impl Host {
         let tag = RunTag {
             origin: target.origin(),
             issue: issue.clone(),
-            plan: plan.clone(),
+            activation: target.activation(plan.clone()),
             tracking,
         };
         let agent = for_model(
@@ -1158,7 +1158,13 @@ impl Host {
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
     ) -> anyhow::Result<()> {
-        self.resume_as(run, prompt.into(), choice, None).await
+        let prompt = prompt.into();
+        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
+        let claim = self.claim_open(run).await?;
+        let record = HostRecord::load(&self.store, &run.0).await?;
+        let target = self.reopen(&record.origin)?;
+        self.activate(claim, target, record.issue, prompt, choice)
+            .await
     }
 
     /// [`Host::resume`] with a message of heiko's, not the person's (a
@@ -1173,25 +1179,58 @@ impl Host {
         self.resume(run, Prompt::heiko(prompt), choice).await
     }
 
-    async fn resume_as(
+    /// Serialize the receipt lookup with acceptance. Even a closed chat
+    /// can acknowledge its last delivery after the host restarts.
+    async fn receive(
         &self,
-        run: &RunId,
+        turn: heiko_ui_plugin::Turn,
+    ) -> anyhow::Result<heiko_ui_plugin::Waking> {
+        use heiko_ui_plugin::Waking;
+        let run = RunId(turn.run.into());
+        self.settle(&run).await;
+        let Some(claim) = self.try_claim(&run) else {
+            return Ok(Waking::Busy);
+        };
+        let record = HostRecord::load(&self.store, &run.0).await?;
+        anyhow::ensure!(
+            record.origin.inbox() == Some(turn.actor.id),
+            "Inbox and session have different owners"
+        );
+        if record.received(turn.request) {
+            return Ok(Waking::Started);
+        }
+        if !self.wakeable(&run).await? {
+            return Ok(Waking::Gone);
+        }
+        let target = entering::Target::inbox(
+            self.identity(turn.actor.id)?,
+            turn.actor.via,
+            turn.request,
+        );
+        let choice = ModelChoice::new(turn.model, Effort::Exact(turn.effort));
+        self.activate(
+            claim,
+            target,
+            record.issue,
+            Prompt::heiko(turn.text),
+            &choice,
+        )
+        .await?;
+        Ok(Waking::Started)
+    }
+
+    async fn activate(
+        &self,
+        claim: Claim,
+        target: entering::Target,
+        issue: Option<IssueId>,
         prompt: Prompt,
         choice: &ModelChoice,
-        actor: Option<heiko_ui_plugin::agents::Actor>,
     ) -> anyhow::Result<()> {
-        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
-        let _claim = self.claim_open(run).await?;
-        let record = HostRecord::load(&self.store, &run.0).await?;
-        let mut target = self.reopen(&record.origin)?;
-        if let Some(actor) = actor {
-            target.deliver(actor)?;
-        }
+        let run = &claim.run;
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
-        let built = self
-            .agent_for_run(choice, &target, run, record.issue)
-            .await?;
+        let built = self.agent_for_run(choice, &target, run, issue).await?;
         let input = Input::from(&prompt);
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));

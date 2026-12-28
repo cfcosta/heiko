@@ -718,6 +718,7 @@ impl Agents {
         let live_models = self.live_models();
         let started = conversations
             .turn(Turn {
+                request: heiko_ui_plugin::host::RequestId::fresh(),
                 run: chat,
                 text: batch.message(self.0.clock.offset(now)),
                 actor: batch.actor(agent),
@@ -728,7 +729,11 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| match started {
-                Ok(()) => {
+                Ok(
+                    heiko_ui_plugin::Waking::Busy
+                    | heiko_ui_plugin::Waking::Gone,
+                ) => {}
+                Ok(heiko_ui_plugin::Waking::Started) => {
                     // A tick is the only consumer. Concurrent senders can
                     // only append, so acknowledge the exact prefix offered.
                     kept.queue.drain(..count);

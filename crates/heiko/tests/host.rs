@@ -2641,6 +2641,79 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
 }
 
 #[test]
+fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
+    let data = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("accepted"))
+        .turn(|t| t.text("answer"))
+        .turn(|t| t.text("next"));
+    let (event, peer) = {
+        let (host, events) = reopen(data.path(), model.clone());
+        let id = register(&host, "reader");
+        let peer = register(&host, "writer");
+        let (host, channels) = host.drive(events);
+        let service = host.conversations();
+        let run = host.block_on(service.chat(id, None)).unwrap();
+        let event = heiko_ui_plugin::Turn {
+            request: heiko_ui_plugin::host::RequestId::fresh(),
+            run: run.clone(),
+            actor: heiko_ui_plugin::agents::Actor::direct(id),
+            text: "check the queue".into(),
+            model: ModelChoice::default().model,
+            effort: heiko_ai::responses::request::ReasoningEffort::Low,
+        };
+        assert_eq!(
+            host.block_on(service.turn(event.clone())).unwrap(),
+            heiko_ui_plugin::Waking::Started
+        );
+        let run = RunId(run.into());
+        wait_until_done(&host, &run);
+        host.block_on(host.resume(&run, "follow up", &ModelChoice::default()))
+            .unwrap();
+        wait_until_done(&host, &run);
+        channels.closed.cancel();
+        drop(channels);
+        host.detach();
+        (event, peer)
+    };
+
+    // Nothing in RAM, the title, or the most recent turn can be a receipt.
+    let (host, events) = reopen(data.path(), model.clone());
+    let (host, channels) = host.drive(events);
+    let service = host.conversations();
+    let run = RunId(event.run.clone().into());
+    let mut foreign = event.clone();
+    foreign.actor = heiko_ui_plugin::agents::Actor::direct(peer);
+    assert!(host.block_on(service.turn(foreign)).is_err());
+    assert_eq!(
+        host.block_on(service.turn(event.clone())).unwrap(),
+        heiko_ui_plugin::Waking::Started
+    );
+    wait_until_done(&host, &run);
+    assert_eq!(
+        model.requests().len(),
+        2,
+        "an acknowledged delivery ran twice"
+    );
+
+    // Identical text can be an independent wake.
+    let next = heiko_ui_plugin::Turn {
+        request: heiko_ui_plugin::host::RequestId::fresh(),
+        ..event
+    };
+    assert_eq!(
+        host.block_on(service.turn(next)).unwrap(),
+        heiko_ui_plugin::Waking::Started
+    );
+    wait_until_done(&host, &run);
+    assert_eq!(model.requests().len(), 3);
+    model.assert_exhausted();
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
+
+#[test]
 fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
     let model = ScriptedModel::new()
         .turn(|t| t.text("hello"))

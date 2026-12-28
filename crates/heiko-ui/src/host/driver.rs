@@ -493,20 +493,8 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
             spawn_host_job(
                 host,
                 out,
-                async move |host| {
-                    let choice = ModelChoice::new(
-                        turn.model,
-                        Effort::Exact(turn.effort),
-                    );
-                    host.resume_as(
-                        &RunId(turn.run.into()),
-                        Prompt::heiko(turn.text),
-                        &choice,
-                        Some(turn.actor),
-                    )
-                    .await
-                },
-                move |(), _| done.send(Ok(())),
+                async move |host| host.receive(turn).await,
+                move |receipt, _| done.send(Ok(receipt)),
                 move |error, _| failed.send(Err(anyhow::anyhow!(error))),
             );
         }

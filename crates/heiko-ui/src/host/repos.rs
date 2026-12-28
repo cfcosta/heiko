@@ -7,7 +7,7 @@ use super::*;
 /// record their plan, including a model change on resume.
 pub(super) struct RunTag {
     pub(super) origin: SessionOrigin,
-    pub(super) plan: SessionPlan,
+    pub(super) activation: heiko_ui_plugin::HostEntry,
     pub(super) issue: Option<IssueId>,
     pub(super) tracking: super::issues::Tracking,
 }
@@ -36,9 +36,7 @@ impl Plugin for RunTag {
                 )?);
             }
         }
-        plan.record_with_input(serde_json::to_value(HostEntry::Activated(
-            self.plan.clone(),
-        ))?);
+        plan.record_with_input(serde_json::to_value(&self.activation)?);
         Ok(Box::new(self.tracking.clone()))
     }
 }

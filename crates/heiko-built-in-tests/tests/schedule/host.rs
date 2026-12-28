@@ -78,8 +78,11 @@ impl Conversations for Chats {
         false
     }
 
-    fn turn(&self, _turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
+    fn turn(
+        &self,
+        _turn: Turn,
+    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
+        Box::pin(async { Ok(heiko_ui_plugin::Waking::Started) })
     }
 
     fn wake(

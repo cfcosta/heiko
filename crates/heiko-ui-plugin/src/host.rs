@@ -528,6 +528,8 @@ impl IssueLink {
 /// ([`Conversations::chat`] gives one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Turn {
+    /// Assigned by the inbox and retained until the input is acknowledged.
+    pub request: RequestId,
     pub run: String,
     /// What the turn starts with.
     pub text: String,
@@ -536,10 +538,10 @@ pub struct Turn {
     pub effort: heiko_ai::responses::request::ReasoningEffort,
 }
 
-/// What came of waking a chat ([`Conversations::wake`]).
+/// What came of waking a chat or delivering a queued batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waking {
-    /// Its turn started on heiko's message.
+    /// The input was accepted, including a retry of a stored batch.
     Started,
     /// A turn of it is going: what woke it waits for that turn to end.
     Busy,
@@ -564,12 +566,13 @@ pub trait Conversations: Send + Sync {
     /// Whether the chat `run` has a turn going.
     fn running(&self, run: &str) -> bool;
 
-    /// Starts a turn of the chat `turn.run` with `turn.text`. It refuses
-    /// while a turn is going: what comes then waits for the next one.
+    /// Accept this request at most once on its agent's inbox conversation.
+    /// Retry the same request after a lost acknowledgement. Only `Gone`
+    /// authorizes moving it to a new conversation.
     fn turn(
         &self,
         turn: Turn,
-    ) -> crate::registry::HostFuture<'_, anyhow::Result<()>>;
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<Waking>>;
 
     /// Starts a turn of the chat `run` on heiko's message `text`, on the
     /// model it last ran on, unless a turn of it is going or it takes no

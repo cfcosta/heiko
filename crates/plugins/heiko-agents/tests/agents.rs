@@ -99,7 +99,10 @@ impl Conversations for Conversation {
         self.running.load(Ordering::SeqCst)
     }
 
-    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
+    fn turn(
+        &self,
+        turn: Turn,
+    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
         if let Some(delay) = self.delay.get() {
             if turn.run == "chat-of-greet" {
                 return Box::pin(async move {
@@ -107,7 +110,7 @@ impl Conversations for Conversation {
                     delay.entered.notify_one();
                     delay.resume.notified().await;
                     self.turns.lock().unwrap().push(turn);
-                    Ok(())
+                    Ok(heiko_ui_plugin::Waking::Started)
                 });
             }
             delay.peer_started.notify_one();
@@ -120,7 +123,7 @@ impl Conversations for Conversation {
             if refused {
                 anyhow::bail!("the run is still going");
             }
-            Ok(())
+            Ok(heiko_ui_plugin::Waking::Started)
         })
     }
 }

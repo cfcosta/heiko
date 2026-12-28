@@ -16,7 +16,7 @@ pub(super) enum Ask {
     },
     Turn {
         turn: Turn,
-        done: oneshot::Sender<anyhow::Result<()>>,
+        done: oneshot::Sender<anyhow::Result<Waking>>,
     },
     Wake {
         run: RunId,
@@ -82,7 +82,7 @@ impl Conversations for HostConversations {
         Box::pin(async move { Ok(asked.await?.0.to_string()) })
     }
 
-    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
+    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<Waking>> {
         self.ask(move |done| Ask::Turn { turn, done })
     }
 

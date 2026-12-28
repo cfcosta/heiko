@@ -10,7 +10,12 @@ use super::*;
 /// Who owns the session is independent of where its files live.
 pub(super) struct Target {
     pub(super) owner: SessionOwner,
-    pub(super) checkout: Option<Listed>,
+    work: Work,
+}
+
+enum Work {
+    Direct(Option<Listed>),
+    Inbox(heiko_ui_plugin::host::RequestId),
 }
 
 pub(super) struct Built {
@@ -52,38 +57,57 @@ impl Target {
     pub(super) fn personal(checkout: Option<Listed>) -> Self {
         Self {
             owner: SessionOwner::Personal,
-            checkout,
+            work: Work::Direct(checkout),
         }
     }
 
     pub(super) fn agent(profile: Identity, checkout: Option<Listed>) -> Self {
         Self {
             owner: profile.into(),
-            checkout,
+            work: Work::Direct(checkout),
         }
     }
 
     pub(super) fn origin(&self) -> SessionOrigin {
         SessionOrigin {
             owner: self.owner.id(),
-            checkout: self.checkout.as_ref().map(|slot| slot.id.clone()),
+            checkout: self.checkout().map(|slot| slot.id.clone()),
         }
     }
 
-    /// Bind the inbox to its persisted owner before sending anything
-    /// to the model, history or connected clients.
-    pub(super) fn deliver(
-        &mut self,
-        actor: heiko_ui_plugin::agents::Actor,
-    ) -> anyhow::Result<()> {
-        match &mut self.owner {
-            SessionOwner::Agent { actor: current, .. }
-                if current.id == actor.id =>
-            {
-                *current = actor;
-                Ok(())
-            }
-            _ => anyhow::bail!("Inbox and session have different owners"),
+    pub(super) fn inbox(
+        profile: Identity,
+        via: Option<heiko_ui_plugin::agents::Hop>,
+        request: heiko_ui_plugin::host::RequestId,
+    ) -> Self {
+        Self {
+            owner: SessionOwner::Agent {
+                actor: heiko_ui_plugin::agents::Actor {
+                    id: profile.id,
+                    via,
+                },
+                name: profile.name,
+                purpose: profile.purpose,
+            },
+            work: Work::Inbox(request),
+        }
+    }
+
+    pub(super) fn checkout(&self) -> Option<&Listed> {
+        match &self.work {
+            Work::Direct(repo) => repo.as_ref(),
+            Work::Inbox(_) => None,
+        }
+    }
+
+    pub(super) fn activation(
+        &self,
+        plan: SessionPlan,
+    ) -> heiko_ui_plugin::HostEntry {
+        use heiko_ui_plugin::HostEntry;
+        match self.work {
+            Work::Direct(_) => HostEntry::Activated(plan),
+            Work::Inbox(request) => HostEntry::Delivered { request, plan },
         }
     }
 
@@ -109,7 +133,7 @@ impl Target {
         use heiko_ui_plugin::RunCommands;
         let mut services = self.services(host)?;
         let name = run.storage_key();
-        let Some(repo) = &self.checkout else {
+        let Some(repo) = self.checkout() else {
             let dir = host.runs_dir().join(name);
             tokio::fs::create_dir_all(&dir).await?;
             return Ok(Resources {
@@ -140,33 +164,5 @@ impl Target {
             services,
             plugins: workspace.plugins,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use heiko_ui_plugin::agents::{Actor, AgentId, Hop, Identity};
-
-    use super::Target;
-
-    #[test]
-    fn a_delivery_cannot_borrow_another_sessions_identity() {
-        let owner = AgentId::allocate();
-        let mut target = Target::agent(
-            Identity {
-                id: owner,
-                name: "review".to_owned().try_into().unwrap(),
-                purpose: "Review changes".to_owned().try_into().unwrap(),
-                servers: Default::default(),
-            },
-            None,
-        );
-        let expected = Actor {
-            id: owner,
-            via: Some(Hop::FIRST),
-        };
-        target.deliver(expected).unwrap();
-        assert!(target.deliver(Actor::direct(AgentId::allocate())).is_err());
-        assert_eq!(target.owner.actor(), Some(expected));
     }
 }

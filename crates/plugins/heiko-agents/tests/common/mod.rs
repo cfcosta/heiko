@@ -86,9 +86,12 @@ mod host {
             false
         }
 
-        fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
+        fn turn(
+            &self,
+            turn: Turn,
+        ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
             self.turns.lock().unwrap().push(turn);
-            Box::pin(async { Ok(()) })
+            Box::pin(async { Ok(heiko_ui_plugin::Waking::Started) })
         }
     }
 
