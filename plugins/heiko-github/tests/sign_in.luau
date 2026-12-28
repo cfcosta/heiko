@@ -38,7 +38,7 @@ t.case("a device sign-in polls until approved, the token past the plugin", funct
 		["GET /user"] = USER,
 	})
 	local r = run({ http = http })
-	r:action("sign_in", {})
+	r:app_action("sign_in", {})
 	local app = r:app()
 	t.equal(app.sign_in.state, "waiting")
 	t.equal(app.sign_in.code, { code = "ABCD-1234", url = "github.com/login/device", expires = "15 minutes" })
@@ -71,14 +71,14 @@ t.case("a code that expires, or a refusal on GitHub, says why", function()
 		["POST /login/oauth/access_token"] = { json = { error = "access_denied" } },
 	})
 	local r = run({ http = http })
-	r:action("sign_in", {})
+	r:app_action("sign_in", {})
 	r:at("2026-11-10T12:00:05Z"):job("sign_in")
 	t.equal(r:app().sign_in, { state = "failed", error = "The sign-in was cancelled on GitHub." })
 	r = run({ http = fake({
 		["POST /login/device/code"] = DEVICE,
 		["POST /login/oauth/access_token"] = { json = { error = "authorization_pending" } },
 	}) })
-	r:action("sign_in", {})
+	r:app_action("sign_in", {})
 	r:at("2026-11-10T12:15:00Z"):job("sign_in")
 	t.equal(r:app().sign_in, { state = "failed", error = "The code expired. Ask for a new one." })
 end)
@@ -86,7 +86,7 @@ end)
 t.case("a disabled device flow is explained", function()
 	local http = fake({ ["POST /login/device/code"] = { json = { error = "device_flow_disabled" } } })
 	local r = run({ http = http })
-	r:action("sign_in", {})
+	r:app_action("sign_in", {})
 	t.equal(
 		r:app().sign_in.error,
 		"heiko's GitHub App does not allow signing in with a code yet: turn on Device Flow in the app's settings, or use a personal access token."
@@ -101,7 +101,7 @@ t.case("a typed token is checked once, and signing out forgets it", function()
 	t.equal(r:app().sign_in, { state = "signed_in", user = "octo" })
 	r:job("sign_in")
 	t.equal(#asked, 1)
-	r:action("sign_out", {})
+	r:app_action("sign_out", {})
 	t.equal(r.secrets.github, nil)
 	t.equal(r:app().sign_in, { state = "signed_out" })
 end)
@@ -144,7 +144,7 @@ t.case("the step comes before the repositories and starts a sign-in", function()
 	t.equal(labels(step.body), { "Sign in with GitHub", "Use a personal access token" })
 	t.equal(find(step.body, "button")[1].action, "sign_in")
 	-- The token form: its input is a secret's, sent past the plugin.
-	r:action("token_form", { open = true })
+	r:app_action("token_form", { open = true })
 	local keys = find(r:setup(r:app()).body, "secret")
 	t.equal(keys[1].name, "github")
 	t.equal(keys[1].submit, nil)
@@ -153,7 +153,7 @@ end)
 t.case("the code opens GitHub, and signed in the step goes on and the section signs out", function()
 	local r = run({ http = fake({ ["POST /login/device/code"] = DEVICE, ["GET /user"] = USER }) })
 	local copied = { text = "ABCD-1234", url = "https://github.com/login/device" }
-	r:action("sign_in", {})
+	r:app_action("sign_in", {})
 	t.equal(r.interfaces[#r.interfaces], { action = "copy", args = copied })
 	local step = r:setup(r:app())
 	t.equal(step.heading, "Enter this code on GitHub")
@@ -178,14 +178,14 @@ t.case("signing out while a token check is in flight never restores account", fu
 	local r
 	local http = fake({
 		["GET /user"] = function()
-			r:action("sign_out", {})
+			r:app_action("sign_out", {})
 			return USER
 		end,
 	})
 	r = run({ http = http, secrets = { github = true } })
 	r:job("sign_in")
 	t.equal(r.secrets.github, nil)
-	t.equal(r.store.account, nil)
+	t.equal(r.app_store.account, nil)
 	t.equal(r:app().sign_in, { state = "signed_out" })
 end)
 
@@ -214,7 +214,7 @@ t.hooks("signing out during concurrent token checks leaves no stale account", {
 		sign_out = {
 			weight = 2,
 			run = function(r)
-				r:action("sign_out", {})
+				r:app_action("sign_out", {})
 			end,
 		},
 		type_token = {
@@ -227,7 +227,7 @@ t.hooks("signing out during concurrent token checks leaves no stale account", {
 	invariant = function(world)
 		local r = world.run
 		if not r.secrets.github then
-			t.equal(r.store.account, nil, "no account without a token")
+			t.equal(r.app_store.account, nil, "no account without a token")
 		end
 	end,
 })

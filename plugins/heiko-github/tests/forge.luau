@@ -12,7 +12,7 @@ t.case("the account is who signed in, none signed out", function()
 	local r = h.authed({})
 	-- None comes back as nil: the harness gives a hook's JSON null so.
 	t.equal(r:forge("account", {}), nil)
-	r.store.account = { user = "octo" }
+	r.app_store.account = { user = "octo" }
 	t.equal(r:forge("account", {}), "octo")
 end)
 

@@ -641,10 +641,7 @@ function test.hooks(name, spec, opts)
 	local function go_on(world, way, ...)
 		local args = table.pack(...)
 		while true do
-			world.run:_in_job(way.in_job)
 			local results = table.pack(coroutine.resume(way.co, table.unpack(args, 1, args.n)))
-			way.in_job = world.run:_in_job()
-			world.run:_in_job(false)
 			if coroutine.status(way.co) ~= "dead" then
 				if results[2] == WAIT then
 					local out = results[3]
@@ -688,7 +685,6 @@ function test.hooks(name, spec, opts)
 			run = function(world, draw)
 				local way = {
 					hook = hook,
-					in_job = false,
 					co = coroutine.create(function()
 						return entry.run(world.run, draw, world)
 					end),

@@ -611,6 +611,15 @@ local heiko = require("heiko")
 local cmd = heiko.cmd
 return heiko.plugin({
   uses = { store = true, chats = true, files = { "repository/probe" } },
+  tools = {
+    write_other = {
+      description = "Try to write through a job's handle from a session.",
+      call = function()
+        heiko.give(cmd.stores("other").put("crossed", true))
+        return "done"
+      end,
+    },
+  },
   pages = { seen = function(params, model, env) return { params = params, run = env.run, owner = env.owner } end },
   owner_data = function(_, model, env) return { run = env.run, owner = env.owner } end,
   recover = function(input, model, env) return { run = env.run, owner = env.owner } end,
@@ -630,9 +639,17 @@ return heiko.plugin({
     start = function(args) return heiko.await(cmd.chats.start(args)) end,
   },
   jobs = {
+    wake = {
+      every = 3600,
+      run = function()
+        heiko.await(cmd.chats.wake("r1", "go"))
+        heiko.give(cmd.stores("other").put("awake", true))
+      end,
+    },
     sweep = {
       every = 3600,
       run = function(_, model, env)
+        model.app = heiko.store.get("k")
         model.env = { run = env.run, owner = env.owner or "none" }
         model.owners = heiko.await(cmd.owners())
         model.other = heiko.await(cmd.stores("other").get("k"))
@@ -646,7 +663,7 @@ return heiko.plugin({
 
 /// The harness shares the real session contract, including no default checkout.
 #[test]
-fn the_fake_run_of_a_test_is_in_a_owner() {
+fn fake_hooks_receive_only_their_own_scope() {
     let results = run_luau_tests(
         "faked",
         FAKED,
@@ -656,12 +673,18 @@ local t = heiko.test
 t.case("a fake run is in the workspace `test` by default", function()
   local run = t.run({})
   local seen = run:action("seen")
-  t.equal(seen.run.owner, "test")
+  t.equal(seen.run, { id = "test", live = false })
   t.equal(seen.run.checkout, nil)
   t.equal(seen.owner, { id = "test", name = "test" })
   t.equal(run:page("seen").params.owner, "test")
   t.equal(run:page("seen").owner.id, "test")
-  t.equal(run:owner_data().run.owner, "test")
+  t.equal(run:owner_data().run, nil)
+  t.equal(run:page("seen").run, nil)
+  t.equal(run:recover({ runs = {} }).run, nil)
+  t.equal(run:page_action("seen").run, nil)
+  t.equal(run:app_action("seen").owner, nil)
+  t.equal(run:app().run, nil)
+  t.errors(function() run:app_action("start", { text = "bad" }) end, "requires an owner")
   t.equal(run:recover({ runs = {} }).owner.name, "test")
   t.equal(run:app().owner, "none", "the app has no workspace")
   run:action("put", { key = "k", value = 1 })
@@ -676,7 +699,7 @@ t.case("a fake run takes one optional checkout", function()
     store = { k = "mine" },
   })
   local seen = run:action("seen")
-  t.equal(seen.run.owner, "p-1")
+  t.equal(seen.run.id, "test")
   t.equal(seen.run.checkout, { id = "r-docs", name = "docs" })
   t.equal(seen.owner, { id = "p-1", name = "Acme" })
   t.equal(run:page("seen").params.owner, "p-1")
@@ -684,9 +707,12 @@ t.case("a fake run takes one optional checkout", function()
   t.equal(run:app_page_of("seen", { owner = "p-9" }).params.owner, nil)
   t.equal(run.stores["p-1"], run.store)
   t.equal(run.stores.test, nil, "the run's store is under its workspace's id")
+  run:app_action("put", { key = "k", value = "global" })
   -- A job reaches each workspace's store by id.
   run:job("sweep")
-  t.equal(run.job_state.env, { run = {}, owner = "none" })
+  t.equal(run.job_state.env, { owner = "none" })
+  t.equal(run.job_state.app, "global")
+  t.equal(run.store.k, "mine")
   t.equal(run.job_state.owners, { "other", "p-1" })
   t.equal(run.job_state.other, "theirs")
   t.equal(run.job_state.mine, "mine")
@@ -713,6 +739,18 @@ t.case("a fake run tells the plugin of runs that start and publish", function()
   run:published({ run = "r2", change = change })
   t.equal(run.store["published/r2"], change)
 end)
+t.case("a session cannot borrow a suspended job's store access", function()
+  local run
+  local entered = false
+  run = t.run({ stores = { other = {} }, wake = function()
+    entered = true
+    t.errors(function() run:begin_tool("write_other") end, "only a job")
+  end })
+  run:job("wake")
+  t.equal(entered, true)
+  t.equal(run.stores.other.crossed, nil)
+  t.equal(run.stores.other.awake, true)
+end)
 t.case("only store commands select the owner", function()
   t.equal(heiko.cmd.owners().op, "owner_stores")
   t.equal(heiko.cmd.stores("p").get("k"), { op = "owner_store_get", args = { owner = "p", key = "k" } })
@@ -721,7 +759,7 @@ t.case("only store commands select the owner", function()
 end)
 "#,
     );
-    assert_eq!(results.len(), 4, "{results:?}");
+    assert_eq!(results.len(), 5, "{results:?}");
     for result in &results {
         assert!(result.passed, "{}: {:?}", result.name, result.error);
     }

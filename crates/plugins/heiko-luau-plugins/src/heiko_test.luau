@@ -487,8 +487,8 @@ local STORE_OPS = {
 
 local function install_store_fakes(fakes, prefix_op, get_target, wrap)
 	for op, fn in pairs(STORE_OPS) do
-		local handler = function(args)
-			return fn(get_target(args), args)
+		local handler = function(args, site)
+			return fn(get_target(args, site), args)
 		end
 		fakes[prefix_op .. "_" .. op] = if wrap then wrap(handler) else handler
 	end
@@ -496,11 +496,11 @@ end
 
 local function install_search_fakes(fakes, prefix_op, get_scope, wrap)
 	for _, op in ipairs({ "upsert", "delete", "clear", "reindex", "query" }) do
-		local handler = function(args)
+		local handler = function(args, site)
 			if tools == nil or tools.search == nil then
 				error("search test host is not available", 0)
 			end
-			return tools.search({ scope = get_scope(args), op = op, args = args or {} })
+			return tools.search({ scope = get_scope(args, site), op = op, args = args or {} })
 		end
 		fakes[prefix_op .. "_" .. op] = if wrap then wrap(handler) else handler
 	end
@@ -602,7 +602,7 @@ local function dir_prefix(path)
 	return if path == "." then "" else (string.gsub(path, "/$", "") .. "/")
 end
 
-local function install_files_fakes(fakes, files, folders_made, spec, plugin, owner)
+local function install_files_fakes(fakes, files, folders_made, spec, plugin)
 	local function file(args)
 		local found = files[args.path]
 		if found == nil then
@@ -766,10 +766,22 @@ local AGENT_DEFAULTS = {
 local RUN_HOOKS = {
 	"before_tool", "before_stop", "turn_end", "run_end", "start",
 	"before_request", "after_tool_result", "rewrite_context", "rewritten",
-	"on_event", "title", "notify", "pr_draft", "owner_data", "recover",
+	"on_event",
 }
 
-local APP_HOOKS = { app = "app", app_page = "page", models = "models" }
+local APP_HOOKS = {
+	app = "app", app_page = "page", models = "models",
+	title = "title", notify = "notify", pr_draft = "pr_draft",
+}
+
+local WORKSPACE_HOOKS = {
+	owner_data = "owner_data", recover = "recover", receive_work = "receive_work",
+	started = "run_started", published = "run_published",
+}
+
+local function has_owner(site)
+	return site ~= "app" and site ~= "job"
+end
 
 local function unwrap_reply(value)
 	if value == json.null then
@@ -864,7 +876,7 @@ function test.run(spec)
 		end
 	end
 	if uses.store then
-		install_store_fakes(fakes, "store", function() return kept end)
+		install_store_fakes(fakes, "store", function(_, site) return if has_owner(site) then kept else app_kept end)
 		install_store_fakes(fakes, "app_store", function() return app_kept end)
 	end
 	local search_prefix = spec.search_scope
@@ -873,7 +885,9 @@ function test.run(spec)
 		search_prefix = "run-" .. tostring(test._next_search_run)
 	end
 	if uses.search then
-		install_search_fakes(fakes, "search", function() return search_prefix .. ":owner:" .. tostring(spec.owner or "default") end)
+		install_search_fakes(fakes, "search", function(_, site)
+			return search_prefix .. (if has_owner(site) then ":owner:" .. owner else ":app")
+		end)
 		install_search_fakes(fakes, "app_search", function() return search_prefix .. ":app" end)
 	end
 	if uses.network and #uses.network > 0 then
@@ -886,7 +900,7 @@ function test.run(spec)
 		end
 	end
 	if uses.files then
-		install_files_fakes(fakes, files, folders_made, spec, plugin, owner)
+		install_files_fakes(fakes, files, folders_made, spec, plugin)
 	end
 	if uses.infer then
 		local answers, next_answer = spec.infer, 1
@@ -929,32 +943,33 @@ function test.run(spec)
 		end
 	end
 
-	local in_job = false
 	local function job_only(fake)
-		return function(args)
-			if not in_job then
+		return function(args, site)
+			if site ~= "job" then
 				error("only a job reaches every owner and wakes chats", 0)
 			end
 			return fake(args)
 		end
 	end
 	if uses.chats then
-		local function store_of(args)
-			stores[args.owner] = stores[args.owner] or {}
-			return stores[args.owner]
-		end
-		fakes.owner_stores = job_only(function()
-			local names = {}
-			for name in pairs(stores) do
-				table.insert(names, name)
+		if uses.store then
+			local function store_of(args)
+				stores[args.owner] = stores[args.owner] or {}
+				return stores[args.owner]
 			end
-			table.sort(names)
-			return array(names)
-		end)
-		install_store_fakes(fakes, "owner_store", store_of, job_only)
+			fakes.owner_stores = job_only(function()
+				local names = {}
+				for name in pairs(stores) do
+					table.insert(names, name)
+				end
+				table.sort(names)
+				return array(names)
+			end)
+			install_store_fakes(fakes, "owner_store", store_of, job_only)
+		end
 		if uses.search then
 			install_search_fakes(fakes, "owner_search", function(args)
-				return search_prefix .. ":owner:" .. tostring(args.owner or "default")
+				return search_prefix .. ":owner:" .. args.owner
 			end, job_only)
 		end
 		fakes.chat_wake = job_only(function(args)
@@ -966,7 +981,8 @@ function test.run(spec)
 			return answer or "started"
 		end)
 		local next_chat = 0
-		fakes.chat_start = function(args)
+		fakes.chat_start = function(args, site)
+			if not has_owner(site) then error("starting work requires an owner", 0) end
 			for key in pairs(args) do
 				if key ~= "text" and key ~= "issue" then error("unknown field `" .. key .. "`", 0) end
 			end
@@ -984,7 +1000,8 @@ function test.run(spec)
 			next_chat += 1
 			return { run = "chat_" .. next_chat, owner = owner }
 		end
-		fakes.chat_steer = function(args)
+		fakes.chat_steer = function(args, site)
+			if not has_owner(site) then error("steering a session requires an owner", 0) end
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })
 			local handler = spec.chats and spec.chats.steer
 			if type(handler) == "function" then
@@ -1032,10 +1049,8 @@ function test.run(spec)
 		secrets = secrets, notices = notices, logs = {},
 		data = {
 			run = {
-				id = spec.id or "test", kind = "chat", owner = owner,
-				checkout = checkout, agent = spec.agent, model = spec.model or "test",
-				external = if spec.external == true then true else nil, turn = 1,
-				live = spec.live == true, decide = spec.decide ~= nil,
+				id = spec.id or "test", checkout = checkout, model = spec.model or "test",
+				external = spec.external == true, turn = 1,
 			},
 			now = now_of(now, offset),
 			owner = { id = owner, name = spec.owner_name or owner },
@@ -1044,12 +1059,12 @@ function test.run(spec)
 		},
 	}
 
-	local function execute(c)
+	local function execute(c, site)
 		local op, args = c.op, c.args or {}
 		if op == "all" then
 			local answers = array({})
 			for _, each in ipairs(args) do
-				table.insert(answers, execute(each))
+				table.insert(answers, execute(each, site))
 			end
 			return { ok = true, values = { answers } }
 		end
@@ -1057,7 +1072,7 @@ function test.run(spec)
 		if f == nil then
 			return { ok = false, error = "this test's run gives no " .. op }
 		end
-		local results = table.pack(pcall(f, args))
+		local results = table.pack(pcall(f, args, site))
 		if not results[1] then
 			return { ok = false, error = tostring(results[2]) }
 		end
@@ -1078,9 +1093,9 @@ function test.run(spec)
 		end
 		return found
 	end
-	local function after(actor, before, step, id)
+	local function after(actor, before, step, id, site)
 		for _, given in ipairs(step.given) do
-			local answer = execute(given)
+			local answer = execute(given, site)
 			if not answer.ok then
 				actor.restore(before, id)
 				error(answer.error, 0)
@@ -1090,43 +1105,49 @@ function test.run(spec)
 			table.insert(run.logs, line)
 		end
 	end
-	local function call_in(context, hook, input)
-		local actor = actor_of(context.slot or "state")
-		local env_run = context.run or run.data.run
+	local function actor_for(site)
+		if site == "job" then return actor_of("job_state") end
+		if site == "action" or site == "turn" then return actor_of("state") end
+		return heiko._actor(plugin, {})
+	end
+	local function environment(site, call)
 		local env = {
-			run = env_run,
-			owner = if not context.app and env_run.owner ~= nil then run.data.owner else nil,
 			now = run.data.now, settings = run.data.settings, models = run.data.models,
-			drafts = context.drafts, seen = context.seen,
+			decide = spec.decide ~= nil,
 		}
+		if has_owner(site) then env.owner = run.data.owner end
+		if site == "turn" then
+			env.run = table.clone(run.data.run)
+			env.run.call = call
+		elseif site == "action" then
+			env.run = { id = run.data.run.id, checkout = checkout, live = spec.live == true }
+		end
+		return env
+	end
+	local function call_in(site, hook, input, call, seen)
+		local actor = actor_for(site)
+		local env = environment(site, call)
+		env.seen = seen
 		next_id += 1
-		local id, was_job = "h" .. next_id, in_job
-		in_job = context.job == true
+		local id = "h" .. next_id
 		local before = deep_copy(actor.model)
 		local step = actor.deliver({ kind = "call", id = id, hook = hook, input = input, env = env })
-		after(actor, before, step, id)
+		after(actor, before, step, id, site)
 		while step.waits[id] ~= nil do
-			local answer = execute(step.waits[id])
+			local answer = execute(step.waits[id], site)
 			answer.kind, answer.id = "answer", id
 			before = deep_copy(actor.model)
 			step = actor.deliver(answer)
-			after(actor, before, step, id)
+			after(actor, before, step, id, site)
 		end
-		in_job = was_job
 		local ended = step.ended[id]
 		if ended.error ~= nil then
 			error(ended.error, 0)
 		end
 		return if ended.value == json.null then nil else ended.value
 	end
-	local function call(hook, input)
-		return call_in({}, hook, input)
-	end
-	local function draw(hook, input)
-		return actor_of("state").draw_with(hook, input, {
-			run = run.data.run, owner = run.data.owner, now = run.data.now,
-			settings = run.data.settings, models = run.data.models,
-		})
+	local function draw(site, hook, input)
+		return actor_for(site).draw_with(hook, input, environment(site))
 	end
 	local function need(hook, name)
 		if hook == nil then
@@ -1135,62 +1156,55 @@ function test.run(spec)
 		return hook
 	end
 
-	function run:_in_job(on)
-		if on ~= nil then
-			in_job = on
-		end
-		return in_job
-	end
-	for _, name in ipairs(RUN_HOOKS) do
-		run[name] = function(_, input)
-			return call(need(plugin[name], name), input)
-		end
-	end
-	for method, field in pairs(APP_HOOKS) do
+	local function install(method, field, site)
 		run[method] = function(_, input)
-			return call_in({ app = true }, need(plugin[field], field), input)
+			return call_in(site, need(plugin[field], field), input)
 		end
 	end
+	for _, name in ipairs(RUN_HOOKS) do install(name, name, "turn") end
+	for method, field in pairs(APP_HOOKS) do install(method, field, "app") end
+	for method, field in pairs(WORKSPACE_HOOKS) do install(method, field, "workspace") end
 	function run:call(f)
-		return call_in({ run = {} }, function(_, model, env) return f(model, env) end, nil)
+		return call_in("workspace", function(_, model, env) return f(model, env) end, nil)
 	end
 	function run:job(name)
-		return call_in({ run = {}, slot = "job_state", job = true }, need((plugin.jobs or {})[name], "job " .. name).run, nil)
+		return call_in("job", need((plugin.jobs or {})[name], "job " .. name).run, nil)
 	end
 	function run:view()
-		return draw(need(plugin.view, "view"), nil)
+		return draw("turn", need(plugin.view, "view"), nil)
 	end
 	function run:settings_view(settings)
 		local page = need(plugin.settings and plugin.settings.view, "settings.view")
-		return draw(page, if settings ~= nil then merge_settings(defaults, settings) else run.data.settings)
+		return draw("app", page, if settings ~= nil then merge_settings(defaults, settings) else run.data.settings)
+	end
+	local function action(site, name, args, seen)
+		local hook = need((plugin.actions or {})[name], "action " .. name)
+		return call_in(site, hook, args or {}, nil, seen)
 	end
 	function run:action(name, args, seen)
-		args = args or {}
-		local hook = need((plugin.actions or {})[name], "action " .. name)
-		return call_in({ drafts = args.drafts, seen = seen or deep_copy(actor_of("state").model) }, hook, args)
+		return action("action", name, args, seen or deep_copy(actor_of("state").model))
+	end
+	function run:page_action(name, args)
+		return action("workspace", name, args)
+	end
+	function run:app_action(name, args)
+		return action("app", name, args)
 	end
 	function run:tool(name, args, call_id)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)
-		local of = table.clone(run.data.run)
-		of.call = call_id or "call_1"
-		return unwrap_reply(call_in({ run = of }, tool.call, args or {}))
+		return unwrap_reply(call_in("turn", tool.call, args or {}, call_id or "call_1"))
 	end
 	function run:begin_tool(name, args, call_id)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)
-		local of = table.clone(run.data.run)
-		of.call = call_id or "call_1"
 		local actor = actor_of("state")
-		local env = {
-			run = of, owner = run.data.owner, now = run.data.now,
-			settings = run.data.settings, models = run.data.models,
-		}
+		local env = environment("turn", call_id or "call_1")
 		next_id += 1
 		local id = "h" .. next_id
 		local handle = { id = id, done = false }
 		local function take_step(msg)
 			local before = deep_copy(actor.model)
 			local step = actor.deliver(msg)
-			after(actor, before, step, id)
+			after(actor, before, step, id, "turn")
 			handle.waits = step.waits[id]
 			if step.ended[id] ~= nil then
 				handle.done = true
@@ -1222,33 +1236,23 @@ function test.run(spec)
 		local page = need((plugin.pages or {})[name], "page " .. name)
 		local given = table.clone(params or {})
 		given.owner = owner
-		return call(page, given)
+		return call_in("workspace", page, given)
 	end
 	function run:forge(name, input)
 		local forge = need(plugin.forge, "forge")
-		return call(need(forge[name], "forge." .. name), input or {})
+		return call_in("app", need(forge[name], "forge." .. name), input or {})
 	end
 	function run:setup(app)
-		return call_in({ run = { kind = "app" } }, need(plugin.setup, "setup"), app)
+		return call_in("app", need(plugin.setup, "setup"), app)
 	end
 	function run:app_page_of(name, params)
 		local given = table.clone(params or {})
 		given.owner = nil
-		return call_in({ run = { kind = "app" } }, need((plugin.pages or {})[name], "page " .. name), given)
+		return call_in("app", need((plugin.pages or {})[name], "page " .. name), given)
 	end
 	function run:commands(app)
 		local listed = need(plugin.listed, "listed commands")
-		return call_in({ app = true }, function(input) return listed.list(input) end, app)
-	end
-	function run:receive_work(input)
-		return call(need(plugin.receive_work, "receive_work"), input)
-	end
-	function run:started(input)
-		local id = call(need(plugin.run_started, "run_started"), input)
-		return if id == json.null then nil else id
-	end
-	function run:published(input)
-		return call(need(plugin.run_published, "run_published"), input)
+		return call_in("app", function(input) return listed.list(input) end, app)
 	end
 	function run:step(name, c, result)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)
@@ -1256,7 +1260,7 @@ function test.run(spec)
 		if type(result) == "table" and type(result.heiko_reply) == "table" then
 			result = result.heiko_reply.data
 		end
-		return draw(step, { call = c, result = result })
+		return draw("turn", step, { call = c, result = result })
 	end
 	return run
 end
