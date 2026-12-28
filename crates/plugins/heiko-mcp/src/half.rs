@@ -42,7 +42,7 @@ use crate::{
         USER_FILE,
         valid_name,
     },
-    connection::{Connection, Environment},
+    connection::{Connection, Environment, Stdio},
     pool::Pool,
     ui::*,
 };
@@ -55,13 +55,15 @@ struct Pools {
 }
 
 impl Pools {
-    fn connections(&self) -> Vec<Arc<Connection>> {
+    fn all(&self) -> impl Iterator<Item = &Pool> {
         self.shared
             .iter()
             .chain(self.checkouts.values())
             .chain(self.agents.values())
-            .flat_map(Pool::connections)
-            .collect()
+    }
+
+    fn connections(&self) -> Vec<Arc<Connection>> {
+        self.all().flat_map(Pool::connections).collect()
     }
 }
 
@@ -209,14 +211,14 @@ impl Host {
         let _runtime = self.state.runtime.enter();
         let connections = {
             let mut pools = self.state.pools.lock().expect("not poisoned");
-            let pool = pools.agents.entry(access.agent).or_insert_with(|| {
-                let dir = access.sandbox.as_ref().ok().map(|s| s.dir.clone());
-                let mut env =
-                    Environment::process(dir).with_auth(self.token_store());
-                env.stdio =
-                    crate::connection::Stdio::Agent(access.sandbox.clone());
-                Pool::new(env)
-            });
+            let (dir, grant) = match &access.sandbox {
+                Ok(launcher) => (
+                    Some(launcher.dir.clone()),
+                    Stdio::Through(launcher.clone()),
+                ),
+                Err(reason) => (None, Stdio::Disabled(reason.clone())),
+            };
+            let pool = self.pool(&mut pools.agents, access.agent, dir, grant);
             pool.update(servers);
             pool.connections()
         };
@@ -260,22 +262,45 @@ impl Host {
         pool.update(shared);
         let mut connections = pool.connections();
         if let Some((path, commands)) = checkout {
-            let pool =
-                pools.checkouts.entry(path.to_owned()).or_insert_with(|| {
-                    let env = Environment::process(Some(path.to_owned()))
-                        .with_auth(self.token_store());
-                    if let heiko_ui_plugin::RunCommands::Through(launcher) =
-                        commands
-                    {
-                        env.set_launcher(launcher.clone());
-                    }
-                    Pool::new(env)
-                });
+            let grant = match commands {
+                heiko_ui_plugin::RunCommands::Direct => Stdio::Direct,
+                heiko_ui_plugin::RunCommands::Through(launcher) => {
+                    Stdio::Through(launcher.clone())
+                }
+            };
+            let pool = self.pool(
+                &mut pools.checkouts,
+                path.to_owned(),
+                Some(path.to_owned()),
+                grant,
+            );
             pool.update(local);
             connections.extend(pool.connections());
         }
         drop(pools);
         self.start(connections, sources.errors)
+    }
+
+    /// A key locates a pool. Only an equivalent grant can reuse it.
+    fn pool<'a, K: Ord>(
+        &self,
+        pools: &'a mut BTreeMap<K, Pool>,
+        key: K,
+        dir: Option<PathBuf>,
+        grant: Stdio,
+    ) -> &'a Pool {
+        if pools
+            .get(&key)
+            .is_some_and(|pool| !pool.environment().stdio.same_as(&grant))
+        {
+            pools.remove(&key);
+        }
+        pools.entry(key).or_insert_with(|| {
+            let mut env =
+                Environment::process(dir).with_auth(self.token_store());
+            env.stdio = grant;
+            Pool::new(env)
+        })
     }
 
     fn shared_pool(&self) -> Pool {
@@ -292,23 +317,19 @@ impl Host {
             }
             None => None,
         };
-        let _runtime = self.state.runtime.enter();
-        let connections = {
-            let pools = self.state.pools.lock().expect("not poisoned");
-            pools.shared.as_ref().map(|pool| {
-                pool.update(
-                    sources
-                        .servers
-                        .iter()
-                        .filter(|(_, s)| s.enabled && !s.per_repo())
-                        .cloned()
-                        .collect(),
-                );
-                pool.connections()
-            })
-        };
-        let started = connections.is_some();
-        let plugin = self.start(connections.unwrap_or_default(), Vec::new());
+        let connections: Vec<_> = self
+            .state
+            .pools
+            .lock()
+            .expect("not poisoned")
+            .shared
+            .as_ref()
+            .into_iter()
+            .flat_map(Pool::connections)
+            .filter(|c| sources.includes(c.origin(), c.config()))
+            .collect();
+        let started = connections.iter().any(|c| c.started());
+        let plugin = McpPlugin::from_connections(connections, Vec::new());
         servers_view(
             &sources,
             &plugin,
@@ -1063,6 +1084,12 @@ impl HostHalf for McpHost {
                 let next = apply(&settings, &user_names, act)
                     .map_err(anyhow::Error::msg)?;
                 cx.save_settings(&next).await?;
+                let sources = host.load(&next).await;
+                let _runtime = host.state.runtime.enter();
+                let pools = host.state.pools.lock().expect("not poisoned");
+                for pool in pools.all() {
+                    pool.retain(&sources);
+                }
             }
         }
         cx.refresh();

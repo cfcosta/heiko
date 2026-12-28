@@ -1031,6 +1031,19 @@ pub struct Sources {
 }
 
 impl Sources {
+    #[cfg(feature = "host")]
+    pub(crate) fn includes(
+        &self,
+        origin: Origin,
+        config: &ServerConfig,
+    ) -> bool {
+        config.enabled
+            && self
+                .servers
+                .iter()
+                .any(|(source, s)| *source == origin && s == config)
+    }
+
     /// Read only user-managed configuration. Checkout paths are inputs
     /// to command launchers and never to server discovery.
     fn read(user: Read, settings: &Settings) -> Self {

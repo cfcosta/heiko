@@ -202,16 +202,17 @@ async fn a_launcher_starts_the_server() {
             cwd: None,
         }),
     );
-    let environment = Environment {
+    let mut environment = Environment {
         repo: Some(dir.path().to_owned()),
         ..common::environment()
     };
     let probe = Arc::new(Probe(Default::default()));
     let main = dir.path().join("main");
-    environment.set_launcher(heiko_ui_plugin::RepoLauncher {
-        launcher: probe.clone(),
-        dir: main.clone(),
-    });
+    environment.stdio =
+        heiko_mcp::connection::Stdio::Through(heiko_ui_plugin::RepoLauncher {
+            launcher: probe.clone(),
+            dir: main.clone(),
+        });
     let connection = Connection::new(config, Origin::Settings, environment);
     connection.connect();
     common::settle(&connection).await;

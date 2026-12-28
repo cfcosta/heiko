@@ -467,3 +467,53 @@ fn a_relative_server_runs_once_per_explicit_checkout() {
         drop((first, second, user_plugin));
     });
 }
+
+#[tokio::test]
+async fn listing_new_servers_does_not_connect_them() {
+    let first = Fixture::new(false);
+    let second = Fixture::new(false);
+    let host = Host::new(tokio::runtime::Handle::current(), None);
+    let settings = Settings::default();
+    let a = stream("a", &first);
+    host.set_servers(vec![a.clone()]);
+    let session = host.plugin(&settings).await;
+    settle(session.connections()).await;
+    host.set_servers(vec![a, stream("b", &second)]);
+    let shown = host.servers(&settings).await;
+    assert_eq!(shown.servers.len(), 2);
+    assert_eq!(shown.servers[0].state.as_deref(), Some("connected"));
+    assert_eq!(
+        shown.servers[1].state, None,
+        "Listing a new definition should not dial it"
+    );
+    let next = host.plugin(&settings).await;
+    settle(next.connections()).await;
+    assert_eq!((first.dials(), second.dials()), (1, 1));
+}
+
+#[tokio::test]
+async fn revoking_an_agent_sandbox_does_not_reuse_the_old_launcher() {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let root = tempfile::tempdir().unwrap();
+    let mut grant = access(&["tools"]);
+    grant.sandbox = Ok(heiko_ui_plugin::RepoLauncher {
+        launcher: Arc::new(Asked(count.clone())),
+        dir: root.path().to_owned(),
+    });
+    let settings: Settings = serde_json::from_value(
+        json!({"mcpServers":{"tools":{"command":"/nonexistent/cmd"}}}),
+    )
+    .unwrap();
+    let host = Host::new(tokio::runtime::Handle::current(), None);
+    let first = host.for_agent(&grant, &settings).await;
+    common::settle(&first.connections()[0]).await;
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    grant.sandbox = Err("sandbox revoked".to_owned());
+    let second = host.for_agent(&grant, &settings).await;
+    common::settle(&second.connections()[0]).await;
+    assert_eq!(
+        second.connections()[0].status().error.as_deref(),
+        Some("sandbox revoked")
+    );
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

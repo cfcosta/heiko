@@ -156,6 +156,15 @@ impl Pool {
         changes
     }
 
+    /// Drop stale entries without connecting new ones. Live sessions
+    /// still hold their own references to the old connections.
+    pub(crate) fn retain(&self, sources: &crate::config::Sources) {
+        self.connections
+            .lock()
+            .expect("pool lock")
+            .retain(|conn| sources.includes(conn.origin(), conn.config()));
+    }
+
     /// Closes every connection, runs going on included.
     pub async fn shutdown(&self) {
         let connections = self.connections();

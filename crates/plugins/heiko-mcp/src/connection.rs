@@ -214,27 +214,32 @@ impl fmt::Display for CallFailure {
 
 impl std::error::Error for CallFailure {}
 
-/// Only personal connections can adopt a launcher after a run starts.
-/// A named agent's stdio mode is fixed when its own pool is first opened.
-#[derive(Clone)]
+/// Process authority is fixed for a connection's lifetime.
+#[derive(Clone, Default)]
 pub enum Stdio {
-    Local(Arc<Mutex<Option<RepoLauncher>>>),
-    Agent(Result<RepoLauncher, String>),
-}
-
-impl Default for Stdio {
-    fn default() -> Self {
-        Self::Local(Arc::default())
-    }
+    #[default]
+    Direct,
+    Through(RepoLauncher),
+    Disabled(String),
 }
 
 impl Stdio {
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Direct, Self::Direct) => true,
+            (Self::Disabled(a), Self::Disabled(b)) => a == b,
+            (Self::Through(a), Self::Through(b)) => {
+                a.dir == b.dir && Arc::ptr_eq(&a.launcher, &b.launcher)
+            }
+            _ => false,
+        }
+    }
+
     fn launcher(&self) -> Result<Option<RepoLauncher>, String> {
         match self {
-            Self::Local(current) => {
-                Ok(current.lock().expect("launcher lock").clone())
-            }
-            Self::Agent(sandbox) => sandbox.clone().map(Some),
+            Self::Direct => Ok(None),
+            Self::Through(launcher) => Ok(Some(launcher.clone())),
+            Self::Disabled(error) => Err(error.clone()),
         }
     }
 }
@@ -267,13 +272,6 @@ impl Environment {
             auth: None,
             stdio: Stdio::default(),
             sse_retry_base: None,
-        }
-    }
-
-    /// Apply a repository launcher only to a personal connection.
-    pub fn set_launcher(&self, launcher: RepoLauncher) {
-        if let Stdio::Local(current) = &self.stdio {
-            *current.lock().expect("launcher lock") = Some(launcher);
         }
     }
 
