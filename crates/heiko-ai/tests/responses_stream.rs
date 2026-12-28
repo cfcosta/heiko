@@ -1264,3 +1264,72 @@ fn progress_and_terminal_frames_agree_on_one_generation() {
         assert_eq!(processor.response_id(), Some("first"));
     }
 }
+
+/// Some compatible providers omit the terminal output array. When a
+/// snapshot is present every completed function must agree with it.
+#[test]
+fn completed_snapshot_needs_matching_tool_output_at_completion() {
+    let first = json!({"type":"function_call","name":"read","call_id":"call1","id":"fc1",
+        "status":"completed","arguments":r#"{"path":"one","range":[1,2]}"#});
+    let second = json!({"type":"function_call","name":"list","call_id":"call2","arguments":"{}"});
+    let events = [
+        json!({"type":"response.output_item.done","output_index":1,"item":first}),
+        json!({"type":"response.output_item.done","output_index":2,"item":second}),
+    ];
+    let finish = |events: &[serde_json::Value], response: serde_json::Value| {
+        let mut frames = events.to_vec();
+        frames.push(json!({"type":"response.completed","response":response}));
+        run("m", 0, &frames).finish().unwrap()
+    };
+    let other = json!({"type":"reasoning"});
+    let mut echo = first.clone();
+    echo["arguments"] = json!(r#"{ "range": [1, 2], "path": "\u006fne" }"#);
+    let complete = json!({"status":"completed","output":[other,echo,second],
+        "usage":{"total_tokens":19},"error":null,"incomplete_details":null});
+    for valid in [complete.clone(), json!({"status":"completed"})] {
+        let message = finish(&events, valid);
+        assert_eq!(message.stop_reason, StopReason::ToolUse);
+        assert_eq!(message.tool_calls().count(), 2);
+        assert_eq!(
+            message.tool_calls().next().unwrap().arguments["path"],
+            "one"
+        );
+    }
+    let rejected = |value| {
+        let message = finish(&events, value);
+        assert_eq!(message.stop_reason, StopReason::Error);
+        assert_eq!(message.usage.total_tokens, 19);
+    };
+    for (field, value) in [
+        ("arguments", json!(r#"{"path":"two","range":[1,2]}"#)),
+        (
+            "arguments",
+            json!(r#"{"path":"two","path":"one","range":[1,2]}"#),
+        ),
+        ("arguments", json!({})),
+        ("status", json!("incomplete")),
+        ("name", json!("write")),
+        ("id", json!("fc2")),
+        ("call_id", json!("call2")),
+        ("type", json!("message")),
+    ] {
+        let mut conflicting = complete.clone();
+        conflicting["output"][1][field] = value;
+        rejected(conflicting);
+    }
+    for output in [
+        json!([]),
+        json!(null),
+        json!({}),
+        json!([other, first]),
+        json!([first, second, other]),
+        json!([other, second, first]),
+        json!([other, first, second, first]),
+    ] {
+        let mut conflicting = complete.clone();
+        conflicting["output"] = output;
+        rejected(conflicting);
+    }
+    // A snapshot alone cannot fabricate a streamed call.
+    assert_eq!(finish(&[], complete).stop_reason, StopReason::Error);
+}

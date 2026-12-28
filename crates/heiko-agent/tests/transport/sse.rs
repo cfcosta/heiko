@@ -362,3 +362,21 @@ fn google_cannot_complete_a_tool_under_a_different_generation() {
 fn openrouter_cannot_complete_a_tool_under_a_different_generation() {
     reject_mixed_generations(Provider::Router, "r1");
 }
+
+#[test]
+fn openrouter_requires_matching_tool_output_at_completion() {
+    block_on_io(async {
+        let provider = Provider::Router;
+        let item = json!({"type":"function_call","id":"fc_1","call_id":"c1",
+            "name":"inspect","arguments":r#"{"scope":"café"}"#,
+            "status":"incomplete"});
+        let conflict = provider
+            .tool()
+            .replace(r#""usage":"#, &format!(r#""output":[{item}],"usage":"#));
+        assert!(conflict.contains("incomplete"));
+        let trace = provider.drive(vec![MockReply::sse(conflict)]).await;
+        trace.failed_once();
+        assert_eq!(trace.outcome.usage.total_tokens, 26);
+        assert_eq!(trace.outcome.usage.cost.total, 0.03125);
+    });
+}

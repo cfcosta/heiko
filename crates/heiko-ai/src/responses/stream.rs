@@ -134,6 +134,10 @@
 //!   unlike pi's independently-indexed slot map, which would tolerate
 //!   genuine interleaving. An item opened while another is open ends the
 //!   response with an error, so the events always keep the grammar.
+//! - A completed response that includes a final `output` array must
+//!   confirm the calls at their original indices. A change in identity,
+//!   status or argument values makes the response unusable for dispatch.
+//!   Omitted arrays remain compatible with item-only streams.
 //! - A `function_call` item with no `id` falls back to a bare `call_id`
 //!   (no `|`), rather than pi's unconditional `${call_id}|${id}`; this
 //!   only matters for malformed server data, since OpenAI always sends
@@ -142,7 +146,7 @@
 mod calls;
 mod phase;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use phase::{Phase, Step};
 use serde_json::{Map, Value};
@@ -175,7 +179,7 @@ pub struct StreamProcessor {
     response_id: Option<String>,
     error_code: Option<String>,
     slots: HashMap<u64, Slot>,
-    calls: HashSet<calls::Key>,
+    calls: calls::Calls,
 }
 
 /// The state of one still-open `output_index`, keyed by that index (not
@@ -241,7 +245,7 @@ impl StreamProcessor {
             response_id: None,
             error_code: None,
             slots: HashMap::new(),
-            calls: HashSet::new(),
+            calls: calls::Calls::default(),
         }
     }
 
@@ -731,15 +735,14 @@ impl StreamProcessor {
                     ),
                     None => crate::wire_json::arguments(&raw_args),
                 };
-                events.push(AssistantEvent::ToolCallEnd {
-                    index,
-                    tool_call: ToolCall {
-                        id,
-                        name,
-                        arguments,
-                        arguments_error,
-                    },
-                });
+                let tool_call = ToolCall {
+                    id,
+                    name,
+                    arguments,
+                    arguments_error,
+                };
+                self.calls.record(output_index, &tool_call, raw_args, item);
+                events.push(AssistantEvent::ToolCallEnd { index, tool_call });
             }
             // Item type does not match the slot's kind: nothing sensible
             // to close it with, so it stays open, and the response ends
@@ -775,6 +778,16 @@ impl StreamProcessor {
             _ if incomplete != (status == Some("incomplete")) => {
                 TerminalOutcome::Error(
                     "Response event and status disagree".to_owned(),
+                )
+            }
+            _ if !incomplete
+                && !self
+                    .calls
+                    .matches_output(response.and_then(|r| r.get("output"))) =>
+            {
+                TerminalOutcome::Error(
+                    "Completed response disagrees with streamed function calls"
+                        .to_owned(),
                 )
             }
             Some("completed") => TerminalOutcome::Done(DoneReason::Stop),

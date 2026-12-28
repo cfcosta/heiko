@@ -471,3 +471,25 @@ fn websocket_cannot_complete_a_tool_under_a_different_generation() {
         assert_eq!(response.response_id.as_deref(), Some("first"));
     });
 }
+
+#[test]
+fn websocket_requires_matching_tool_output_at_completion() {
+    block_on_io(async {
+        for (field, value) in [
+            ("status", json!("incomplete")),
+            ("arguments", json!(r#"{"scope":"different"}"#)),
+            ("call_id", json!("other")),
+            ("name", json!("other")),
+            ("id", json!("fc_other")),
+        ] {
+            let mut frames = call_frames(json!("{}"));
+            let mut echo = frames[4]["item"].clone();
+            echo[field] = value;
+            frames[5]["response"]["output"] = json!([echo]);
+            let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+            assert!(trace.calls.is_empty(), "{field} changed, tool ran");
+            trace.failed_once();
+            assert_eq!(trace.outcome.usage.total_tokens, 7);
+        }
+    });
+}
