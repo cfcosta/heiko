@@ -17,6 +17,7 @@ use heiko_store::{
     StoreError,
     TurnUsage,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -34,7 +35,7 @@ use crate::{
         symbolic_handle_entry,
         turn_usage,
     },
-    tool::RunId,
+    tool::{RunId, ToolOutput},
 };
 
 /// The run's effects, shared by native and external drivers. An idle
@@ -233,6 +234,55 @@ impl RunSink {
             run: self.run.clone(),
             turn: session.turn(),
             usage,
+        })
+        .await;
+    }
+
+    pub(crate) async fn emit_tool_update(
+        &mut self,
+        call_id: &str,
+        partial: ToolOutput,
+        parent: Option<&str>,
+    ) {
+        self.emit(RunEvent::ToolUpdate {
+            run: self.run.clone(),
+            call_id: call_id.to_string(),
+            partial: Arc::new(partial),
+            parent: parent.map(str::to_owned),
+        })
+        .await;
+    }
+
+    pub(crate) async fn emit_tool_start(
+        &mut self,
+        call_id: &str,
+        tool: &str,
+        args: Value,
+        parent: Option<&str>,
+    ) {
+        self.emit(RunEvent::ToolStart {
+            run: self.run.clone(),
+            call_id: call_id.to_owned(),
+            tool: tool.into(),
+            args,
+            parent: parent.map(str::to_owned),
+        })
+        .await;
+    }
+
+    pub(crate) async fn emit_tool_end(
+        &mut self,
+        call_id: &str,
+        output: ToolOutput,
+        is_error: bool,
+        parent: Option<&str>,
+    ) {
+        self.emit(RunEvent::ToolEnd {
+            run: self.run.clone(),
+            call_id: call_id.to_owned(),
+            output: Arc::new(output),
+            is_error,
+            parent: parent.map(str::to_owned),
         })
         .await;
     }

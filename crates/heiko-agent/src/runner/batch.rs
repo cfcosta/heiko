@@ -34,10 +34,10 @@ pub(super) enum Origin {
 }
 
 impl Origin {
-    pub(super) fn parent(&self) -> Option<String> {
+    pub(super) fn parent(&self) -> Option<&str> {
         match self {
             Self::Batch(_) => None,
-            Self::Nested { parent, .. } => Some(parent.to_string()),
+            Self::Nested { parent, .. } => Some(parent),
         }
     }
 }
@@ -254,36 +254,68 @@ pub(super) type ToolFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Finished> + Send>>;
 
 impl Runner {
-    /// Prepares the calls in order, runs them, and returns their result
-    /// messages in source order along with any externalized symbolic I/O
-    /// handles produced for oversized top-level tool outputs. Nested calls
-    /// the running tools make are prepared and run as they come.
+    /// Fails every call of a response cut off by the output limit.
+    async fn fail_truncated(
+        &mut self,
+        tools: PendingTools,
+    ) -> Result<ClosedTurn, StoreError> {
+        let mut results = Vec::with_capacity(tools.count());
+        for call in tools.answer().tool_calls() {
+            let args = Value::Object(call.arguments.clone());
+            self.sink
+                .emit_tool_start(&call.id, &call.name, args, None)
+                .await;
+            let output = ToolOutput::text(format!(
+                "Tool call \"{}\" {TRUNCATED}",
+                call.name
+            ));
+            self.sink
+                .emit_tool_end(&call.id, output.clone(), true, None)
+                .await;
+            results.push(self.outcome(output, true));
+        }
+        Ok(tools.close(results)?)
+    }
+
+    /// Consume the batch and close its answer in source order. Nested
+    /// tool results go back to their parent and never enter the exchange.
     pub(super) async fn execute(
         &mut self,
-        tools: &PendingTools,
+        tools: PendingTools,
         transcript: &[Message],
-    ) -> (
-        Vec<ToolOutcome>,
-        Vec<crate::symbolic_io::ExternalizedHandle>,
-    ) {
+    ) -> Result<
+        (ClosedTurn, Vec<crate::symbolic_io::ExternalizedHandle>),
+        StoreError,
+    > {
+        if tools.answer().stop_reason == MessageStop::Length {
+            return Ok((self.fail_truncated(tools).await?, Vec::new()));
+        }
+        if let Some(mirror) = &self.context_mirror {
+            mirror.begin_batch(tools.count());
+        }
         let message = tools.answer();
         let mut outcomes: Vec<Option<(ToolOutput, bool)>> =
             vec![None; tools.count()];
         let mut ready: Vec<Ready> = Vec::new();
         for (index, call) in message.tool_calls().enumerate() {
             let args = Value::Object(call.arguments.clone());
-            self.emit_start(&call.id, &call.name, args.clone(), None)
+            self.sink
+                .emit_tool_start(&call.id, &call.name, args.clone(), None)
                 .await;
             if let Some(error) = &call.arguments_error {
                 let output = ToolOutput::text(error.clone());
-                self.emit_end(&call.id, &output, true, None).await;
+                self.sink
+                    .emit_tool_end(&call.id, output.clone(), true, None)
+                    .await;
                 outcomes[index] = Some((output, true));
                 continue;
             }
             let tool = self.tools.for_model(&call.name);
             match self.prepare(tool, &call.id, &call.name, args, None).await {
                 Prepared::Immediate(output) => {
-                    self.emit_end(&call.id, &output, true, None).await;
+                    self.sink
+                        .emit_tool_end(&call.id, output.clone(), true, None)
+                        .await;
                     outcomes[index] = Some((output, true));
                 }
                 Prepared::Ready { tool, call } => {
@@ -311,8 +343,8 @@ impl Runner {
         while !batch.pending.is_empty() {
             tokio::select! {
                 Some((call_id, partial)) = updates_rx.recv() => {
-                    let parent = batch.parents.get(&call_id).cloned();
-                    self.emit_update(call_id, partial, parent).await;
+                    let parent = batch.parents.get(&call_id).map(AsRef::as_ref);
+                    self.sink.emit_tool_update(&call_id, partial, parent).await;
                 }
                 Some(request) = requests_rx.recv() => {
                     self.nested(&mut batch, request).await;
@@ -320,8 +352,8 @@ impl Runner {
                 Some(finished) = batch.pending.next() => {
                     // Updates sent before the tool resolved come first.
                     while let Ok((call_id, partial)) = updates_rx.try_recv() {
-                        let parent = batch.parents.get(&call_id).cloned();
-                        self.emit_update(call_id, partial, parent).await;
+                        let parent = batch.parents.get(&call_id).map(AsRef::as_ref);
+                        self.sink.emit_tool_update(&call_id, partial, parent).await;
                     }
                     if let Some((index, output, is_error)) = self
                         .finished(&mut batch, finished, transcript, message)
@@ -336,16 +368,18 @@ impl Runner {
         }
         for (index, call) in skipped {
             let output = ToolOutput::text(CANCELLED);
-            self.emit_end(&call.id, &output, true, None).await;
+            self.sink
+                .emit_tool_end(&call.id, output.clone(), true, None)
+                .await;
             outcomes[index] = Some((output, true));
         }
 
         let mut results = Vec::with_capacity(tools.count());
         let mut symbolic_handles = Vec::new();
         for (call, outcome) in message.tool_calls().zip(outcomes) {
-            let (output, is_error) = outcome.expect(
-                "each prepared, skipped or completed call has an outcome",
-            );
+            let (output, is_error) = outcome.ok_or_else(|| {
+                heiko_store::ExchangeError::Missing(call.id.clone())
+            })?;
             let output = if let Some(config) = &self.symbolic_io {
                 let (output, handles) =
                     crate::symbolic_io::externalize_tool_output(
@@ -362,7 +396,7 @@ impl Runner {
             };
             results.push(self.outcome(output, is_error));
         }
-        (results, symbolic_handles)
+        Ok((tools.close(results)?, symbolic_handles))
     }
 
     /// Takes a nested call from a running tool: numbers it, prepares it
@@ -391,12 +425,14 @@ impl Runner {
         let parent = scope.id.clone();
         let id = nested_id(&parent, scope.made);
         batch.parents.insert(id.as_str().into(), parent.clone());
-        self.emit_start(&id, &name, args.clone(), Some(parent.to_string()))
+        self.sink
+            .emit_tool_start(&id, &name, args.clone(), Some(&parent))
             .await;
         let tool = self.tools.for_tool(&name);
         match self.prepare(tool, &id, &name, args, Some(&parent)).await {
             Prepared::Immediate(output) => {
-                self.emit_end(&id, &output, true, Some(parent.to_string()))
+                self.sink
+                    .emit_tool_end(&id, output.clone(), true, Some(&parent))
                     .await;
                 let _ = reply.send(Err(ToolError::output(output)));
             }
@@ -416,13 +452,14 @@ impl Runner {
                 // Its caller ended while it was prepared.
                 if let Some(Queued { call, reply, .. }) = refused {
                     let output = ToolOutput::text(CANCELLED);
-                    self.emit_end(
-                        &call.id,
-                        &output,
-                        true,
-                        Some(parent.to_string()),
-                    )
-                    .await;
+                    self.sink
+                        .emit_tool_end(
+                            &call.id,
+                            output.clone(),
+                            true,
+                            Some(&parent),
+                        )
+                        .await;
                     let _ = reply.send(Err(ToolError::output(output)));
                     return;
                 }
@@ -461,11 +498,17 @@ impl Runner {
         };
         scope.open.store(false, Ordering::SeqCst);
         scope.children.cancel();
-        let parent = scope.id.to_string();
+        let parent = scope.id.clone();
         let waiting = scope.calls.end();
         for queued in waiting {
             let output = ToolOutput::text(CANCELLED);
-            self.emit_end(&queued.call.id, &output, true, Some(parent.clone()))
+            self.sink
+                .emit_tool_end(
+                    &queued.call.id,
+                    output.clone(),
+                    true,
+                    Some(&parent),
+                )
                 .await;
             let _ = queued.reply.send(Err(ToolError::output(output)));
         }
@@ -512,7 +555,8 @@ impl Runner {
             }
         }
         self.sink.report_failures(&failures).await;
-        self.emit_end(&call.id, &output, is_error, origin.parent())
+        self.sink
+            .emit_tool_end(&call.id, output.clone(), is_error, origin.parent())
             .await;
         match origin {
             Origin::Batch(index) => Some((index, output, is_error)),

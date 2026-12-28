@@ -361,19 +361,7 @@ impl<'run> RunningSession<'run> {
             match heiko_store::Turn::from_response(message) {
                 heiko_store::Turn::Closed(turn) => (turn, Vec::new()),
                 heiko_store::Turn::Tools(batch) => {
-                    let (outcomes, handles) =
-                        if batch.answer().stop_reason == MessageStop::Length {
-                            (runner.fail_truncated(&batch).await, Vec::new())
-                        } else {
-                            if let Some(mirror) = &runner.context_mirror {
-                                mirror.begin_batch(batch.count());
-                            }
-                            runner.execute(&batch, transcript).await
-                        };
-                    let closed = batch.close(outcomes).map_err(|error| {
-                        StoreError::CorruptHistory(error.to_string())
-                    })?;
-                    (closed, handles)
+                    runner.execute(batch, transcript).await?
                 }
             };
         let kind = closed.exchange().kind();
@@ -514,58 +502,6 @@ impl Runner {
         self.sink.save_charged().await?;
         self.sink.flush().await;
         Ok(rewritten.ok())
-    }
-
-    async fn emit_update(
-        &mut self,
-        call_id: Arc<str>,
-        partial: ToolOutput,
-        parent: Option<Arc<str>>,
-    ) {
-        self.sink
-            .emit(RunEvent::ToolUpdate {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_string(),
-                partial: Arc::new(partial),
-                parent: parent.map(|parent| parent.to_string()),
-            })
-            .await;
-    }
-
-    async fn emit_start(
-        &mut self,
-        call_id: &str,
-        tool: &str,
-        args: Value,
-        parent: Option<String>,
-    ) {
-        self.sink
-            .emit(RunEvent::ToolStart {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_owned(),
-                tool: tool.into(),
-                args,
-                parent,
-            })
-            .await;
-    }
-
-    async fn emit_end(
-        &mut self,
-        call_id: &str,
-        output: &ToolOutput,
-        is_error: bool,
-        parent: Option<String>,
-    ) {
-        self.sink
-            .emit(RunEvent::ToolEnd {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_owned(),
-                output: Arc::new(output.clone()),
-                is_error,
-                parent,
-            })
-            .await;
     }
 
     fn outcome(&self, output: ToolOutput, is_error: bool) -> ToolOutcome {

@@ -280,15 +280,7 @@ impl<'run> ExternalRunSession<'run> {
                 arguments,
                 arguments_error: None,
             }));
-        self.sink
-            .emit(RunEvent::ToolStart {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_owned(),
-                tool: Arc::from(tool),
-                args,
-                parent: None,
-            })
-            .await;
+        self.sink.emit_tool_start(call_id, tool, args, None).await;
     }
 
     /// Emits a live progress update for an in-flight external tool call.
@@ -301,14 +293,7 @@ impl<'run> ExternalRunSession<'run> {
         ) {
             return;
         }
-        self.sink
-            .emit(RunEvent::ToolUpdate {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_owned(),
-                partial: Arc::new(partial),
-                parent: None,
-            })
-            .await;
+        self.sink.emit_tool_update(call_id, partial, None).await;
     }
 
     /// Answer an in-flight call once. A duplicate or late notification
@@ -340,13 +325,7 @@ impl<'run> ExternalRunSession<'run> {
             timestamp: (self.sink.clock)(),
         });
         self.sink
-            .emit(RunEvent::ToolEnd {
-                run: self.sink.run.clone(),
-                call_id: call_id.to_owned(),
-                output: Arc::new(output),
-                is_error,
-                parent: None,
-            })
+            .emit_tool_end(call_id, output, is_error, None)
             .await;
     }
 
@@ -429,9 +408,7 @@ impl<'run> ExternalRunSession<'run> {
                 error_message,
                 timestamp: (self.sink.clock)(),
             };
-            Some(ClosedTurn::close(assistant, active.results).map_err(
-                |error| StoreError::CorruptHistory(error.to_string()),
-            )?)
+            Some(ClosedTurn::close(assistant, active.results)?)
         } else {
             None
         };
@@ -701,9 +678,9 @@ mod tests {
         let aborted = view.exchanges().next_back().unwrap();
         assert_eq!(aborted.kind(), heiko_store::ExchangeKind::Interrupted);
         let pair = aborted.calls().next().unwrap();
-        assert_eq!(pair.call.id, "call-1");
-        assert!(pair.result.is_error);
-        assert_eq!(pair.result.tool_call_id, pair.call.id);
+        assert_eq!(pair.call().id, "call-1");
+        assert!(pair.result().is_error);
+        assert_eq!(pair.result().tool_call_id, pair.call().id);
         let keep = (0..view.len())
             .map(heiko_store::Slot::Keep)
             .collect::<Vec<_>>();
@@ -831,21 +808,21 @@ mod tests {
             let completed = turn
                 .calls()
                 .map(|pair| {
-                    assert_eq!(pair.call.id, pair.result.tool_call_id);
+                    assert_eq!(pair.call().id, pair.result().tool_call_id);
                     assert_eq!(
-                        pair.result.content,
-                        ToolOutput::text(if cancel && pair.call.id == "a" {
+                        pair.result().content,
+                        ToolOutput::text(if cancel && pair.call().id == "a" {
                             CANCELLED
                         } else {
-                            &pair.call.id
+                            &pair.call().id
                         })
                         .content
                     );
                     assert_eq!(
-                        pair.result.is_error,
-                        cancel && pair.call.id == "a"
+                        pair.result().is_error,
+                        cancel && pair.call().id == "a"
                     );
-                    pair.call.id.as_str()
+                    pair.call().id.as_str()
                 })
                 .collect::<Vec<_>>();
             assert_eq!(completed, ["a", "b"]);

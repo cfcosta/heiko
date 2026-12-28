@@ -260,7 +260,7 @@ pub fn rebuild(
             continue;
         }
         if let Message::Assistant(assistant) = exchange.head()
-            && exchange.calls().any(|pair| drops(&pair.call.id))
+            && exchange.calls().any(|pair| drops(&pair.call().id))
         {
             remaining.next();
             let mut answer = assistant.clone();

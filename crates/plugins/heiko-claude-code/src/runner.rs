@@ -259,8 +259,8 @@ fi
             .flat_map(|e| e.calls())
             .map(|pair| {
                 (
-                    pair.call.arguments["file_path"].as_str().unwrap(),
-                    heiko_ai::message::text_of(&pair.result.content),
+                    pair.call().arguments["file_path"].as_str().unwrap(),
+                    heiko_ai::message::text_of(&pair.result().content),
                 )
             })
             .collect::<Vec<_>>();

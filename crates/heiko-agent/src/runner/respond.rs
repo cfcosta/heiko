@@ -297,25 +297,6 @@ impl Runner {
             steer,
         }
     }
-
-    /// Fails every call of a response cut off by the output limit.
-    pub(super) async fn fail_truncated(
-        &mut self,
-        tools: &PendingTools,
-    ) -> Vec<ToolOutcome> {
-        let mut results = Vec::with_capacity(tools.count());
-        for call in tools.answer().tool_calls() {
-            let args = Value::Object(call.arguments.clone());
-            self.emit_start(&call.id, &call.name, args, None).await;
-            let output = ToolOutput::text(format!(
-                "Tool call \"{}\" {TRUNCATED}",
-                call.name
-            ));
-            self.emit_end(&call.id, &output, true, None).await;
-            results.push(self.outcome(output, true));
-        }
-        results
-    }
 }
 
 #[cfg(test)]

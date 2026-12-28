@@ -636,9 +636,9 @@ fn rewrites_keep_reused_ids_with_their_original_calls() {
             assert_eq!(view.trigger, Trigger::Start);
             let mut pairs = view.transcript.exchanges().flat_map(|e| e.calls());
             let (a, b) = (pairs.next().unwrap(), pairs.next().unwrap());
-            assert_eq!(a.call.id, b.call.id);
-            assert_eq!(a.call.arguments["text"], "A");
-            assert_eq!(b.call.arguments["text"], "B");
+            assert_eq!(a.call().id, b.call().id);
+            assert_eq!(a.call().arguments["text"], "A");
+            assert_eq!(b.call().arguments["text"], "B");
             // Retain the first call, one result and the latest prompt.
             Ok(Some(Rewrite {
                 slots: [0, 1, self.0, 8].into_iter().map(Slot::Keep).collect(),

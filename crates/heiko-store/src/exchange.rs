@@ -62,11 +62,19 @@ pub struct Exchange<'a> {
 /// A call and the result that closed it, within one assistant response.
 #[derive(Clone, Copy, Debug)]
 pub struct CompletedCall<'a> {
-    pub call: &'a ToolCall,
-    pub result: &'a ToolResultMessage,
+    call: &'a ToolCall,
+    result: &'a ToolResultMessage,
 }
 
 impl<'a> CompletedCall<'a> {
+    pub fn call(self) -> &'a ToolCall {
+        self.call
+    }
+
+    pub fn result(self) -> &'a ToolResultMessage {
+        self.result
+    }
+
     /// Pair the calls in the first exchange of a raw timeline. Only the
     /// immediately following results can answer them. This also works on
     /// borrowed rows interleaved with plugin records in the source log.
@@ -290,7 +298,7 @@ pub struct ToolOutcome {
 }
 
 impl ToolOutcome {
-    pub fn for_call(self, call: &ToolCall) -> ToolResultMessage {
+    fn for_call(self, call: &ToolCall) -> ToolResultMessage {
         ToolResultMessage {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),

@@ -17,7 +17,7 @@ use crate::{
     Slot,
     StoreError,
     Trigger,
-    exchange::{ClosedTurn, Exchange, ExchangeError, Group},
+    exchange::{ClosedTurn, Exchange, Group},
 };
 
 #[derive(
@@ -127,10 +127,6 @@ pub struct Transcript {
     latest: Option<LastEdit>,
 }
 
-fn corrupt(error: ExchangeError) -> StoreError {
-    StoreError::CorruptHistory(error.to_string())
-}
-
 /// Compile a row proposal against the actual exchanges it was offered.
 /// Matching by provider ID after dropping rows can silently splice the
 /// result of a later call onto an earlier call with the same ID.
@@ -161,7 +157,7 @@ fn layout(
                 continue;
             }
         }
-        let group = Group::parse(rows, at).map_err(corrupt)?;
+        let group = Group::parse(rows, at)?;
         let mut kept =
             slots[group.rows.clone()]
                 .iter()
@@ -275,8 +271,7 @@ impl Transcript {
 
     fn parse_tail(&mut self) -> Result<()> {
         let start = self.groups.last().map_or(0, |group| group.rows.end);
-        Group::parse_from(&self.messages, start, &mut self.groups)
-            .map_err(corrupt)
+        Ok(Group::parse_from(&self.messages, start, &mut self.groups)?)
     }
 
     /// Reject a malformed proposal before copying retained message bodies

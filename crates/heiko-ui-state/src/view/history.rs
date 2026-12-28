@@ -277,19 +277,20 @@ impl RunView {
                                 // A partial provider block never ran.
                                 continue;
                             };
+                            let (call, result) = (pair.call(), pair.result());
                             let mut card = ToolCard::new(
-                                pair.call.id.clone(),
-                                pair.call.name.clone(),
-                                Value::Object(pair.call.arguments.clone()),
+                                call.id.clone(),
+                                call.name.clone(),
+                                Value::Object(call.arguments.clone()),
                             );
                             finish_tool(
                                 &mut card,
                                 CallResult {
                                     text: heiko_ai::message::text_of(
-                                        &pair.result.content,
+                                        &result.content,
                                     ),
-                                    details: pair.result.details.clone(),
-                                    error: pair.result.is_error,
+                                    details: result.details.clone(),
+                                    error: result.is_error,
                                 },
                             );
                             view.items.push(Item::Tool(Box::new(card)));

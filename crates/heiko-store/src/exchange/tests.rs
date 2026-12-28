@@ -84,8 +84,8 @@ fn outcomes_belong_to_one_batch_before_and_after_replay() {
     let trimmed = view.projected(&select(head.clone())).unwrap();
     assert_eq!(trimmed.positions().ids()[1], view.positions().ids()[2]);
     let pair = trimmed.exchanges().next().unwrap().calls().next().unwrap();
-    assert_eq!(pair.call.id, "b");
-    assert_eq!(pair.result.content, output("B").content);
+    assert_eq!(pair.call().id, "b");
+    assert_eq!(pair.result().content, output("B").content);
     // Keeping the result while changing the original arguments is unsafe.
     let AssistantBlock::ToolCall(call) = &mut head.content[0] else {
         unreachable!()
@@ -131,7 +131,7 @@ fn interrupted_streams_have_all_or_none_of_their_outcomes() {
         );
         let last = replayed.exchanges().next_back().unwrap();
         assert_eq!(last.kind(), ExchangeKind::Interrupted);
-        assert_eq!(last.calls().next().unwrap().result.tool_call_id, "a");
+        assert_eq!(last.calls().next().unwrap().result().tool_call_id, "a");
         // Neither strip the evidence that an interrupted call ran nor
         // transfer its results onto indistinguishable earlier fragments.
         for invalid in [

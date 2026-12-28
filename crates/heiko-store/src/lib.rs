@@ -55,6 +55,12 @@ pub enum StoreError {
     CorruptRun(String),
 }
 
+impl From<ExchangeError> for StoreError {
+    fn from(error: ExchangeError) -> Self {
+        Self::CorruptHistory(error.to_string())
+    }
+}
+
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// A store, shared: every clone reads and writes the same runs.
