@@ -166,16 +166,7 @@ struct State {
     active: Vec<Active>,
     /// The Luau plugins heiko comes with, loaded.
     built_in: Vec<(Entry, Active)>,
-    /// Plugins the person disabled, by name (ADR 0066).
-    disabled: BTreeSet<String>,
-    /// Whether `disabled` reflects a confirmed preference state (fresh install
-    /// `NotFound`, a valid `disabled.json` read, or a durable save). When false
-    /// alongside `preferences_error`, startup fails closed instead of
-    /// reactivating plugins from defaults.
-    disabled_confirmed: bool,
-    /// Recovery status surfaced when `disabled.json` is unreadable or
-    /// malformed; cleared once preferences are read or saved cleanly.
-    preferences_error: Option<String>,
+    preferences: Preferences,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
@@ -648,21 +639,29 @@ impl Registry {
             .or_else(|| tokio::runtime::Handle::try_current().ok())
     }
 
-    /// Recovery status if `disabled.json` could not be read or parsed on the
-    /// last load/reload; `None` when preferences are healthy or freshly absent.
-    pub fn preferences_error(&self) -> Option<String> {
-        self.0
-            .state
-            .read()
-            .expect("not poisoned")
-            .preferences_error
-            .clone()
+    async fn read_disabled(&self) -> Result<BTreeSet<String>, String> {
+        let path = &self.0.disabled_path;
+        match tokio::fs::read_to_string(path).await {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| {
+                format!(
+                    "Could not parse plugin preferences at {}: {error}",
+                    path.display()
+                )
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(self.0.setup.default_disabled.clone())
+            }
+            Err(error) => Err(format!(
+                "Could not read plugin preferences at {}: {error}",
+                path.display()
+            )),
+        }
     }
 
     /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
         let _reloading = self.0.reloading.lock().await;
-        let prefs = read_disabled(&self.0.disabled_path).await;
+        let prefs = self.read_disabled().await;
         let loaded = self
             .0
             .setup
@@ -695,17 +694,8 @@ impl Registry {
             })
             .collect();
         let mut state = self.0.state.write().expect("not poisoned");
-        let (disabled, confirmed, prefs_error) = resolve_disabled_prefs(
-            prefs,
-            &self.0.setup.default_disabled,
-            &state.disabled,
-            state.disabled_confirmed,
-        );
         state.built_in = loaded;
-        state.disabled = disabled;
-        state.disabled_confirmed = confirmed;
-        state.preferences_error = prefs_error.clone();
-        state.overview.error = prefs_error;
+        state.preferences = state.preferences.refresh(prefs);
         state.app = None;
         state.owner_data.clear();
         merge_built_in(&mut state);
@@ -1283,7 +1273,12 @@ impl Registry {
 
     /// The repository as last read, for the Plugins screen.
     pub async fn overview(&self) -> Overview {
-        self.0.state.read().expect("not poisoned").overview.clone()
+        let state = self.0.state.read().expect("not poisoned");
+        let mut overview = state.overview.clone();
+        if let Preferences::Unavailable { error, .. } = &state.preferences {
+            overview.error = Some(error.clone());
+        }
+        overview
     }
 
     /// Reads trunk every [`POLL`], and reloads when it moved. Runs for
@@ -1362,35 +1357,18 @@ impl Registry {
                     .push((rest.to_owned(), bytes));
             }
         }
-        let prefs = read_disabled(&self.0.disabled_path).await;
-        let (prev_disabled, prev_confirmed, loaded_built_in) = {
+        let prefs = self.read_disabled().await;
+        let mut state = {
             let held = self.0.state.read().expect("not poisoned");
-            (
-                held.disabled.clone(),
-                held.disabled_confirmed,
-                held.built_in.clone(),
-            )
-        };
-        let (disabled, disabled_confirmed, preferences_error) =
-            resolve_disabled_prefs(
-                prefs,
-                &self.0.setup.default_disabled,
-                &prev_disabled,
-                prev_confirmed,
-            );
-        let prefs_unconfirmed =
-            !disabled_confirmed && preferences_error.is_some();
-        let mut state = State {
-            overview: Overview {
-                commit: Some(trunk.to_owned()),
-                error: preferences_error.clone(),
-                ..Overview::default()
-            },
-            disabled: disabled.clone(),
-            disabled_confirmed,
-            preferences_error,
-            built_in: loaded_built_in,
-            ..State::default()
+            State {
+                overview: Overview {
+                    commit: Some(trunk.to_owned()),
+                    ..Overview::default()
+                },
+                preferences: held.preferences.refresh(prefs),
+                built_in: held.built_in.clone(),
+                ..State::default()
+            }
         };
         let built_in: std::collections::BTreeSet<&str> = self
             .0
@@ -1405,7 +1383,7 @@ impl Registry {
             } else {
                 PackageSource::User
             };
-            if prefs_unconfirmed || disabled.contains(&name) {
+            if state.preferences.disabled(&name) {
                 let (description, version) =
                     match Files::from_paths(&paths, crate::runtime::PLUGIN) {
                         Ok(files) => (
@@ -1767,11 +1745,8 @@ impl Registry {
         enabled: bool,
     ) -> anyhow::Result<()> {
         let _reloading = self.0.reloading.lock().await;
-        let mut disabled = match read_disabled(&self.0.disabled_path).await {
-            DisabledPrefs::Missing => self.0.setup.default_disabled.clone(),
-            DisabledPrefs::Loaded(set) => set,
-            DisabledPrefs::Failed(error) => anyhow::bail!("{error}"),
-        };
+        let mut disabled =
+            self.read_disabled().await.map_err(anyhow::Error::msg)?;
         if enabled {
             disabled.remove(plugin);
         } else {
@@ -1790,12 +1765,7 @@ impl Registry {
             self.reload_inner(repo.as_ref(), trunk).await;
         } else {
             let mut state = self.0.state.write().expect("not poisoned");
-            state.disabled = disabled;
-            state.disabled_confirmed = true;
-            if state.overview.error == state.preferences_error {
-                state.overview.error = None;
-            }
-            state.preferences_error = None;
+            state.preferences = Preferences::Confirmed(disabled);
             state.app = None;
             state.owner_data.clear();
             merge_built_in(&mut state);
@@ -1872,47 +1842,39 @@ impl Registry {
     }
 }
 
-enum DisabledPrefs {
-    Missing,
-    Loaded(BTreeSet<String>),
-    Failed(String),
+/// An unreadable file must never reactivate a disabled package.
+#[derive(Default)]
+enum Preferences {
+    #[default]
+    Unread,
+    Confirmed(BTreeSet<String>),
+    Unavailable {
+        last: Option<BTreeSet<String>>,
+        error: String,
+    },
 }
 
-fn resolve_disabled_prefs(
-    prefs: DisabledPrefs,
-    default_disabled: &BTreeSet<String>,
-    prev_disabled: &BTreeSet<String>,
-    prev_confirmed: bool,
-) -> (BTreeSet<String>, bool, Option<String>) {
-    match prefs {
-        DisabledPrefs::Missing => (default_disabled.clone(), true, None),
-        DisabledPrefs::Loaded(set) => (set, true, None),
-        DisabledPrefs::Failed(error) => {
-            if prev_confirmed {
-                (prev_disabled.clone(), true, Some(error))
-            } else {
-                (BTreeSet::new(), false, Some(error))
-            }
+impl Preferences {
+    fn confirmed(&self) -> Option<&BTreeSet<String>> {
+        match self {
+            Self::Unread => None,
+            Self::Confirmed(set) => Some(set),
+            Self::Unavailable { last, .. } => last.as_ref(),
         }
     }
-}
 
-async fn read_disabled(path: &Path) -> DisabledPrefs {
-    match tokio::fs::read_to_string(path).await {
-        Ok(text) => match serde_json::from_str::<BTreeSet<String>>(&text) {
-            Ok(set) => DisabledPrefs::Loaded(set),
-            Err(error) => DisabledPrefs::Failed(format!(
-                "Could not parse plugin preferences at {}: {error}",
-                path.display()
-            )),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            DisabledPrefs::Missing
+    fn refresh(&self, read: Result<BTreeSet<String>, String>) -> Self {
+        match read {
+            Ok(set) => Self::Confirmed(set),
+            Err(error) => Self::Unavailable {
+                last: self.confirmed().cloned(),
+                error,
+            },
         }
-        Err(error) => DisabledPrefs::Failed(format!(
-            "Could not read plugin preferences at {}: {error}",
-            path.display()
-        )),
+    }
+
+    fn disabled(&self, name: &str) -> bool {
+        self.confirmed().is_none_or(|set| set.contains(name))
     }
 }
 
@@ -1956,11 +1918,9 @@ fn merge_built_in(state: &mut State) {
             .collect();
     let mut new_plugins = Vec::new();
     let mut new_active = Vec::new();
-    let prefs_unconfirmed =
-        !state.disabled_confirmed && state.preferences_error.is_some();
     for (shipped_entry, shipped_active) in &state.built_in {
         let name = &shipped_entry.name;
-        let is_disabled = prefs_unconfirmed || state.disabled.contains(name);
+        let is_disabled = state.preferences.disabled(name);
         if let Some(mut entry) = trunk_overrides.remove(name) {
             if is_disabled {
                 entry.disable();
@@ -1981,7 +1941,7 @@ fn merge_built_in(state: &mut State) {
         }
     }
     for mut entry in user_entries {
-        if prefs_unconfirmed || state.disabled.contains(&entry.name) {
+        if state.preferences.disabled(&entry.name) {
             entry.disable();
         } else if let Some(active) = existing_active.remove(&entry.name) {
             new_active.push(active);

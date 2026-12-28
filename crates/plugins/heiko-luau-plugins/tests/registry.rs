@@ -1789,10 +1789,6 @@ fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_close
 
     block_on_io(registry.load_built_in());
     assert!(
-        registry.preferences_error().is_some(),
-        "expected preferences recovery error when disabled.json is a directory"
-    );
-    assert!(
         block_on_io(registry.overview()).error.is_some(),
         "expected overview.error to surface preferences recovery status"
     );
@@ -1858,7 +1854,7 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
     let refreshes = Arc::new(AtomicUsize::new(0));
     let reg = make_registry(refreshes.clone());
     block_on_io(reg.load_built_in());
-    assert!(reg.preferences_error().is_none());
+    assert!(block_on_io(reg.overview()).error.is_none());
     assert_eq!(active_names(&reg), ["core", "opt_b"]);
 
     // 2. Customize preferences: disable `core`, enable `opt_a`.
@@ -1871,7 +1867,6 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
     //    and surface the recovery error.
     std::fs::write(&disabled_path, "{corrupt json").unwrap();
     block_on_io(reg.load_built_in());
-    assert!(reg.preferences_error().is_some());
     assert!(block_on_io(reg.overview()).error.is_some());
     assert_eq!(
         active_names(&reg),
@@ -1890,14 +1885,12 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
     //    reactivated from defaults) and surfaces recovery status.
     let cold = make_registry(Arc::new(AtomicUsize::new(0)));
     block_on_io(cold.load_built_in());
-    assert!(cold.preferences_error().is_some());
     assert!(block_on_io(cold.overview()).error.is_some());
     assert!(active_names(&cold).is_empty());
 
     // 6. Repairing disabled.json restores normal operation and clears error.
     std::fs::write(&disabled_path, r#"["core"]"#).unwrap();
     block_on_io(cold.load_built_in());
-    assert!(cold.preferences_error().is_none());
     assert!(block_on_io(cold.overview()).error.is_none());
     assert_eq!(active_names(&cold), ["opt_a", "opt_b"]);
 }
@@ -1972,7 +1965,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
                     } else {
                         model_disabled.insert(target.to_owned());
                     }
-                    assert!(reg.preferences_error().is_none());
+                    assert!(block_on_io(reg.overview()).error.is_none());
                 }
             }
             // Corrupt or block disabled.json with invalid JSON or a directory
@@ -1990,7 +1983,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
                     }
                     corrupted = true;
                     block_on_io(reg.load_built_in());
-                    assert!(reg.preferences_error().is_some());
+                    assert!(block_on_io(reg.overview()).error.is_some());
                 }
             }
             // Repair disabled.json back to model_disabled
@@ -2003,7 +1996,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
                     std::fs::write(&disabled_path, json).unwrap();
                     corrupted = false;
                     block_on_io(reg.load_built_in());
-                    assert!(reg.preferences_error().is_none());
+                    assert!(block_on_io(reg.overview()).error.is_none());
                 }
             }
             // Verify cold restart behavior
@@ -2017,10 +2010,10 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
                 block_on_io(cold.load_built_in());
                 let cold_active = active_names(&cold);
                 if corrupted {
-                    assert!(cold.preferences_error().is_some());
+                    assert!(block_on_io(cold.overview()).error.is_some());
                     assert!(cold_active.is_empty());
                 } else {
-                    assert!(cold.preferences_error().is_none());
+                    assert!(block_on_io(cold.overview()).error.is_none());
                     let expected: Vec<String> = names
                         .iter()
                         .filter(|n| !model_disabled.contains(**n))
