@@ -169,7 +169,7 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
-    serde_json::to_value(super::super::ui_state::capture(state, size, false))
+    serde_json::to_value(super::super::ui_state::capture(state, size, false).0)
         .expect("ui_state")
 }
 
@@ -255,7 +255,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
             let by = self.0;
             Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
                 let mut notices =
-                    vec![json!({"id":"local","title":by,"run":"run-a"})];
+                    vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":"Yes","action":"accept"}]})];
                 if by == "a" {
                     notices.extend([
                         json!({"id":"duplicate","title":"one"}),
@@ -288,7 +288,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         [
             ("a", "local", Some("run-a")),
             ("a", "proposal", None),
-            ("b", "local", Some("run-a")),
+            ("b", "local", None),
         ]
     );
     assert_eq!(state.attention_count(), 3);
@@ -298,4 +298,25 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     let data = sent(&state, (1280., 820.));
     assert_eq!(data["inbox_list"]["waiting"], 3);
     assert!(data["inbox_preview"].is_null());
+    let answer_id = |state: &mut RuneShellState| {
+        state.navigate_workspace(Route::Inbox {
+            done: false,
+            item: Some(crate::state::inbox_plugin_resolution_id("b", "local")),
+        });
+        sent(state, (1280., 820.))["inbox_preview"]["answers"][0]["id"]
+            .as_str()
+            .expect("visible answer")
+            .to_owned()
+    };
+    let personal = answer_id(&mut state);
+    state.select_owner(
+        "agent-0199b283-f06a-722b-8c75-476700ee1002"
+            .parse()
+            .unwrap(),
+    );
+    assert_ne!(
+        personal,
+        answer_id(&mut state),
+        "a retained button cannot answer a peer's item"
+    );
 }

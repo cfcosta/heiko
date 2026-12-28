@@ -48,7 +48,7 @@ pub(super) fn capture(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
-) -> UiStateSnapshot {
+) -> (UiStateSnapshot, Option<super::inbox::InboxPreview>) {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -119,26 +119,35 @@ pub(super) fn capture(
     issues::insert(state, &mut map);
     setup::populate(state, &mut map);
     nav::populate(&mut map, state, &route, owner.id);
+    let preview = super::inbox::InboxPreview::capture(state, compact);
+    insert_opt(
+        &mut map,
+        "inbox_preview",
+        preview.as_ref().map(|p| p.view(state, compact)),
+    );
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
-    UiStateSnapshot {
-        route,
-        owner,
-        owners,
-        viewport: ViewportState {
-            width,
-            height,
-            compact,
+    (
+        UiStateSnapshot {
+            route,
+            owner,
+            owners,
+            viewport: ViewportState {
+                width,
+                height,
+                compact,
+            },
+            capabilities: CapabilitiesState {
+                direct_dispatch: true,
+            },
+            enabled_plugins: enabled_plugins_opt,
+            search: None,
+            domains,
         },
-        capabilities: CapabilitiesState {
-            direct_dispatch: true,
-        },
-        enabled_plugins: enabled_plugins_opt,
-        search: None,
-        domains,
-    }
+        preview,
+    )
 }
 
 #[cfg(test)]
@@ -156,7 +165,7 @@ mod tests {
     #[test]
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
-        let captured = capture(&state, (1280.0, 800.0), false);
+        let (captured, _) = capture(&state, (1280.0, 800.0), false);
         assert!(
             captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -194,7 +203,7 @@ mod tests {
             })),
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
-        let captured = capture(&state, (1280.0, 800.0), false);
+        let (captured, _) = capture(&state, (1280.0, 800.0), false);
         assert_eq!(
             captured.enabled_plugins,
             Some(vec![

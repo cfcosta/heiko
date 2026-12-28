@@ -13,8 +13,6 @@ use heiko_ui_client::bridge::state::nav::{
     HistoryState,
     InboxListRow,
     InboxListState,
-    InboxPreviewAnswer,
-    InboxPreviewState,
     PhoneListState,
     PhoneNavigationState,
     PluginChatRow,
@@ -32,7 +30,7 @@ use heiko_ui_plugin::{
     Group,
     SCOPE,
     client_surface::str_field,
-    points::{self, AtApp, AtProject, InboxItem as PluginItem},
+    points::{self, AtApp, AtProject},
 };
 use heiko_ui_state::{
     plugins::registry,
@@ -61,7 +59,6 @@ use crate::{
         phone_layout,
         plugin_helpers::catalog_plugin_data_raw,
     },
-    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
 };
 
 const ACTIVE_WORK_MAX_ROWS: usize = 64;
@@ -104,7 +101,6 @@ pub(super) fn populate(
     }
     insert_opt(map, "phone_list", capture_phone_list(state, route, project));
     insert_opt(map, "inbox_list", capture_inbox_list(state, compact));
-    insert_opt(map, "inbox_preview", capture_inbox_preview(state, compact));
     insert_opt(map, "plugin_chats", plugin_chats);
     insert_opt(map, "plugin_directory", plugin_directory);
 }
@@ -828,123 +824,6 @@ fn capture_inbox_list(
         count: run_ids.len(),
         start: 0,
         rows,
-    })
-}
-
-pub(in crate::shell::luau_root) enum InboxPreviewTarget {
-    Waiting(WaitingInboxRun),
-    Done(ResolvedInboxItem),
-    Plugin {
-        owner: &'static str,
-        item: Box<PluginItem>,
-    },
-}
-
-impl InboxPreviewTarget {
-    pub(in crate::shell::luau_root) fn run_id(&self) -> Option<&RunId> {
-        match self {
-            Self::Waiting(item) => Some(&item.run_id),
-            Self::Done(item) => item.run_id.as_ref(),
-            Self::Plugin { item, .. } => item.run.as_ref(),
-        }
-    }
-}
-
-pub(in crate::shell::luau_root) fn resolve_inbox_preview(
-    state: &RuneShellState,
-    compact: bool,
-) -> Option<(bool, Option<String>, Option<String>, InboxPreviewTarget)> {
-    let (route, project) = state.with_workspace(|ws| {
-        (ws.route().clone(), Some(ws.project.to_string()))
-    });
-    let Route::Inbox { done, item } = route else {
-        return None;
-    };
-    if compact && item.is_none() {
-        return None;
-    }
-    let target = if done {
-        InboxPreviewTarget::Done(state.done_preview_item()?)
-    } else if let Some(selected) =
-        item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-    {
-        let (owner, plugin_item) = state
-            .plugin_inbox_items()
-            .into_iter()
-            .find(|(o, i)| inbox_plugin_resolution_id(o, &i.id) == *selected)?;
-        InboxPreviewTarget::Plugin {
-            owner,
-            item: Box::new(plugin_item),
-        }
-    } else {
-        InboxPreviewTarget::Waiting(state.inbox_preview_run_entry()?)
-    };
-    Some((done, item, project, target))
-}
-
-pub(in crate::shell::luau_root) fn inbox_preview_run_state(
-    state: &RuneShellState,
-    target: &InboxPreviewTarget,
-) -> (Option<RunId>, bool) {
-    let run = target.run_id();
-    state.with_workspace(|ws| {
-        let target_run = run.and_then(|id| ws.owned_run(id));
-        let reply = matches!(target, InboxPreviewTarget::Waiting(_))
-            && target_run.is_some_and(|r| {
-                r.ending.is_none()
-                    && ws.composer_target().and_then(|t| t.run()).map(|r| &r.id)
-                        == Some(&r.id)
-            });
-        (target_run.map(|r| r.id.clone()), reply)
-    })
-}
-
-fn capture_inbox_preview(
-    state: &RuneShellState,
-    compact: bool,
-) -> Option<InboxPreviewState> {
-    let (done, item, project, target) = resolve_inbox_preview(state, compact)?;
-    let (id, title, caption) = match &target {
-        InboxPreviewTarget::Waiting(i) => (&i.id, &i.title, ""),
-        InboxPreviewTarget::Done(i) => (&i.id, &i.title, ""),
-        InboxPreviewTarget::Plugin { item, .. } => {
-            (&item.id, &item.title, item.prompt.as_str())
-        }
-    };
-    let run = target.run_id();
-    let (open_run, reply) = inbox_preview_run_state(state, &target);
-    let answers: Vec<InboxPreviewAnswer> = match &target {
-        InboxPreviewTarget::Plugin { owner, item } => item
-            .actions
-            .iter()
-            .enumerate()
-            .map(|(index, action)| InboxPreviewAnswer {
-                id: digest((owner, &item.id, index, action)),
-                label: display(&action.label, 124),
-                primary: action.primary,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let can_send = reply
-        && (!state.composer_text().trim().is_empty()
-            || state.has_active_composer_images());
-    Some(InboxPreviewState {
-        revision: digest((
-            done,
-            item.as_deref(),
-            &project,
-            id,
-            run,
-            &answers,
-            compact,
-        )),
-        title: display(title, 156),
-        caption: display(caption, 190),
-        can_open_run: open_run.is_some(),
-        has_reply: reply,
-        can_send,
-        answers,
     })
 }
 

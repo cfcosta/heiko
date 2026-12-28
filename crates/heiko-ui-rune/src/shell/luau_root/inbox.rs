@@ -1,0 +1,198 @@
+//! The body, editor and client commands share the same preview target.
+
+use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::state::nav::{
+    InboxPreviewAnswer,
+    InboxPreviewState,
+};
+use heiko_ui_plugin::{
+    OwnerId,
+    points::{InboxAction, InboxItem},
+};
+use heiko_ui_state::{plugins::Origin, route::Route};
+
+use super::{
+    ScreenScope,
+    canonical_digest as digest,
+    display_capped as display,
+};
+use crate::{
+    RuneShellState,
+    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
+};
+
+#[derive(PartialEq)]
+pub(super) struct InboxPreview {
+    pub(super) scope: ScreenScope,
+    pub(super) target: Target,
+}
+
+#[derive(PartialEq)]
+pub(super) enum Target {
+    Waiting {
+        entry: WaitingInboxRun,
+        reply: bool,
+    },
+    Done(ResolvedInboxItem),
+    Plugin {
+        provider: &'static str,
+        item: Box<InboxItem>,
+    },
+}
+
+impl InboxPreview {
+    pub(super) fn capture(
+        state: &RuneShellState,
+        compact: bool,
+    ) -> Option<Self> {
+        let scope = state.with_workspace(|ws| {
+            ScreenScope::new(state, ws.route().clone(), ws.project)
+        });
+        let Route::Inbox { done, item } = &scope.route else {
+            return None;
+        };
+        if compact && item.is_none() {
+            return None;
+        }
+        let target = if *done {
+            Target::Done(state.done_preview_item()?)
+        } else if let Some(id) =
+            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
+        {
+            let (provider, item) = state
+                .plugin_inbox_items()
+                .into_iter()
+                .find(|(by, i)| inbox_plugin_resolution_id(by, &i.id) == *id)?;
+            Target::Plugin {
+                provider,
+                item: Box::new(item),
+            }
+        } else {
+            let entry = state.inbox_preview_run_entry()?;
+            let reply = state.with_workspace(|ws| {
+                ws.composer_target()
+                    .and_then(|t| t.run())
+                    .is_some_and(|r| r.id == entry.run_id)
+            });
+            Target::Waiting { entry, reply }
+        };
+        Some(Self { scope, target })
+    }
+
+    pub(super) fn open_run(&self) -> Option<&RunId> {
+        match &self.target {
+            Target::Waiting { entry, .. } => Some(&entry.run_id),
+            Target::Done(entry) => entry.run_id.as_ref(),
+            Target::Plugin { item, .. } => item.run.as_ref(),
+        }
+    }
+
+    pub(super) fn reply_run(&self) -> Option<&RunId> {
+        match &self.target {
+            Target::Waiting { entry, reply: true } => Some(&entry.run_id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn can_send(&self, state: &RuneShellState) -> bool {
+        self.reply_run().is_some()
+            && (!state.composer_text().trim().is_empty()
+                || state.has_active_composer_images())
+    }
+
+    pub(super) fn view(
+        &self,
+        state: &RuneShellState,
+        compact: bool,
+    ) -> InboxPreviewState {
+        let owner = self.scope.owner;
+        let (id, title, caption, answers) = match &self.target {
+            Target::Waiting { entry, .. } => {
+                (&entry.id, &entry.title, "", vec![])
+            }
+            Target::Done(entry) => (&entry.id, &entry.title, "", vec![]),
+            Target::Plugin { provider, item } => (
+                &item.id,
+                &item.title,
+                item.prompt.as_str(),
+                choices(owner, provider, item)
+                    .map(|(id, a)| InboxPreviewAnswer {
+                        id,
+                        label: display(&a.label, 124),
+                        primary: a.primary,
+                    })
+                    .collect(),
+            ),
+        };
+        let run = self.open_run();
+        InboxPreviewState {
+            revision: digest((
+                owner,
+                matches!(self.target, Target::Done(_)),
+                id,
+                run,
+                &answers,
+                compact,
+            )),
+            title: display(title, 156),
+            caption: display(caption, 190),
+            can_open_run: run.is_some(),
+            has_reply: self.reply_run().is_some(),
+            can_send: self.can_send(state),
+            answers,
+        }
+    }
+
+    pub(super) fn answer(&self, state: &mut RuneShellState, id: &str) {
+        if let Target::Plugin { provider, item } = &self.target
+            && let Some((_, answer)) = choices(self.scope.owner, provider, item)
+                .find(|(key, _)| key == id)
+        {
+            apply_answer(state, provider, item, answer);
+        }
+    }
+}
+
+fn choices<'a>(
+    owner: OwnerId,
+    provider: &'static str,
+    item: &'a InboxItem,
+) -> impl Iterator<Item = (String, &'a InboxAction)> {
+    item.actions.iter().enumerate().map(move |(i, a)| {
+        (digest((owner, provider, &item.id, &item.run, i, a)), a)
+    })
+}
+
+pub(super) fn origin(owner: OwnerId, item: &InboxItem) -> Origin {
+    Origin {
+        run: item.run.clone(),
+        params: [("project".into(), owner.to_string())].into(),
+    }
+}
+
+pub(super) fn apply_answer(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    item: &InboxItem,
+    action: &InboxAction,
+) {
+    state.record_resolved_inbox(ResolvedInboxItem {
+        id: inbox_plugin_resolution_id(plugin, &item.id),
+        run_id: item.run.clone(),
+        title: item.title.clone(),
+        summary: item.line.clone(),
+        resolution: if action.said.trim().is_empty() {
+            action.label.clone()
+        } else {
+            action.said.clone()
+        },
+    });
+    let origin = origin(state.active_owner(), item);
+    crate::plugins::dispatch_plugin_action(
+        state,
+        plugin,
+        &action.action,
+        &action.args,
+        &origin,
+    );
+}

@@ -30,18 +30,16 @@ use crate::{
     },
     shell::luau_root::{
         canonical_digest as digest,
+        inbox::InboxPreview,
         phone_layout,
         plugin_helpers::catalog_plugin_data_raw,
         ui_state::nav::{
-            InboxPreviewTarget,
             MANAGER,
             MANAGER_PAGE,
             address_id,
             directory_package_revision,
             directory_plugin_route,
-            inbox_preview_run_state,
             managed_plugin_builds,
-            resolve_inbox_preview,
             resolve_plugin_chats,
         },
     },
@@ -118,46 +116,30 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
         NavDispatch::InboxPreviewBack => state.apply(ShellAction::GoBack),
+
         NavDispatch::InboxPreviewOpenRun => {
-            if let Some((_, _, _, target)) =
-                resolve_inbox_preview(state, phone_layout(state))
-                && let (Some(run_id), _) =
-                    inbox_preview_run_state(state, &target)
+            if let Some(preview) =
+                InboxPreview::capture(state, phone_layout(state))
+                && let Some(run) = preview.open_run()
             {
-                state.apply(ShellAction::Navigate(Route::Run(run_id)));
+                state.apply(ShellAction::Navigate(Route::Run(run.clone())));
             }
         }
         NavDispatch::InboxPreviewSend => {
-            if let Some((_, _, _, target)) =
-                resolve_inbox_preview(state, phone_layout(state))
-                && inbox_preview_run_state(state, &target).1
-                && (!state.composer_text().trim().is_empty()
-                    || state.has_active_composer_images())
+            if InboxPreview::capture(state, phone_layout(state))
+                .is_some_and(|preview| preview.can_send(state))
             {
                 state.apply(ShellAction::SubmitPrompt);
             }
         }
         NavDispatch::InboxPreviewAnswer { id } => {
-            if let Some((
-                _,
-                _,
-                project,
-                InboxPreviewTarget::Plugin { owner, item },
-            )) = resolve_inbox_preview(state, phone_layout(state))
-                && let Some((_, action)) =
-                    item.actions.iter().enumerate().find(|(index, action)| {
-                        digest((owner, &item.id, index, action)) == id
-                    })
+            if let Some(preview) =
+                InboxPreview::capture(state, phone_layout(state))
             {
-                apply_inbox_plugin_answer(
-                    state,
-                    owner,
-                    &project.unwrap_or_default(),
-                    &item,
-                    action,
-                );
+                preview.answer(state, &id);
             }
         }
+
         NavDispatch::PluginChatsWritePlugin => apply_plugin_chats_write(state),
         NavDispatch::PluginChatsSelectScope { entry, project_id } => {
             let next_params = state.with_workspace(|ws| {
@@ -539,40 +521,4 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
         choose_luau_title_policy(ws, &choice)
     });
     state.pending_workspace_events.extend(effect);
-}
-
-pub(crate) fn apply_inbox_plugin_answer(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    project: &str,
-    item: &heiko_ui_plugin::points::InboxItem,
-    action: &heiko_ui_plugin::points::InboxAction,
-) {
-    state.record_resolved_inbox(crate::state::ResolvedInboxItem {
-        id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
-        run_id: item.run.clone(),
-        title: item.title.clone(),
-        summary: item.line.clone(),
-        resolution: if action.said.trim().is_empty() {
-            action.label.clone()
-        } else {
-            action.said.clone()
-        },
-    });
-    let mut origin = heiko_ui_state::plugins::Origin {
-        run: item.run.clone(),
-        params: Default::default(),
-    };
-    if !project.is_empty() {
-        origin
-            .params
-            .insert("project".to_owned(), project.to_owned());
-    }
-    crate::plugins::dispatch_plugin_action(
-        state,
-        plugin,
-        &action.action,
-        &action.args,
-        &origin,
-    );
 }

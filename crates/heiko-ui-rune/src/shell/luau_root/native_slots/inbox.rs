@@ -1,6 +1,5 @@
 //! Native plugin-row and preview slots backing the Inbox list and preview pane.
 
-use heiko_agent::tool::RunId;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
@@ -18,7 +17,6 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::{
-    plugins::Origin,
     route::Route,
     view::{Item, ToolCard, ToolState},
 };
@@ -30,16 +28,11 @@ use crate::{
     shell::luau_root::{
         ActiveRoot,
         ContentFrame,
+        inbox::{InboxPreview, Target, apply_answer, origin},
         plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
         scoped_plugin,
-        ui_dispatch::nav::apply_inbox_plugin_answer,
     },
-    state::{
-        ResolvedInboxItem,
-        ShellAction,
-        WaitingInboxRun,
-        inbox_plugin_resolution_id,
-    },
+    state::{ShellAction, inbox_plugin_resolution_id},
 };
 
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
@@ -115,87 +108,12 @@ impl InboxList {
     }
 }
 
-#[derive(PartialEq)]
-pub(crate) struct InboxPreview {
-    pub(crate) has_reply: bool,
-    scope: scoped_plugin::Scope,
-    target: Target,
-    open_run: Option<RunId>,
-}
-
-#[derive(PartialEq)]
-enum Target {
-    Waiting(WaitingInboxRun),
-    Done(ResolvedInboxItem),
-    Plugin {
-        owner: &'static str,
-        item: Box<PluginItem>,
-    },
-}
-
 impl InboxPreview {
-    pub(crate) fn capture(
-        state: &RuneShellState,
-        compact: bool,
-    ) -> Option<Self> {
-        let (route, project) = state.with_workspace(|workspace| {
-            (workspace.route().clone(), workspace.project)
-        });
-        let Route::Inbox { done, item } = &route else {
-            return None;
-        };
-        if compact && item.is_none() {
-            return None;
-        }
-        let scope = scoped_plugin::Scope::new(state, route.clone(), project);
-        let target = if *done {
-            Target::Done(state.done_preview_item()?)
-        } else if let Some(selected) =
-            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-        {
-            let (owner, item) = state.plugin_inbox_items().into_iter().find(
-                |(owner, item)| {
-                    inbox_plugin_resolution_id(owner, &item.id) == *selected
-                },
-            )?;
-            Target::Plugin {
-                owner,
-                item: Box::new(item),
-            }
-        } else {
-            Target::Waiting(state.inbox_preview_run_entry()?)
-        };
-        let run = match &target {
-            Target::Waiting(item) => Some(&item.run_id),
-            Target::Done(item) => item.run_id.as_ref(),
-            Target::Plugin { item, .. } => item.run.as_ref(),
-        };
-        let (open_run, has_reply) = state.with_workspace(|workspace| {
-            let target_run = run.and_then(|id| workspace.owned_run(id));
-            let reply = matches!(target, Target::Waiting(_))
-                && target_run.is_some_and(|run| {
-                    run.ending.is_none()
-                        && workspace
-                            .composer_target()
-                            .and_then(|t| t.run())
-                            .map(|r| &r.id)
-                            == Some(&run.id)
-                });
-            (target_run.map(|run| run.id.clone()), reply)
-        });
-        Some(Self {
-            has_reply,
-            scope,
-            target,
-            open_run,
-        })
-    }
-
     pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
         match &self.target {
-            Target::Plugin { owner, .. } => Some(ScopedSlotSpec {
+            Target::Plugin { provider, .. } => Some(ScopedSlotSpec {
                 scope: &self.scope,
-                provider: owner,
+                provider,
                 fetch_prefix: FETCH_PREFIX,
             }),
             _ => None,
@@ -209,18 +127,12 @@ impl InboxPreview {
         plugin: Option<&scoped_plugin::Mounted>,
     ) -> Option<El> {
         match &self.target {
-            Target::Waiting(_) | Target::Done(_) => {
+            Target::Waiting { .. } | Target::Done(_) => {
                 Some(self.transcript(state, frame))
             }
-            Target::Plugin { owner, item } => {
+            Target::Plugin { provider, item } => {
                 let mounted = plugin?;
-                let mut origin = Origin {
-                    run: item.run.clone(),
-                    params: Default::default(),
-                };
-                origin
-                    .params
-                    .insert("project".into(), self.scope.owner.to_string());
+                let origin = origin(self.scope.owner, item);
                 let width = if frame.layout.is_phone() {
                     frame.viewport.0 - 32.0
                 } else {
@@ -235,7 +147,7 @@ impl InboxPreview {
                         .child(draw_scoped_plugin_node(
                             state,
                             origin,
-                            owner,
+                            provider,
                             mounted.key(),
                             &item.detail,
                             width.max(160.0),
@@ -244,10 +156,6 @@ impl InboxPreview {
                 )
             }
         }
-    }
-
-    pub(crate) fn reply_run(&self) -> Option<&RunId> {
-        self.has_reply.then_some(self.open_run.as_ref()).flatten()
     }
 }
 
@@ -343,13 +251,7 @@ fn inbox_plugin_row(
                         },
                     );
                     if let Some((owner, item)) = current {
-                        apply_inbox_plugin_answer(
-                            state,
-                            owner,
-                            &proj_param,
-                            &item,
-                            &expected_action,
-                        );
+                        apply_answer(state, owner, &item, &expected_action);
                     }
                 }),
             );
@@ -399,8 +301,7 @@ impl InboxPreview {
             }
         }
         let detail = state.with_workspace(|ws| {
-            let Some(run) =
-                self.open_run.as_ref().and_then(|id| ws.owned_run(id))
+            let Some(run) = self.open_run().and_then(|id| ws.owned_run(id))
             else {
                 return detail;
             };
