@@ -270,6 +270,34 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         Ok(Frame { view, controls })
     }
 
+    /// Keep navigation outside a scrolling page. A split, list, or
+    /// nested header or footer already owns its available height.
+    fn pane_body(
+        &self,
+        content: &Node,
+        chrome: Chrome,
+        controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<El, String> {
+        let body = self.node(content, chrome, controls, input, shortcuts)?;
+        let pane = if is_structural_pane(content) {
+            body
+        } else {
+            let (x, y) = match chrome {
+                Chrome::Rail => (2., 2.),
+                _ if self.compact => (4., 4.),
+                _ => (5., 4.),
+            };
+            col()
+                .scroll(Default::default())
+                .px(sp(x))
+                .py(sp(y))
+                .child(body.w_full().shrink_by(0.))
+        };
+        Ok(pane.w_full().h(0.).min_h(0.).grow(1.))
+    }
+
     fn node(
         &self,
         node: &Node,
@@ -486,23 +514,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .px(sp(if self.compact { 3.0 } else { 4.0 }))
                     .py(sp(1.5))
                     .child(bar_inner);
-                let pad_content = !is_structural_pane(content);
-                let mut body = self
-                    .node(content, chrome, controls, input, shortcuts)?
-                    .w_full()
-                    .h(0.)
-                    .min_h(0.)
-                    .grow(1.);
-                if pad_content {
-                    body = col()
-                        .w_full()
-                        .h(0.)
-                        .min_h(0.)
-                        .grow(1.)
-                        .px(sp(if self.compact { 4.0 } else { 5.0 }))
-                        .py(sp(4.0))
-                        .child(body);
-                }
+                let body = self
+                    .pane_body(content, chrome, controls, input, shortcuts)?;
                 fill_pane(col()).children([bar, body])
             }
             Node::Footer {
@@ -537,29 +550,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .py(sp(if self.compact { 1.5 } else { 2.0 }))
                         .child(bar_inner)
                 };
-                let pad_content = !is_structural_pane(content);
-                let mut body = self
-                    .node(content, chrome, controls, input, shortcuts)?
-                    .w_full()
-                    .h(0.)
-                    .min_h(0.)
-                    .grow(1.);
-                if pad_content {
-                    body = col()
-                        .w_full()
-                        .h(0.)
-                        .min_h(0.)
-                        .grow(1.)
-                        .px(sp(if in_rail {
-                            2.0
-                        } else if self.compact {
-                            4.0
-                        } else {
-                            5.0
-                        }))
-                        .py(sp(if in_rail { 2.0 } else { 4.0 }))
-                        .child(body);
-                }
+                let body = self
+                    .pane_body(content, chrome, controls, input, shortcuts)?;
                 fill_pane(col()).children([body, bar])
             }
             Node::Split {

@@ -126,6 +126,12 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    /// Reveal a control through the same scroll containers as a user.
+    pub fn scroll_into_view(&mut self, path: &str) {
+        self.runtime.update(|_, tx| tx.scroll_into_view(path));
+        self.settle();
+    }
+
     /// Clicks the live element with key `key` and renders a settled frame.
     pub fn click(&mut self, key: &str) -> Result<(), ClickError> {
         self.runtime.try_click(key)?;

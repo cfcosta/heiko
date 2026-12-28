@@ -883,6 +883,18 @@ impl RuneSession {
                 self.settle();
                 Ok(Value::Null)
             }
+            "scroll_into_view" => {
+                let selector = req_str("selector")?;
+                let target = self.element_info(selector)?;
+                if let Some(tree) = &mut self.tree {
+                    tree.update(|_, tx| tx.scroll_into_view(target.path));
+                    self.settle();
+                } else {
+                    self.runner.scroll_into_view(&target.path);
+                }
+                self.visible_element(selector)?;
+                Ok(Value::Null)
+            }
             "click" => {
                 let selector = req_str("selector")?;
                 let found = self.find_element(selector)?;

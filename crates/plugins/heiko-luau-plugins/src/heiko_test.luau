@@ -1367,6 +1367,7 @@ local APP_ONE_ARG = {
 	seed_catalog = { "spec", false }, seed_run = { "spec", false },
 	resolve_file_dialog = { "path", false },
 	assert_visible = { "selector", true }, assert_present = { "selector", true },
+	scroll_into_view = { "selector", true },
 	assert_hittable = { "selector", true }, assert_text = { "text", true },
 }
 local APP_ACTION_OPTS = { "composer_media", "agent_form", "issue_form", "external_package" }

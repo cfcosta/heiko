@@ -685,6 +685,7 @@ export type ScreenApp = {
 	assert_visible: (self: ScreenApp, selector: string) -> (),
 	assert_present: (self: ScreenApp, selector: string) -> (),
 	assert_hittable: (self: ScreenApp, selector: string) -> (),
+	scroll_into_view: (self: ScreenApp, selector: string) -> (),
 	assert_inside: (self: ScreenApp, selector: string, container: string) -> (),
 	assert_text: (self: ScreenApp, needle: string) -> (),
 	assert_route: (self: ScreenApp, expected: string) -> (),

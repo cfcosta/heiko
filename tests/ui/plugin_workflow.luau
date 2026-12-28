@@ -21,7 +21,9 @@ local function choose_option(app, label)
 	if ui.button_id(app, "✓ " .. label) then
 		return
 	end
-	ui.click_button(app, label)
+	local id = assert(ui.button_id(app, label), "missing " .. label)
+	app:scroll_into_view(id)
+	ui.click(app, id)
 end
 
 local fixtures = require("fixtures")
@@ -59,9 +61,9 @@ local function finish(app, request, error_message)
 	} })
 end
 
-for _, width in { 390, 1440 } do
+for _, width in { 360, 390, 1440 } do
 	t.screen("create an idle agent and retry its own rejected request at " .. width, function(app)
-		app:resize(width, 940)
+		app:resize(width, if width == 360 then 600 else 940)
 		registration(app)
 		app:assert_layout_clean()
 		click(app, "new-agent-name")
@@ -69,6 +71,7 @@ for _, width in { 390, 1440 } do
 		click(app, "new-agent-purpose")
 		app:type("review my tests")
 		t.equal(ui.find_button(app, "disabled"), nil)
+		app:scroll_into_view(assert(ui.button_id(app, "reviews")))
 		ui.click_button(app, "reviews")
 		choose_option(app, "model-b")
 		choose_option(app, "high")
@@ -76,6 +79,7 @@ for _, width in { 390, 1440 } do
 		choose_option(app, "1 min")
 		actions(app, "heiko-agents", 0)
 
+		app:scroll_into_view(assert(ui.button_id(app, "Create agent")))
 		ui.click_button(app, "Create agent")
 		local act, request = actions(app, "heiko-agents", 1)
 		t.equal(act.act, "create")
