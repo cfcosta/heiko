@@ -6,7 +6,6 @@
 //! The drawing reads JSON only, so the phone, which runs no Luau, draws
 //! what the computer does.
 
-use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Handle,
@@ -116,9 +115,8 @@ impl UiPlugin for LuauPluginsUi {
         if let Ok(done) = serde_json::from_value::<ActionDone>(reply.clone()) {
             // What an action left, with the run it was carried out on;
             // a command typed outside a chat has none to keep it.
-            let run =
-                (!done.run.is_empty()).then(|| RunId(done.run.as_str().into()));
-            if let Some(run) = &run {
+            let run = done.run.as_ref();
+            if let Some(run) = run {
                 for record in done.records() {
                     handle.record(run, record);
                 }
@@ -137,7 +135,7 @@ impl UiPlugin for LuauPluginsUi {
                 kernel_action(
                     &format!("heiko.{action}"),
                     &asked["args"],
-                    run.as_ref(),
+                    run,
                     None,
                     handle,
                 );
@@ -195,12 +193,8 @@ impl UiPlugin for LuauPluginsUi {
             ) {
                 return;
             }
-            let at = view.run.map(actions::RunAt::of);
-            let run = run
-                .map(|run| run.0.to_string())
-                .zip(view.state.cloned())
-                .map(|(run, state)| (run, at, state));
-            luau_action(plugin, own, args, run, view);
+            let Some(run) = run else { return };
+            luau_action(plugin, own, args, Some(run), view);
             return;
         }
         if let Some((plugin, own)) = action
@@ -210,22 +204,20 @@ impl UiPlugin for LuauPluginsUi {
             if open_own(plugin, own, args, &view.handle) {
                 return;
             }
-            let run = page_run(plugin, view);
-            let id = run.as_ref().map(|(run, _, _)| run.id.clone());
+            let Some(run) = page_run(plugin, view) else {
+                return;
+            };
             let (decl, built_in) = plugin_caps(plugin);
             if kernel_action(
                 own,
                 args,
-                id.as_ref(),
+                Some(&run),
                 Some((&decl, built_in)),
                 &view.handle,
             ) {
                 return;
             }
-            let run = run.map(|(run, state, _)| {
-                (run.id.0.to_string(), Some(actions::RunAt::of(&run)), state)
-            });
-            luau_action(plugin, own, args, run, view);
+            luau_action(plugin, own, args, Some(run), view);
             return;
         }
         if let Some((plugin, own)) = action

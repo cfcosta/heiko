@@ -1,13 +1,12 @@
 //! Action routing for Luau plugin trees, kernel actions, and management pages.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::{Handle, RunInfo, ViewCx, tree::draft_key};
+use heiko_ui_plugin::{Handle, ViewCx, tree::draft_key};
 use serde_json::{Value, json};
 
 use super::{
     COMMAND,
     LuauPluginsUi,
-    State,
     embed::{PAGE_PARAM, PROJECT_PARAM},
     pages::{app_page_link, project_page_link},
 };
@@ -169,28 +168,9 @@ pub(super) fn luau_action(
     plugin: &str,
     action: &str,
     args: &Value,
-    run: Option<(String, Option<RunAt>, State)>,
+    run: Option<RunId>,
     view: &ViewCx<'_, LuauPluginsUi>,
 ) {
-    let Some((run, at, state)) = run else {
-        return;
-    };
-    let at = at.unwrap_or_default();
-    let state = state
-        .plugins
-        .get(plugin)
-        .map_or_else(|| json!({}), |part| part.state.clone());
-    let live = view
-        .run
-        .filter(|info| info.id.0.as_ref() == run)
-        .map_or_else(
-            || {
-                view.runs()
-                    .iter()
-                    .any(|(info, _)| info.id.0.as_ref() == run && info.live)
-            },
-            |info| info.live,
-        );
     // What the inputs its `drafts` names hold, unless the action carries
     // its own: a form in its run's views reads them as `args.drafts`.
     let mut args = args.clone();
@@ -207,41 +187,17 @@ pub(super) fn luau_action(
         action: action.to_owned(),
         args,
         run,
-        project: at.project,
-        repos: at.repos,
-        state,
-        settings: view.settings.plugins.get(plugin).cloned(),
-        live,
-        decide: heiko_decide::keyed(view),
     });
 }
 
-/// Where a run an action is carried out on works: its project's id, and
-/// its repositories' ids, its home first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct RunAt {
-    pub project: Option<String>,
-    pub repos: Vec<String>,
-}
-
-impl RunAt {
-    pub(super) fn of(run: &RunInfo) -> Self {
-        Self {
-            project: Some(run.project.0.clone()),
-            repos: run.checkout.iter().map(|repo| repo.0.to_string()).collect(),
-        }
-    }
-}
-
-/// The newest run that drew a page for `plugin`, its state there, and
-/// the page.
+/// The most recent session that drew this page.
 pub(super) fn page_run(
     plugin: &str,
     view: &ViewCx<'_, LuauPluginsUi>,
-) -> Option<(RunInfo, State, Value)> {
+) -> Option<RunId> {
     view.runs().into_iter().find_map(|(run, state)| {
-        let page = state.plugins.get(plugin)?.view.get("page")?.clone();
-        (!page.is_null()).then_some((run, state, page))
+        let page = state.plugins.get(plugin)?.view.get("page")?;
+        (!page.is_null()).then_some(run.id)
     })
 }
 

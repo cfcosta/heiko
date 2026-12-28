@@ -183,17 +183,11 @@ pub(super) fn run_command(
     else {
         return;
     };
-    // Outside a chat, on no run and no state: what it keeps is dropped,
-    // and what it asks the interface, such as sending a message, starts
-    // a chat.
-    let run = view.run.map(|run| run.id.0.to_string()).unwrap_or_default();
-    // A run no plugin has drawn in yet starts from no state.
-    let state = view.state.cloned().unwrap_or_default();
     luau_action(
         &plugin,
         &format!("/{command}"),
         &json!({ "text": args, "drafts": drafts }),
-        Some((run, view.run.map(super::actions::RunAt::of), state)),
+        view.run.map(|run| run.id.clone()),
         view,
     );
 }

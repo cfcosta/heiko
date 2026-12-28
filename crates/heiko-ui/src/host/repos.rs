@@ -48,8 +48,7 @@ pub(super) async fn stored_start(
     store: &Store,
     run: &str,
 ) -> Option<HostRecord> {
-    let entries = store.plugin_entries(run, HOST_RECORD).await.ok()?;
-    HostRecord::of(entries.iter().map(|(_, body)| body.as_str()))
+    HostRecord::load(store, run).await.ok()
 }
 
 /// A stable 32-bit FNV-1a hash, for directory names.

@@ -166,15 +166,12 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
                         plugin: "quiz",
                         action: click.action,
                         args: &click.args,
-                        run: &id.0,
-                        project: None,
-                        repos: &[],
-                        state: &state,
+                        session: Some(crate::common::action_session(
+                            &id.0, "scope", None, &state,
+                        )),
                         settings: None,
                         chats: None,
                         decide: None,
-                        live: true,
-                        keyed: false,
                     })
                     .await;
                 assert!(!done.changed, "answering leaves the state be");

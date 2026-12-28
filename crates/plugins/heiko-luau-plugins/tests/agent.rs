@@ -665,15 +665,15 @@ impl AgentTool for Click {
                 plugin: "counter",
                 action: "set",
                 args: &json!({ "n": 10 }),
-                run: &ctx.run.0,
-                project: None,
-                repos: &[],
-                state: &json!({}),
+                session: Some(crate::common::action_session(
+                    &ctx.run.0,
+                    "scope",
+                    None,
+                    &json!({}),
+                )),
                 settings: None,
                 chats: None,
                 decide: None,
-                live: true,
-                keyed: false,
             })
             .await;
         if let Some((_, error)) = done.error {

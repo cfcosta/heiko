@@ -1,3 +1,4 @@
+use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     CardMark,
     Fold,
@@ -149,7 +150,7 @@ fn an_action_may_ask_the_interface_when_done() {
     );
     let done = ActionDone {
         plugin: "p".into(),
-        run: "r1".into(),
+        run: Some(heiko_agent::tool::RunId("r1".into())),
         state: json!({ "answered": true }),
         changed: true,
         view: None,
@@ -1337,7 +1338,7 @@ fn an_embedded_tree_is_the_plugin_s() {
 fn what_an_action_left_folds_into_the_run() {
     let done = ActionDone {
         plugin: "p".into(),
-        run: "r1".into(),
+        run: Some(heiko_agent::tool::RunId("r1".into())),
         state: json!({ "n": 2 }),
         changed: true,
         view: Some(json!({ "status": { "text": "2" } })),
@@ -1705,6 +1706,7 @@ fn heiko_start_and_open_take_a_project() {
 fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+    use heiko_agent::tool::RunId;
     use heiko_ui_plugin::{PluginValue, Request, ViewCx};
     let overview = |own: Option<&str>| Overview {
         projects: vec![
@@ -1875,4 +1877,26 @@ fn a_note_that_names_its_icon_or_state_is_a_step() {
     assert_ne!(opens["piece"], "step", "{opens}");
     let plain = line(json!({ "text": "Kept" }));
     assert_ne!(plain["piece"], "step", "{plain}");
+}
+
+#[test]
+fn a_run_action_cannot_supply_a_session_identity_or_model() {
+    let request = json!({"act":"action","plugin":"greet","run":"a","action":"add","args":{}});
+    assert!(matches!(
+        serde_json::from_value::<Act>(request.clone()),
+        Ok(Act::Action { run: Some(_), .. })
+    ));
+    for (key, value) in [
+        ("project", json!("foreign")),
+        ("repos", json!(["elsewhere"])),
+        ("checkout", json!("elsewhere")),
+        ("state", json!({"count": 999})),
+        ("settings", json!({"force":true})),
+        ("live", json!(true)),
+        ("decide", json!(true)),
+    ] {
+        let mut forged = request.clone();
+        forged[key] = value;
+        assert!(serde_json::from_value::<Act>(forged).is_err(), "{key}");
+    }
 }

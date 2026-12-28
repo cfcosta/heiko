@@ -295,15 +295,12 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             plugin: "greet",
             action,
             args: &serde_json::json!({ "times": 2 }),
-            run: "r1",
-            project: None,
-            repos: &[],
-            state: &state,
+            session: Some(crate::common::action_session(
+                "r1", "scope", None, &state,
+            )),
             settings: Some(&serde_json::json!({ "step": 5 })),
             chats: None,
             decide: None,
-            live: false,
-            keyed: false,
         }))
     };
 
@@ -1381,15 +1378,12 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             plugin: "greet",
             action: "add",
             args: &serde_json::Value::Null,
-            run: "r1",
-            project: None,
-            repos: &[],
-            state: &folded,
+            session: Some(crate::common::action_session(
+                "r1", "scope", None, &folded,
+            )),
             settings: None,
             chats: None,
             decide: None,
-            live: false,
-            keyed: false,
         })
     };
     let (first, second) =
@@ -1928,5 +1922,38 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
             .map(|n| (*n).to_owned())
             .collect();
         assert_eq!(actual_active, expected_active);
+    }
+}
+
+#[test]
+fn standalone_commands_do_not_share_anonymous_state() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(
+        home.path(),
+        r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  tools = { hello = { description = "Hello.", call = function() return "hi" end } },
+  actions = { add = function(_, model) model.n = (model.n or 0) + 1 end },
+}
+"#,
+        None,
+    );
+    for _ in 0..2 {
+        let done = block_on_io(registry.action(
+            heiko_luau_plugins::registry::ActionCall {
+                plugin: "greet",
+                action: "add",
+                args: &serde_json::json!({}),
+                session: None,
+                settings: None,
+                chats: None,
+                decide: None,
+            },
+        ));
+        assert_eq!(done.error, None);
+        assert_eq!(done.state["n"], 1);
+        assert!(!done.changed);
+        assert!(done.run.is_none());
     }
 }

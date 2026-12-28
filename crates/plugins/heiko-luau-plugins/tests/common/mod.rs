@@ -527,3 +527,22 @@ pub fn off_count(records: &[Record]) -> usize {
         .filter(|record| matches!(record, Record::Off { .. }))
         .count()
 }
+
+/// An internal session action, with data a real dispatch reads from the host.
+pub fn action_session(
+    run: &str,
+    scope: &str,
+    checkout: Option<&str>,
+    state: &Value,
+) -> heiko_luau_plugins::registry::ActionSession {
+    heiko_luau_plugins::registry::ActionSession {
+        id: heiko_agent::tool::RunId(run.into()),
+        origin: heiko_ui_plugin::SessionOrigin {
+            owner: heiko_ui_plugin::SessionOwner::Local(
+                heiko_ui_plugin::ProjectId(scope.to_owned()),
+            ),
+            checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
+        },
+        state: state.clone(),
+    }
+}

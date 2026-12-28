@@ -374,15 +374,15 @@ return heiko.plugin {
                 plugin: "rogue",
                 action,
                 args: &json!({}),
-                run: "r1",
-                project: Some("home"),
-                repos: &[],
-                state: &json!({}),
+                session: Some(crate::common::action_session(
+                    "r1",
+                    "home",
+                    None,
+                    &json!({}),
+                )),
                 settings: None,
                 chats: Some(chats.clone()),
                 decide: None,
-                live: false,
-                keyed: false,
             },
         ));
         assert!(

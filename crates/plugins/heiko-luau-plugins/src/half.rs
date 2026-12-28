@@ -763,27 +763,40 @@ impl HostHalf for LuauPluginsHost {
                 action,
                 args,
                 run,
-                project,
-                repos,
-                state,
-                settings,
-                live,
-                decide,
             } => {
+                let session = match &run {
+                    Some(id) => {
+                        let record =
+                            heiko_ui_plugin::HostRecord::load(&cx.store, &id.0)
+                                .await?;
+                        let records = cx.records(id, crate::NAME).await?;
+                        let state = crate::last_states(&records)
+                            .remove(&plugin)
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        Some(crate::registry::ActionSession {
+                            id: id.clone(),
+                            origin: record.origin,
+                            state,
+                        })
+                    }
+                    None => None,
+                };
+                let settings: LuauSettings = match &session {
+                    Some(session) => cx.settings_in(
+                        crate::NAME,
+                        session.origin.owner.scope().as_str(),
+                    ),
+                    None => cx.settings(crate::NAME),
+                };
                 let done = host
                     .action(crate::registry::ActionCall {
                         plugin: &plugin,
                         action: &action,
                         args: &args,
-                        run: &run,
-                        project: project.as_deref(),
-                        repos: &repos,
-                        state: &state,
-                        settings: settings.as_ref(),
+                        session,
+                        settings: settings.plugins.get(&plugin),
                         chats,
                         decide: host_decide(),
-                        live,
-                        keyed: decide,
                     })
                     .await;
                 return Ok(Some(serde_json::to_value(done)?));
@@ -833,7 +846,7 @@ fn interface_action_done(
     };
     let done = crate::ActionDone {
         plugin,
-        run: String::new(),
+        run: None,
         state: serde_json::Value::Null,
         changed: false,
         view: None,

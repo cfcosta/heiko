@@ -747,22 +747,21 @@ fn an_action_on_a_run_works_in_the_runs_repositories() {
     let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
     let chats = Arc::new(Chats::default());
-    let works_in = ["id-docs".to_owned()];
     let act = |action: &'static str| {
         let done = block_on_io(registry.action(
             heiko_luau_plugins::registry::ActionCall {
                 plugin: "probe",
                 action,
                 args: &json!({}),
-                run: "r1",
-                project: Some("p-1"),
-                repos: &works_in,
-                state: &json!({}),
+                session: Some(crate::common::action_session(
+                    "r1",
+                    "p-1",
+                    Some("id-docs"),
+                    &json!({}),
+                )),
                 settings: None,
                 chats: Some(chats.clone()),
                 decide: None,
-                live: false,
-                keyed: false,
             },
         ));
         assert_eq!(done.error, None);

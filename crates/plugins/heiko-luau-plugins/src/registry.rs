@@ -201,28 +201,23 @@ struct State {
 /// How long what `app` kept is drawn before it is read again.
 const APP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// One of a plugin's actions to carry out ([`Registry::action`]): on the
-/// `state` the plugin has in `run`, which belongs to the project with
-/// the id `project` and works in its repositories with the ids `repos`
-/// (its home first), under the person's `settings` for it.
+/// Session data resolved by the host for a plugin action.
+#[derive(Clone)]
+pub struct ActionSession {
+    pub id: heiko_agent::tool::RunId,
+    pub origin: heiko_ui_plugin::SessionOrigin,
+    pub state: serde_json::Value,
+}
+
 #[derive(Clone)]
 pub struct ActionCall<'a> {
     pub plugin: &'a str,
     pub action: &'a str,
     pub args: &'a serde_json::Value,
-    pub run: &'a str,
-    pub project: Option<&'a str>,
-    pub repos: &'a [String],
-    pub state: &'a serde_json::Value,
+    pub session: Option<ActionSession>,
     pub settings: Option<&'a serde_json::Value>,
-    /// What it asks of the chats goes to.
     pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-    /// The host's decider, for a plugin that uses it.
     pub decide: Option<Arc<dyn heiko_decide::Decider>>,
-    /// Whether the run is going on, and a decider key saved, as the
-    /// interface that asked sees them: `ctx.run.live` and `ctx.run.decide`.
-    pub live: bool,
-    pub keyed: bool,
 }
 
 impl PluginHost for Registry {
@@ -2050,20 +2045,7 @@ impl Registry {
             Some(prev) => prev.mailbox.model().await.unwrap_or(fallback),
             None => fallback,
         };
-        let modules = loaded.modules.clone();
-        let name = loaded.declaration.name.clone();
-        let actor = tokio::task::spawn_blocking(move || {
-            crate::actor::Actor::new(&modules, "plugin", &seed)
-                .map(|actor| actor.named(&name))
-        })
-        .await
-        .map_err(|error| format!("the plugin's VM stopped: {error}"))??;
-        let logs = Arc::new(crate::mailbox::KeepLogs::default());
-        let made = Arc::new(Idle {
-            digest: loaded.digest.clone(),
-            mailbox: crate::mailbox::Mailbox::new(actor, logs.clone()),
-            logs,
-        });
+        let made = Idle::open(loaded, seed).await?;
         let mut idle = self.0.idle.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(at) = idle.iter().position(|(held, _)| *held == key) {
             if idle[at].1.digest == loaded.digest {
@@ -2091,21 +2073,26 @@ impl Registry {
             plugin,
             action,
             args,
-            run,
-            project,
-            repos,
-            state,
+            session,
             settings,
             chats,
             decide,
-            live,
-            keyed,
         } = call;
+        let run = session.as_ref().map(|session| &session.id);
+        let owner =
+            session.as_ref().map(|session| session.origin.owner.scope());
+        let project = owner.as_ref().map(|id| id.as_str());
+        let checkout = session
+            .as_ref()
+            .and_then(|session| session.origin.checkout.as_ref())
+            .map(|id| id.0.as_str());
+        let empty = serde_json::json!({});
+        let state = session.as_ref().map_or(&empty, |session| &session.state);
 
         let hook = Hook::Action(action.to_owned());
         let mut done = crate::ActionDone {
             plugin: plugin.to_owned(),
-            run: run.to_owned(),
+            run: run.cloned(),
             state: state.clone(),
             changed: false,
             view: None,
@@ -2135,18 +2122,14 @@ impl Registry {
             ));
             return done;
         }
-        // The run's project, and of its repositories those the run works
-        // in, its home first.
+        let live = run.and_then(|id| self.live(&id.0, plugin));
         let at = project.map(|project| self.project_at(project));
-        let mut info =
-            serde_json::json!({ "id": run, "live": live, "decide": keyed });
+        let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
         if let Some(at) = &at {
             info["project"] = serde_json::json!(at.id);
-            let works_in: Vec<&crate::place::RepoAt> = repos
-                .iter()
-                .filter_map(|id| at.repos.iter().find(|repo| &repo.id == id))
-                .collect();
-            info["repos"] = serde_json::json!(works_in);
+            let attached = checkout
+                .and_then(|id| at.repos.iter().find(|repo| repo.id == id));
+            info["repos"] = serde_json::json!(attached.as_slice());
         }
         let context = self
             .build_context(
@@ -2166,37 +2149,33 @@ impl Registry {
         let reach = self.action_reach(
             &active_for_reach,
             project,
-            repos.first().map(String::as_str),
+            checkout,
             decide.clone(),
             None,
             chats,
-            Some((self.forms(), plugin.to_owned(), run.to_owned())),
+            run.map(|id| (self.forms(), plugin.to_owned(), id.0.to_string())),
             Some(sink),
         );
-        // On a run going on, the action is a message to the run's own
-        // mailbox (ADR 0056): it changes the one model, between the steps
-        // of the hooks under way, and the run keeps what it did.
-        // The action is a message to the run's mailbox (ADR 0056): the
-        // run's own while it goes on, which keeps what it did; else the
-        // host's, through which every action of the run then goes.
-        let live = self.live(run, plugin);
-        let idle = match &live {
-            Some(_) => None,
-            None => match self.idle(run, plugin, &loaded, state).await {
-                Ok(idle) => Some(idle),
-                Err(error) => {
-                    done.error = Some((format!("actions.{action}"), error));
-                    return done;
+        let mailbox = match (live, run) {
+            (Some(mailbox), _) => ActionMailbox::Live(mailbox),
+            (None, run) => {
+                let result = match run {
+                    Some(id) => self.idle(&id.0, plugin, &loaded, state).await,
+                    None => Idle::open(&loaded, state.clone()).await,
+                };
+                match result {
+                    Ok(idle) => ActionMailbox::Idle(idle),
+                    Err(error) => {
+                        done.error = Some((format!("actions.{action}"), error));
+                        return done;
+                    }
                 }
-            },
+            }
         };
-        let mailbox = live
-            .as_deref()
-            .or(idle.as_deref().map(|idle| &idle.mailbox))
-            .expect("one of the two");
         let executor = crate::runtime::Executor::new(&loaded, &context, reach);
         let env = context.action_env(self.models_env());
         let (ended, kept) = mailbox
+            .get()
             .call_kept(
                 hook.path(),
                 args.clone(),
@@ -2210,28 +2189,32 @@ impl Registry {
         // What this action kept: another may be taken right after it.
         let model = match kept {
             Some(model) => model,
-            None => mailbox.model().await.unwrap_or_else(|_| state.clone()),
+            None => mailbox
+                .get()
+                .model()
+                .await
+                .unwrap_or_else(|_| state.clone()),
         };
-        done.logs = idle
-            .as_ref()
-            .map(|idle| idle.logs.take())
-            .unwrap_or_default();
+        if let ActionMailbox::Idle(idle) = &mailbox {
+            done.logs = idle.logs.take();
+        }
         if let crate::actor::Ended::Error { error } = ended {
             done.error = Some((format!("actions.{action}"), error));
             return done;
         }
-        // What the run's mailbox did, the run keeps; the interface keeps
-        // the model of a run not going on, whole.
-        done.changed = live.is_none() && model != *state;
+        let persist =
+            run.is_some() && matches!(mailbox, ActionMailbox::Idle(_));
+        done.changed = persist && model != *state;
         done.state = model;
         done.interface =
             recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if loaded.declaration.hooks.view && live.is_none() {
+        if loaded.declaration.hooks.view && persist {
             // Fresh `env` right before drawing `view()` so `env.now` reflects
             // the time after any awaited commands completed (ADR 0067).
             let mut draw_env = context.env(self.models_env());
             draw_env["now"] = crate::agent::now();
             match mailbox
+                .get()
                 .draw(
                     &Hook::View.path(),
                     None,
@@ -2579,6 +2562,42 @@ async fn app_view_with(
     DrawnApp {
         view,
         setup: setup_value,
+    }
+}
+
+enum ActionMailbox {
+    Live(Arc<crate::mailbox::Mailbox>),
+    Idle(Arc<Idle>),
+}
+impl ActionMailbox {
+    fn get(&self) -> &crate::mailbox::Mailbox {
+        match self {
+            Self::Live(mailbox) => mailbox,
+            Self::Idle(idle) => &idle.mailbox,
+        }
+    }
+}
+
+impl Idle {
+    async fn open(
+        loaded: &Loaded,
+        seed: serde_json::Value,
+    ) -> Result<Arc<Self>, String> {
+        let modules = loaded.modules.clone();
+        let name = loaded.declaration.name.clone();
+        let actor = tokio::task::spawn_blocking(move || {
+            crate::actor::Actor::new(&modules, "plugin", &seed)
+                .map(|actor| actor.named(&name))
+        })
+        .await
+        .map_err(|error| format!("the plugin's VM stopped: {error}"))??;
+        let logs = Arc::new(crate::mailbox::KeepLogs::default());
+        let made = Arc::new(Idle {
+            digest: loaded.digest.clone(),
+            mailbox: crate::mailbox::Mailbox::new(actor, logs.clone()),
+            logs,
+        });
+        Ok(made)
     }
 }
 

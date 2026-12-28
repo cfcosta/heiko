@@ -1239,7 +1239,7 @@ impl Overview {
 
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "act", rename_all = "snake_case")]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
@@ -1320,29 +1320,13 @@ pub enum Act {
         #[serde(default)]
         reason: String,
     },
-    /// Carries out `plugin`'s `actions[action]` with `args`, on the state
-    /// it has in `run`, under the person's `settings` for it; the answer
-    /// is an [`ActionDone`], which the interface records with the run.
+    /// Resolve the session, settings and state on the host. Standalone
+    /// commands have no session and retain no model.
     Action {
         plugin: String,
         action: String,
         args: Value,
-        run: String,
-        /// The project the run belongs to, by id, for the plugin's
-        /// store.
-        #[serde(default)]
-        project: Option<String>,
-        /// The repositories the run works in, by id, its home first.
-        #[serde(default)]
-        repos: Vec<String>,
-        state: Value,
-        settings: Option<Value>,
-        /// Whether the run is going on, as the interface sees it.
-        #[serde(default)]
-        live: bool,
-        /// Whether a decider key is saved, as the interface sees it.
-        #[serde(default)]
-        decide: bool,
+        run: Option<heiko_agent::tool::RunId>,
     },
 }
 
@@ -1352,7 +1336,7 @@ pub enum Act {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionDone {
     pub plugin: String,
-    pub run: String,
+    pub run: Option<heiko_agent::tool::RunId>,
     /// The model it left (ADR 0056): on a run not going on, the model the
     /// host's mailbox of it has, which every action of it went through.
     pub state: Value,

@@ -628,6 +628,14 @@ pub struct HostRecord {
 }
 
 impl HostRecord {
+    /// Only the host log fixes a session's identity, even for an
+    /// action issued by a disconnected client.
+    pub async fn load(store: &Store, run: &str) -> anyhow::Result<Self> {
+        let rows = store.records(run, HOST_RECORD).await?;
+        Self::of(rows.iter().map(String::as_str))
+            .ok_or_else(|| anyhow::anyhow!("No valid session record for {run}"))
+    }
+
     pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let mut entries =
             bodies.into_iter().map(serde_json::from_str::<HostEntry>);
@@ -1137,7 +1145,7 @@ impl ScopedHostCx {
         self.plugin
     }
 
-    /// `plugin`'s records along `run`'s fork chain, oldest first.
+    /// `plugin`'s records in `run`, oldest first.
     pub async fn records(
         &self,
         run: &RunId,
