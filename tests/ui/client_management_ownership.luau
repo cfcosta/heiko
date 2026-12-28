@@ -30,13 +30,6 @@ local function publish_management_catalog(app, providers, servers)
 			{
 				id = "personal",
 				name = "Heiko",
-				plugins = {
-					["heiko-mcp"] = {
-						started = true,
-						servers = servers,
-						pending = empty,
-					},
-				},
 			},
 		}),
 		slots = { { name = provider_slot, candidates = providers } },

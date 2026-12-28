@@ -22,20 +22,6 @@ local function publish_audit_catalog(app)
 			{
 				id = "personal",
 				name = "Audit Project",
-				plugins = {
-					["heiko-mcp"] = {
-						started = true,
-						servers = {
-							{
-								name = "docs",
-								defined = "settings",
-								enabled = true,
-								state = "connected",
-							},
-						},
-						pending = empty,
-					},
-				},
 			},
 		}),
 		slots = empty,

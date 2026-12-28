@@ -39,9 +39,9 @@ end
 
 -- Host catalogs use a personal entry and agent data keyed by stable UUID.
 function fixtures.owners(entries)
-	local owners = { personal = { name = "Personal", plugins = {} }, agents = {} }
+	local owners = { personal = { name = "Personal", data = {} }, agents = {} }
 	for _, entry in ipairs(entries) do
-		local info = { name = entry.name or entry.id, plugins = entry.plugins or {} }
+		local info = { name = entry.name or entry.id, data = entry.data or {} }
 		if entry.id == "personal" then
 			owners.personal = info
 		else
@@ -119,7 +119,7 @@ function fixtures.outputs_owner(meta)
 	return {
 		id = "personal",
 		name = "Personal",
-		plugins = { ["heiko-luau-plugins"] = { ["heiko-outputs"] = meta or { outputs = empty } } },
+		data = { ["heiko-outputs"] = meta or { outputs = empty } },
 	}
 end
 

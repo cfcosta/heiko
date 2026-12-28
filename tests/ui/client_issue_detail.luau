@@ -12,18 +12,16 @@ local function make_issue_project(name, issues)
 	return {
 		id = fixtures.scope(name),
 		name = name,
-		plugins = {
-			["heiko-luau-plugins"] = {
-				["heiko-issues"] = {
-					issues = {
-						columns = {
-							{ id = "ready", title = "Ready" },
-						},
-						issues = issues,
-						moves = empty,
-						filters = empty,
-						views = empty,
+		data = {
+			["heiko-issues"] = {
+				issues = {
+					columns = {
+						{ id = "ready", title = "Ready" },
 					},
+					issues = issues,
+					moves = empty,
+					filters = empty,
+					views = empty,
 				},
 			},
 		},
