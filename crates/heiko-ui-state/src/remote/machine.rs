@@ -357,9 +357,9 @@ pub enum RemoteOut {
     /// Cold-start fresh Class A CRDT state when no replica matches the current
     /// computer.
     RestoreClassA(Box<PersistedClassA>),
-    /// Clear local Class A CRDT state and mint a fresh HLC replica identity
-    /// because the phone switched to a different computer (`host_id`).
-    ResetCrdt,
+    /// Forget or switch computers. No draft, operation, session or replica
+    /// identity may cross this boundary.
+    ResetWorkspace,
     /// Open pairing at `step` (e.g. [`PairStep::Welcome`] on cold unpaired
     /// start, revocation, or forget).
     StartPairing(PairStep),
@@ -883,7 +883,7 @@ mod session_flow {
             }
             if switched {
                 self.commands.push(DriverCommand::DeleteReplica);
-                self.outs.push(RemoteOut::ResetCrdt);
+                self.outs.push(RemoteOut::ResetWorkspace);
                 self.outs.push(RemoteOut::PersistReplica);
             }
             self.outbox.acknowledge(&paired.executed);
@@ -1752,7 +1752,7 @@ impl RemoteMachine {
                 step.commands.push(DriverCommand::DeleteReplica);
                 self.outbox.taken(u64::MAX);
                 self.request_save(&mut step);
-                step.outs.push(RemoteOut::ResetCrdt);
+                step.outs.push(RemoteOut::ResetWorkspace);
                 step.outs.push(RemoteOut::PersistReplica);
                 step.outs.push(unsent_changed());
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));

@@ -682,7 +682,7 @@ impl RuneSession {
                 "inbox" | "inbox-unloaded" => {
                     self.runner.state_mut().update_workspace(|ws| {
                         if client == "inbox-unloaded" {
-                            ws.reset_replica();
+                            *ws = HeadlessWorkspace::new(ws.replica());
                         }
                         ((), ws.navigate(WsRoute::inbox()))
                     });

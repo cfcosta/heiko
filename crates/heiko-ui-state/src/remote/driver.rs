@@ -565,7 +565,7 @@ impl DriverActor {
             // binding the new pairing. Deliver both in that order.
             if matches!(
                 out,
-                RemoteOut::ResetCrdt | RemoteOut::ClientScopeChanged(_)
+                RemoteOut::ResetWorkspace | RemoteOut::ClientScopeChanged(_)
             ) {
                 let _ = self.out_tx.send(out);
             } else {

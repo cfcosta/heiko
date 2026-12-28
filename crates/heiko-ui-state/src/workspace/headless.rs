@@ -308,11 +308,15 @@ impl HeadlessWorkspace {
     /// A workspace on the inbox, with nothing from the host yet, whose
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
+        Self::at(replica, Route::inbox())
+    }
+
+    fn at(replica: ReplicaId, route: Route) -> Self {
         let mut workspace = Self {
             synced: Synced::default(),
             views: BTreeMap::new(),
             hlc: HlcClock::new(replica),
-            route: Route::inbox(),
+            route,
             back_stack: Vec::new(),
             setup: Setup::default(),
             setup_goal: SetupGoal::Onboarding,
@@ -403,22 +407,15 @@ impl HeadlessWorkspace {
             .events
     }
 
-    /// Resets all host-bound replicated state (Class A CRDT, Class B synced
-    /// state and cached plugin views, composer draft, and causal HLC clock)
-    /// when forgetting or switching paired computers.
-    pub fn reset_replica(&mut self) {
-        self.synced = Synced::default();
-        self.hlc = HlcClock::new(ReplicaId::random());
-        self.views.clear();
-        self.seen_replies.clear();
-        self.project = OwnerId::Personal;
-        self.fields.composer.clear();
-        self.composer_draft_shown.clear();
-        self.composer_draft_key_loaded = None;
-        self.merkle_session = None;
-        self.inbox_history_loaded = false;
-        self.confirmed_generation = 0;
-        self.sync_composer_draft();
+    /// A blank composer can stay open. Its draft, the navigation stack,
+    /// checkout selection and all in-flight launches belong to the old host.
+    pub(super) fn reset_for_host(&mut self) {
+        let route = if matches!(self.route, Route::NewRun) {
+            Route::NewRun
+        } else {
+            Route::inbox()
+        };
+        *self = Self::at(ReplicaId::random(), route);
     }
 
     /// Highest host Class B generation confirmed or atomically published on

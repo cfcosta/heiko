@@ -234,12 +234,19 @@ impl RuneShellState {
         workspace: HeadlessWorkspace,
         viewport_width: f32,
     ) -> Self {
+        Self::from_shared(Arc::new(Mutex::new(workspace)), viewport_width)
+    }
+
+    fn from_shared(
+        workspace: Arc<Mutex<HeadlessWorkspace>>,
+        viewport_width: f32,
+    ) -> Self {
         let mut state = Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
             ignored_edit: TextEdit::new(""),
             packaged_root_recovery: false,
             packaged_root_recovery_reason: None,
-            workspace: Arc::new(Mutex::new(workspace)),
+            workspace,
             pending_workspace_events: Vec::new(),
             remote_connection: None,
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
@@ -831,6 +838,23 @@ impl RuneShellState {
 
     /// A window can reconnect to the same pairing. Switching pairings
     /// discards the old host's drafts, requests and secret fields.
+    /// Keep the device and its shared workspace handle. Rebuild everything
+    /// the previous computer could have supplied, including Luau callbacks.
+    pub fn reset_phone_projection(&mut self) {
+        let mut next =
+            Self::from_shared(self.workspace.clone(), self.viewport_width());
+        next.use_remote_shell();
+        next.window_size = self.window_size;
+        next.local_repo_folders_available = false;
+        // Advancing the editor epoch also rejects late clipboard callbacks.
+        self.draft_media.reset();
+        next.draft_media = std::mem::take(&mut self.draft_media);
+        if self.phone_client_root_ready() {
+            next.start_embedded_phone_client_root();
+        }
+        *self = next;
+    }
+
     pub fn bind_client(
         &mut self,
         scope: Option<heiko_ui_state::pairing::ClientScope>,

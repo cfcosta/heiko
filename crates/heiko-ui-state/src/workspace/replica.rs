@@ -27,6 +27,8 @@ use crate::{phones::PhoneUp, remote::RemoteOut};
 /// What applying one [`RemoteOut`] did to the replica.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplicaOutcome {
+    /// The workspace is fresh. Drop all frontend state from the old host.
+    Reset,
     /// The replica or its projection changed.
     Applied,
     /// Read, and nothing to change: an in-sync heartbeat, or a Merkle round
@@ -100,9 +102,9 @@ impl HeadlessWorkspace {
                 events: self.restore_class_a(*class_a, now),
                 ..RemoteApplied::of(ReplicaOutcome::Applied)
             },
-            RemoteOut::ResetCrdt => {
-                self.reset_replica();
-                RemoteApplied::of(ReplicaOutcome::Applied)
+            RemoteOut::ResetWorkspace => {
+                self.reset_for_host();
+                RemoteApplied::of(ReplicaOutcome::Reset)
             }
             RemoteOut::RootHeartbeat { generation, root } => {
                 let ups = self.reconcile_heartbeat(generation, &root);

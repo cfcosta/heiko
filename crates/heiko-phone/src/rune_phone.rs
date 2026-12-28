@@ -208,24 +208,24 @@ impl PhoneBridge {
             shell.apply_host_update(update, now);
             return true;
         }
-        let reset = matches!(out, RemoteOut::ResetCrdt);
         let applied = shell.update_workspace(|ws| {
             let mut applied = ws.apply_remote(out, now);
             let events = std::mem::take(&mut applied.events);
             (applied, events)
         });
-        if reset {
-            shell.bind_client(None);
-            shell.set_remote_connection(false);
-            self.paired_computer = None;
-            shell.reset_composer_media();
-        }
         if applied.persist_replica {
             self.persist_replica(shell);
         }
         let any_ups = !applied.ups.is_empty();
         self.emit_ups(applied.ups);
         match applied.outcome {
+            ReplicaOutcome::Reset => {
+                shell.reset_phone_projection();
+                let mut clean = Self::new(std::mem::take(&mut self.phone_name));
+                clean.remote = self.remote.take();
+                *self = clean;
+                true
+            }
             ReplicaOutcome::Applied => true,
             ReplicaOutcome::Unchanged
             | ReplicaOutcome::Stale
@@ -992,6 +992,56 @@ mod tests {
     }
 
     #[test]
+    fn a_host_switch_discards_old_input_even_when_session_ids_match() {
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        let connect = |phone: &mut PhoneRuneState, id| {
+            phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(
+                id,
+            ))));
+            phone.shell.set_remote_connection(true);
+            phone.apply_remote_out(RemoteOut::Host(HostUpdate::Run(Box::new(
+                test_run("chat", "Chat", "ready"),
+            ))));
+            phone.shell.navigate_workspace(Route::run_id("chat"));
+        };
+        connect(&mut phone, 1);
+        phone.shell.set_composer_text("old host private input");
+        phone.shell.apply(ShellAction::SubmitPrompt);
+        phone.shell.update_workspace(|ws| {
+            let events = ws.launch_new_run(
+                "private change".into(),
+                Vec::new(),
+                Default::default(),
+                1,
+            );
+            ws.select_new_run_issue(Some("secret".into()));
+            ((), events)
+        });
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
+        let outstanding = |phone: &PhoneRuneState| {
+            let (launches, has_issue) = phone.shell.with_workspace(|ws| {
+                (ws.launches.all().len(), ws.new_run_issue().is_some())
+            });
+            (
+                phone.shell.pending_steers_for("chat").len(),
+                launches,
+                has_issue,
+            )
+        };
+        assert_eq!(outstanding(&phone), (1, 1, true));
+        phone.apply_remote_out(RemoteOut::ResetWorkspace);
+        connect(&mut phone, 2);
+        assert_eq!(outstanding(&phone), (0, 0, false));
+        assert!(!phone.shell.take_workspace_events().iter().any(
+            |event| matches!(
+                event,
+                WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+            )
+        ));
+        assert!(phone.shell.phone_client_root_ready());
+    }
+
+    #[test]
     fn a_paired_phone_opens_local_agent_controls_and_forgets_their_inputs() {
         let mut phone = PhoneRuneState::new_with_embedded_client("phone");
         phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
@@ -1701,7 +1751,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_crdt_clears_previous_host_on_switch_and_forget_while_same_host_merges()
+    fn reset_workspace_clears_previous_host_on_switch_and_forget_while_same_host_merges()
      {
         use heiko_crdt::dot::{DotContext, HlcClock};
         use heiko_ui_state::{
@@ -1753,7 +1803,7 @@ mod tests {
         assert_eq!(phone.shell.composer_text(), "Host A secret draft");
         assert_eq!(phone.shell.with_workspace(|ws| ws.synced.runs.len()), 1);
 
-        // Same-host reconnect (no ResetCrdt): phone retains & merges its state
+        // Same-host reconnect (no ResetWorkspace): phone retains & merges its state
         // with Host A's next snapshot.
         let mut synced_a_reconnect = Synced::default();
         synced_a_reconnect.runs.push(test_run(
@@ -1778,10 +1828,10 @@ mod tests {
             );
         });
 
-        // Switch from Host A to Host B: RemoteMachine emits ResetCrdt before B's snapshot.
+        // Switch from Host A to Host B: RemoteMachine emits ResetWorkspace before B's snapshot.
         let replica_before_reset =
             phone.shell.with_workspace(|ws| ws.replica());
-        phone.apply_remote_out(RemoteOut::ResetCrdt);
+        phone.apply_remote_out(RemoteOut::ResetWorkspace);
         phone.shell.with_workspace(|ws| {
             assert!(ws.synced.runs.is_empty());
             assert!(ws.synced.crdt.is_empty());
@@ -1911,7 +1961,7 @@ mod tests {
         )));
         phone.apply_remote_out(RemoteOut::PersistReplica);
 
-        // Trigger Forget on the live driver and wait until ResetCrdt + Welcome arrive.
+        // Trigger Forget on the live driver and wait until ResetWorkspace + Welcome arrive.
         phone.forget();
         poll_until(&mut phone, |p| {
             p.shell.with_workspace(|ws| {
@@ -2269,11 +2319,11 @@ mod tests {
                     });
                     phone = reopened;
                 }
-                // 5: Switch hosts (A <-> B) via ResetCrdt and verify zero leakage.
+                // 5: Switch hosts (A <-> B) via ResetWorkspace and verify zero leakage.
                 5 => {
                     let prev_tag = hosts[active_host].tag;
                     active_host = 1 - active_host;
-                    phone.apply_remote_out(RemoteOut::ResetCrdt);
+                    phone.apply_remote_out(RemoteOut::ResetWorkspace);
                     phone.shell.with_workspace(|ws| {
                         assert!(ws.synced.runs.is_empty());
                         assert!(ws.synced.crdt.is_empty());
@@ -2292,18 +2342,18 @@ mod tests {
                                 .ui
                                 .iter()
                                 .any(|((p, _), _)| p == &leaked_plugin),
-                            "previous host {prev_tag} CRDT leaked after ResetCrdt"
+                            "previous host {prev_tag} CRDT leaked after ResetWorkspace"
                         );
                         assert!(
                             !ws.synced
                                 .runs
                                 .iter()
                                 .any(|r| r.id.0.starts_with(&format!("{prev_tag}-"))),
-                            "previous host {prev_tag} run leaked after ResetCrdt"
+                            "previous host {prev_tag} run leaked after ResetWorkspace"
                         );
                     });
                 }
-                // 6: Same-host reconnect (Snapshot without ResetCrdt) retains local Class A.
+                // 6: Same-host reconnect (Snapshot without ResetWorkspace) retains local Class A.
                 _ => {
                     let local_key = format!("local-{step_idx}");
                     phone.shell.update_workspace(|ws| {
