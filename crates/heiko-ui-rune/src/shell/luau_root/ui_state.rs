@@ -47,6 +47,7 @@ pub(super) fn capture(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
+    position: run::TranscriptPosition,
 ) -> Captured {
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -127,7 +128,7 @@ pub(super) fn capture(
         );
     }
 
-    run::insert(&mut map, state, viewport, inspector_drawer_open);
+    run::insert(&mut map, state, viewport, inspector_drawer_open, position);
     let answers = agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
@@ -162,7 +163,9 @@ mod tests {
     #[test]
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
-        let captured = capture(&state, (1280.0, 800.0), false).snapshot;
+        let captured =
+            capture(&state, (1280.0, 800.0), false, Default::default())
+                .snapshot;
         assert!(
             captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -204,7 +207,9 @@ mod tests {
             .plugin_data
             .insert("heiko-issues".into(), PluginValue::from_json(json!({})));
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
-        let captured = capture(&state, (1280.0, 800.0), false).snapshot;
+        let captured =
+            capture(&state, (1280.0, 800.0), false, Default::default())
+                .snapshot;
         assert_eq!(
             captured.enabled_plugins,
             Some(vec![

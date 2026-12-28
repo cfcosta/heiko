@@ -3,8 +3,6 @@
 mod chrome;
 pub(in crate::shell::luau_root) mod transcript;
 
-use std::collections::BTreeSet;
-
 use heiko_agent::tool::RunId;
 use heiko_crdt::canonical;
 use heiko_ui_plugin::{
@@ -26,41 +24,58 @@ pub(super) fn insert(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
+    position: TranscriptPosition,
 ) {
     let allows_inspector = !state.phone_preview
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
     chrome::insert(map, state);
-    transcript::insert(map, state, allows_inspector, inspector_drawer_open);
+    transcript::insert(
+        map,
+        state,
+        allows_inspector,
+        inspector_drawer_open,
+        position,
+    );
 }
 
-pub(crate) fn logical_item_id(run_id: &RunId, item: &Item) -> String {
-    let encoded =
-        canonical::encode(item).expect("transcript Item encodes to CBOR");
-    let mut payload = Vec::with_capacity(run_id.0.len() + 1 + encoded.len());
-    payload.extend_from_slice(run_id.0.as_bytes());
-    payload.push(0);
-    payload.extend_from_slice(&encoded);
-    let hash = canonical::blake3_hash(&payload);
-    let hex = canonical::hex_encode(&hash);
-    format!("item:{}", &hex[..16])
+pub(crate) const RICH_TRANSCRIPT_LIMIT: usize = 64;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TranscriptPosition {
+    #[default]
+    Tail,
+    Reading {
+        first: usize,
+    },
 }
 
-pub(crate) fn unique_item_id(
-    base: String,
-    seen: &mut BTreeSet<String>,
+impl TranscriptPosition {
+    pub(super) fn window(self, count: usize) -> std::ops::Range<usize> {
+        // The client requests up to 128 rows with at most 24 preceding
+        // the first visible row. Near the end, fill the same page as Tail.
+        const LIMIT: usize = 128;
+        let last = count.saturating_sub(LIMIT);
+        let start = match self {
+            Self::Tail => last,
+            Self::Reading { first } => first.saturating_sub(24).min(last),
+        };
+        start..(start + LIMIT).min(count)
+    }
+}
+
+// Absolute position separates identical messages even when the preceding
+// copy has scrolled out of the supplied window. Include the content so a
+// replacement at the same index cannot inherit the old controls.
+pub(crate) fn logical_item_id(
+    run_id: &RunId,
+    index: usize,
+    item: &Item,
 ) -> String {
-    if seen.insert(base.clone()) {
-        return base;
-    }
-    let mut suffix = 1usize;
-    loop {
-        let candidate = format!("{base}:dup{suffix}");
-        if seen.insert(candidate.clone()) {
-            return candidate;
-        }
-        suffix += 1;
-    }
+    let hash = canonical::hash_value(&(run_id.0.as_ref(), index as u64, item))
+        .expect("transcript Item encodes to CBOR");
+    let hex = canonical::hex_encode(&hash);
+    format!("item:{index}:{}", &hex[..16])
 }
 
 /// Returns `true` only for safe external URL schemes (`https://`, `http://`,

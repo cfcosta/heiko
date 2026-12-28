@@ -28,7 +28,7 @@ use crate::{
         display_capped as capped,
         plugin_helpers::draw_scoped_plugin_node,
         scoped_plugin,
-        ui_state::run::{logical_item_id, unique_item_id},
+        ui_state::run::{RICH_TRANSCRIPT_LIMIT, logical_item_id},
     },
 };
 
@@ -36,7 +36,6 @@ pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-text/";
 
 const CONTEXT_SLOT: &str = "native/transcript-context";
 const MAX_URL_BYTES: usize = 2048;
-const MAX_ROWS: usize = 64;
 
 fn user_slot(id: &str) -> String {
     format!("native/transcript-user/{id}")
@@ -258,7 +257,7 @@ impl TranscriptText {
                 return None;
             };
             let run = workspace.selected_client_run()?;
-            if run.items.len() > MAX_ROWS {
+            if run.items.len() > RICH_TRANSCRIPT_LIMIT {
                 return None;
             }
             let run = run.clone();
@@ -269,14 +268,12 @@ impl TranscriptText {
         let run_info = run.info();
         let ended = run.ending.is_some();
 
-        let mut seen_ids = BTreeSet::new();
         let mut rich_slots = BTreeMap::new();
         let mut plugin_slots = BTreeMap::new();
         let mut row_digests = Vec::new();
 
         for (idx, item) in run.items.iter().enumerate() {
-            let id =
-                unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+            let id = logical_item_id(&run.id, idx, item);
             match item {
                 Item::User(body) if !body.trim().is_empty() => {
                     let at_msg = AtMessage {

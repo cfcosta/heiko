@@ -170,7 +170,8 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
     serde_json::to_value(
-        super::super::ui_state::capture(state, size, false).snapshot,
+        super::super::ui_state::capture(state, size, false, Default::default())
+            .snapshot,
     )
     .expect("ui_state")
 }
@@ -330,8 +331,12 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     for (width, height) in [(1280., 820.), (390., 840.)] {
         state.window_size = (width, height);
         READS.store(0, Ordering::Relaxed);
-        let input =
-            super::super::Input::capture(&state, (width, height), false);
+        let input = super::super::Input::capture(
+            &state,
+            (width, height),
+            false,
+            Default::default(),
+        );
         assert!(input.inbox_preview_slot.is_some());
         assert_eq!(
             READS.load(Ordering::Relaxed),

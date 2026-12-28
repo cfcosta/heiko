@@ -86,9 +86,7 @@ pub(super) fn apply(
         }
 
         RunAction::TranscriptSelect { item } => {
-            if !item.starts_with("pending:")
-                && let Some(run_id) = active_run_id(state)
-            {
+            if let Some(run_id) = active_run_id(state) {
                 state.transcript_selected = Some((run_id, item));
             }
         }
@@ -100,7 +98,6 @@ pub(super) fn apply(
                 ws.selected_client_run().map(|run| run.items.len())
             });
             if let Some(count) = count {
-                state.transcript_follow_tail = true;
                 state.transcript_jump_to_latest = true;
                 effects.push(ShellEffect::ScrollToInstant {
                     key: format!("client-list-{TRANSCRIPT_LIST_KEY}"),

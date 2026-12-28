@@ -1,8 +1,6 @@
 //! Direct-bridge `window.state` projections for `transcript_page`,
 //! `transcript_text`, `transcript_tools`, and `inspector`.
 
-use std::collections::BTreeSet;
-
 use heiko_ui_client::bridge::state::run::{
     EventLine,
     InspectorDetailsView,
@@ -32,11 +30,12 @@ use serde_json::{Map, Value};
 use super::{
     super::{insert_opt, insert_view},
     DETAILS_SECTION,
+    RICH_TRANSCRIPT_LIMIT,
+    TranscriptPosition,
     display_owner,
     inspector_tab_ids,
     is_permitted_url,
     logical_item_id,
-    unique_item_id,
 };
 use crate::{
     RuneShellState,
@@ -57,7 +56,6 @@ use crate::{
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_PREVIEW_BYTES: usize = 512;
 const MAX_URL_BYTES: usize = 2048;
-const MAX_TEXT_ROWS: usize = 64;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 const MAX_EVENTS: usize = 64;
 const METER_TICKS: usize = 24;
@@ -68,6 +66,7 @@ pub(super) fn insert(
     state: &RuneShellState,
     allows_inspector: bool,
     inspector_drawer_open: bool,
+    position: TranscriptPosition,
 ) {
     let Some((run, checkout)) = state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
@@ -82,12 +81,17 @@ pub(super) fn insert(
     }) else {
         return;
     };
-    insert_view(map, "transcript_page", capture_transcript_page(state, &run));
+    let range = position.window(run.items.len());
+    insert_view(
+        map,
+        "transcript_page",
+        capture_transcript_page(state, &run, position, range.clone()),
+    );
     insert_opt(map, "transcript_text", capture_transcript_text(state, &run));
     insert_view(
         map,
         "transcript_tools",
-        capture_transcript_tools(state, &run),
+        capture_transcript_tools(state, &run, range),
     );
     insert_view(
         map,
@@ -127,33 +131,27 @@ fn stop_notice_parts(
 fn capture_transcript_page(
     state: &RuneShellState,
     run: &RunView,
+    position: TranscriptPosition,
+    range: std::ops::Range<usize>,
 ) -> TranscriptPageState {
     let count = run.items.len();
     let ended = run.ending.is_some();
-    let follow_tail = state.transcript_follow_tail;
+    let follow_tail = position == TranscriptPosition::Tail;
     let selected_item = state
         .transcript_selected
         .as_ref()
         .filter(|(rid, _)| rid == &run.id)
         .map(|(_, item)| item.as_str());
-
-    let start = if count > 128 && follow_tail {
-        count.saturating_sub(128)
-    } else {
-        0
-    };
-    let end = count.min(start.saturating_add(128));
-    let mut seen_ids = BTreeSet::new();
-    let mut rows = Vec::with_capacity(end - start);
-    let mut row_ids = Vec::with_capacity(end - start);
-
-    for item in &run.items[start..end] {
-        let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+    let start = range.start;
+    let mut rows = Vec::with_capacity(range.len());
+    let mut row_ids = Vec::with_capacity(range.len());
+    for idx in range {
+        let item = &run.items[idx];
+        let id = logical_item_id(&run.id, idx, item);
         let row_selected = selected_item == Some(id.as_str());
         row_ids.push(id.clone());
         rows.push(TranscriptPageRow {
             id,
-            revision: String::new(),
             selected: row_selected,
             item: project_page_row_kind(item, ended),
         });
@@ -169,9 +167,6 @@ fn capture_transcript_page(
         selected_item,
         ended,
     ));
-    for row in &mut rows {
-        row.revision.clone_from(&revision);
-    }
 
     TranscriptPageState {
         run: run.id.0.to_string(),
@@ -179,8 +174,6 @@ fn capture_transcript_page(
         count,
         start,
         follow_tail,
-        complete: true,
-        missing_count: 0,
         rows,
     }
 }
@@ -310,13 +303,12 @@ fn capture_transcript_text(
     state: &RuneShellState,
     run: &RunView,
 ) -> Option<TranscriptTextState> {
-    if run.items.len() > MAX_TEXT_ROWS {
+    if run.items.len() > RICH_TRANSCRIPT_LIMIT {
         return None;
     }
     let run_info = run.info();
     let ended = run.ending.is_some();
     let mut rows = Vec::new();
-    let mut seen_ids = BTreeSet::new();
     let mut row_ids = Vec::new();
     let mut push_row =
         |id: String, rev_key: Option<String>, kind: TranscriptTextKind| {
@@ -329,7 +321,7 @@ fn capture_transcript_text(
         };
 
     for (idx, item) in run.items.iter().enumerate() {
-        let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+        let id = logical_item_id(&run.id, idx, item);
         match item {
             Item::User(body) if !body.trim().is_empty() => {
                 let at_msg = AtMessage {
@@ -573,14 +565,12 @@ fn plain_preview(blocks: &[Block]) -> String {
 fn capture_transcript_tools(
     state: &RuneShellState,
     run: &RunView,
+    range: std::ops::Range<usize>,
 ) -> TranscriptToolsState {
-    let selected = select_tool_items(&run.items, state.transcript_follow_tail);
-    let mut rows = Vec::with_capacity(selected.len());
-    let mut seen_ids = BTreeSet::new();
-    let mut row_digests = Vec::with_capacity(selected.len());
-
-    for (item, card) in selected {
-        let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+    let mut rows = Vec::new();
+    let mut row_digests = Vec::new();
+    for (idx, card) in select_tool_items(&run.items, range) {
+        let id = logical_item_id(&run.id, idx, &run.items[idx]);
         rows.push(project_tool_row(state, run, card, &id));
         row_digests.push((id, card.call_id.as_str()));
     }

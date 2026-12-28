@@ -158,7 +158,6 @@ pub enum TranscriptPageItem {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TranscriptPageRow {
     pub id: String,
-    pub revision: String,
     pub selected: bool,
     pub item: TranscriptPageItem,
 }
@@ -170,8 +169,6 @@ pub struct TranscriptPageState {
     pub count: usize,
     pub start: usize,
     pub follow_tail: bool,
-    pub complete: bool,
-    pub missing_count: usize,
     pub rows: Vec<TranscriptPageRow>,
 }
 

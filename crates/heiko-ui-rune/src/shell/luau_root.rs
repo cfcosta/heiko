@@ -21,6 +21,7 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, Key, Tx, col, row, text};
+use ui_state::run::{TRANSCRIPT_LIST_KEY, TranscriptPosition};
 
 use super::{
     ContentFrame,
@@ -220,7 +221,12 @@ pub(super) fn prepare(
     installation: u64,
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
-    let input = Input::capture(state, state.window_size, false);
+    let input = Input::capture(
+        state,
+        state.window_size,
+        false,
+        TranscriptPosition::Tail,
+    );
     live.refresh(state, input)?;
     Ok(live.into_prepared())
 }
@@ -337,6 +343,7 @@ struct Input {
     search: Option<search::Snapshot>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
+    transcript_position: TranscriptPosition,
     settings_slot: Option<native_slots::settings::Page>,
     setup_provider_slot: Option<native_slots::setup::SetupProviderSlot>,
     models: ui_state::models::Panels,
@@ -431,6 +438,7 @@ impl Input {
         state: &RuneShellState,
         viewport: (f32, f32),
         inspector_drawer_open: bool,
+        transcript_position: TranscriptPosition,
     ) -> Self {
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -476,7 +484,12 @@ impl Input {
             inbox,
             editor: issue_editor,
             answers,
-        } = ui_state::capture(state, viewport, inspector_drawer_open);
+        } = ui_state::capture(
+            state,
+            viewport,
+            inspector_drawer_open,
+            transcript_position,
+        );
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
             .unwrap_or_default();
@@ -516,6 +529,7 @@ impl Input {
             plugin_details_settings,
             search,
             selected_run_id,
+            transcript_position,
             settings_slot,
             setup_provider_slot,
             models,
@@ -651,7 +665,6 @@ pub(crate) struct Live {
     input: Option<Input>,
     mounts: SliceMounts,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
-    transcript_scroll: Arc<Mutex<native_slots::widgets::TranscriptScrollState>>,
     history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
     failure: Option<String>,
@@ -698,7 +711,6 @@ impl Live {
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
                 .collect(),
-            transcript_scroll: Default::default(),
             history_selected: None,
             rendered: None,
             failure: None,
@@ -729,36 +741,25 @@ impl Live {
             if super::shortcuts::has_overlay(state) {
                 current.suspend_overlays();
             }
-            let current_run = state.with_workspace(|ws| {
-                ws.route().run().map(|id| id.0.to_string())
+            let switched_run = state.with_workspace(|ws| {
+                ws.route().run()
+                    != current
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.selected_run_id.as_ref())
             });
-            let switched_run = {
-                let mut scroll = current
-                    .transcript_scroll
-                    .lock()
-                    .expect("transcript scroll");
-                let switched = scroll.run != current_run;
-                if switched {
-                    *scroll = native_slots::widgets::TranscriptScrollState {
-                        run: current_run.clone(),
-                        offset: 0.0,
-                        follow_tail: true,
-                        pending_jump_tail: false,
-                    };
-                }
-                switched
-            };
             if switched_run {
-                current.viewports.remove(&NodeKey(
-                    native_slots::widgets::TRANSCRIPT_LIST_KEY.to_owned(),
-                ));
+                current
+                    .viewports
+                    .remove(&NodeKey(TRANSCRIPT_LIST_KEY.to_owned()));
                 current.scoped_mounts.retain(|k, _| {
                     !matches!(k, ScopedMountKey::InspectorPanel(_))
                 });
             }
             let drawer =
                 current.overlays.contains(native_slots::inspector::DRAWER);
-            let input = Input::capture(state, frame.viewport, drawer);
+            let position = current.transcript_position();
+            let input = Input::capture(state, frame.viewport, drawer, position);
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live)
         })
@@ -1107,53 +1108,47 @@ impl Live {
         Ok(())
     }
 
+    // Compare the viewport to the count that produced it. Appends must keep
+    // an existing reader in place, and a reader at the end following replies.
+    fn transcript_position(&self) -> TranscriptPosition {
+        let key = NodeKey(TRANSCRIPT_LIST_KEY.to_owned());
+        match (
+            self.viewports.get(&key),
+            ui_state_usize(self.input.as_ref(), "transcript_page", "count"),
+        ) {
+            (Some(view), Some(count)) if view.end_exclusive < count => {
+                TranscriptPosition::Reading { first: view.start }
+            }
+            _ => TranscriptPosition::Tail,
+        }
+    }
     fn wrap_virtual_scroll(
         &self,
         key: &NodeKey,
         list: &VirtualList,
         view: El,
     ) -> El {
-        if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY {
-            let scroll = Arc::clone(&self.transcript_scroll);
-            let (follow_tail, offset, pending_jump) = {
-                let mut guard = scroll.lock().expect("transcript scroll");
-                let jump = guard.pending_jump_tail;
-                guard.pending_jump_tail = false;
-                (guard.follow_tail, guard.offset, jump)
-            };
-            let height = f32::from(list.row_height);
-            let anchor_index = ui_state_usize(
-                self.input.as_ref(),
-                "transcript_page",
-                "anchor_index",
-            );
-            let restore = if follow_tail {
-                None
-            } else if let Some(first) = anchor_index {
-                Some(first as f32 * height + offset.rem_euclid(height))
-            } else if offset > 0.0 {
-                Some(offset)
-            } else {
-                self.viewports.get(key).map(|vp| vp.start as f32 * height)
-            };
+        if key.0 == TRANSCRIPT_LIST_KEY {
+            let position = self
+                .input
+                .as_ref()
+                .map(|input| input.transcript_position)
+                .unwrap_or_default();
+            let follow_tail = position == TranscriptPosition::Tail;
+            let y = match position {
+                TranscriptPosition::Tail => list.count,
+                TranscriptPosition::Reading { first } => first,
+            } as f32
+                * f32::from(list.row_height);
             let scroller = format!("client-list-{}", key.0);
-            let tail_y = list.count as f32 * height;
             return view
                 .scroll(rune::ScrollSpec {
                     stick_bottom: follow_tail,
                 })
                 .on_mount(move |_: &mut RuneShellState, tx| {
-                    if follow_tail && (pending_jump || tail_y > 0.0) {
-                        tx.scroll_to_instant(scroller.clone(), 0.0, tail_y);
-                    } else if let Some(y) = restore
-                        && y > 0.0
-                    {
-                        tx.scroll_to_instant(scroller.clone(), 0.0, y);
+                    if y > 0. {
+                        tx.scroll_to_instant(scroller.clone(), 0., y);
                     }
-                })
-                .on_scroll_offset(move |position| {
-                    scroll.lock().expect("transcript scroll").offset =
-                        position.offset[1];
                 });
         }
         let Some(scroll) = self.navigation_scroll.get(key.0.as_str()).cloned()
@@ -1426,20 +1421,6 @@ impl Live {
                     {
                         viewport.anchor.clone_from(&previous.anchor);
                         viewport.revision.clone_from(&previous.revision);
-                    }
-                    if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY
-                        && let Some(count) = ui_state_usize(
-                            live.input.as_ref(),
-                            "transcript_page",
-                            "count",
-                        )
-                        && count > 0
-                    {
-                        let mut scroll = live
-                            .transcript_scroll
-                            .lock()
-                            .expect("transcript scroll");
-                        scroll.follow_tail = range.end >= count;
                     }
                     if live.viewports.get(key) == Some(&viewport) {
                         return false;
@@ -2008,14 +1989,9 @@ impl Live {
                         crate::effect::apply_rune_effects(effects, tx);
                     }
                     sync_account_trackers(state);
-                    if state.transcript_jump_to_latest {
-                        let mut scroll = self
-                            .transcript_scroll
-                            .lock()
-                            .expect("transcript scroll");
-                        scroll.follow_tail = true;
-                        scroll.pending_jump_tail = true;
-                        state.transcript_jump_to_latest = false;
+                    if std::mem::take(&mut state.transcript_jump_to_latest) {
+                        self.viewports
+                            .remove(&NodeKey(TRANSCRIPT_LIST_KEY.to_owned()));
                         self.viewport_changed = true;
                     }
                 }
@@ -2679,8 +2655,16 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(&state, Input::capture(&state, (390.0, 844.0), false))
-            .unwrap();
+        old.refresh(
+            &state,
+            Input::capture(
+                &state,
+                (390., 844.),
+                false,
+                TranscriptPosition::Tail,
+            ),
+        )
+        .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
         let key = rendered.frame.bindings.values().next().unwrap();

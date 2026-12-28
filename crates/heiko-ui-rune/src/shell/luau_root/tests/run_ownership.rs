@@ -37,6 +37,127 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
 }
 
 #[test]
+fn a_long_transcript_reads_the_window_i_scroll_to() {
+    const LIST: &str = "client-list-run-transcript";
+    for width in [1280., 390.] {
+        let mut state = seeded_run_state(width, 800., width < 720.);
+        let id = RunId("run-a".into());
+        state.update_workspace(|ws| {
+            let run = ws.synced.runs.iter_mut().find(|r| r.id == id).unwrap();
+            run.items = (0..400)
+                .map(|i| {
+                    heiko_ui_state::view::Item::Text(format!(
+                        "Transcript row {i}"
+                    ))
+                })
+                .collect();
+            ((), vec![])
+        });
+        state.navigate_workspace(Route::Run(id));
+        let mut roots = Roots::default();
+        let root = register_default_root(&mut roots);
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (width, 800.),
+            &roots,
+            &Choice::Installed(root),
+        )
+        .unwrap();
+        runner.settle();
+        let visible = |runner: &RuneScreenRunner, i| {
+            runner.elements().iter().any(|e| {
+                let title = format!("Transcript row {i}");
+                !e.exiting
+                    && e.visible[3] > 0.
+                    && (e.label.as_ref() == Some(&title)
+                        || e.text.as_ref() == Some(&title))
+            })
+        };
+        assert!(visible(&runner, 399), "initial tail at {width}");
+        for first in [143, 0, 222] {
+            runner.scroll_to_y(LIST, first as f32 * 56.);
+            assert!(
+                visible(&runner, first + 1),
+                "missing message {} at {width}",
+                first + 1
+            );
+            assert!(!has_text(&runner, "Loading message…"));
+            assert!(button_by_label(&runner, "Jump to latest").is_some());
+        }
+
+        let append = |runner: &mut RuneScreenRunner| {
+            runner.state_mut().update_workspace(|ws| {
+                let run = ws
+                    .synced
+                    .runs
+                    .iter_mut()
+                    .find(|r| &*r.id.0 == "run-a")
+                    .unwrap();
+                run.items.push(heiko_ui_state::view::Item::Text(format!(
+                    "Transcript row {}",
+                    run.items.len()
+                )));
+                ((), vec![])
+            });
+            runner.invalidate();
+            runner.settle();
+        };
+        append(&mut runner);
+        assert!(
+            visible(&runner, 223),
+            "new reply displaced reader at {width}"
+        );
+        let jump = button_by_label(&runner, "Jump to latest")
+            .unwrap()
+            .key
+            .unwrap();
+        runner.click(&jump).unwrap();
+        runner.settle();
+        assert!(visible(&runner, 400), "jump to last at {width}");
+        append(&mut runner);
+        assert!(
+            visible(&runner, 401),
+            "new reply hidden at the end at {width}"
+        );
+        assert!(button_by_label(&runner, "Jump to latest").is_none());
+    }
+}
+
+#[test]
+fn identical_messages_keep_distinct_ids_across_overlapping_windows() {
+    use super::super::ui_state::run::TranscriptPosition::Reading;
+    let mut state = seeded_run_state(1280., 800., false);
+    let run = RunId("run-a".into());
+    state.update_workspace(|ws| {
+        let active = ws.synced.runs.iter_mut().find(|r| r.id == run).unwrap();
+        active.items = vec![heiko_ui_state::view::Item::Text("Ok".into()); 400];
+        ((), vec![])
+    });
+    state.navigate_workspace(Route::Run(run.clone()));
+    let row = |state: &RuneShellState, first, index: usize| {
+        let snapshot = super::super::ui_state::capture(
+            state,
+            (1280., 800.),
+            false,
+            Reading { first },
+        )
+        .snapshot;
+        let page = snapshot.get("transcript_page").unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        assert!(rows.len() <= 128);
+        let start = page["start"].as_u64().unwrap() as usize;
+        rows[index - start].clone()
+    };
+    let selected = row(&state, 90, 120)["id"].as_str().unwrap().to_owned();
+    state.transcript_selected = Some((run, selected.clone()));
+    let same = row(&state, 115, 120);
+    assert_eq!(same["id"], selected);
+    assert_eq!(same["selected"], true);
+    assert_ne!(row(&state, 115, 119)["id"], selected);
+    assert_eq!(row(&state, 115, 121)["selected"], false);
+}
+
+#[test]
 fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);

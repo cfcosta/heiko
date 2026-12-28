@@ -16,7 +16,6 @@ pub(crate) const SIDEBAR_BRAND_SLOT: &str = "native/sidebar-brand";
 pub(crate) const SIDEBAR_LIST_KEY: &str = "desktop-sidebar";
 pub(crate) const SIDEBAR_DRAWER_KEY: &str = "phone-sidebar";
 pub(crate) const HISTORY_LIST_KEY: &str = "history";
-pub(crate) const TRANSCRIPT_LIST_KEY: &str = "run-transcript";
 pub(crate) const TRANSCRIPT_FOOTER_SLOT: &str = "native/run-footer";
 pub(crate) const NEW_RUN_COMPOSER_SLOT: &str = "native/new-run-composer";
 pub(crate) const RUN_BANNERS_SLOT: &str = "native/run-banners";
@@ -26,14 +25,6 @@ pub(crate) const SETUP_REPOS_FILTER_SLOT: &str =
     "native/setup-repository-filter";
 pub(crate) const COMPOSER_CONTEXT_FETCH_PREFIX: &str =
     "heiko-composer-context-child/";
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct TranscriptScrollState {
-    pub(crate) run: Option<String>,
-    pub(crate) offset: f32,
-    pub(crate) follow_tail: bool,
-    pub(crate) pending_jump_tail: bool,
-}
 
 pub(crate) fn draw_issue_triage_reason_input(
     state: &RuneShellState,

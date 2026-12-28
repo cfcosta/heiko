@@ -49,7 +49,6 @@ use crate::{
 pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-tools/";
 
 const MAX_SUMMARY_BYTES: usize = 2048;
-const MAX_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -81,29 +80,15 @@ impl ResolvedToolStep {
 
 pub(in crate::shell::luau_root) fn select_tool_items(
     items: &[Item],
-    follow_tail: bool,
-) -> Vec<(&Item, &ToolCard)> {
-    let mut selected = Vec::new();
-    let mut seen_calls = BTreeSet::new();
-    let iter: Box<dyn Iterator<Item = &Item>> = if follow_tail {
-        Box::new(items.iter().rev())
-    } else {
-        Box::new(items.iter())
-    };
-    for item in iter {
-        if selected.len() >= MAX_ROWS {
-            break;
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = (usize, &ToolCard)> {
+    let mut calls = BTreeSet::new();
+    range.filter_map(move |idx| match &items[idx] {
+        Item::Tool(card) if calls.insert(card.call_id.as_str()) => {
+            Some((idx, card.as_ref()))
         }
-        if let Item::Tool(card) = item
-            && seen_calls.insert(card.call_id.as_str())
-        {
-            selected.push((item, card.as_ref()));
-        }
-    }
-    if follow_tail {
-        selected.reverse();
-    }
-    selected
+        _ => None,
+    })
 }
 
 pub(in crate::shell::luau_root) fn resolve_tool_step(
@@ -303,16 +288,20 @@ impl TranscriptTools {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
-            let run = workspace.selected_client_run()?.clone();
+            let run = workspace.selected_client_run()?;
+            if run.items.len()
+                > super::super::ui_state::run::RICH_TRANSCRIPT_LIMIT
+            {
+                return None;
+            }
+            let run = run.clone();
             let project = workspace.project;
             Some((workspace.route().clone(), project, run))
         })?;
         let scope = scoped_plugin::Scope::new(state, route, project);
 
         let mut slots = BTreeMap::new();
-        for (_, card) in
-            select_tool_items(&run.items, state.transcript_follow_tail)
-        {
+        for (_, card) in select_tool_items(&run.items, 0..run.items.len()) {
             populate_tool_slots(state, &run, card, &mut slots);
         }
 

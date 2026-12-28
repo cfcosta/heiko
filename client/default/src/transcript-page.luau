@@ -27,9 +27,7 @@ local function render_row(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local item = row.item
-	if item.kind == "pending" then
-		return kit.caption("Loading message…")
-	elseif item.kind == "events" then
+	if item.kind == "events" then
 		return agent_panel.render_event_card(item)
 	elseif detail ~= nil then
 		if item.kind == "tool" then
@@ -80,14 +78,13 @@ local function render_row(
 end
 
 local function render_run_header(page: any, chrome: any, compact: boolean): heiko.Piece?
-	local slug = if chrome ~= nil and type(chrome.slug) == "string" and #chrome.slug > 0
+	local slug = if chrome ~= nil
+			and type(chrome.slug) == "string"
+			and #chrome.slug > 0
 		then chrome.slug
-		elseif page ~= nil and type(page.run) == "string" and #page.run > 0
-		then page.run
+		elseif page ~= nil and type(page.run) == "string" and #page.run > 0 then page.run
 		else nil
-	local title = if chrome ~= nil and type(chrome.title) == "string" and #chrome.title > 0
-		then chrome.title
-		else nil
+	local title = if chrome ~= nil and type(chrome.title) == "string" and #chrome.title > 0 then chrome.title else nil
 	local parts: { heiko.Piece } = {}
 	if slug ~= nil and slug ~= title then
 		table.insert(parts, ui.badge(slug, false))
@@ -101,12 +98,7 @@ local function render_run_header(page: any, chrome: any, compact: boolean): heik
 	return ui.style(ui.stack(parts), { spacing = "small", align = "start" })
 end
 
-local function render(
-	page: any,
-	window: any,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
+local function render(page: any, window: any, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = window.state
 	local compact = window.viewport.width < 720
 	local chrome = state.run_chrome
@@ -125,15 +117,10 @@ local function render(
 		end
 		table.insert(empty_items, kit.caption("No messages yet."))
 		content = ui.style(ui.stack(empty_items), { spacing = "large", max_width = 760 })
-	elseif page.count <= 64 and (text_state ~= nil or tools_state ~= nil) then
+	elseif text_state ~= nil then
 		local row_items: { heiko.Piece } = {}
-		for index = 0, page.count - 1 do
-			local entry = page.rows[index - page.start + 1]
-			if entry ~= nil then
-				table.insert(row_items, render_row(entry, details[entry.id], window, nav, children))
-			else
-				table.insert(row_items, kit.caption("Loading message…"))
-			end
+		for _, entry in page.rows do
+			table.insert(row_items, render_row(entry, details[entry.id], window, nav, children))
 		end
 		if run_header ~= nil then
 			content = ui.style(
@@ -154,28 +141,27 @@ local function render(
 			revision = page.revision,
 			row_height = ROW_HEIGHT,
 			locate = function(_)
-				return page.anchor_index
+				return nil
 			end,
 			read_rows = function(start, length)
 				local rows: { heiko.VirtualRow } = {}
 				for index = start, start + length - 1 do
 					local entry = page.rows[index - page.start + 1]
-					if entry ~= nil then
-						table.insert(rows, { id = entry.id, content = render_row(entry, details[entry.id], window, nav, no_mounts) })
-					else
-						table.insert(rows, {
-							id = "pending:" .. page.run .. ":" .. tostring(index),
-							content = kit.caption("Loading message…"),
-						})
-					end
+					table.insert(
+						rows,
+						{ id = entry.id, content = render_row(entry, details[entry.id], window, nav, no_mounts) }
+					)
 				end
 				return { revision = page.revision, rows = rows }
 			end,
 		}
 		local viewport = window.virtual_lists[LIST_KEY]
-		if viewport == nil and page.follow_tail and page.count > 0 then
+		if page.follow_tail then
 			viewport = {
-				start = math.max(0, page.count - 24),
+				start = math.max(
+					0,
+					page.count - (if viewport then math.max(24, viewport.end_exclusive - viewport.start) else 24)
+				),
 				end_exclusive = page.count,
 				revision = page.revision,
 			}
@@ -183,31 +169,17 @@ local function render(
 		content = ui.virtual_list(source, viewport)
 	end
 
-	local status_items: { heiko.Piece } = {}
-	if not page.complete then
-		table.insert(
-			status_items,
-			ui.style(
-				ui.text(string.format("Incomplete history (%d missing)", page.missing_count)),
-				{ text = "caption", tone = "warn" }
-			)
-		)
-	end
-	if not page.follow_tail and page.count > 0 then
-		table.insert(
-			status_items,
-			ui.button("Jump to latest", { kind = "transcript_jump_to_latest" }, "transcript-jump-latest")
-		)
-	end
 	local context = transcript_text.render_context(text_state, children)
 	if context ~= nil then
 		content = ui.with_header(context, content)
 	end
-	if #status_items > 0 then
-		content = ui.with_header(kit.row(status_items, "small"), content)
-	end
-
 	local footer_parts: { heiko.Piece } = {}
+	if not page.follow_tail then
+		table.insert(
+			footer_parts,
+			ui.button("Jump to latest", { kind = "transcript_jump_to_latest" }, "transcript-jump-latest")
+		)
+	end
 	if state.direnv_contributions ~= nil then
 		local direnv_composer = direnv_contributions.render_composer(state.direnv_contributions, nav, children)
 		if direnv_composer ~= nil then

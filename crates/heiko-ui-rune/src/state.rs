@@ -141,7 +141,6 @@ pub struct RuneShellState {
     /// Selected transcript item `(run_id, item_id)` for direct-bridge state.
     pub(crate) transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
     /// Whether the transcript list is following the tail.
-    pub(crate) transcript_follow_tail: bool,
     /// Pending jump-to-latest request from direct Luau dispatch.
     pub(crate) transcript_jump_to_latest: bool,
     /// Selected inspector panel tab `(run_id, section_id)` for direct-bridge state.
@@ -274,7 +273,6 @@ impl RuneShellState {
             selected_speed: Speed::Standard,
             inspector_events_open: false,
             transcript_selected: None,
-            transcript_follow_tail: true,
             transcript_jump_to_latest: false,
             inspector_selected: None,
             expanded_cards: HashSet::new(),
