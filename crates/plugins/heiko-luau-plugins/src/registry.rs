@@ -161,8 +161,58 @@ impl Drop for BackgroundTasks {
 }
 
 #[derive(Default)]
+struct Trunk {
+    commit: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Change {
+    Same,
+    Redraw,
+    Reload(String),
+}
+
+impl Trunk {
+    fn observe(&mut self, tip: Result<String, String>) -> Change {
+        let error = match tip {
+            Ok(commit) if self.commit.as_ref() != Some(&commit) => {
+                return Change::Reload(commit);
+            }
+            Ok(_) => None,
+            Err(error) => Some(error),
+        };
+        if self.error == error {
+            return Change::Same;
+        }
+        self.error = error;
+        Change::Redraw
+    }
+}
+
+#[test]
+fn a_trunk_read_retries_unpublished_revisions_and_redraws_only_changed_errors()
+{
+    let mut trunk = Trunk {
+        commit: Some("abc".into()),
+        error: None,
+    };
+    assert_eq!(trunk.observe(Ok("abc".into())), Change::Same);
+    assert_eq!(trunk.observe(Err("locked".into())), Change::Redraw);
+    assert_eq!(trunk.observe(Err("locked".into())), Change::Same);
+    assert_eq!(trunk.observe(Ok("abc".into())), Change::Redraw);
+    assert_eq!(trunk.error, None);
+    for _ in 0..2 {
+        assert_eq!(
+            trunk.observe(Ok("def".into())),
+            Change::Reload("def".into())
+        );
+    }
+}
+
+#[derive(Default)]
 struct State {
-    overview: Overview,
+    trunk: Trunk,
     packages: Packages,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
@@ -680,7 +730,7 @@ impl Registry {
 
     fn current_versions(&self) -> Vec<PublishedPackage> {
         let state = self.0.state.read().expect("not poisoned");
-        if state.overview.commit.is_some() {
+        if state.trunk.commit.is_some() {
             state.packages.versions.clone()
         } else {
             self.0
@@ -695,8 +745,8 @@ impl Registry {
     fn publish(&self, packages: Packages, revision: Option<&str>) {
         let mut state = self.0.state.write().expect("not poisoned");
         if let Some(revision) = revision {
-            state.overview.commit = Some(revision.to_owned());
-            state.overview.error = None;
+            state.trunk.commit = Some(revision.to_owned());
+            state.trunk.error = None;
         }
         state.packages = packages;
         state.app = None;
@@ -1282,14 +1332,15 @@ impl Registry {
     /// The repository as last read, for the Plugins screen.
     pub async fn overview(&self) -> Overview {
         let state = self.0.state.read().expect("not poisoned");
-        let mut overview = state.overview.clone();
-        overview.plugins = state.packages.entries();
-        if let Preferences::Unavailable { error, .. } =
-            &state.packages.preferences
-        {
-            overview.error = Some(error.clone());
+        Overview {
+            commit: state.trunk.commit.clone(),
+            error: match &state.packages.preferences {
+                Preferences::Unavailable { error, .. } => Some(error.clone()),
+                _ => state.trunk.error.clone(),
+            },
+            plugins: state.packages.entries(),
+            ..Overview::default()
         }
-        overview
     }
 
     /// Reads trunk every [`POLL`], and reloads when it moved. Runs for
@@ -1316,21 +1367,24 @@ impl Registry {
                         vcs.open(&registry.0.root, Open::Existing).await.ok();
                 }
                 if let Some(open) = &repo {
-                    let read =
+                    // Serialize the read with publishing and reverting an override.
+                    // A queued poll cannot roll the registry back to its previous tip.
+                    let _reloading = registry.0.reloading.lock().await;
+                    let tip =
                         open.trunk().await.map_err(|error| error.to_string());
-                    let (moved, shown) = {
-                        let mut state =
-                            registry.0.state.write().expect("not poisoned");
-                        let overview = &mut state.overview;
-                        let before = overview.error.clone();
-                        let moved = overview
-                            .trunk_read(read.as_deref().map_err(Clone::clone));
-                        (moved, overview.error != before)
-                    };
-                    if moved && let Ok(trunk) = &read {
-                        registry.reload(open.as_ref(), trunk).await;
-                    } else if shown {
-                        (registry.0.refresh)();
+                    let change = registry
+                        .0
+                        .state
+                        .write()
+                        .expect("not poisoned")
+                        .trunk
+                        .observe(tip);
+                    match change {
+                        Change::Reload(trunk) => {
+                            registry.reload_inner(open.as_ref(), &trunk).await
+                        }
+                        Change::Redraw => (registry.0.refresh)(),
+                        Change::Same => {}
                     }
                 }
             }
@@ -1351,7 +1405,7 @@ impl Registry {
         let files = match read {
             Ok(files) => files,
             Err(error) => {
-                self.0.state.write().expect("not poisoned").overview.error =
+                self.0.state.write().expect("not poisoned").trunk.error =
                     Some(error.to_string());
                 (self.0.refresh)();
                 return;

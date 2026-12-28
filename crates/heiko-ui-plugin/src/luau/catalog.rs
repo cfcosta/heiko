@@ -828,26 +828,6 @@ pub struct Overview {
     pub title_policy: Option<crate::title::TitlePolicy>,
 }
 
-impl Overview {
-    /// Takes one read of trunk's commit: whether trunk moved, so its
-    /// plugins are to be loaded again. A read that worked clears what the
-    /// last one that failed said; one that failed says why until one
-    /// works.
-    pub fn trunk_read(&mut self, read: Result<&str, String>) -> bool {
-        match read {
-            Ok(trunk) if self.commit.as_deref() == Some(trunk) => {
-                self.error = None;
-                false
-            }
-            Ok(_) => true,
-            Err(error) => {
-                self.error = Some(error);
-                false
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

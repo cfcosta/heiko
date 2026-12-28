@@ -437,26 +437,6 @@ pub fn interned(text: &str) -> &'static str {
 }
 
 #[cfg(test)]
-mod overview {
-    use super::Overview;
-
-    /// Trunk could not be read once, then could, at the commit loaded
-    /// before: the error goes, though nothing is loaded again.
-    #[test]
-    fn a_trunk_read_that_works_clears_the_last_error() {
-        let mut overview = Overview {
-            commit: Some("abc".into()),
-            ..Overview::default()
-        };
-        assert!(!overview.trunk_read(Err("the repository is locked".into())));
-        assert!(overview.error.is_some());
-        assert!(!overview.trunk_read(Ok("abc")));
-        assert_eq!(overview.error, None);
-        assert!(overview.trunk_read(Ok("def")), "trunk moved");
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
