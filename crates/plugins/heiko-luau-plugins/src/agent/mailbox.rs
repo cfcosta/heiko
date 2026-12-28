@@ -24,9 +24,9 @@ use super::{
 };
 use crate::{
     Record,
-    actor::{Actor, Ended},
+    actor::{Actor, HookError, HookResult},
     mailbox::{Keep, Mailbox},
-    runtime::{Context, Hook, NoReach, Outcome, Reach},
+    runtime::{Context, Hook, NoReach, Reach},
 };
 
 impl Inner {
@@ -192,7 +192,7 @@ impl Inner {
         let (ready, failures) = self
             .ready_hook(active, &hook, input, shared, ctx, reach, None)
             .await?;
-        let outcome = ready.run(active, &hook).await;
+        let outcome = ready.await;
         self.apply(active, &hook, outcome, &failures, ctx).await
     }
 
@@ -209,7 +209,10 @@ impl Inner {
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
         call: Option<&str>,
-    ) -> Option<(ReadyHook, Failures)> {
+    ) -> Option<(
+        futures_util::future::BoxFuture<'static, HookResult>,
+        Failures,
+    )> {
         if !hook.declared_in(&active.loaded.declaration) {
             return None;
         }
@@ -226,15 +229,7 @@ impl Inner {
         };
         let context = self.context(&ctx.run, turn, active, call).await;
         let started = std::time::Instant::now();
-        let mailbox = match self.mailbox(active, shared, ctx).await {
-            Ok(mailbox) => mailbox,
-            Err(error) => {
-                return Some((
-                    ReadyHook::Failed(failed_outcome(error, started)),
-                    failures,
-                ));
-            }
-        };
+        let mailbox = self.mailbox(active, shared, ctx).await;
         let models = self
             .bindings
             .dispatch
@@ -244,55 +239,42 @@ impl Inner {
             });
         let env = context.env(models);
         let limit = hook.limit_for(&active.loaded.declaration);
-        if hook.draws() {
-            let input = (!matches!(hook, Hook::View)).then_some(input);
-            return Some((
-                ReadyHook::Draw {
-                    mailbox,
-                    input,
-                    env,
-                    limit,
-                    started,
-                },
-                failures,
-            ));
-        }
-        // `run_end` runs however the run ended, stopped by the person
-        // too: what it lets go of goes, the run's cancel or not; an
-        // action called in the run carries out what the person did.
+        let path = hook.path();
+        let label =
+            format!("{name} {}", path.first().map_or("hook", String::as_str));
+        let draws = hook.draws();
+        let view = matches!(hook, Hook::View);
+        let place = matches!(hook, Hook::Start)
+            .then_some(heiko_ui_plugin::PLACE_MESSAGE);
         let cancel = match hook {
             Hook::RunEnd | Hook::Action(_) => {
                 tokio_util::sync::CancellationToken::new()
             }
             _ => ctx.cancel.child_token(),
         };
-        let executor = Box::new(crate::runtime::Executor::new(
-            &active.loaded,
-            &context,
-            reach,
-        ));
-        // What `start` leaves shows after the message the run started on,
-        // in history as live.
-        let place = matches!(hook, Hook::Start)
-            .then_some(heiko_ui_plugin::PLACE_MESSAGE);
-        Some((
-            ReadyHook::Call {
-                mailbox,
-                input,
-                env,
-                executor,
-                limit,
-                cancel,
-                place,
-                started,
-            },
-            failures,
-        ))
+        let loaded = active.loaded.clone();
+        let call = async move {
+            let mailbox = mailbox.map_err(HookError::Host)?;
+            if draws {
+                mailbox
+                    .draw(&path, (!view).then_some(&input), &env, limit)
+                    .await
+                    .map_err(HookError::Host)
+            } else {
+                let executor =
+                    crate::runtime::Executor::new(&loaded, &context, reach);
+                mailbox
+                    .call(path, input, env, &executor, limit, &cancel, place)
+                    .await
+            }
+        };
+        use futures_util::FutureExt as _;
+        let measured = call.inspect(move |_| {
+            heiko_perf::record("hook", &label, started.elapsed())
+        });
+        Some((measured.boxed(), failures))
     }
 
-    /// `active`'s mailbox in the run, made from the model the run
-    /// inherits the first time, and again on a new version of the plugin
-    /// once no hook of it is under way.
     async fn mailbox(
         &self,
         active: &Active,
@@ -582,7 +564,7 @@ impl Inner {
                 let cancel = ctx.cancel.child_token();
                 let plugin_name = name.clone();
                 tokio::spawn(async move {
-                    if let crate::actor::Ended::Error { error } = mailbox
+                    if let Err(error) = mailbox
                         .resume(&id, &executor, RESUME_LIMIT, &cancel)
                         .await
                     {
@@ -602,20 +584,27 @@ impl Inner {
         &self,
         active: &Active,
         hook: &Hook,
-        outcome: Outcome,
+        outcome: HookResult,
         failures: &Failures,
         ctx: &PluginCtx,
     ) -> Option<Value> {
-        let plugin = active.loaded.declaration.name.clone();
-        if let Some(error) = outcome.error {
-            failed(failures, ctx, plugin, hook_name(hook), error).await;
-            return None;
+        match outcome {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let plugin = active.loaded.declaration.name.clone();
+                failed(
+                    failures,
+                    ctx,
+                    plugin,
+                    hook_name(hook),
+                    error.to_string(),
+                )
+                .await;
+                None
+            }
         }
-        Some(outcome.value)
     }
 
-    /// Draws initial views for all `actives` concurrently while preserving
-    /// deterministic plugin order for failure handling and emitted records.
     pub(super) async fn draw_initial_views(
         &self,
         actives: &[Active],
@@ -647,7 +636,7 @@ impl Inner {
         let outcomes =
             futures_util::future::join_all(prepared.into_iter().map(
                 |(active, ready, failures)| async move {
-                    let outcome = ready.run(active, &Hook::View).await;
+                    let outcome = ready.await;
                     (active, outcome, failures)
                 },
             ))
@@ -694,7 +683,7 @@ impl Inner {
             .await?;
         let last_views =
             shared.lock().expect("not poisoned").last_views.clone();
-        let outcome = ready.run(active, &Hook::View).await;
+        let outcome = ready.await;
         let name = active.loaded.declaration.name.clone();
         let view = self
             .apply(active, &Hook::View, outcome, &failures, ctx)
@@ -723,112 +712,6 @@ impl Inner {
     }
 }
 
-/// A hook that failed with `error`: raised by the plugin unless it ran
-/// out of time or was cancelled.
-fn failed_outcome(error: String, started: std::time::Instant) -> Outcome {
-    let raised = !(error.contains("it ran past its")
-        || error.contains("it was cancelled"));
-    Outcome {
-        value: Value::Null,
-        state: Value::Null,
-        logs: Vec::new(),
-        error: Some(error),
-        raised,
-        wall: started.elapsed(),
-    }
-}
-
-/// A hook ready to run on its plugin's mailbox, needing nothing of the
-/// run's state: what runs it may let the state go meanwhile, as the
-/// mailbox still takes the plugin's steps one at a time.
-pub(super) enum ReadyHook {
-    /// It failed before it could start.
-    Failed(Outcome),
-    /// A drawing, which reads a frozen copy of the model, waiting on
-    /// nothing.
-    Draw {
-        mailbox: Arc<Mailbox>,
-        input: Option<Value>,
-        env: Value,
-        limit: std::time::Duration,
-        started: std::time::Instant,
-    },
-    Call {
-        mailbox: Arc<Mailbox>,
-        input: Value,
-        env: Value,
-        executor: Box<crate::runtime::Executor>,
-        limit: std::time::Duration,
-        cancel: tokio_util::sync::CancellationToken,
-        place: Option<&'static str>,
-        started: std::time::Instant,
-    },
-}
-
-impl ReadyHook {
-    /// Runs it, its time kept under `active`'s name and `hook`'s
-    /// (`heiko-perf`).
-    pub(super) async fn run(self, active: &Active, hook: &Hook) -> Outcome {
-        let outcome = match self {
-            Self::Failed(outcome) => outcome,
-            Self::Draw {
-                mailbox,
-                input,
-                env,
-                limit,
-                started,
-            } => match mailbox
-                .draw(&hook.path(), input.as_ref(), &env, limit)
-                .await
-            {
-                Ok(value) => Outcome {
-                    value,
-                    state: Value::Null,
-                    logs: Vec::new(),
-                    error: None,
-                    raised: false,
-                    wall: started.elapsed(),
-                },
-                Err(error) => failed_outcome(error, started),
-            },
-            Self::Call {
-                mailbox,
-                input,
-                env,
-                executor,
-                limit,
-                cancel,
-                place,
-                started,
-            } => match mailbox
-                .call(hook.path(), input, env, &executor, limit, &cancel, place)
-                .await
-            {
-                Ended::Value { value } => Outcome {
-                    value,
-                    state: Value::Null,
-                    logs: Vec::new(),
-                    error: None,
-                    raised: false,
-                    wall: started.elapsed(),
-                },
-                Ended::Error { error } => failed_outcome(error, started),
-            },
-        };
-        // A tool's name is the model's to pick: its hook is `tool`.
-        let path = hook.path();
-        let name = path.first().map_or("hook", String::as_str);
-        heiko_perf::record(
-            "hook",
-            &format!("{} {name}", active.loaded.declaration.name),
-            outcome.wall,
-        );
-        outcome
-    }
-}
-
-/// What a plugin's mailbox in a run keeps: each step's log, its model when
-/// it changed and the view drawn from it, with the run's records.
 struct RunKeep {
     ctx: PluginCtx,
     plugin: String,

@@ -27,7 +27,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    actor::{Actor, Answer, Ended, Message, Step},
+    actor::{Actor, Answer, HookError, HookResult, Message, Step},
     runtime::Executor,
 };
 
@@ -259,6 +259,11 @@ fn format_step_limit_diagnostics(
     (ops, last)
 }
 
+pub struct Returned {
+    pub value: Value,
+    pub model: Value,
+}
+
 impl Mailbox {
     pub fn new(actor: Actor, keep: Arc<dyn Keep>) -> Self {
         let plugin = actor.name().to_owned();
@@ -296,10 +301,10 @@ impl Mailbox {
         limit: Duration,
         cancel: &CancellationToken,
         place: Option<&str>,
-    ) -> Ended {
+    ) -> HookResult {
         self.call_kept(path, input, env, executor, limit, cancel, place)
             .await
-            .0
+            .map(|done| done.value)
     }
 
     /// [`Self::call`], with the model as the step that ended the hook
@@ -315,7 +320,7 @@ impl Mailbox {
         limit: Duration,
         cancel: &CancellationToken,
         place: Option<&str>,
-    ) -> (Ended, Option<Value>) {
+    ) -> HookResult<Returned> {
         let id = format!("h{}", self.next.fetch_add(1, Ordering::SeqCst));
         if let Some(place) = place {
             self.places
@@ -342,7 +347,7 @@ impl Mailbox {
         executor: &Executor,
         limit: Duration,
         cancel: &CancellationToken,
-    ) -> (Ended, Option<Value>) {
+    ) -> HookResult<Returned> {
         let id = id.to_owned();
         let hook_label = match &message {
             Message::Call { path, .. } if !path.is_empty() => path.join("."),
@@ -371,14 +376,14 @@ impl Mailbox {
                      (plugin: {}; hook: {hook_label}; ops: {ops}; last: {last})",
                     self.plugin
                 );
-                return (Ended::Error { error }, None);
+                return Err(HookError::Host(error));
             }
             if tokio::time::Instant::now() >= deadline {
                 let error = format!(
                     "the hook exceeded its {} s wall-clock budget",
                     MAX_HOOK_WALL.as_secs()
                 );
-                return (Ended::Error { error }, None);
+                return Err(HookError::Host(error));
             }
             let waits = match self
                 .step(&message, executor, limit, Some(cancel))
@@ -386,7 +391,10 @@ impl Mailbox {
             {
                 Ok(mut step) => {
                     if let Some(ended) = step.ended.remove(&id) {
-                        return (ended, Some(step.model));
+                        return ended.map(|value| Returned {
+                            value,
+                            model: step.model,
+                        });
                     }
                     // What it gave did not go in: its await raises why,
                     // rather than going on as if it had.
@@ -398,11 +406,11 @@ impl Mailbox {
                     }
                     step.waits.get(&id).cloned()
                 }
-                Err(error) => return (Ended::Error { error }, None),
+                Err(error) => return Err(HookError::Host(error)),
             };
             let Some(command) = waits else {
                 let error = "the hook neither ended nor awaits".into();
-                return (Ended::Error { error }, None);
+                return Err(HookError::Host(error));
             };
             *op_counts.entry(command.op.clone()).or_default() += 1;
             if recent.len() == RECENT_COMMANDS {
@@ -529,7 +537,7 @@ impl Mailbox {
             drawn = None;
             let why = format!("what the step gave was not carried out: {why}");
             for ended in step.ended.values_mut() {
-                *ended = Ended::Error { error: why.clone() };
+                *ended = Err(HookError::Host(why.clone()));
             }
             step.not_given = Some(why);
         }
@@ -614,21 +622,19 @@ impl Mailbox {
         executor: &Executor,
         limit: Duration,
         cancel: &CancellationToken,
-    ) -> Ended {
+    ) -> HookResult {
         let Some(command) = self
             .waiting()
             .await
             .ok()
             .and_then(|mut waiting| waiting.remove(id))
         else {
-            return Ended::Error {
-                error: format!("no hook {id} awaits"),
-            };
+            return Err(HookError::Host(format!("no hook {id} awaits")));
         };
         let answer = executor.run(&command).await;
         self.drive(id, answer.to(id), executor, limit, cancel)
             .await
-            .0
+            .map(|done| done.value)
     }
 
     /// The answer `answer` to what `id` awaits, from outside a call: a

@@ -256,11 +256,12 @@ return heiko.plugin { tools = {
   },
 }
 "#;
+    // Tool errors are untrusted text, even when they quote a host interruption.
     let take = |what: &str| json!({ "what": what });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("take", take("a")))
-        .turn(|t| t.tool_call("take", take("b")))
-        .turn(|t| t.tool_call("take", take("c")))
+        .turn(|t| t.tool_call("take", take("it was cancelled")))
+        .turn(|t| t.tool_call("take", take("it ran past its 1 ms")))
+        .turn(|t| t.tool_call("take", take("it was cancelled again")))
         .turn(|t| t.tool_call("take", take("d")))
         .turn(|t| t.text("done"));
     let store = memory_store();
@@ -272,9 +273,14 @@ return heiko.plugin { tools = {
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(outcome.text, "done");
-    let refused: Vec<(String, bool)> = ["a", "b", "c", "d"]
-        .map(|what| (format!("{what} is taken"), true))
-        .into();
+    let refused: Vec<(String, bool)> = [
+        "it was cancelled",
+        "it ran past its 1 ms",
+        "it was cancelled again",
+        "d",
+    ]
+    .map(|what| (format!("{what} is taken"), true))
+    .into();
     assert_eq!(tool_results(&llm), refused);
     let stored = records(&store, &outcome.run);
     assert!(

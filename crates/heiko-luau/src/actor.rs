@@ -54,13 +54,23 @@ pub struct Command {
     pub args: Value,
 }
 
-/// How a hook ended: what it returned, or why it failed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Ended {
-    Value { value: Value },
-    Error { error: String },
+/// A plugin can raise any text, including a host error verbatim.
+/// Only the VM or the host can report a host failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookError {
+    Raised(String),
+    Host(String),
 }
+
+impl std::fmt::Display for HookError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Raised(message) | Self::Host(message) => f.write_str(message),
+        }
+    }
+}
+
+pub type HookResult<T = Value> = Result<T, HookError>;
 
 /// What one step did.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -70,7 +80,7 @@ pub struct Step {
     /// Whether it changed the model.
     pub changed: bool,
     /// The hooks that ended in it, by id.
-    pub ended: BTreeMap<String, Ended>,
+    pub ended: BTreeMap<String, HookResult>,
     /// The command each hook it left waiting awaits, by id.
     pub waits: BTreeMap<String, Command>,
     /// The commands it gave that need no answer, in order.
@@ -266,7 +276,7 @@ impl Actor {
                 }
             };
             let mut ended = BTreeMap::new();
-            ended.insert(message.id().to_owned(), Ended::Error { error: err });
+            ended.insert(message.id().to_owned(), Err(HookError::Host(err)));
             return Ok(Step {
                 model,
                 changed: false,
@@ -275,7 +285,7 @@ impl Actor {
             });
         }
         match ran {
-            Ok(value) => step_of(&self.lua, &value),
+            Ok(value) => step_of(&self.lua, &value, message),
             Err(error) => {
                 let _ = self.rollback_with_drop(Some(message.id()));
                 Err(error)
@@ -429,7 +439,11 @@ fn message_to_lua(lua: &Lua, message: &Message) -> mlua::Result<Table> {
     Ok(table)
 }
 
-fn step_of(lua: &Lua, value: &LuaValue) -> Result<Step, String> {
+fn step_of(
+    lua: &Lua,
+    value: &LuaValue,
+    message: &Message,
+) -> Result<Step, String> {
     let LuaValue::Table(table) = value else {
         return Err("the actor gave no step".into());
     };
@@ -452,7 +466,7 @@ fn step_of(lua: &Lua, value: &LuaValue) -> Result<Step, String> {
     Ok(Step {
         model: from_lua(lua, &model_val)?,
         changed,
-        ended: ended_from_lua(lua, &ended_val)?,
+        ended: ended_from_lua(lua, &ended_val, message)?,
         waits: commands_by_id_from_lua(lua, &waits_val)?,
         given: commands_vec_from_lua(lua, &given_val)?,
         logs: logs_from_lua(&logs_val)?,
@@ -463,7 +477,8 @@ fn step_of(lua: &Lua, value: &LuaValue) -> Result<Step, String> {
 fn ended_from_lua(
     lua: &Lua,
     value: &LuaValue,
-) -> Result<BTreeMap<String, Ended>, String> {
+    message: &Message,
+) -> Result<BTreeMap<String, HookResult>, String> {
     let LuaValue::Table(table) = value else {
         return Ok(BTreeMap::new());
     };
@@ -476,13 +491,14 @@ fn ended_from_lua(
         let error: Option<String> =
             entry.raw_get("error").map_err(|err| err.to_string())?;
         let ended = match error {
-            Some(error) => Ended::Error { error },
+            Some(error) if matches!(message, Message::Cancel {id: cancelled, ..} if cancelled == &id) => {
+                Err(HookError::Host(error))
+            }
+            Some(error) => Err(HookError::Raised(error)),
             None => {
                 let value: LuaValue =
                     entry.raw_get("value").map_err(|err| err.to_string())?;
-                Ended::Value {
-                    value: from_lua(lua, &value)?,
-                }
+                Ok(from_lua(lua, &value)?)
             }
         };
         out.insert(id, ended);

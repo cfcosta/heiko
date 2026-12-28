@@ -180,7 +180,7 @@ mod host {
 
     use std::time::Duration;
 
-    use heiko_luau_plugins::actor::{Actor, Ended, Message};
+    use heiko_luau_plugins::actor::{Actor, HookError, Message};
     use serde_json::{Value, json};
 
     fn actor(source: &str) -> Actor {
@@ -222,12 +222,7 @@ mod host {
                 LIMIT,
             )
             .unwrap();
-        assert_eq!(
-            step.ended["h1"],
-            Ended::Value {
-                value: json!("paused")
-            }
-        );
+        assert_eq!(step.ended["h1"], Ok(json!("paused")));
         assert_eq!(
             actor.model().unwrap(),
             json!({ "checks": 1, "paused": true })
@@ -261,11 +256,7 @@ return heiko.plugin({
             let step = actor
                 .deliver(&call(name, &["actions", name]), LIMIT)
                 .unwrap();
-            assert!(
-                matches!(&step.ended[name], Ended::Error { .. }),
-                "{name}: {:?}",
-                step.ended
-            );
+            assert!(step.ended[name].is_err(), "{name}: {:?}", step.ended);
         }
         let step = actor
             .deliver(
@@ -273,7 +264,7 @@ return heiko.plugin({
                 Duration::from_millis(50),
             )
             .unwrap();
-        let Ended::Error { error } = &step.ended["spin"] else {
+        let Err(HookError::Host(error)) = &step.ended["spin"] else {
             panic!("{:?}", step.ended);
         };
         assert!(error.contains("it ran past its 50 ms"), "{error}");
@@ -292,7 +283,7 @@ mod mailbox {
     use async_trait::async_trait;
     use heiko_decide::{DecideError, Decider, Request, Response};
     use heiko_luau_plugins::{
-        actor::{Actor, Ended},
+        actor::{Actor, HookError, HookResult},
         mailbox::{KeepNothing, Mailbox},
         runtime::{Context, Executor, Reach, load},
         store::{Fuse, Kv},
@@ -414,7 +405,7 @@ return heiko.plugin({
         mailbox: &Mailbox,
         executor: &Executor,
         keys: &[&str],
-    ) -> Ended {
+    ) -> HookResult {
         mailbox
             .call(
                 path(keys),
@@ -443,14 +434,9 @@ return heiko.plugin({
             decide.asked.notified().await;
             let paused =
                 call_empty(&mailbox, &executor, &["actions", "pause"]).await;
-            assert_eq!(paused, Ended::Value { value: json!(null) });
+            assert_eq!(paused, Ok(json!(null)));
             decide.go.notify_one();
-            assert_eq!(
-                check.await.unwrap(),
-                Ended::Value {
-                    value: json!("paused")
-                }
-            );
+            assert_eq!(check.await.unwrap(), Ok(json!("paused")));
             assert_eq!(
                 mailbox.model().await.unwrap(),
                 json!({ "paused": true })
@@ -467,12 +453,10 @@ return heiko.plugin({
             let ended = call_empty(&mailbox, &executor, &["before_stop"]).await;
             assert_eq!(
                 ended,
-                Ended::Value {
-                    value: json!({
-                        "p": { "probability": 0.75 },
-                        "kept": { "probability": 0.75 },
-                    })
-                }
+                Ok(json!({
+                    "p": { "probability": 0.75 },
+                    "kept": { "probability": 0.75 },
+                }))
             );
             assert_eq!(
                 kv.everything().await.unwrap()["p"],
@@ -499,7 +483,7 @@ return heiko.plugin({
                     None,
                 )
                 .await;
-            let Ended::Error { error } = ended else {
+            let Err(HookError::Host(error)) = ended else {
                 panic!("{ended:?}");
             };
             assert!(error.contains("it was cancelled"), "{error}");
@@ -544,7 +528,9 @@ return heiko.plugin({
                 })
             };
             decide.asked.notified().await;
-            call_empty(&mailbox, &executor, &["actions", "pause"]).await;
+            call_empty(&mailbox, &executor, &["actions", "pause"])
+                .await
+                .unwrap();
             // The restart: the check's call and its mailbox are gone.
             check.abort();
             drop(mailbox);
@@ -566,9 +552,7 @@ return heiko.plugin({
                 again
                     .resume("h1", &free, LIMIT, &CancellationToken::new())
                     .await,
-                Ended::Value {
-                    value: json!("paused")
-                }
+                Ok(json!("paused"))
             );
             assert!(again.waiting().await.unwrap().is_empty());
         });
@@ -618,7 +602,7 @@ return heiko.plugin({
             let took = started.elapsed();
             done.store(true, Ordering::SeqCst);
             let worst = ticker.await.unwrap();
-            assert!(matches!(spun, Ended::Value { .. }), "{spun:?}");
+            assert!(spun.is_ok(), "{spun:?}");
             assert!(
                 took > Duration::from_millis(40),
                 "the step was too short to tell: {took:?}"
@@ -776,7 +760,8 @@ return heiko.plugin({
                         &CancellationToken::new(),
                         None,
                     )
-                    .await;
+                    .await
+                    .unwrap();
             });
         }
 
@@ -799,7 +784,7 @@ return heiko.plugin({
                     )
                     .await
             });
-            assert!(matches!(ended, Ended::Error { .. }), "{ended:?}");
+            assert!(ended.is_err(), "{ended:?}");
         }
 
         #[rule]
@@ -977,7 +962,8 @@ return heiko.plugin({
                                 &CancellationToken::new(),
                                 None,
                             )
-                            .await;
+                            .await
+                            .unwrap();
                     }
                     Op::BumpNotGiven { by } => {
                         mailbox
@@ -990,7 +976,8 @@ return heiko.plugin({
                                 &CancellationToken::new(),
                                 None,
                             )
-                            .await;
+                            .await
+                            .expect_err("a failed give must fail the hook");
                     }
                     Op::Answer { pick, ok, value } => {
                         let waiting = mailbox.waiting().await.unwrap();
@@ -1013,7 +1000,8 @@ return heiko.plugin({
                         };
                         if let Some((call, cancel)) = slot.take() {
                             cancel.cancel();
-                            call.await.unwrap();
+                            // A direct answer can finish the hook before cancellation.
+                            let _completion = call.await.unwrap();
                         }
                     }
                 }
@@ -1052,7 +1040,7 @@ return heiko.plugin({
     fn pcall_cannot_disable_actor_timeout_and_non_json_model_rolls_back() {
         use std::time::Duration;
 
-        use heiko_luau_plugins::actor::{Actor, Ended, Message};
+        use heiko_luau_plugins::actor::{Actor, HookError, Message};
         use serde_json::json;
 
         let source = r#"
@@ -1087,7 +1075,10 @@ return heiko.plugin({
                 Duration::from_millis(25),
             )
             .unwrap();
-        assert!(matches!(step.ended.get("h0"), Some(Ended::Error { .. })));
+        assert!(matches!(
+            step.ended.get("h0"),
+            Some(Err(HookError::Host(_)))
+        ));
         assert_eq!(actor.model().unwrap(), initial);
 
         let step = actor
@@ -1101,7 +1092,10 @@ return heiko.plugin({
                 Duration::from_secs(1),
             )
             .unwrap();
-        assert!(matches!(step.ended.get("h1"), Some(Ended::Error { .. })));
+        assert!(matches!(
+            step.ended.get("h1"),
+            Some(Err(HookError::Raised(_)))
+        ));
         assert!(!step.changed);
         assert_eq!(actor.model().unwrap(), initial);
     }
@@ -1173,20 +1167,12 @@ return heiko.plugin({{
             )
             .await
             .expect("non-store heiko.all must not deadlock on held store lock");
-            assert_eq!(
-                ended,
-                Ended::Value {
-                    value: json!(count)
-                }
-            );
+            assert_eq!(ended, Ok(json!(count)));
 
             // Fan-out above cap must fail cleanly.
             let over =
                 call_empty(&mailbox, &executor, &["actions", "too_many"]).await;
-            assert!(
-                matches!(over, Ended::Error { .. }),
-                "fan-out > 64 must fail cleanly: {over:?}"
-            );
+            assert!(over.is_err(), "fan-out > 64 must fail cleanly: {over:?}");
         });
     }
 
@@ -1266,7 +1252,7 @@ return heiko.plugin({
                 call_empty(&mailbox, &executor, &["actions", "mutate_and_put"])
                     .await;
             assert!(
-                matches!(ended, Ended::Error { .. }),
+                ended.is_err(),
                 "failed give must fail the hook: {ended:?}"
             );
             assert_eq!(
@@ -1347,11 +1333,11 @@ return heiko.plugin({
             turn.store(2, Ordering::Relaxed);
             let ended =
                 call_empty(&mailbox, &executor, &["actions", "bump"]).await;
-            assert!(matches!(ended, Ended::Value { .. }));
+            assert!(ended.is_ok());
             turn.store(3, Ordering::Relaxed);
             let ended2 =
                 call_empty(&mailbox, &executor, &["actions", "bump"]).await;
-            assert!(matches!(ended2, Ended::Value { .. }));
+            assert!(ended2.is_ok());
             assert_eq!(
                 views.0.lock().unwrap().as_slice(),
                 &[
@@ -1385,7 +1371,7 @@ return heiko.plugin({
                 started.elapsed()
             );
             assert!(
-                matches!(ended, Ended::Error { ref error } if error.contains("cancelled")),
+                matches!(ended, Err(HookError::Host(ref error)) if error.contains("cancelled")),
                 "expected cancelled error, got {ended:?}"
             );
         });

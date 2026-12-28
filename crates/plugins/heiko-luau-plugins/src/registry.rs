@@ -1547,7 +1547,7 @@ impl Registry {
         };
         let executor = crate::runtime::Executor::new(&loaded, &context, reach);
         let env = context.action_env(self.models_env());
-        let (ended, kept) = mailbox
+        let result = mailbox
             .get()
             .call_kept(
                 hook.path(),
@@ -1560,21 +1560,17 @@ impl Registry {
             )
             .await;
         // What this action kept: another may be taken right after it.
-        let model = match kept {
-            Some(model) => model,
-            None => mailbox
-                .get()
-                .model()
-                .await
-                .unwrap_or_else(|_| state.clone()),
-        };
         if let ActionMailbox::Idle(idle) = &mailbox {
             done.logs = idle.logs.take();
         }
-        if let crate::actor::Ended::Error { error } = ended {
-            done.error = Some((format!("actions.{action}"), error));
-            return done;
-        }
+        let model = match result {
+            Ok(returned) => returned.model,
+            Err(error) => {
+                done.error =
+                    Some((format!("actions.{action}"), error.to_string()));
+                return done;
+            }
+        };
         let persist =
             run.is_some() && matches!(mailbox, ActionMailbox::Idle(_));
         done.changed = persist && model != *state;

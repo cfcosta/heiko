@@ -949,7 +949,7 @@ impl PluginRun for LuauRun {
                 continue;
             };
             let outcome = in_conversation(
-                ready.run(active, &hook),
+                ready,
                 &mut asked,
                 current,
                 view.conversation,
@@ -957,7 +957,7 @@ impl PluginRun for LuauRun {
             )
             .await;
             let name = &active.loaded.declaration.name;
-            if let Some(error) = &outcome.error {
+            if let Err(error) = &outcome {
                 failed.push(format!("{name}: {error}"));
             }
             let answer =

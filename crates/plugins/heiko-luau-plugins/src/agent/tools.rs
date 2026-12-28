@@ -13,7 +13,8 @@ use super::{LuauPlugins, MAX_FAILURES, failures_of, reach::ToolReach};
 use crate::{
     Record,
     ToolSpec,
-    runtime::{Hook, NoReach, Outcome, Reach},
+    actor::HookError,
+    runtime::{Hook, NoReach, Reach},
 };
 
 impl LuauPlugins {
@@ -129,17 +130,13 @@ impl AgentTool for LuauTool {
             )
             .await;
         let outcome = match ready {
-            Some((ready, _)) => Some(ready.run(&active, &tool).await),
+            Some((ready, _)) => Some(ready.await),
             None => None,
         };
         let value = match outcome {
             // An error the tool raised is its answer, as a value is: the
             // model reads it, and its plugin is not at fault (ADR 0027).
-            Some(Outcome {
-                error: Some(error),
-                raised: true,
-                ..
-            }) => {
+            Some(Err(HookError::Raised(error))) => {
                 plugin
                     .publish(&Record::Log {
                         plugin: self.plugin.clone(),

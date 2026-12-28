@@ -1058,10 +1058,6 @@ pub struct Outcome {
     pub logs: Vec<String>,
     /// Why it failed, if it did: its error, a time out, a cancel.
     pub error: Option<String>,
-    /// Whether `error` is one the hook raised itself (`error()`, or a
-    /// Lua error), rather than a time out, a cancel or its store's.
-    pub raised: bool,
-    pub wall: Duration,
 }
 
 /// Sessions share the checked package. Settings and hook state stay local.
@@ -1317,19 +1313,13 @@ impl Package {
                 state: context.state.clone(),
                 logs: Vec::new(),
                 error: None,
-                raised: false,
-                wall: Duration::ZERO,
             };
         }
-        let started = std::time::Instant::now();
         let failed = |error: String| Outcome {
             value: Value::Null,
             state: context.state.clone(),
             logs: Vec::new(),
-            raised: !(error.contains("it ran past its")
-                || error.contains("it was cancelled")),
             error: Some(error),
-            wall: started.elapsed(),
         };
         let vm = match cached.take().filter(|vm| vm.digest == self.digest) {
             Some(vm) => vm,
@@ -1352,35 +1342,25 @@ impl Package {
                     state: context.state.clone(),
                     logs: Vec::new(),
                     error: None,
-                    raised: false,
-                    wall: started.elapsed(),
                 },
                 Err(error) => failed(error),
             };
         }
         let executor = Executor::new(self, context, reach);
-        let (ended, kept) = mailbox
+        let result = mailbox
             .call_kept(hook.path(), input, env, &executor, limit, &cancel, None)
             .await;
         let logs = vm.logs.take();
-        let outcome = match ended {
-            crate::actor::Ended::Value { value } => Outcome {
-                value,
-                state: match kept {
-                    Some(state) => state,
-                    None => match mailbox.model().await {
-                        Ok(state) => state,
-                        Err(error) => return failed(error),
-                    },
-                },
+        let outcome = match result {
+            Ok(done) => Outcome {
+                value: done.value,
+                state: done.model,
                 logs,
                 error: None,
-                raised: false,
-                wall: started.elapsed(),
             },
-            crate::actor::Ended::Error { error } => Outcome {
+            Err(error) => Outcome {
                 logs,
-                ..failed(error)
+                ..failed(error.to_string())
             },
         };
         if outcome.error.is_none() {
