@@ -781,30 +781,31 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
             })
             .collect(),
     };
-    let overview = Overview {
-        source: None,
-        title_policy: None,
-        commit: Some("4f2a9c1".into()),
-        error: None,
-        plugins: vec![
-            make_entry(
-                "commit-style",
-                "Checks commit messages match conventional commits.",
-                &[("style", "accepts feat(ui)")],
-            ),
-            make_entry(
-                "no-force-push",
-                "Blocks git push --force on protected branches.",
-                &[
-                    ("push", "allows normal push"),
-                    ("push", "blocks --force"),
-                    ("push", "blocks -f"),
-                    ("push", "allows --force-with-lease"),
-                    ("push", "blocks main rewrite"),
-                ],
-            ),
-        ],
-    };
+    // Only the user's entries change. Keep the built-ins backing other
+    // screens when navigating away from the plugin directory.
+    let mut overview = ws.synced.catalog.plugin_data[heiko_luau_plugins::NAME]
+        .get::<Overview>()
+        .clone();
+    overview.commit = Some("4f2a9c1".into());
+    overview.plugins.retain(Entry::is_built_in);
+    overview.plugins.extend([
+        make_entry(
+            "commit-style",
+            "Checks commit messages match conventional commits.",
+            &[("style", "accepts feat(ui)")],
+        ),
+        make_entry(
+            "no-force-push",
+            "Blocks git push --force on protected branches.",
+            &[
+                ("push", "allows normal push"),
+                ("push", "blocks --force"),
+                ("push", "blocks -f"),
+                ("push", "allows --force-with-lease"),
+                ("push", "blocks main rewrite"),
+            ],
+        ),
+    ]);
     pin_plugin_data(
         ws,
         host,

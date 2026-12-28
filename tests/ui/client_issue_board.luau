@@ -171,3 +171,12 @@ t.screen("client_issue_board opens directly on bundled client root", function(ap
 	require_client_root(app)
 	app:assert_layout_clean()
 end)
+
+t.screen("browsing personal plugins keeps the local tracker installed", function(app)
+	for _, page in { "plugins-yours", "plugins-yours-entry" } do
+		app:open(page)
+		app:open("issues-board")
+		require_client_root(app)
+		app:assert_text("Jitter on top of the hint")
+	end
+end)

@@ -88,7 +88,7 @@ pub struct DemoHost {
     proposed: AtomicBool,
     /// Plugins whose entry and data a screen set, whatever their host
     /// half says.
-    pinned: Mutex<Vec<(PluginInfo, PluginValue)>>,
+    pinned: Mutex<BTreeMap<String, (PluginInfo, PluginValue)>>,
     /// What heiko-skills keeps of the app, drawn once as the demo starts.
     skills_app: heiko_luau_plugins::AppView,
     /// heiko-github, and what it keeps of the app with its sign-in as the
@@ -221,7 +221,10 @@ impl DemoHost {
     /// Shows `info` and `data` for its plugin from now on, in place of
     /// what its host half has.
     pub fn pin(&self, info: PluginInfo, data: PluginValue) {
-        self.pinned.lock().expect("not poisoned").push((info, data));
+        self.pinned
+            .lock()
+            .expect("not poisoned")
+            .insert(info.name.clone(), (info, data));
     }
 
     /// Keep the proposed issue move visible until the demo is reset.
@@ -298,8 +301,9 @@ impl DemoHost {
             self.github.entry(github.clone()),
         );
         let mut overrides = vec![(info, data)];
-        overrides
-            .extend(self.pinned.lock().expect("not poisoned").iter().cloned());
+        overrides.extend(
+            self.pinned.lock().expect("not poisoned").values().cloned(),
+        );
         for (info, data) in overrides {
             catalog.plugins.retain(|p| p.name != info.name);
             catalog.plugin_data.insert(info.name.clone(), data);

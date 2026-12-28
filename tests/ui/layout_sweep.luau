@@ -7,6 +7,11 @@ local has_text_substr = ui.has_text_substr
 
 local g = t.gen
 
+local function assert_screen(app)
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
+end
+
 t.screen("demo screens stay within viewport width on desktop, phone, and phone preview", function(app)
 	local screens = app.screens()
 	t.equal(#screens > 20, true, "demo exposes its full screen list")
@@ -37,7 +42,7 @@ t.screen("demo screens stay within viewport width on desktop, phone, and phone p
 		for _, screen in ipairs(screens) do
 			app:open(screen)
 			local ok, err = pcall(function()
-				app:assert_layout_clean()
+				assert_screen(app)
 			end)
 			if not ok then
 				table.insert(failures, screen .. " (" .. size.name .. "): " .. tostring(err))
@@ -57,12 +62,12 @@ t.screen_property("demo screens stay within viewport width before and after resi
 
 	app:resize(width, height)
 	app:open(screen)
-	app:assert_layout_clean()
+	assert_screen(app)
 
 	-- Resizing across the phone/desktop breakpoint and back keeps layout clean.
 	local other_width = width <= 500 and 1440 or 390
 	app:resize(other_width, height)
-	app:assert_layout_clean()
+	assert_screen(app)
 end, { cases = 25 })
 
 t.screen_property("generated click, Escape, and resize sequences preserve the layout", function(draw, app)
@@ -74,7 +79,7 @@ t.screen_property("generated click, Escape, and resize sequences preserve the la
 
 	app:resize(width, height)
 	app:open(start)
-	app:assert_layout_clean()
+	assert_screen(app)
 
 	local steps = draw(g.integers({ min = 1, max = 6 }))
 	for _ = 1, steps do
@@ -107,7 +112,7 @@ t.screen_property("generated click, Escape, and resize sequences preserve the la
 				app:click_xy(target.x + target.w / 2, target.y + target.h / 2)
 			end
 		end
-		app:assert_layout_clean()
+		assert_screen(app)
 	end
 end, { cases = 20 })
 
@@ -192,7 +197,7 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 		end
 		t.equal(saw_cancel, true, "click_xy on Cancel the run emits WorkspaceEvent::Cancel")
 	end
-	app:assert_layout_clean()
+	assert_screen(app)
 end, { cases = 12 })
 
 -- Pins the case the property above found: a run stopped before a reset
@@ -227,7 +232,7 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 		"history",
 	}) do
 		app:open(screen)
-		app:assert_layout_clean()
+		assert_screen(app)
 	end
 end)
 
@@ -240,7 +245,7 @@ t.screen("ask screens fit on desktop and phone", function(app)
 	}
 	for _, name in ipairs(screens) do
 		app:open(name)
-		app:assert_layout_clean()
+		assert_screen(app)
 	end
 end)
 
@@ -250,13 +255,13 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	local issue_btn = find_issue_button(app, "Jitter on top of the hint")
 	t.equal(issue_btn ~= nil, true, "expected issue is-14cd button")
 	app:assert_hittable(issue_btn.id)
-	app:assert_layout_clean()
+	assert_screen(app)
 	app:click(issue_btn.id)
 	app:assert_route('Issue { issue: "is-14cd" }')
-	app:assert_layout_clean()
+	assert_screen(app)
 
 	for _, name in ipairs({ "inbox", "runs", "ask", "models", "plugins" }) do
 		app:open(name)
-		app:assert_layout_clean()
+		assert_screen(app)
 	end
 end)
